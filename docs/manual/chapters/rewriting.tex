@@ -7,8 +7,9 @@ is: a pattern, a builder, side conditions, quantifiers, dimension guards, and an
 (\cref{sec:rewriting-rule}). The \emph{matching layer} locates occurrences of a pattern: a family of
 fixed-shape matchers (\cref{sec:rewriting-fixed}), a generic subgraph matcher driven by a pattern
 diagram (\cref{sec:rewriting-template}), matchers for the W-node and multiplier rules of qufinite
-ZXW (\cref{sec:rewriting-zxw}), and matchers for port-scoped \bboxes{}
-(\cref{sec:rewriting-box}). The \emph{engine layer} applies one match without mutating its input,
+ZXW (\cref{sec:rewriting-zxw}), matchers for port-scoped \bboxes{}
+(\cref{sec:rewriting-box}), and a matcher for induction hypotheses over boxed diagrams
+(\file{match_hypothesis.py}). The \emph{engine layer} applies one match without mutating its input,
 records provenance, and runs strategies (\cref{sec:rewriting-engine}). The \emph{search layer}
 computes normal forms (\cref{sec:rewriting-nf}), saturates an e-graph of diagrams
 (\cref{sec:rewriting-egraph}), runs tactics and bidirectional proof search
@@ -17,7 +18,7 @@ computes normal forms (\cref{sec:rewriting-nf}), saturates an e-graph of diagram
 across all of these (\cref{sec:rewriting-cache}).
 
 The rules themselves are defined elsewhere: the rule library and lookup in \cref{ch:rules}, the
-complete axiom set in \cref{ch:completeness}, and the discard rules and exhaustive search in
+complete axiom set and exhaustive search in \cref{ch:completeness}, and the discard rules in
 \cref{ch:mixed}. The calculus follows Coecke and Duncan~\cite{coecke2011interacting} for ZX,
 Poór et al.~\cite{poor2023zxw} and Wang et al.~\cite{wang2021qufinite,wang2023qufinitezxw} for
 qudit and qufinite ZXW, and Dixon, Duncan, and Kissinger~\cite{dixon2009graphical,kissinger2014pattern}
@@ -41,13 +42,20 @@ Module & Content \\
 \file{tactics.py} & The tactic language and bidirectional proof search. \\
 \file{sheet.py} & Sheet rewrites of scalable diagrams. \\
 \file{cache.py} & Digests, fingerprints, the LRU cache, the match cache, value memos, incremental rematching. \\
+\file{match_hypothesis.py} & An induction hypothesis $L(k)=R(k)$ as a pattern over boxed diagrams (\py!HypothesisPattern!) and its application (\py!apply_hypothesis!). \\
+\file{rules_library.py}, \file{rules_axioms.py}, \file{rules_discard.py} & Rule definitions (\cref{ch:rules,ch:completeness,ch:mixed}). \\
+\file{exhaustive.py} & Exhaustive search (\cref{sec:completeness-exhaustive}). \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \paragraph{Errors.}
-Every error raised in the package derives from \py!RewriteError!, a subclass of Python's
-\py!Exception!. Two subclasses partition the failures.
+Most errors raised in the package derive from \py!RewriteError!, a subclass of Python's
+\py!Exception!; the exceptions are \py!CacheError! (with \py!CacheGrammarError!,
+\py!CacheDomainError!) in \file{cache.py}, \py!ExhaustedError! in \file{exhaustive.py}, and the
+internal \py!TemplateTooLarge!, all direct subclasses of \py!Exception!. Besides the two subclasses
+below, \py!TerminationGuardTripped!, \py!BudgetExhausted! and \py!SheetError! derive directly from
+\py!RewriteError!.
 \begin{itemize}
 \item \py!RewriteDomainError!: a value or state lies outside the mathematical domain of the
   operation. Raised for a match whose side-condition outcomes do not exactly cover, or do not all
@@ -442,8 +450,8 @@ The fusion pattern declares nine side conditions, in this order (\py!FUSION_SIDE
   on a boundary list.
 \item \code!bang_box_scope_agreement!: both nodes have the same innermost node-scoped box (both
   \py!None!, or the same id).
-\item \code!dimension_agreement!: the two consumed ports, then every surviving port of both nodes,
-  unify against the running shared dimension. A deferred result or a success that binds a symbol
+\item \code!dimension_agreement!: the two consumed ports unify against each other, then every
+  surviving port of both nodes unifies against the running shared dimension. A deferred result or a success that binds a symbol
   is accepted and recorded as a constraint; a failure is a non-match.
 \item \code!phase_dimension_agreement!: every present phase vector unifies with the shared
   dimension. A deferred result is rejected, and so is a binding to a non-concrete dimension.
@@ -459,8 +467,9 @@ and the fusion builder (\cref{ch:rules}) calls it again on the working diagram a
 from its result. It returns a frozen
 \py!FusionResolution(passed, shared_dim, bindings, dimension_constraints, outcomes)!. The
 outcomes always cover the nine condition names in declared order; a condition that an earlier
-failure prevented from running is recorded as failing, with the detail
-\code!not evaluated: <condition> failed first!. When \py!passed! is false, \py!shared_dim! is
+failure prevented from running is recorded as failing; after a failure of condition 2, 4, 5, or 6
+its detail is \code!not evaluated: <condition> failed first!, and after a dimension or phase failure
+it repeats that failure's detail (empty for the guard after a failed phase reattachment). When \py!passed! is false, \py!shared_dim! is
 \py!None! and the other two fields are empty.
 
 It raises \py!RewriteGrammarError! when \py!a_id == b_id!, when either node is absent, when the
@@ -1045,7 +1054,9 @@ wire of the right side has a solvable spliced equation (the splice chooses the f
 first terminal when that lies off the match and is not the second terminal, else the far port of
 the second, as in the identity matcher); every right-side parameter and scalar evaluates; the left
 side's own scalar is not zero; and every condition holds. An \py!ArithmeticError!,
-\py!ValueError!, \py!KeyError!, or \py!RewriteDomainError! in any of these is a non-match. The
+\py!ValueError!, \py!KeyError!, or \py!RewriteDomainError! while evaluating a \py!free! default, a
+right-side parameter or scalar, the left scalar, or a condition is a non-match; one raised while
+building the right pattern or the spliced equations propagates. The
 spliced equations become the match's dimension constraints. All outcomes pass.
 
 \paragraph{Insertion matches.}
@@ -1133,7 +1144,8 @@ Let $d_v$ be the pattern dimension, $d$ the host dimension, $\beta$ the bindings
 \begin{example}[An axiom as two pattern diagrams]\label{ex:rewriting-template}
 The axiom D1 of~\cite{poor2023zxw} states that a Z box with parameter $a$ followed by two Fourier
 boxes equals two Fourier boxes followed by the Z box with the reversed parameter. As pattern
-diagrams, with ports written (key, direction, index):
+diagrams, with ports written (key, direction, index), in a simplified form of the definition in
+\file{rules_axioms.py} (which builds the same templates with \py!TB! and automatic node keys):
 \begin{lstlisting}[style=python]
 left = Template(
     nodes=(TNode("z", Z_SPIDER, 1, 1, Var("a")),
@@ -1149,7 +1161,7 @@ right = Template(
 ZXW_D1 = TemplateAxiom("zxw_d1", Side(lambda d, a: left), Side(lambda d, a: right),
                        concrete_only=True)
 \end{lstlisting}
-Matching anchors \code!z! at every Z spider with one input and one output whose ports carry one
+Matching anchors \code!z! at every Z spider with two legs (in either direction) whose ports carry one
 concrete dimension; \py!Var("a")! binds its phase vector; the two wires are then followed through
 the partner map to two Fourier boxes. The rebuild adds the two Fourier boxes and the new Z spider,
 maps the host port of terminal \code!in! to input $0$ of the new \code!f0! and that of \code!out! to
@@ -1175,9 +1187,10 @@ returns the far node of every wired port in port order, with repetition;
 
 The module \module{archytaszx.rewrite.match_zxw} implements the fixed-shape matchers for the W
 node, the triangle, and the dimension connectives B and S of qufinite
-ZXW~\cite{wang2023qufinitezxw}. Every pattern here requires its ports to carry exactly (syntactically)
-equal dimensions: the \emph{shared dimension} of a set of nodes is the single element of the set
-of dimensions of all their ports, and a match requires it to exist. A node \emph{is} a generator
+ZXW~\cite{wang2023qufinitezxw}. Every pattern here compares dimensions syntactically. The W, triangle and W/Z patterns require a
+\emph{shared dimension} of their nodes (the single element of the set of dimensions of all their
+ports); the connective patterns instead require each joined or outer pair of ports to carry equal
+dimensions, and each state or effect to carry its connective port's dimension. A node \emph{is} a generator
 when its type is registered and carries that generator's name. A \emph{phaseless state} of a color
 is a phaseless spider of that color with no input and one output; a \emph{phaseless effect} has one
 input and no output. Each matcher is wrapped in a \py!Pattern! subclass that delegates to it, as in
@@ -1244,7 +1257,9 @@ input and no output. Each matcher is wrapped in a \py!Pattern! subclass that del
   \draw[bang] (0.25,-0.1) rectangle (0.6,0.55); \node[banglabel] at (0.6,0.55) {$b$};
 \end{tikzpicture}\\(h) port-boxed port
 \end{minipage}
-\caption{Left-hand shapes of the W-node, connective, and port-box matchers. In (h) the dashed
+\caption{Some left-hand shapes of the W-node, connective, and port-box matchers (W identity, the
+triangle zero state, B then S, the effect and X-colored connective variants, and the W zero effect
+are omitted). In (h) the dashed
 outline marks the single port that forms the scope of a top-level port-scoped \bbox{}.}
 \label{fig:rewriting-zxw-shapes}
 \end{figure}
@@ -1330,8 +1345,9 @@ $1$. Its conditions are \code!node_is_a_spider!, \code!one_leg_port_boxed!,
 
 A rewrite is sound on a diagram with \bboxes{} (\cref{ch:diagrams}) only when it commutes with
 every instantiation of the \bboxes{}~\cite{dixon2009graphical,kissinger2014pattern}. Instead of
-matching inside the instantiated diagram, every matcher checks a subset of five \term{box
-conditions} on the symbolic diagram. \Cref{tab:rewriting-boxcond} states each condition as the code
+matching inside the instantiated diagram, most matchers check a subset of five \term{box
+conditions} on the symbolic diagram; the others use the variants listed in
+\cref{tab:rewriting-boxrules}. \Cref{tab:rewriting-boxcond} states each condition as the code
 enforces it; \cref{tab:rewriting-boxrules} lists which matcher enforces which.
 
 \begin{table}[ht]
@@ -1375,6 +1391,8 @@ Fed state, triangle effect, connective inverse and states, W/Z bialgebra, W effe
 Port-box unfusion & spider in no node-scoped \bbox{}; the box top-level and childless \\
 Pattern-diagram rules & no matched node in a node scope or with a port in a port scope, and no
 matched node wired to such a node \\
+Induction hypothesis (\py!HypothesisPattern!) & the boxes of $L(k)$ embedded box for box after
+peeling $c$ copies (\code!peel_constant!, \code!embedding!) \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -1526,11 +1544,11 @@ Constant and condition name & Description \\
 \quad\texttt{one\_\allowbreak{}in\_\allowbreak{}one\_\allowbreak{}out} & exactly one input leg and one output leg \\
 \quad\texttt{not\_\allowbreak{}a\_\allowbreak{}self\_\allowbreak{}loop} & no wire joins the node's two legs \\
 \quad\texttt{legs\_\allowbreak{}singly\_\allowbreak{}claimed} & neither leg carries a second wire or a boundary slot alongside one, and at least one leg carries a wire to splice through \\
-\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}two\_\allowbreak{}ports} & the spliced wire's far port is not the surviving leg's own neighbor \\
+\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}two\_\allowbreak{}ports} & the spliced wire's far port is not the surviving leg's own neighbour \\
 \quad\texttt{same\_\allowbreak{}dimension} & both legs carry one dimension \\
 \quad\texttt{leaves\_\allowbreak{}every\_\allowbreak{}bang\_\allowbreak{}box\_\allowbreak{}populated} & no node-scope bang box holds the node and nothing else, unless that box lifts to a port-scope box \\
 \quad\texttt{no\_\allowbreak{}port\_\allowbreak{}boxed\_\allowbreak{}leg} & neither leg lies in a port-scope bang box \\
-\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}copies} & no neighbor lies in a node-scope bang box nested inside the node's, and some wired neighbor shares the node's boxes, unless the node's box lifts to a port-scope box: it holds only the node, has no child box, the surviving leg is a boundary slot, and the far port is a spider leg one box out with no port-boxed leg \\
+\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}copies} & no neighbour lies in a node-scope bang box nested inside the node's, and some wired neighbour shares the node's boxes, unless the node's box lifts to a port-scope box: it holds only the node, has no child box, the surviving leg is a boundary slot, and the far port is a spider leg one box out with no port-boxed leg \\
 \midrule
 \multicolumn{2}{@{}l}{\texttt{STATE\_COPY\_SIDE\_CONDITIONS} (\file{match.py})}\\
 \quad\texttt{state\_\allowbreak{}is\_\allowbreak{}a\_\allowbreak{}phaseless\_\allowbreak{}x\_\allowbreak{}spider} & an X spider with no input, one output, and no phase \\
@@ -1550,7 +1568,7 @@ Constant and condition name & Description \\
 \quad\texttt{inverse\_\allowbreak{}pair\_\allowbreak{}in\_\allowbreak{}series} & a T and a Ti joined output-to-input, either order \\
 \quad\texttt{joining\_\allowbreak{}wire\_\allowbreak{}unclaimed} & neither joined port carries a second claim \\
 \quad\texttt{outer\_\allowbreak{}legs\_\allowbreak{}singly\_\allowbreak{}claimed} & neither outer leg carries a second claim, and at least one carries a wire to splice through \\
-\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}two\_\allowbreak{}ports} & the spliced wire's far port is not the surviving outer leg's own neighbor \\
+\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}two\_\allowbreak{}ports} & the spliced wire's far port is not the surviving outer leg's own neighbour \\
 \quad\texttt{same\_\allowbreak{}dimension} & every leg of the pair carries one dimension \\
 \quad\texttt{bang\_\allowbreak{}box\_\allowbreak{}scope\_\allowbreak{}agreement} & both nodes' innermost enclosing node-scope bang box, if any, are identical \\
 \quad\texttt{leaves\_\allowbreak{}every\_\allowbreak{}bang\_\allowbreak{}box\_\allowbreak{}populated} & no node-scope bang box holds the pair and nothing else \\
@@ -1560,7 +1578,7 @@ Constant and condition name & Description \\
 \quad\texttt{joining\_\allowbreak{}wires\_\allowbreak{}unclaimed} & no joined port carries a second claim \\
 \quad\texttt{matching\_\allowbreak{}dimensions} & each joined pair of legs, and each outer pair, carry one dimension \\
 \quad\texttt{outer\_\allowbreak{}legs\_\allowbreak{}singly\_\allowbreak{}claimed} & no outer leg carries a second claim, and each identity to splice has a wire \\
-\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}two\_\allowbreak{}ports} & no spliced wire's far port is on the pair or is the surviving leg's own neighbor \\
+\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}two\_\allowbreak{}ports} & no spliced wire's far port is on the pair or is the surviving leg's own neighbour \\
 \quad\texttt{outside\_\allowbreak{}every\_\allowbreak{}bang\_\allowbreak{}box} & neither node lies in a node-scope bang box, has a port-boxed leg, or is wired into one \\
 \midrule
 \multicolumn{2}{@{}l}{\texttt{CONNECTIVE\_STATES\_SIDE\_CONDITIONS} (\file{match_zxw.py})}\\
@@ -1615,7 +1633,7 @@ Constant and condition name & Description \\
 \quad\texttt{one\_\allowbreak{}in\_\allowbreak{}one\_\allowbreak{}out} & exactly one input leg and one output leg \\
 \quad\texttt{not\_\allowbreak{}a\_\allowbreak{}self\_\allowbreak{}loop} & no wire joins the node's two legs \\
 \quad\texttt{legs\_\allowbreak{}singly\_\allowbreak{}claimed} & neither leg carries a second wire or a boundary slot alongside one, and at least one leg carries a wire to splice through \\
-\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}two\_\allowbreak{}ports} & the spliced wire's far port is not the surviving leg's own neighbor \\
+\quad\texttt{splice\_\allowbreak{}keeps\_\allowbreak{}two\_\allowbreak{}ports} & the spliced wire's far port is not the surviving leg's own neighbour \\
 \quad\texttt{same\_\allowbreak{}dimension} & both legs carry one dimension \\
 \quad\texttt{leaves\_\allowbreak{}every\_\allowbreak{}bang\_\allowbreak{}box\_\allowbreak{}populated} & no node-scope bang box holds the node and nothing else \\
 \quad\texttt{no\_\allowbreak{}port\_\allowbreak{}boxed\_\allowbreak{}leg} & neither leg lies in a port-scope bang box \\
@@ -1709,7 +1727,8 @@ report of the new diagram (excluded from equality).
 
 
 \paragraph{Messages.}
-Every message of \py!apply! begins with \code!rule '<name>': !. The checks of steps 4 and 5 produce
+Every message of \py!apply! raised after step~1 begins with \code!rule '<name>': !, except the
+scalar mismatch, which begins \code!rule '<name>' declares!; the step-1 messages begin \code!<name>: !. The checks of steps 4 and 5 produce
 the following texts (abridged after the first clause, which is fixed):
 \begin{center}\small
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.28\textwidth}X@{}}
@@ -1839,7 +1858,8 @@ diagram is fingerprinted once per iteration (\cref{sec:rewriting-cache}); when t
 incremental matcher that tracks the rule's pattern (the same object, or an equal pattern of the same
 type with the same pattern key), the matches come from the matcher's rematch of this diagram;
 otherwise from the cache's match memo. A \py!CacheError! from any cache operation is re-raised as
-\py!RewriteGrammarError! with a prefix naming the operation.
+\py!RewriteGrammarError!, prefixed \code!rule '<name>': the cache rejected its pattern: ! for a match
+lookup and \code!apply_until_fixpoint: the cache rejected this diagram! otherwise.
 
 \begin{signature}
 \py!toward_normal_form(diagram, *, guard=DEFAULT_GUARD, strict=False, cache=None) -> StrategyOutcome!
@@ -1943,7 +1963,7 @@ permutation.
   scalar $1$.
 \end{itemize}
 
-The decision procedure of \cref{ch:semantics} uses these comparisons as its first rungs.
+The decision procedure of \cref{ch:proofs} uses these comparisons as its first rungs.
 
 %======================================================================
 \section{Equality saturation}\label{sec:rewriting-egraph}
@@ -2285,9 +2305,9 @@ count), \py!moves! and \py!backward_moves! (tactic names). Every diagram in a pa
 \item \py!BudgetExhausted! stops with \code!APPLICATION_LIMIT!.
 \end{enumerate}
 \end{algorithm}
-States are hash-consed as in the e-graph: bucketed by view key, and a bucket entry matches when
-both profiles exist and are equal, or, when either profile is missing, when the views are
-isomorphic up to spider port order. The reported \py!depth! is the depth reached: the layer index
+States are hash-consed by view key: a bucket entry matches when both profiles exist and are
+equal, or, when either profile is missing, when the views are isomorphic up to spider port order
+(unlike the e-graph, where a single present profile already decides). The reported \py!depth! is the depth reached: the layer index
 at a meet or a limit, one more than the last expanded layer at exhaustion, and \py!max_depth! at the
 depth limit. With \py!bidirectional=False! the goal state is still stored, so a forward outcome that
 reaches it ends the search with an empty backward chain.
@@ -2432,10 +2452,11 @@ nodes or bundles of the moved children must form one contiguous run, which becom
 \py!fuse_sheet(s, wire: Wire) -> SheetStep!
 \end{signature}
 fuses the two same-color spiders a wire joins, once per copy of their shared scale. The wire must
-belong to the diagram and not be a self-loop. Let $A$ be the endpoint node with the lower id. Both
+belong to the diagram and not be a self-loop (else \py!SheetGrammarError!). Let $A$ be the endpoint node with the lower id. Both
 nodes must be Z spiders or both X spiders; for X the wire must join ports of different directions;
 both nodes must lie in the same scale; every surviving port, the far consumed port, and every phase
-must carry exactly the dimension of $A$'s consumed port. Violations raise \py!SheetDomainError!.
+must carry exactly the dimension of $A$'s consumed port. Violations of these conditions raise
+\py!SheetDomainError!.
 The merged node gets a fresh id and the same scale; its inputs are $A$'s surviving inputs then
 $B$'s, its outputs likewise, each keeping its fan; its phase is the sum of both phases (absent ones
 read as zero), or none when both are absent and some port survives, and the zero vector when no
@@ -2583,8 +2604,9 @@ custom \py!repr!. \py!keyable(pattern)! is whether \py!pattern_key! succeeds.
 A missing fingerprint is computed on the spot.
 
 \py!RewriteCache(match_cache=MatchCache(), incremental: IncrementalMatcher | None = None)! is the
-one cache object the engine accepts; it delegates \py!matches!, \py!canonical!, \py!fingerprint!,
-and \py!stats! to the match cache, and \py!clear()! also resets the incremental baseline.
+one cache object the engine accepts; it delegates \py!matches!, \py!canonical!, and \py!stats! to the match
+cache, \py!fingerprint! is the module function, and \py!clear()! also resets the incremental
+baseline.
 
 \subsection{Value memo}
 
@@ -2592,8 +2614,7 @@ and \py!stats! to the match cache, and \py!clear()! also resets the incremental 
 \py!key(subject)! (a non-string key raises \py!CacheGrammarError!). A \tool{NumPy}{https://numpy.org}
 array~\cite{harris2020numpy} is stored as a private copy and handed out as a read-only view; other
 values pass unchanged. It offers \py!get!, \py!key_for!, \py!invalidate!, \py!clear!, \py!stats!,
-\py!max_entries!, and \py!len!. The semantics layer (\cref{ch:semantics}) instantiates it for
-denotations.
+\py!max_entries!, and \py!len!. No module of the package instantiates it.
 
 \subsection{Incremental rematching}
 
@@ -2650,20 +2671,23 @@ Name & Specified in \\
 \quad\py!SideCondition!, \py!SideConditionOutcome!, \py!check_side_condition_coverage! & \Cref{sec:rewriting-rule} \\
 \quad\py!ConstraintSource!, \py!ConstraintOutcome!, \py!DimensionConstraint!, \py!assumed! & \Cref{def:rewriting-csource,def:rewriting-dconstraint} \\
 \quad\py!DimensionGuard!, \py!DimensionGuardKind!, \py!GuardOutcome! & \Cref{def:rewriting-guard} \\
-\quad\py!Quantifiers!, \py!Match!, \py!Pattern!, \py!BuildResult!, \py!RuleBuilder!, \py!Rule! & \Cref{def:rewriting-match,def:rewriting-pattern,def:rewriting-buildresult,def:rewriting-rulerecord} \\
+\quad\py!ConstraintSourceKind!, \py!Quantifiers!, \py!Match!, \py!Pattern!, \py!BuildResult!, \py!RuleBuilder!, \py!Rule! & \Cref{def:rewriting-match,def:rewriting-pattern,def:rewriting-buildresult,def:rewriting-rulerecord} \\
 \multicolumn{2}{@{}l}{\file{match.py}}\\
 \quad\py!FUSION_SIDE_CONDITIONS!, \py!FusionMatch!, \py!FusionResolution!, \py!resolve_fusion_match!, \py!reattach_phase!, \py!find_matches!, \py!FusionPattern!, \py!innermost_node_scope_box! & \Cref{sec:rewriting-fusion} \\
 \quad\py!FOURIER_CHAIN_LENGTH!, \py!FourierMatch!, \py!find_fourier_matches!, \py!FourierCancellationPattern! & \Cref{sec:rewriting-fixed} \\
 \quad\py!colour_pair!, \py!CapMatch!, \py!find_cap_matches!, \py!CapPattern! & \Cref{sec:rewriting-fixed} \\
 \quad\py!IdentityMatch!, \py!find_identity_matches!, \py!IdentityRemovalPattern! & \Cref{sec:rewriting-identity} \\
 \quad\py!TriangleMatch!, \py!StateCopyMatch!, \py!HopfMatch!, \py!BialgebraMatch!, \py!FourierStateMatch! and their finders and patterns & \Cref{sec:rewriting-fixed} \\
+\quad the \py!*_SIDE_CONDITIONS! tuples of each fixed-shape rule & \Cref{sec:rewriting-fixed} \\
 \multicolumn{2}{@{}l}{\file{match_template.py}}\\
 \quad\py!Param!, \py!Fixed!, \py!PHASELESS!, \py!Var!, \py!Derived!, \py!Kj!, \py!k_vector!, \py!kj_index! & \Cref{sec:rewriting-template} \\
 \quad\py!TNode!, \py!Template!, \py!Side!, \py!Condition!, \py!TemplateAxiom!, \py!TemplateTooLarge!, \py!check_template_budget! & \Cref{def:rewriting-template,def:rewriting-axiom} \\
 \quad\py!match_template!, \py!TemplatePattern!, \py!TemplateMatch!, \py!template_scalar!, \py!template_builder! & \Cref{alg:rewriting-subgraph,alg:rewriting-templatefind,alg:rewriting-rebuild} \\
-\quad\py!CONCRETE_AXIOMS!, \py!resolved_view!, \py!resolved_view_scope!, \py!legs_of!, \py!neighbours!, \py!ranges! & \Cref{sec:rewriting-template} \\
+\quad\py!TEMPLATE_SIDE_CONDITIONS!, \py!Arities!, \py!Bindings!, \py!CONCRETE_AXIOMS!, \py!resolved_view!, \py!resolved_view_scope!, \py!legs_of!, \py!neighbours!, \py!ranges! & \Cref{sec:rewriting-template} \\
 \multicolumn{2}{@{}l}{\file{match_zxw.py}, \file{match_box.py}}\\
 \quad W, triangle, connective, and port-box matchers & \Cref{sec:rewriting-zxw,sec:rewriting-box} \\
+\multicolumn{2}{@{}l}{\file{match_hypothesis.py}}\\
+\quad\py!HypothesisPattern!, \py!apply_hypothesis! & \Cref{tab:rewriting-modules,tab:rewriting-boxrules} \\
 \multicolumn{2}{@{}l}{\file{engine.py}}\\
 \quad\py!apply!, \py!RewriteStep!, \py!RewriteResult! & \Cref{alg:rewriting-apply,def:rewriting-step} \\
 \quad\py!StopReason!, \py!TerminationGuard!, \py!DEFAULT_GUARD!, \py!TerminationGuardTripped!, \py!StrategyOutcome!, \py!apply_until_fixpoint! & \Cref{alg:rewriting-fixpoint} \\
@@ -2671,13 +2695,13 @@ Name & Specified in \\
 \multicolumn{2}{@{}l}{\file{normal_form.py}}\\
 \quad\py!NormalForm!, \py!normal_form!, \py!mixed_normal_form_rules!, \py!comparison_view!, \py!algebraic_view!, \py!view_key!, \py!view_form!, \py!views_isomorphic!, \py!same_normal_form!, \py!fused_isomorphic!, \py!isomorphic_up_to_scalar! & \Cref{sec:rewriting-nf} \\
 \multicolumn{2}{@{}l}{\file{egraph.py}}\\
-\quad\py!EGraph!, \py!EGraphEdge!, \py!EdgeKind!, \py!SaturationLimits!, \py!DEFAULT_LIMITS!, \py!SaturationStop!, \py!SaturationReport!, \py!FailedApplication!, \py!Extraction!, \py!saturation_rules!, \py!diagram_weight!, \py!node_count_cost!, \py!default_cost!, \py!simplify!, \py!APPLICATION_ERRORS!, \py!STORED_NODE_BUDGET!, \py!STORED_WEIGHT_BUDGET! & \Cref{sec:rewriting-egraph} \\
+\quad\py!EGraph!, \py!ENodeId!, \py!EClassId!, \py!CostValue!, \py!CostFunction!, \py!EGraphEdge!, \py!EdgeKind!, \py!SaturationLimits!, \py!DEFAULT_LIMITS!, \py!SaturationStop!, \py!SaturationReport!, \py!FailedApplication!, \py!Extraction!, \py!saturation_rules!, \py!diagram_weight!, \py!node_count_cost!, \py!default_cost!, \py!simplify!, \py!APPLICATION_ERRORS!, \py!STORED_NODE_BUDGET!, \py!STORED_WEIGHT_BUDGET! & \Cref{sec:rewriting-egraph} \\
 \multicolumn{2}{@{}l}{\file{tactics.py}}\\
 \quad\py!Tactic!, \py!TacticOutcome!, \py!TacticContext!, \py!TacticFailure!, \py!BudgetExhausted!, \py!rule!, \py!identity!, \py!fail!, \py!seq!, \py!first!, \py!choice!, \py!attempt!, \py!once!, \py!repeat!, \py!fixpoint!, \py!normalize!, \py!rewrite_tactics!, \py!default_moves!, \py!mixed_moves! & \Cref{sec:rewriting-tactics} \\
-\quad\py!search!, \py!search_for!, \py!SearchLimits!, \py!SearchStatus!, \py!SearchResult!, \py!ProofStep!, \py!ProofPath!, \py!AcceptedState!, \py!Side! & \Cref{alg:rewriting-search} \\
+\quad\py!search!, \py!search_for!, \py!SearchLimits!, \py!DEFAULT_SEARCH_LIMITS!, \py!SearchStatus!, \py!SearchResult!, \py!ProofStep!, \py!ProofPath!, \py!AcceptedState!, \py!Side! & \Cref{alg:rewriting-search} \\
 \multicolumn{2}{@{}l}{\file{sheet.py}}\\
 \quad\py!SheetError!, \py!SheetGrammarError!, \py!SheetDomainError!, \py!SheetStep!, \py!dissolve!, \py!kill_scale!, \py!split_scale!, \py!join_scales!, \py!enclose!, \py!fuse_sheet!, \py!SHEET_OPERATIONS!, \py!replay_sheet_step! & \Cref{sec:rewriting-sheet} \\
 \multicolumn{2}{@{}l}{\file{cache.py}}\\
-\quad\py!CacheError!, \py!node_digest!, \py!incidence_digest!, \py!fingerprint!, \py!DiagramFingerprint!, \py!node_key!, \py!diagram_key!, \py!LruMemo!, \py!CacheStats!, \py!pattern_key!, \py!keyable!, \py!MatchCache!, \py!ValueMemo!, \py!IncrementalMatcher!, \py!IncrementalStats!, \py!RewriteCache! & \Cref{sec:rewriting-cache} \\
+\quad\py!CacheError!, \py!CacheGrammarError!, \py!CacheDomainError!, \py!node_digest!, \py!incidence_digest!, \py!fingerprint!, \py!DiagramFingerprint!, \py!node_key!, \py!diagram_key!, \py!LruMemo!, \py!CacheStats!, \py!pattern_key!, \py!keyable!, \py!MatchCache!, \py!ValueMemo!, \py!IncrementalMatcher!, \py!IncrementalStats!, \py!RewriteCache! & \Cref{sec:rewriting-cache} \\
 \bottomrule
 \end{xltabular}

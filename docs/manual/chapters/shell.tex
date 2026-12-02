@@ -316,7 +316,7 @@ The settings scale and color the images the shell renders and select the format 
 \item \texttt{color}: \code!auto!, \code!#rgb!, \code!#rrggbb!, or a color name that \tool{matplotlib}{https://matplotlib.org} accepts (false when matplotlib is not installed), stripped;
 \item \texttt{format}: one of \py!FORMATS!, stripped and lower-cased;
 \item \texttt{publication}: a Boolean, or a string that is, stripped and lower-cased, one of \code!true!, \code!on!, \code!yes!, \code!1! (true) or \code!false!, \code!off!, \code!no!, \code!0! (false);
-\item any other key: \code!unknown setting 'K'; settings: size, color, format, publication!.
+\item any other key: \code!unknown setting 'K';! \code!settings: size, color, format, publication!.
 \end{itemize}
 
 \py!load_config(path)! reads the \tool{TOML}{https://toml.io} file at the path (default \py!config_path()!): a missing file gives the defaults; an unreadable file or invalid TOML raises \code!ValueError("cannot read PATH: REASON")!; every key-value pair goes through \py!set_config!. \py!save_config(config, path)! creates the parent directory and writes exactly four lines,
@@ -402,7 +402,7 @@ The matplotlib views show drawings and formulas as inline images on terminals th
 
 \section{Environment}\label{sec:shell-env}
 
-The shell reads these environment variables: \texttt{NO\_COLOR} (a nonempty value turns color off), \texttt{XDG\_CONFIG\_HOME} (the configuration directory), \texttt{ARCHYTASZX\_IMAGES}, \texttt{ARCHYTASZX\_IMAGE\_THEME}, \texttt{ARCHYTASZX\_IMAGE\_FG}, \texttt{COLORFGBG}, \texttt{TERM}, \texttt{TERM\_PROGRAM}, \texttt{KITTY\_WINDOW\_ID}, and \texttt{LC\_TERMINAL} (\cref{sec:shell-terminal}). It reads and writes two files: the configuration file (\cref{sec:shell-config}) and the readline history \file{~/.archytaszx_history}. \Cref{ch:install} collects the variables of the whole package.
+The shell reads these environment variables: \texttt{NO\_COLOR} (a nonempty value turns color off), \texttt{XDG\_CONFIG\_HOME} (the configuration directory), \texttt{ARCHYTASZX\_\allowbreak{}IMAGES}, \texttt{ARCHYTASZX\_\allowbreak{}IMAGE\_\allowbreak{}THEME}, \texttt{ARCHYTASZX\_\allowbreak{}IMAGE\_\allowbreak{}FG}, \texttt{COLORFGBG}, \texttt{TERM}, \texttt{TERM\_PROGRAM}, \texttt{KITTY\_WINDOW\_ID}, and \texttt{LC\_TERMINAL} (\cref{sec:shell-terminal}). It reads and writes two files: the configuration file (\cref{sec:shell-config}) and the readline history \file{~/.archytaszx_history}. \Cref{ch:install} collects the variables of the whole package.
 
 \section{Example}\label{sec:shell-example}
 
@@ -424,4 +424,4 @@ check: no mismatch in 4 samples over d
 decide: equal by normal_form: normal forms agree; no oracle mismatch in 4 sample(s)
 proof: re-checkable; certificate kernel / certificate lean
 \end{lstlisting}
-and exits with status~0. The sample counts depend on the sample grid of \cref{ch:proofs}. The same lines with \texttt{-c} options (\texttt{archytaszx -c "load copy[d]" -c "decide against id[d]"}) run without a file.
+and exits with status~0. The sample counts depend on the sample grid of \cref{ch:proofs}. Lines can also be given with \texttt{-c} options instead of a file, for example \texttt{archytaszx -c "load copy[d]" -c "decide against id[d]"}.

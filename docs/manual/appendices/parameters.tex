@@ -1,6 +1,6 @@
 \chapter{Engine Parameters}\label{app:params}
 
-This appendix lists every fixed numeric parameter of the engine's procedures: search and saturation limits, sample values and caps of the numeric oracle, tolerances, thresholds of the symbolic simplifiers, bounds of induction and certification, and the sizes of the caches. Each table names the procedure, the parameter, its exact value, and the Python identifier that holds it with its module; module names are given relative to the package \texttt{archytaszx}, so \file{semantics.decide} stands for \module{archytaszx.semantics.decide}. A value written as a keyword argument (\py!max_samples=24!) is a default that a caller can override; every other value is a module constant. In the backoff rows, $b$ is the number of times the rule has been banned so far in the current saturation.
+This appendix lists the fixed numeric parameters of the engine's procedures (the refutation exporter's tuning constants are in \cref{sec:lean-export-refute-constants}, and the Lean check's default \py!timeout=1800! seconds of \py!lean_net.check! in \cref{ch:lean-export-net}): search and saturation limits, sample values and caps of the numeric oracle, tolerances, thresholds of the symbolic simplifiers, bounds of induction and certification, and the sizes of the caches. Each table names the procedure, the parameter, its exact value, and the Python identifier that holds it with its module; module names are given relative to the package \texttt{archytaszx}, so \file{semantics.decide} stands for \module{archytaszx.semantics.decide}. A value written as a keyword argument (\py!max_samples=24!) is a default that a caller can override; every other value is a module constant. In the backoff rows, $b$ is the number of times the rule has been banned so far in the current saturation.
 
 \newcommand{\azxParamHead}{%
 \toprule
@@ -85,13 +85,14 @@ Values of a symbol without assumptions, including phases & $\tfrac13$, $\tfrac14
 Integer symbol values, including exponents & the first four of $1$, $2$, $0$, $3$, $-1$, $4$, $5$, $-2$, $6$, $7$, $-3$, $8$ that meet the symbol's assumptions, cycled to four & \py!INTEGER_SAMPLE_POOL! \\
 Other symbol values & the first four of $\tfrac13$, $\tfrac14$, $0$, $\tfrac12$, $1$, $2$, $-\tfrac13$, $-\tfrac14$, $-1$, $-\tfrac12$, $-2$ that meet the symbol's assumptions, cycled to four & \py!RATIONAL_SAMPLE_POOL! \\
 Instance grid & every value tuple if there are at most $4{,}096$; otherwise each symbol varied alone from each diagonal tuple; diagonals first & \py!_MAX_GRID_PRODUCT!, \file{semantics.decide} \\
-Instances evaluated per oracle run & $24$ & \py!max_samples=24! of \py!decide_equal!, \py!refute_by_oracle!, \py!prove!, \py!check_proof! \\
+Instances evaluated per oracle run & $24$ & \py!max_samples=24! of \py!decide_equal!, \py!refute_by_oracle!, \py!prove!, \py!prove_exhaustive!, \py!check_proof!, \py!check_mixed! \\
 Tolerance & $10^{-9}$, relative: a deviation counts only above $10^{-9}\cdot\max(1,m)$, $m$ the largest entry modulus of either side & \py!DEFAULT_TOLERANCE!, \file{semantics.check}; scaling in \py!_oracle_compare!, \file{semantics.decide} \\
 Planned size above which a ladder sample is deferred to the end of the ladder & $2^{20}$ elements & \py!_DEFERRED_SIZE!, \file{semantics.decide} \\
 Growth over the largest evaluated sample before a sample is refused (when also above $2^{20}$) & $16\times$ & \py!_SIZE_GROWTH!, \file{semantics.decide} \\
 Search range of the smallest admissible point & $64$ values from the floor & \py!_ADMISSIBLE_SEARCH!, \file{semantics.decide} \\
 Tensor size & the process memory limit (cgroup v2 \code!memory.max!, else \code!RLIMIT_AS!) $/16/4$ entries; $10^7$ without a limit & \py!DEFAULT_MAX_ELEMENTS!, \py!FALLBACK_MAX_ELEMENTS!, \file{semantics.contract_numeric} \\
 Axes of one tensor & $64$ & \py!MAX_AXES!, \file{semantics.contract_numeric} \\
+Distinct axes one contraction step reads & $52$ & \py!EINSUM_LABELS!, \file{semantics.contract_numeric} \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Interoperability checks (\cref{ch:semantics})}} \\
 Multiplicity values & $0,1,2$ & \py!MULTIPLICITY_VALUES!, \file{semantics.interop} \\
@@ -144,7 +145,7 @@ Boundary points of the parity comparison & $4{,}096$ & \py!PARITY_POINTS!, \file
 Terms of an XOR lift & $2^{20}$ & \py!XOR_LIFT_TERMS!, \file{algebra.pathsum} \\
 Fewest items folded as an array & $48$ & \py!LIFT_ARRAY_ITEMS!, \file{algebra.pathsum} \\
 Terms held by the fold cache & $2^{20}$ & \py!FOLD_CACHE_TERMS!, \file{algebra.pathsum} \\
-Pairs above which substitution uses arrays & $2^{15}$ & \py!SUBSTITUTE_ARRAY_PAIRS!, \file{algebra.pathsum} \\
+Fewest pairs that substitution adds with arrays & $2^{15}$ & \py!SUBSTITUTE_ARRAY_PAIRS!, \file{algebra.pathsum} \\
 Chunk size of array substitution & $2^{21}$ & \py!SUBSTITUTE_CHUNK!, \file{algebra.pathsum} \\
 \bottomrule
 \end{xltabular}
@@ -191,7 +192,7 @@ Certification is specified in \cref{ch:proofs} and the Lean exporters in \cref{c
 Planned size above which the certification oracle defers a sample & $2^{20}$ elements & \py!CERTIFY_SAMPLE_ELEMENTS!, \file{semantics.prove} \\
 Instances of the interface recheck & the first $16$ of the numeric oracle's grid & \py!MAX_POINTS!, \file{semantics.lean_refute} \\
 Instances of a Lean refutation after the counterexample & the $16$ of the numeric oracle's grid with the least sum of absolute values & \py!MAX_POINTS!, \py!_by_size!, \file{semantics.lean_refute} \\
-Boundary assignments a residue refutation tries & $4{,}096$, plus the hinted index & \py!MAX_ASSIGNMENTS!, \file{semantics.lean_refute} \\
+Boundary assignments a residue refutation tries & $4{,}096$, the hinted index first & \py!MAX_ASSIGNMENTS!, \file{semantics.lean_refute} \\
 Summed label space above which a refutation contracts by a plan instead of summing directly & $256$ & \py!BRUTE_LIMIT!, \file{semantics.lean_refute} \\
 Factor-table terms of a refutation & $200{,}000$ & \py!MAX_TERMS!, \file{semantics.lean_refute} \\
 Degree of the cyclotomic field of a refutation & $512$ & \py!MAX_CYCLOTOMIC_DEGREE!, \file{semantics.lean_refute} \\
@@ -229,7 +230,7 @@ Shifts tried for a primitive element & $1$, $2$, $-1$, $3$, $-2$, $5$, $7$, $-3$
 
 \section{Caches}
 
-Every cache below is a table that is emptied when it reaches its size, before the next entry is stored, except the least-recently-used \py!_norm_cached!, which evicts its oldest entry. A cache changes running time only, never a result.
+Every cache below is a table that is emptied when it reaches its size, before the next entry is stored, except: the least-recently-used \py!_norm_cached!, which evicts its oldest entry; the template memo \py!_TEMPLATE_MEMO!, which drops its oldest entry; the induction-theorem list, which keeps its latest \py!INDUCTED_KEPT! entries; and the entry digests of the rewrite cache, which are emptied at the start of a fingerprint when they exceed \py!_ENTRY_MEMO_LIMIT!. The \py!functools.lru_cache! memos of the modules are specified with them. A cache changes running time only, never a result.
 
 \begin{xltabular}{\linewidth}{@{}X>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.34\linewidth}@{}}
 \caption{Cache sizes.}\label{tab:params-caches}\\

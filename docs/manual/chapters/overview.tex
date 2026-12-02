@@ -34,7 +34,7 @@ The decision procedure is sound and incomplete for symbolic $n$ and $d$: an \tex
 
 \section{Architecture}\label{sec:overview-architecture}
 
-The Python package \texttt{archytaszx} has five subpackages, layered so that each depends only on the layers before it. \Cref{tab:overview-layers} lists them.
+The Python package \texttt{archytaszx} has five subpackages, layered so that each depends only on the layers before it, except that \module{archytaszx.semantics.lemmas} parses its lemma sides with the parser of \module{archytaszx.repl.parser} (a function-local import). \Cref{tab:overview-layers} lists them.
 
 \begin{table}[H]
 \centering

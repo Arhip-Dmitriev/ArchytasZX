@@ -182,7 +182,7 @@ Errors raised by the algebra layer's \py!substitute! methods propagate unchanged
 
 \subsection{Copying}
 
-\py!Diagram.copy()! returns an independent copy that preserves every id: fresh node, wire, boundary, parameter, and \bbox{} containers holding the same immutable elements, the same scalar, the same id counters, and the same wire caches. Because every stored element is immutable, no element is cloned. Every operation of this chapter that returns a new diagram starts from \py!copy()!.
+\py!Diagram.copy()! returns an independent copy that preserves every id: fresh node, wire, boundary, parameter, and \bbox{} containers holding the same immutable elements, the same scalar, the same id counters, and the same wire caches. Because every stored element is immutable, no element is cloned. Every operation of this chapter that returns a new diagram starts from \py!copy()!, except \py!substitute!, which builds a fresh \py!Diagram()! slot by slot, and \py!from_scalable! and \py!strip! (\cref{sec:diagrams-scalable}), which build their result from an empty diagram.
 
 \begin{example}[Building a diagram]\label{ex:diagrams-build}
 The following Python fragment builds the qudit CX of dimension~$3$, a Z spider with one input and two outputs feeding an X spider with two inputs and one output (\cref{fig:diagrams-cx}).
@@ -463,7 +463,7 @@ An expression $e$ is a valid multiplicity when, recursively:
 \item $e$ is a product of valid factors; or
 \item $e$ is a power $b^{x}$ with $b$ an integer $\ge 1$ and $x$ valid.
 \end{enumerate}
-A negative integer raises \py!BangBoxDomainError!; every other violation raises \py!BangBoxGrammarError! naming the grammar.
+A negative integer raises \py!BangBoxDomainError!, and every other violation \py!BangBoxGrammarError!.
 \end{definition}
 
 \py!Mult(value)! accepts a non-negative \py!int! (a negative one raises \py!BangBoxDomainError!), a string (a new multiplicity symbol; \py!BangBoxGrammarError! unless it is an identifier), or another \py!Mult! (a copy); a \py!bool! raises \py!BangBoxGrammarError! and any other type \py!TypeError!. \py!concrete! and \py!symbol! are aliases. Arithmetic and substitution build their result with \py!sympy.sympify! and check it against \cref{def:diagrams-mult-grammar}.
@@ -597,7 +597,7 @@ tree box, $b=2$, $\mu=k$ & at $k=2$: four leaf slots, leaf-major
 
 \paragraph{Groups.} By default the boundary slots of a node-scoped box form one copy-major block at the position of its first slot (\cref{def:diagrams-splice}). With groups, the slots on each group's nodes form a separate block at that group's first slot, and the slots on the remaining nodes form one more block.
 
-\paragraph{Alignment.} An \term{alignment group} is a box that no other box aligns to and that is aligned to none (the root) together with every live box whose \py!align! names the root. The wires between two members' scopes are \term{aligned wires}: at instantiation each becomes one wire per copy $j$, between the two copies~$j$, instead of a fan-out.
+\paragraph{Alignment.} An \term{alignment group} is a box that is aligned to none (the root) together with every live box whose \py!align! names the root. The wires between two members' scopes are \term{aligned wires}: at instantiation each becomes one wire per copy $j$, between the two copies~$j$, instead of a fan-out.
 
 \subsection{Bang-box mutators of a diagram}\label{sec:diagrams-box-mutators}
 
@@ -730,7 +730,7 @@ The diagram is rescanned after every expansion, so the copies that a parent's ex
 \end{enumerate}
 \end{algorithm}
 
-\py!kill(D, b)! instantiates one box at multiplicity~$0$ and returns the result: its scope vanishes and, for a node-scoped box, every nested child with it. An absent id raises \py!BangBoxGrammarError!. Killing dispatches like \cref{alg:diagrams-instantiate-one} with $k=0$, with two differences: a node-scoped box in an alignment group of two or more sets every member's multiplicity to~$0$ and expands the group jointly at~$0$, and a pair box is not refused at this level.
+\py!kill(D, b)! instantiates one box at multiplicity~$0$ and returns the result: its scope vanishes and, for a node-scoped box, every nested child with it. An absent id raises \py!BangBoxGrammarError!. Killing dispatches like \cref{alg:diagrams-instantiate-one} with $k=0$, with three differences: a node-scoped box in an alignment group of two or more sets every member's multiplicity to~$0$ and expands the group jointly at~$0$, even when a member belongs to a zip chain; a box that belongs to a zip chain is not expanded jointly with its chain; and a pair box is not refused at this level.
 
 \subsection{Growing a port}\label{sec:diagrams-grow}
 
@@ -979,8 +979,8 @@ The predecessor of a multiplicity $\mu$ is $\operatorname{expand}(\mu)-1$, defin
 \py!peel_one(D, b, last, first)!:
 \begin{enumerate}
 \item Copy $D$; raise \py!BangBoxGrammarError! for an absent box. Let \emph{zipped} mean that $b$ is a node-scoped chain with a zip child.
-\item Refuse (\py!BangBoxGrammarError!): \py!last! on a zipped box, a tree box, or a box that is not extended (\code!box B has no last-copy peel!); \py!first! together with \py!last!, or on a zipped box, a tree box, or a box that is not extended (\code!box B has no first-copy peel!); a node-scoped box that belongs to a zip chain, whose parent's links run through a child, or that is zipped while having a parent or pair boxes; an aligned box; a fed box.
-\item Compute the predecessor (\cref{def:diagrams-predecessor}).
+\item Refuse (\py!BangBoxGrammarError!): \py!last! on a zipped box, a tree box, or a box that is not extended (\code!box B has no last-copy peel!); \py!first! together with \py!last!, or on a zipped box, a tree box, or a box that is not extended (\code!box B has no first-copy peel!); a node-scoped box that belongs to a zip chain, whose parent's links run through a child, or that is zipped while having a parent or pair boxes; an aligned box.
+\item Compute the predecessor (\cref{def:diagrams-predecessor}); then refuse a fed box (\py!BangBoxGrammarError!).
 \item Dispatch: a tree box peels its leaf level (\cref{alg:diagrams-peel-tree}); a zipped box peels as below and merges the peeled copy's child box with the boxes at the chain end it now meets; another extended box peels by \cref{alg:diagrams-peel-extended}, passing \py!last! as \py!force_last! and \py!first! as \py!force_first!; a plain node-scoped box adds one concrete copy after its boundary block (\cref{alg:diagrams-peel-node}); a port-scoped box splits each scoped port into its own leg and one bare leg after it.
 \item Set $\mu_b$ to the predecessor.
 \item \py!separable! is true for a node-scoped box. \py!copy_node_ids! is, for a node-scoped box, the set of nodes created by the peel that are in neither $b$'s scope nor the scope of a pair box of $b$, restricted to the nodes of the peeled copy (the tree, zipped, extended, or plain peel's copy map); for a port-scoped box it is empty.
@@ -1027,7 +1027,7 @@ Both variants require each pair box to meet distinct parent ports, all on Z or X
 \py!chain_splitted(diagram, box_id, parts: list[frozenset[NodeId]]) -> Diagram!
 \end{signature}
 
-\py!align_merged! returns a copy in which the alignment group of \py!root! becomes the single box \py!root!. It raises \py!BangBoxGrammarError! when the group has fewer than two members or \py!root! is not its root (\code!box B roots no alignment group!), and when two members carry copy scalars. The merged box has the union of the members' node scopes, no alignment, the one copy scalar (if any), and, when two or more members hold slots of one boundary list, one group per member that holds a slot (in member order) so that each keeps its own copy-major block; otherwise no groups. The other members are removed, and every pair box over one of them is re-pointed to \py!root!.
+\py!align_merged! returns a copy in which the alignment group of \py!root! becomes the single box \py!root!. It raises \py!BangBoxGrammarError! when the group has fewer than two members or \py!root! is not its root (\code!box B roots no alignment group!), and when two members carry copy scalars. The merged box has the union of the members' node scopes, no alignment, the one copy scalar (if any), and, when two or more members hold slots of one boundary list, one group per member that holds a slot (in member order) so that each keeps its own copy-major block, and otherwise no groups; when \py!root! already has groups, the merged box instead has \py!root!'s groups followed by the node scope of each other member that holds a slot. The other members are removed, and every pair box over one of them is re-pointed to \py!root!.
 
 \py!chain_merged! is \py!align_merged! with the links of all members concatenated in member order on the merged box.
 
@@ -1101,7 +1101,7 @@ A bundle gathers the boundary items of one \code!COPIES! scale. Its plain wires 
 
 Construction normalizes and checks: nodes and scales are sorted by id; the wire set is frozen; the parameters are sorted by name and frozen in a \py!MappingProxyType!; every node is a \py!ScaledNode!, every scale a \py!Scale!, every wire a \py!Wire!, the scalar a \py!Scalar!, every parameter name an identifier with an \py!int! value, every boundary item a \py!PortRef! or \py!Bundle! (a string is not accepted as a sequence of items); node ids and scale ids are unique. A violation raises \py!ScalableGrammarError!. Two scalable diagrams are equal when every field agrees after normalization, and the hash is the hash of the same tuple. The representation lists counts only: \code!ScalableDiagram(nodes=N, wires=W, scales=S, inputs=I, outputs=O)!.
 
-The accessors are defined as follows; an unknown node or scale id raises \py!ScalableGrammarError!.
+Every accessor below raises \py!ScalableGrammarError! for an unknown node or scale id. The accessors are defined as follows.
 \begin{itemize}
 \item \py!chain(s)! is $s$ and its ancestors, innermost first; empty for \py!None!; \py!ScalableGrammarError! for a cyclic parent chain.
 \item \py!copies_chain(s)! is the ids of the \code!COPIES! scales on \py!chain(s)!, outermost first.
@@ -1220,7 +1220,7 @@ An issue has a machine-readable kind, a human-readable message, the primary offe
 A \term{hard error} has \py!deferred=False! and fails validation. A \term{deferred issue} has \py!deferred=True!: an assumed constraint that the checks could not decide or that holds only under a binding; it never fails validation. \py!errors! and \py!deferred! filter the issues by level, in report order, and \py!is_valid! is true when there is no hard error.
 \end{definition}
 
-\begin{xltabular}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.46\linewidth}l X@{}}
+\begin{xltabular}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.47\linewidth}l X@{}}
 \toprule
 Kind (value is the lower-case name) & Level & Condition \\
 \midrule

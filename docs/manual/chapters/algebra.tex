@@ -39,7 +39,7 @@ phase symbol & \code!real=True! & \py!Phase.symbol! (value in turns) \\
 scalar symbol & \code!complex=True! & \py!Scalar.symbol! \\
 engine index \code!_k<n>!, \code!_i<n>! & \code!integer=True, nonnegative=True! & \py!Scalar.index_sum!, index renaming, the translation of \cref{ch:semantics} \\
 case symbol \code!_q<n>! & \code!integer=True, nonnegative=True! & residue-case splitting (\cref{sec:algebra-simplify-cases}) \\
-phase index \code!_phase_k! & \code!integer=True, nonnegative=True! & the constant \py!INDEX! of \py!phase! \\
+phase index \code!_phase_k!, \code!_phase_k2! & \code!integer=True, nonnegative=True! & the constants \py!INDEX! and \py!INDEX2! of \py!phase! \\
 \bottomrule
 \end{tabularx}
 \caption{Symbol classes of \texttt{archytaszx.algebra}.}\label{tab:algebra-symbols}
@@ -49,7 +49,7 @@ Every module rejects a symbol name that is not a Python identifier (\py!str.isid
 
 \subsection{Error classes}
 
-\Cref{tab:algebra-errors} lists every exception class of the package. Each module raises only its own classes, \py!TypeError! for an argument of the wrong Python type, and, through \py!PhaseVector.substitute!, the dimension errors of the \py!Dim! it rebuilds.
+\Cref{tab:algebra-errors} lists every exception class of the package. Each module raises only its own classes, \py!TypeError! for an argument of the wrong Python type, and, through \py!PhaseVector.substitute!, the dimension errors of the \py!Dim! it rebuilds; \py!numfield! also raises \py!NotAlgebraicError! of \py!algebraic!, and the internal mapping views of \py!pathsum! raise \py!NotImplementedError! and \py!KeyError!.
 
 \begin{table}[H]
 \centering\small
@@ -81,7 +81,7 @@ Class & Base & Raised for \\
 
 A symbolic value becomes a Python number only through a gate: \py!Dim.to_int!, \py!Phase.to_complex! and \py!Scalar.to_complex! raise a domain error while a free symbol remains. Every code path that builds a matrix or dense tensor reaches numbers through these gates, so no dense object is built while a dimension in scope is symbolic.
 
-Several functions remember results in module-level tables. Each table holds at most a fixed number of entries; when it is full, the next insertion first empties it (the tables of \py!scalar!), or evicts the oldest entries (\py!pathsum._FOLDS!), or follows \py!functools.lru_cache! eviction. The tables change no result: a function returns the same value with an empty table. \Cref{tab:algebra-constants} lists their capacities.
+Several functions remember results in module-level tables. Each table holds at most a fixed number of entries (\py!pathsum._FOLDS!: a fixed total number of terms); when it is full, the next insertion first empties it (the tables of \py!scalar!), or evicts the oldest entries (\py!pathsum._FOLDS!), or follows \py!functools.lru_cache! eviction. The tables change no result: a function returns the same value with an empty table. \Cref{tab:algebra-constants} lists their capacities.
 
 \section{Dimensions}\label{sec:algebra-dim}
 
@@ -465,7 +465,7 @@ Every \py!Scalar! constructor calls \py!sympify! and then:
 \py!__repr__!: \code!Scalar(<expr>)!; when printing raises \py!ValueError! (Python's limit on the digits of an integer converted to text), every rational too long to print is written as the symbol \code!_int_<P>_<Q>!, $P$ and $Q$ the first 32 hex digits of the SHA-256 of the signed big-endian bytes of its numerator and denominator. \py!__str__!: \code!<expr>!.
 \end{signature}
 
-Two public helpers read polynomials from SymPy's sparse dictionary without building a dense \py!Poly!: \py!poly_terms(expr, gens)! returns the nonzero (exponent tuple, coefficient) terms in descending exponent order, \code![((0,...,0), 0)]! for the zero polynomial, and \py!None! when \code!expr! is not a polynomial in \code!gens!; \py!poly_coeffs(expr, gens)! returns the coefficients that \py!sympy.Poly(expr, *gens).coeffs()! returns, in the coefficient domain SymPy constructs, and raises as \py!Poly! does. The module uses \py!poly_terms! wherever it reads a polynomial's terms; the semantics layer imports it (\cref{ch:semantics}).
+Two public helpers read polynomials from SymPy's sparse dictionary without building a dense \py!Poly!: \py!poly_terms(expr, gens)! returns the nonzero (exponent tuple, coefficient) terms in descending exponent order, \code![((0,...,0), 0)]! for the zero polynomial, and \py!None! when \code!expr! is not a polynomial in \code!gens!; \py!poly_coeffs(expr, gens)! returns the coefficients that \py!sympy.Poly(expr, *gens).coeffs()! returns, in the coefficient domain SymPy constructs, and raises as \py!Poly! does. The module reads most polynomial terms through \py!poly_terms!, and \py!_integer_slope! and \py!_bit_poly! through \py!sympy.Poly!; the semantics layer imports it (\cref{ch:semantics}).
 
 \begin{example}
 \py!Scalar.omega(Dim(4), 5)! is \code!I!; \py!Scalar.omega(Dim("d")).conjugate()! is \code!exp(-2*I*pi/d)!; \py!Scalar.dim_power(Dim("d"), -1, 2)! is \code!1/sqrt(d)!.
@@ -612,7 +612,7 @@ For $|a|\ge 2$ the step applies the Landsberg--Schaar reciprocity~\cite{landsber
 with $1+i$ for $a>0$ and $1-i$ for $a<0$; the result is multiplied by $K\,\omega_N^{c}$. The dual sum has $2|a|$ concrete terms.
 
 \begin{example}
-\py!index_sum(Dim(5), lambda k: omega(Dim(5), k**2)).simplify()! is \code!sqrt(5)!. At a symbolic $d$ the same sum simplifies to \code!(-1)**(d + 1/2)*I**d*sqrt(d)/2 + sqrt(d)*(-I)**d/2 + sqrt(d)/2 + I*sqrt(d)/2!.
+\py!Scalar.index_sum(Dim(5), lambda k: Scalar.omega(Dim(5), k.to_sympy()**2)).simplify()! is \code!sqrt(5)!. At a symbolic $d$ the same sum simplifies to \code!(-1)**(d + 1/2)*I**d*sqrt(d)/2 + sqrt(d)*(-I)**d/2 + sqrt(d)/2 + I*sqrt(d)/2!.
 \end{example}
 
 \subsection{Merging indices and expanding deltas}\label{sec:algebra-simplify-merge}
@@ -685,7 +685,7 @@ Input: a product term and the ranges.
 
 \section{Algebraic Numbers}\label{sec:algebra-algebraic}
 
-The module \module{archytaszx.algebra.algebraic} gives every algebraic number one canonical SymPy expression and enumerates all algebraic numbers. The exhaustive search of \cref{ch:rewriting} draws spider weights from this enumeration, and the proof kernel and the network exporter (\cref{ch:kernel,ch:lean-export-net}) compare weights through the canonical form.
+The module \module{archytaszx.algebra.algebraic} gives every algebraic number one canonical SymPy expression and enumerates all algebraic numbers. The exhaustive search of \cref{ch:rewriting} draws spider weights from this enumeration, and proof search and checking (\py!algebraic_view!, \cref{ch:proofs}) and the network exporter (\cref{ch:lean-export-net}) compare weights through the canonical form; the proof kernel compares them through number-field certificates (\cref{sec:algebra-numfield}).
 
 \begin{definition}[Canonical form of an algebraic number]\label{def:algebra-algebraic-canon}
 The \term{canonical form} of an algebraic number $\alpha$ is $\alpha$ itself when $\alpha$ is rational, and otherwise \py!CRootOf(p, i)!, where $p\in\Z[x]$ is the minimal polynomial of $\alpha$ made primitive (content removed) with a positive leading coefficient, and $i$ is the index of $\alpha$ in SymPy's fixed order of the roots of $p$. Two algebraic numbers are equal exactly when their canonical forms are identical.
@@ -814,7 +814,7 @@ normalized by its leading coefficient and required real (else \py!NumberFieldErr
 
 \section{Cyclotomic Constants}\label{sec:algebra-cyclo}
 
-The module \module{archytaszx.algebra.pathsum} implements path sums~\cite{amy2018pathsums} over Boolean variables ($\Zd{2}$) and over $\Zd{p}$ for an odd prime $p$. Its scalars are elements of cyclotomic fields $\Q(\zeta_n)$, $\zeta_n=e^{2\pi i/n}$~\cite{washington1997cyclotomic}, held as exact rational coordinates. The module computes with Python integers and \py!Fraction! values; no sum is ever enumerated except by the two functions that are named for it (\py!entry_enumerated!, \py!entry_enumerated_qudit!).
+The module \module{archytaszx.algebra.pathsum} implements path sums~\cite{amy2018pathsums} over Boolean variables ($\Zd{2}$) and over $\Zd{p}$ for an odd prime $p$. Its scalars are elements of cyclotomic fields $\Q(\zeta_n)$, $\zeta_n=e^{2\pi i/n}$~\cite{washington1997cyclotomic}, held as exact rational coordinates. The module computes exactly, with Python integers, \py!Fraction! values, and integer NumPy arrays of bitmask monomials; no sum is ever enumerated except by the two functions that are named for it (\py!entry_enumerated!, \py!entry_enumerated_qudit!).
 
 \subsection{The class \texttt{Cyclo}}
 
@@ -826,7 +826,7 @@ A \py!Cyclo! is a pair $(n,c)$ of an order $n\ge1$ and a sparse map $c$ from exp
 \py!Cyclo.rational(v)!: $(1,\{0:v\})$. \py!Cyclo.root(turns: Fraction)!: $e^{2\pi i t}$ for $t=\mathit{turns}\bmod 1$, as $(q,\{p:1\})$ for $t=p/q$ in lowest terms.\\
 \py!lift(m)!: the same number over $\zeta_m$, $n\mid m$: exponent $e\mapsto e\,m/n$.\\
 \py!+!, \py!-!, unary \py!-!, \py!*!: computed over $\zeta_{\mathrm{lcm}(n,n')}$; \py!scale(v)!: times a rational; \py!conj()!: exponent $e\mapsto -e$.\\
-\py!reduced(m=None) -> tuple[Fraction, ...]!: the coordinates over $\zeta^0,\ldots,\zeta^{\varphi-1}$ of the number (lifted to $\zeta_m$ when given) reduced modulo the cyclotomic polynomial $\Phi_n$, $\varphi=\deg\Phi_n$.\\
+\py!reduced(m=None) -> tuple[Fraction, ...]!: the coordinates over $\zeta^0,\ldots,\zeta^{\varphi-1}$ of the number (lifted to $\zeta_m$ when given) reduced modulo the cyclotomic polynomial $\Phi_n$ ($\Phi_m$ when $m$ is given), $\varphi$ its degree.\\
 \py!sparse_reduced() -> dict[int, dict[tuple[int, ...], Fraction]]!: the canonical coordinates (\cref{def:algebra-cyclo-basis}).\\
 \py!is_zero!: \py!sparse_reduced()! is empty; computed once per object (slot \code!_zero!). \py!__eq__!: both lifted to the least common order, equal canonical coordinates. \py!__hash__!: the hash of the normalized trace $\sum_e c_e\,\mu(o_e)/\varphi(o_e)$, $o_e$ the order of $\zeta_n^e$, equal for equal elements at any $n$.\\
 \py!inverse()!: the inverse by Gauss--Jordan elimination over the basis $\zeta^0,\ldots,\zeta^{\varphi-1}$ (columns $\mathit{self}\cdot\zeta^i$ reduced); zero raises \py!PathSumError("the inverse of zero")!. \py!_cyclo_inverse(c)! is \py!c.inverse()!, \py!None! for zero.\\
@@ -910,7 +910,7 @@ E(x)=c\,\sqrt2^{\,k}\,\prod_j[C_j(x)=0]\sum_{y\in\Zd{2}^{|\mathit{path}|}}e^{2\p
 \py!is_zero! holds when $c=0$ or a constraint is the constant \py!ONE!. \py!amp_vars()! is the set of variables of the amplitude exponents. \py!copy()! copies the path set, phase, constraints, trace, and atoms.
 \end{definition}
 
-The translation of a diagram into a path sum (\cref{ch:semantics}) produces constraints that read no path variable, and every reduction rule below keeps that invariant: each constraint it adds reads only boundary variables, and each substitution of a path variable that could reach a constraint is applied to the constraints. The rules read a path variable's occurrences in the phase and in the amplitude exponents; [Pin] is the one rule that reads a path variable inside a constraint.
+The translation of a diagram into a path sum (\cref{ch:semantics}) produces constraints that read no path variable, and every reduction rule below keeps that invariant: each constraint it adds reads only boundary variables (except [Dyadic] as constraints, whose digit constraints $d_i$ are built from every other monomial of $S$ without a check that those read no path variable, a known bug), and each substitution of a path variable that could reach a constraint is applied to the constraints. The rules read a path variable's occurrences in the phase and in the amplitude exponents; [Pin] is the one rule that reads a path variable inside a constraint.
 
 \begin{definition}[Step]\label{def:algebra-step}
 A \py!Step! (frozen dataclass) records one rule application: \py!rule: str!; \py!var: int!; \py!pivot: int | None = None!; \py!value: F2Poly | None = None!; \py!group: tuple[int, ...] = ()! and \py!fresh: tuple[int, ...] = ()! (the digit group and fresh variables of [Dyadic]); \py!values: tuple[F2Poly, ...] = ()! (digit polynomials or a context); \py!poly: tuple[tuple[QMono, int], ...] = ()! (the integer polynomial $S$ of [Dyadic], each monomial as sorted $(v,1)$ pairs, or the $\mathbb{F}_p$ polynomial of a qudit step). The Lean path-sum exporter (\cref{ch:lean-pathsum}) replays traces; \cref{tab:algebra-rules} lists the rule names and the fields each sets.
@@ -946,7 +946,7 @@ with $b_j$ the $j$-th binary digit of $S$ as an $\mathbb{F}_2$ polynomial: $b_0=
 \paragraph{Low digit: [BSub] and [HH]} (\code!bsub!, \code!hh_constraint!). For a digit group whose $b_0$ reads only boundary variables and whose digits occur in no constraint (\py!_try_low_digit!):
 \begin{enumerate}
 \item For every boundary variable $u$ of $S$ (ascending) that occurs in exactly one constraint $C$, as the monomial $\{u\}$ and in no other monomial of $C$, with $C+u$ reading only boundary variables above $u$: collect $(u,C+u)$; then drop the pairs whose value reads another collected $u$. When pairs remain, substitute $u:=C+u$ in the phase only (valid on the support of $C$), one \code!bsub! step each, stopping at the first lift that raises; report success when at least one applied.
-\item Otherwise, inside the scope \py!dyadic_columns()! and for a group of at least $\mathtt{COLUMN\_DIGITS}=8$ digits, try [Dyadic] as constraints (next paragraph).
+\item Otherwise, for a group of at least $\mathtt{COLUMN\_DIGITS}=8$ digits and inside the scope \py!dyadic_columns()!, try [Dyadic] as constraints (next paragraph).
 \item Otherwise find the least boundary variable $v$ that is a singleton monomial of $b_0$, in no other monomial of $b_0$, no constraint, and no amplitude exponent. When none exists, the low-digit rules do not apply. Otherwise drop the terms of the top digit $Y_{K-1}$ and substitute $v:=b_0+v$ in the phase. When that lift raises: if the lift could exceed $2^{20}$ terms (\py!_lift_bound! over the terms of $v$ without the top digit), restore the phase and do not apply; else the error propagates. On success add the constraint $b_0$, remove the top digit from the path, $k\mathrel{+}=2$, and record \code!hh_constraint! (on the top digit) and \code!bsub! (on $v$).
 \end{enumerate}
 
@@ -996,7 +996,7 @@ Remove $y$'s terms and atoms, add the two atoms, remove $y$, $k\mathrel{+}=2$, f
 \end{equation}
 Drop $y$'s terms and atoms, add the atoms $(0,RQ\vee NL)$, $(2,N(1+L))$ and $(-1,R(1+Q)L)$, remove $y$, fold; $k$ is unchanged. Trace \code!value!: $L$.
 
-\paragraph{[Average] on a context} (\code!average_ctx!). A path variable $y$ in the atoms and no constraint, with a quotient $Q$ (or no phase term, $Q=0$) free of path variables; every atom reading $y$ has exponent $F_0+yF_1$ with $F_0$ and $F_1$ free of path variables. Collect the \term{context}: the distinct nonconstant parts $C_1,\ldots,C_r$ of $Q$, the $F_0$, and the $F_1$; require $r\le4$ and every one of these polynomials to be $0$, $1$, some $C_i$, or $1+C_i$ (\py!ctx_value!). For each $N\in[0,2^r)$, with $v_b(N)$ the product of the bases whose exponent is $1$ at $y=b$ and $C=N$ (the bits of $N$, low bit first, as the values of the $C_i$), add the atom $\bigl((v_0(N)+(-1)^{Q(N)}v_1(N))/2,\,[C=N]\bigr)$. Remove $y$'s terms and atoms and $y$; $k\mathrel{+}=2$; fold. Trace: \code!value! $Q$, \code!values! the context.
+\paragraph{[Average] on a context} (\code!average_ctx!). A path variable $y$ in the atoms and no constraint, with a quotient $Q$ (or no phase term, $Q=0$) free of path variables; every atom reading $y$ has exponent $F_0+yF_1$ with $F_0$ and $F_1$ free of path variables. Collect the \term{context}: the distinct nonconstant parts $C_1,\ldots,C_r$ of $Q$, of each $F_0$, and of each $F_0+F_1$ (the exponents at $y=0$ and $y=1$); require $r\le4$ and every one of these polynomials to be $0$, $1$, some $C_i$, or $1+C_i$ (\py!ctx_value!). For each $N\in[0,2^r)$, with $v_b(N)$ the product of the bases whose exponent is $1$ at $y=b$ and $C=N$ (the bits of $N$, low bit first, as the values of the $C_i$), add the atom $\bigl((v_0(N)+(-1)^{Q(N)}v_1(N))/2,\,[C=N]\bigr)$. Remove $y$'s terms and atoms and $y$; $k\mathrel{+}=2$; fold. Trace: \code!value! $Q$, \code!values! the context.
 
 \subsection{The reduction strategy}
 
@@ -1117,12 +1117,12 @@ It denotes $\mathit{value}(x)=0$ off the support or off a row, and otherwise $\m
 When path variables remain, \py!residual_form(ps)! gives a form that identifies sums up to a renaming of path variables.
 
 \begin{definition}[Residual]\label{def:algebra-residual}
-A \py!Residual! (frozen dataclass) has \py!rows!, \py!raw! (the sorted constraints as sorted monomials when they have no pivots, else empty), \py!phase! (over the boundary and the renamed path variables $\max(\mathit{boundary})+1,\ldots$), \py!const!, \py!boundary!, and \py!paths! (the number of path variables). \py!same! compares all six fields.
+A \py!Residual! (frozen dataclass) has \py!rows!, \py!raw! (all constraints, sorted, as sorted monomials, when elimination leaves a constraint without a pivot; else empty), \py!phase! (over the boundary and the renamed path variables $\max(\mathit{boundary})+1,\ldots$), \py!const!, \py!boundary!, and \py!paths! (the number of path variables). \py!same! compares all six fields.
 \end{definition}
 
 \begin{algorithm}[\texttt{residual\_form(ps)}]\label{alg:algebra-residual}
 \begin{enumerate}
-\item A sum with atoms gives \py!None!. Eliminate the constraints: \py![None]! gives \py!None!; no pivots keeps them raw; otherwise substitute the rows into the phase.
+\item A sum with atoms gives \py!None!. Eliminate the constraints: \py![None]! gives \py!None!; a constraint left without a pivot keeps all constraints raw and gives no rows; otherwise substitute the rows into the phase.
 \item Fold $c\sqrt2^{\,k}$ and the constant phase term into the constant.
 \item Color the path variables by \emph{color refinement}: start with one color; in each of at most $|\mathit{path}|+1$ rounds, give each variable the signature (its color, the sorted list over its terms of (coefficient, the sorted non-path variables of the term, the sorted colors of the other path variables of the term)); rank the distinct signatures in sorted order as the new colors; stop when the number of colors no longer grows.
 \item When the product over color classes of the factorials of their sizes exceeds $\mathtt{RESIDUAL\_ORDERINGS}=5040$, return \py!None!.
@@ -1133,7 +1133,7 @@ A \py!Residual! (frozen dataclass) has \py!rows!, \py!raw! (the sorted constrain
 \subsection{Entries and comparison points}
 
 \begin{signature}
-\py!entry_at(ps, values) -> Cyclo!: assign the boundary values in the phase, constraints, and atoms; return $0$ when a constraint becomes \py!ONE!; reduce; return $0$ when zero or when a nonzero constraint remains; raise \py!PathSumUnsupported("<n> path variable(s) left at this entry")! when path variables remain; else $c\sqrt2^{\,k}e^{2\pi it}$ with $t$ the constant phase term.\\
+\py!entry_at(ps, values) -> Cyclo!: assign the boundary values in the phase, constraints, and atoms; return $0$ when a constraint becomes \py!ONE!; reduce; return $0$ when zero; raise \py!PathSumUnsupported("<n> path variable(s) left at this entry")! when path variables remain; return $0$ when a nonzero constraint remains; else $c\sqrt2^{\,k}e^{2\pi it}$ with $t$ the constant phase term.\\
 \py!entry_enumerated(ps, values, max_paths) -> Cyclo | None!: as \py!entry_at!, but sums exactly over every assignment of at most \code!max_paths! remaining path variables (skipping assignments that make a constraint \py!ONE!, multiplying in the atoms whose exponent becomes \py!ONE!); \py!None! when more remain.\\
 \py!rref(rows) -> list[tuple[int, set[int], int]] | None!: reduced row echelon form over $\mathbb{F}_2$ of rows (variable set, constant bit), columns ascending, as (pivot, other variables, constant); \py!None! when a row $0=1$ remains.\\
 \py!parity_difference(a, b) -> PhasePoly | None!: for two nonzero forms with equal rows, support, and atoms, the phase of $a$ minus that of $b$, parity terms lifted (a raising lift gives \py!None!), the shared rows substituted, and monomials zero on the support dropped; \py!None! otherwise.
@@ -1259,7 +1259,7 @@ certificate rounds (numfield) & $60\times6$ & check rounds, bisections per round
 \code!LIFT_ARRAY_ITEMS! (pathsum) & $48$ & fewest items of an array fold \\
 \code!FOLD_CACHE_TERMS! (pathsum) & $2^{20}$ & terms held by the fold cache \\
 \code!SUBSTITUTE_ARRAY_PAIRS! (pathsum) & $2^{15}$ & fewest pairs of an array substitution \\
-\code!SUBSTITUTE_CHUNK! (pathsum) & $2^{21}$ & pairs per array chunk \\
+\texttt{SUBSTITUTE\_\allowbreak{}CHUNK} (pathsum) & $2^{21}$ & pairs per array chunk \\
 \code!PIVOT_COST! (pathsum) & $2^{12}$ & largest cost of a first-pass [HH] pivot \\
 \code!COLUMN_DIGITS! (pathsum) & $8$ & fewest digits of [Dyadic] as constraints \\
 \code!_SYMBOLIC_DELTAS! (scalar) & $2^{13}$ & memoized deltas at a symbolic modulus \\

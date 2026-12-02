@@ -217,7 +217,7 @@ Each converts a piece by \py!diagram()! (any other non-diagram raises \py!AzxErr
 
 \section{Import Map}\label{sec:python-api-map}
 
-\Cref{tab:python-api-map} lists, per module, the public names an engine user needs. Every module raises its own error hierarchy (\code!XError!, with \code!XGrammarError! for malformed arguments and \code!XDomainError! for values outside the domain). The chapters given specify each module completely.
+\Cref{tab:python-api-map} lists, per module, the public names an engine user needs. Most modules raise their own error hierarchy (\code!XError!, usually with \code!XGrammarError! for malformed arguments and \code!XDomainError! for values outside the domain); \cref{app:errors} lists the exact classes of each module. The chapters given specify each module completely.
 
 \begin{xltabular}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.33\linewidth}X@{}}
 \toprule

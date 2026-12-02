@@ -28,7 +28,7 @@ Path & Contents \\
 \label{tab:dev-layout}
 \end{table}
 
-Every Python source file begins with a twelve-line Apache~2.0 license header.
+Every Python source file except \file{benchmarks/__init__.py} and the tool drivers in \file{benchmarks/tools/drivers/} begins with a twelve-line Apache~2.0 license header.
 
 \section{The Test Suite}\label{sec:dev-tests}
 
@@ -81,7 +81,7 @@ The script \texttt{python -m tests.\_trust\_mutations\_script [--quick] [OUT\_DI
 \item \emph{dimension}: the first dimension of the table increased by~1;
 \item \emph{source literal}: the scalar of the first diagram the parser returns doubled.
 \end{enumerate}
-Every exported proof or refutation of every example and battery file (\file{tests/data/trust/*.azx}, and \file{.trust_work/battery*.azx} when present) is then checked by Lean. A rejected export is \texttt{ok}. An accepted export is \texttt{wrong}, unless the accepted theorem depends on more \lean!unproved_*! axioms than the unmutated export, which makes it \texttt{ok}: the mutation surfaced as an unproved step. A mutation with nothing to act on, one that leaves the export unchanged, and one whose export falls back to the opaque form or fails are \texttt{unsupported}.
+Every exported proof or refutation of every example outside \file{examples/completeness/} and of every battery file (\file{tests/data/trust/*.azx} and \file{.trust_work/battery*.azx}, each when present) is then checked by Lean. A rejected export is \texttt{ok}. An accepted export is \texttt{wrong}, unless the accepted theorem depends on more \lean!unproved_*! axioms than the unmutated export, which makes it \texttt{ok}: the mutation surfaced as an unproved step. A mutation with nothing to act on, one that leaves the export unchanged, and one whose export falls back to the opaque form or fails are \texttt{unsupported}.
 
 \subsection{Test Files}\label{sec:dev-test-files}
 
@@ -121,7 +121,7 @@ The workflow \file{.github/workflows/ci.yml} runs on every push to the branches 
 \item \texttt{test}: on each of Python~3.12, 3.13, and 3.14 (without stopping the others when one fails), installs the package with the \texttt{dev} and \texttt{viz} extras and runs \texttt{pytest -m "" -n auto}, both tiers across all cores;
 \item \texttt{docs}: builds this manual with \texttt{latexmk} in a full \TeX{} Live installation (\cref{sec:dev-manual}) and fails on any \LaTeX{} error.
 \end{enumerate}
-The workflow \file{.github/workflows/lean.yml} builds the Lean library. It runs on every push to \texttt{main} and \texttt{dev} and on every pull request that changes a file under \file{archytaszx/lean/} or the workflow file itself; a newer run on the same Git reference cancels a running one. Its one job, \texttt{build}, on \texttt{ubuntu-latest} with a limit of 300 minutes, installs \tool{elan}{https://github.com/leanprover/elan} without a default toolchain, restores the directory \file{archytaszx/lean/.lake} from a cache keyed by the hashes of \file{lean-toolchain}, \file{lake-manifest.json} and \file{lakefile.toml} and of the library sources (any key with the same first part is accepted), runs \texttt{lake exe cache get} and \texttt{lake build ArchytasZX} in \file{archytaszx/lean} (printing the build wall time), and saves the cache in every case.
+The workflow \file{.github/workflows/lean.yml} builds the Lean library. It runs on every push to \texttt{main} and \texttt{dev} and on every pull request, in both cases only when a file under \file{archytaszx/lean/} or the workflow file itself changes; a newer run on the same Git reference cancels a running one. Its one job, \texttt{build}, on \texttt{ubuntu-latest} with a limit of 300 minutes, installs \tool{elan}{https://github.com/leanprover/elan} without a default toolchain, restores the directory \file{archytaszx/lean/.lake} from a cache keyed by the hashes of \file{lean-toolchain}, \file{lake-manifest.json} and \file{lakefile.toml} and of the library sources (any key with the same first part is accepted), runs \texttt{lake exe cache get} and \texttt{lake build ArchytasZX} in \file{archytaszx/lean} (printing the build wall time), and saves the cache in every case.
 
 \section{Tracing}\label{sec:dev-trace}
 

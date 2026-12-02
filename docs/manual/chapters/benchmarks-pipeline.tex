@@ -144,7 +144,7 @@ points.d\_min & 1 & Least $d$ drawn.\\
 points.d\_max & 2048 & Greatest $d$ drawn.\\
 points.distribution & "log\_uniform" & Read by no module; the draws are log-uniform.\\
 points.seed & 20261106 & Seed of the phase 2 draws.\\
-points.phase2\_extra\_failures & 32 & Cap on failed phase 2 draws per unit.\\
+points.phase2\_\allowbreak{}extra\_\allowbreak{}failures & 32 & Cap on failed phase 2 draws per unit.\\
 points.symbolic & true & Whether the symbolic version runs (outside $K$).\\
 stages.decide & true & Counted only in the wall limit of a run (\cref{sec:bench-launch}); decide always runs.\\
 stages.certificate & true & Run the proof-kernel certificate stage.\\
@@ -675,7 +675,8 @@ $n$ enters the circuit:
 
 A subject's \code{category} is one of \code{algorithm}, \code{code}, \code{protocol},
 \code{circuit} (else \py!ValueError!); \code{source} is a bibliography key of the algorithm's
-paper; \code{size_parameter} names what $n$ counts, or \code{None}; \code{dimension} is
+paper (the three GHZ subjects carry \code{greenberger1989ghz}, a key no bibliography of the
+repository defines, a known bug; the catalogue below cites the paper as \code{ghz1989beyond}); \code{size_parameter} names what $n$ counts, or \code{None}; \code{dimension} is
 \code{"general"} or a fixed integer; \code{restricted} lists clause tuples, each a restricted
 claim; \code{clifford} marks a Clifford subject. When \code{size_parameter} is \code{None} and
 the domain's $n_{\min}\neq n_{\max}$, the constructor replaces the domain's $n$ range by
@@ -714,7 +715,8 @@ general subject, always the fixed dimension otherwise; with $n$ = \code{nv} for 
 (\code{nv = None} raises \py!Unsupported("the circuit has no general form in n")!), \code{"n"}
 for a boxed form with a size parameter, else \code{None}. With \code{expand} and a concrete $n$,
 register counts and the scalar are evaluated at $n$. The $F$ edit, if any, is applied next;
-with \code{expand} the counts and scalar are then evaluated at $n$ and the fixed $d$.
+with \code{expand} the counts and scalar are then evaluated at $n$ and, when $d$ is an integer
+(\code{dv} or the fixed dimension), at $d$.
 
 \begin{algorithm}[\texttt{script}]\label{alg:bench-script}
 \begin{enumerate}
@@ -786,8 +788,9 @@ hexadecimal digits.
 \section{Shared builders of the catalogue}\label{sec:bench-helpers}
 
 The modules \file{\_*.py} of \file{benchmarks/subjects/} are not subjects; they provide gates,
-specification writers, and code constructions. \file{\_common.py} only re-exports the IR gates,
-\py!circuit!, \py!unrolled!, and the subject classes.
+specification writers, and code constructions. \file{\_common.py} only re-exports the IR gates other
+than \py!Unitary! and \py!Prepare!, \py!circuit!, \py!unrolled!, and the subject classes \py!Domain!,
+\py!Equation!, \py!SpecContext!, \py!Subject!.
 
 \subsection{Gates (\texttt{\_gates.py})}
 
@@ -853,7 +856,7 @@ $X$, CX, or MCX; \code{Z} or \code{Zd} with at least two wires as MCZ; anything 
 bit lists.
 
 \py!amm_subject(name, title, fn, note, clean=(), gates=())! builds subject
-\code{amm_<name>} (with \texttt{\^{}} and \code{-} removed from the name) of category
+\code{amm_<name>} (with \texttt{\^{}} removed from the name and \code{-} replaced by \code{_}) of category
 \code{circuit}, $d = 2$, one fixed equation \code{main}: the circuit is the file's gates after
 $\ket{0}$ on every ancilla (wires outside \code{.i}, and the \code{clean} inputs). The
 specification is either the defining \code{gates} after the same initializations, or, when
@@ -1067,7 +1070,7 @@ Subject & Name & Equations & $n$ & $d$ & Source\\
 \texttt{bacon\_\allowbreak{}shor\_\allowbreak{}family}${}^{\dagger}$ & Bacon-Shor code family & \texttt{encoding}\,[u] & $n\ge 2$ (grid side) & $2$ & \cite{bacon2006operator}\\
 \texttt{bit\_\allowbreak{}flip\_\allowbreak{}correction} & Bit-flip code correction & \texttt{errornone}\,[f], \texttt{error0}\,[f], \texttt{error1}\,[f], \texttt{error2}\,[f] & -- & $2$ & \cite{nielsen2010quantum}\\
 \texttt{bivariate\_\allowbreak{}bicycle\_\allowbreak{}code}${}^{\dagger}$ & Bivariate bicycle code & \texttt{encoding}\,[f] & -- & $2$ & \cite{bravyi2024high}\\
-\texttt{color\_\allowbreak{}code}${}^{\dagger}$ & Color code (6.6.6, torus) & \texttt{encoding}\,[f] & -- & $2$ & \cite{bombin2006topological}\\
+\texttt{color\_\allowbreak{}code}${}^{\dagger}$ & Colour code (6.6.6, torus) & \texttt{encoding}\,[f] & -- & $2$ & \cite{bombin2006topological}\\
 \texttt{cube\_\allowbreak{}code}${}^{\dagger}$ & [[8,3,2]] cube code & \texttt{encoding}\,[f], \texttt{transversal\_\allowbreak{}t}\,[fL] & -- & $2$ & \cite{campbell2016smallest}\\
 \texttt{dual\_\allowbreak{}rail\_\allowbreak{}code} & Dual-rail code & \texttt{main}\,[f] & -- & $2$ & \cite{knill2001scheme}\\
 \texttt{ea\_\allowbreak{}code} & Entanglement-assisted [[4,1,3;1]] code & \texttt{encoding}\,[f] & -- & $2$ & \cite{brun2006correcting}\\
@@ -1286,7 +1289,7 @@ coincident\_dims & When the circuit has wires of at least two dimension expressi
   $k(D_q - D_o)/D_q$ on each phase wire, $D_o$ the first other dimension; equal-where
   \texttt{\{dims\_equal: [...]\}}.\\
 scalar\_small\_one & Multiplies the scalar by $1+(d-1)(d-2)(d-3)(d-4)$ (general $d$; probe at
-  one $d\ge5$) or by $1+n(n-1)(n-2)(n-3)$ (boxed; probe at one $n\ge4$).\\
+  one $d\ge5$) or by $1+n(n-1)(n-2)(n-3)$ (boxed; probe at one $n\ge4$); equal-where \texttt{\{grid: oracle\}}.\\
 global\_phase & Multiplies the scalar by $e^{2\pi i/7}$; equal-where
   \texttt{\{up\_to\_global\_phase: true\}}.\\
 tiny\_phase & Appends \py!ZPhase! $\{1: 1/d^k\}$, $k$ = \code{false_set.tiny_k}, on each phase
@@ -1300,7 +1303,7 @@ box\_boundary & Boxed only: multiplies the scalar by $1 + 0^{(n - n_0)}$, $n_0$ 
 state\_not\_map & Prepends $Z$ on each unmeasured input; equal-where \texttt{\{input\_zero: q\}}.\\
 single\_entry & When every output is a single wire: appends a \py!PhaseFn! over the unmeasured
   single outputs with phase $1/2$ where every output is 1 (support that point only); parameter
-  \code{d_min = 2}. A product dimension above 18 decimal digits (the engine loader's numeral
+  \code{d_min = 2}; equal-where \texttt{\{outputs\_not\_all: 1\}}. A product dimension above 18 decimal digits (the engine loader's numeral
   bound) raises \py!TableUnsupported!, a subclass of both \py!NotApplicable! and
   \py!Unsupported!.\\
 wrong\_phase & Per top-level gate $X$, $Z$, \py!ZPhase!, \py!XPhase!, CX, CZ: $a\mapsto a+1$;
@@ -1309,12 +1312,12 @@ wrong\_phase & Per top-level gate $X$, $Z$, \py!ZPhase!, \py!XPhase!, CX, CZ: $a
 missing\_gate & Drops one top-level gate other than Init, Post, Discard, Measure, Swap, last
   first; refused when the interface changes.\\
 extra\_gate & Appends $X$ on each phase wire.\\
-swapped\_control\_target & Exchanges control and target of one top-level CX.\\
+swapped\_\allowbreak{}control\_\allowbreak{}target & Exchanges control and target of one top-level CX.\\
 off\_by\_one\_n & Size parameter and non-fixed form: unrolled, the circuit at $n+1$; boxed,
   every register count $c\mapsto c+1$ and every Chain or Tree whose count is a register count or
   \code{n} likewise.\\
-wrong\_dimension & General $d$: per wire touched only by single-wire gates, its dimension
-  $D\mapsto D+1$.\\
+wrong\_dimension & General $d$: per wire touched by no gate other than Init, Post, Discard,
+  Measure, $X$, $Z$, $F$, \py!ZPhase!, \py!XPhase!, its dimension $D\mapsto D+1$.\\
 \end{xltabular}
 
 Unless stated otherwise, a variant probes the \emph{small points}: the first three domain $n$
@@ -1754,8 +1757,8 @@ worker, builds the run record (\cref{tab:bench-run-record}), classifies it
 A check-once tool (published proofs) makes one check with $K=1$: the symbolic run when
 \code{points.symbolic}, the instance has a symbolic version, and the adapter's
 \code{symbolic_covered} accepts the subject; otherwise the adapter's \py!stated(inst, cfg)!
-point (phase \code{stated}); when that is \code{None}, the unit is unsupported with \code{the published proof's stated size lies outside the domain}. The unit record carries \code{K: 1} and
-\code{check_phase}.
+point (phase \code{stated}); when that is \code{None}, the unit is unsupported with \code{the published proof's stated size lies outside the domain}. The unit record carries \code{K: 1}, and
+\code{check_phase} when the check ran.
 \end{algorithm}
 
 \begin{algorithm}[Repeats]\label{alg:bench-repeats}
@@ -1807,7 +1810,7 @@ A unit record has \code{key}, \code{config}, \code{unit: true}, \code{equation},
 \texttt{\{point, outcome, stage, cause, cause\_message, key[, point\_invalid][, phase]\}}, phase 1
 or 2 for ladder and fill rows), \code{symbolic} (the symbolic row), \code{region_exhausted},
 \code{domain} (small domains), \code{unsupported} and \code{unsupported_code}, and for check-once
-units \code{K: 1} and \code{check_phase}.
+units \code{K: 1} and, when the check ran, \code{check_phase}.
 
 \subsection{Worker launch and memory caps}\label{sec:bench-launch}
 
@@ -2043,7 +2046,7 @@ not\_clifford\_t & " outside Clifford+T"\\
 not\_dizx\_clifford & " is not a DiZX Clifford gate"\\
 width\_mismatch & circuit and reference differ in width\\
 autoq\_amplitude & an amplitude outside sqrt2 powers and eighth turns\\
-states\_only & only states (every wire initialized, none post-selected)\\
+states\_only & only states (every wire initialised, none post-selected)\\
 zero\_state & the zero state\\
 no\_public\_release & symbolic n needs AutoQ-Para, which has no public release\\
 quantomatic\_bang\_boxes & symbolic n through Quantomatic's own !-boxes is not built\\
@@ -2124,10 +2127,10 @@ writing another doubled stop as \code{doubled.CODE}.
 \item An \code{unsupported} outcome: stage \code{generate} (ArchytasZX) or \code{prepare}
   (rivals), cause \code{unsupported.CODE} (the logged code, else \py!unsupported_code!).
 \item ArchytasZX (\cref{alg:bench-engine-cause}) or a rival (\cref{alg:bench-rival-cause}).
-\item With an $F$ record and a concrete $d$: the run's region is its point plus, for each free
-  axis, every value in $0,\dots,64$ ($d\ge1$). When the record is stale, a verdict outcome becomes
-  \code{invalid_point} with cause \code{false_record_mismatch}; when the pair is provably equal
-  (\py!equal_at! true) on the whole region, a verdict becomes \code{invalid_point} with cause
+\item With an $F$ record: when the record is stale, a verdict outcome becomes
+  \code{invalid_point} with cause \code{false_record_mismatch}; with a concrete $d$, the run's
+  region is its point plus, for each free axis, every value in $0,\dots,64$ ($d\ge1$), and when
+  the pair is provably equal (\py!equal_at! true) on the whole region, a verdict becomes \code{invalid_point} with cause
   \code{pair_equal_at_point}; when a float simulator's \code{max_rel_diff} is below
   $10^{-6}$, a verdict becomes \code{invalid_point} with cause
   \code{break_below_float_tolerance}. Stale or equal-region runs are flagged
@@ -2280,7 +2283,8 @@ points & One row per (equation, version, tool, $n$, $d$); untraced runs are left
 units & Per unit record: \code{equation}, \code{tool}, \code{subject}, \code{category},
   \code{truth}, \code{kind}, \code{K}, \code{successes}, \code{K_reached}
   (\code{successes == K}), \code{region_exhausted}, \code{unsupported}, \code{frontier} (the
-  failures), \code{n_max_ok} and \code{d_max_ok} (largest ok concrete point).\\
+  failures), \code{n_max_ok} and \code{d_max_ok} (the largest $n$ and the largest $d$ over the ok
+  concrete points, taken separately).\\
 counts & Points per (\code{category}, \code{version}, \code{tool}, \code{set} S/F, \code{kind},
   \code{n_bin}, \code{d_bin}), tket excluded: \code{points} (scored), \code{proved} (S ok),
   \code{refuted} (F ok), \code{wrongly_refuted}, \code{wrongly_accepted}, and one column per
@@ -2327,7 +2331,7 @@ otherwise (an unknown tool takes the last position). Every $n$ axis plots $n+1$ 
 \normalfont File & Content\\
 \midrule\endfirsthead
 \bottomrule\endfoot
-time\_<stage>\_in\_<axis> & For stages decide, certificate, lean\_export, lean\_check and axes
+time\_\allowbreak{}<stage>\_\allowbreak{}in\_\allowbreak{}<axis> & For stages decide, certificate, lean\_export, lean\_check and axes
   $n$, $d$: four panels (categories), S points of concrete versions, per tool one faint line per
   equation (alpha 0.18) and the median over equations in bold with markers; log-log; written
   only when some panel has data.\\
@@ -2350,7 +2354,7 @@ The run prints \code{plots -> DIR}.
 \section{Reclassification}\label{sec:bench-reclassify}
 
 \code{python -m benchmarks.reclassify RAW_DIR FALSE_SET OUT_JSONL [--journal] [--annotate-seconds S] [--jobs J]} (defaults $S=10$, $J=4$) reclassifies logged runs without
-running anything. It refuses an output inside \code{RAW_DIR} and never writes there.
+running anything. It refuses an output file directly in \code{RAW_DIR}.
 
 \begin{algorithm}[Reclassification]
 \begin{enumerate}
@@ -2361,7 +2365,7 @@ running anything. It refuses an output inside \code{RAW_DIR} and never writes th
   \code{cause}, \code{cause_message}, \code{raw_outcome}, \code{point_invalid}; with
   \code{--journal}, set \code{journal_oom_kill} when \py!journal_oom! holds; apply the adapter's
   \code{rederive} hook when it has one; classify by \py!reclassify_record!. Unit records pass
-  unchanged, except that the units of check-once tools are recomputed with $K=1$ and
+  unchanged, except that the supported units of check-once tools are recomputed with $K=1$ and
   \code{successes} 1 when some ok run of the unit exists (a symbolic run counts only when the
   adapter's \code{symbolic_covered} accepts the subject).
 \item Write every record as one JSON line to \code{OUT_JSONL}; print per tool
@@ -2434,8 +2438,10 @@ temporary directory), the scope \code{<SLURM_JOB_ID>-<SLURM_ARRAY_TASK_ID>} unde
 \code{local}; a check retries every 0.5\,s until a slot is free.
 
 \py!cap_mb(fraction, budget)! is $\min(\lfloor \mathit{fraction}\cdot T\rfloor, \lfloor 5120 +
-\mathit{budget}\rfloor)$ MiB. Every attempt runs under a \py!memcap.Cap! of that size (tag
-\code{lean}, swap allowed) by the chosen mechanism (\cref{sec:bench-memcap}).
+\mathit{budget}\rfloor)$ MiB. Every attempt builds a \py!memcap.Cap! of that size (tag
+\code{lean}, swap allowed) and runs its command through the cap's \py!command! and \py!preexec!
+(\cref{sec:bench-memcap}); it never calls the cap's \py!watch!, so under the \code{watchdog}
+mechanism the cap is not enforced and only the budget watcher limits the check (a known bug).
 \py!cgroups()! is \py!memcap.systemd_ok()!; \py!scoped(cmd, fraction, budget)! wraps a command
 in a systemd scope of \py!cap_mb! when systemd is usable (the check itself uses the cap).
 
@@ -2446,7 +2452,7 @@ in a systemd scope of \py!cap_mb! when systemd is usable (the check itself uses 
 \item Read the source; record \code{file_bytes}, \code{file_lines}, \code{final_theorem} (the
   last \code{theorem}/\code{lemma} name, qualified by the enclosing \code{namespace}s),
   \code{statement_level}, and \code{unproved_declared} (lines starting \code{axiom unproved_}).
-\item When a header line (before the last \code{import} line) is exactly \code{import ArchytasZX}, first make the \emph{light} attempt on the source with that line replaced by
+\item When a header line (up to and including the last \code{import} line) is exactly \code{import ArchytasZX}, first make the \emph{light} attempt on the source with that line replaced by
   \code{import ArchytasZX.Light}. When it is not \code{accepted}, or the final theorem's axioms
   were not printed, make the \emph{full} attempt on the source as written. The result is the last
   attempt's, with \code{lean_import} (\code{light} or \code{full}) and \code{lean_attempts}, one
@@ -2558,8 +2564,8 @@ child, and exits with the child's code ($128+N$ for a signal $N$).
 \file{benchmarks/} without \file{\_\_pycache\_\_}, \file{*.pyc}, \file{.venvs}, \file{results},
 \file{plots}, and \file{slurm}; the subdirectories \file{raw}, \file{aggregate},
 \file{environment}, and \file{configs} of the results directory and its \file{false_set.json},
-under \file{OUT_DIR/results/}; the plot directory as \file{OUT_DIR/plots}; and the file
-the files \file{benchmarks-pipeline.tex} and \file{benchmarks-tools.tex} of \file{docs/manual/chapters} into \file{OUT_DIR/docs/}. It prints \code{anc -> DIR}.
+under \file{OUT_DIR/results/}; the plot directory as \file{OUT_DIR/plots}; and the files
+\file{benchmarks-pipeline.tex} and \file{benchmarks-tools.tex} of \file{docs/manual/chapters} into \file{OUT_DIR/docs/}. It prints \code{anc -> DIR}.
 
 \section{The Slurm profile}\label{sec:bench-slurm}
 
@@ -2614,4 +2620,5 @@ environment, and false-set temporary file names, Lean slot scope), \code{SLURM_M
 (the batch file), every \code{SLURM_*} variable (the environment record), and the suite's own
 \code{BENCH_MEMORY_MB}, \code{BENCH_MEMCAP}, \code{BENCH_MEMCAP_WORKER}, \code{BENCH_WORKER_STEP},
 \code{BENCH_CGROUP_PARENT}, \code{BENCH_SPAN_FILE}, \code{BENCH_LEAN_SLOTS},
-\code{BENCH_LEAN_BUDGET_MB}, \code{BENCH_JOBS}, and \code{ARCHYTASZX_TRACE}.
+\code{BENCH_LEAN_BUDGET_MB}, \code{BENCH_JOBS}, \code{BENCH_VENVS}, \code{BENCH_COQ_HOME}
+(\cref{sec:bench-tools-published}), and \code{ARCHYTASZX_TRACE} (set by the worker for the engine).

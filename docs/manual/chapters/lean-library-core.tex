@@ -130,13 +130,16 @@ The engine's checker \py|check(source, path, timeout=1800)| in
   \py|(False, stdout + stderr)|; then run \code|lake env lean <absolute path>| there and return
   \py|(exit code = 0, stdout + stderr)|.
 \end{enumerate}
-Each subprocess has the time limit \py|timeout| seconds. The repository's continuous integration
-does not build the Lean library.
+Each subprocess has the time limit \py|timeout| seconds. The main continuous-integration workflow
+(\file{ci.yml}) does not build the Lean library; a separate workflow (\file{lean.yml}) runs
+\code|lake exe cache get| and \code|lake build ArchytasZX| on pushes to \code|main| and \code|dev|,
+and on pull requests, that change \file{archytaszx/lean}.
 
 \paragraph{File conventions.} Every module starts with the comment block
 \code|Copyright 2026 Arkhip A. Dmitriev / Licensed under the Apache License, Version 2.0.|, then its
 imports, then a module docstring \code|/-! ... -/| headed by a Markdown title, then
-\lean|namespace ArchytasZX|. Docstrings \code|/-- ... -/| state what each declaration is.
+\lean|namespace ArchytasZX|; \texttt{Light}, which has no declarations, has an untitled docstring
+and no namespace. Docstrings \code|/-- ... -/| state what each declaration is.
 
 \subsection{Trust base}\label{sec:lean-core-trust}
 
@@ -155,9 +158,9 @@ imports, then a module docstring \code|/-! ... -/| headed by a Markdown title, t
   \lean|MetaM| and attach them with \lean|@[implemented_by]| to the elaboration-time functions that
   enumerate chain states; these functions run while a proof is elaborated, and the proof terms they
   help produce are checked by the kernel. No module of this chapter uses \lean|unsafe|.
-\item \textbf{Noncomputable definitions.} Every definition with a complex or real value (tensor
-  entries, sums, evaluations) is \lean|noncomputable|; theorems about them are proved, never
-  evaluated.
+\item \textbf{Noncomputable definitions.} Every definition whose value involves real or complex
+  analysis (\lean|ex|, \lean|om|, \lean|fou|, the spider entries, sums, evaluations) is
+  \lean|noncomputable|; theorems about complex values are proved, never evaluated.
 \end{itemize}
 
 \subsection{Module structure}\label{sec:lean-core-modules}
@@ -168,7 +171,7 @@ direct imports, its line count, its number of top-level theorems and of top-leve
 \lean|unsafe| definitions not counted), and the chapter that specifies it.
 Imports from Mathlib are counted, not named, except in \texttt{Net}, which carries all 43
 Mathlib imports of the foundation. The library has 84{,}652 lines, 4{,}370 top-level theorems and
-2{,}066 top-level definitions. \texttt{Light} has no declarations: it imports 97 of the 98 modules that import neither \texttt{Cyclo} nor \texttt{NumField} directly or indirectly, all but \texttt{NetRelabel}; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
+2{,}066 top-level definitions. \texttt{Light} has no declarations: it imports 97 of the 98 modules outside the import cone of \texttt{Cyclo} and \texttt{NumField} (the cone counting those two modules), all but \texttt{NetRelabel}; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
 of this chapter.
 
 {\small
@@ -251,7 +254,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{Hopf} & Bialgebra & 245 & 10 & 0 & C \\
 \texttt{Induct} & NodeBox & 299 & 15 & 5 & B \\
 \texttt{Iso} & Net & 156 & 7 & 5 & C \\
-\texttt{Light} & Net, Iso, Rules, Closed, ZXRules, Bialgebra, Hopf, WRules, WAssoc, WFuse, Connective, WZ, Bundle, Unfuse, FuseB, SymNet, SymChunk, SymHint, SymF2, SymF2Chain, SymF2Bridge, DiagramBridge, Port, Assume, EqualLabs, Completeness, Weights, Diagram, Expand, Bridge, ChainBox, Elim, Digits, ExpandFacts, Relabel, PortBox, Gather, Split, NodeBox, Induct, BoxFree, Positional, Tower, NodeVal, NodeBridge, Pin, NetDigits, FamBridge, FamCheck, Order, OrderK, FamK, BoxedBridge, Linked, LinkedPeel, LinkedSlide, LinkedRegroup, LinkedSplit, LinkedForm, LinkedGhost, LinkedSplice, LinkedFirst, LinkedDropX, LinkedRead, Mixed, ChainInduct, ChainLink, ChainEvery, Periodic, PeriodicChain, ChainMixed, ChainLabel, ChainForm, ChainBridge, ChainFam, ChainPair, TreeInduct, PhaseMap, ChainNode, PairBox, PairNet, PairEval, PairFam, AdderFam, PairSum, Sym, SymCanon, SymNorm, AdderFamEnv, FamDiagram, FamDraperExpand, FamDraperSpec, FamExpandEq, FamFcaExpand, FamFcaSpec, LinkedMerge, LinkedPair & 106 & 0 & 0 & B \\
+\texttt{Light} & Net, Iso, Rules, Closed, ZXRules, Bialgebra, Hopf, WRules, WAssoc, WFuse, Connective, WZ, Bundle, Unfuse, FuseB, SymNet, SymChunk, SymHint, SymF2, SymF2Chain, SymF2Bridge, DiagramBridge, Port, Assume, EqualLabs, Completeness, Weights, Diagram, Expand, Bridge, ChainBox, Elim, Digits, ExpandFacts, Relabel, PortBox, Gather, Split, NodeBox, Induct, BoxFree, Positional, Tower, NodeVal, NodeBridge, Pin, NetDigits, FamBridge, FamCheck, Order, OrderK, FamK, BoxedBridge, Linked, LinkedPeel, LinkedSlide, LinkedRegroup, LinkedSplit, LinkedForm, LinkedGhost, LinkedSplice, LinkedFirst, LinkedDropX, LinkedRead, Mixed, ChainInduct, ChainLink, ChainEvery, Periodic, PeriodicChain, ChainMixed, ChainLabel, ChainForm, ChainBridge, ChainFam, ChainPair, TreeInduct, PhaseMap, ChainNode, PairBox, PairNet, PairEval, PairFam, AdderFam, PairSum, Sym, SymCanon, SymNorm, AdderFamEnv, FamDiagram, FamDraperExpand, FamDraperSpec, FamExpandEq, FamFcaExpand, FamFcaSpec, LinkedMerge, LinkedPair & 106 & 0 & 0 & C \\
 \texttt{Linked} & Relabel & 515 & 10 & 23 & S \\
 \texttt{LinkedDropX} & LinkedGhost & 302 & 14 & 4 & S \\
 \texttt{LinkedFirst} & LinkedSplice & 656 & 42 & 7 & S \\
@@ -428,7 +431,8 @@ The library mirrors the engine's data in three layers.
   the constructor of the same name. \lean|I| is the bare wire. \lean|ZW| and \lean|XW| are the
   Z and X spiders with arbitrary complex coefficients, the engine's weighted Z box and its X
   counterpart. \lean|ZB|, \lean|XB|, \lean|WB| and \lean|Bun| carry \bbox{} families: spiders whose
-  last ports bundle copies, and copies of a generator along a multiplicity. The discard $G$ has no
+  last ports bundle copies, and copies of a generator along a multiplicity. \lean|ZP dx dy c| is the pair phase
+  $e^{2\pi i\,c\,x\,y/M}$ on two legs. The discard $G$ has no
   constructor; a diagram with discards is held as its purification (\cref{sec:lean-core-mixed}).
 \item \textbf{Diagrams.} \lean|Diagram| (\cref{sec:lean-core-diagram}) is the engine's diagram
   as data, with ports, wires, boundary and \bboxes; \lean|DEqual_iff| equates diagram equality with
@@ -437,14 +441,16 @@ The library mirrors the engine's data in three layers.
   conclusion is a \lean|LocalEq| between the rule's two sides. \Cref{tab:lean-core-rulemap} lists
   the engine rule names (keys of the exporter's dispatch table \py|_RULES| in
   \module{archytaszx.semantics.lean_net}) with the lemmas their steps invoke. A rule step becomes
-  \lean|iso| into the shape $C\mathbin{+\!\!+}L$, then \lean|rewrite| with the rule's lemma, then
+  \lean|isoB| into the shape $C\mathbin{+\!\!+}L$, then \lean|rewrite| with the rule's lemma, then
   \lean|wire_elim| for each bare wire the step leaves.
 \end{enumerate}
 
 {\small
 \begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{6.9cm}>{\raggedright\arraybackslash}X@{}}
 \caption{Engine rules and the lemmas their exported steps invoke (module in parentheses). A
-converse rule not listed invokes its forward rule's lemma under
+converse rule that is not a key of \py|_RULES| is exported as the symmetric (\lean|Equal.symm|) of
+a step of its forward rule (\py|_through_forward|); \code|w_z_effect_converse| and
+\code|wz_bialgebra_converse| invoke \lean|wZEffect|, \lean|wzBialgebra| under
 \lean|LocalEq.symm'|.}\label{tab:lean-core-rulemap}\\
 \toprule
 Engine rule & Lemmas \\
@@ -474,7 +480,7 @@ Engine rule & Lemmas \\
 \code|connective_inverse|, \code|connective_inverse_bind_first| & \lean|connInverse|, \lean|connInverseBind| (Connective) \\
 \code|wz_bialgebra|, \code|zxw_bzw_converse| & \lean|wzBialgebra| (WZ) \\
 \code|port_box_unfusion| & \lean|unfuseZB|, \lean|unfuseXB|, \lean|unfuseXBi| (Unfuse) \\
-\code|zxw_s2|, \code|zxw_s2_pink| & \lean|identityZ|, \lean|identityX| (Rules), \lean|identityXZ| (Weights) \\
+\code|zxw_s2|, \code|zxw_s2_pink| & \lean|identityZ|, \lean|identityX| (Rules), \lean|identityXZ| (Weights), \lean|zPerm| (Completeness) \\
 \code|zxw_s1| & \lean|zcFusionN| (Weights) \\
 \code|zxw_sym|, \code|qf_w_sym| (and converses) & \lean|wPerm| (Completeness) \\
 \code|zxw_aso| (and converse) & \lean|wAso| (Completeness) \\
@@ -488,13 +494,13 @@ Engine rule & Lemmas \\
 \code|zxw_ta|, \code|zxw_bsj|, \code|zxw_k1|, \code|zxw_d1| & \lean|zxwTA|, \lean|zxwBsj|, \lean|kOne|, \lean|zxwD1| (Weights) \\
 \code|x_spider_definition|, \code|zxw_h1| & \lean|xDef|, \lean|xDefT|, \lean|kjNeg|, \lean|xDefW| (Weights) \\
 \code|binder_definition| & \lean|bindDef|, \lean|bindDef0|, \lean|bindDefP| (Weights) \\
-\code|zxw_vw|, \code|zxw_zv|, \code|zxw_va|, \code|zxw_kz|, \code|zxw_ww|, \code|zxw_hd| (and converses) & \lean|zxwVW|, \lean|zxwZV|, \lean|zxwVA|, \lean|zxwKZ|, \lean|zxwWW|, \lean|zxwHD| (Weights) \\
-\code|qf_mw|, \code|qf_e|, \code|qf_k0|, \code|qf_d1|, \code|qf_va|, \code|qf_hd|, \code|qf_ww|, \code|qf_dd|, \code|qf_bzw|, \code|qf_dzx|, \code|qf_ta|, \code|qf_s1| (and converses) & \lean|qfMW|, \lean|qfE|, \lean|qfK0|, \lean|qfD1|, \lean|qfVA|, \lean|qfHD|, \lean|qfWW|, \lean|qfDD|, \lean|qfBZW|, \lean|qfDZX|, \lean|qfTA|, \lean|qfS1|, \lean|qfS1c| (Weights) \\
+\code|zxw_vw|, \code|zxw_zv|, \code|zxw_va|, \code|zxw_kz|, \code|zxw_ww|, \code|zxw_hd| (the last four with converses) & \lean|zxwVW|, \lean|zxwZV|, \lean|zxwVA|, \lean|zxwKZ|, \lean|zxwWW|, \lean|zxwHD| (Weights) \\
+\code|qf_mw|, \code|qf_e|, \code|qf_k0|, \code|qf_d1|, \code|qf_va|, \code|qf_hd|, \code|qf_ww|, \code|qf_dd|, \code|qf_bzw|, \code|qf_dzx|, \code|qf_ta|, \code|qf_s1| (\code|qf_d1|, \code|qf_va|, \code|qf_hd|, \code|qf_ww| with converses) & \lean|qfMW|, \lean|qfE|, \lean|qfK0|, \lean|qfD1|, \lean|qfVA|, \lean|qfHD|, \lean|qfWW|, \lean|qfDD|, \lean|qfBZW|, \lean|qfDZX|, \lean|qfTA|, \lean|qfS1|, \lean|qfS1c| (Weights) \\
 \end{xltabular}
 }
 
-Besides the rule lemmas, the exporters use: \lean|iso|, \lean|iso_scalar| (\texttt{Iso}) to reorder
-nodes and rename summed labels; \lean|rewrite| and \lean|Equal.trans|, \lean|Equal.mul_trans|,
+Besides the rule lemmas, the exporters use: \lean|isoB| (\texttt{Bundle}) and, in the path-sum exporters,
+\lean|iso| (\texttt{Iso}) to reorder nodes and rename summed labels; \lean|rewrite| and \lean|Equal.trans|, \lean|Equal.mul_trans|,
 \lean|Equal.rescale| (\texttt{Net}) to chain steps; \lean|wire_elim| (\texttt{Rules}) to remove bare
 wires; \lean|bunI| (\texttt{FuseB}) and \lean|wFuseZ| (\texttt{WFuse}) for copied bare wires and W
 fusion over bundled ports; \lean|netCoef| and \lean|root_unique| (\texttt{NumField}) for spider
@@ -768,7 +774,7 @@ Under the hypotheses of \lean|frame| with $k_L=1$, $k_R=k$, and $s'=s k$:
 
 \begin{example}[A local equation in context]
 The cap lemma (\cref{sec:lean-core-zxrules}) states
-\lean|LocalEq E [⟨.Z,[w],[],dz,a⟩, ⟨.X,[],[w],dz,b⟩] [w] [] [] iface 1 (rt d)|: a phaseless Z
+\lean|LocalEq E [⟨.Z,[w],[],dz,a⟩, ⟨.X,[],[w],dz,b⟩] [w] [] [] iface 1 (rt (E.dimv dz))|: a phaseless Z
 state on label $w$ followed by a phaseless X effect on $w$, summed over $w$, is the empty network
 times $\sqrt d$. With a context $C$ that does not mention $w$, \lean|rewrite| with $k=\sqrt d$ turns
 $s\cdot(C\mathbin{+\!\!+}L)$ into $(s\sqrt d)\cdot C$, the summed label list losing $w$.
@@ -878,11 +884,11 @@ the Mathlib module \nolinkurl{Mathlib.RingTheory.RootsOfUnity.Complex}):
 Let a network have nodes $ns_1\mathbin{+\!\!+}\langle\mathtt{I},[a],[b],dz,0\rangle{::}ns_2$, summed
 labels \lean|int| and boundary \lean|bnd|, with $b\in\mathit{int}$, $a\ne b$, $a\in\mathit{int}\cup\mathit{bnd}$
 and both $a$ and $b$ of dimension index $dz$. Then for every $s$
-\[
-  \mathtt{Equal}\;E\;s\;\langle ns_1\mathbin{+\!\!+}\mathtt{I}_{a,b}{::}ns_2,\;\mathit{int},\;\mathit{bnd}\rangle
+\begin{multline*}
+  \mathtt{Equal}\;E\;s\;\langle ns_1\mathbin{+\!\!+}\mathtt{I}_{a,b}{::}ns_2,\;\mathit{int},\;\mathit{bnd}\rangle\\
   \;s\;\langle(ns_1\mathbin{+\!\!+}ns_2).\mathrm{map}(\mathrm{rename}(\mathrm{ren}[(b,a)])),\;
   \mathit{int}.\mathrm{erase}\,b,\;\mathit{bnd}\rangle:
-\]
+\end{multline*}
 the wire is removed and its summed end $b$ is renamed to $a$ everywhere.
 \end{theorem}
 
@@ -1215,7 +1221,8 @@ $p_z$ and $q$ are phaseless and $d>0$.
 The engine's rule library for the complete ZXW axiom sets of \citet{poor2023zxw} (cited in the code
 as [P1]) and of the qufinite ZXW calculus of \citet{wang2023qufinitezxw} ([P2], building on
 \citet{wang2021qufinite}) is \module{archytaszx.rewrite.rules_axioms}. Three modules state its rules:
-\texttt{Completeness} for the rules that are permutations or reuse an earlier lemma, \texttt{Paper}
+\texttt{Completeness} for the rules no earlier lemma states that need no coefficient vectors
+(permutations, \lean|wAso| by \lean|wFusion|, and \lean|kCopy|), \texttt{Paper}
 for the generators in the papers' own conventions, and \texttt{Weights} for everything else.
 Docstrings tag each lemma with the paper and the rule's label in it, for example ``[P1] (Aso)'' or
 ``[P2] (2.8)''.
@@ -1294,9 +1301,9 @@ summed labels, then one or more \lean|LocalEq| rule lemmas. Its construction sch
 \item A rule's sides are given as node lists built by small definitions over records of labels
   (structures \lean|HdC|, \lean|ZhdC|, \lean|WwG|, \lean|WwC|, \lean|QwC|, \lean|MixL|,
   \lean|DzC|, \lean|TaC|; list builders \lean|chainNodes|, \lean|chain2Nodes|, \lean|multNodes|,
-  \lean|vNodes|, \lean|vaNodes|, \lean|kzNodes|, \lean|hdNodes|, \lean|zhdNodes|, \lean|wwLeft|,
+  \lean|vNodes|, \lean|vaNodes|, \lean|kzNodes|, \lean|hdNodes|, \lean|zhdNodes|, \lean|WwG.node|, \lean|wwLeft|,
   \lean|wwRight|, \lean|qwRight|, \lean|MixL.nodes|, \lean|mixNodes|, \lean|mix3Nodes|,
-  \lean|dzNodes|, \lean|taNodes|, \lean|qddP|) and summed-label builders (\lean|chainLabs|,
+  \lean|dzInNodes|, \lean|dzOutNodes|, \lean|dzNodes|, \lean|taNodes|, \lean|qddP|) and summed-label builders (\lean|chainLabs|,
   \lean|chain2Labs|, \lean|vLabs|, \lean|hdInt|, \lean|zhdInt|, \lean|mixLabs|, \lean|mix3Labs|,
   \lean|dzInLabs|, \lean|dzOutLabs|, \lean|dzLabs|, \lean|taLabs|), so one lemma covers every
   arity: a list of chains, multipliers or legs of any length.
@@ -1315,8 +1322,8 @@ Four combinators on local equations serve the exporter:
 \lean|LocalEq.trans'| (chaining two equations with scalars $1,1$), \lean|LocalEq.symm'| (swapping
 sides with their scalars), \lean|LocalEq.flip'| (from $L=s\cdot R$ with $s\ne0$ and $t=s^{-1}$,
 $R=t\cdot L$), and \lean|LocalEq.idR|, \lean|LocalEq.idL|: from an equation with scalars $1,1$, an
-interface label $x$ not summed, a label $a\ne x$ summed on neither side and absent from the right
-side's labels, both of index $dz$, and a phaseless $ph$, the right side $R$ with $x$ renamed to $a$
+interface label $x$ not summed on the right, a label $a\ne x$ not summed on the right and absent
+from the right side's labels (\lean|LocalEq.idL| mirrors this on the left), both of index $dz$, and a phaseless $ph$, the right side $R$ with $x$ renamed to $a$
 followed by the identity spider $\langle Z,[p],[q],dz,ph\rangle$ ($\{p,q\}=\{x,a\}$), summed over
 $iR\mathbin{+\!\!+}[a]$, is still equal to the left side (\lean|idL| does the same on the left).
 
@@ -1352,7 +1359,8 @@ $iR\mathbin{+\!\!+}[a]$, is still equal to the left side (\lean|idL| does the sa
 
 \paragraph{Rule lemmas.} \Cref{tab:lean-core-weights} lists every \lean|LocalEq| lemma of
 \texttt{Weights} with the rule it states. Each conclusion is \lean|LocalEq E L iL R iR iface 1 s|
-(or $s,1$ where noted) with the scalar $s$ given by a hypothesis.
+(or $s,1$ where noted); $s$ is $1$, a fixed power of $\sqrt d$, or a scalar fixed by a
+hypothesis.
 
 {\small
 \begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X@{}}
@@ -1442,12 +1450,15 @@ entry); \lean|mix3_ok| (the three-leg form of \lean|mix_ok| under \lean|Mix3OK|)
 chain's contribution at $0$ and at $d-1$); \lean|wwLeftVal|, \lean|wwRightVal|, \lean|wwRows_val|,
 \lean|wwRows_reads|, \lean|qwRightVal|, \lean|sum_tW_zero|, \lean|sum_tW_hot|.
 
-\paragraph{Side conditions.} Every rule lemma of \texttt{Weights} carries, besides the coefficient
-hypotheses, the structural hypotheses of the lemmas of \cref{sec:lean-core-zxrules}: the legs of
+\paragraph{Side conditions.} A rule lemma of \texttt{Weights} carries, besides the coefficient
+hypotheses, those of the following structural hypotheses of the lemmas of
+\cref{sec:lean-core-zxrules} it needs: the legs of
 each node as explicit lists (\lean|hl : m.outs ++ m.ins = [o]| and the like), the dimension index
 of each label (\lean|labIdx E.labs x = dz|), the interface labels in \lean|iface|, the distinctness
-of the named labels (\lean|List.Nodup| of a listed tuple), $d>0$, and the phaselessness of every
-plain dot. The exporter proves these hypotheses with \lean|rfl|, \lean|decide| or \lean|simp|.
+of the named labels (\lean|List.Nodup| of a listed tuple), $d>0$ (or $d>1$), and the
+phaselessness of every plain dot. The exporter proves these hypotheses with \lean|rfl| and its
+tactic macros \lean|chk| (\lean|decide|) and \lean|pos| (\lean|simp| with \lean|omega| or
+\lean|positivity|).
 
 %======================================================================
 \section{Rules with bundled ports (\texttt{Unfuse}, \texttt{FuseB}, \texttt{WFuse})}\label{sec:lean-core-bundled}
@@ -1682,7 +1693,8 @@ Scalar lemmas writing constants as powers of $\omega_M$:
 
 \subsection{\texttt{GaussSign}: the sign of the quadratic Gauss sum}
 
-For odd $p$ with $h=(p-1)/2$, the quadratic Gauss sum $G=\sum_{k<p}\left(\frac kp\right)\zeta_p^k$
+For an odd prime $p$ with $h=(p-1)/2$ (for other odd $p$ the module takes both facts below as
+hypotheses), the quadratic Gauss sum $G=\sum_{k<p}\left(\frac kp\right)\zeta_p^k$
 satisfies $G^2=(-1)^hp$ and the classical product formula
 $G=\prod_{j<h}(\zeta^{2j+1}-\zeta^{-(2j+1)})$~\cite{berndt1998gauss,landsberg1893gauss}. The module
 derives the sign from these two facts.
@@ -1724,15 +1736,15 @@ of real and imaginary parts.
   \lean|near_int|.
 \item Exponentials: \lean|cosT A n| $=\sum_{k<n}(-1)^kA^{2k}/(2k)!$ and
   \lean|sinT A n| $=\sum_{k<n}(-1)^kA^{2k+1}/(2k+1)!$; \lean|partial_eq|, \lean|partial_re_im| (the
-  partial exponential series of $Ai$ up to degree $2n$ is $\mathrm{cosT}+i\,\mathrm{sinT}$);
+  partial exponential series of $Ai$ below degree $2n$ is $\mathrm{cosT}+i\,\mathrm{sinT}$);
   \lean|near_exp|: for $n>0$, $|a-A|\le\varepsilon$ and $|A|\le1$,
   \[\mathrm{Near}\Bigl(e^{ai},\ \mathrm{cosT}(A,n),\ \mathrm{sinT}(A,n),\
   2\Bigl(\varepsilon+|A|^{2n}\frac{2n+1}{(2n)!\,2n}\Bigr)\Bigr).\]
 \item Phase bridges: \lean|ex_eq_exp| ($\mathrm{ex}(g)=e^{(2\pi g)i}$), \lean|ex_pow_eight|
   ($\mathrm{ex}(g)=\mathrm{ex}(g/8)^8$), \lean|om_eq_ex| ($\omega_m^e=\mathrm{ex}(e/m)$), \lean|ex_inv|,
   \lean|ex_zpow|, \lean|ex_npow|, \lean|rt_inv_ofReal|.
-\item Real balls: \lean|sqrt_near|, \lean|nearR_sqrt| ($0\le m-\delta$, $(m-\delta)^2\le p\le(m+\delta)^2$
-  give $|\sqrt p-m|\le\delta$); \lean|inv_near|, \lean|nearR_inv| ($0<m-\delta$, $1/(m-\delta)\le m'+\delta'$,
+\item Real balls: \lean|sqrt_near|, \lean|nearR_sqrt| ($0\le\delta$, $0\le m-\delta$, $(m-\delta)^2\le p\le(m+\delta)^2$
+  give $|\sqrt p-m|\le\delta$); \lean|inv_near|, \lean|nearR_inv| ($|x-m|\le\delta$, $0<m-\delta$, $1/(m-\delta)\le m'+\delta'$,
   $m'-\delta'\le1/(m+\delta)$ give $|x^{-1}-m'|\le\delta'$); \lean|pi_near|, \lean|nearR_pi|:
   $|\pi-3.14159265358979323846|\le10^{-20}$ (from Mathlib's \nolinkurl{Mathlib.Analysis.Real.Pi.Bounds});
   \lean|nearR_const|, \lean|nearR_round|, \lean|nearR_add|, \lean|nearR_neg|, \lean|nearR_mul|
@@ -1843,10 +1855,11 @@ are not permutations of each other refute equality. \lean|assigns D ls| lists ev
 $ls$ below $D$ (other labels $0$); \lean|assigns_cover|: every in-range assignment agrees on $ls$
 with one of them.
 \end{theorem}
-A refutation proof therefore evaluates both sides at one boundary assignment with
-\lean|eval_cyc| (or \lean|eval_ve_at| below), reduces the difference of the group values with
-\lean|pmod|, and concludes it is nonzero with \lean|cyc_ne| or a \lean|Near| enclosure with
-\lean|ne_zero_of_near|.
+A numeric refutation evaluates both sides at one boundary assignment with
+\lean|eval_cyc| (or \lean|eval_ve_at| below) and concludes the difference is nonzero with a
+\lean|Near| enclosure and \lean|ne_zero_of_near|; an exact refutation in $\Q(\zeta)$ reduces both
+entries modulo a prime instead (\texttt{RefuteMod}, below). \lean|pmod| and \lean|cyc_ne| are used
+by no exporter.
 
 \subsection{\texttt{Contract}: evaluation by checked contraction}
 
@@ -1951,7 +1964,7 @@ theorem eval_W (E : Env) (M : ℕ) (gs : List ℝ) (P : ℕ → ℕ → ℕ × L
 \end{definition}
 
 \begin{theorem}[Residues of vanishing sums]\label{thm:lean-core-tmv-zero}
-\lean|tmv_eq_zero|: for $p$ prime, $0<M$, $w$ a primitive $M$-th root of unity in $\Z/p$, and $\mathrm{tv}(\omega_M,[\,],t)=0$, $\mathrm{tmv}(p,w,t)=0$. The proof passes through \lean|tpoly| (\lean|aeval_tpoly|, \lean|eval₂_tpoly|) and the cyclotomic polynomial $\Phi_M$, which divides every integer polynomial vanishing at $\omega_M$ and vanishes at $w$. \lean|prim_of| ($M<2^{64}$) and \lean|prim_ofB| ($M<2^b$) prove that $w$ has order $M$: with $M=\prod q_i^{a_i}$ for primes $q_i$, $\mathrm{pm}(p,64,w,M)=1$ and $\mathrm{pm}(p,64,w,M/q_i)\ne1$ for each $i$; \lean|prime_mem_of_dvd| and \lean|pow_eq_one_of| support them.
+\lean|tmv_eq_zero|: for $p$ prime, $0<M$, $w$ a primitive $M$-th root of unity in $\Z/p$, and $\mathrm{tv}(\omega_M,[\,],t)=0$, $\mathrm{tmv}(p,w,t)=0$. The proof passes through \lean|tpoly| (\lean|aeval_tpoly|, \lean|eval₂_tpoly|) and the cyclotomic polynomial $\Phi_M$, which divides every integer polynomial vanishing at $\omega_M$ and vanishes at $w$. \lean|prim_of| ($M<2^{64}$) and \lean|prim_ofB| ($M<2^b$) prove that $w$ has order $M$: with $M=\prod q_i^{a_i}$ for primes $q_i$, $\mathrm{pm}(p,b,w,M)=1$ and $\mathrm{pm}(p,b,w,M/q_i)\ne1$ for each $i$ ($b=64$ for \lean|prim_of|); \lean|prime_mem_of_dvd| supports them, and \lean|pow_eq_one_of| turns $w^M\bmod p=1$ into the hypothesis $w^M=1$ in $\Z/p$ of \lean|tmN_cast| and \lean|eval_res|.
 \end{theorem}
 
 \begin{definition}[Residue tables and factors]\label{def:lean-core-RT}
@@ -2023,11 +2036,11 @@ A source (\lean|Src|) is \lean|zz n x y| (two legs of a Z spider $n$), \lean|bs 
 \end{definition}
 
 \begin{theorem}[Steps over sums]\label{thm:lean-core-sym-steps}
-\lean|sym_dstep| and \lean|sym_dstepU| (with $U$ disjoint from $R$ and in range): if $R$ is a permutation of $R'\mathbin{+\!\!+}[l]$ and \lean|dOK| holds, then $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{sumR}(R',\mathrm{sval}(st'),\sigma)$ for $st'$ = \lean|dapply| (resp.\ \lean|dapplyU|). \lean|sym_gstep| (for $p$ prime and $w$ of order $M$): the same under \lean|gOK| and \lean|gapply|. \lean|sym_xstep| and \lean|sym_xbstep|: $\mathrm{sumR}(R,\mathrm{sval}(st))=\mathrm{sumR}(R,\mathrm{sval}(st'))$ under \lean|xOK|/\lean|xapply| and \lean|xbOK|/\lean|xbapply|. \lean|sym_run| composes them: \lean|runS … R st ss = some (R', st')| gives $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{sumR}(R',\mathrm{sval}(st'),\sigma)$.
+\lean|sym_dstep| and \lean|sym_dstepU| (with $U$ disjoint from $R$ and in range): if $R$ is a permutation of $R'\mathbin{+\!\!+}[l]$ and \lean|dOK| holds, then $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{sumR}(R',\mathrm{sval}(st'),\sigma)$ for $st'$ = \lean|dapply| (resp.\ \lean|dapplyU|). \lean|sym_gstep| (for $p$ prime and $w$ of order $M$): the same under \lean|gOK| and \lean|gapply|. \lean|sym_xstep| and \lean|sym_xbstep|: $\mathrm{sumR}(R,\mathrm{sval}(st))=\mathrm{sumR}(R,\mathrm{sval}(st'))$ under \lean|xOK|/\lean|xapply| and \lean|xbOK|/\lean|xbapply|. \lean|sym_run| composes the pinned delta, X and bundled X steps (\lean|sym_dstepU|, \lean|sym_xstep|, \lean|sym_xbstep|): \lean|runS … R st ss = some (R', st')| gives $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{sumR}(R',\mathrm{sval}(st'),\sigma)$.
 \end{theorem}
 
 \begin{theorem}[Final contraction]\label{thm:lean-core-sym-final}
-\lean|leafS S M P C p w U σ bs g sc F| checks the residue factor of a group of nodes $g$ under bindings $bs$ at every assignment of the labels $sc$ (Z spiders evaluated by \lean|valQ|, which reads a Z spider off its first leg), \lean|leafQ p D U σ q sc F| that of a constraint, and \lean|kleaf p c| $=\langle[\,],\mathrm{leaf}(c\bmod p)\rangle$ is the constant. \lean|sym_final|: when the state's nodes are a permutation of the groups $gss$, each group's leaf and each constraint's leaf check, and \lean|chainR| eliminates the remaining summed labels $R$ from the leaves, constraint leaves, and \lean|kleaf| to \lean|final| with \lean|scopesR U| and $U$ disjoint from the eliminated labels, then $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{rfold}(p,\mathit{final},\sigma)$. \lean|leafT| reads the bindings from a binary trie (\lean|BT|, keyed by the bits of the label least significant first; \lean|toBT|, \lean|BT.look|, \lean|leafS_ofT|), and \lean|leafW| checks the table in read order (\lean|walkJ|, \lean|walkT|, \lean|leafS_ofW|).
+\lean|leafS S M P C p w U σ bs g sc F| checks the residue factor of a group of nodes $g$ under bindings $bs$ at every assignment of the labels $sc$ (Z spiders evaluated by \lean|valQ|, which reads a Z spider off its first leg), \lean|leafQ p D U σ q sc F| that of a constraint, and \lean|kleaf p c| $=\langle[\,],\mathrm{leaf}(c\bmod p)\rangle$ is the constant. \lean|sym_final|: when the state's nodes are a permutation of the groups $gss$, each group's leaf and each constraint's leaf check, and \lean|chainR| eliminates the remaining summed labels $R$ from the leaves, constraint leaves, and \lean|kleaf| to \lean|final| with \lean|scopesR U| and $U$ disjoint from the eliminated labels, every label of the check scopes is eliminated by a step, and $\sigma$ is in range on $U$, then $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{rfold}(p,\mathit{final},\sigma)$. \lean|leafT| reads the bindings from a binary trie (\lean|BT|, keyed by the bits of the label least significant first; \lean|toBT|, \lean|BT.look|, \lean|leafS_ofT|), and \lean|leafW| checks the table in read order (\lean|walkJ|, \lean|walkT|, \lean|leafS_ofW|).
 \end{theorem}
 
 \begin{theorem}[Lucas's primality test]\label{thm:lean-core-prime-lucas}
@@ -2282,10 +2295,11 @@ keeps dimensions, the slots read alike, and pins and products agree under $\rho$
   keeps the digit sum with the slots read through \lean|portMap|, and keeps \lean|WF|.
 \item \texttt{Split}: \leanLLone|φS img g p t| sends digit $t$ of a split port ($g\,p$) to its image number
   $t.\mathrm{last}$ with $t$ minus its last coordinate, and any other port to its single image;
-  \lean|SplitOK D D' img g ks m| bundles the hypotheses (distinct legs, images partition the new legs,
+  \lean|SplitOK D D' img g ks m| bundles the hypotheses (distinct legs on both sides, images partition the new legs,
   split ports have chain $c\mathbin{+\!\!+}[m]$ and $ks(m)$ distinct images of chain $c$, kept ports one image
-  of the same chain, dimensions kept, wires map to zips of images, boundary to boundary), with
-  \lean|SplitOK.into|, \lean|.onto|, \lean|.inj|; \lean|evalD_split|: then the digit sums agree with the
+  of the same chain, dimensions kept, wire ends legs of one chain split alike, wires map to zips of
+  images, boundary to boundary), with \lean|SplitOK.into|, \lean|.onto|, \lean|.inj|; \lean|evalD_split|:
+  under \lean|SplitOK| and node products that agree under \lean|relab (φS img g)|, the digit sums agree with the
   slots read through \leanLLone|bndMap (φS img g)|. Helpers \lean|mem_zip_idx|, \lean|getElem_mem_zip|.
 \end{itemize}
 
@@ -2400,10 +2414,10 @@ For $f$ injective, \lean|relabelOK L E.labs f (N.int ++ N.bnd)| and \lean|relabe
 %======================================================================
 \section{Lean statements of the principal declarations}\label{sec:lean-core-listings}
 
-This section reproduces, verbatim from the source, the Lean text of the declarations that define the semantics and of the principal lemmas of each module of this chapter: a definition with its body, a theorem with its statement up to (not including) its proof. Together with the summaries of the preceding sections they determine the library up to proofs.
+This section reproduces, verbatim from the source, the Lean text of the principal declarations that define the semantics and of the principal lemmas of the modules listed below: a definition with its body, a theorem with its statement up to (not including) its proof. The modules \texttt{Closed}, \texttt{Paper}, \texttt{RefuteMod}, \texttt{RefuteSym}, \texttt{Elim}, \texttt{Digits}, \texttt{ExpandFacts}, \texttt{Relabel}, \texttt{Gather}, \texttt{Split}, \texttt{Positional}, \texttt{Tower}, \texttt{Pin} and \texttt{Order} are specified by the summaries of the preceding sections only.
 
 \subsection{\texttt{Net}}
-The definitions that fix the semantics, verbatim.
+The principal definitions that fix the semantics, verbatim (\lean|Equal| and \lean|LocalEq| are given in \cref{sec:lean-core-net-eval,sec:lean-core-net-frame}; the generator tensors other than \lean|tP|, \lean|labDim| and \lean|prodVal| are summarised in \cref{sec:lean-core-net}).
 \begin{lstlisting}[style=leancore]
 noncomputable def tensor (E : Env) : Kind → ℕ → ℕ → List ℕ → List ℕ → ℂ
   | .Z, d, ph, os, is => tZ d (E.phase ph) (os ++ is)
@@ -3152,7 +3166,7 @@ theorem DEqual_iff {E : Env} {s₁ s₂ : ℂ} {D₁ D₂ : Diagram} {o₁ o₂ 
 \end{lstlisting}
 
 \subsection{\texttt{Expand}}
-The expansion, verbatim.
+The principal definitions of the expansion, verbatim; \lean|portKey|, \lean|keyLe|, \lean|fresh|, \lean|scopeBnd|, \lean|inS|, \lean|crossP|, \lean|expandNode|, \lean|expandPort| and \lean|expand| (\lean|expandFuel| with fuel one more than the number of boxes) are omitted.
 \begin{lstlisting}[style=leancore]
 def splice (refs old : List Port) (maps : List (List (ℕ × ℕ))) : List Port :=
   let here := refs.filter (· ∈ old)
@@ -3291,7 +3305,8 @@ theorem eval_expandK_evalD (hW : WF D) (E : Env) (σ'' : ℕ → ℕ)
 \begin{lstlisting}[style=leancore]
 theorem Equal.of_mapDim (E : Env) (ps : List (ℕ × ℕ)) (hps : ∀ p ∈ ps, E.dimv p.2 = E.dimv p.1)
     {s s' : ℂ} {N M : Net}
-    (h : Equal { E with labs
+    (h : Equal { E with labs := mapLabs (dimMap ps) E.labs } s (N.mapDim (dimMap ps)) s'
+      (M.mapDim (dimMap ps))) : Equal E s N s' M
 \end{lstlisting}
 
 \subsection{\texttt{EqualLabs}}

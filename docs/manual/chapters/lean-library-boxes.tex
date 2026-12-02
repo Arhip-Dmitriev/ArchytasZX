@@ -42,12 +42,12 @@ Module & Imports & Subject & Exporter\\
 \file{NodeVal} & \file{Tower} & leg values of a copy; bundled generators at block values & ---\\
 \file{NodeBridge} & \file{NodeVal} & a bundled node as the product of its copies & ---\\
 \file{FamBridge} & \file{NetDigits} & the expansion through the family's network & ---\\
-\file{FamCheck} & \file{FamBridge} & decidable conditions of the family bridge & \file{lean_net.py}\\
-\file{FamK} & \file{OrderK} & family theorems on the expansions in key order & \file{lean_net.py}\\
-\file{DiagramBridge} & \file{Diagram} & the linear-time check \lbx!bridgeD! of \lbx!toNet! & \file{lean_net.py}\\
+\file{FamCheck} & \file{FamBridge} & decidable conditions of the family bridge & \file{lean_net.py}, \file{lean_copyphase.py}\\
+\file{FamK} & \file{OrderK} & family theorems on the expansions in key order & \file{lean_net.py}, \file{lean_copyphase.py}\\
+\file{DiagramBridge} & \file{Diagram}, \file{Elim} & the linear-time check \lbx!bridgeD! of \lbx!toNet! & \file{lean_net.py}\\
 \file{BoxedBridge} & \file{FamK}, \file{DiagramBridge} & the linear-time check \lbx!bridgeB! of \lbx!toNetB! and \lbx!FamOK! & \file{lean_net.py}\\
 \file{ChainInduct} & \file{Bundle} & chain families \lbx!chainNet! and \lbx!chain_equal! & \file{lean_chain.py}\\
-\file{ChainBox} & \file{Bridge} & chain boxes \lbx!DChain! and \lbx!expandChain! & ---\\
+\file{ChainBox} & \file{Bridge} & chain boxes \lbx!DChain! and \lbx!expandChain! & \file{lean_chainfam.py}, \file{lean_chainnode.py}\\
 \file{ChainLink} & \file{ChainBox}, \file{ChainInduct} & dropping an identity; the example at $k=2$ & ---\\
 \file{ChainEvery} & \file{ChainLink} & the example at every $k$ & ---\\
 \file{ChainMixed} & \file{ChainInduct} & chain families over mixed wire dimensions & \file{lean_chain.py}\\
@@ -78,7 +78,7 @@ where the sum is the nested sum \lbx!sumOver! over the summed labels in list ord
 \mathit{digsC}_{\mathit{mult},d}(m{::}c,v)&=\mathrm{flatMap}\bigl(\mathit{digs}(d^{\prod_{x\in c}\mathit{mult}(x)},\mathit{mult}(m),v),\ \mathit{digsC}_{\mathit{mult},d}(c,\cdot)\bigr),
 \end{aligned}
 \end{equation}
-with $\mathit{digit}(d,i,v)=\lfloor v/d^i\rfloor \bmod d$ and $\mathit{digs}(d,k,v)=[\mathit{digit}(d,0,v),\dots,\mathit{digit}(d,k-1,v)]$. \lbx!tailVals mult d vs cs! concatenates $\mathit{digsC}(c_j,v_j)$ over the zipped values and chains, and \lbx!bundled mult d vs cs! keeps the first $|vs|-|cs|$ values and replaces the last $|cs|$ by their \lbx!tailVals!. The kinds are \lbx!Z!, \lbx!X!, \lbx!F!, \lbx!T!, \lbx!Ti!, \lbx!W!, \lbx!B!, \lbx!S!, \lbx!I!, \lbx!ZW!, \lbx!XW!, \lbx!ZB cs! (inputs bundled along \lbx!cs!), \lbx!XB co ci!, \lbx!WB cs! (outputs bundled), and \lbx!Bun m b! ($\mathit{mult}(m)$ copies of the kind $b$, copy $i$ reading digit $i$ of each leg in base $d^{\prod \mathit{mult}(\text{rest of the leg's chain})}$). \lbx!Kind.outCs b n! and \lbx!Kind.inCs b n! give the chains of the $n$ output and input legs of a copied generator: \lbx!Bun m b! prepends $m$ to every chain of $b$; \lbx!XB!, \lbx!WB!, \lbx!ZB! pad their chain lists on the left with empty chains to length $n$; every other kind has $n$ empty chains.
+with $\mathit{digit}(d,i,v)=\lfloor v/d^i\rfloor \bmod d$ and $\mathit{digs}(d,k,v)=[\mathit{digit}(d,0,v),\dots,\mathit{digit}(d,k-1,v)]$. \lbx!tailVals mult d vs cs! concatenates $\mathit{digsC}(c_j,v_j)$ over the zipped values and chains, and \lbx!bundled mult d vs cs! keeps the first $|vs|-|cs|$ values and replaces the last $|cs|$ by their \lbx!tailVals!. The kinds are \lbx!Z!, \lbx!X!, \lbx!F!, \lbx!T!, \lbx!Ti!, \lbx!W!, \lbx!B!, \lbx!S!, \lbx!I!, \lbx!ZW!, \lbx!XW!, \lbx!ZB cs! (inputs bundled along \lbx!cs!), \lbx!XB co ci!, \lbx!WB cs! (outputs bundled), \lbx!ZP dx dy c! (the pair phase on two legs), and \lbx!Bun m b! ($\mathit{mult}(m)$ copies of the kind $b$, copy $i$ reading digit $i$ of each leg in base $d^{\prod \mathit{mult}(\text{rest of the leg's chain})}$). \lbx!Kind.outCs b n! and \lbx!Kind.inCs b n! give the chains of the $n$ output and input legs of a copied generator: \lbx!Bun m b! prepends $m$ to every chain of $b$; \lbx!XB!, \lbx!WB!, \lbx!ZB! pad their chain lists on the left with empty chains to length $n$; every other kind has $n$ empty chains.
 
 \begin{definition}[Scaled equality]\label{def:boxes-equal}
 $\mathit{Equal}_E(s_1,N_1,s_2,N_2)$ holds when $N_1.\mathit{bnd}$ is a permutation of $N_2.\mathit{bnd}$ and $s_1\,\mathit{eval}_E(N_1,\sigma)=s_2\,\mathit{eval}_E(N_2,\sigma)$ for every $\sigma$ with $\sigma(l)<\mathit{labDim}_E(l)$ on every $l\in N_1.\mathit{bnd}$ (\lbx!InRange!). $\mathit{LocalEq}_E(L,i_L,R,i_R,\mathit{iface},k_L,k_R)$ holds when $k_L\sum_{i_L}\prod L=k_R\sum_{i_R}\prod R$ at every assignment in range on $\mathit{iface}$.
@@ -217,7 +217,7 @@ S.\mathit{combine}(H,k,\tau)(x)=\begin{cases}\tau(x)+S.\mathit{base}(x)^k\,\tau(
 \end{definition}
 
 \begin{definition}[Split conditions]\label{def:boxes-splitok}
-\lbx!Kind.ms! lists the multiplicity indices a kind reads (all chains of \lbx!ZB!, \lbx!XB!, \lbx!WB!; $m$ and those of $b$ for \lbx!Bun m b!; none otherwise). \lbx!copyKind b! holds unless $b$ is \lbx!B!, \lbx!S!, or a \lbx!Bun! of them. \lbx!S.legsOK dim ls cs! holds when $|ls|=|cs|$ and every leg $l$ with chain $c$ has $\mathit{chain}(\mathit{labIdx}\,l)=c$ and $\mathit{root}(\mathit{labIdx}\,l)=\mathit{dim}$. \lbx!S.chainsOK cs! holds when $m\notin\mathrm{tail}(c)$ for every $c\in cs$. \lbx!S.nodeOK n! holds when $n.\mathit{dim}$ is plain and
+\lbx!Kind.ms! lists the multiplicity indices a kind reads (all chains of \lbx!ZB!, \lbx!XB!, \lbx!WB!; $m$ and those of $b$ for \lbx!Bun m b!; none otherwise). \lbx!copyKind b! holds unless $b$ is \lbx!B!, \lbx!S!, \lbx!ZP!, or a \lbx!Bun! of them. \lbx!S.legsOK dim ls cs! holds when $|ls|=|cs|$ and every leg $l$ with chain $c$ has $\mathit{chain}(\mathit{labIdx}\,l)=c$ and $\mathit{root}(\mathit{labIdx}\,l)=\mathit{dim}$. \lbx!S.chainsOK cs! holds when $m\notin\mathrm{tail}(c)$ for every $c\in cs$. \lbx!S.nodeOK n! holds when $n.\mathit{dim}$ is plain and
 \begin{itemize}
 \item for \lbx!B! and \lbx!S!: $n.\mathit{ph}$ is plain and every leg label's index is plain;
 \item for \lbx!Bun m′ b!: \lbx!copyKind b!, $m\notin b.\mathit{ms}$, and \lbx!legsOK! of both sides against \lbx!(Bun m′ b).outCs!, \lbx!inCs!;
@@ -226,7 +226,7 @@ S.\mathit{combine}(H,k,\tau)(x)=\begin{cases}\tau(x)+S.\mathit{base}(x)^k\,\tau(
 \lbx!S.splitOK H N! is the conjunction of: $0<H$; \lbx!F.wf!; index $0$ plain; every node label summed or on the boundary; every label of nodes, summed list and boundary \lbx!good!; every such label below $H$; $N.\mathit{int}$ without duplicates; every bundle label $l$ has $\mathit{labIdx}(l+H)=S.\mathit{baseIdx}(l)$; every node \lbx!nodeOK!.
 \end{definition}
 
-\lbx!SplitData S H! packages $0<H$ and \lbx!F.wf!; \lbx!SplitFacts S H N! packages \lbx!SplitData! with the six other facts, and \lbx!Spec.splitOK_facts! reads them from \lbx!splitOK!.
+\lbx!SplitData S H! packages $0<H$ and \lbx!F.wf!; \lbx!SplitFacts S H N! packages \lbx!SplitData! with the five other facts, and \lbx!Spec.splitOK_facts! reads them from \lbx!splitOK!.
 
 \begin{lemma}[Splitting sums]\label{lem:boxes-sumOver-expand}
 Under \lbx!SplitData!, for an integrand $f$ that reads only labels below $H$, labels $ls$ below $H$, all good, with hatted indices as above,
@@ -544,9 +544,10 @@ For a port box $b$:
 \item \lbx!pg b p! holds when $p\in b.\mathit{ports}$; \lbx!pgrow b k n! grows the sides of $n$ by \lbx!growSide (pg b) k!; \lbx!pbox b k x! maps $x$'s port scope through \lbx!growImg (pg b) k!; \lbx!pshift b k p! is $\langle p.\mathit{node},p.\mathit{out},\mathit{shiftPos}(\mathit{pg}\ b,k,p)\rangle$.
 \item The structural equations \lbx!ep_nodes!, \lbx!ep_legs!, \lbx!ep_wires!, \lbx!ep_bnd!, \lbx!ep_boxes!, \lbx!ep_ids! describe \lbx!growPorts! through these maps; \lbx!growImg_of_not!, \lbx!growImg_of_pos!, \lbx!mem_growImg!, \lbx!mem_growImg′! describe the image of one port; \lbx!ep_disj! states that distinct legs grow into disjoint legs.
 \item Under \lbx!WF D!, $b\in D.\mathit{boxes}$, $b.\mathit{nodes}=[\,]$, and $b$ a leaf: the node chains are kept (\lbx!ep_nchain!, \lbx!ep_nodeBoxes!, \lbx!ep_nodeChain!), the port boxes of an image are those of the original without $b$ (\lbx!ep_pchain!, \lbx!ep_portBoxes!), and the multiplicities of the original's port boxes are those of the image followed by $b.\mathit{mult}$ when $p\in b$ (\lbx!ep_portChain!). Wires carry no port of $b$ (\lbx!not_pg_of_wire!), so wires map one to one (\lbx!ep_wires_map!) and partners map by \lbx!pshift! (\lbx!ep_partner!). Hence
-\[
-\mathit{tail}_D(p)=\mathit{tail}_{D'}(q)\mathbin{+\!\!+}[b.\mathit{mult}\mid \mathit{pg}\ b\ p],\qquad \mathit{legChain}_D(p)=\mathit{legChain}_{D'}(q)\mathbin{+\!\!+}[b.\mathit{mult}\mid \mathit{pg}\ b\ p]
-\]
+\begin{gather*}
+\mathit{tail}_D(p)=\mathit{tail}_{D'}(q)\mathbin{+\!\!+}[b.\mathit{mult}\mid \mathit{pg}\ b\ p],\\
+\mathit{legChain}_D(p)=\mathit{legChain}_{D'}(q)\mathbin{+\!\!+}[b.\mathit{mult}\mid \mathit{pg}\ b\ p]
+\end{gather*}
 for every image $q$ of a leg $p$ (\lbx!ep_tail!, \lbx!ep_legChain!), with $D'$ the grown diagram, and the image keeps the dimension index (\lbx!ep_portDim!).
 \end{itemize}
 
@@ -576,7 +577,7 @@ theorem ep_WF (hW : WF D) (hb : b ∈ D.boxes) (hbn : b.nodes = [])
 \file{NodeBox.lean} proves that copying a leaf node box $b$ keeps the digit sum: digit $u\mathbin{+\!\!+}[j]$ of a leg on a node of $b$ is digit $u$ of the same leg on copy $j$, and digit $v\mathbin{+\!\!+}[j]$ of an outside leg wired into $b$ is digit $v$ of its $j$-th grown leg.
 
 \subsection{Copies and linked chains}
-\lbx!lt_fresh! and \lbx!fresh_le_cpId! place every copy id at or above $\mathit{fresh}(D)$ and every original id below it; \lbx!cpId_inj! makes \lbx!cpId! one to one on $(j,x)$ with $x\in b.\mathit{nodes}$. \lbx!Linked D start L! holds when every box of $L$ is in $D$ and each box's parent is the previous box's id (the first's $\mathit{start}$); \lbx!Linked.of_chain!, \lbx!Linked.dropLast!, \lbx!Linked.take!, \lbx!Linked.snoc!, \lbx!Linked.of_chain_append! build such chains, \lbx!Linked.nodup! makes a chain from \lbx!none! duplicate-free, and \lbx!Linked.eq_of_last! states that two linked chains from \lbx!none! ending in the same box are equal. Under \lbx!WF D! and $b\in D.\mathit{boxes}$:
+\lbx!lt_fresh! and \lbx!fresh_le_cpId! place every copy id at or above $\mathit{fresh}(D)$ and every original id below it; \lbx!cpId_inj! makes \lbx!cpId! one to one on $(j,x)$ with $x\in b.\mathit{nodes}$. \lbx!Linked D start L! holds when every box of $L$ is in $D$ and each box's parent is the previous box's id (the first's $\mathit{start}$); \lbx!Linked.of_chain! and \lbx!Linked.dropLast! build such chains (\file{Induct} adds \lbx!Linked.take!, \lbx!Linked.snoc!, \lbx!Linked.of_chain_append!, and \lbx!Linked.nodup!, which makes a chain from \lbx!none! duplicate-free), and \lbx!Linked.eq_of_last! states that two linked chains from \lbx!none! ending in the same box are equal. Under \lbx!WF D! and $b\in D.\mathit{boxes}$:
 \begin{itemize}
 \item \lbx!nodeBoxes_last!: a node of $b$ has node boxes $A\mathbin{+\!\!+}[b]$, the same for all nodes of $b$ (\lbx!nodeBoxes_same!); \lbx!box_scope!: a box holding one node of $b$ holds all of them; \lbx!portBoxes_in!: a port on a node of $b$ is in no port box;
 \item \lbx!tail_in!: a leg on a node of $b$ has empty tail; \lbx!tail_drop!: a wired leg's tail is its partner's node chain without its own length;
@@ -824,9 +825,10 @@ theorem Equal_of_DEqual_expandK {F : Fam} {D₁ D₂ : Diagram} {o₁ o₂ : ℕ
 \]
 the slot digits of a bundled assignment in key order, with
 \[\mathit{slotDig}_D(E,\beta,i,t)=\mathit{digit}(E.\mathit{dimv}(\mathit{portDim}\,q_i),\mathit{pos}(\mathit{legChain}\,q_i,t),\beta(i)).\] \lbx!slotK_lt! puts it in range, \lbx!slotK_congr! makes it agree on two diagrams with the same \lbx!bndData! and \lbx!keySig!, and
-\[
-\mathit{eval}_E(\mathit{toNetB}(D,\mathit{off}),\beta)=\mathit{eval}_E(\mathit{expandK}(E.\mathit{mult},D),\mathit{slotK}_D(E,\beta))\qquad(\text{\lbx!eval_net_expandK!})
-\]
+\begin{multline*}
+\mathit{eval}_E(\mathit{toNetB}(D,\mathit{off}),\beta)\\
+=\mathit{eval}_E(\mathit{expandK}(E.\mathit{mult},D),\mathit{slotK}_D(E,\beta))\qquad(\text{\lbx!eval_net_expandK!})
+\end{multline*}
 for $\beta$ in range. \lbx!slotDig_lt! bounds one slot digit.
 
 \paragraph{Exporter.} \module{archytaszx.semantics.lean_net} restates a family theorem on the engine's boxed diagrams in \py!family_diagrams!. It emits each side's boxed diagram literal and the two facts \lbx!Dx_net : Dx.toNetB off = Nx! and \lbx!Dx_ok : Dx.FamOK FC off! (\py!boxed_literal!, \cref{sec:boxes-bbridge}), compares the Python mirrors of \lbx!keySig! and \lbx!bndData! (\py!_BoxedMirror!) and emits nothing when they differ, and otherwise emits
@@ -868,7 +870,7 @@ When the ends are distinct, a boundary port is located at its slot (\lbx!locate_
 \lbx!DNode.legs n! (\file{Elim.lean}) lists the output then input ports of $n$. \lbx!nodeOKD P K b off WB T D n m! holds when $m$ has $n$'s kind, dimension and phase index, as many outputs and inputs, and each leg $k$ of $n$ is \lbx!legOK! at the matching label of $m$, with dimension index $\mathit{ent}(b,T,\text{label})$. \lbx!bridgeD P K b off WB T D N L! is the conjunction:
 \begin{enumerate}
 \item $|D.\mathit{bnd}|\le\mathit{off}$;
-\item the node ids increase (\lbx!incrL!);
+\item the node ids are distinct (\lbx!nodupB! from mask $0$);
 \item every node has at most $P$ outputs and $P$ inputs;
 \item every end has position below $P$ and key below $2^K$;
 \item the keys of the ends are distinct (\lbx!nodupB! from mask $0$);
@@ -887,7 +889,7 @@ theorem bridgeD_ok (P K b off WB T : ℕ) (D : Diagram) (N : Net) (L : List (ℕ
     D.check L off = true ∧ D.toNet off = N
 \end{lstlisting}
 \end{theorem}
-\noindent The increasing ids make the legs distinct (\lbx!legs_nodup!); with condition 7 and the distinct ends, the legs are exactly the ends (a duplicate-free list of the same length contained in it), so every end is located where \lbx!legOK! found it; \lbx!portDim_leg! and \lbx!labs_lookup! give the dimension indices.
+\noindent The distinct ids make the legs distinct (\lbx!legs_nodup!); with condition 7 and the distinct ends, the legs are exactly the ends (a duplicate-free list of the same length contained in it), so every end is located where \lbx!legOK! found it; \lbx!portDim_leg! and \lbx!labs_lookup! give the dimension indices.
 
 \paragraph{Exporter.} \module{archytaszx.semantics.lean_net}, in \py!diagram_literal!, emits for a literal diagram \lbx!Dx! and its network \lbx!Nx!:
 \begin{lstlisting}[style=leanbox]
@@ -897,7 +899,7 @@ theorem Dx_bd : DBridge.bridgeD P K b off WBx LTx Dx Nx labs = true := by decide
 theorem Dx_net : Dx.toNet off = Nx := (DBridge.bridgeD_ok ... Dx_bd).2
 theorem Dx_chk : Dx.check labs off = true := (DBridge.bridgeD_ok ... Dx_bd).1
 \end{lstlisting}
-The Python mirror \py!_bridge_plan(d, net, off, legs, labs, order=None)! returns \py!None! (and the exporter falls back to \lbx!theorem Dx_net : Dx.toNet off = Nx := by decide +kernel!) when the slot count exceeds \py!off!, the node ids do not increase, the network's summed labels are not $\mathit{off},\dots,\mathit{off}+|\mathit{wires}|-1$ or its boundary not $0,\dots,|\mathit{bnd}|-1$, the node counts differ, an end repeats, a leg is not at its stated label or a label gets two dimension indices, the leg count differs from the end count, or the label table disagrees on a slot or wire label. Otherwise it returns $(P,K,\mathit{WB},b,T)$ with $P=\max(1,\text{the largest side length})$, $K=\max(1,\text{the largest key's bit length})$, $\mathit{WB}=\mathit{packW}$ of the wires in their sort order, $b=\max(1,\text{the largest dimension index's bit length})$, and $T=\sum_l \mathit{dim}(l)\,2^{bl}$.
+The Python mirror \py!_bridge_plan(d, net, off, legs, labs, order=None)! returns \py!None! (and the exporter falls back to \lbx!theorem Dx_net : Dx.toNet off = Nx := by decide +kernel!) when the slot count exceeds \py!off!, a node id repeats, the network's summed labels are not $\mathit{off},\dots,\mathit{off}+|\mathit{wires}|-1$ or its boundary not $0,\dots,|\mathit{bnd}|-1$, the node counts differ, an end repeats, a leg is not at its stated label or a label gets two dimension indices, the leg count differs from the end count, or the label table disagrees on a slot or wire label. Otherwise it returns $(P,K,\mathit{WB},b,T)$ with $P=\max(1,\text{the largest side length})$, $K=\max(1,\text{the largest key's bit length})$, $\mathit{WB}=\mathit{packW}$ of the wires in their sort order, $b=\max(1,\text{the largest dimension index's bit length})$, and $T=\sum_l \mathit{dim}(l)\,2^{bl}$.
 
 \section{The Linear-Time Boxed Bridge}\label{sec:boxes-bbridge}
 
@@ -1058,9 +1060,9 @@ For the example (\lbx!ChainBoxExample!, \file{ChainLink.lean}): \lbx!E! gives ev
 \begin{align*}
 \mathit{Equal}_E\bigl(&1,\ \mathit{rename}_\pi(\mathit{toNet}(\mathit{expandChain}(D,c,2),10)),\\ &1,\ \mathit{chainNet}(100,[5],\mathit{base},\mathit{copy},2)\bigr)\qquad(\text{\lbx!expand_two_chainNet!}),
 \end{align*}
-by dropping the tail identity and \lbx!iso!.
+by dropping the tail identity (\lbx!Equal.dropIdentity!), \lbx!Equal.rename!, and \lbx!Equal.reorder!.
 
-\file{ChainEvery.lean} gives the same at every $k$. \lbx!nodesK k! is the head identity $0$, the copies $3+j$ ($j<k$), and the tail identity $2$; \lbx!wiresK k! chains them head to tail; \lbx!closedK k! is the box-free diagram at $k+1$ copies with outputs $\langle3+j,\mathrm{out},1\rangle$ ($j\le k$) then $\langle2,\mathrm{out},0\rangle$ and input $\langle0,\mathrm{in},0\rangle$. \lbx!D0_eq! states that $D$ without link wires has no wires, \lbx!cpId_D0! that copy $j$ of node $1$ has id $3+j$, and
+\file{ChainEvery.lean} gives the same at every $k$. \lbx!nodesK k! is the head identity $0$, the copies $3+j$ ($j<k$), and the tail identity $2$; \lbx!wiresK k! chains the head identity, the copies $3+j$ ($j\le k$), and the tail identity head to tail; \lbx!closedK k! is the box-free diagram at $k+1$ copies with outputs $\langle3+j,\mathrm{out},1\rangle$ ($j\le k$) then $\langle2,\mathrm{out},0\rangle$ and input $\langle0,\mathrm{in},0\rangle$. \lbx!D0_eq! states that $D$ without link wires has no wires, \lbx!cpId_D0! that copy $j$ of node $1$ has id $3+j$, and
 \[
 \mathit{expandChain}(D,c,k+1)=\mathit{closedK}(k)\qquad(\text{\lbx!expand_closed!}).
 \]
@@ -1125,7 +1127,7 @@ theorem chain_equal_lv (E : Env) (W : ℕ) (cut : List ℕ) (bO : Net) (cO : ℕ
 \begin{algorithm}[\texttt{export\_chain}]\label{alg:boxes-export-chain}
 Signature: \py!export_chain(theorem, values=None, name="main", checks=(2,)) -> str!.
 \begin{enumerate}
-\item Read the exposed successor, the two families $\mathit{own}_k$ and $\mathit{other}_k$, the region and the step symbol from the inference; for an offset induction rebuild both families from the induction hypothesis with the offset symbol. Peel the other side's successor (\texttt{\_peel\_step\_index}); fail when it does not peel.
+\item Read the exposed successor, the two families $\mathit{own}_k$ and $\mathit{other}_k$, the region and the step symbol from the inference; for an offset induction rebuild both families from the induction hypothesis and shift the other side's copy index by the offset symbol (\texttt{induction\_offset}). Peel the other side's successor (\texttt{\_peel\_step\_index}); fail when it does not peel.
 \item \py!_split! each side: instantiate the exposed successor at $k=0$, separate the copy (the nodes outside the region) from the base, require the copy to meet the base only at its link-in ports (swapping link-in and link-out when the cut matches the latter), take the base with the cut partners as extra boundary and the scalar of the family at $0$; take copy $j$ at $k=j$ with scalar the ratio of the family scalars at $j+1$ and $j$; find the least period $P\le64$ of the copies (comparing structure without scalars, testing $j+1=2h$ for halves that repeat); require the scalars periodic, or geometric with a fixed ratio per period. Fail when the two sides' cut and link positions or their ratios differ.
 \item Prove the base pair and the $\mathrm{lcm}$ period of copy pairs by path sums (\py!_bodies!, through \py!lean_pathsum.net_body! on dimension $2^K$ or \py!qnet_body! on an odd prime; \cref{ch:lean-export}).
 \item Relabel each copy onto the chain scheme: link-in position $t$ to $\mathit{cut}_t$, link-out position $t$ to $\mathit{cut}_t+W$, the other copy boundary positions $j$ to $W+\mathtt{\_FREE}+j$, internal labels $x$ to $W+x$ (\py!_relabel! returns a pair list $\pi$ with \lbx!ren π! equal to that map on the labels).
@@ -1290,7 +1292,7 @@ theorem Equal.of_phRows (E E' : Env) (gN gM : ℕ → ℕ) (qN qM : List ℕ)
 
 \section{Closed Chain Boxes}\label{sec:boxes-closedchain}
 
-Four modules prove that the expansion of a chain box (\cref{sec:boxes-chain}) at $k$ copies, for a box with no boundary port, is the chain family $\mathit{famNet}$ of \cref{def:boxes-famNet}, and that two such boxes are equal at every $k$ when one copy step is.
+Five modules prove that the expansion of a chain box (\cref{sec:boxes-chain}) at $k$ copies, for a box with no boundary port, is the chain family $\mathit{famNet}$ of \cref{def:boxes-famNet}, and that two such boxes are equal at every $k$ when one copy step is.
 
 \subsection{A diagram's network under a port labelling}
 
@@ -1764,7 +1766,7 @@ With $\mathrm{dv}(d,\sigma,s,m)=\sum_{i<m}\sigma(\mathrm{sl}(i,s))\,d^i$ (the fi
 \begin{definition}[The engine's networks]\label{def:boxes-fca-eng}
 With $\mathrm{tri}(j)=j(j-1)/2$ (recursive: $\mathrm{tri}(j+1)=\mathrm{tri}(j)+j$), $\mathrm{off}(n,m)$ the number of pairs $(m',j)$ with $m'<m$, $m'<j<n$, and $\mathrm{i2}(n,m,j)=\mathrm{off}(n,m)+(j-m-1)$ the position of the pair $(m,j)$, $m<j$:
 \begin{itemize}
-\item \lbx!engL n!: outputs $0,\ldots,n-1$, inputs $n,\ldots,2n-1$; copy $j$'s chain at $\mathrm{cb}(n,j)=2n+8j$ with the nodes $F$, the Z phase index $j+1$, and $F^3$ (\lbx!chainN!); the Z spiders joining the input, the chain, and the pair legs; the pair legs $\mathrm{a0},\mathrm{a2},\mathrm{a5},\mathrm{a9}$ from $10n$ (blocks of $\mathrm{tri}(n)$); and for each pair $(m,j)$ the pair phases \lbx!ZP 0 0 1! from $\mathrm{a0}(n,j,m)$ to $\mathrm{a2}(n,m,j)$ and \lbx!ZP 0 0 (-1)! from $\mathrm{a9}(n,j,m)$ to $\mathrm{a5}(n,m,j)$, dimension index $j-m$. Its summed labels are $2n,\ldots,10n+4\,\mathrm{tri}(n)-1$.
+\item \lbx!engL n!: outputs $0,\ldots,n-1$, inputs $n,\ldots,2n-1$; copy $j$'s chain at $\mathrm{cb}(n,j)=2n+8j$ with the nodes $F$, the Z phase index $j+1$, and $F^3$ (\lbx!chainN!); the Z spiders joining the input, the chain, and the pair legs; the pair legs $\mathrm{a0},\mathrm{a2},\mathrm{a5},\mathrm{a9}$ from $10n$ (blocks of $\mathrm{tri}(n)$); and for each pair $(m,j)$ the pair phases \lbx!ZP 0 0 1! from $\mathrm{a2}(n,m,j)$ to $\mathrm{a0}(n,j,m)$ and \lbx!ZP 0 0 (-1)! from $\mathrm{a5}(n,m,j)$ to $\mathrm{a9}(n,j,m)$, dimension index $j-m$. Its summed labels are $2n,\ldots,10n+4\,\mathrm{tri}(n)-1$.
 \item \lbx!engR n!: from $\mathrm{rb}(n)=2n^2+8n$, a binder head, the binder chain \lbx!bN! (inputs $n+t$), the X spider of phase index $n+1$ on dimension index $n-1$, the splitter chain \lbx!sN! (outputs $t$), and a splitter end; at $n=0$ the three nodes Z, X, Z on dimension index $0$.
 \item \lbx!engE d n!: dimension $i<n$ is $d^{\,i+1}$, dimension $n$ is $1$ (\lbx!engD!); phase $0$ is zero, phase $p\in[1,n]$ is $k\mapsto 2k/d^{\,n-p+1}$, phase $n+1$ is $k\mapsto -2k/d^n$ (\lbx!engP!); the listed labels \lbx!engLabs n! give the spec's $2n+2$ labels their dimension indices.
 \end{itemize}
@@ -1816,7 +1818,7 @@ With $\mathrm{IndS}(d,\sigma,n)=[\mathrm{topv}(\sigma,n,3,n)\equiv\mathrm{topv}(
 \file{AdderFamDraperEng.lean} (imports \file{AdderFamDraper}, \file{AdderFamFcaEng}, namespace \lbx!DraperEng!) is the analogue of \cref{sec:boxes-fca-eng} for the flat \texttt{draper\_adder}, reusing \lbx!tri!, \lbx!off!, \lbx!i2!, \lbx!later!, \lbx!dI!, \lbx!engD!, and the decoders of \lbx!FcaEng!.
 \begin{itemize}
 \item \lbx!engL n!: outputs $2j$ ($a$) and $2j+1$ ($b$), inputs $2n+2j$ and $2n+2j+1$, copy $j$'s chain at $4n+11j$, the pair legs from $15n$ (\lbx!a0!, \lbx!a2!, \lbx!a7!, \lbx!g8o!, \lbx!a8!, \lbx!a10!, \lbx!a14!), the pair phases as \lbx!ZP! nodes. \lbx!engR n!: the spec from $\mathrm{rb}(n)=16n+6\,\mathrm{tri}(n)$ (the binder chains, the Z copy and the X sum, the splitter chains; at $n=1$ the labels permuted by \lbx!pofs!, \lbx!rofs!). \lbx!engE d n!: dimension $i<n$ is $d^{\,i+1}$, dimension $n$ is $1$, every phase zero.
-\item \lbx!engL_lit!, \lbx!engR_lit!, \lbx!engLabs_lit!: equal to the engine's literal exports at $n=0,\ldots,5$ (\lbx!decide!).
+\item \lbx!engL_lit!, \lbx!engR_lit!: equal to the engine's literal exports at $n=0,\ldots,5$, \lbx!engLabs_lit! at $n=1,\ldots,5$ (\lbx!decide +kernel!).
 \item \lbx!eval_engR! ($d>0$, $n>0$, boundary digits below $d$): $(\sqrt{d^n})^{-1}\,[\mathrm{evd}(\sigma,1,n)\equiv\mathrm{evd}(\sigma,2n+1,n)+\mathrm{evd}(\sigma,2n,n)\pmod{d^n}]\,[\mathrm{evd}(\sigma,0,n)=\mathrm{evd}(\sigma,2n,n)]$, the copy of $a$ and the sum $a+b$ of the digit values.
 \item \lbx!engL_support!, \lbx!prodVal_tz!, \lbx!eval_engL!: as in \cref{thm:boxes-fca-eng-L}; $\mathrm{Tm}$ and $\mathrm{Ec}$ carry the copy factor $[\sigma(a\text{ out})=\sigma(a\text{ in})]$ and three pair phases per later copy.
 \item \lbx!Ec_Ce!: engine copy $m$ is \lbx!aeqC! times \lbx!Ce! of Draper copy $n-1-m$ under \lbx!sigF!; \lbx!prod_Ce!: $\prod_{i<n}\mathrm{aeqC}(i,\sigma)\sum_{x<d}\mathrm{Ce}(d,\sigma,i,x)=(\sqrt{d^n})^{-1}\,\mathrm{Draper.IndS}(d,\sigma,n)$ (from \lbx!Draper.arith!).

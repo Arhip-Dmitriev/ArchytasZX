@@ -142,7 +142,7 @@ the two sides' records by \textnormal{\texttt{rfl}}.
 \section{Qubit path sums: \texorpdfstring{\file{PathSumSem}}{PathSumSem}}\label{sec:lean-pathsum-sem}
 
 \file{PathSumSem} (imports \file{PathSum}, \file{Ball}) defines the syntax and value of a qubit path
-sum, the polynomial normal forms, Boolean substitution, and the steps \textnormal{\texttt{perm}}, \textnormal{\texttt{elim}},
+sum, the polynomial normal forms, Boolean substitution, and the steps \textnormal{\texttt{perm}}, \textnormal{\texttt{front}}, \textnormal{\texttt{elim}},
 \textnormal{\texttt{hhCons}}, \textnormal{\texttt{hhPivot}}, \textnormal{\texttt{canon}}, \textnormal{\texttt{gather}}, \textnormal{\texttt{bcanon}}, and the final
 comparison.
 
@@ -536,8 +536,10 @@ rows \textnormal{\texttt{substFN v w r}} for each old row followed by \textnorma
 \section{Further qubit steps and step lists: \texorpdfstring{\file{PathSumRules}}{PathSumRules}}\label{sec:lean-pathsum-steps}
 
 \file{PathSumRules} (imports \file{PathSumSem}) adds the steps [HHgen], [Rem], [omega], [HHnl],
-[Pin], normalization, [Dyadic], phase-term dropping, and boundary substitution, and composes all
-steps into the step language \textnormal{\texttt{Step}}. Each step reads the head path variables. Auxiliary
+[Pin], normalization, [Dyadic] (given digits and by column addition), the canonical pivot with
+the phase kept, phase-term dropping, and boundary substitution, and composes all steps into the
+step language \textnormal{\texttt{Step}}. The rule steps ([HHgen], [Rem], [omega], [HHnl], [Pin],
+[Dyadic]) read the head path variables. Auxiliary
 facts: \textnormal{\texttt{zq0}}, \textnormal{\texttt{zq1}}, \textnormal{\texttt{summand\_\allowbreak{}path}} (the summand ignores the path),
 \textnormal{\texttt{summand\_\allowbreak{}pair}} (for $y$ in no constraint or row, the summand at $y=0$ plus at $y=1$ equals
 $(1+\operatorname{ex}(\textnormal{\texttt{pn \ensuremath{\tau} (\allowbreak{}yq y phase)}}/M))$ times the summand with phase
@@ -1394,8 +1396,9 @@ $\operatorname{ex}(\textnormal{\texttt{pn \ensuremath{\tau} (\allowbreak{}prodTe
 \end{theorem}
 
 \begin{theorem}[Generator fragments over digits]
-Assume \textnormal{\texttt{ownOK own labs dig}}, $\sigma(l)<2^{|\mathit{dig}(l)|}$ for $l\in labs$, every leg in
-$labs$ with $k$ digits (\textnormal{\texttt{lensOK}}), and the node's dimension value $2^k$.
+Assume \textnormal{\texttt{ownOK own labs dig}}, $\sigma(l)<2^{|\mathit{dig}(l)|}$ for $l\in labs$, and every leg in
+$labs$; for Z, F, and X also every leg with $k$ digits (\textnormal{\texttt{lensOK}}, or
+$|\mathit{dig}(o)|=|\mathit{dig}(i)|=k$ for F) and the node's dimension value $2^k$.
 \begin{itemize}
 \item \textnormal{\texttt{z\_\allowbreak{}frag\_\allowbreak{}dig}} (Z): with anchors $as$ ($|as|=k$, each a leg), a leg $l_0$, $0<M$, phase
   entries $\varphi_v = ts_v/M$, \textnormal{\texttt{tableOK M (\allowbreak{}anchorD dig as) P ts}}, repeat-free anchor digits,
@@ -1599,7 +1602,7 @@ The \term{quadratic Gauss sum} is $G_p(a) = \textnormal{\texttt{qg p a}} = \sum_
 
 \begin{theorem}[Legendre form of the Gauss sum]
 \textnormal{\texttt{lg\_\allowbreak{}eq}} ($p\ne2$ prime): \textnormal{\texttt{lg p a}} equals Mathlib's \textnormal{\texttt{quadraticChar (\allowbreak{}ZMod p) a}}.
-\textnormal{\texttt{qg\_\allowbreak{}char}}: for $a\ne0$, $\sum_y\psi_p(ay^2) = \chi(a)\sum_x\chi(x)\psi_p(x)$, $\chi$ the
+\textnormal{\texttt{qg\_\allowbreak{}char}}: for $p\ne2$ prime and $a\ne0$, $\sum_y\psi_p(ay^2) = \chi(a)\sum_x\chi(x)\psi_p(x)$, $\chi$ the
 quadratic character. \textnormal{\texttt{qg\_\allowbreak{}legendre}}: for $p\ne2$ prime and $a\not\equiv0$,
 \[
 G_p(a) = \Bigl(\frac ap\Bigr)\sum_{k<p}\Bigl(\frac kp\Bigr)\omega_p^k .
@@ -1853,7 +1856,7 @@ For a qubit path sum with atoms $q$ (\lean!PSem.AData!, \cref{sec:lean-pathsum-a
 $t$ (\lean!QSem.Data! over $p=3$), entries $es$, $\tau:\N\to\Zd2$ and $\rho:\N\to\Zd3$,
 \begin{gather*}
 \textnormal{\texttt{wt3 t \ensuremath{\rho}}} = [\forall r\in t.\mathrm{cons}\mathbin{+\!\!+}t.\mathrm{rows},\ \textnormal{\texttt{qv \ensuremath{\rho} r}}=0]\ \psi_3(\textnormal{\texttt{qv \ensuremath{\rho} t.phase}}),\\
-\textnormal{\texttt{mval M c A q t es \ensuremath{\tau} \ensuremath{\rho}}} = \textnormal{\texttt{qsum}}\ t.\mathrm{path}\ \bigl(\rho'\mapsto\textnormal{\texttt{wt3 t \ensuremath{\rho}'}}\cdot\textnormal{\texttt{valA M c A q (liftA es \ensuremath{\rho}' \ensuremath{\tau})}}\bigr)\ \rho .
+\textnormal{\texttt{mval M c A q t es \ensuremath{\tau} \ensuremath{\rho}}} \\ = \textnormal{\texttt{qsum}}\ t.\mathrm{path}\ \bigl(\rho'\mapsto\textnormal{\texttt{wt3 t \ensuremath{\rho}'}}\cdot\textnormal{\texttt{valA M c A q (liftA es \ensuremath{\rho}' \ensuremath{\tau})}}\bigr)\ \rho .
 \end{gather*}
 \end{definition}
 
@@ -1879,8 +1882,10 @@ $t$ (\lean!QSem.Data! over $p=3$), entries $es$, $\tau:\N\to\Zd2$ and $\rho:\N\t
 \end{itemize}
 \textnormal{\texttt{wt3\_update}} (a variable off the $\Zd3$ phase and constraints does not change the weight),
 \textnormal{\texttt{qsum\_const\_mul}}, and the instance \textnormal{\texttt{fact3 : Fact (Nat.Prime 3)}} support the
-proofs; each step unfolds \textnormal{\texttt{mval}} and applies the corresponding qudit soundness theorem of
-\cref{sec:lean-pathsum-qudit} under \textnormal{\texttt{liftA\_rho}}.
+proofs; each step unfolds \textnormal{\texttt{mval}} and repeats the argument of the qudit step of
+\cref{sec:lean-pathsum-qudit} (\textnormal{\texttt{qsum\_head}}, \textnormal{\texttt{qv\_split1}}, \textnormal{\texttt{char\_sum}},
+\textnormal{\texttt{sum\_pin}}, \textnormal{\texttt{piv\_iff}}, \textnormal{\texttt{holds\_map}}), with \textnormal{\texttt{liftA\_rho}} moving the
+entries past the summed variable.
 \end{theorem}
 
 \section{Mixed networks: \texorpdfstring{\file{PathSumMixedNet}}{PathSumMixedNet}}\label{sec:lean-pathsum-mixednet}
@@ -2034,7 +2039,9 @@ proofs.
 
 \section{Proof techniques}\label{sec:lean-pathsum-proofs}
 
-Every soundness theorem follows one pattern. The step's side condition is unfolded with
+Every soundness theorem of a step that sums a path variable follows one pattern
+(\textnormal{\texttt{perm}} and \textnormal{\texttt{front}} are \textnormal{\texttt{bsum\_\allowbreak{}perm}}, and
+\textnormal{\texttt{norm}} is \textnormal{\texttt{bsum\_\allowbreak{}congr}} with \textnormal{\texttt{fz\_\allowbreak{}normF}}). The step's side condition is unfolded with
 \textnormal{\texttt{Bool.\allowbreak{}and\_\allowbreak{}eq\_\allowbreak{}true}}, \textnormal{\texttt{decide\_\allowbreak{}eq\_\allowbreak{}true\_\allowbreak{}eq}}, and \textnormal{\texttt{Bool.\allowbreak{}not\_\allowbreak{}eq\_\allowbreak{}true'}} into propositions.
 The summed head variable $y$ is moved inside the remaining sum by \textnormal{\texttt{bsum\_\allowbreak{}head}} (qudit:
 \textnormal{\texttt{qsum\_\allowbreak{}head}}), which needs $y\notin ys$; the summand at $y=b$ is rewritten with the update lemmas
@@ -2052,8 +2059,8 @@ condition, every literal intermediate state (\cref{sec:lean-pathsum-chain}), the
 values, and the equality of the final rows and phases as closed Boolean terms, and the Lean
 kernel reduces them. The bounded recursion of \textnormal{\texttt{mergeN}}, \textnormal{\texttt{msortN}}, and \textnormal{\texttt{sortB}}, and
 the mask paths of \textnormal{\texttt{normF}} (for 32 or more monomials) and \textnormal{\texttt{liftN}}, keep these reductions
-within the kernel's limits; \textnormal{\texttt{normFM}} chooses the bit-set path when the largest mask is below
-$4|Q|+64$, so the bit set it scans has at most that many bits.
+within the kernel's limits; \textnormal{\texttt{normFM}} chooses the bit-set path when the or of the masks
+(\textnormal{\texttt{orF Q}}) is below $4|Q|+64$, so the bit set it scans has at most that many bits.
 
 \section{Worked examples}\label{sec:lean-pathsum-examples}
 
@@ -2078,7 +2085,8 @@ path sums are $\frac12\sum_{y}(-1)^{y x_0 + y x_1}$ (path variable $2$, constant
 the wire, a constraint $x_0+x_1=0$. With $M=4$ (the minimum of \cref{alg:lean-pathsum-plan}), the
 left phase is $[([0,2],2),([1,2],2)]$: $2/4$ turn on each of $x_0y$ and $x_1y$. The step
 \textnormal{\texttt{.\allowbreak{}hhCons}} sums $y$ into the constraint $x_0+x_1$ with factor $2$, and \textnormal{\texttt{.\allowbreak{}canon 0}} turns
-the constraint into the row $x_0+x_1$ on both sides. \textnormal{\texttt{export\_\allowbreak{}proof}} writes:
+the constraint into the row $x_0+x_1$ on both sides. \textnormal{\texttt{export\_\allowbreak{}proof}} writes (after the
+import, docstring, namespace, \textnormal{\texttt{open}} and option lines):
 \begin{lstlisting}[style=lean]
 def sL : Data := { path := [2], phase := [([0, 2], 2), ([1, 2], 2)], cons := [], rows := [] }
 def sR : Data := { path := [], phase := [], cons := [[[0], [1]]], rows := [] }
@@ -2121,44 +2129,56 @@ same pair writes the comment \textnormal{\texttt{-{}-{} L step 0: [hh\_\allowbre
 \begin{example}[The same pair as networks]
 \textnormal{\texttt{export\_\allowbreak{}net}} writes the environment \textnormal{\texttt{E}} with \textnormal{\texttt{labs := [(\allowbreak{}0,\allowbreak{} 1),\allowbreak{} (\allowbreak{}1,\allowbreak{} 1),\allowbreak{} (\allowbreak{}65536,\allowbreak{} 1)]}}
 (one digit per label), the owner table \textnormal{\texttt{ownL := [(\allowbreak{}0,\allowbreak{} (\allowbreak{}0,\allowbreak{} 0)),\allowbreak{} (\allowbreak{}1,\allowbreak{} (\allowbreak{}1,\allowbreak{} 0)),\allowbreak{} (\allowbreak{}2,\allowbreak{} (\allowbreak{}65536,\allowbreak{} 0))]}}
-(the summed wire's digit is the engine's path variable $2$), and
+(the summed wire's digit is the engine's path variable $2$), and (lines of one proof term joined
+here)
 \begin{lstlisting}[style=lean]
+def labsL : List ℕ := [0, 1, 65536]
+def digTL : List (ℕ × List ℕ) := [(0, [0]), (1, [1]), (65536, [2])]
+def digL (l : ℕ) : List ℕ := (digTL.lookup l).getD []
+theorem ownLOK : ownOK ownL labsL digL = true :=
+  ownOK_tab ownL labsL digTL (by decide +kernel)
 def NL : Net := ⟨[⟨.F, [65536], [1], 1, 0⟩, ⟨.F, [0], [65536], 1, 0⟩], [65536], [0, 1]⟩
-noncomputable def psL : List (Node × Frag) :=
-  [(⟨.F, [65536], [1], 1, 0⟩, fFragD 4 2 1 digL 65536 1),
-   (⟨.F, [0], [65536], 1, 0⟩, fFragD 4 2 1 digL 0 65536)]
+noncomputable def qL0 : Node × Frag := (⟨.F, [65536], [1], 1, 0⟩, fFragD 4 2 1 digL 65536 1)
+theorem ndL0 (σ : ℕ → ℕ) (hσ : (∀ l ∈ labsL, σ l < 2 ^ (digL l).length)) :
+    ArchytasZX.val E σ qL0.1 = fval 4 qL0.2 (dbits ownL σ) := by
+  have hown := ownLOK
+  exact f_frag_dig E σ ownL labsL digL hown hσ _ rfl 1 rfl 65536 1 rfl rfl
+    (by decide +kernel) (by decide +kernel) rfl rfl 4 2 2 (by norm_num) (by norm_num) (by norm_num)
+-- qL1 and ndL1 alike for ⟨.F, [0], [65536], 1, 0⟩ and fFragD 4 2 1 digL 0 65536
+noncomputable def psLc0 : List (Node × Frag) := [qL0, qL1]
+theorem chL0 : ∀ p ∈ psLc0, ∀ σ, (∀ l ∈ labsL, σ l < 2 ^ (digL l).length) →
+    ArchytasZX.val E σ p.1 = fval 4 p.2 (dbits ownL σ) := by
+  intro p hp
+  simp only [psLc0, List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl
+  exacts [ndL0, ndL1]
+noncomputable def psL : List (Node × Frag) := psLc0
 theorem netL : NetPSD E NL 4 ownL labsL digL psL where
   ownok := ownLOK
   nodes := rfl
   node := by
-    intro p hp σ hσ
-    have hown := ownLOK
-    simp only [psL, List.mem_cons, List.not_mem_nil, or_false] at hp
-    rcases hp with rfl | rfl
-    · exact f_frag_dig E σ ownL labsL digL hown hσ _ rfl 1 rfl 65536 1 rfl rfl
-        (by decide) (by decide) rfl rfl 4 2 2 (by norm_num) (by norm_num) (by norm_num)
-    · exact f_frag_dig E σ ownL labsL digL hown hσ _ rfl 1 rfl 0 65536 rfl rfl
-        (by decide) (by decide) rfl rfl 4 2 2 (by norm_num) (by norm_num) (by norm_num)
-  disj := by decide
-  dims := by decide
-  cover := by decide
-  sub := by decide
+    intro p hp
+    exact chL0 p hp
+  disj := disjB_pairwise _ (by decide +kernel)
+  dims := dims_tab E labsL digTL (by decide +kernel)
+  cover := cover_of NL (by decide +kernel)
+  sub := sub_of NL labsL (by decide +kernel)
 \end{lstlisting}
 The right side is \textnormal{\texttt{NR := \ensuremath{\langle}[\ensuremath{\langle}.\allowbreak{}Z,\allowbreak{} [0],\allowbreak{} [1],\allowbreak{} 1,\allowbreak{} 0\ensuremath{\rangle}],\allowbreak{} [],\allowbreak{} [0,\allowbreak{} 1]\ensuremath{\rangle}}} with the fragment
 \textnormal{\texttt{zFragD digR [0] [0,\allowbreak{} 1] []}} proved by \textnormal{\texttt{z\_\allowbreak{}frag\_\allowbreak{}dig}}. The step lists are
-\textnormal{\texttt{[.\allowbreak{}norm,\allowbreak{} .\allowbreak{}perm [2],\allowbreak{} .\allowbreak{}perm [2],\allowbreak{} .\allowbreak{}hhCons,\allowbreak{} .\allowbreak{}canon 0]}} and \textnormal{\texttt{[.\allowbreak{}norm,\allowbreak{} .\allowbreak{}canon 0]}} (the network
+\textnormal{\texttt{[.\allowbreak{}norm,\allowbreak{} .\allowbreak{}perm [2],\allowbreak{} .\allowbreak{}front 2,\allowbreak{} .\allowbreak{}hhCons,\allowbreak{} .\allowbreak{}canon 0]}} and \textnormal{\texttt{[.\allowbreak{}norm,\allowbreak{} .\allowbreak{}canon 0]}} (the network
 sum starts with a \textnormal{\texttt{.\allowbreak{}norm}} step and its own path order), and the theorem
 \begin{lstlisting}[style=lean]
-theorem hh : Equal E (1) NL (1) NR := by
+theorem main : Equal E (1) NL (1) NR := by
   apply equal_psd2 _ _ netL netR rfl
   intro σ
   rw [cL, cR, ← val_smul, ← val_smul,
     run_sound 4 (by norm_num) stepsL (netDataD digL NL (psL.map Prod.snd)) _ _ runL_ok, runL_eq,
     run_sound 4 (by norm_num) stepsR (netDataD digR NR (psR.map Prod.snd)) _ _ runR_ok, runR_eq,
-    val_agree 4 _ runL [0, 1] _ _ (by decide) (by decide)
-      (dbits_agree ownL ownR _ [0, 1] (by decide))]
-  apply final_sound 4 (by norm_num) _ _ _ _ _ 0 0 (by decide) (by decide)
-    (by decide)
+    val_agree 4 _ runL [0, 1] _ _ (by decide +kernel) (by decide +kernel)
+      (dbits_agree ownL ownR _ [0, 1] (by decide +kernel))]
+  apply final_sound 4 (by norm_num) _ _ _ _ _ 0 0 (by decide +kernel) (by decide +kernel)
+    (by decide +kernel)
   first | (rw [facL, facR]; exact consts) | rw [facL, facR]
 \end{lstlisting}
 reads the two final sums at the two owner tables' digit assignments, which agree on the boundary
@@ -2172,9 +2192,9 @@ constraint $x_0 + 2x_1 = 0$ ($x_0 - x_1$). \textnormal{\texttt{export\_\allowbre
 \textnormal{\texttt{stepsL := [.\allowbreak{}perm [2,\allowbreak{} 3,\allowbreak{} 4],\allowbreak{} .\allowbreak{}hhPivot,\allowbreak{} .\allowbreak{}perm [4],\allowbreak{} .\allowbreak{}hhCons,\allowbreak{} .\allowbreak{}canon 0,\allowbreak{} .\allowbreak{}norm]}} and
 \textnormal{\texttt{stepsR := [.\allowbreak{}canon 0,\allowbreak{} .\allowbreak{}norm]}}, the Legendre values \textnormal{\texttt{lg 3 0 = 0}}, \textnormal{\texttt{lg 3 1 = 1}},
 \textnormal{\texttt{lg 3 2 = -{}1}} by \textnormal{\texttt{decide}}, \textnormal{\texttt{facL : QSem.\allowbreak{}facs 3 stepsL = (\allowbreak{}3 : \ensuremath{\mathbb{C}}) * (\allowbreak{}3 : \ensuremath{\mathbb{C}})}}, and the
-constants' identity over $\omega_{12}$ (the lcm of $p$ and the constant's order $4$, from
-$(1/\sqrt3)^4 = 1/9$ written as $\frac{2}{27}-\frac1{27}\omega_{12}^4-\frac1{27}\omega_{12}^8$),
-proved after \textnormal{\texttt{om\_\allowbreak{}sub 12 3 4}} from $1+\omega_{12}^4+\omega_{12}^8=0$ (\textnormal{\texttt{om\_\allowbreak{}geom}}). The main
+constants' identity $(3\cdot3)\cdot\frac19\cdot\omega_3^0 = 1\cdot1\cdot\omega_3^0$ over $\omega_3$ (the lcm of
+$p$ and the constants' orders; the raw constant $1/9$ has order $1$), proved by
+\textnormal{\texttt{linear\_\allowbreak{}combination}} with no \textnormal{\texttt{om\_\allowbreak{}sub}} step. The main
 theorem is \textnormal{\texttt{QSem.\allowbreak{}val 3 c sL \ensuremath{\sigma} = QSem.\allowbreak{}val 3 (\allowbreak{}1) sR \ensuremath{\sigma}}} for $\sigma:\N\to\Zd3$, closed by
 \textnormal{\texttt{QSem.\allowbreak{}run\_\allowbreak{}sound}} twice and \textnormal{\texttt{QSem.\allowbreak{}final\_\allowbreak{}sound}}.
 \end{example}
@@ -2182,7 +2202,7 @@ theorem is \textnormal{\texttt{QSem.\allowbreak{}val 3 c sL \ensuremath{\sigma} 
 \section{The Python exporters}\label{sec:lean-pathsum-python}
 
 Four Python modules write Lean files against the modules of this chapter. Every exporter reads
-the engine's path sums (\textnormal{\texttt{from\_\allowbreak{}diagram}}, \textnormal{\texttt{reduce}}, \textnormal{\texttt{canonical}}, \textnormal{\texttt{reduce\_\allowbreak{}qudit}},
+the engine's path sums (\textnormal{\texttt{from\_\allowbreak{}diagram}} of \module{archytaszx.semantics.pathsum_diagram}; \textnormal{\texttt{reduce}}, \textnormal{\texttt{canonical}}, \textnormal{\texttt{reduce\_\allowbreak{}qudit}},
 \textnormal{\texttt{canonical\_\allowbreak{}qudit}}, \textnormal{\texttt{eliminate}}, \textnormal{\texttt{boolean\_\allowbreak{}eliminate}} of
 \module{archytaszx.algebra.pathsum}, \cref{ch:semantics}) and raises \textnormal{\texttt{PathSumUnsupported}} when a
 pair falls outside the class it covers. Constants are rendered and proved by the scalar renderer
@@ -2201,7 +2221,7 @@ every other \textnormal{\texttt{run\_\allowbreak{}chain}}, \textnormal{\texttt{a
 \textnormal{\texttt{linter.\allowbreak{}unusedSimpArgs false}}, \textnormal{\texttt{linter.\allowbreak{}unusedTactic false}}), and \textnormal{\texttt{QNET\_\allowbreak{}OPTIONS}}
 (\textnormal{\texttt{NET\_\allowbreak{}OPTIONS}} plus \textnormal{\texttt{linter.\allowbreak{}unreachableTactic false}} and \textnormal{\texttt{linter.\allowbreak{}unusedVariables false}}).
 The exported names are \textnormal{\texttt{NET\_\allowbreak{}OPTIONS}}, \textnormal{\texttt{QNET\_\allowbreak{}OPTIONS}}, \textnormal{\texttt{NetBody}}, \textnormal{\texttt{export\_\allowbreak{}net}},
-\textnormal{\texttt{export\_\allowbreak{}pair}}, \textnormal{\texttt{export\_\allowbreak{}proof}}, \textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}net}}, \textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}proof}},
+\textnormal{\texttt{export\_\allowbreak{}mixed\_\allowbreak{}net}}, \textnormal{\texttt{export\_\allowbreak{}pair}}, \textnormal{\texttt{export\_\allowbreak{}proof}}, \textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}net}}, \textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}proof}}, \textnormal{\texttt{export\_\allowbreak{}sums}},
 \textnormal{\texttt{net\_\allowbreak{}body}}, \textnormal{\texttt{net\_\allowbreak{}env}}, and \textnormal{\texttt{qnet\_\allowbreak{}body}}.
 
 \paragraph{Literals.} \textnormal{\texttt{\_\allowbreak{}data\_\allowbreak{}term(\allowbreak{}ps,\allowbreak{} m)}} renders a path sum as
@@ -2239,7 +2259,10 @@ records.
 \noindent Proves that the two qubit path sums have one value at every boundary assignment.
 Non-qubit sums raise ``\texttt{export\_proof covers qubit path sums only}''. Sums with amplitude
 atoms, or whose reduction takes a \textnormal{\texttt{quarter}}, \textnormal{\texttt{turn}}, \textnormal{\texttt{turn\_\allowbreak{}held}}, or \textnormal{\texttt{average\_\allowbreak{}ctx}}
-step (\textnormal{\texttt{\_\allowbreak{}quartered}}), go to \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}amp\_\allowbreak{}proof}}. Otherwise:
+step (\textnormal{\texttt{\_\allowbreak{}quartered}}), go to \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}amp\_\allowbreak{}proof}}. When a canonical form's XOR lift raises
+(\textnormal{\texttt{\_LiftRaises}}), \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}parity\_\allowbreak{}proof}} replays the trace, appends
+\textnormal{\texttt{.\allowbreak{}canonH v}} per \textnormal{\texttt{\_\allowbreak{}elimination\_\allowbreak{}order}} pivot, and closes with
+\textnormal{\texttt{finalP\_\allowbreak{}sound}} (\cref{sec:lean-pathsum-parity}). Otherwise:
 
 \begin{algorithm}[\textnormal{\texttt{\_\allowbreak{}plan(\allowbreak{}raw\_\allowbreak{}l,\allowbreak{} raw\_\allowbreak{}r,\allowbreak{} m\_\allowbreak{}min=1,\allowbreak{} support=False)}}]\label{alg:lean-pathsum-plan}
 \begin{enumerate}
@@ -2273,12 +2296,13 @@ become $0$, and append $v$ to the order.
 path \texttt{cur}, and the path after it ($y$ the step's variable, $z$ its pivot).}\label{tab:lean-pathsum-trace}\\
 \toprule Engine rule & Step texts & Path after\\\midrule\endfirsthead
 \toprule Engine rule & Step texts & Path after\\\midrule\endhead
-\textnormal{\texttt{elim}}, \textnormal{\texttt{hh\_\allowbreak{}constraint}}, \textnormal{\texttt{omega}}, \textnormal{\texttt{omega\_\allowbreak{}conj}} & \textnormal{\texttt{.\allowbreak{}perm [y,\allowbreak{} rest]}}, then \textnormal{\texttt{.\allowbreak{}elim}}, \textnormal{\texttt{.\allowbreak{}hhCons}}, \textnormal{\texttt{.\allowbreak{}omega}}, \textnormal{\texttt{.\allowbreak{}omegaConj}} & rest ($y$ removed)\\
-\textnormal{\texttt{rem}} & \textnormal{\texttt{.\allowbreak{}perm [y,\allowbreak{} rest]}}, \textnormal{\texttt{.\allowbreak{}rem}} & $[y,\text{rest}]$\\
+\textnormal{\texttt{elim}}, \textnormal{\texttt{hh\_\allowbreak{}constraint}}, \textnormal{\texttt{omega}}, \textnormal{\texttt{omega\_\allowbreak{}conj}} & \textnormal{\texttt{.\allowbreak{}front y}}, then \textnormal{\texttt{.\allowbreak{}elim}}, \textnormal{\texttt{.\allowbreak{}hhCons}}, \textnormal{\texttt{.\allowbreak{}omega}}, \textnormal{\texttt{.\allowbreak{}omegaConj}} & rest ($y$ removed)\\
+\textnormal{\texttt{rem}} & \textnormal{\texttt{.\allowbreak{}front y}}, \textnormal{\texttt{.\allowbreak{}rem}} & $[y,\text{rest}]$\\
 \textnormal{\texttt{bsub}} & \textnormal{\texttt{.\allowbreak{}bsub y}} & unchanged\\
-\textnormal{\texttt{dyadic}} & \textnormal{\texttt{.\allowbreak{}perm [digits,\allowbreak{} rest]}}, \textnormal{\texttt{.\allowbreak{}dyadicB digits [poly] fresh bits}} & $[\text{fresh},\text{rest}]$\\
-\textnormal{\texttt{hh\_\allowbreak{}pivot}} & \textnormal{\texttt{.\allowbreak{}perm [y,\allowbreak{} z,\allowbreak{} rest]}}, \textnormal{\texttt{.\allowbreak{}hhPivot}} & rest\\
-\textnormal{\texttt{hh\_\allowbreak{}gen}}, \textnormal{\texttt{hh\_\allowbreak{}nl}} & \textnormal{\texttt{.\allowbreak{}perm [y,\allowbreak{} z,\allowbreak{} rest]}}, \textnormal{\texttt{.\allowbreak{}hhGen}} / \textnormal{\texttt{.\allowbreak{}hhNl}} & $[y,\text{rest}]$\\
+\textnormal{\texttt{dyadic}} & \textnormal{\texttt{.\allowbreak{}front v}} per digit (last digit first), \textnormal{\texttt{.\allowbreak{}dyadicB digits [poly] fresh bits}} & $[\text{fresh},\text{rest}]$\\
+\textnormal{\texttt{dyadic\_\allowbreak{}columns}} & \textnormal{\texttt{.\allowbreak{}front v}} per digit (last digit first), \textnormal{\texttt{.\allowbreak{}columns [digits]}} & rest\\
+\textnormal{\texttt{hh\_\allowbreak{}pivot}} & \textnormal{\texttt{.\allowbreak{}front z}}, \textnormal{\texttt{.\allowbreak{}front y}}, \textnormal{\texttt{.\allowbreak{}hhPivot}} & rest\\
+\textnormal{\texttt{hh\_\allowbreak{}gen}}, \textnormal{\texttt{hh\_\allowbreak{}nl}} & \textnormal{\texttt{.\allowbreak{}front z}}, \textnormal{\texttt{.\allowbreak{}front y}}, \textnormal{\texttt{.\allowbreak{}hhGen}} / \textnormal{\texttt{.\allowbreak{}hhNl}} & $[y,\text{rest}]$\\
 other & raises ``\texttt{the rule ... has no PathSumRules step}'' & --\\
 \bottomrule
 \end{xltabular}
@@ -2286,8 +2310,8 @@ other & raises ``\texttt{the rule ... has no PathSumRules step}'' & --\\
 \noindent The [Dyadic] polynomial is printed as \textnormal{\texttt{(\allowbreak{}variables of the monomial,\allowbreak{} coefficient)}}
 pairs, the digits \textnormal{\texttt{bits}} as $\mathbb F_2$ polynomials. The constant data are:
 \textnormal{\texttt{\_\allowbreak{}fac\_\allowbreak{}model(\allowbreak{}steps,\allowbreak{} m)}} multiplies $2$ for \textnormal{\texttt{.\allowbreak{}elim}}, \textnormal{\texttt{.\allowbreak{}hhCons}}, \textnormal{\texttt{.\allowbreak{}hhPivot}},
-\textnormal{\texttt{.\allowbreak{}hhNl}}, $\sqrt2\,\omega_m^{m/8}$ for \textnormal{\texttt{.\allowbreak{}omega}}, and $\sqrt2\,\omega_m^{7m/8}$ for
-\textnormal{\texttt{.\allowbreak{}omegaConj}}; \textnormal{\texttt{\_\allowbreak{}const\_\allowbreak{}model(\allowbreak{}c,\allowbreak{} k)}} is the raw constant over $\omega_n$ times
+\textnormal{\texttt{.\allowbreak{}hhNl}}, $\sqrt2\,\omega_m^{m/8}$ for \textnormal{\texttt{.\allowbreak{}omega}}, $\sqrt2\,\omega_m^{7m/8}$ for
+\textnormal{\texttt{.\allowbreak{}omegaConj}}, and $2^{|ds|}$ for \textnormal{\texttt{.\allowbreak{}columns ds}}; \textnormal{\texttt{\_\allowbreak{}const\_\allowbreak{}model(\allowbreak{}c,\allowbreak{} k)}} is the raw constant over $\omega_n$ times
 $\sqrt2^{k}$ ($k$ the raw sum's power of $\sqrt2$); \textnormal{\texttt{\_\allowbreak{}const\_\allowbreak{}turn(\allowbreak{}ps,\allowbreak{} m,\allowbreak{} boolean)}} substitutes
 the elimination rows (Boolean or plain) into the reduced phase and returns its constant term
 times $m$ mod $m$; \textnormal{\texttt{\_\allowbreak{}leftover(\allowbreak{}red)}} is true when plain elimination fails and the Boolean
@@ -2392,13 +2416,14 @@ and \file{ArchytasZX.PathSumQuditChain}, opens \textnormal{\texttt{ArchytasZX.\a
 \textnormal{\texttt{qrun\_\allowbreak{}chain qrunL p stepsL sL 4}} commands, and \textnormal{\texttt{main (\allowbreak{}\ensuremath{\sigma} : \ensuremath{\mathbb{N}} \ensuremath{\to} ZMod p)}} closing with
 \textnormal{\texttt{QSem.\allowbreak{}final\_\allowbreak{}sound}}.
 
-\paragraph{Networks.} \textnormal{\texttt{export\_\allowbreak{}net(\allowbreak{}left,\allowbreak{} right,\allowbreak{} name="main")}} proves \textnormal{\texttt{Equal E sL NL sR NR}}
+\paragraph{Networks.} \textnormal{\texttt{export\_\allowbreak{}net(\allowbreak{}left,\allowbreak{} right,\allowbreak{} name="main",\allowbreak{} diagrams=False)}} proves \textnormal{\texttt{Equal E sL NL sR NR}}
 for two diagrams of Z, X, F, B, and S nodes on dimensions $2^k$ and W nodes on dimension $2$.
 It dispatches sums with atoms to \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}amp\_\allowbreak{}net}} and quartered pairs to
 \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}quarter\_\allowbreak{}net}}; otherwise it builds \textnormal{\texttt{net\_\allowbreak{}body}} and writes a file importing
 \file{ArchytasZX.PathSumNetW} (and \file{ArchytasZX.PathSumSupport} when the body uses
 \textnormal{\texttt{finalS\_\allowbreak{}sound}}), in namespace \textnormal{\texttt{ArchytasZX.\allowbreak{}PathSumNetProof}}, with \textnormal{\texttt{NET\_\allowbreak{}OPTIONS}},
-\textnormal{\texttt{net\_\allowbreak{}env}}, and the body.
+\textnormal{\texttt{net\_\allowbreak{}env}}, and the body. With \textnormal{\texttt{diagrams}} each of the three exporters also writes
+\textnormal{\texttt{<name>\_\allowbreak{}diagrams}} (\textnormal{\texttt{DEqual}} over the engine's diagrams).
 
 \begin{algorithm}[\textnormal{\texttt{net\_\allowbreak{}body}}]
 Signature \textnormal{\texttt{net\_\allowbreak{}body(\allowbreak{}left,\allowbreak{} right,\allowbreak{} name,\allowbreak{} phases,\allowbreak{} m\_\allowbreak{}min=1,\allowbreak{} coefs=None,\allowbreak{} prefer=None) -{}> NetBody}}.
@@ -2406,7 +2431,8 @@ Signature \textnormal{\texttt{net\_\allowbreak{}body(\allowbreak{}left,\allowbre
 \item Compute both path sums with \textnormal{\texttt{from\_\allowbreak{}diagram(\allowbreak{}\ensuremath{\cdot},\allowbreak{} w\_\allowbreak{}nodes=True)}}; require qubit sums with equal
   boundaries; raise $m_{\min}$ to the lcm with \textnormal{\texttt{\_\allowbreak{}table\_\allowbreak{}modulus}} of both diagrams (the lcm of the
   denominators of the Z and X phase tables in turns on dimensions $2^k$).
-\item Run \cref{alg:lean-pathsum-plan} with \textnormal{\texttt{support=True}}; when it raises, try
+\item Run \cref{alg:lean-pathsum-plan} with \textnormal{\texttt{support=True}}; on \textnormal{\texttt{\_LiftRaises}} use \textnormal{\texttt{\_\allowbreak{}parity\_\allowbreak{}plan}}
+  (closing with \textnormal{\texttt{finalP\_\allowbreak{}sound}}); when that raises, try
   \textnormal{\texttt{\_\allowbreak{}zero\_\allowbreak{}plan}} (each side zero by its scalar or reducing to a constraint $1=0$) and emit
   \textnormal{\texttt{\_\allowbreak{}zero\_\allowbreak{}body}}, whose sides end with \textnormal{\texttt{val\_\allowbreak{}of\_\allowbreak{}zeroOK}}; else re-raise.
 \item Build each side's network by \textnormal{\texttt{\_\allowbreak{}net\_\allowbreak{}side}} with label bases $2^{16}$ (left) and $2^{17}$
@@ -2420,17 +2446,19 @@ Signature \textnormal{\texttt{net\_\allowbreak{}body(\allowbreak{}left,\allowbre
   $f_L\,s_L\,w_L\,(1/\sqrt2)^{e_L}\,\omega_M^{k_L} = f_R\,s_R\,w_R\,(1/\sqrt2)^{e_R}\,\omega_M^{k_R}$
   ($s$ the diagram scalars, $w$ the weighted spiders' base coefficients, $e$ the fragments'
   powers of $1/\sqrt2$).
-\item Emit per side (\textnormal{\texttt{\_\allowbreak{}net\_\allowbreak{}lines}}): \textnormal{\texttt{ownL : Own}}, \textnormal{\texttt{labsL}}, \textnormal{\texttt{digL}}, the theorem
-  \textnormal{\texttt{ownLOK}} by \textnormal{\texttt{decide}}, \textnormal{\texttt{NL : Net}}, \textnormal{\texttt{psL : List (\allowbreak{}Node \ensuremath{\times} Frag)}}, the theorem
+\item Emit per side (\textnormal{\texttt{\_\allowbreak{}net\_\allowbreak{}lines}}): \textnormal{\texttt{ownL : Own}}, \textnormal{\texttt{labsL}}, \textnormal{\texttt{digTL}}, \textnormal{\texttt{digL}}, the theorem
+  \textnormal{\texttt{ownLOK}} by \textnormal{\texttt{ownOK\_\allowbreak{}tab}} and \textnormal{\texttt{decide +kernel}}, \textnormal{\texttt{NL : Net}}, \textnormal{\texttt{psL : List (\allowbreak{}Node \ensuremath{\times} Frag)}}, the theorem
   \textnormal{\texttt{netL : NetPSD E NL M ownL labsL digL psL}} (fields \textnormal{\texttt{ownok}}, \textnormal{\texttt{nodes := rfl}},
-  \textnormal{\texttt{node}} by case split on the pairs with one fragment theorem per node, \textnormal{\texttt{disj}},
-  \textnormal{\texttt{dims}}, \textnormal{\texttt{cover}}, \textnormal{\texttt{sub}} by \textnormal{\texttt{decide}}), and \textnormal{\texttt{cL}} (the joined constant by
+  \textnormal{\texttt{node}} by one fragment theorem \textnormal{\texttt{ndL<i>}} per node, collected in chunks of
+  \textnormal{\texttt{NODE\_\allowbreak{}CHUNK}} $=25$ by \textnormal{\texttt{chL<j>}} over \textnormal{\texttt{psLc<j>}}, and \textnormal{\texttt{disj}},
+  \textnormal{\texttt{dims}}, \textnormal{\texttt{cover}}, \textnormal{\texttt{sub}} by \textnormal{\texttt{disjB\_\allowbreak{}pairwise}}, \textnormal{\texttt{dims\_\allowbreak{}tab}},
+  \textnormal{\texttt{cover\_\allowbreak{}of}}, \textnormal{\texttt{sub\_\allowbreak{}of}} with \textnormal{\texttt{decide +kernel}}), and \textnormal{\texttt{cL}} (the joined constant by
   \textnormal{\texttt{simp only [.\allowbreak{}.\allowbreak{}.\allowbreak{}]}} and \textnormal{\texttt{ring}}); then \textnormal{\texttt{stepsL}}, \textnormal{\texttt{stepsR}}, \textnormal{\texttt{facL}},
   \textnormal{\texttt{facR}}, \textnormal{\texttt{consts}}, two \textnormal{\texttt{run\_\allowbreak{}chain}} commands on
   \textnormal{\texttt{(\allowbreak{}netDataD digL NL (\allowbreak{}psL.\allowbreak{}map Prod.\allowbreak{}snd))}}, and the theorem \textnormal{\texttt{<name>}} proved by
   \textnormal{\texttt{equal\_\allowbreak{}psd2 \_\allowbreak{} \_\allowbreak{} netL netR rfl}}, \textnormal{\texttt{cL}}, \textnormal{\texttt{cR}}, \textnormal{\texttt{val\_\allowbreak{}smul}}, \textnormal{\texttt{run\_\allowbreak{}sound}},
-  \textnormal{\texttt{val\_\allowbreak{}agree M \_\allowbreak{} runL [boundary digits] \_\allowbreak{} \_\allowbreak{} (\allowbreak{}by decide) (\allowbreak{}by decide) (\allowbreak{}dbits\_\allowbreak{}agree ownL ownR \_\allowbreak{} [.\allowbreak{}.\allowbreak{}.\allowbreak{}] (\allowbreak{}by decide))}},
-  and \textnormal{\texttt{final\_\allowbreak{}sound}} or \textnormal{\texttt{finalS\_\allowbreak{}sound}}.
+  \textnormal{\texttt{val\_\allowbreak{}agree M \_\allowbreak{} runL [boundary digits] \_\allowbreak{} \_\allowbreak{} (\allowbreak{}by decide +kernel) (\allowbreak{}by decide +kernel) (\allowbreak{}dbits\_\allowbreak{}agree ownL ownR \_\allowbreak{} [.\allowbreak{}.\allowbreak{}.\allowbreak{}] (\allowbreak{}by decide +kernel))}},
+  and \textnormal{\texttt{final\_\allowbreak{}sound}}, \textnormal{\texttt{finalS\_\allowbreak{}sound}}, or \textnormal{\texttt{finalP\_\allowbreak{}sound}}.
 \end{enumerate}
 \end{algorithm}
 
@@ -2442,19 +2470,21 @@ otherwise, \textnormal{\texttt{labs : List (\allowbreak{}\ensuremath{\mathbb{N}}
 \textnormal{\texttt{(\allowbreak{}(\allowbreak{}tbl.\allowbreak{}getD v []).\allowbreak{}map A).\allowbreak{}prod}} at an index of \textnormal{\texttt{tabs}}) and \textnormal{\texttt{| \_\allowbreak{} => fun \_\allowbreak{} => 1}}; finally
 \textnormal{\texttt{E : Env := \{ dimv := \ensuremath{\Delta},\allowbreak{} phase := \ensuremath{\Phi},\allowbreak{} labs := labs,\allowbreak{} coef := \ensuremath{\Psi} \}}} (without \textnormal{\texttt{coef}} when
 there are no coefficients). \textnormal{\texttt{NetBody}} carries the lines, the labels' digit counts, the two
-scalar texts, the modulus, an optional head, and the atom tables.
+scalar texts, the modulus, an optional head, the atom tables, and \textnormal{\texttt{sides}} (each side's diagram,
+network side and label base).
 
 \textnormal{\texttt{net\_\allowbreak{}amp\_\allowbreak{}body}} and \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}amp\_\allowbreak{}net}} are the versions with atoms: weighted spiders whose
 weights are $0$ or $\sqrt2$ times a common magnitude take atoms on their anchor digits (Z with
 legs, by \textnormal{\texttt{za\_\allowbreak{}frag}}) or their own digits (X and legless Z, by \textnormal{\texttt{xa\_\allowbreak{}frag}}); every summed
 digit and fragment path variable is held (\textnormal{\texttt{NetPSDA}}, \textnormal{\texttt{netDataA}}), \textnormal{\texttt{\_\allowbreak{}net\_\allowbreak{}run}} replays the
 pins as atom substitutions, and the main theorem uses \textnormal{\texttt{equal\_\allowbreak{}psda2}}, \textnormal{\texttt{aruns\_\allowbreak{}sound}},
-\textnormal{\texttt{valA\_\allowbreak{}agree}}, and \textnormal{\texttt{afinal\_\allowbreak{}perm}}. \textnormal{\texttt{net\_\allowbreak{}quarter\_\allowbreak{}body}} and \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}quarter\_\allowbreak{}net}}
+\textnormal{\texttt{valA\_\allowbreak{}agree}}, and \textnormal{\texttt{afinal\_\allowbreak{}perm}} (\textnormal{\texttt{afinalS\_\allowbreak{}perm}}, importing
+\file{ArchytasZX.PathSumSupport}, when a support other than $1$ is left). \textnormal{\texttt{net\_\allowbreak{}quarter\_\allowbreak{}body}} and \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}quarter\_\allowbreak{}net}}
 run each side's pin steps on its network sum with \textnormal{\texttt{run\_\allowbreak{}chain}} (block \textnormal{\texttt{CHAIN\_\allowbreak{}BLOCK}}), then
 replay the reduction with atoms from \textnormal{\texttt{\ensuremath{\langle}runL,\allowbreak{} [],\allowbreak{} []\ensuremath{\rangle}}} with \textnormal{\texttt{aruns\_\allowbreak{}chain}} (block
 \textnormal{\texttt{CHAIN\_\allowbreak{}BLOCK}}), linking the two by \textnormal{\texttt{valA\_\allowbreak{}nil}}.
 
-\paragraph{Qudit networks.} \textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}net(\allowbreak{}left,\allowbreak{} right,\allowbreak{} name="main")}} covers Z, X, and F
+\paragraph{Qudit networks.} \textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}net(\allowbreak{}left,\allowbreak{} right,\allowbreak{} name="main",\allowbreak{} diagrams=False)}} covers Z, X, and F
 nodes on one odd prime dimension $p$ (file importing \file{ArchytasZX.PathSumQuditNet},
 \textnormal{\texttt{QNET\_\allowbreak{}OPTIONS}}): \textnormal{\texttt{\_\allowbreak{}qnet\_\allowbreak{}side}} labels boundary port $i$ by $i$ and a summed wire by its
 class's variable when free, else from \textnormal{\texttt{QPIN\_\allowbreak{}OFFSET}}, anchors each Z spider, writes pin steps
@@ -2499,21 +2529,21 @@ state (coefficients shared). The methods write the following steps.
   is $(\alpha+\beta)/2$; writes \textnormal{\texttt{.\allowbreak{}hperm}}, \textnormal{\texttt{.\allowbreak{}average y g j alpha beta}}, requirement
   $(2,j,[\alpha,\beta])$, factor $2$, and replaces the atoms reading $y$ by $(j,g)$.
 \item \textnormal{\texttt{average\_\allowbreak{}half(\allowbreak{}y,\allowbreak{} q)}}: atoms on $1+y$ or $y$; bases $(\alpha+\beta)/2$, $(\alpha-\beta)/2$, and
-  $-1$; writes \textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}norm)}}, \textnormal{\texttt{.\allowbreak{}averageH y j0 j1 jn alpha beta}} and the three
-  requirements; atoms $(j_0, 1+q)$, $(j_1, q)$.
+  $-1$; writes \textnormal{\texttt{.\allowbreak{}hperm}}, \textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}norm)}}, \textnormal{\texttt{.\allowbreak{}averageH y j0 j1 jn alpha beta}}, the three
+  requirements and factor $2$; atoms $(j_0, 1+q)$, $(j_1, q)$.
 \item \textnormal{\texttt{quarter(\allowbreak{}y,\allowbreak{} b0,\allowbreak{} b1)}}: requires $4\mid m$; writes \textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}perm [y,\allowbreak{} rest])}},
   \textnormal{\texttt{.\allowbreak{}quarter b0 b1 j}} with $j$ the index of \textnormal{\texttt{QUARTER\_\allowbreak{}BASE}} ($(1+i)/2$), root requirement
   $(m/4,j,1)$, factor $2$, atom $(j,b_0)$.
 \item \textnormal{\texttt{turn(\allowbreak{}y,\allowbreak{} bs)}}: requires $2^{|bs|}\mid m$; pairs $(s, \text{index of } \textnormal{\texttt{turn\_\allowbreak{}base(\allowbreak{}s,\allowbreak{} k)}})$
-  for $s$ in \textnormal{\texttt{turn\_\allowbreak{}values(\allowbreak{}k)}}; writes \textnormal{\texttt{.\allowbreak{}turn [bs] [(\allowbreak{}s,\allowbreak{} j),\allowbreak{} .\allowbreak{}.\allowbreak{}.\allowbreak{}]}}, root requirements
+  for $s$ in \textnormal{\texttt{turn\_\allowbreak{}values(\allowbreak{}k)}}; writes \textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}perm [y,\allowbreak{} rest])}}, \textnormal{\texttt{.\allowbreak{}turn [bs] [(\allowbreak{}s,\allowbreak{} j),\allowbreak{} .\allowbreak{}.\allowbreak{}.\allowbreak{}]}}, root requirements
   $(s\,m/2^k, j, 1)$, factor $2$, and the atoms $(j,\textnormal{\texttt{turn\_\allowbreak{}indicator(\allowbreak{}bs,\allowbreak{} s)}})$.
 \item \textnormal{\texttt{hold(\allowbreak{}vs)}}, \textnormal{\texttt{turn\_\allowbreak{}held(\allowbreak{}y,\allowbreak{} bs)}}: hold the inner variables the digits read
   (\textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}perm .\allowbreak{}.\allowbreak{}.\allowbreak{})}}, \textnormal{\texttt{.\allowbreak{}hold}}), then \textnormal{\texttt{turn}}; when the constraint $N\ne2^{k-1}$ reads a
   live variable, \textnormal{\texttt{.\allowbreak{}acons j}} with $j$ the index of base $0$ (requirement $(1,j,[])$).
 \item \textnormal{\texttt{average\_\allowbreak{}ctx(\allowbreak{}y,\allowbreak{} q,\allowbreak{} ctx)}}: per atom reading $y$ the values $n<2^{|ctx|}$ where it is $1$ at
   $y=0$ and at $y=1$ (\textnormal{\texttt{ctx\_\allowbreak{}value}}); the values $Q_s$ of $q$; per $n$ a new base
-  $(\prod_{p_0}+\prod_{p_1})/2$; writes \textnormal{\texttt{.\allowbreak{}avctx y [ctx] [(\allowbreak{}j,\allowbreak{} Z0,\allowbreak{} Z1),\allowbreak{} .\allowbreak{}.\allowbreak{}.\allowbreak{}] Qs js jn}} with the
-  requirements of \textnormal{\texttt{avctxReqs}}.
+  $(\prod_{p_0}+\prod_{p_1})/2$; writes \textnormal{\texttt{.\allowbreak{}hperm}}, \textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}norm)}}, \textnormal{\texttt{.\allowbreak{}avctx y [ctx] [(\allowbreak{}j,\allowbreak{} Z0,\allowbreak{} Z1),\allowbreak{} .\allowbreak{}.\allowbreak{}.\allowbreak{}] Qs js jn}} with the
+  requirements of \textnormal{\texttt{avctxReqs}}, and factor $2$.
 \item \textnormal{\texttt{pin(\allowbreak{}y,\allowbreak{} value)}}: \textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}norm)}}; when an atom reads $y$, hold the inner variables of
   the value, write \textnormal{\texttt{.\allowbreak{}asubB y value}}, substitute, and release; then
   \textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}perm [y,\allowbreak{} rest])}}, \textnormal{\texttt{.\allowbreak{}inner (\allowbreak{}.\allowbreak{}pin value)}}.
@@ -2539,7 +2569,7 @@ steps) and releases. It raises when held variables remain at the end.
 
 \subsection{\texorpdfstring{\module{archytaszx.semantics.lean_qdigits}}{lean\_qdigits}}
 
-\textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}digits\_\allowbreak{}net(\allowbreak{}left,\allowbreak{} right,\allowbreak{} name="main")}} covers Z, X, F, binder, and splitter nodes on
+\textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}digits\_\allowbreak{}net(\allowbreak{}left,\allowbreak{} right,\allowbreak{} name="main",\allowbreak{} diagrams=False)}} covers Z, X, F, binder, and splitter nodes on
 the powers of one odd prime $p$ with some leg of dimension $p^k$, $k>1$. A label of dimension $p^k$
 is $k$ digit variables, a label of dimension $p$ its own digit variable; a summed wire of one digit
 is labeled by that digit (the class's variable when free, else from \textnormal{\texttt{QPIN\_\allowbreak{}OFFSET}}), a summed
@@ -2551,7 +2581,7 @@ the fragments of \file{PathSumQuditNet} through \textnormal{\texttt{lift\_\allow
 then the steps, \textnormal{\texttt{lg<k>}}, \textnormal{\texttt{qg<a>}}, \textnormal{\texttt{facL}}/\textnormal{\texttt{facR}}, \textnormal{\texttt{consts}}, and the theorem
 proved by \textnormal{\texttt{equal\_\allowbreak{}qpsd2 \_\allowbreak{} \_\allowbreak{} netL netR [boundary variables] (\allowbreak{}by decide) (\allowbreak{}by decide) rfl}},
 \textnormal{\texttt{QSem.\allowbreak{}val\_\allowbreak{}smul}}, \textnormal{\texttt{QSem.\allowbreak{}run\_\allowbreak{}sound}}, and \textnormal{\texttt{QSem.\allowbreak{}final\_\allowbreak{}sound}}. The file imports
-\file{ArchytasZX.PathSumQuditDigits}.
+\file{ArchytasZX.PathSumQuditDigits}, and with \textnormal{\texttt{diagrams}} also \file{ArchytasZX.NetRelabel}.
 
 \subsection{\texorpdfstring{\module{archytaszx.semantics.lean_chain}}{lean\_chain}}
 
@@ -2560,7 +2590,9 @@ proved by \textnormal{\texttt{equal\_\allowbreak{}qpsd2 \_\allowbreak{} \_\allow
 each copy pair of a family by the network bodies of this section: \textnormal{\texttt{\_\allowbreak{}bodies}} uses
 \textnormal{\texttt{qnet\_\allowbreak{}body}} on an odd prime and otherwise \textnormal{\texttt{net\_\allowbreak{}body}} over one phase modulus, and, with atoms,
 \textnormal{\texttt{\_\allowbreak{}atom\_\allowbreak{}bodies}} uses \textnormal{\texttt{net\_\allowbreak{}amp\_\allowbreak{}body}} for pairs with amplitude atoms, \textnormal{\texttt{net\_\allowbreak{}quarter\_\allowbreak{}body}} for
-pairs whose reductions take [Quarter] or [Turn] steps, and \textnormal{\texttt{net\_\allowbreak{}body}} for the rest, over one
-coefficient vector \textnormal{\texttt{A}}. The bodies' \textnormal{\texttt{Equal}} theorems are the only interface between
-\module{archytaszx.semantics.lean_chain} and the modules of this chapter.
+pairs whose reductions take [Quarter] or [Turn] steps or [Average] on a context, and \textnormal{\texttt{net\_\allowbreak{}body}}
+for the rest, over one coefficient vector \textnormal{\texttt{A}}. \module{archytaszx.semantics.lean_chain} uses the
+bodies' \textnormal{\texttt{Equal}} theorems, their network lines (parsed by \textnormal{\texttt{\_\allowbreak{}parse\_\allowbreak{}net}}), label
+tables, head and atom tables, together with \textnormal{\texttt{net\_\allowbreak{}env}}, the option lists, and
+\textnormal{\texttt{\_\allowbreak{}scalars}} of \module{archytaszx.semantics.lean_pathsum}.
 \endgroup

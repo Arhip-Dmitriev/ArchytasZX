@@ -79,14 +79,14 @@ The parser refuses inputs that would build very large objects. \Cref{tab:languag
 Constant & Value & Bound \\
 \midrule
 \texttt{\_MAX\_NUMERAL\_DIGITS} & 18 & Digits of a numeral read as an id, a port index, a leg count, a phase index, a range end, a repeat count, or a legacy dimension token. \\
-\texttt{\_MAX\_KET\_LEG\_COUNT} & 1024 & Legs of a \code!literal! leg count, a legacy tensor power, a concrete fan fed by composition, a repeat count \code!^N!; the length of a range \code!a..b! ($b-a<1024$; an empty range is a grammar error). \\
+\texttt{\_MAX\_KET\_LEG\_COUNT} & 1024 & Legs of a \code!literal! leg count, a legacy tensor power, a concrete fan fed by composition, a repeat count \code!^N!; the length of a range \code!a..b! ($b-a<1024$; an empty or too long range is a grammar error). \\
 \texttt{\_MAX\_EXPANDED\_LEGS} & 65536 & Legs one Dirac parse expands in total; legs of a DSL count \code!m -> n! (each of $m$, $n$). \\
 \texttt{\_MAX\_EXPR\_DIGITS} & 1000 & Digits of a numeral inside an expression. \\
 \texttt{\_MAX\_POWER\_BITS} & $2^{16}$ & Bit size of every rational value an expression builds; total bit size of the numeric atoms of a product, and of a numeric base times its exponent. \\
 \texttt{\_MAX\_ROOT\_BITS} & 4096 & Bit size of the odd part (every factor 2 removed from numerator and denominator) of a rational that a fractional power takes. \\
 \texttt{\_MAX\_TERMS} & 4096 & Terms of one sum, and the estimated term count of the expansion of a dimension exponent, a phase, or a scalar. \\
 \texttt{\_MAX\_EXPR\_DEPTH} & 100 & Nesting of expressions and of Dirac groups (a grammar error). \\
-\texttt{\_SCALAR\_BITS\_PER\_NODE} & 64 & Extra bits each node of the diagram adds to the numeral, product, and power bounds of its scalar and copy scalars. \\
+\texttt{\_SCALAR\_BITS\_PER\_NODE} & 64 & Extra bits each node of the diagram adds to the numeral, product, and power bounds of its scalar, and of its copy scalars in the DSL. \\
 \texttt{\_EXPAND\_MAX} & $2^{16}$ & A phase rule over a concrete dimension above this value stays a rule instead of being expanded into entries. \\
 \bottomrule
 \end{tabularx}
@@ -266,7 +266,7 @@ A \code!Zp! node (the pair-phase generator, exactly two ports of any sides) take
 
 The \term{default dimension} is the first name bound by a \code!dim! statement, or \code!d! when there is none. The default is the dimension symbol of that name, never abstracted.
 
-The phase suffix sets the node's phase vector (\cref{ch:algebra}). Its dimension is, in order: the bracketed dimension after \code!phase!; the bracketed dimension after \code!weight!; the dimension of the \code!m -> n, D! form or the shorthand form; the dimension of the node's first input, else its first output. A node with no ports and no bracketed dimension raises \code!ParseDomainError("node 'X' has no legs; its phase needs 'phase[D]'")!. The suffix \code!phase 0! is the zero vector. Each entry is \code!i: expr! for an integer index $i$ (at most 18 digits), or \code!x: expr! for an identifier $x$, the \term{rule} of the vector: \code!expr! with $x$ standing for the index symbol \py!INDEX!, giving the value at every index. At most one rule appears, and no index twice. A phase entry written as a plain integer or \code!p/q! with at most 30 digits each and $q\ne0$ is read directly; any other entry through the phase role. Weight entries are read through the scalar role. A \code!Zp! node instead takes the \term{pair phase} \code!phase{x, y: EXPR}!: two distinct identifiers and one phase expression in which $x$ stands for the index symbol \py!INDEX! of the node's first port and $y$ for \py!INDEX2! of its second (outputs before inputs); the value is \py!PairPhase(D1, D2, turns)! over the dimensions $D_1$, $D_2$ of those two ports (\cref{ch:algebra}). Any other suffix, or a node without exactly two ports, raises \code!a Zp node takes two legs and 'phase{x, y: EXPR}', got 'TEXT'!; the same name twice raises \code!pair phase names 'x' twice!. For every other generator the vector is \py!PhaseVector(D, entries, rule, expand=E)!, with the weights when a weight suffix is present, where \code!E! is false exactly when $D$ is concrete and above $2^{16}$.
+The phase suffix sets the node's phase vector (\cref{ch:algebra}). Its dimension is, in order: the bracketed dimension after \code!phase!; the bracketed dimension after \code!weight!; the dimension of the \code!m -> n, D! form or the shorthand form; the dimension of the node's first input, else its first output. A node with no ports and no bracketed dimension raises \code!ParseDomainError("node 'X' has no legs; its phase needs 'phase[D]'")!. The suffix \code!phase 0! is the zero vector. Each entry is \code!i: expr! for an integer index $i$ (at most 18 digits), or \code!x: expr! for an identifier $x$, the \term{rule} of the vector: \code!expr! with $x$ standing for the index symbol \py!INDEX!, giving the value at every index. At most one rule appears, and no index twice. A phase entry written as a plain integer or \code!p/q! with at most 30 digits each and $q\ne0$ is read directly; any other entry through the phase role. Weight entries are read through the scalar role. A \code!Zp! node instead takes the \term{pair phase} \code!phase{x, y: EXPR}!: two distinct identifiers and one phase expression in which $x$ stands for the index symbol \py!INDEX! of the node's first port and $y$ for \py!INDEX2! of its second (outputs before inputs); the value is \py!PairPhase(D1, D2, turns)! over the dimensions $D_1$, $D_2$ of those two ports (\cref{ch:algebra}). A \code!Zp! node with no suffix or any other suffix, or a node without exactly two ports, raises \code!a Zp node takes two legs and 'phase{x, y: EXPR}', got 'TEXT'!; the same name twice raises \code!pair phase names 'x' twice!. For every other generator the vector is \py!PhaseVector(D, entries, rule, expand=E)!, with the weights when a weight suffix is present, where \code!E! is false exactly when $D$ is concrete and above $2^{16}$.
 
 \subsection{Wires and chains}\label{sec:language-dsl-wires}
 
@@ -276,7 +276,7 @@ A \term{chain} \code!x1 -> x2 -> ... -> xk! wires each step's output end to the 
 \begin{itemize}
 \item a port stands for itself, and may appear only as the first or the last end of the chain, else \code!ParseGrammarError("chain 'C': only its ends may name a port")!;
 \item a node declaration declares its nodes there and stands for them in order;
-\item a range \code!stem[a..b]! stands for the declared nodes \code!stema!, \ldots, \code!stemb!; a bare declared name stands for that node; an undeclared name raises \code!unknown node 'X'! with a close match;
+\item a range \code!stem[a..b]! stands for the declared nodes \code!stema!, \ldots, \code!stemb!; a bare declared name stands for that node; an undeclared member of a range raises \code!unknown node 'X'!, and a bare name that is neither a declared node nor a generator raises \code!unknown node or generator 'X'!, each with a close match;
 \item an anonymous node \code!GEN(legs) suffix ^N! declares $N$ (default 1, at most 1024) fresh nodes of one shape, each named \code!GEN~i! with $i$ the number of nodes declared before it; such nodes cannot be named elsewhere.
 \end{itemize}
 Consecutive nodes of the expanded chain are wired output end to input end. A chain is also a valid \code!wire! item and a valid \code!repeat! item. For example \code!X(0 -> 1) -> F^2 -> G! declares an X state, two Fourier boxes and a discard, and wires them in series.
@@ -392,7 +392,8 @@ slot       = name | letter { letter } ;    (* a repeated one-letter index *)
 power      = [ "\otimes" | "⊗" ] ( "literal" int | expression ) ;
 
 atom       = ( "Z" | "X" ) "_{" counts "->" counts "}" [ "(" entries ")" ] [ dims ]
-           | ( "GHZ" | "copy" | "W" ) "_{" counts "}" [ "^dagger" ] [ dims ]
+           | ( "GHZ" | "copy" ) "_{" counts "}" [ "^dagger" ] [ dims ]
+           | "W" "_{" counts "}" [ dims ]
            | word [ "^dagger" ] [ "^-1" ] [ dims ] ;
 word       = "plus" | "id" | "copy" | "zero" | "F" | "triangle" | "bind" | "split" ;
 counts     = expression ;                  (* multiplicity role, or "literal" int *)
@@ -421,7 +422,7 @@ A \term{ket sum} binds one or more indices and builds one Z spider per bound ind
 \end{itemize}
 The legs a delta adds follow the legs of the kets and bras. A copy family such as \code!|k[i]>! is not input syntax.
 
-For example, \code!sum_{k=0}^{d-1} e^{2 pi i (a [k=1])} |k, k>! is one Z spider with two outputs and the phase $a$ at index~1, printed back as \code!Z_{0->2}(1: a) = sum_{k=0}^{d-1} e^{2 pi i (a [k=1])} |k, k>!. A phase entry at index~$0$ is refused by the phase vector, which fixes index~$0$ to zero (\cref{ch:algebra}).
+For example, \code!sum_{k=0}^{d-1} e^{2 pi i (a [k=1])} |k, k>! is one Z spider with two outputs and the phase $a$ at index~1, printed back as \code!Z_{0->2}(1: a) = sum_{k=0}^{d-1} e^{2 pi i (a [k=1])} |k, k>!. A nonzero phase entry at index~$0$ is refused by the phase vector, which fixes index~$0$ to zero (\cref{ch:algebra}).
 
 \subsection{Catalog atoms}\label{sec:language-dirac-atoms}
 
@@ -544,7 +545,7 @@ p-entries  = [ key ": " expr { ", " key ": " expr } ] ;
 key        = int | name ;
 refs       = "[" [ ref { ", " ref } ] "]" ;
 ref        = "n" int "." ( "out" | "in" ) int ;
-box-line   = IND IND { IND IND } "!" int SP SP "x " expr SP SP
+box-line   = IND IND { IND } "!" int SP SP "x " expr SP SP
              ( "nodes: " "n" int { ", n" int } | "ports: " ref { ", " ref } )
              [ SP SP "links: " ref " -> " ref { ", " ref " -> " ref } [ SP SP "cyclic" ] ]
              [ SP SP "tree: " ref " <- " ref { ", " ref }
@@ -571,7 +572,7 @@ box-line   = IND IND { IND IND } "!" int SP SP "x " expr SP SP
 \begin{algorithm}[Listing reader]\label{alg:language-listing}
 \leavevmode
 \begin{enumerate}
-\item Drop blank lines and trailing blanks. The first line must match the header (a regular expression allowing any run of whitespace between its parts), else \code!listing: expected 'graph: N nodes, W wires, I inputs -> O outputs'!.
+\item Drop blank lines and trailing blanks. The first line must match the header (a regular expression allowing any run of whitespace after \code!graph:!, after each comma, and around \code!->!, and exactly one space before \code!nodes!, \code!wires!, \code!inputs!, and \code!outputs!), else \code!listing: expected 'graph: N nodes, W wires, I inputs -> O outputs'!.
 \item Read the fields in order: \code!scalar:!, \code!parameters:! (each \code!NAME = INT!, no name twice), the optional \code!roles:! (each \code!NAME = ROLE! with a known role, no name twice; each entry seeds the role table), the \code!nodes:! block up to \code!wires:!, the \code!wires:! block up to \code!inputs:!, \code!inputs:!, \code!outputs:!, and the \code!bang boxes:! block to the end. A field out of order raises \code!listing: expected 'F:', found 'L'!; a line after the boxes raises \code!listing: unexpected 'L' at the end!.
 \item Read each box line. The parent of a box is the nearest preceding box line with smaller indentation; an explicit \code!parent:! is allowed only on a root. Multiplicities are read in the multiplicity role (\code!literal N! is the concrete $N$). No box id twice.
 \item Read each node line; its port dimensions and phase dimension are read in the dimension role with numerals kept concrete. No node id twice.
@@ -617,7 +618,7 @@ where $w$ is the composite port of dimension $st$ and $t$ the dimension of the s
 
 \begin{algorithm}[Diagram to term]\label{alg:language-term}
 \leavevmode
-\py!dirac_term(diagram)! requires a diagram without extended \bboxes{} (chains, indexed boxes, copy scalars), valid by \py!validate!, and whose generators are among Z, X, F, T, Ti, W, B, S (so a \code!G! or \code!Zp! node has none); otherwise it raises \py!PrinterDomainError! (\code!diagram has no Dirac form: ...!).
+\py!dirac_term(diagram)! requires a diagram without extended \bboxes{} (chains, indexed boxes, copy scalars), valid by \py!validate!, and whose generators are among Z, X, F, T, Ti, W, B, S (so a \code!G! or \code!Zp! node has none); otherwise it raises \py!PrinterDomainError! (\code!diagram has no Dirac form: ...!, or \code!node N has generator 'G', which has no Dirac form!).
 \begin{enumerate}
 \item \emph{Names.} The taken names are every symbol the diagram carries or binds. Each box $b$ gets the copy variable \code!i<b>!; each Z spider $v$ the index \code!k<v>!, or \code!k! when the diagram is a single Z spider in no node-scoped box; each X spider the index \code!q<v>!; each other port a leg variable \code!j<node><o|i><index>!. A name that is taken gets primes appended until it is free. Each variable's copies are the copy variables of the node's node-scope chain (outer to inner).
 \item \emph{Legs.} For each port of a non-Z node: a boundary port gets its own leg variable whose copies are the node's chain plus the port's fan; a port wired to a Z spider uses that spider's index; a port wired to another non-Z port shares one variable, named after the smaller of the two ports, whose copies are the first port's chain followed by the second's extra copies. A leg's fan is its variable's copies outside its own node's chain.
@@ -734,10 +735,10 @@ Field & Default & Meaning \\
 \texttt{names} & \texttt{\{\}} & Named diagrams, by name without \texttt{@}. \\
 \texttt{scalable} & \texttt{None} & The scalable form of \azx!translate!. \\
 \texttt{sheet\_steps} & \texttt{[]} & The sheet steps applied to \texttt{scalable}. \\
-\texttt{certificate} & \texttt{None} & The stored certificate (a proof artifact, below); \code!prove! and \code!induct! reset it and its witness to \texttt{None}. \\
+\texttt{certificate} & \texttt{None} & The stored certificate (a proof artifact, below); \azx!load!, \azx!check! (on a mismatch), \azx!decide!, \azx!prove!, and \azx!induct! reset it and its witness to \texttt{None}. \\
 \texttt{certificate\_witness} & \texttt{None} & The assignment an induction certificate verifies at. \\
 \texttt{last\_proof} & \texttt{None} & The latest proof outcome, induction result, proof certificate, kernel theorem, refutation, symbolic proof, restricted proof, or finite proof. \\
-\texttt{no\_proof} & \texttt{None} & Why the latest decide or prove built no proof, or \texttt{None}. \\
+\texttt{no\_proof} & \texttt{None} & Why the latest \azx!decide! built no proof, or \texttt{None}. \\
 \texttt{induct\_pair} & \texttt{None} & The pair the latest \azx!induct! proved, for re-derivation. \\
 \texttt{induct\_restriction} & \texttt{None} & The restriction, original pair, and family flag of the latest restricted \azx!induct!. \\
 \texttt{last\_detail} & \texttt{None} & The full payload of the latest command. \\
@@ -852,10 +853,11 @@ The \term{sample points} of a pair under supplied values are the points of \py!s
 \azx!decide!, \azx!prove!, and \azx!induct! accept a trailing restriction \code![only] for CLAUSE, CLAUSE, ...!. The text after the last occurrence of the word \code!for! (preceded by the start or a space and followed by a space) is the clause list; \code!only! directly before it sets \texttt{family\_first} to false, which makes the engine decide the restricted pair alone instead of first trying the family; \code!only! without \code!for! raises \code!only needs a for clause!. Clauses are separated by commas and follow the grammar of \cref{lst:language-clauses}; their kinds, validation, and meaning are specified in \cref{ch:proofs}.
 
 \begin{lstlisting}[style=grammar,caption={Restriction clauses.},label={lst:language-clauses}]
-clause = name ( "=" | "!=" | "≠" | ">=" | "≥" | "<=" | "≤" | ">" | "<" ) rhs
+clause = name "=" rhs
+       | name ( "!=" | "≠" | ">=" | "≥" | "<=" | "≤" | ">" | "<" ) number
        | number ( "<=" | "≤" | "<" ) name ( "<=" | "≤" | "<" ) number
        | name "in" ( "Z" | "(" "1" "/" int ")" "Z" | "Z" "/" int ) ;
-rhs    = number                                   (* n = 3, n >= 2, d != 2 *)
+rhs    = number                                   (* n = 3 *)
        | [ number [ "*" ] ] name [ "+" number ] ;  (* n = 2*m + 1 *)
 number = [ "+" | "-" ] int [ "/" int ] ;
 \end{lstlisting}
@@ -876,7 +878,7 @@ Reads the diagram and makes it both the current and the start diagram; clears th
 \begin{lstlisting}[style=azx]
 show [derivation | start | scalable | certificate | @NAME | SOURCE]
 \end{lstlisting}
-Without an argument, the current diagram. \code!derivation!: the session derivation as a step-sequence certificate labeled \code!session derivation!, after the line \code!derivation: N steps from the start diagram!. \code!start!: the start diagram. \code!scalable!: the scalable form (else \code!no scalable diagram; use translate!). \code!certificate!: the stored certificate (else \code!no certificate; use certificate emit!), as the line of \cref{tab:language-artefact-lines} and, for a certificate, proof certificate, or induction proof, its proof text (\cref{sec:language-proof-text}). Any other argument is a diagram source, shown without loading it.
+Without an argument, the current diagram. \code!derivation!: the session derivation as a step-sequence certificate labeled \code!session derivation!, after the line \code!derivation: N steps from the start diagram!. \code!start!: the start diagram. \code!scalable!: the scalable form (else \code!no scalable diagram; use translate!). \code!certificate!: the stored certificate (else \code!no certificate; use certificate emit!): for a kernel theorem, refutation, or symbolic proof, its line of \cref{tab:language-artefact-lines}; for any other artifact, its proof text alone (\cref{sec:language-proof-text}), without the line that \code!certificate show! prints (a known bug). Any other argument is a diagram source, shown without loading it.
 
 \subsection{double and purify}
 
@@ -951,7 +953,7 @@ with \code+REL+ one of \code+!=+, \code+!=?+, and \code+?=+.
 \begin{lstlisting}[style=azx]
 normalize
 \end{lstlisting}
-Reduces the current diagram by \py!normal_form! (\cref{ch:rewriting}) with the default rules and the default guard (128 steps, no node bound, loop detection); appends the steps to the session derivation and makes the reduced diagram current. Output: the reduced diagram, then \code!normalized in N steps: STOP!, followed for a stop other than \code!fixpoint! by \code! (guard max_steps 128)!, \code! (guard max_nodes NONE)!, or \code! (guard loop detection)! for the stops \code!step_limit!, \code!node_limit!, and \code!loop_detected!. The outcome changes the session when there was a step.
+Reduces the current diagram by \py!normal_form! (\cref{ch:rewriting}) with the default rules and the default guard (128 steps, no node bound, loop detection); appends the steps to the session derivation and makes the reduced diagram current. Output: the reduced diagram, then \code!normalized in N steps: STOP!, followed for a stop other than \code!fixpoint! by \code! (guard max_steps 128)!, \code! (guard max_nodes None)!, or \code! (guard loop detection)! for the stops \code!step_limit!, \code!node_limit!, and \code!loop_detected!. The outcome changes the session when there was a step.
 
 \subsection{saturate}
 
@@ -1027,7 +1029,7 @@ Proves the pair by induction on one multiplicity symbol with \py!prove_by_induct
 \leavevmode
 \begin{enumerate}
 \item Check the supplied values (\cref{def:language-supplied}). A value for the \code!on! symbol raises \code!n is the induction index; it takes no value!.
-\item The \term{live} symbols are the pair's multiplicity symbols, sorted; with none, \code!CommandDomainError("no bang box: induct needs a free multiplicity symbol")!. An \code!on! symbol must be live, else \code!X is no free multiplicity symbol (n, m)!. Without \code!on!, the index is the first live symbol, which must not have a supplied value.
+\item The \term{live} symbols are the pair's multiplicity symbols, sorted. When there is none, the command raises \code!CommandDomainError("no bang box:! \code!induct needs a free multiplicity symbol")!. An \code!on! symbol must be live, else \code!X is no free multiplicity symbol (n, m)!. Without \code!on!, the index is the first live symbol, which must not have a supplied value.
 \item The \term{witness} takes, for each free symbol that is not a multiplicity symbol, the value bound in the pair's parameter environments (the left's value winning), then the supplied values on top.
 \item Every non-multiplicity free symbol and every other live symbol needs a witness value, except symbols fixed by an \code!=! clause of the restriction; a missing one raises \code!induct holds d, m at a value; supply NAME=VALUE for each!.
 \item Call \py!prove_by_induction(left, right, index=ON, witness=W, restrict=CLAUSES, family_first=F)!.
@@ -1036,7 +1038,7 @@ Proves the pair by induction on one multiplicity symbol with \py!prove_by_induct
 
 The result becomes the latest proof, and the pair (the restricted pair for a restricted result that does not hold for the family) is kept for re-derivation by \azx!certificate kernel!. The first line is
 \begin{lstlisting}[style=grammar]
-induct: VERDICT[ for CLAUSES] over INDEX from BASE via DISCHARGE: REASON
+induct: VERDICT[ for CLAUSES[ (restricted pair only)]] over INDEX from BASE via DISCHARGE: REASON
 \end{lstlisting}
 where \code!VERDICT! is one of \code!proved_uniform!, \code!proved_induction!, \code!schema_checked!, \code!refuted!, \code!inconclusive!, \code!DISCHARGE! the discharge tier or \code!none!, and \code!INDEX! for a restricted result over a fresh symbol reads \code!m (n = 2*m + 1)!. The second line is \code!witness: ASSIGNMENT!.
 \begin{itemize}
@@ -1120,7 +1122,7 @@ Artifact & Line \\
 \begin{enumerate}
 \item With no stored certificate, emit the default artifact and print \code!emitted LINE!.
 \item A refutation: print \code!kernel: refutation of LEFT = RIGHT, differing at POINT!. For \code!lean!, export it (a kernel error fails with \code!lean: REASON!) and print \code!lean: tensor-network semantics, HOW!, where \code!HOW! is \code!the boundaries differ in size!, \code!the leg dimensions differ!, \code!refuted by ball arithmetic at POINT!, or \code!refuted exactly at POINT!, read from the source header; then the encoding-level line when the export is not diagram-level.
-\item A symbolic proof, or a restricted proof whose inner proof is symbolic (re-checked by \py!restricted_symbolic! first; a kernel error fails with \code!kernel: rejected: REASON!): print \code!kernel: LEFT = RIGHT STATEMENT, by the normal form of symbolic sums!, where \code!STATEMENT! is the proof's domain statement or \code!for every dimension and phase!, then \code!  assumes A! per assumption and per assumed dimension constraint. For \code!lean!, print \code!lean: tensor-network semantics, KIND!, where \code!KIND! is \code!the normal form computed by the Lean kernel!, \code!a path-sum proof over the networks!, or \code!proved over the networks!, chosen as for \code!certificate verify!; then the encoding-level line when the export is not diagram-level, and the unlinked line when the header marks it.
+\item A symbolic proof, or a restricted proof whose inner proof is symbolic (re-checked by \py!restricted_symbolic! first; a kernel error fails with \code!kernel: rejected: REASON!): print \code!kernel: LEFT = RIGHT STATEMENT, by the normal form of symbolic sums!, where \code!STATEMENT! is the proof's domain statement or \code!for every dimension and phase!, then \code!  assumes A! per assumption, and one line \code!  assumes CONSTRAINTS! when the Lean header assumes dimension constraints. For \code!lean!, print \code!lean: tensor-network semantics, KIND!, where \code!KIND! is \code!the normal form computed by the Lean kernel!, \code!a path-sum proof over the networks!, or \code!proved over the networks!, chosen as for \code!certificate verify!; then the encoding-level line when the export is not diagram-level, and the unlinked line when the header marks it.
 \item A finite proof: combine its instances into one symbolic proof with \py!kernel.finite_symbolic! (the Dirac lines as descriptions); a kernel or oracle error fails with \code!kernel: rejected: REASON!; otherwise continue as in step 3 with the combined proof.
 \item Otherwise, check the artifact with \py!kernel.check! (\cref{ch:kernel}). On a kernel or oracle error: when the stored certificate is an induction certificate of the latest \azx!induct!, search for a proof of that pair with \py!prove! and check it (as a restricted proof when the induct was restricted); on success print \code!kernel: REASON; re-derived a re-checkable proof by search! and continue with that theorem. Failing that, try the symbolic-sum normalizer on the artifact's pair; on success print \code!kernel: REASON; proved by the normal form of symbolic sums instead!, store the symbolic proof as the certificate, and continue as in step 3. Failing that, fail with \code!kernel: rejected: REASON!.
 \item For \code!lean! with a mixed side, try the normalizer on the doubled sides; on success print \code!lean: the doubled diagrams' equality, which is the CPMs' (docs/manual, Mixed States)! and continue as in step 3.
@@ -1145,9 +1147,9 @@ Theorem.
 PROOF BODY
 QED  (checked by METHOD)
 \end{lstlisting}
-with the end mark U+220E (a filled square) in place of \code!QED! under Unicode, and \code!METHOD! the certificate's check method with underscores as spaces (\code!numeric oracle!, \code!induction!) or \code!replay! for other artifacts. The sides are the certificate's initial and final diagrams, or the start and goal, or the restricted or finite proof's sides, or the theorem's sides, each as a Dirac line without the catalog name.
+with the end mark U+220E (a filled square) in place of \code!QED! under Unicode, and \code!METHOD! the certificate's check method with underscores as spaces (\code!numeric oracle!, \code!induction!) or \code!replay! for other artifacts. The sides are the certificate's initial and final diagrams, or the start and goal, or the restricted or finite proof's sides, or the theorem's sides, each as a Dirac line without the catalog name. The proof body is written only for a certificate, a proof certificate, or an induction proof; for a restricted or finite proof it raises \py!AssertionError!, so \code!show certificate! with such a stored proof prints \code!render: unavailable (AssertionError: )! (a known bug).
 \begin{itemize}
-\item A step sequence is a chain of equalities: the first diagram after two spaces, then each next diagram after \code!= !, padded to a common width and followed by four spaces and \code!(by RULE at nA, nB)!. The states come from replaying the recorded steps; a state not reached prints \code![REASON]!. A chain of one diagram reads \code!Proof. Both sides are the same diagram.!.
+\item A step sequence is \code!Proof.! followed by a chain of equalities, indented two spaces: the first diagram after two spaces, then each next diagram after \code!= !, padded to a common width and followed by four spaces and \code!(by RULE at nA, nB)!. The states come from replaying the recorded steps; a state not reached prints \code![REASON]!. A chain of one diagram reads \code!Proof. Both sides are the same diagram.!.
 \item A proof certificate is its forward chain followed by its backward chain read backwards (each justification gains \code!, read backwards!), joined at a shared diagram or by the justification \code!(the same diagram)!.
 \item An induction certificate reads \code!Proof by induction on n.!, optionally \code!(m held symbolic.)!, then \code!Base case (n = B).! and \code!Inductive step (assume the claim at n, show it at n + 1), by DISCHARGE.! with each child's chain nested, or \code!(no rewrite steps)!.
 \item An induction proof reads \code!Proof by induction on n.!, \code!Base case (n = 0).! with the base chain, \code!Inductive step. Assume the claim at n = k; at n = k + 1:!, \code!the SIDE side contains its own instance at k (nodes nA, ...):! with the exposing chain, \code!replacing it by the induction hypothesis, the other side follows:!, and the step chain.
@@ -1236,7 +1238,7 @@ Each usage line is one line; the indented continuations above are line breaks of
 \begin{itemize}
 \item \py!RewriteResult!: \code!step: RULE (consumed nA, ..., new nB, ..., scalar S)! (\code!none! for an empty list), \code!result:!, and the diagram.
 \item \py!NormalForm!: \code!normal form: N steps, STOP!, \code!source:! and its diagram, \code!derivation:! (or \code!derivation: none!) with one step line and \code!state I:! block per step, \code!reduced:! and its diagram.
-\item \py!Derivation!: \code!derivation: KIND, N steps[, label 'L']!, then, indented: for an induction, \code!induction: n, base B, held symbolic: H[, step discharge: T]!; \code!state 0:! and each \code!step I: ...! line with its \code!state I:! block, states recovered by replaying the recorded steps from the initial diagram (a replayed step must equal its record; a state not reached prints \code!state I: unavailable (not reached: REASON)!; the last state is the recorded final one, noted \code!recorded final (replay REASON)! when the replay failed); for a derivation without steps whose final diagram differs structurally from its initial one, \code!final:! and the final diagram; then \code!children:! with each child under \code!base:! and \code!step:! (an induction with two children) or \code!child I:!.
+\item \py!Derivation!: \code!derivation: KIND, N steps[, label 'L']!, then, indented: for an induction, \code!induction: n, base B, held symbolic: H[, step discharge: T]!; \code!state 0:! and each \code!step I: ...! line with its \code!state I:! block, states recovered by replaying the recorded steps from the initial diagram (a replayed step must equal its record; the state of the step that fails prints \code!state I: unavailable (step I (RULE) failed: REASON)! and every later state \code!state I: unavailable (not reached: REASON)!; the last state is the recorded final one, noted \code!recorded final (replay REASON)! when the replay failed); for a derivation without steps whose final diagram differs structurally from its initial one, \code!final:! and the final diagram; then \code!children:! with each child under \code!base:! and \code!step:! (an induction with two children) or \code!child I:!.
 \item \py!Certificate!: \code!certificate: METHOD! and its derivation, indented.
 \item \py!ProofCertificate!: \code!proof: N steps (forward F, backward B)!, \code!moves: ...!, \code!backward moves: ...!, \code!forward:! and \code!backward:! with their certificates.
 \item \py!InductionProof!: \code!induction proof: over n, step symbol k, side SIDE, region nA, ..., N steps!, \code!start:!, \code!goal:!, and the \code!base:!, \code!expose:!, and \code!step:! pieces.

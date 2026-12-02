@@ -49,7 +49,7 @@ Two diagrams $L$ and $R$ are \term{equal as families} when $\sem{L_\alpha}=\sem{
 A \term{certified verdict} is \texttt{EQUAL} with a proof that the proof kernel or Lean re-checks, or \texttt{UNEQUAL} with a Lean refutation or with a failed interface. An \term{uncertified verdict} is \texttt{EQUAL\_UNCERTIFIED} or \texttt{UNEQUAL\_UNCERTIFIED}: the ladder established the claim, but no proof or Lean refutation was built. \texttt{UNKNOWN} means no rung settled the claim. The ladder is sound: a verdict of \texttt{EQUAL} or \texttt{EQUAL\_UNCERTIFIED} implies family equality, and \texttt{UNEQUAL} or \texttt{UNEQUAL\_UNCERTIFIED} implies inequality at the recorded counterexample, up to the floating-point tolerance of the rungs that compare numbers (\cref{sec:proofs-oracle}). It is incomplete: some equal families end in \texttt{UNKNOWN}.
 \end{definition}
 
-\Cref{tab:proofs-rung-verdicts} lists which method can give which verdict before certification (\cref{sec:proofs-certify}). An \texttt{EQUAL} comes only from the normal-form, saturation, symbolic-contraction, path-sum and induction rungs; an \texttt{UNEQUAL} comes only from the interface rung, an oracle counterexample or a symbolic witness; every other outcome is \texttt{UNKNOWN}. The decision method \texttt{DOUBLED} wraps the method of a ladder run on doubled diagrams, and \texttt{NONE} accompanies \texttt{UNKNOWN} and the uncertified verdicts of restricted decisions over finite clauses.
+\Cref{tab:proofs-rung-verdicts} lists which method can give which verdict before certification (\cref{sec:proofs-certify}). An \texttt{EQUAL} comes only from the normal-form, saturation, symbolic-contraction, path-sum and induction rungs; an \texttt{UNEQUAL} comes only from the interface rung, an oracle counterexample or a symbolic witness; every other outcome is \texttt{UNKNOWN}. The decision method \texttt{DOUBLED} wraps the method of a ladder run on doubled diagrams, and \texttt{NONE} accompanies \texttt{UNKNOWN}; a restricted decision over finite clauses whose instances are all equal keeps the method of its last instance, with verdict \texttt{EQUAL\_UNCERTIFIED} when some instance is uncertified.
 
 \begin{table}[H]
 \centering\small
@@ -66,7 +66,7 @@ Method & Verdicts & Evidence recorded in the \py!Decision! \\
 \texttt{PATH\_SUM} & \texttt{EQUAL} & reason text only \\
 \texttt{INDUCTION} & \texttt{EQUAL} & induction result, kernel theorem, base-case decision \\
 \texttt{DOUBLED} & any & inner method, doubled pair \\
-\texttt{NONE} & \texttt{UNKNOWN}; \texttt{EQUAL\_UNCERTIFIED} (finite restriction) & notes of every rung tried \\
+\texttt{NONE} & \texttt{UNKNOWN} & notes of every rung tried \\
 \bottomrule
 \end{tabularx}
 \caption{Decision methods and the verdicts they give before certification.}
@@ -75,7 +75,7 @@ Method & Verdicts & Evidence recorded in the \py!Decision! \\
 
 \subsection{Errors}
 
-Every module of this chapter defines a base exception and a grammar subclass for malformed requests. \Cref{tab:proofs-errors} lists them. Errors from the layers below (dimension, phase, scalar, graph, generator, \bbox{} and validation errors) are caught by the rungs and turned into reasons; the sets each rung catches are given with the rung.
+The modules \module{archytaszx.semantics.check}, \module{archytaszx.semantics.decide}, \module{archytaszx.semantics.certificate} and \module{archytaszx.semantics.prove} each define a base exception and a grammar subclass for malformed requests; \module{archytaszx.semantics.lemmas} defines only \py!LemmaError!, and \module{archytaszx.semantics.certify_decision} defines none. \Cref{tab:proofs-errors} lists them. Errors from the layers below (dimension, phase, scalar, graph, generator, \bbox{} and validation errors) are caught by the rungs and turned into reasons; the sets each rung catches are given with the rung.
 
 \begin{table}[H]
 \centering\small
@@ -87,7 +87,7 @@ Exception & Raised when \\
 \quad\py!CheckGrammarError! & an assignment leaves a symbol uninstantiated; \py!compare_tensors! receives an unknown mode; the interop expansion meets a multiplicity symbol without a value \\
 \quad\py!CheckDomainError! & \py!compare_symbolic! receives a mode other than \texttt{EXACT} \\
 \py!DecideError! & base of \module{archytaszx.semantics.decide} \\
-\quad\py!DecideGrammarError! & an argument of \py!decide_equal!, \py!refute_by_oracle!, \py!refute_by_symbolic_witness!, \py!interface_reason! or \py!Decision! has the wrong type or is out of range \\
+\quad\py!DecideGrammarError! & an argument of \py!decide_equal!, \py!refute_by_oracle!, \py!refute_by_symbolic_witness!, \py!interface_reason! or \py!Decision! has the wrong type or is out of range; \py!decide_restricted! receives a non-bool \py!family_first!; a restriction clause is malformed or invalid for the pair (\module{archytaszx.semantics.restrict}) \\
 \py!CertificateError! & base of \module{archytaszx.semantics.certificate} \\
 \quad\py!CertificateGrammarError! & a malformed certificate, derivation, claim or request \\
 \quad\py!CertificateDomainError! & declared; no function of the module raises it \\
@@ -112,7 +112,7 @@ Exception & Raised when \\
   arr/.style={-{Stealth[length=2mm]},line width=0.5pt}]
 \node[rung] (pre) at (0,0) {expand concrete extended \bboxes{}; restriction?};
 \node[rung] (mix) at (0,-1.1) {mixed? $\Rightarrow$ double both sides};
-\node[rung] (r1) at (0,-2.2) {1. interface};
+\node[rung] (r1) at (0,-2.2) {1. interface; then, for legs of dimension 2 and 3, path sum};
 \node[rung] (r2) at (0,-3.3) {2. normal form (both sides)};
 \node[rung] (r3) at (0,-4.4) {3. numeric oracle (small samples)};
 \node[rung] (nf) at (0,-5.5) {normal forms agree?};
@@ -123,7 +123,7 @@ Exception & Raised when \\
 \node[rung] (r8) at (0,-11.0) {deferred large oracle samples};
 \node[rung] (r9) at (0,-12.1) {certification: proof or Lean refutation};
 \foreach \a/\b in {pre/mix,mix/r1,r1/r2,r2/r3,r3/nf,nf/r4,r4/r5,r5/r6,r6/r7,r7/r8,r8/r9} \draw[arr] (\a) -- (\b);
-\node[rungout] at (3.0,-2.2) {\texttt{UNEQUAL}};
+\node[rungout] at (3.0,-2.2) {\texttt{UNEQUAL}; path sum: \texttt{EQUAL} or \texttt{UNEQUAL}};
 \node[rungout] at (3.0,-4.4) {\texttt{UNEQUAL} (counterexample)};
 \node[rungout] at (3.0,-5.5) {\texttt{EQUAL}};
 \node[rungout] at (3.0,-6.6) {\texttt{EQUAL}};
@@ -249,14 +249,14 @@ A variable-rank tensor's \py!groups! are \py!ReplicatedFactor! records (multipli
 \py!_split_groups(t, max_steps)! returns $t$ unchanged when it has no groups or no layout. For each plain group laid out in more than one top-level block, it tries to split the group's factor into one factor per block (\py!_split_parts!):
 \begin{enumerate}
 \item Map each template index of each block to the block's position; give up (no split) if a block axis is not a \py!SymbolicAxis!.
-\item For each \py!ModDelta! factor $[A\equiv 0 \bmod m]$ of the factor, and for each of its symbols $x$ that is a template index (by name): if the delta pins $x$ to values free of every template index, and every other factor is periodic in $x$ with period $m$, substitute the first pin into that delta and stop scanning this delta.
+\item For each \py!ModDelta! factor $[A\equiv 0 \bmod m]$ of the factor, and for each of its symbols $x$ that is a template index (by name): if the delta pins $x$ to values free of every template index, and every other factor is periodic in $x$ with period $m$, substitute the first pin for $x$ in every other factor (the delta itself is kept) and stop scanning this delta.
 \item Assign every factor to the unique block whose template indices it reads, or to block~$0$ when it reads none; give up when a factor reads indices of two blocks. The result is one product per block.
 \end{enumerate}
-When at least one group splits, the layout is rebuilt in order: each block of a split group gets its own new group with its own factor; each block of an unsplit group reuses the new number of that group's first block; new groups are numbered by first appearance, and each block's template indices are renamed \code!_t<g>_<k>! (nonnegative integer symbols, $g$ the new group number and $k$ the axis position), the factor rewritten under the renaming and simplified with \py!max_steps!.
+When at least one group splits, the layout is rebuilt in order: each block of a split group gets its own new group with its own factor; each block of an unsplit group reuses the new number of that group's first block; new groups are numbered by first appearance, and the first block of each new group has its template indices renamed \code!_t<g>_<k>! (nonnegative integer symbols, $g$ the new group number and $k$ the axis position), the factor rewritten under the renaming and simplified with \py!max_steps! (later blocks of an unsplit group keep their names).
 \end{algorithm}
 
 \begin{algorithm}[Normalizing groups]\label{alg:proofs-normalise-groups}
-\py!_normalise_groups(t, max_steps)! moves each plain group's constant factor into the entry. For every group without mark and inner tensor, the factor's multiplicands split into the \emph{bound} ones (reading a template index of the group's blocks, a shared index, or a symbol whose name starts with \code!_t<g>_!) and the \emph{constant} rest $c$. The product moved is $c^{\mu}$, $\mu$ the group multiplicity; for an indexed group (copy index $j$) it is the closed product \py!_closed_product(c[j := _COPY], mu)! of \cref{ch:semantics}, and when no closed form exists the constants stay in the factor. When a product moves, the entry is multiplied by it and the group keeps the bound multiplicands, simplified. When any group changed, the entry is simplified with the tensor's ranges.
+\py!_normalise_groups(t, max_steps)! moves the constant factor of each group without mark and inner tensor into the entry. For every group without mark and inner tensor, the factor's multiplicands split into the \emph{bound} ones (reading a template index of the group's blocks, a shared index, or a symbol whose name starts with \code!_t<g>_!) and the \emph{constant} rest $c$. The product moved is $c^{\mu}$, $\mu$ the group multiplicity; for an indexed group (copy index $j$) it is the closed product \py!_closed_product(c[j := _COPY], mu)! of \cref{ch:semantics}, and when no closed form exists the constants stay in the factor. When a product moves, the entry is multiplied by it and the group keeps the bound multiplicands, simplified. When any group changed, the entry is simplified with the tensor's ranges.
 \end{algorithm}
 
 \begin{algorithm}[Same groups]\label{alg:proofs-same-groups}
@@ -554,7 +554,7 @@ Four properties classify the verdict: \py!decided! (\texttt{EQUAL} or \texttt{UN
 
 \subsection{Stop codes}
 
-Every rung the ladder tries appends one pair to \py!stops!. \Cref{tab:proofs-stops} lists the codes. A decision settled by the interface rung has no stops. Certification appends \code!("proof", "no_proof")! or \code!("refutation", "no_lean")! when it downgrades the verdict.
+Every rung the ladder tries appends one pair to \py!stops!. \Cref{tab:proofs-stops} lists the codes. A decision settled by the interface rung has no stops of its own. Certification appends \code!("proof", "no_proof")!, \code!("refutation", "no_lean")! or \code!("refutation", "recheck_failed")! when it downgrades the verdict.
 
 \begin{xltabular}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.235\linewidth}>{\raggedright\arraybackslash}p{0.385\linewidth}X@{}}
 \caption{Stop codes of \texttt{Decision.stops}.}\label{tab:proofs-stops}\\
@@ -670,7 +670,7 @@ Input: a pair $(L,R)$, the options of \py!decide_equal!, and optional dimension 
 \item \emph{Deferred check.} If rung~3 deferred samples (planned size above $2^{20}$), run \cref{alg:proofs-run-oracle} on them in their stored order, with \py!max_samples! and no fallback, size ordering or deferral; add the evaluated count; append stop \code!oracle_deferred!. A mismatch returns \texttt{UNEQUAL}/\allowbreak\texttt{ORACLE\_COUNTEREXAMPLE} with reason \code!oracle mismatch at {a} (a deferred large sample): ...!. The check runs at most once on any path through the ladder.
 \item Return \texttt{UNKNOWN}/\allowbreak\texttt{NONE} with the notes of every rung joined by \code!; ! and the induction base case, when one was reached.
 \end{enumerate}
-Every decision of steps~6--13 carries both normal forms, the saturation report when saturation ran, \py!parameters_agree!, the stops so far, and \py!samples_checked!. Unless a step names other assumptions, the decision carries the normal-form certificates and assumptions; every \texttt{UNEQUAL}, the symbolic-contraction and path-sum \texttt{EQUAL} carry no assumptions.
+Every decision of steps~6--13 carries both normal forms, the saturation report when saturation ran, \py!parameters_agree!, the stops so far, and \py!samples_checked!. Unless a step names other assumptions, the decision carries the normal-form certificates and assumptions; every \texttt{UNEQUAL}, the symbolic-contraction and path-sum \texttt{EQUAL}, and the final \texttt{UNKNOWN} carry no assumptions.
 \end{algorithm}
 
 The notes of an \texttt{UNKNOWN} are, in order: the normal-form note (\code!normal forms differ! or \code!normal form failed: Error: message!), the oracle summary, \code!saturation: R! or \code!saturation disabled!, \code!symbolic: R! or \code!symbolic contraction disabled!, the path-sum note when that rung ran without settling, and the induction note: \code!induction: R!, \code!induction disabled!, \code!no multiplicity symbol to induct on! or \code!induction depth exhausted!. An \texttt{UNKNOWN} returned by the induction rung itself joins the notes and \code!induction: R! the same way.
@@ -783,7 +783,7 @@ On a non-match the rung searches for a counterexample:
 \item \emph{Root points} (\py!root_points!). When the comparison produced a difference $\Delta$, take every dimension symbol $d$ of $\Delta$ (a symbol of some port dimension of either side). For each, factor $\Delta$, keep the factors (or bases of positive powers) that are polynomials in $d$ alone, and collect their integer roots (\py!_integer_roots!); when there are roots, $d$ is raised to $\max+1$. Each candidate of the oracle rung with a raised value applied to every integer value below it, and then each dimension symbol $d$ whose value $v\ge1$ divides every nonzero integer constant term of the congruence atoms $\mathrm{ModDelta}(a,d)$ of $\Delta$ (\py!_congruence_constants!) raised by one until it does not, gives a new point; new points that equal neither their candidate nor an earlier point nor a candidate are kept, in order.
 \item \emph{Witness} (\py!_symbolic_witness!): \py!find_entry_witness! of the two tensors (\cref{alg:proofs-find-witness}) over the candidates followed by the root points, filtered to those admissible for the symbol table and meeting every merged floor (\py!_witness_assignments!); a symbolic-set error gives no witness.
 \item \emph{Cross check.} When root points exist, run the oracle on them in order, with \py!max_samples!, no fallback and no ordering; add the evaluated count. If no witness was found and this oracle run mismatches, return \texttt{UNEQUAL}/\allowbreak\texttt{ORACLE\_COUNTEREXAMPLE} at that point.
-\item A witness $w$ sets the stop code to \code!differ! and returns \texttt{UNEQUAL}/\allowbreak\texttt{SYMBOLIC\_WITNESS} with reason \code!symbolic contractions differ at {a}, boundary index (i, ...): x vs y!, counterexample $w$'s assignment, the witness, and a synthetic \texttt{EXACT} comparison with reason \code!entry (i, ...) differs by D! and deviation $D=|x-y|$.
+\item A witness $w$ sets the stop code to \code!differ! and returns \texttt{UNEQUAL}/\allowbreak\texttt{SYMBOLIC\_WITNESS} with reason \code!symbolic contractions differ at {a}, boundary index (i, ...): x vs y! (without the \code!{a}, ! part when the assignment is empty), counterexample $w$'s assignment, the witness, and a synthetic \texttt{EXACT} comparison with reason \code!entry (i, ...) differs by D! and deviation $D=|x-y|$.
 \item Otherwise the note \code!symbolic: R! is kept.
 \end{enumerate}
 
@@ -811,7 +811,7 @@ The path-sum rung compares the path sums~\cite{amy2018pathsums} of both sides th
 
 The induction rung proves a family over a multiplicity symbol by induction~\cite{kissinger2015firstorder}: a base case decided by the whole ladder, nested, and a step case discharged by the induction machinery of \cref{ch:kernel}. When the plain argument fails, it tries five further arguments. Its result is either a settled tuple (verdict, method, reason, evidence) or a reason string (\py!_Unsettled!, a \py!str! subclass that also carries the base-case decision it reached).
 
-\paragraph{Nesting.} Three context variables govern nested ladders. \py!_NESTED! is true inside a base case's or sub-pair's \py!decide_equal!; it makes \py!_certify! return the decision unchanged, so nested decisions are not certified. \py!_INDUCING! is true while an induction rung runs; \py!_decide_by_induction! passes \py!shift=True! to the rung only when no induction rung is running already.
+\paragraph{Nesting.} Two context variables govern nested ladders. \py!_NESTED! is true inside a base case's or sub-pair's \py!decide_equal!; it makes \py!_certify! return the decision unchanged, so nested decisions are not certified. \py!_INDUCING! is true while an induction rung runs; \py!_decide_by_induction! passes \py!shift=True! to the rung only when no induction rung is running already.
 
 \begin{algorithm}[Induction routes]\label{alg:proofs-induction-routes}
 \py!_decide_by_induction(L, R, ...)! sets \py!_INDUCING! for its duration and:
@@ -821,7 +821,7 @@ The induction rung proves a family over a multiplicity symbol by induction~\cite
 \item when outermost and still undecided, tries \py!_generalized_induction! when every phase symbol of both sides is a multiplicity symbol: for each multiplicity symbol $n$ in name order, \py!generalized_constant(L, R, n)! (\cref{ch:kernel}) gives sides with a phase constant $c$ replaced by a fresh real parameter \code!NAME!; the induction rung on those (without the shifted route, evaluations, or samples) must return \texttt{EQUAL} with a kernel proof, which \py!kernel.phase_instance! takes at \code!NAME = c! and \py!kernel.iso! joins to the original sides; the reason is \code!for every real NAME in place of c: R; taken at NAME = c!. A \py!KernelError! skips $n$;
 \item otherwise returns the rung's result.
 \end{enumerate}
-Every \texttt{EQUAL} of the induction rung and its arguments records its assumptions: empty for the column-count, value-count-by-copies, and regrouped arguments and for a proof valid only for $n\ge b$; the inner rung's for the value-count and shifted arguments; the base decisions' assumptions for the periodic argument; the evidence's assumptions joined with the closing decisions' for the carry-open and open-end arguments (\py!_joined!).
+Every \texttt{EQUAL} of the induction rung and its arguments records its assumptions: empty for the column-count, value-count-by-copies, and regrouped arguments; the inner rung's for the value-count and shifted arguments; the base decisions' assumptions for the periodic argument; the evidence's assumptions joined with the closing decisions' for the carry-open and open-end arguments (\py!_joined!).
 After the induction route on the family pair, when it is undecided and both normal forms exist, \py!_induction_on_normal_forms! retries it on the two normal forms when either normalization applied a step and both certificates exist: an \texttt{EQUAL} with a kernel proof is joined to the original sides through the two normal-form certificates (\py!kernel.check!, \py!kernel.iso!, \py!kernel.symm!; a \py!KernelError! drops the proof and appends \code!; the normal-form certificates do not join it: E! to the reason), its reason is prefixed \code!on the normal forms: !, and its assumptions are joined with the normal forms' assumed constraints (\py!_joined!).
 \end{algorithm}
 
@@ -925,7 +925,7 @@ The ladder establishes a verdict; certification attaches the evidence that an ou
 \begin{signature}
 \py!lean_refutation(left, right, point, describe=None, index=None) -> str!
 \end{signature}
-\py!lean_refutation! returns Lean~4 source that refutes \py!left = right! at \py!point! (or a default sample point). When either side is not pure it doubles both and drops the index hint. It calls \py!export_refutation! of \module{archytaszx.semantics.lean_refute} (\cref{ch:lean-export}); a \py!NetUnsupported! is re-raised, and any other exception is re-raised as \py!NetUnsupported("Error: message")!. The exporter tries the given point first and then at most $16$ further points (\py!MAX_POINTS!) of \py!sample_grid! ordered by the sum of the absolute values of their entries, smallest first; an interface refutation reads the first $16$ points of the grid in grid order.
+\py!lean_refutation! returns Lean~4 source that refutes \py!left = right! at \py!point! (or a default sample point). When either side is not pure it doubles both; the index hint is passed on unchanged. It calls \py!export_refutation! of \module{archytaszx.semantics.lean_refute} (\cref{ch:lean-export}); a \py!NetUnsupported! is re-raised, and any other exception is re-raised as \py!NetUnsupported("Error: message")!. The exporter tries the given point first and then at most $16$ further points (\py!MAX_POINTS!) of \py!sample_grid! ordered by the sum of the absolute values of their entries, smallest first; an interface refutation reads the first $16$ points of the grid in grid order.
 
 \section{Restricted Decisions}\label{sec:proofs-restricted}
 
@@ -1401,7 +1401,7 @@ inputs b.in0
 outputs ss.out1, tr.out0
 scalar -1/sqrt(2)
 \end{lstlisting}
-\code!and_gated! applies three textual replacements to the left text (\code!z = Z(1 -> 1, literal 2)! becomes \code!z = Z(2 -> 1, literal 2)!; \code!inputs c.in0! becomes \code!inputs c.in0, z.in1!) and four to the right text (a line \code!zz = Z(2 -> 1, literal 2)! after the triangle, the wire \code!tr.out0 -- zz.in0! added, the input \code!zz.in1! added, and the output \code!tr.out0! replaced by \code!zz.out0!). The texts of \code!and_split!, \code!zero_register!, \code!split_bind! and \code!qram_copy! are:
+\code!and_gated! applies two textual replacements to the left text (\code!z = Z(1 -> 1, literal 2)! becomes \code!z = Z(2 -> 1, literal 2)!; \code!inputs c.in0! becomes \code!inputs c.in0, z.in1!) and four to the right text (a line \code!zz = Z(2 -> 1, literal 2)! after the triangle, the wire \code!tr.out0 -- zz.in0! added, the input \code!zz.in1! added, and the output \code!tr.out0! replaced by \code!zz.out0!). The texts of \code!and_split!, \code!zero_register!, \code!split_bind! and \code!qram_copy! are:
 \begin{lstlisting}[style=azx]
 # and_split, left
 count p

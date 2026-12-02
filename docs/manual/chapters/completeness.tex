@@ -27,7 +27,7 @@ Po\'or, and Shaikh~\cite{wang2023qufinitezxw} (cited as [P2]) that [P1] lacks, a
 \term{template rules}: equations between two small diagrams that the generic template matcher of
 \module{archytaszx.rewrite.match_template} finds and rebuilds. It adds the definitional rules that
 translate the engine's generators into the papers' generators, templates of the engine's older
-hand-written rules so that their converses exist, and the converse of every equation.
+hand-written rules so that their converses exist, and the converse of every equation except \cmplr{qf_s1}.
 \module{archytaszx.rewrite.exhaustive} searches for a derivation between two diagrams by a fair
 bidirectional breadth-first enumeration of every application of every registered rule. Together
 they realize the transfer of the completeness theorems of [P1] and [P2] to the engine
@@ -406,7 +406,8 @@ signs are.
 \begin{itemize}[leftmargin=1.2em]
 \item \py!node(gen, ins, outs, param=PHASELESS, key=None, *, open=False, pink=False, dim=None) -> str!
   appends a \py!TNode! and returns its key; a missing key becomes \code!_1!, \code!_2!, \ldots{}
-  in creation order. After each node and each wire it calls \py!check_template_budget! with the
+  in creation order. After each node it adds through \py!node! (not through \py!conn!) and after each
+  wire, it calls \py!check_template_budget! with the
   node count plus the wire count, which raises \py!TemplateTooLarge! when the template outgrows the host
   being matched.
 \item \py!z(ins, outs, param, key, *, open)!, \py!pink(ins, outs, param, key)! (an X spider with
@@ -885,7 +886,7 @@ $\sigma=d^{-(d/2-1)-(d-1)(d-2)/4}$ ($1$, $1/3$, $1/32$, $\sqrt5/3125$ at $d=2,3,
 \draw[wire] (0,-0.6) -- (v) -- (a) -- (0,1.4);
 \end{tikzpicture}}
 In this picture a box labeled $a_k$ is the box labeled $a_k$, $(0,\dots,0,a_k)$. Left: a W
-node with $d-1$ outputs; output $k-1$ into a Z spider with \py!LastEntry("a_k")!, then the
+node with $d-1$ outputs; output $k-1$ into a Z spider with \py!LastEntry(f"a{k}")! (binding \code!a1!, \dots, \code!a(d-1)!), then the
 multiplier labeled $(-k)\bmod d$, into input $k-1$ of a pink dot with $d-1$ inputs. Right: the V
 box into a Z spider with the derived \py!vector_of([a_1, ..., a_{d-1}])!, the Z box
 $a=(a_1,\dots,a_{d-1})$. $\sigma=1$, since both sides carry the V-box normalization.
@@ -1078,7 +1079,7 @@ generated converse \cmplr{qf_ww_converse}.
 \end{tikzpicture}}
 Left: a W node with $d$ outputs; output $0$ into the box labeled $1$, then the multiplier labeled
 $0$, into input $0$ of a pink dot with $d$ inputs; output $k\ge1$ into a Z spider with
-\py!LastEntry("a_k")!, then the multiplier labeled $(-k)\bmod d$, into input $k$ of the pink dot.
+\py!LastEntry(f"a{k}")! (binding \code!a1!, \dots, \code!a(d-1)!), then the multiplier labeled $(-k)\bmod d$, into input $k$ of the pink dot.
 Right: the box labeled $1$, a pink $K_{-1}$ (1 input, 1 output) whose output is wired to output
 $0$ of a W node \code!wt! with two outputs, a plain green state wired to output $1$ of \code!wt!,
 the input of \code!wt! wired to the input of a pink $K_1$, and the pink $K_1$ into a Z spider with
@@ -1174,7 +1175,7 @@ $\sigma=n^{(3-e)/2}$. Left arities (\py!_e_arities!): for an X anchor with no in
 dimension $n$ whose output reaches a Z spider with $L$ ports, yield $(n,e)$ for
 $e=1,\dots,\min(n,L+1)-1$ (the multiplier's top dot has $e+1$ ports, so $e\le L$). Right arities:
 for an X anchor of dimension $2$, yield $(n,e)$ for every $n$ in \py!_host_values! and
-$e=1,\dots,n-1$. Quantifiers \code!n!, \code!e!; generated converse \cmplr{qf_e_converse}.
+$e=1,\dots,n-1$. Quantifiers \code!n!, \code!e!; promoted; generated converse \cmplr{qf_e_converse}.
 
 \cmplhead{qf_dzx}{[P2] DZX: a pink dot of dimension $mn$ seen through dimension $m$.}
 \cmpleq{\begin{tikzpicture}[zxd]
@@ -1297,9 +1298,10 @@ $\sum_{k=0}^{\ell-1}a_kb_k$ (with $a_0=b_0=1$). The engine scalar is
 \sigma=\frac{\prod_{i\in\text{free}}(D_f/d_i)^{-1/2}}{\prod_{i\in A}(D_A/d_i)^{-1/2}\prod_{i\in B}(D_B/d_i)^{-1/2}}\cdot s_R,
 \]
 with $D_X$ the product of the port dimensions of $X$ and the free product read as $1$ when nothing
-is free. Promoted; quantifiers \code!legs!, \code!dimensions!. The rule has no converse: the
-right side binds neither $a$ nor $b$, so \py!_determined! rejects it, and no explicit converse is
-written.
+is free. Promoted; quantifiers \code!legs!, \code!dimensions!. The rule has no converse: no arity
+sample of \py!_determined! carries \code!na!, \code!nb!, \code!nc!, so \py!_determined! rejects it (its
+right side, a \py!Derived! parameter, would bind neither $a$ nor $b$ in any case), and no explicit
+converse is written.
 
 
 \section{Definitional and Structural Rules}\label{sec:completeness-definitional}
@@ -1350,8 +1352,8 @@ Left: $T_i$. Right: as for \cmplr{triangle_definition} with the effect a Z spide
 \cmplr{triangle_inverse_definition_converse}.
 
 \cmplhead{phase_to_weight}{[P1] green circle spider: the phase $\alpha$ is the weight $e^{i\alpha}$.}
-Left: an open Z spider with no template ports and \py!Var("a")!. Right: an open Z spider \code!z!
-with the derived \py!as_weights(a)! that receives the left node's ports
+Left: an open Z spider with no template ports and \py!Var("a")!. Right: a Z spider \code!z! (not
+open) with the derived \py!as_weights(a)! that receives the left node's ports
 (\py!rest = {"z": "z"}!). The left side's arity enumerator yields one empty assignment for a Z
 anchor. Condition \cmplr{carries_a_phase}: the bound vector has an explicit phase entry or a phase
 rule. $\sigma=1$. \py!as_weights(pv, dim)! returns the weight vector with the same coefficients:
@@ -1361,12 +1363,12 @@ $r_{pv}$ of \cref{sec:completeness-vectors}. It raises \py!RewriteDomainError! w
 \code!"a phaseless spider has no phase to move"! for \py!None!,
 \code!"the vector carries no phase"! for a vector with no entry and no rule, and
 \code!"moving explicit entries needs a concrete dimension"! at a symbolic dimension with explicit
-entries or weights. The rule has no generated converse (it is excluded by name); its converse is
+entries or weights. The rule has no generated converse (\py!CONVERSES! excludes it by identity, \py!axiom is not PHASE_TO_WEIGHT!); its converse is
 \cmplr{weight_to_phase}.
 
 \cmplhead{weight_to_phase}{The converse of \cmplr{phase_to_weight}: weights that are roots of unity become phases.}
-Left: an open Z spider with \py!Var("w")!; right: an open Z spider with the derived
-\py!_as_phases(w)!. \py!concrete_only!; $\sigma=1$. \py!_as_phases! requires a vector of weights
+Left: an open Z spider with \py!Var("w")!; right: a Z spider (not open) with the
+derived \py!_as_phases(w)! that receives the left node's ports (\py!rest = {"z": "z"}!). \py!concrete_only!; $\sigma=1$. \py!_as_phases! requires a vector of weights
 only (no phase entries, no phase rule, \py!is_weighted!), else \py!RewriteDomainError!
 \code!"weight_to_phase reads a vector of weights only"!; it returns the phase vector whose entry at
 $k$ is \py!_phase_of_weight(w_k)!. \py!_phase_of_weight(value)! returns the phase $t$ (in turns)
@@ -1403,9 +1405,10 @@ The hand-written rules of \cref{ch:rules} predate the template machinery and hav
 \py!LEGACY! restates 27 of their equations as template axioms, read left to right; only their
 converses are registered (\py!LEGACY_CONVERSES!, named \cmplr{<name>_converse}), since the forward
 direction is the hand-written rule. Every node is an engine node (no pink normalization), so
-$\sigma$ is the axiom scalar. A side whose arity enumerator yields nothing (\py!lambda d, n, dim: ()!)
-never matches; the converse matches the other side. The descriptions of these templates cite
-rule numbers 2.1 to 2.28 of a retired document; the numbers carry no behavior.
+$\sigma$ is the axiom scalar times the right template scalar; only \cmplr{state_copy},
+\cmplr{state_copy_swapped}, and \cmplr{w_zero_copy} carry a template scalar, $d^{(1-n)/2}$. A side whose arity enumerator yields nothing (\py!lambda d, n, dim: ()!)
+never matches; the converse matches the other side. The docstrings of \py!LEGACY! and
+\py!LEGACY_CONVERSES! cite rule numbers 2.1 to 2.28 of a retired document; the numbers carry no behavior.
 
 \begin{table}[H]
 \centering\small
@@ -1670,10 +1673,11 @@ it is forward when it replaces the rule's left side by its right side.
 \item \emph{Reachability.} For a closed diagram $\mathcal D$, replace each X spider, $T$, $T_i$,
   phase vector, $B$, and scalar factor by its paper definition; call the result $\pi(\mathcal D)$,
   a diagram of $\mathrm{ZXW}_d$ when $\mathcal D$ is single-dimensional of dimension $d$ and of
-  $\mathrm{ZXW}_{\mathrm{qf}}$ otherwise. Each replaced item is the left side of
-  \cmplr{x_spider_definition}, \cmplr{triangle_definition}, \cmplr{triangle_inverse_definition},
-  \cmplr{phase_to_weight}, \cmplr{binder_definition}, or \cmplr{scalar_box}, whose right side is
-  $\tau$ of the definition; one forward step per occurrence rewrites $\mathcal D$ to
+  $\mathrm{ZXW}_{\mathrm{qf}}$ otherwise. Each replaced item other than a scalar factor is the
+  left side of \cmplr{x_spider_definition}, \cmplr{triangle_definition},
+  \cmplr{triangle_inverse_definition}, \cmplr{phase_to_weight}, or \cmplr{binder_definition}, whose
+  right side is $\tau$ of the definition; a scalar factor $v\neq0$ is inserted as a Z box with no
+  ports by \cmplr{scalar_box_converse}; one step per occurrence rewrites $\mathcal D$ to
   $\tau(\pi(\mathcal D))$.
 \item \emph{Lifting.} Every axiom $L=R$ of either calculus is a registered rule through $\tau$
   (\cref{tab:completeness-summary}), and every such rule except \cmplr{qf_s1} has a converse, so a
@@ -1878,6 +1882,8 @@ apply w_zero_effect
 apply zxw_s2_converse at 0
 apply w_identity
 prove against @rhs
+certificate emit derivation
+certificate kernel
 \end{lstlisting}
 applies \cmplr{w_zero_effect} (scalar $\sqrt3$, cancelling $3^{-1/2}$, leaving a W node with one
 output), inserts a plain green dot with \cmplr{zxw_s2_converse} (scalar $1$), and removes the W

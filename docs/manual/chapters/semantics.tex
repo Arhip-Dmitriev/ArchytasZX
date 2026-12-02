@@ -12,7 +12,7 @@ This chapter specifies what a diagram means and how ArchytasZX computes that mea
 \item \module{archytaszx.semantics.interop}: oracle checks of the scalable notation (\cref{sec:semantics-interop}).
 \item \module{archytaszx.semantics.restrict}: restrictions of a claim to instances and restricted families of its free symbols (\cref{sec:semantics-restrict}).
 \end{itemize}
-The numeric oracle that compares two contracted tensors, the decision procedure that calls every module of this chapter, and the proof search live in \module{archytaszx.semantics.check}, \module{archytaszx.semantics.decide} and \module{archytaszx.semantics.prove} (\cref{ch:proofs}); the proof kernel that \module{archytaszx.semantics.columns} drives is specified in \cref{ch:kernel}. Exact scalars, phases, dimensions, the \py!ModDelta! atom, the simplifier \py!Scalar.simplify!, and the path-sum algebra (\py!PathSum!, \py!reduce!, \py!canonical!) are specified in \cref{ch:algebra}; diagrams, \bboxes{} and their expansion in \cref{ch:diagrams}.
+The numeric oracle that compares two contracted tensors, the decision procedure that calls every module of this chapter except \module{archytaszx.semantics.interop}, and the proof search live in \module{archytaszx.semantics.check}, \module{archytaszx.semantics.decide} and \module{archytaszx.semantics.prove} (\cref{ch:proofs}); the proof kernel that \module{archytaszx.semantics.columns} drives is specified in \cref{ch:kernel}. Exact scalars, phases, dimensions, the \py!ModDelta! atom, the simplifier \py!Scalar.simplify!, and the path-sum algebra (\py!PathSum!, \py!reduce!, \py!canonical!) are specified in \cref{ch:algebra}; diagrams, \bboxes{} and their expansion in \cref{ch:diagrams}.
 
 \section{Conventions}\label{sec:semantics-conventions}
 
@@ -23,7 +23,7 @@ A phase $\alpha$ is stored in \term{turns}: its value is $e^{2\pi i\alpha}$, and
 \begin{equation}\label{eq:semantics-coefficient}
 a_k \;=\; w_k\, e^{2\pi i \alpha_k},\qquad a_0 = 1,
 \end{equation}
-which \py!PhaseVector.coefficient(k)! returns. An absent phase entry is $0$ turns and an absent weight is~$1$. A vector may carry a \term{rule}, a phase $\rho(\iota)$ in the index symbol $\iota$ (\py!INDEX!) added at every index $k\ge 1$, and a weight rule $w(\iota)$, the weight at every index $k\ge1$ without an explicit weight. At a concrete dimension a rule is read expanded (\py!PhaseVector.entries()! includes it and \py!PhaseVector.rule! is \py!None!); \py!PhaseVector.stored_rule! returns the rule as stored. A vector is \term{weighted} when it stores a weight entry or a weight rule. A node whose phase is \py!None! has $a_k=1$ for every~$k$.
+which \py!PhaseVector.coefficient(k)! returns. An absent phase entry is $0$ turns and an absent weight is~$1$. A vector may carry a \term{rule}, a phase $\rho(\iota)$ in the index symbol $\iota$ (\py!INDEX!) added at every index $k\ge 1$, and a weight rule $w(\iota)$, the weight at every index $k\ge1$ without an explicit weight. At a concrete dimension a rule is read expanded unless the vector was built with \py!expand=False! (\py!PhaseVector.entries()! then includes it and \py!PhaseVector.rule! is \py!None!); \py!PhaseVector.stored_rule! returns the rule as stored. A vector is \term{weighted} when it stores a weight entry or a weight rule. A node whose phase is \py!None! has $a_k=1$ for every~$k$.
 \end{definition}
 
 \begin{definition}[Brackets and deltas]\label{def:semantics-delta}
@@ -56,7 +56,7 @@ The exponent sign and the normalization $1/\sqrt d$ are fixed here. $F_d$ is sym
 
 \section{Generator Denotations}\label{sec:semantics-denote}
 
-The module \module{archytaszx.semantics.denote} is the single leaf of the layer that says what one node means at concrete dimensions. Only it and \module{archytaszx.semantics.contract_numeric} allocate dense arrays. Its function \py!denote(node)! returns a \py!numpy.ndarray! of dtype \py!complex128! whose axes follow \cref{def:semantics-axes}. \Cref{fig:semantics-generators} draws the generators; the definitions below give each tensor.
+The module \module{archytaszx.semantics.denote} is the single leaf of the layer that says what one node means at concrete dimensions. Only it, \module{archytaszx.semantics.contract_numeric}, and \py!SymbolicTensor.to_dense! (\cref{sec:semantics-symbolic-tensor}) allocate dense \py!complex128! tensors. Its function \py!denote(node)! returns a \py!numpy.ndarray! of dtype \py!complex128! whose axes follow \cref{def:semantics-axes}. \Cref{fig:semantics-generators} draws the generators; the definitions below give each tensor.
 
 \begin{figure}[H]
 \centering
@@ -217,7 +217,7 @@ F, T, Ti & 1 & 1 & equal \\
 W & 1 & any $n$ & all equal \\
 B & 2 ($s$, $t$) & 1 ($st$) & product checked \\
 S & 1 ($st$) & 2 ($s$, $t$) & product checked \\
-Zp & \multicolumn{2}{l}{two ports in total} & those of its pair phase \\
+Zp & \multicolumn{2}{l}{two ports in total} & one per port (\py!PER_LEG!); not checked against its pair phase \\
 G & \multicolumn{2}{l}{one port in total} & any dimension; no pure denotation \\
 \bottomrule
 \end{tabularx}
@@ -235,7 +235,7 @@ The discard G has no pure denotation; \py!denote! refuses it. A diagram with dis
 
 \subsection{Dimension resolution and guards}
 
-Every generator other than B and S has the dimension policy \py!ALL_LEGS_EQUAL! (\cref{ch:diagrams}): all its ports share one dimension.
+Every generator other than B, S, and Zp has the dimension policy \py!ALL_LEGS_EQUAL! (\cref{ch:diagrams}): all its ports share one dimension. B and S have \py!PRODUCT_OF_LEGS_EQUAL! and Zp has \py!PER_LEG!.
 
 \begin{signature}
 \py!resolve_dimension(node: Node) -> int!\\
@@ -276,7 +276,7 @@ No array is allocated before every check in scope has passed.
 
 \section{Numeric Contraction}\label{sec:semantics-numeric}
 
-The module \module{archytaszx.semantics.contract_numeric} contracts a fully concrete diagram into one dense tensor. It denotes every node with \py!denote! and contracts the node tensors along the wires; it never rewrites, simplifies, or reorders the diagram. Besides \module{archytaszx.semantics.denote}, it is the only module allowed to construct a dense array.
+The module \module{archytaszx.semantics.contract_numeric} contracts a fully concrete diagram into one dense tensor. It denotes every node with \py!denote! and contracts the node tensors along the wires; it never rewrites, simplifies, or reorders the diagram. Besides \module{archytaszx.semantics.denote} and \py!SymbolicTensor.to_dense!, it is the only code that constructs a dense \py!complex128! tensor.
 
 \subsection{Interface}
 
@@ -345,7 +345,7 @@ Let $d=3$, node~0 a phaseless Z spider $1\to2$, nodes~1 and~2 Fourier boxes, the
   \draw[wire] (f2) -- (0.7,2) node[above,dimlabel] {1};
 \end{tikzpicture}
 \end{center}
-\py!_assign_labels! gives the boundary outputs labels 0 and 1, the boundary input label~2, and the two wires labels 3 and~4. The operands are the spider with labels $(3,4,2)$ and the boxes with $(0,3)$ and $(1,4)$. Both candidate first merges cost $3^3$; the pair (spider, first box) wins by key order and yields labels $(4,2,0)$; the second merge yields $(2,0,1)$; the final \py!einsum! orders the axes $(0,1,2)$. The result has shape $(3,3,3)$ and entries $T[j_1,j_2,i]=\omega_3^{\,i(j_1+j_2)}/3$.
+\py!_assign_labels! gives the boundary outputs labels 0 and 1, the boundary input label~2, and the two wires labels 3 and~4. The operands are the spider with labels $(3,4,2)$ and the boxes with $(0,3)$ and $(1,4)$. Both candidate first merges cost $3^3$; the pair (spider, first box) wins by key order and yields labels $(4,2,0)$; the second merge yields $(1,2,0)$; the final \py!einsum! orders the axes $(0,1,2)$. The result has shape $(3,3,3)$ and entries $T[j_1,j_2,i]=\omega_3^{\,i(j_1+j_2)}/3$.
 \end{example}
 
 \subsection{Size guard}
@@ -374,7 +374,7 @@ For example, in a cgroup whose \file{memory.max} is $11\,811\,160\,064$ bytes th
 
 \section{Symbolic Contraction}\label{sec:semantics-symbolic}
 
-The module \module{archytaszx.semantics.contract_symbolic} contracts a diagram whose dimensions, phases, scalar, and \bbox{} multiplicities may all be symbolic. No dense array exists once $d$ is symbolic, so a tensor is an ordered list of axes plus one exact \py!Scalar! entry expression over per-axis index symbols. A wire becomes a bound summation index, and every Kronecker delta is a \py!ModDelta! (\cref{def:semantics-delta}); the simplifier \py!Scalar.simplify! of \cref{ch:algebra} closes the sums, so no separate tensor engine exists. Contraction never converts a \py!Dim! to an \py!int! and never calls \py!Scalar.to_complex!: the only route to a number is \py!SymbolicTensor.substitute! of a parameter environment followed by \py!SymbolicTensor.value_at! (\cref{sec:semantics-symbolic-tensor}).
+The module \module{archytaszx.semantics.contract_symbolic} contracts a diagram whose dimensions, phases, scalar, and \bbox{} multiplicities may all be symbolic. No dense array exists once $d$ is symbolic, so a tensor is an ordered list of axes plus one exact \py!Scalar! entry expression over per-axis index symbols. A wire becomes a bound summation index, and every Kronecker delta is a \py!ModDelta! (\cref{def:semantics-delta}); the simplifier \py!Scalar.simplify! of \cref{ch:algebra} closes the sums, so no separate tensor engine exists. Contraction never calls \py!Scalar.to_complex!, and reads a \py!Dim! as an \py!int! only when it is concrete (the phase-table cases, the context geometric sum, and the path-sum shortcut). Numbers come from \py!SymbolicTensor.substitute! of a parameter environment followed by \py!SymbolicTensor.value_at! or \py!SymbolicTensor.to_dense! (\cref{sec:semantics-symbolic-tensor}).
 
 \paragraph{Determinism.} The result is a deterministic function of the diagram. Five orderings fix it: \bboxes{} by integer id, nodes by integer id, free axes as \py!boundary_outputs! then \py!boundary_inputs!, wires by \py!Wire.sort_key!, and SymPy sub-terms by \py!srepr!. No set is iterated unsorted, and no \py!sympy.Dummy! is created.
 
@@ -430,7 +430,7 @@ G_g \;=\; \prod_{c=0}^{\mu_g-1} f_g\bigl(x,\sigma,t^{(c)},c\bigr)\;\prod_{0\le j
 \end{equation}
 where $\sigma$ ranges over the values of every \py!SharedIndex! (each from 0 to its dimension minus one), $E$ is the entry, $f_g$ is the group's \py!factor! over its template indices $t^{(c)}$ (copy $c$ reads its own copy of every template index), the copy number $c$ is substituted for the symbol \py!index! when it is set, and $P_g$ is \py!pairs! (absent when \py!None!). Two modifications refine \cref{eq:semantics-variable-rank}:
 \begin{itemize}
-\item \textbf{Marks.} When \py!marked! is set and the entry carries the mark $m_g$ (\code!_m<g>!), the entry is linear in $m_g$, and the term $E_1\,m_g$ takes $\sum_{p} \text{\py!marked!}(p)\prod_{q\ne p} f_g(q)$ in place of $G_g$, while $E_0=E|_{m_g=0}$ keeps $G_g$.
+\item \textbf{Marks.} When \py!marked! is set and the entry carries the mark $m_g$ (\code!_m<g>!), the entry is linear in $m_g$, and the term $E_1\,m_g$ takes $\prod_{0\le j<k<\mu_g}P_g\cdot\sum_{p} \text{\py!marked!}(p)\prod_{q\ne p} f_g(q)$ in place of $G_g$, while $E_0=E|_{m_g=0}$ keeps $G_g$.
 \item \textbf{Nested groups.} When \py!inner! is set, each copy is a copy of that self-contained variable-rank tensor, and \py!factor! is unused; the block's slots are the inner tensor's slots of the block's direction.
 \end{itemize}
 \end{definition}
@@ -473,7 +473,7 @@ With $d$ symbolic, two Fourier boxes in sequence (input on the first, output on 
 -(n-1)\prod_{p}\delta_d(o_p)\,\delta_d(i)\;+\;\sum_{p}\delta_d(o_p-i)\prod_{q\ne p}\delta_d(o_q).
 \]
 At $i=0$ with every output 0 this is $-(n-1)+n=1$.
-\item \textbf{Ruled Z or X} (the phase vector carries a rule or weights): \py!_ruled_entry!, below.
+\item \textbf{Ruled Z or X} (the phase vector is weighted, or \py!phase.rule! is set: a rule at a symbolic dimension or one built with \py!expand=False!): \py!_ruled_entry!, below.
 \item \textbf{Bilinear phase table}: \py!_bilinear_table_entry!, below.
 \item \textbf{Linear phase table}: when \py!_linear_table! finds the slope $a$ (below), an X spider has entry $d^{-L/2}\,d\,\delta_d(\tau+a)$, and a Z spider with $L\ge1$ ports has entry $\omega_d^{\,a\ell_1}\prod_{r\ge2}\delta_d(\ell_1-\ell_r)$.
 \item \textbf{Rational slope} (a Z spider without an integer slope): when \py!_rational_slope! finds $r$ (a concrete dimension $d\ge3$, entry~1 a rational turn $r$ with $rd$ not an integer, every entry $k<d$ equal to $rk$ up to an integer, entry~0 an integer when stored, and no entry at $k\ge d$), the Z spider with $L\ge1$ ports has entry $e^{2\pi i\,r\ell_1}\prod_{r\ge2}\delta_d(\ell_1-\ell_r)$.
@@ -501,7 +501,7 @@ The symbolic W entry equals the W tensor of \cref{def:semantics-w} at every inde
 Let $V=\prod_p\delta_d(o_p)$. At $i=0$ every term $\delta_d(o_p-i)\prod_{q\ne p}\delta_d(o_q)$ equals $V$, so the entry is $-(n-1)V+nV=V$: one exactly at the all-zero outputs. At $i\ne0$, $\delta_d(i)=0$, and the sum is one exactly when one output $o_p$ equals $i$ and all others are~0; two terms cannot both be one, because $o_p=i\ne0$ contradicts $\delta_d(o_p)=1$.
 \end{proof}
 
-\paragraph{Ruled entries.} For a Z or X spider whose phase vector carries a rule or weights, \py!_rule_weight(node, s)! is the coefficient $a_s$ of \cref{eq:semantics-coefficient} at a possibly symbolic value $s$:
+\paragraph{Ruled entries.} For a Z or X spider whose phase vector is weighted or has \py!phase.rule! set, \py!_rule_weight(node, s)! is the coefficient $a_s$ of \cref{eq:semantics-coefficient} at a possibly symbolic value $s$:
 \begin{itemize}
 \item unweighted: $\exp\bigl(2\pi i\,\text{\py!phase.at(s)!}\bigr)$, where \py!phase.at(s)! is $\sum_k [s=k]\,\alpha_k+\rho(s)$ (SymPy Kronecker deltas over the stored entries, plus the rule at $s$);
 \item weighted, with base weight $\beta(s)$ (the weight rule at $s$, or 1): the weight
@@ -678,7 +678,7 @@ Chain, tree and fan \bboxes{} (\cref{ch:diagrams}) are rewritten into plain \bbo
 \py!_open_copy(diagram, box_id)! removes the wire at each link port of the \bbox{}, then takes as boundary every port of a scope node that lies on no wire inside the scope: outputs first, each group ordered by \py!PortRef.sort_key!. It returns that scope subdiagram (\py!_scope_subdiagram!) and the open ports in axis order. \py!_scope_subdiagram! copies the scope's nodes (renumbered in id order), the wires inside the scope, the descendants of the excluded \bbox{} (its children becoming top-level), the given boundary, scalar one, and the diagram's parameters.
 \end{definition}
 
-\paragraph{Chains.} \py!_resolve_chains! visits each top-level \bbox{} with links, by id. Links running through a child \bbox{} (\py!zip_child!) raise \py!SymbolicContractionUnsupportedError!, as does a cyclic chain whose multiplicity has no integer constant term $\ge1$ (``\ldots may be 0''). It contracts one open copy; a variable-rank copy is refused. For every link $(p,q)$, the copy's entry must carry a copy (\py!_carries_copy!): it has a factor $\delta_m(\pm(p-q))$ with the link's modulus $m$, or it equals $\delta_m(p-q)\cdot\text{entry}|_{p=q}$ after simplification; otherwise \py!SymbolicContractionUnsupportedError! (``the transfer tensor is neither carry-copy nor neighbor''). \py!_spider_links! then drops the links: for each link $(p,q)$ it removes the wires at $p$ and $q$ and joins to one new phaseless Z spider of the link's dimension the ports $p$ and $q$, and, for a non-cyclic chain, the former partner of each (or, for a link port on the boundary, a new boundary slot in its place). The \bbox{} becomes a plain \bbox{} meeting that spider at wires, and it is planned as a crossing or bridged \bbox{}. Each copy of a carry-copy transfer passes the carried value unchanged, so all copies read one value; the spider holds that value, and every copy meets it.
+\paragraph{Chains.} \py!_resolve_chains! visits each top-level \bbox{} with links, by id. Links running through a child \bbox{} (\py!zip_child!) raise \py!SymbolicContractionUnsupportedError!, as does a cyclic chain whose multiplicity has no integer constant term $\ge1$ (``\ldots may be 0''). It contracts one open copy; a variable-rank copy is refused. For every link $(p,q)$, the copy's entry must carry a copy (\py!_carries_copy!): it has a factor $\delta_m(\pm(p-q))$ with the link's modulus $m$, or it equals $\delta_m(p-q)\cdot\text{entry}|_{p=q}$ after simplification; otherwise \py!SymbolicContractionUnsupportedError! (``the transfer tensor is neither carry-copy nor neighbour''). \py!_spider_links! then drops the links: for each link $(p,q)$ it removes the wires at $p$ and $q$ and joins to one new phaseless Z spider of the link's dimension the ports $p$ and $q$, and, for a non-cyclic chain, the former partner of each (or, for a link port on the boundary, a new boundary slot in its place). The \bbox{} becomes a plain \bbox{} meeting that spider at wires, and it is planned as a crossing or bridged \bbox{}. Each copy of a carry-copy transfer passes the carried value unchanged, so all copies read one value; the spider holds that value, and every copy meets it.
 
 \begin{figure}[H]
 \centering
@@ -709,7 +709,7 @@ Chain, tree and fan \bboxes{} (\cref{ch:diagrams}) are rewritten into plain \bbo
 
 \paragraph{Trees.} \py!_resolve_trees! visits each top-level tree \bbox{} with $b$ leaf ports, multiplicity $k$, and parent port $q$. The open copy must meet exactly the tree ports. Its fixed-rank entry $E$ must equal $\prod_{p}\delta(p-q)\cdot E|_{p=q}$, with the constant $c=E|_{p=q}$ (simplified) free of $q$ and of the \bbox{}'s level, position and index names; otherwise \py!SymbolicContractionUnsupportedError!. \py!_spider_tree! replaces the scope by a phaseless Z spider $1\to1$ whose near port takes the head end (a wire or a boundary slot) and whose leaf port replaces the $b$ leaf slots in the boundary list, at the first leaf's position; a child \bbox{} raises \py!SymbolicContractionUnsupportedError!. The leaf port gets a port-scope \bbox{} of multiplicity $b^k$, and the scalar is multiplied by $c^{(b^k-1)/(b-1)}$ ($c^k$ when $b=1$), one factor $c$ per copy of the tree.
 
-\paragraph{Fans.} \py!_fan_candidate! accepts a top-level node-scope \bbox{} with no links, pair, tree, feed, index, child or pair \bbox{}, exactly one crossing wire ending at a Z spider outside every \bbox{} scope and port scope, and a nonempty set of boundary slots all of that spider port's direction. \py!_resolve_fans! requires the open copy to meet exactly the crossing end and the $b$ slots, contracts it (a refusal skips the \bbox{}), and requires a carry-copy with constant $c$ as for trees. It removes the crossing wire, the scope and the \bbox{}, puts the spider's port at the position of the first slot in its boundary list (the other slots removed), boxes that port with multiplicity $b\mu$, and multiplies the scalar by $(c\,\kappa)^{\mu}$ for multiplicity $\mu$ and copy scalar $\kappa$ (1 when absent).
+\paragraph{Fans.} \py!_fan_candidate! accepts a top-level node-scope \bbox{} with no links, pair, tree, feed, index, child or pair \bbox{}, exactly one crossing wire ending at a Z spider outside every \bbox{} scope and port scope, and a nonempty set of boundary slots all of that spider port's direction. \py!_resolve_fans! requires the open copy to meet exactly the crossing end and the $b$ slots, contracts it, and requires a fixed-rank carry-copy $\prod_p\delta(p-q)\cdot c$ with the constant $c$ free of $q$; a failed requirement or a refused contraction skips the \bbox{}. It removes the crossing wire, the scope and the \bbox{}, puts the spider's port at the position of the first slot in its boundary list (the other slots removed), boxes that port with multiplicity $b\mu$, and multiplies the scalar by $(c\,\kappa)^{\mu}$ for multiplicity $\mu$ and copy scalar $\kappa$ (1 when absent).
 
 \subsection{Pair \texorpdfstring{\bboxes{}}{!-boxes}}\label{sec:semantics-symbolic-pairs}
 
@@ -824,7 +824,7 @@ The X and F terms with $a+b\ge k$ are dropped for the same reason: $2^{a+b}/2^k$
 An X spider $1\to1$ on dimension~2 with phase $\tfrac12$ has boundary variables $0$ (output $o$) and $1$ (input $i$), one path variable $y$ (variable~2), phase $\tfrac12 yo+\tfrac12 yi+\tfrac12 y$ (the input term $-\tfrac12 yi$ read mod~1), constant~1 and $\sqrt2$ exponent $-2$: $\tfrac12\sum_y(-1)^{y(o+i+1)}=\delta_2(o+i+1)$, the NOT gate. The symbolic contraction returns the entry \py!ModDelta(_i0 + _i1 + 1, 2)!, and \py!compare_path_sums! against a phaseless Z spider $1\to1$ returns \code!unequal! at boundary index $(1,0)$ with entries $1$ and $0$.
 \end{example}
 
-\paragraph{Weighted tables.} \py!_weights(node_id, node, d)! reads each coefficient $a_v$ by \py!constant!. A zero coefficient has turn $0$ and is marked zero. A coefficient of one root-of-unity term $q\,\zeta_n^{\,u}\sqrt2^{\,\kappa}$ ($q$ rational) has turn $u/n$, plus $\tfrac12$ when $q<0$, mod~1, and squared magnitude $q^2 2^\kappa$. Any other coefficient is read by \py!_root_square!: its squared magnitude $|a_v|^2$ and its turn $\arg(a_v)/2\pi$ mod~1 must both simplify to rationals (else \py!PathSumUnsupported! ``\ldots a weight \ldots that is not a root times a real''), and its magnitude counts as irrational. All-zero weights raise. The base is the entry of least squared magnitude, which must not be irrational (``\ldots a least weight of irrational magnitude''). The Z (or X) spider then adds the interpolated turns, multiplies $c$ by the base's $|q|$ and adds its $\kappa$ to $e$, adds the amplitude atom $(0,I_0)$ with $I_0$ the $\mathbb F_2$ indicator of the zero entries, and, for each squared-magnitude ratio $r\ne1$ to the base in increasing order, the atom $(\sqrt r,I_r)$ with $I_r$ the indicator of the entries of that ratio: $\sqrt2$ for $r=2$, else $\sqrt{r_{\mathrm{num}}r_{\mathrm{den}}}/r_{\mathrm{den}}$ as a cyclotomic number times a power of $\sqrt2$ (\py!_sqrt_integer!, \py!with_sqrt2!). The indicator of a 0/1 table is its Möbius inversion mod~2 (\py!_f2_indicator!).
+\paragraph{Weighted tables.} \py!_weights(node_id, node, d)! reads each coefficient $a_v$ by \py!constant!. A zero coefficient has turn $0$ and is marked zero. A coefficient of one root-of-unity term $q\,\zeta_n^{\,u}\sqrt2^{\,\kappa}$ ($q$ rational) has turn $u/n$, plus $\tfrac12$ when $q<0$, mod~1, and squared magnitude $q^2 2^\kappa$. Any other coefficient is read by \py!_root_square!: its squared magnitude $|a_v|^2$ and its turn $\arg(a_v)/2\pi$ mod~1 must both simplify to rationals (else \py!PathSumUnsupported! ``\ldots a weight \ldots that is not a root times a real''), and its magnitude counts as irrational. All-zero weights raise. The base is the entry of least squared magnitude, which must not be irrational (``\ldots a least weight of irrational magnitude''). The Z (or X) spider then adds the interpolated turns, multiplies $c$ by the base's $|q|$ and adds its $\kappa$ to $e$, adds, when some entry is zero, the amplitude atom $(0,I_0)$ with $I_0$ the $\mathbb F_2$ indicator of the zero entries, and, for each squared-magnitude ratio $r\ne1$ to the base in increasing order, the atom $(\sqrt r,I_r)$ with $I_r$ the indicator of the entries of that ratio: $\sqrt2$ for $r=2$, else $\sqrt{r_{\mathrm{num}}r_{\mathrm{den}}}/r_{\mathrm{den}}$ as a cyclotomic number times a power of $\sqrt2$ (\py!_sqrt_integer!, \py!with_sqrt2!). The indicator of a 0/1 table is its Möbius inversion mod~2 (\py!_f2_indicator!).
 
 \subsection{Mixed-dimension path sums}\label{sec:semantics-pathsum-mixed}
 
@@ -951,7 +951,7 @@ The module \module{archytaszx.semantics.columns} handles a pair over one free mu
 \begin{algorithm}[\texttt{induct\_rows}]\label{alg:semantics-induct-rows}
 Proves $\textit{left}=\textit{right}$ for every value of \py!index!, read in each side's rows \bbox{} with no negative constant. Every kernel, columns, induction, \bbox{} and validation error inside a step is recorded as a reason and the next option is tried.
 \begin{enumerate}
-\item \textbf{Peel.} Bring each side to a form with no \bbox{} carrying the index having a positive integer constant term (\py!_peeled_to!): at most 4 rounds of \py!kernel.peel(d, index)!, chained by \py!kernel.trans!; a side still not peeled down raises \py!ColumnsError! (``peel: the boxes carrying \ldots do not peel down''). Call the results $a$ and $b$.
+\item \textbf{Peel.} Bring each side to a form with no \bbox{} carrying the index having a positive integer constant term (\py!_peeled_to!): 4 rounds, each of which checks the side and returns it when peeled down and otherwise applies \py!kernel.peel(d, index)!, chained by \py!kernel.trans!; the result of the fourth peel is not checked, so a side that needs four peels, and any side still not peeled down, raises \py!ColumnsError! (a known bug: at most 3 peels succeed) (``peel: the boxes carrying \ldots do not peel down''). Call the results $a$ and $b$.
 \item Choose a fresh step symbol $k$ (\py!_fresh_step_symbol(a, b, index, "k")!).
 \item For the side \code!START! (own $a$, other $b$) and then \code!GOAL! (own $b$, other $a$):
   \begin{enumerate}
@@ -1011,7 +1011,7 @@ The module \module{archytaszx.semantics.carry_open} cuts a pair at the carry tha
 \py!@dataclass(frozen=True) class OpenCarry!: \py!left_open: Diagram!, \py!right_open: Diagram!, \py!cut: CutRegion!, \py!closed: Diagram!.\\
 \py!open_carry(left: Diagram, right: Diagram, index: str) -> OpenCarry!\\
 \py!CHAIN_END_CUTS: tuple[str, ...] = ("both", "out", "in")!\\
-\py!@dataclass(frozen=True) class OpenEnds!: \py!left_open!, \py!right_open!, \py!context!, \py!closed: Diagram!; \py!cut: CutRegion!.\\
+\py!@dataclass(frozen=True) class OpenEnds!: \py!left_open: Diagram!, \py!right_open: Diagram!, \py!context: Diagram!, \py!cut: CutRegion!, \py!closed: Diagram!.\\
 \py!open_chain_ends(left: Diagram, right: Diagram, index: str, which: str) -> OpenEnds!
 \end{signature}
 \noindent Every refusal raises \py!InductionDomainError! (\cref{ch:kernel}) with the quoted message.
@@ -1025,7 +1025,7 @@ The module \module{archytaszx.semantics.carry_open} cuts a pair at the carry tha
 \item The stops must be distinct (``two carry paths run into one port''); every wire leaving the finite part must run from a stop to a walked node (``the tail's finite part meets more than the carry paths''); every boundary output in the tail must be on a finite-part node (``a carry path ends at a boundary output''); the two sides must have the same output count.
 \item $L'$ is the region of every non-tail node of \textit{left}, with inputs \textit{left}'s inputs and outputs \textit{left}'s outputs off the tail followed by the link-out ends; it is extracted (\py!_cut_extract!) with \textit{left}'s scalar.
 \item $M$ (``measured'') is the finite part extracted with the stops as inputs and \textit{left}'s tail outputs, in order, as outputs.
-\item On \textit{right}, the nodes at the same output slots must be exactly as many as the finite part's nodes, carry no boundary input, touch no \bbox{}, and form a cut region matching $M$ whose outputs are those slots (\py!find_cut_region!); otherwise ``the right side's output slots hold no copy of the tail''.
+\item On \textit{right}, the nodes at the same output slots must be exactly as many as the finite part's nodes, carry no boundary input, and form a cut region matching $M$ whose outputs are those slots (\py!find_cut_region!), otherwise ``the right side's output slots hold no copy of the tail''; and they must touch no \bbox{} (``the right side's copy of the tail lies in a bang box'').
 \item $R'$ is \textit{right} without that region; for each matched input $i$, the port feeding it (which must be an output, ``\ldots is not fed by wires'') is continued by $(4-p_i)\bmod 4$ new Fourier boxes, $p_i$ the power of path~$i$, so the new end carries $U_i^{-1}=F^{-p_i}=F^{4-p_i}$. $R'$'s outputs are \textit{right}'s outputs off the region followed by the new ends.
 \item \textit{closed} is \textit{left} with the cut $L'$ replaced by $R'$ (\py!replace_cut_region(..., contiguous=False)!).
 \end{enumerate}
@@ -1164,7 +1164,7 @@ NUM         ::= ["+" | "-"] DIGITS ["/" DIGITS]
 NAME        ::= [A-Za-z_][A-Za-z0-9_]*
 \end{lstlisting}
 
-\noindent Whitespace around tokens is free. \code!(1/q)Z! and \code!Z/q! both denote the lattice of step $1/q$; \code!Z! is $q=1$; $q<1$ raises. The forms map to \py!Clause.form!: \code!eq! (\code!NAME = NUM!), \code!ge!, \code!gt!, \code!le!, \code!lt!, \code!ne!, \code!range!, \code!lattice!, and \code!affine! (fresh symbol $M$, coefficient $A$, default 1, and constant $C$, default 0; $A=0$ raises ``a = 0; write \ldots''). A \code!>=! clause whose right side is not a number raises ``\ldots is not an integer literal'', another operator's ``\ldots is not a rational literal''; an unmatched clause raises ``expected NAME = INT, NAME >= INT or NAME = A*M + C''. Every parse error is a \py!DecideGrammarError!. \py!parse_restriction(text)! accepts \py!None! (empty), a \py!Restriction! (returned as is), comma-separated text, or a mapping from symbol to clause text such as \code!"= 3"! or \code!">= 2"! (joined as \code!NAME TEXT!); another type raises \py!DecideGrammarError!. Kinds stay empty until \py!validate!.
+\noindent Whitespace around tokens is free. \code!(1/q)Z! and \code!Z/q! both denote the lattice of step $1/q$; \code!Z! is $q=1$; $q<1$ raises. The forms map to \py!Clause.form!: \code!eq! (\code!NAME = NUM!), \code!ge!, \code!gt!, \code!le!, \code!lt!, \code!ne!, \code!range!, \code!lattice!, and \code!affine! (fresh symbol $M$, coefficient $A$, default 1, and constant $C$, default 0; $A=0$ raises ``a = 0; write \ldots''). A \code!>=! clause whose right side is not a number raises ``\ldots is not an integer literal'', another operator's ``\ldots is not a rational literal''; an unmatched clause raises ``expected NAME = INT, NAME >= INT or NAME = A*M + C'', and a \code!NAME = ! right side that is neither a number nor \code!A*M + C! raises ``\ldots is neither an integer literal nor A*M + C''. Every parse error is a \py!DecideGrammarError!. \py!parse_restriction(text)! accepts \py!None! (empty), a \py!Restriction! (returned as is), comma-separated text, or a mapping from symbol to clause text such as \code!"= 3"! or \code!">= 2"! (joined as \code!NAME TEXT!); another type raises \py!DecideGrammarError!. Kinds stay empty until \py!validate!.
 
 \subsection{Data}
 
@@ -1297,7 +1297,7 @@ A difference of two sides that remains after symbolic contraction can vanish on 
 \end{enumerate}
 \end{algorithm}
 
-\py!range_point! returns a counterexample point: with one ranged symbol, the first part's region of nonzero sign on $\Omega$ yields a rational point (\py!_rational_in!: an interval's midpoint, one past a finite end of a half-line, $0$ for the whole line, an irrational midpoint rounded to 20 digits; a finite set's rational element; the first such point of a union, each checked inside); with several ranged symbols, \py!_ranges_point! tries every combination of candidate points (\py!_rational_candidates!: the point above, then the quarter points of the first interval, or the next two points past a finite end of a half-line, or $\pm1$, kept when inside) and returns the first at which some coefficient simplifies to a nonzero value. Otherwise it returns \py!None!.
+\py!range_point! returns a counterexample point: with one ranged symbol, the first part, in order, whose region of nonzero sign on $\Omega$ yields a rational point gives it (\py!_rational_in!: an interval's midpoint, one past a finite end of a half-line, $0$ for the whole line, an irrational midpoint rounded to 20 digits; a finite set's rational element; the first such point of a union, each checked inside); with several ranged symbols, \py!_ranges_point! tries every combination of candidate points (\py!_rational_candidates!: the point above, then the quarter points of the first interval, or the next two points past a finite end of a half-line, or $\pm1$, kept when inside) and returns the first at which some coefficient simplifies to a nonzero value. Otherwise it returns \py!None!.
 
 \section{Constants}\label{sec:semantics-constants}
 
@@ -1324,7 +1324,7 @@ Constant & Value & Meaning \\
 \py!DEFAULT_SAMPLE_LIMIT! & 12 & interop sample cap \\
 \py!_MAX_GRID_PRODUCT! & 4096 & full grid up to this many tuples \\
 \py!_MAX_INSTANCES! & 64 & most instances of a finite restriction clause \\
-\code!_peeled_to! rounds & 4 & most peel rounds in \py!induct_rows! \\
+\code!_peeled_to! rounds & 4 & peel rounds in \py!induct_rows! (at most 3 peels succeed; known bug) \\
 \code!shift_ratio! points & $0,\dots,5$ & index values tried for a nonzero scalar \\
 \bottomrule
 \end{tabularx}

@@ -1,6 +1,6 @@
 \chapter{Benchmark Tools and Rival Drivers}\label{ch:bench-tools}
 
-This chapter specifies the tool layer of the benchmark suite: the package \module{benchmarks.tools}, its driver scripts under \file{benchmarks/tools/drivers/}, and the installer \file{benchmarks/tools/setup_rivals.sh}. A \term{tool adapter} is one Python module per tool. The benchmark worker (\cref{ch:bench-pipeline}) imports the adapter of the job's tool in a fresh process, asks it whether it supports the job's instance, and calls its \py!run! function, which returns the fields of one run record. The ArchytasZX adapter runs the engine in the worker's own process. Every other adapter, a \term{rival adapter}, prepares the instance for its tool in the worker (untimed by the tool's clock, held to the preparation CPU limit), then calls the tool in a separate process in the tool's own environment: a \term{driver} script under the tool's Python interpreter, or the tool's own binary. The driver prints one JSON line; the adapter maps it to a verdict and an outcome.
+This chapter specifies the tool layer of the benchmark suite: the package \module{benchmarks.tools}, its driver scripts under \file{benchmarks/tools/drivers/}, and the installer \file{benchmarks/tools/setup_rivals.sh}. A \term{tool adapter} is one Python module per tool. The runner asks the adapter whether it supports the instance (\py!supports!, once per unit); the benchmark worker (\cref{ch:bench-pipeline}) imports the adapter of the job's tool in a fresh process and calls its \py!run! function, which returns the fields of one run record. The ArchytasZX adapter runs the engine in the worker's own process. Every other adapter, a \term{rival adapter}, prepares the instance for its tool in the worker (untimed by the tool's clock, held to the preparation CPU limit), then calls the tool in a separate process in the tool's own environment: a \term{driver} script under the tool's Python interpreter, or the tool's own binary. The driver prints one JSON line; the adapter maps it to a verdict and an outcome.
 
 The chapter covers, in order: the adapter interface, verdicts, outcomes, and claims (\cref{sec:bench-tools-interface}); the preparation shared by the rival adapters, from the expansion of the benchmark circuit IR to Qiskit circuits, OpenQASM text, specification tensors, and the driver calls (\cref{sec:bench-tools-prep}); the dense reference evaluator (\cref{sec:bench-tools-dense}); the ArchytasZX adapter (\cref{sec:bench-tools-azx}); every rival adapter with its driver (\cref{sec:bench-tools-pyzx} to \cref{sec:bench-tools-published}); and the installer (\cref{sec:bench-tools-setup}). The runner, the job and point schedule, the circuit IR, the subject catalogue, the stages of an engine run, the classifier of outcomes and causes, and the result files belong to \cref{ch:bench-pipeline}; this chapter names their entry points where the tools call them.
 
@@ -97,7 +97,7 @@ quizx & quizx & quizx & quizx & (2,) & -- \\
 qcec & qcec & mqt.qcec & mqt.core.ir, mqt.qcec & (2,) & -- \\
 feynman & feynman & -- & -- & (2,) & \texttt{installed} \\
 dizx & dizx & -- & dizx, dizx.simplify & -- & -- \\
-qiskit & qiskit & qiskit & qiskit.qasm2, qiskit.quantum\_info, numpy & (2,) & \texttt{rederive} \\
+qiskit & qiskit & qiskit & qiskit.qasm2, qiskit.\allowbreak{}quantum\_\allowbreak{}info, numpy & (2,) & \texttt{rederive} \\
 cirq & cirq & cirq-core & cirq, numpy & -- & \texttt{rederive} \\
 autoq\_para & autoq & -- & -- & (2,) & \texttt{installed} \\
 tket & tket & pytket & pytket.passes, pytket.qasm & (2,) & -- \\
@@ -205,10 +205,10 @@ Code & Message fragment & Raised by \\
 \texttt{not\_dizx\_clifford} & \textvisiblespace is not a DiZX Clifford gate & DiZX \\
 \texttt{width\_mismatch} & circuit and reference differ in width & Feynman, DiZX \\
 \texttt{autoq\_amplitude} & an amplitude outside sqrt2 powers and eighth turns & AutoQ \\
-\texttt{states\_only} & only states (every wire initialized, none post-selected) & AutoQ \\
+\texttt{states\_only} & only states (every wire initialised, none post-selected) & AutoQ \\
 \texttt{zero\_state} & the zero state & AutoQ \\
 \texttt{no\_public\_release} & symbolic n needs AutoQ-Para, which has no public release & AutoQ \\
-\texttt{quantomatic\_bang\_boxes} & symbolic n through Quantomatic's own !-boxes is not built & Quantomatic \\
+\texttt{quantomatic\_\allowbreak{}bang\_\allowbreak{}boxes} & symbolic n through Quantomatic's own !-boxes is not built & Quantomatic \\
 \texttt{mixed\_diagram} & a mixed diagram & Quantomatic \\
 \texttt{hadamard\_arity} & a hadamard vertex of arity other than 2 & \texttt{rule\_side\_dsl} \\
 \texttt{published\_once} & published proofs are checked once, at their stated size & published proofs \\
@@ -265,7 +265,7 @@ The preparation stage records the same value as CPU and wall time: the CPU secon
 \py!version(env: str, package: str) -> str | None!
 \end{signature}
 
-Each Python tool has its own virtual environment \file{VENVS/<env>}, created by \file{setup_rivals.sh} with Python 3.12 (\cref{sec:bench-tools-setup}); each compiled tool has its binary in \file{VENVS/<env>/bin}. \Cref{tab:bench-tools-layout} lists the layout. \py!installed(env)! returns \py!None! when \py!python(env)! exists and \code!environment benchmarks/.venvs/!\py!env!\code! not installed! otherwise; the message names the default location even when \code!BENCH_VENVS! moves it. \py!version(env, package)! runs \py!python(env) -c "import importlib.metadata as m; print(m.version('package'))"! with a 60\,s timeout and returns the stripped standard output, or \py!None! when it is empty, the process cannot start, or it times out.
+Each Python tool has its own virtual environment \file{VENVS/<env>}, created by \file{setup_rivals.sh} with Python 3.12 (\cref{sec:bench-tools-setup}); each compiled tool has its binary in \file{VENVS/<env>/bin}. \Cref{tab:bench-tools-layout} lists the layout. \py!installed(env)! returns \py!None! when \py!python(env)! exists and \code!environment !\py!VENVS / env!\code! not installed! otherwise, naming the directory in use. \py!version(env, package)! runs \py!python(env) -c "import importlib.metadata as m; print(m.version('package'))"! with a 60\,s timeout and returns the stripped standard output, or \py!None! when it is empty, the process cannot start, or it times out.
 
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.38\linewidth}>{\raggedright\arraybackslash}p{0.56\linewidth}@{}}
 \caption{Files under \texttt{VENVS} that the adapters read.}\label{tab:bench-tools-layout}\\
@@ -505,7 +505,7 @@ The right-hand side of an equation, its \term{specification}, is a ZXW diagram w
 \item as many inputs as outputs: the $d^{\,o}\times d^{\,o}$ matrix as \py!Unitary(wires, rows)!, after a check $MM^\dagger\approx I$ with absolute tolerance $10^{-8}$ (\py!Unsupported("the specification is not unitary")! otherwise);
 \item other shapes: \py!Unsupported("the specification is an isometry, not a unitary")!.
 \end{enumerate}
-The circuit's scalar is \code!1!, so a state's norm and the phase of its first amplitude are kept but its overall magnitude is not. \py!explicit_reference(inst, n, d)! returns only the equation's own reference circuit, expanded, and raises \py!Unsupported("no gate-level reference circuit for this equation")! when the equation has none.
+The circuit's scalar is \code!1!, so a state's relative amplitudes and the phase of its first amplitude are kept but its norm is not. \py!explicit_reference(inst, n, d)! returns only the equation's own reference circuit, expanded, and raises \py!Unsupported("no gate-level reference circuit for this equation")! when the equation has none.
 
 \subsection{Driver and binary calls}\label{sec:bench-tools-calls}
 
@@ -596,7 +596,7 @@ On basis states, with all arithmetic on basis values modulo the dimension of the
 X^a&:\ \ket{j}\mapsto\ket{j+a},\ a=\operatorname{round}(\operatorname{Re}a), &
 Z^a&:\ \ket{k}\mapsto e^{2\pi i\operatorname{Re}(ak)/\delta}\ket{k},\\
 F^p&=\Phi^{\,p\bmod4},\ \Phi_{jk}=\omega_\delta^{jk}/\sqrt\delta, &
-\mathrm{ZPhase}&=\operatorname{diag}(1,\tau(\theta_1),\ldots,\tau(\theta_{\delta-1})),\\
+\mathrm{ZPhase}&=\operatorname{diag}(\tau(\theta_0),\tau(\theta_1),\ldots,\tau(\theta_{\delta-1})),\\
 \mathrm{XPhase}&=\Phi\,\mathrm{ZPhase}\,\Phi^\dagger, &
 \mathrm{CX}^s&:\ \ket{c,t}\mapsto\ket{c,\,t+sc}\ (\bmod\ \delta_c),\\
 \mathrm{CZ}^s&:\ \ket{c,t}\mapsto e^{2\pi i\,sct/\delta_c}\ket{c,t}, &
@@ -606,7 +606,7 @@ F^p&=\Phi^{\,p\bmod4},\ \Phi_{jk}=\omega_\delta^{jk}/\sqrt\delta, &
 \mathrm{Perm}&:\ \ket{x}\mapsto\ket{p(\iota(x))\bmod\textstyle\prod\delta}, &
 \mathrm{Oracle}&:\ \ket{x,y}\mapsto\ket{x,\,y+f(x)},
 \end{align*}
-where $\theta_k$ is the rule at $k$ when the gate has a rule and the entry at $k$ (default $0$) otherwise, the entry at $k=0$ included, $v$ are the control values (all $1$ by default), $\iota$ is the big-endian joint index (\py!numpy.ravel_multi_index!), $\delta_c$ is the control wire's dimension, and $\delta_t$ the target's. \py!Unitary! is its matrix reshaped to \py!ds + ds!. \py!Init(q, v)! is the basis state $\ket{v\bmod\delta}$, \py!Post(q, v)! the effect $\bra{v\bmod\delta}$, and \py!Prepare(qs, vector)! the given vector reshaped to the wires' dimensions.
+where $\theta_k$ is the rule at $k$ when the gate has a rule and the entry at $k$ (default $0$) otherwise, $v$ are the control values (all $1$ by default), $\iota$ is the big-endian joint index (\py!numpy.ravel_multi_index!), $\delta_c$ is the control wire's dimension, and $\delta_t$ the target's. \py!Unitary! is its matrix reshaped to \py!ds + ds!. \py!Init(q, v)! is the basis state $\ket{v\bmod\delta}$, \py!Post(q, v)! the effect $\bra{v\bmod\delta}$, and \py!Prepare(qs, vector)! the given vector reshaped to the wires' dimensions.
 \end{definition}
 
 \py!gate_tensor(g, ds, n, d)! returns the tensor of a unitary gate with axes (outputs, inputs) on wires of dimensions \py!ds!; \py!_op_from(fn, dims)! builds such a tensor from a basis map $x\mapsto(\text{coefficient},y)$ by accumulating the coefficient at index $(y,x)$ for every joint basis state $x$ in \py!numpy.ndindex! order. \py!gate_tensor! raises \py!TypeError! for a gate it does not define (\py!Init!, \py!Post!, \py!Discard!, \py!Measure!, \py!Swap!, \py!Prepare!, and the loop gates).
@@ -786,7 +786,7 @@ The Cirq adapter runs qudits of any dimension. \py!supports! returns \py!rival.i
 \item For a map run, index the input axis of every Init wire at its value and the output axis of every Post wire at its value. For a state run, index the output axis of every Post wire.
 \item Flatten both. Different shapes give \code!unequal! with reason \code!shape!.
 \item Otherwise let $s=\max(\max_j|A_j|,\max_j|B_j|)$ and $\epsilon=\mathtt{ATOL}\cdot s$. The verdict is \code!equal! when $|A_j-B_j|\leq\epsilon$ for every $j$ and \code!unequal! otherwise. Let $k=\arg\max_j|B_j|$ and $\lambda=A_k/B_k$ when $|B_k|>\epsilon$, else $0$; \code!equal_up_to_global_phase! holds when $\bigl||\lambda|-1\bigr|\leq\mathtt{ATOL}$ and $|A_j-\lambda B_j|\leq\epsilon$ for every $j$. \code!max_rel_diff! is $\max_j|A_j-B_j|/s$ ($0$ when $s=0$).
-\item Print \code!verdict!, \code!equal_up_to_global_phase!, \code!max_rel_diff!, \code!cpu!, \code!wall! (or \code!verdict! and \code!reason! for a shape mismatch).
+\item Print \code!verdict!, \code!equal_up_to_global_phase!, \code!max_rel_diff!, \code!cpu!, and \code!wall! (for a shape mismatch, \code!verdict!, \code!reason!, \code!cpu!, and \code!wall!).
 \end{enumerate}
 \end{algorithm}
 
@@ -869,7 +869,7 @@ Each instruction maps as follows: \code!barrier! is skipped; \code!p(!$\theta$\c
 
 \py!supports! returns \py!rival.installed("dizx")!, then \code!no gate-level reference circuit for this equation!, else \py!None!. \py!clifford_ops(c, d)! lists \py![name, wire indices, power]! per gate: \py!Z(q, a)! gives \py![["Z", [q], a]]! and \py!X(q, a)! gives \py![["HAD", [q], 1], ["Z", [q], a], ["HAD", [q], 3]]!, with $a$ evaluated at $d$ and reduced mod $d$ (DiZX's own X gate drops its phase in the graph); \py!F(q, p)! gives \py!["HAD", [q], p % 4]!; \py!CX! and \py!CZ! give \py![name, [c, t], s]!; \py!Swap! gives \py!["SWAP", [a, b], 1]!; every other gate, \py!Init! and \py!Post! included, is unsupported (\code!gate NAME is not a DiZX Clifford gate!).
 
-\py!run(inst, job)!: the symbolic run is unsupported; a failed \py!supports! or a $d$ that is below $3$, even, or not prime (\py!subject.is_prime!) is unsupported (\code!odd prime d only!). \py!a = rival._at_n(common.concrete_circuit(inst, n, d), n)! and \py!b = rival._at_n(rival.explicit_reference(inst, n, d), n)!; different wire counts are unsupported (\code!circuit and reference differ in width!); both are listed by \py!clifford_ops!; a scalar other than the string \code!1! on either side is unsupported (\code!a circuit scalar!). The payload \py!{"d": d, "n": len(a.wires), "a": ops_a, "b": ops_b}! goes to \py!rival.run_driver("dizx", "dizx", payload, limit)!; the record is \py!rival.finish(..., {"dizx": "benchmarks/.venvs/src/dizx"})!.
+\py!run(inst, job)!: the symbolic run is unsupported; a failed \py!supports! or a $d$ that is below $3$, even, or not prime (\py!subject.is_prime!) is unsupported (\code!odd prime d only!). \py!a = rival._at_n(common.concrete_circuit(inst, n, d), n)! and \py!b = rival._at_n(rival.explicit_reference(inst, n, d), n)!; different wire counts are unsupported (\code!circuit and reference differ in width!); both are listed by \py!clifford_ops!; a scalar other than the string \code!1! on either side is unsupported (\code!a circuit scalar!). The payload \py!{"d": d, "n": len(a.wires), "a": ops_a, "b": ops_b}! goes to \py!rival.run_driver("dizx", "dizx", payload, limit)!; the record is \py!rival.finish(..., {"dizx": "e387226"})!.
 
 \subsection{The DiZX driver}
 
@@ -956,7 +956,7 @@ Each Z or X spider keeps its type and its phase entry at index $1$ in turns; eac
 {"theory": "red_green", "rules": str(rules()), "max_steps": 100000,
  "lhs": qgraph(left), "rhs": qgraph(right)}
 \end{lstlisting}
-is written to a temporary JSON file, and \py!rival.run_binary([java(), "-Xmx2g", "-Xss64m", "-cp", jar(), "quanto.bench.QuantoBench", path], limit, lift_memory=True)! runs the driver: a $2$\,GiB heap, a $64$\,MiB thread stack, and the soft address-space limit lifted to the hard limit (the JVM reserves address space beyond its heap). With status \code!ok!, the JSON object starting at the first \code!{! of standard output is merged into the result; an output without one, or one that does not parse, replaces the result by \py!{"status": "error", "detail": last 300 characters}!. The record is \py!rival.finish(..., {"quantomatic": "0762b5f"})!, with \code!b3! as for PyZX when \code!vertices_after! is present.
+is written to a temporary JSON file, and \py!rival.run_binary([java(), "-Xmx2g", "-Xss64m", "-cp", jar(), "quanto.bench.QuantoBench", path], limit, lift_memory=True)! runs the driver: a $2$\,GiB heap, a $64$\,MiB thread stack, and the soft address-space limit lifted to the hard limit (the JVM reserves address space beyond its heap). With status \code!ok!, the JSON object starting at the first \code!{! of standard output is merged into the result; an output without one, or one that does not parse, replaces the result by \py!{"status": "error", "detail": last 300 characters}! together with the run's \code!cpu!, \code!wall!, and \code!peak_mb!. The record is \py!rival.finish(..., {"quantomatic": "0762b5f"})!, with \code!b3! as for PyZX when \code!vertices_after! is present.
 
 \subsection{The Quantomatic driver}
 
@@ -975,7 +975,7 @@ is written to a temporary JSON file, and \py!rival.run_binary([java(), "-Xmx2g",
 \begin{enumerate}
 \item With \py!keep_boxes! false, every vertex inside a \bbox{} (\code!bang_boxes!, \code!contents!) is dropped together with its edges; with it true, \bbox{} contents are kept once.
 \item Edges between two node vertices become wire links between the next free ports of both ends; an edge from a node to a wire vertex binds that boundary to the node's next free port; an edge between two wire vertices becomes a fresh phase-free Z spider \code!bare<k>! with two ports.
-\item A Z or X vertex with no ports contributes the scalar factor $1+e^{2\pi i t}$ for its angle $t$ turns modulo $1$. A \code!hadamard! vertex must have two ports (else \code!a hadamard vertex of arity other than 2!) and becomes \azx!F(literal 2)!, its port $0$ the input \code!in0! and port $1$ the output \code!out0!. Every other vertex becomes \azx!NAME = KIND(0 -> legs, literal 2)!, with \azx!phase{1: t}! when $t\bmod1\neq0$.
+\item A Z or X vertex with no ports contributes the scalar factor $1+e^{2\pi i t}$ for its angle $t$ turns modulo $1$. A \code!hadamard! vertex must have two ports (else \code!a hadamard vertex of arity other than 2!) and becomes \azx!F(literal 2)!, its port $0$ the input \code!in0! and port $1$ the output \code!out0!. Every other vertex becomes \azx!NAME = KIND(0 -> legs, literal 2)!, with \azx!phase{1: t mod 1}! (the angle reduced modulo $1$) when $t\bmod1\neq0$.
 \item Angles in units of $\pi$ (\py!_turns!) sum the constant \code!pi! part and each variable's coefficient times its value in \py!env! (a leading backslash of the name stripped), halved to turns.
 \item The body ends with a \azx!wire! line for the links, an \azx!inputs! line for the boundaries bound to a Hadamard input, an \azx!outputs! line for the others (both in sorted wire-vertex order), and a \azx!scalar! line for the legless factors.
 \end{enumerate}
@@ -1147,7 +1147,7 @@ Variable & Effect \\
 \item Switch \code!sqir23!: add \code!coq-released!; remove any \code!coq-quantumlib! pin; install \code!dune!, \code!coq.8.16.1!, and \code!coq-quantumlib.1.1.0!; run \code!dune build SQIR examples/examples examples/ghz! in \file{C/src/SQIR-2023}. These are the Bernstein--Vazirani, Deutsch--Jozsa, Grover, QPE, and GHZ proofs, which last build at that commit (2023-04-08).
 \item Switch \code!coqq!: add \code!coq-released! and \code!archive! (\url{git+https://github.com/ocaml/opam-repository-archive}, which holds dune-configurator 3.12.1); install the dependencies of \file{coq-mathcomp-quantum.opam} (CoqQ's own pins: Coq 8.18.0, MathComp 2.2, MathComp Analysis 1.3.1); run \code!make -j nproc! in \file{C/src/CoqQ}.
 \end{enumerate}
-Each switch is set up in its own subshell. The steps that stop the script on failure are the clones, the switch creations, \code!opam env!, the installation of \code!dune! and \code!coq.8.20.1! in \code!bench!, and the installation of \code!dune!, \code!coq.8.16.1!, and \code!coq-quantumlib.1.1.0! in \code!sqir23!; every other step ignores its failure (\code!|| true!), so a partial build leaves the target successful, and the adapter's \py!installed! and the per-file check report what is missing.
+Each switch is set up in its own subshell. The steps that stop the script on failure are the clones, \code!opam init! (when the root is missing), the switch creations, the installation of \code!dune! and \code!coq.8.20.1! in \code!bench!, and the installation of \code!dune!, \code!coq.8.16.1!, and \code!coq-quantumlib.1.1.0! in \code!sqir23!; every other step ignores its failure (\code!|| true!, or, for \code!eval "$(opam env)"!, the status of \code!eval!), so a partial build leaves the target successful, and the adapter's \py!installed! and the per-file check report what is missing.
 
 \subsection{Pinned versions}
 
@@ -1187,7 +1187,7 @@ The published-proof records carry \code!"pinned in setup_rivals.sh"! for each pr
 
 \Cref{tab:bench-tools-summary} collects, for each tool, what it compares, the points it runs, the verdicts it can give, and how it treats scalars.
 
-\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.13\linewidth}>{\raggedright\arraybackslash}p{0.3\linewidth}>{\raggedright\arraybackslash}p{0.15\linewidth}>{\raggedright\arraybackslash}p{0.13\linewidth}>{\raggedright\arraybackslash}p{0.19\linewidth}@{}}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.14\linewidth}>{\raggedright\arraybackslash}p{0.28\linewidth}>{\raggedright\arraybackslash}p{0.15\linewidth}>{\raggedright\arraybackslash}p{0.13\linewidth}>{\raggedright\arraybackslash}p{0.18\linewidth}@{}}
 \caption{The tools at a glance.}\label{tab:bench-tools-summary}\\
 \toprule
 Tool & Compares & Points & Verdicts & Scalars \\

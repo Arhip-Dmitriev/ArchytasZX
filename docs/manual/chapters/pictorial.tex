@@ -220,9 +220,9 @@ already added to that side of the item; a dummy item has exactly the ports \code
     frame indices, \emph{innermost first}.
   \item \py|Item(key, kind, label, node, col, left, right, boxes, component, shaded)| -- a drawn
     vertex. \py|kind| is a generator name (\code!Z!, \code!X!, \code!W!, \code!F!, \code!T!,
-    \code!Ti!, \code!S!, \code!B!, \code!G!) for a node, or one of \code!group!, \code!in!,
+    \code!Ti!, \code!S!, \code!B!, \code!G!, \code!Zp!) for a node, or one of \code!group!, \code!in!,
     \code!out!, \code!dummy!. \py|label| is the text of a group or boundary item (\code!in k!,
-    an output name, or \code!term t: name!); \py|node| is the engine node or \py|None|;
+    an output name, or \code!term <t+1>: <name>!); \py|node| is the engine node or \py|None|;
     \py|col| is the column; \py|left| and \py|right| are the port keys of each side,
     \emph{top to bottom}; \py|boxes| are the node-scoped \bboxes{} holding the item,
     \emph{outermost first}; \py|component| is the connected-component number; \py|shaded|
@@ -424,8 +424,8 @@ For each wire in index order:
   \item Record the final hop from the current port to \py|ends[1]| in channel $c_b$.
 \end{enumerate}
 Finally each node-scoped \bbox{} gets \py|span| = (least, greatest) column of its items. A wire
-with both ends in one channel (two ports on the same side of adjacent columns, or a cup from
-one item back to itself) consists of one hop.
+with both ends in one channel (an \code!R! port in column $c$ wired to an \code!L! port in column
+$c+1$, two ports on the same side of items in one column, or a cup from one item back to itself) consists of one hop.
 \end{algorithm}
 
 \subsection{Column ordering}\label{sec:pictorial-order}
@@ -712,8 +712,8 @@ crosses a box border only to enter or leave that box.
 \subsection{Channel routing}\label{sec:pictorial-route}
 
 \begin{algorithm}[Channel routing]\label{alg:pictorial-route}
-Input: channel $\mathit{ch}$, its hops, and the lane span $(0, Y)$ with $Y$ the greatest band
-bottom.
+Input: channel $\mathit{ch}$, its hops, and the lane span $(0, Y)$ with $Y=\max_k(\mathit{top}_k+\mathit{height}_k)$,
+one more than the greatest band bottom lane.
 \begin{enumerate}
   \item Classify the boxes (\cref{def:pictorial-boxes}), compute the texts, the margins, the
     straight hops, the pool size $\pi$, and the border levels.
@@ -814,12 +814,13 @@ label   ::= ""                          -- no phase vector, or a zero one
           | phases                      -- unweighted
           | weights                     -- weighted, all phases zero
           | phases " MIDDOT " weights   -- [ "\ \cdot\ " ]
-phases  ::= item { sep item } [ sep value " @k" ]       -- [ value "\,@k" ]
-weights ::= "w: " item { sep item } [ sep value " @k" ] -- [ "w{:}\," ... ]
+phases  ::= item { sep item } [ sep value " @k" ] | value " @k"    -- [ value "\,@k" ]
+weights ::= "w: " ( item { sep item } [ sep value " @k" ] | value " @k" )
+                                                          -- [ "w{:}\," ... ]
 item    ::= value "@" index             -- index: decimal, increasing
 sep     ::= ", "                        -- [ ",\ " ]
 \end{lstlisting}
-\code!MIDDOT! stands for the character U+00B7 (\pgi!·!), which appears in all three formats.
+\code!MIDDOT! stands for the character U+00B7 (\pgi!·!), which appears in the formats \code!uni! and \code!ascii!.
 Values print in the label format (\cref{alg:pictorial-text,alg:pictorial-tex}); weights are the
 explicit weight entries and the weight rule. The rule is always marked \code!@k!, whatever index
 symbol the rule expression uses.
@@ -884,7 +885,7 @@ coefficient of the weight rule (1 without one) and the radian phase rule (0 with
 Spider (engine language) & Normal & Publication \\
 \midrule
 \endfirsthead
-\azx!Z(1 -> 1, literal 5) phase{1: 1/5, 2: 2/5, 3: 3/5, 4: 4/5}! & \pgi!k/5 @k! &
+\azx!Z(1 -> 1, literal 5) phase{1: 1/5, 2: 2/5, 3: 3/5, 4: 4/5}! & \pgi!Ⓩk/5 @k! &
   \pgi!Ⓩ(2π/5, 4π/5, 6π/5, 8π/5)! \\
 \azx!Z(1 -> 1) phase{1: alpha} weight{1: 2}! & \pgi!Ⓩα@1 · w: 2@1! & \pgi![Z](2·e^(iα))! \\
 \azx!X(0 -> 1, literal 2) phase{1: 1/2}! & \pgi!Ⓧ1/2@1! & \pgi!Ⓧπ! \\
@@ -1013,8 +1014,8 @@ in, out & label & label & the label text \\
   \item \emph{Brackets.} For each bracketed side, a heavy bar spans the rows from the topmost to
     the bottommost of the side's port rows and the glyph row. On the right side the top, bottom,
     and middle port rows print \pgi!┎!, \pgi!┖!, \pgi!┠!; on the left side \pgi!┒!, \pgi!┚!,
-    \pgi!┨!; rows without a port print \pgi!┃!. In ASCII the right side prints \code!]! and the
-    left side \code![! throughout.
+    \pgi!┨!; rows without a port print \pgi!┃!. In ASCII the right side prints \code!]! throughout;
+    the left side prints \code![! on its port rows and \code!]! on rows without a port.
   \item \emph{Cells}, then the \emph{scalar} at column 0 of the row of the rounded main lane.
   \item Every row is stripped of trailing blanks; leading and trailing empty rows are removed;
     the notes follow.
@@ -1173,7 +1174,7 @@ Each non-dummy item draws its glyph (\cref{tab:pictorial-glyphs}) at its center 
 drawing order 4, letters and labels in order 5:
 \begin{itemize}
   \item A shaded item first draws a disc of radius $1.6\max(r,h_b)$ in fg at opacity 0.12; every
-    artist the item draws after that disc gets opacity 0.55.
+    artist the item draws after that disc, except its label lines, gets opacity 0.55.
   \item A Z or X spider is a circle of radius $r$; in normal mode it carries its letter in size
     $0.85f_g$. A boxed spider is a square of side $2h_b$ without letter.
   \item W is the triangle with corners $(x-h_b,y)$ and $(\mathrm{snap}(x+0.8h_b), y\pm h_b)$,
@@ -1187,7 +1188,8 @@ drawing order 4, letters and labels in order 5:
   \item S and B are the quadrilaterals with corners $(x-h_b, y\pm l)$ and $(x+h_b, y\pm q)$,
     where $(l, q) = (h_b, 0.5h_b)$ for S and $(0.5h_b, h_b)$ for B, with the letter in size
     $0.8f_g$.
-  \item A group is a rounded box (pad 0.02) of the label's width and height $1.2h_b$, filled
+  \item A group is a rounded box (pad 0.02) of width the label width at $0.8f_\ell$ plus $0.12s$
+    and height $1.2h_b$, filled
     with bg, with the label in size $0.8f_\ell$.
   \item A boundary item prints its label in size $f_\ell$; a dollar sign in a label prints
     literally.
@@ -1257,8 +1259,9 @@ Layout, routing, colors, and every other glyph are identical in both modes.
 
 A save folder thus receives one file per drawn diagram in every style, including
 \code!unicode! and \code!ascii!: the text style decides the screen output, while the file is
-always the matplotlib drawing. Without matplotlib (or with any rendering error) the screen shows
-the character grid and no file is written.
+always the matplotlib drawing. Without matplotlib (or with a rendering error) the screen shows
+the character grid; no file is written unless the saved drawing was rendered before a later
+display render failed.
 
 \section{Sizing}\label{sec:pictorial-sizing}
 
@@ -1389,7 +1392,8 @@ replaces \py|TERMINAL| with \py|query_terminal()| when both standard input and s
 are terminals, and, once per process, starts a daemon thread that renders the mathtext line
 \code!\sum_{x=0}^{q-1} |x\rangle! with a dark theme, which imports and initializes matplotlib
 in the background. The shell calls \py|prepare| at start-up when the initial notation mode is not
-DIRAC and the initial style is \code!matplot! (\cref{sec:pictorial-integration}).
+DIRAC and the initial style is \code!matplot! (the interactive loop only on a terminal input;
+\cref{sec:pictorial-integration}).
 
 \subsection{Display settings}\label{sec:pictorial-config}
 
@@ -1467,8 +1471,9 @@ first waits for the warm-up to finish.
     measured with the Agg renderer. The padding and the gap between lines are both
     $\mathit{px}/3$. The image is $\max(\text{line width}) + 2\,\mathit{pad}$ wide and
     $\sum\text{line height} + \mathit{gap}\,(n-1) + 2\,\mathit{pad}$ high, at 100 dpi.
-  \item Lines are stacked from the top: each line's bottom sits at the running height, which
-    then drops by the line height and the gap.
+  \item Lines are stacked from the top: the running height starts at the image height minus
+    $\mathit{pad}$; for each line it drops by the line height, the line's bottom is placed there,
+    and it then drops by the gap.
   \item The PNG is saved at $100\min(\mathit{density}, 12000/\max(\text{width},
     \text{height}))$ dpi, transparent unless \py|opaque|.
 \end{enumerate}
@@ -1578,9 +1583,10 @@ typed alone (optionally after a colon), sets the notation mode and, when the wor
 drawing style, and prints \code!mode: <word>!; the same words with two leading dashes or one are
 mutually exclusive command-line options (default \code!--dirac!). The words \code!listing!,
 \code!doubled!, and \code!publication! toggle their flags and print \code!listing: on! or
-\code!listing: off! (and likewise). The interactive loop calls \py|prepare| at start-up when the
-mode is not DIRAC and the style is \code!matplot!, and the script runner (\code!-c! commands or
-script files) does the same before running; switching to a drawing mode later with a view word
+\code!listing: off! (and likewise). The interactive loop, when its input is a terminal, calls
+\py|prepare| at start-up when the mode is not DIRAC and the style is \code!matplot!; the script
+runner (\code!-c! commands or script files) calls it before running when the mode is not DIRAC
+and the view option names the style \code!matplot! (so not for \code!--raw!); switching to a drawing mode later with a view word
 does not call \py|prepare|, so the terminal facts then stay unknown.
 
 \begin{longtable}{@{}p{0.16\textwidth}p{0.14\textwidth}p{0.14\textwidth}p{0.48\textwidth}@{}}
@@ -1602,7 +1608,7 @@ Word & Mode & Style & Help text \\
 \end{longtable}
 
 \paragraph{Python embedding.} The embedding (\cref{ch:python-api}) draws through the same code:
-a network's \py|draw(style="unicode")| returns \py|draw(View(diagram), style)|, and its
+a \py|Piece|'s \py|draw(style="unicode")| returns \py|draw(View(diagram), style)|, and its
 \py|_repr_png_()| (the rich display hook of \tool{Jupyter}{https://jupyter.org}) returns
 \py|figure(layout(View(diagram)), dark_theme=False, opaque=True, palette=WHITE)|: a PNG, black on
 white, at density 1.
@@ -1635,9 +1641,10 @@ load
 \label{fig:pictorial-ghz}
 \end{figure}
 
-The Z spider has two right-side ports, so its band is two lanes high and the grid draws a heavy
-bracket on its right. The port-scoped \bbox{} adds one label lane above and one padding lane
-below the repeated port (\cref{alg:pictorial-bands}), which pushes the plain output to lane 0.
+The Z spider has two right-side ports, so the grid draws a heavy bracket on its right. The
+port-scoped \bbox{} adds one label lane above and one padding lane below the repeated port
+(\cref{alg:pictorial-bands}), so the band is four lanes high: the plain output at offset 0, the
+glyph at offset 1, and the repeated port at offset 2.
 All wires share dimension $d$, so no wire is labeled and the note says so.
 \begin{lstlisting}[style=pgrid]
                   ┌──out 0

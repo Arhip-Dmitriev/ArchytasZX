@@ -74,16 +74,20 @@ and \py!_port_dim!;
 \py!_list!, \py!_pairs!, \py!_paren!, \py!_perm_to_bijection!, \py!_rename_net!,
 \py!_split_net!, \py!_tail!, \py!_zero_net! and \py!_zk!;
 \module{archytaszx.semantics.lean_adder} uses \py!_Export!;
-\module{archytaszx.semantics.lean_subst} uses \py!LNet! and \py!_head!; all of these, and
+\module{archytaszx.semantics.lean_subst} uses \py!LNet! and \py!_head!. All of these, and
 \module{archytaszx.semantics.prove}, \module{archytaszx.semantics.decide},
 \module{archytaszx.semantics.lean_copyphase}, \module{archytaszx.semantics.lean_chainfam},
 \module{archytaszx.semantics.lean_pairs} and
-\module{archytaszx.semantics.certify_decision}, catch \py!NetUnsupported!. In turn, \py!export!
+\module{archytaszx.semantics.certify_decision}, import \py!NetUnsupported!; all but
+\module{archytaszx.semantics.lean_numeric}, \module{archytaszx.semantics.lean_famlink},
+\module{archytaszx.semantics.lean_subst} and \module{archytaszx.semantics.lean_copyphase} catch it. In turn, \py!export!
 calls \module{archytaszx.semantics.lean_chainnode} and
 \module{archytaszx.semantics.lean_famlink} when its own run fails
 (\cref{alg:lean-export-net-export}). The exporters of
-\cref{sec:lean-export-net-beside} prove family claims without a kernel theorem and are called by
-\module{archytaszx.semantics.certify_decision} and \module{archytaszx.semantics.kernel}.
+\cref{sec:lean-export-net-beside} prove family claims without a kernel theorem;
+\module{archytaszx.semantics.certify_decision} calls \module{archytaszx.semantics.lean_chainfam},
+\module{archytaszx.semantics.lean_pairs} and \module{archytaszx.semantics.lean_copyphase}, and
+\module{archytaszx.semantics.kernel} calls \module{archytaszx.semantics.lean_finite}.
 
 The module depends on \module{archytaszx.semantics.lean_scalar} for writing exact scalars in Lean
 and for proving identities between them (the class \py!Scalars!, the sympy functions \py!Rt!,
@@ -525,7 +529,7 @@ pair (Lean name, Lean type) with type one of \code!ℕ!, \leanx!ℝ!, \code!ℂ!
 \end{enumerate}
 \end{algorithm}
 
-\py!kind_of(sym, default)! returns a registered symbol's type, else \py!default!. Three raw names
+\py!kind_of(sym, default)! returns a registered symbol's type, else \py!default!. Four raw names
 are registered with fixed Lean names: \code!k_lean_index! as \code!k : ℕ! (the index variable of
 a phase or weight rule), \code!alg_theta! as \leanx!θ : ℝ!, and the induction index and step
 symbols of a top-level induction as \code!n! and \code!k! (\cref{sec:lean-export-net-induction}).
@@ -573,7 +577,7 @@ $\theta$; a subterm without a model becomes an opaque complex symbol \code!opaqu
 \py!sc.text(model)! writes it as a \code!ℂ! term, \py!sc.nonzero_expr(model)! proves it nonzero,
 and \py!sc.prove(lhs, rhs)! returns a tactic text \code!by ...! proving
 \code!lhs = rhs! by \lean!ring! or \lean!linear_combination! over the defining relations
-$\sqrt x^2 = x$, $e\cdot e^{-1}=1$, $\omega_m^m = 1$, $i^2 = -1$ and $p(\theta)=0$. The export
+$\sqrt x^2 = x$, $e\cdot e^{-1}=1$, $\omega_m^m = 1$, $i^2 = -1$, $p(\theta)=0$, and the cyclotomic relations between roots of unity, square roots and $i$ (\lean!om_geom!, \lean!om_sub!, \lean!rt_sub!$\ast$, \lean!I_sub!). The export
 writes such a tactic as \code!(by ...)! where a term is wanted and strips the leading \code!by !
 (the first three characters) where it splices the tactic into a \lean!simp only ...; all_goals (...)!
 block.
@@ -792,12 +796,13 @@ outermost first, and the chain of their multiplicity indices.
 
 \subsection{Translation}\label{sec:lean-export-net-translate-alg}
 
-\begin{algorithm}[\py!translate(d, slots, alloc, register=True, dims_out=None)!]\label{alg:lean-export-net-translate}
+\begin{algorithm}[\py!translate!]\label{alg:lean-export-net-translate}
+Signature \py!translate(d, slots, alloc, register=True, dims_out=None)!.
 \begin{enumerate}
 \item Compute the node chains. For each port in a port scope, collect its boxes (by ascending box
   id). The single top box (whose parent is not among them) must have as parent the innermost node
   box of the port's node (or none); the others must nest one inside the next. Otherwise raise
-  \code!a port box outside its node's innermost box! or \code!port boxes that do not nest!. Record
+  \code!a port box outside! \code!its node's innermost box! or \code!port boxes that do not nest!. Record
   the port's \term{port chain}: the multiplicity indices of its boxes, outer first.
 \item The boundary references are the boundary outputs followed by the boundary inputs. If
   \py!slots! is given and its length differs, raise \code!the boundary does not match!.
@@ -1038,7 +1043,7 @@ The list is built in this order and then extended:
 
 In a family the environment of the current multiplicity values $v_0,\dots$ is the text
 \py!env_text(vals)! $=$ \code!((F !\textit{args}\code!).env (ksOf [!$v_0$\code!, ...]))!, the
-family's dimension of a bundle index $i$ with base $b$ along chain $(m_1,\dots)$ being
+family's dimension of a bundle index $i$ with plain root index $b$ (\lean!Fam.root!) along its chain $(m_1,\dots)$ (\lean!Fam.chain!) being
 $\Delta(b)^{\prod_j \mathit{ks}(m_j)}$ (\lean!Fam.dimv!).
 
 \subsection{A representative file}\label{sec:lean-export-net-example}
@@ -1336,7 +1341,7 @@ agree. The two networks must have the same node order (else \code!the diagrams h
 For each node pair, unchanged nodes link by \code!(fun _ => rfl)!; a changed node keeps its
 labels and takes the other's kind and phase, linked by
 \code!(valCoefZ !\textit{env n r}\code! (by decide) (by decide) rfl rfl rfl !\textit{hc}\code!)!
-for Z or weighted Z nodes, or \lean!valCoefX! with the function \lean!xc! for X nodes, where
+for Z or weighted Z nodes, or \lean!valCoefX! with the function \lean!xc! for X or weighted X nodes, where
 \textit{hc} is \py!_coef_hyp! (\cref{sec:lean-export-net-coef}); any other changed node raises
 \code!a changed node that is not a spider!. The links form
 \code!(List.Forall₂.cons !$\ell_1$\code! (... List.Forall₂.nil))!. The wire renaming is the map
@@ -1392,15 +1397,16 @@ the inference's \py!RewriteStep! and $k_e$ its introduced scalar's model (1 with
 \py!_iface(L, iL)! is the list of labels of the nodes $L$ not in $iL$, in order of first
 appearance: the region's interface.
 
-\begin{algorithm}[\py!region_lines(a, b, l_ids, L, R, r_ids, iL, iR, k, lemma)!]\label{alg:lean-export-net-region}
+\begin{algorithm}[\py!region_lines!]\label{alg:lean-export-net-region}
+Signature \py!region_lines(a, b, l_ids, L, R, r_ids, iL, iR, k, lemma)!.
 Let $C$ be the start network's nodes outside the region in network order, $iC$ the summed labels
 not in $iL$, \textit{bnd} the boundary. If $|iC|+|iL|$ differs from the number of summed labels
 or $iL$ repeats a label, raise \code!a consumed wire label is not summed!. With $K$ the text of
 $k$:
 \begin{enumerate}
-\item \code!refine Equal.trans (isoB !\textit{env}\code! 1 _ ⟨C ++ L, iC ++ iL, bnd⟩ [] p (by chk)) ?_!:
+\item \code!refine Equal.trans! \code!(isoB !\textit{env}\code! 1 _! \code!⟨C ++ L, iC ++ iL, bnd⟩! \code![] p (by chk)) ?_!:
   the start reordered so that the region comes last.
-\item \code!have hR := rewrite !\textit{env}\code! C L R iC iL iR bnd iface 1 (K) (K) (LEMMA) (by chk) (by chk) (by chk) (one_mul _).symm!
+\item \code!have hR := rewrite !\textit{env}\code! C L R iC iL iR bnd iface 1! \code!(K) (K) (LEMMA)! \code!(by chk) (by chk) (by chk)! \code!(one_mul _).symm!
   and \code!refine Equal.trans hR ?_! (\py!_stated!: the rewrite is stated by \lean!have!, its type
   elaborated without the goal, then chained in front of the goal).
 \item While a node of the current network is a tower of copied bare wires (\py!_tower_ms! not
@@ -1634,10 +1640,10 @@ over the networks at their own dimensions:
   have different own indices raises \code!a wire joins dimensions assumed equal!. No shadow pair
   raises \code!no dimension of the start or goal is assumed equal to another!; an existing
   \py!scalar_gap! raises \code!the diagrams' scalars are not compared!.
-\item The constraints are the texts \leanx!(Δ_own) = (Δ_canonical)! of every shadow pair; the
+\item The constraints are the texts \leanx!Δ_canonical = Δ_own! (each side through \py!_paren!) of every shadow pair (own, canonical); the
   hypotheses are \code!(hc!$i$\code! : !$c_i$\code!)!.
 \item Emit \code!def labsF!, the labels at their own indices;
-  \leanx!noncomputable def EF binders : Env := { dimv := Δ args, phase := Φ args, labs := labsF, coef := ... }!;
+  \leanx!noncomputable def EF binders : Env := { dimv := Δ args, phase := Φ args, labs := labsF }!, with \leanx!, coef := Ψ args! before the closing brace when weights exist;
   \code!def N!$j$\code!F : Net! for the start and (when different) the goal at their own
   dimensions; and
 \begin{lstlisting}[style=leannet]
@@ -1659,7 +1665,7 @@ theorem NAME binders hyps (hc0 : c₀) ... :
   otherwise emit the diagram literals at own indices (names \code!D!$j$\code!F!, table
   \code!labsF!) and the theorem \textit{name}\code!_diagrams! stating
   \code!DEqual EF (sS) D!$j$\code!F (sG) D!$k$\code!F! with the constraint hypotheses, proved by
-  \lean!DEqual_iff! with \code!(L := labsF)! and \code!exact NAME args hc0 ...!.
+  \lean!DEqual_iff! with \code!(L := labsF)! and \code!exact NAME args hyp_args hc0 ...!.
 \end{enumerate}
 
 \paragraph{Wire constraints, read-through.} When no step deferred a constraint but wires join
@@ -1746,8 +1752,10 @@ no chain remains); \code!Bun m ...! nodes vanish; the bundle labels along $m$ le
 boundary labels.
 \end{definition}
 
-\py!_rename_net(net, pairs)! mirrors \lean!Net.rename!. The offsets are \py!H_OFFSET!${}\cdot 2^{t}$
-for the $t$-th split of one proof, so that peeled labels of nested splits never collide; before
+\py!_rename_net(net, pairs)! mirrors \lean!Net.rename!. The offsets are \py!H_OFFSET!${}\cdot 2^{t}$:
+$t=0$ for an induction, $t=j$ for the $j$-th split of a shift, a running $t$ for a lift (starting
+past the largest label when boxes nest), and $t$ the chain depth in a boxed rewrite, so that peeled
+labels of nested splits never collide; before
 a split at offset \textit{off}, \py!peel_reg(x, off)! declares every peeled label's dimension.
 
 \py!slots_for(d, target)! finds boundary labels for a diagram so that it matches a given split
@@ -1954,7 +1962,7 @@ theorem P BINDERS : ∀ n : ℕ, Equal ENVn S0 X S1 Y := by
 \end{algorithm}
 
 \lean!Equal.of_phRows! (\file{ArchytasZX/PhaseMap.lean}, \cref{ch:lean-sym}) is written by
-\py!transfer(e0, e1, g, n, N, m, M, m1, hd)!:
+\py!transfer(e0, e1, gm, n, nn, m, mn, m1, hd)!:
 \code!Equal.of_phRows e0 e1 (phMap []) (phMap PAIRS) ROWS_N ROWS_M hd rfl rfl KEEP (fun _ _ => rfl) MOVED (fun _ _ => rfl) n m n m1 (by decide +kernel)×4!,
 \code!PAIRS! the sorted row map, \code!ROWS! the sorted phase rows of the networks' nodes other
 than binders and splitters (\py!_rows!), \code!KEEP! and \code!MOVED! the proofs that each row
@@ -1983,7 +1991,7 @@ A non-bare multiplicity depending on the index raises
 \py!lift_lemma(t, name)! (scale 0): each clause (index, scale, $c$, step symbol or none) is
 handled in order of increasing nesting depth of its multiplicity among the labels; for each, the
 networks are split $c$ times and, when the clause has no step symbol, zeroed once, each at a fresh
-offset $H\cdot2^{t}$ (with $t$ starting past the bit length of the largest label when boxes nest).
+offset $H\cdot2^{t}$ (when boxes nest, $t$ starts at $\mathrm{bitlen}(\max\text{label})-16$, so that the first offset exceeds every label).
 The proof applies \lean!Equal.of_zero_at! and \lean!Equal.of_split_at! from the last operation to
 the first around the \code!_scase! theorem. Errors: \code!an instance at a fixed multiplicity!,
 \code!a box whose multiplicity depends on a lifted multiplicity!,
@@ -2117,8 +2125,10 @@ proof step by step: \module{archytaszx.semantics.lean_chainnode},
 \module{archytaszx.semantics.lean_chainfam}, \module{archytaszx.semantics.lean_pairs} and
 \module{archytaszx.semantics.lean_copyphase} prove a pair of boxed diagrams equal at every copy
 count, and \module{archytaszx.semantics.lean_finite} joins the exports of finitely many instances.
-All but the first build on the normalizer's export \py!export_symbolic! (\cref{ch:lean-export},
-\cref{ch:lean-sym}) and read its emitted text back by regular expressions. Every one returns the
+\module{archytaszx.semantics.lean_chainfam}, \module{archytaszx.semantics.lean_pairs} and
+\module{archytaszx.semantics.lean_copyphase} build on the normalizer's export \py!export_symbolic!
+(\cref{ch:lean-export}, \cref{ch:lean-sym}) and read its emitted text back by regular expressions;
+\module{archytaszx.semantics.lean_finite} reads the instance exports it is given back the same way. Every one returns the
 complete Lean file as a string.
 
 \subsection{A chain box against a node box}\label{sec:lean-export-net-chainnode}
@@ -2357,7 +2367,7 @@ noncomputable def Ψ PARAMS (p : ℕ) : ℕ → ℝ :=
   \lean!Nat.pair X.ph u! at $k$ is $s\,u\,k/d$), \code!CPz!, \code!CPb!, \code!CPs!, and
   \code!main_diagrams_original!: for every boundary assignment $\sigma$ in range on the copy
   indices, $s_0\cdot$\lean!L0.evalL! $= s_1\cdot$\lean!L1.evalL! in the environment with phase
-  \leanx!Ψ!, by \lean!LDiagram.evalL_eq_of_gad!. Copy $t$ of $x$ reads row \lean!Nat.pair P t!;
+  \leanx!Ψ!, by \lean!LDiagram.evalL_eq_of_gad!. Copy $t$ of $x$ reads row \lean!Nat.pair P t! on the left and \lean!Nat.pair (P+1) t! on the right;
   the file holds no copy count.
 \end{enumerate}
 \end{algorithm}
@@ -2423,11 +2433,12 @@ follows.
   \py!kernel.Symbolic!; then \py!pair_proof! with \py!concrete_kernel! true unless the pair is
   doubled and not a family.
 \item \py!pair_proof(..., concrete_kernel=True)! tries the kernel's \py!from_decision! first for
-  any non-contraction verdict and, with \py!concrete_kernel!, for a symbolic-contraction verdict on
+  any other non-contraction verdict (a normal-form verdict with its two certificates becomes a
+  \py!ProofCertificate! and a path-sum verdict goes to \py!path_sum_proof!) and, with \py!concrete_kernel!, for a symbolic-contraction verdict on
   a concrete pair (\py!_concrete_pair!: no parameter and no free symbol in either diagram).
-\item \py!path_sum_proof! tries, in order, \py!export_net!, \py!export_qudit_net! (with \py!diagrams=True!, as \py!export_mixed_net!),
-  \texttt{export\_\allowbreak{}qudit\_\allowbreak{}digits\_\allowbreak{}net} and \py!export_mixed_net! (\cref{ch:lean-export}), and joins the four
-  reasons when all fail.
+\item \py!path_sum_proof! tries, in order, \py!export_net!, \py!export_qudit_net!,
+  \texttt{export\_\allowbreak{}qudit\_\allowbreak{}digits\_\allowbreak{}net} and \py!export_mixed_net! (\cref{ch:lean-export}), each with
+  \py!diagrams=True!, and joins the four reasons when all fail.
 \end{itemize}
 
 \section{Rule translators}\label{sec:lean-export-net-rules}
@@ -2469,7 +2480,7 @@ Helper & Text \\
   node's phase index is not 0. \\
 \texttt{\_\allowbreak{}phase\_\allowbreak{}sum()} & \texttt{(by phs)}. \\
 \texttt{\_\allowbreak{}positive(c, dz)} & \texttt{(by pos)}. \\
-\texttt{\_\allowbreak{}dims\_\allowbreak{}mul()} & \texttt{(by simp only [E, $\Delta$] \textless{};\textgreater{} first \textbar{} rfl \textbar{} norm\_\allowbreak{}num \textbar{} ring)}. \\
+\texttt{\_\allowbreak{}dims\_\allowbreak{}mul(c)} & \texttt{(by simp only [$U$, $\Delta$] \textless{};\textgreater{} first \textbar{} rfl \textbar{} norm\_\allowbreak{}num \textbar{} ring)}. \\
 \texttt{\_\allowbreak{}chks\_\allowbreak{}all(n)} & \texttt{(by intro w hw; simp only [List.mem\_\allowbreak{}cons, List.not\_\allowbreak{}mem\_\allowbreak{}nil, or\_\allowbreak{}false] at hw; rcases hw with rfl \textbar{} ... \textbar{} rfl \textless{};\textgreater{} chk)}
   ($n$ alternatives): every wire of a list has the step's dimension. \\
 \texttt{\_\allowbreak{}each(proofs)} & \texttt{(List.forall\_\allowbreak{}mem\_\allowbreak{}cons.2 $\langle$p$_1$, ... (List.forall\_\allowbreak{}mem\_\allowbreak{}nil \_\allowbreak{})$\rangle$)}: a proof
@@ -2504,7 +2515,7 @@ order 4), every $\omega_m$ rewritten as $\omega_M^{M/m}$ for the least common mu
 \code!exact (!\textit{sc.prove(lhs, rhs)}\code!)!. Each tactic is prefixed \code!all_goals !
 and the tactics are joined by \code!; !. \py!_pair_rewrites! deduplicates the rewrites of
 (node, index) pairs and appends \leanx!norm_num only [U, Ψ, ite_true, ite_false]! when a weighted
-node occurs.
+Z spider (\code!ZW!) occurs.
 
 \py!_coef_hyp(c, left, right, fn="zc")! proves \leanx!∀ k < E.dimv dz, fn E left k = ∏ fn E right k!:
 at a symbolic dimension, \leanx!(by intro k hk; simp only [fn, U, Φ]; SYM)! with \code!SYM! the
@@ -2615,8 +2626,9 @@ Engine rules & Lean lemma & $k$ & Shape and notes \\
 \texttt{qf\_\allowbreak{}e}, \texttt{qf\_\allowbreak{}k0}, \texttt{qf\_\allowbreak{}dd}, \texttt{qf\_\allowbreak{}bzw}, \texttt{qf\_\allowbreak{}dzx}, \texttt{qf\_\allowbreak{}ta},
   \texttt{qf\_\allowbreak{}s1} (all through \texttt{\_\allowbreak{}shape}) & \texttt{qfE}, \texttt{qfK0}, \texttt{qfDD}, \texttt{qfBZW},
   \texttt{qfDZX}, \texttt{qfTA}, \texttt{qfS1}, \texttt{qfS1c} & see \cref{sec:lean-export-net-mixed} &
-  Mixed-dimension gadgets; the converse directions of \texttt{qf\_\allowbreak{}bzw}, \texttt{qf\_\allowbreak{}dzx}, \texttt{qf\_\allowbreak{}ta}
-  raise \texttt{BZW forward}, \texttt{DZX forward}, \texttt{TA forward}. \\
+  Mixed-dimension gadgets; their converses have no translator (they go through
+  \py!_through_forward!), and the translators of \texttt{qf\_\allowbreak{}bzw}, \texttt{qf\_\allowbreak{}dzx}, \texttt{qf\_\allowbreak{}ta}
+  refuse a converse step name with \texttt{BZW forward}, \texttt{DZX forward}, \texttt{TA forward}. \\
 \texttt{zxw\_\allowbreak{}d1} & \texttt{zxwD1} & 1 & $i_L=(w,v)$, $i_R=(v_2,w_2)$. \\
 \texttt{qf\_\allowbreak{}d1}(\texttt{\_\allowbreak{}converse}) & \texttt{qfD1} (\texttt{LocalEq.symm\textquotesingle{}}) & 1 & F;F chains on a
   spider's legs. \\
@@ -2772,8 +2784,9 @@ records:
 \item V boxes (\py!_parse_v!): the box, its W node, the pink dot, the multipliers
   \code!(w, [wires], v)! and the node ids in the order of the Lean \code!vNodes!; VA chains
   (\py!_parse_va!) \code!(w, box, (t, [wires], v))!.
-\item \code!zxw_ww!, \code!qf_ww! green dots \code!⟨in₀, in₁, out, ph⟩! and columns
-  \code!⟨..., ph, [col]⟩!; \code!qf_hd! and \code!zxw_hd! chains of ten fields.
+\item \code!zxw_ww! green dots \code!⟨in₀, in₁, out, ph⟩! and columns
+  \code!⟨in₀, in₁, out, ph, [col]⟩!; \code!qf_ww! columns \code!⟨out₀, out₁, in, ph, [col]⟩!;
+  \code!qf_hd! chains of ten fields and \code!zxw_hd! chains of eleven.
 \end{itemize}
 
 Their scalars, with $\rho_x = \sqrt{x}$:
@@ -2790,8 +2803,9 @@ c_a(j)c_b(j)$ with $\ell$ the least of the legs' second dimensions and the boxes
 \code!qfK0!: 0 when the box's coefficient $c$ at $j \bmod d_m$ is 0, else
 $\rho_{d_m}\rho_{d_g}\rho_{d_{h_1}}\rho_{d_{h_2}}\rho_{d_{n_1}}^{-1}\rho_{d_{n_2}}^{-1}$
 (the coefficient must be 0 or 1, \code!K0 coefficient 0 or 1!, and below the smallest dimension
-unless 0). All of them require concrete dimensions (messages of the form
-\code!... at concrete dimensions!).
+unless 0). \code!qfDD!, \code!qfDZX!, \code!qfTA!, \code!qfS1!, \code!qfS1c! and \code!qfK0! require
+concrete dimensions (\code!DD at a concrete dimension!, else messages of the form
+\code!... at concrete dimensions!); \code!qfE! and \code!qfBZW! do not.
 
 \section{Size, memory and checkpoints}\label{sec:lean-export-net-size}
 
