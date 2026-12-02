@@ -45,7 +45,7 @@ phase index \code!_phase_k! & \code!integer=True, nonnegative=True! & the consta
 \caption{Symbol classes of \texttt{archytaszx.algebra}.}\label{tab:algebra-symbols}
 \end{table}
 
-Every module rejects a symbol name that is not a Python identifier (\py!str.isidentifier!); a name such as \code!d*e! would print like a product and denote a different object. The module \py!scalar! further reserves every name matching \code!^_[ik][0-9]+$! (engine indices) or \code!^_q[0-9]+$! (case symbols) for itself: \py!Scalar.symbol! raises \py!ScalarGrammarError! on such a name, while expressions built inside the module may carry them. Internal temporary names are \code!_kbound! (the placeholder of \py!index_sum!), \code!_tmp<n>! (index renaming), \code!_frozen<i>! (frozen residues), \code!_y<n>! (nonnegativity relaxation), \code!theta_nf!, \code!y_nf!, \code!z_nf!, \code!t_nf! (number fields), and \code!x! (minimal polynomials).
+Every module rejects a symbol name that is not a Python identifier (\py!str.isidentifier!); a name such as \code!d*e! would print like a product and denote a different object. The module \py!scalar! further reserves every name matching \code!^_[ik][0-9]+$! (engine indices) or \code!^_q[0-9]+$! (case symbols) for itself: \py!Scalar.symbol! raises \py!ScalarGrammarError! on such a name, while expressions built inside the module may carry them. Internal temporary names are \code!_kbound<m>! (the placeholders of \py!index_sum!), \code!_tmp<n>! (index renaming), \code!_frozen<i>! (frozen residues), \code!_y<n>! (nonnegativity relaxation), \code!theta_nf!, \code!y_nf!, \code!z_nf!, \code!t_nf! (number fields), and \code!x! (minimal polynomials).
 
 \subsection{Error classes}
 
@@ -179,7 +179,7 @@ $d^2=8$ & \texttt{FAILURE} & \\
 $de=1$ & \texttt{SUCCESS} & $d:=1$, $e:=1$ \\
 $d^n=8$ & \texttt{DEFERRED} & $(d^n,8)$ \\
 $de=df$ & \texttt{SUCCESS} & $e:=f$ \\
-$4d=12e$ & \texttt{DEFERRED} & $(4d,12e)$ \\
+$4d=12e$ & \texttt{SUCCESS} & $d:=3e$ \\
 \bottomrule
 \end{tabular}
 \caption{Outcomes of \texttt{Dim.unify}.}\label{tab:algebra-unify-examples}
@@ -473,7 +473,7 @@ Two public helpers read polynomials from SymPy's sparse dictionary without build
 
 \subsection{Index sums}\label{sec:algebra-index-sum}
 
-\py!Scalar.index_sum(dim, body)! calls \code!body! on the scalar of the placeholder symbol \code!_kbound! (integer, nonnegative); a non-\py!Scalar! return value raises \py!ScalarSumError!. It then names the index \code!_k<n>! for $n$ one more than the largest \code!_k! index of the body (or $0$), replaces the placeholder, and returns the scalar of $\sum_{\mathtt{\_k<n>}=0}^{d-1}\mathit{body}$. Normalization renames the index by depth (\cref{def:algebra-rename}). Every call uses the same placeholder; a body that itself calls \py!index_sum! and reads the outer index in the inner body has both indices replaced by the inner one.
+\py!Scalar.index_sum(dim, body)! calls \code!body! on the scalar of the placeholder symbol \code!_kbound<m>! (integer, nonnegative), $m$ the number of \py!index_sum! calls whose body is running; a non-\py!Scalar! return value raises \py!ScalarSumError!. It then names the index \code!_k<n>! for $n$ one more than the largest \code!_k! index of the body (or $0$), replaces the placeholder, and returns the scalar of $\sum_{\mathtt{\_k<n>}=0}^{d-1}\mathit{body}$. Normalization renames the index by depth (\cref{def:algebra-rename}). A nested call has a placeholder of its own, so an inner body that reads the outer index keeps both indices.
 
 \begin{example}\label{ex:algebra-character}
 For a dimension symbol $d$ and an integer symbol $j$, \py!Scalar.index_sum(d, lambda k: Scalar.omega(d, k.to_sympy()*j))! is \code!Sum(exp(2*I*pi*_k0*j/d), (_k0, 0, d - 1))!, and its \py!simplify()! is \code!d*ModDelta(j, d)!: the character-sum identity.
@@ -561,7 +561,7 @@ Every other expression answers false, which only withholds a closure.
 
 The \emph{delta step} (\py!_delta_step!) removes one bound index $u$ of size $N$ that a delta factor pins. Let the term be $[F\equiv 0\bmod M]\,g$ (or a positive power of the delta), with $F=cu+r$ linear in $u$, $c$ a nonzero integer, $r$ integer-valued and free of the indices bound inside $g$. Let $s\in\{\pm1\}$ be the \emph{unit sign} of $c$ modulo $M$ when $c\equiv s \pmod M$ (\py!_unit_sign!: $c=\pm1$, or $c\bmod M\in\{1,M-1\}$ for an integer $M>1$), and $v=-s\,r$. The factors and limits are tried in order, and the first applicable case returns. The reduced term omits the limit of $u$.
 
-\paragraph{Case A: $M$ does not provably divide $N$.} Try the \emph{wrap pin}: for concrete $M$ and $N$ with $N\mid M$ and $c$ a unit,
+\paragraph{Case A: $M$ does not provably divide $N$.} When $g$ is free of $u$, $M$ and $N$ are concrete, $M\nmid N$, $h=\gcd(c,M)$ and $(M/h)\mid N$, return $\tfrac{N h}{M}\,g\,[r\equiv0\bmod h]$. Else try the \emph{wrap pin}: for concrete $M$ and $N$ with $N\mid M$ and $c$ a unit,
 \begin{equation}
 \sum_{u<N}[cu+r\equiv 0\bmod M]\,g(u)=g(\bar v)\,[c\bar v+r\equiv 0\bmod M],\qquad \bar v=v\bmod N,
 \end{equation}
@@ -828,7 +828,7 @@ A \py!Cyclo! is a pair $(n,c)$ of an order $n\ge1$ and a sparse map $c$ from exp
 \py!+!, \py!-!, unary \py!-!, \py!*!: computed over $\zeta_{\mathrm{lcm}(n,n')}$; \py!scale(v)!: times a rational; \py!conj()!: exponent $e\mapsto -e$.\\
 \py!reduced(m=None) -> tuple[Fraction, ...]!: the coordinates over $\zeta^0,\ldots,\zeta^{\varphi-1}$ of the number (lifted to $\zeta_m$ when given) reduced modulo the cyclotomic polynomial $\Phi_n$, $\varphi=\deg\Phi_n$.\\
 \py!sparse_reduced() -> dict[int, dict[tuple[int, ...], Fraction]]!: the canonical coordinates (\cref{def:algebra-cyclo-basis}).\\
-\py!is_zero!: \py!sparse_reduced()! is empty; computed once per object (slot \code!_zero!). \py!__eq__!: both lifted to the least common order, equal canonical coordinates. \py!__hash__!: \py!hash(n)!.\\
+\py!is_zero!: \py!sparse_reduced()! is empty; computed once per object (slot \code!_zero!). \py!__eq__!: both lifted to the least common order, equal canonical coordinates. \py!__hash__!: the hash of the normalized trace $\sum_e c_e\,\mu(o_e)/\varphi(o_e)$, $o_e$ the order of $\zeta_n^e$, equal for equal elements at any $n$.\\
 \py!inverse()!: the inverse by Gauss--Jordan elimination over the basis $\zeta^0,\ldots,\zeta^{\varphi-1}$ (columns $\mathit{self}\cdot\zeta^i$ reduced); zero raises \py!PathSumError("the inverse of zero")!. \py!_cyclo_inverse(c)! is \py!c.inverse()!, \py!None! for zero.\\
 \py!to_complex()!: $\sum_e c_e e^{2\pi ie/n}$ in floating point. \py!__repr__!: \code!Cyclo(<n>, {<e>: Fraction(...), ...})! with exponents ascending.
 \end{signature}
@@ -1268,6 +1268,7 @@ certificate rounds (numfield) & $60\times6$ & check rounds, bisections per round
 \code!PARITY_POINTS! (pathsum) & $4096$ & most points of \py!parity_points! \\
 \py!_cyclo_sqrt! denominators (pathsum) & $64$ & coefficient denominators tried \\
 \py!cyclotomic! cache (pathsum) & $256$ & memoized cyclotomic polynomials \\
+\py!_mu_over_phi! cache (pathsum) & $4096$ & memoized $\mu(o)/\varphi(o)$ of \py!Cyclo.__hash__! \\
 \py!_turn_table! cache (pathsum) & $8$ & memoized indicator tables \\
 qudit grid cap (pathsum) & $625$ & largest full grid of \py!witness_points_qudit! \\
 \bottomrule

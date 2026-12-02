@@ -566,8 +566,8 @@ raises \py!PhaseDomainError! when an entry index falls outside \py!shared_dim! (
 \end{enumerate}
 \end{algorithm}
 
-\py!FusionPattern(dimension_guards=())! has locality radius $1$ and orders matches by the key of
-step~4. \py!innermost_node_scope_box(diagram, node_id) -> BangBoxId | None! is public.
+\py!FusionPattern(dimension_guards=(), z_only=False)! has locality radius $1$ and orders matches
+by the key of step~4; with \py!z_only! it keeps only the matches whose spiders are Z spiders. \py!innermost_node_scope_box(diagram, node_id) -> BangBoxId | None! is public.
 
 
 \paragraph{Detail strings.}
@@ -647,8 +647,8 @@ input, one output) wired into a phaseless X effect (one input, no output), or X 
 \py!swapped!. The function \py!colour_pair(swapped)! returns \code!("Z", "X")!, or
 \code!("X", "Z")! when swapped; every swapped matcher in this section reads its two spider roles
 from it. A wire qualifies when its output-side endpoint is the state, both nodes are distinct and
-registered with the required names and arities, neither carries any phase vector (here a phase
-vector of zeros also disqualifies), each joined port has exactly one wire claim and no boundary
+registered with the required names and arities, neither carries a phase vector other than one of
+all zeros, each joined port has exactly one wire claim and no boundary
 entry, the two port dimensions are syntactically equal, and both nodes lie outside every \bbox{}.
 Matches are ordered by (state id, effect id); \py!CapPattern(swapped=False)! has radius $1$. Its
 conditions are \code!state_is_a_z_spider!, \code!effect_is_an_x_spider!,
@@ -699,7 +699,8 @@ carries \py!lifted_box = b!.
 Let $M$ be the node's boxes and, for each wired port, $N$ the far node's boxes minus the link boxes
 of the far port. With \py!own_ports! given (identity removal): if both own ports are link ports
 the splice is rejected; if exactly one is, the neighbor across the other port must exist, meet it
-at no link port, and have boxes exactly $M$. Otherwise the splice is rejected when the two far
+at no link port, and have boxes exactly $M$, and the far port across the link port must be no
+link port either. Otherwise the splice is rejected when the two far
 ports share a link box, when some $N \not\subseteq M$, or when $M \neq \emptyset$ and no $N$
 equals $M$.
 
@@ -716,7 +717,7 @@ joined ports claimed exactly once by the wire, every port of both nodes of one d
 outer ports (input of the first, output of the second) claimed at most once. The spliced wire is
 the second node's output wire when present, otherwise the first node's input wire; neither
 present skips. The far port may not lie on either node, the surviving port's neighbor may not be
-the far port, both nodes must have one innermost box, the pair may not exhaust a node-scoped box,
+the far port, a surviving port on the boundary must have the far port's direction, both nodes must have one innermost box, the pair may not exhaust a node-scoped box,
 the splice must keep copies paired (without \py!own_ports!), and the spliced equation must have a
 solution. Matches are ordered by (first id, second id); the pattern has radius $1$. Its conditions
 are \code!inverse_pair_in_series!, \code!joining_wire_unclaimed!, \code!outer_legs_singly_claimed!,
@@ -845,8 +846,9 @@ per condition. The five template conditions are \code!template_matches!, \code!p
 \py!axiom.converse(name)! returns the equation read right to left: sides exchanged, scalar
 $s^{-1}$ (a zero scalar raises \py!RewriteDomainError!, \code!a template rule scalar of 0 has no converse!),
 the same conditions, \py!concrete_only!, and quantifiers, the description suffixed with
-\code! Read right to left.!, and \py!free! set to the original \py!converse_free!. The converse
-carries no \py!converse_free!, \py!solve!, or \py!candidates!.
+\code! Read right to left.!, \py!free! set to the original \py!converse_free!, and \py!converse_free!
+set to the original \py!free!, so the converse of the converse has the original free variables. The
+converse carries no \py!solve! or \py!candidates!.
 
 \subsection{Parameters}
 
@@ -904,7 +906,8 @@ into \emph{groups} whose members are interchangeable:
 \toprule
 Generator & Groups & Open groups \\
 \midrule
-Z spider, discard G & \code!legs! (all inputs and outputs) & \code!legs! \\
+Z spider & \code!legs! (all inputs and outputs) & \code!legs! \\
+discard G & \code!legs! (all inputs and outputs) & none \\
 X spider & \code!in! (inputs), \code!out! (outputs) & \code!in!, \code!out! \\
 W node & \code!in!, \code!out! & \code!out! \\
 F, T, $T^{-1}$, B, S, others & one group \code!<direction><index>! per port & none \\
@@ -1255,8 +1258,8 @@ innermost node-scoped box; the pair does not exhaust a node-scoped box. \py!WFus
 \code!bang_box_scope_agreement!, \code!leaves_every_bang_box_populated!.
 \item[\py!find_w_identity_matches!, \py!WIdentityPattern!, 1.] A W node with one input and one output, uniform dimension, both ports claimed at most once, not a
 self-loop. The output wire is spliced when present, else the input wire. The far port is off the
-node; the surviving port's neighbor is not the far port; the node does not exhaust a node-scoped
-box; no port of the node is port-boxed; the splice keeps copies paired (without \py!own_ports!);
+node; the surviving port's neighbor is not the far port; a surviving port on the boundary has the
+far port's direction; the node does not exhaust a node-scoped box; no port of the node is port-boxed; the splice keeps copies paired (without \py!own_ports!);
 the spliced equation is solvable. Returns \py!IdentityMatch! records without a lifted box. Order:
 node id.
 \item[\py!find_fed_state_matches(triangle=False)!, \py!FedStatePattern!, 1.] A phaseless X state whose output is wired to input port $0$ of a W node with one input (or, with

@@ -46,7 +46,7 @@ The chapter covers, in order: the adapter interface, verdicts, outcomes, and cla
 \item For each name $t$ of \py!names!, in order: let $a$ be its adapter, \py!env! its attribute \py!ENV! (\py!None! when absent) and \py!probe! its attribute \py!PROBE! (\py!()! when absent). The reason \py!why! is \py!a.installed()! when the adapter defines \py!installed!, else \py!rival.installed(env)! when \py!env! is set, else \py!None!.
 \item When \py!why! is set, append $t$\code!: !\py!why! and go to the next name.
 \item When \py!probe! is empty or \py!env! is \py!None!, go to the next name.
-\item Run \py![python(env), "-I", "-c", "import " + ", ".join(probe)]! with captured text output, a timeout of $300$\,s, and no exit-status check. On a nonzero exit status append $t$\code!: benchmarks/.venvs/!\py!env!\code!: ! followed by the last line of the child's standard error (\code!exit !$s$ when it is empty). On \py!OSError! or a timeout append the same prefix followed by the exception's type and message.
+\item Run \py![python(env), "-I", "-c", "import " + ", ".join(probe)]! with captured text output, a timeout of $300$\,s, and no exit-status check. On a nonzero exit status append $t$\code!: !\py!VENVS / env!\code!: ! followed by the last line of the child's standard error (\code!exit !$s$ when it is empty). On \py!OSError! or a timeout append the same prefix followed by the exception's type and message.
 \end{enumerate}
 \end{algorithm}
 
@@ -289,7 +289,7 @@ Path under \texttt{VENVS} & Content \\
 \file{feynman/bin/feynver} & Feynman's equivalence checker \\
 \file{autoq/bin/autoq} & the AutoQ command-line tool \\
 \file{quantomatic/quanto.jar}, \file{quantomatic/red_green.rules} & the Quantomatic assembly with the benchmark driver, and the red\_green rule set \\
-\file{jdk8/bin/java} & Temurin JDK 8 \\
+\file{jdk8/bin/java} & Temurin JDK 8u432-b06 \\
 \file{src/}, \file{logs/} & cloned sources, build trees, and logs \\
 \end{longtable}
 
@@ -468,6 +468,7 @@ The right-hand side of an equation, its \term{specification}, is a ZXW diagram w
 \begin{signature}
 \py!DENSE_CAP = 1 << 24!\quad\py!MAX_AXES = 64!\\
 \py!rival.SpecBound(Exception)!\\
+\py!rival.loaded_diagrams(text: str) -> tuple[Diagram, Diagram]!\\
 \py!rival.spec_diagram(inst, n: int | None, d: int) -> Diagram!\\
 \py!rival.spec_tensor(inst, n: int | None, d: int) -> numpy.ndarray!\\
 \py!rival.spec_pyzx(inst, n: int | None) -> dict!\\
@@ -476,7 +477,9 @@ The right-hand side of an equation, its \term{specification}, is a ZXW diagram w
 \py!rival.explicit_reference(inst, n: int | None, d: int) -> ir.Circuit!
 \end{signature}
 
-\paragraph{\texttt{spec\_diagram}.} The equation script \py!subject.script(inst, n, d)! is executed line by line up to its \azx!decide! line by \py!stages.diagrams!, inside \py!parser.lifted_bounds()! (the parser's input bounds lifted; \cref{ch:language}). A \py!RuntimeError! from a failing line becomes \py!SpecBound! with the first line of its message cut to 400 characters. The diagram named \code!rhs! is returned instantiated with no assignment (\py!check.instantiate(right, {})!).
+\paragraph{\texttt{loaded\_diagrams}.} An engine script is executed line by line up to its \azx!decide! line by \py!stages.diagrams!, inside \py!parser.lifted_bounds()! (the parser's input bounds lifted; \cref{ch:language}), and the pair (circuit, specification) returned. A \py!RuntimeError! from a failing line becomes \py!SpecBound! with the first line of its message cut to 400 characters.
+
+\paragraph{\texttt{spec\_diagram}.} The specification of \py!loaded_diagrams(subject.script(inst, n, d).text)!, returned instantiated with no assignment (\py!check.instantiate(right, {})!).
 
 \paragraph{\texttt{spec\_tensor}.} The specification's dense tensor by the ArchytasZX oracle, axes ordered outputs then inputs. It raises \py!Unsupported("a mixed specification")! when the diagram is not pure, \py!Unsupported("the specification has more than 64 axes")! when outputs plus inputs exceed \py!MAX_AXES!, and \py!Unsupported("the specification tensor is too large")! when the numeric contraction \py!check.contract(right, max_elements=DENSE_CAP)! raises \py!ContractSizeError! ($2^{24}$ entries; \cref{ch:semantics}).
 
@@ -564,8 +567,8 @@ Tool & Timed span \\
 \endhead
 \bottomrule
 \endfoot
-PyZX, QuiZX & from after the payload is read, through the import of the tool, the reads, the reductions, and the comparison; the last reduction for the B3 size is outside the span \\
-Qiskit, Cirq & from after the specification tensor is loaded, through the tool's import, the simulation, and the comparison \\
+PyZX, QuiZX & from after the payload is read and the tool imported, through the reads, the reductions, and the comparison; the last reduction for the B3 size is outside the span \\
+Qiskit, Cirq & from after the specification tensor is loaded and the tool imported, through the simulation and the comparison \\
 QCEC & the two loads and \code!verify!; the imports and the global-phase probe are outside \\
 DiZX & circuit building, \code!clifford_simp!, and the identity test; the imports are outside \\
 tket & the QASM read and \code!FullPeepholeOptimise!; the imports are outside \\
@@ -603,7 +606,7 @@ F^p&=\Phi^{\,p\bmod4},\ \Phi_{jk}=\omega_\delta^{jk}/\sqrt\delta, &
 \mathrm{Perm}&:\ \ket{x}\mapsto\ket{p(\iota(x))\bmod\textstyle\prod\delta}, &
 \mathrm{Oracle}&:\ \ket{x,y}\mapsto\ket{x,\,y+f(x)},
 \end{align*}
-where $\theta_k$ is the rule at $k$ when the gate has a rule and the entry at $k$ (default $0$) otherwise, the entry at $k=0$ is not read, $v$ are the control values (all $1$ by default), $\iota$ is the big-endian joint index (\py!numpy.ravel_multi_index!), $\delta_c$ is the control wire's dimension, and $\delta_t$ the target's. \py!Unitary! is its matrix reshaped to \py!ds + ds!. \py!Init(q, v)! is the basis state $\ket{v\bmod\delta}$, \py!Post(q, v)! the effect $\bra{v\bmod\delta}$, and \py!Prepare(qs, vector)! the given vector reshaped to the wires' dimensions.
+where $\theta_k$ is the rule at $k$ when the gate has a rule and the entry at $k$ (default $0$) otherwise, the entry at $k=0$ included, $v$ are the control values (all $1$ by default), $\iota$ is the big-endian joint index (\py!numpy.ravel_multi_index!), $\delta_c$ is the control wire's dimension, and $\delta_t$ the target's. \py!Unitary! is its matrix reshaped to \py!ds + ds!. \py!Init(q, v)! is the basis state $\ket{v\bmod\delta}$, \py!Post(q, v)! the effect $\bra{v\bmod\delta}$, and \py!Prepare(qs, vector)! the given vector reshaped to the wires' dimensions.
 \end{definition}
 
 \py!gate_tensor(g, ds, n, d)! returns the tensor of a unitary gate with axes (outputs, inputs) on wires of dimensions \py!ds!; \py!_op_from(fn, dims)! builds such a tensor from a basis map $x\mapsto(\text{coefficient},y)$ by accumulating the coefficient at index $(y,x)$ for every joint basis state $x$ in \py!numpy.ndindex! order. \py!gate_tensor! raises \py!TypeError! for a gate it does not define (\py!Init!, \py!Post!, \py!Discard!, \py!Measure!, \py!Swap!, \py!Prepare!, and the loop gates).
@@ -690,7 +693,7 @@ The circuit's global phase travels as \code!phase! and its scalar's magnitude as
 
 \subsection{The ZX driver}\label{sec:bench-tools-zx-driver}
 
-\file{drivers/zx.py} runs as \code!python -I zx.py PAYLOAD! in the tool's environment. It sets \py!sys.set_int_max_str_digits(0)! and reads the payload.
+\file{drivers/zx.py} runs as \code!python -I zx.py PAYLOAD! in the tool's environment. It sets \py!sys.set_int_max_str_digits(0)!, reads the payload, and imports the tool before it starts its timer.
 
 \paragraph{Reading.} For PyZX the circuit graph is \py!pyzx.Circuit.from_qasm(qasm).to_graph()!, the specification \py!_build(pyzx.Graph(), rhs)!, and the reduction \py!pyzx.full_reduce!. For QuiZX they are \py!quizx.qasm(qasm)!, \py!_build(quizx.VecGraph(), rhs)!, and \py!quizx.full_simp!. \py!_build(g, spec)! adds vertex $k$ of the specification with \py!g.add_vertex(kind, k, k, Fraction(phase))! (qubit and row both $k$; kinds \code!B! $\mapsto0$, \code!Z! $\mapsto1$, \code!X! $\mapsto2$), adds each edge with its type, and sets the inputs and outputs. The Init values are plugged with \py!apply_state! and the Post values with \py!apply_effect!, each given one character per wire: the value, or \code!/! for a wire left open.
 
@@ -731,7 +734,7 @@ Let $c'=\mu e^{i\phi}C$ and $s'=\lambda S$.
 \py!_same(x, y) -> bool!
 \end{signature}
 
-Every scalar is compared as a triple (zero, $\log|z|$, $\arg z$) so that values beyond the float range compare in log space. \py!scalar_parts(s)! reads a PyZX scalar's stored parts without \code!to_number!: zero gives \py!(True, -inf, 0.0)!; otherwise $\log|z|$ starts at $\tfrac12\,\mathtt{power2}\ln2$ and $\arg z$ at $\pi\cdot\mathtt{phase}$, and the factors \code!floatfactor!, $1+e^{i\pi p}$ for each \code!phasenodes! entry $p$, and $\sum c\,e^{i\pi p}$ over \code!sum_of_phases! (when that mapping is nonempty and the sum is nonzero) each add $\log|f|$ and $\arg f$; a zero factor gives the zero triple. \py!_shift! multiplies a triple by a factor given by its log magnitude and argument (zero when \py!zero_factor!). \py!_same(x, y)! compares two triples: when each is zero or has $|\log|\leq$ \py!LOG_LIMIT!, as complex numbers with $|a-b|\leq10^{-9}\max(1,|a|,|b|)$; otherwise, when either is zero, true only when both are; otherwise $|\Delta\log|\leq$ \py!LOG_TOL! and $|\operatorname{remainder}(\Delta\arg,2\pi)|\leq$ \py!PHASE_TOL!. \py!norm_identity! compares through \code!to_number! when every $|\log|\leq$ \py!LOG_LIMIT! (relative tolerance $10^{-9}$ against $\max(1,|\braket{c}{c}\braket{s}{s}|)$), and otherwise in log space: $|2\ell_{cs}-\ell_{cc}-\ell_{ss}|\leq$ \py!LOG_TOL! and the phase of $\braket{c}{c}\braket{s}{s}$ within \py!PHASE_TOL! of $0$, with zeros compared exactly.
+Every scalar is compared as a triple (zero, $\log|z|$, $\arg z$) so that values beyond the float range compare in log space. \py!scalar_parts(s)! reads a PyZX scalar's stored parts without \code!to_number!: zero gives \py!(True, -inf, 0.0)!; otherwise $\log|z|$ starts at $\tfrac12\,\mathtt{power2}\ln2$ and $\arg z$ at $\pi\cdot\mathtt{phase}$, and the factors \code!floatfactor!, $1+e^{i\pi p}$ for each \code!phasenodes! entry $p$, and $\sum c\,e^{i\pi p}$ over \code!sum_of_phases! (when that mapping is nonempty) each add $\log|f|$ and $\arg f$; a factor of modulus at most \py!ZERO_TOL! $=10^{-12}$ gives the zero triple. \py!_shift! multiplies a triple by a factor given by its log magnitude and argument (zero when \py!zero_factor!). \py!_same(x, y)! compares two triples: when each is zero or has $|\log|\leq$ \py!LOG_LIMIT!, as complex numbers with $|a-b|\leq10^{-9}\max(1,|a|,|b|)$; otherwise, when either is zero, true only when both are; otherwise $|\Delta\log|\leq$ \py!LOG_TOL! and $|\operatorname{remainder}(\Delta\arg,2\pi)|\leq$ \py!PHASE_TOL!. \py!norm_identity! compares through \code!to_number! when every $|\log|\leq$ \py!LOG_LIMIT! (relative tolerance $10^{-9}$ against $\max(1,|\braket{c}{c}\braket{s}{s}|)$), and otherwise in log space: $|2\ell_{cs}-\ell_{cc}-\ell_{ss}|\leq$ \py!LOG_TOL! and the phase of $\braket{c}{c}\braket{s}{s}$ within \py!PHASE_TOL! of $0$, with zeros compared exactly.
 
 \section{Qiskit and Cirq}\label{sec:bench-tools-qiskit}
 
@@ -749,7 +752,7 @@ Every scalar is compared as a triple (zero, $\log|z|$, $\arg z$) so that values 
 \item The symbolic run and $d\neq2$ are unsupported as for PyZX.
 \item \py!c = rival.qubit_ir(inst, n)!; $m$ is the wire count; the run is a \term{state run} when the number of \py!Init! gates equals $m$. A state run with $m>26$ or a map run with $m>13$ is unsupported (\code!m qubits: too large to simulate!).
 \item \py!qc, inits, posts = rival.qiskit_circuit(c)! (the scalar must have modulus $1$); \py!rhs = rival.spec_tensor(inst, n, 2)!, saved with \py!numpy.save! to a temporary \code!.npy! file.
-\item \py!text, phase = rival.qasm_and_phase(qc)!; the payload is \py!{"tool": "qiskit", "qasm": text, "global_phase": phase, "wires": m, "inits", "posts", "rhs": path}!.
+\item \py!text, phase = rival.qasm_and_phase(qc)!; a \py!rival.Unsupported! from this or the two steps before is unsupported. The payload is \py!{"tool": "qiskit", "qasm": text, "global_phase": phase, "wires": m, "inits", "posts", "rhs": path}!.
 \item \py!rival.run_driver("qiskit", "sim", payload, limit)!, the \code!.npy! file deleted afterwards, and the record \py!rival.finish(..., {"qiskit": version})!.
 \end{enumerate}
 
@@ -771,11 +774,11 @@ The Cirq adapter runs qudits of any dimension. \py!supports! returns \py!rival.i
 
 \subsection{The simulation driver}\label{sec:bench-tools-sim}
 
-\file{drivers/sim.py} runs as \code!python -I sim.py PAYLOAD!; \py!ATOL = 1e-8!.
+\file{drivers/sim.py} runs as \code!python -I sim.py PAYLOAD!; \py!ATOL = 1e-8!. It loads the specification tensor and imports the tool (\code!qiskit.qasm2! and \code!qiskit.quantum_info!, or \code!cirq!) before it starts its timer.
 
 \paragraph{Qiskit tensor.} \py!qc = qasm2.loads(qasm)! with \py!qc.global_phase! set to the payload's. For a state run, every wire with Init value $1$ gets an \code!x! prepended (an empty copy of the circuit with phase $0$, the \code!x!, then the circuit composed after it); the result is \py!Statevector(qc).data! reshaped to $[2]^m$ with its axes reversed (big-endian). For a map run, it is \py!Operator(qc).data! reshaped to $[2]^{2m}$ with the output axes reversed and the input axes reversed: the tensor $T[\text{outputs},\text{inputs}]$, first wire first.
 
-\paragraph{Cirq tensor.} The qudits are \py!cirq.LineQid.range(m, dimension=d)! and each gate is \py!cirq.MatrixGate(mat, qid_shape=(d,)*k)! on its qudits. For a state run the initial state is the big-endian index $\sum_i v_id^{\,m-1-i}$ of the Init values, and the tensor is the scalar times \py!cirq.final_state_vector(circuit, initial_state=idx, qubit_order=qs, dtype=complex128)! reshaped to $[d]^m$. For a map run it is the scalar times \py!cirq.unitary(circuit)! (the $d^m$ identity for an empty circuit) reshaped to $[d]^{2m}$.
+\paragraph{Cirq tensor.} The qudits are \py!cirq.LineQid.range(m, dimension=d)! and each gate is \py!cirq.MatrixGate(mat, qid_shape=(d,)*k)! on its qudits. For a state run the initial state is the big-endian index $\sum_i v_id^{\,m-1-i}$ of the Init values, and the tensor is the scalar times \py!cirq.final_state_vector(circuit, initial_state=idx, qubit_order=qs, dtype=complex128)! reshaped to $[d]^m$. For a map run it is the scalar times \py!circuit.unitary(qubit_order=qs, dtype=complex128)! (every wire, used or not; the $d^m$ identity for an empty circuit) reshaped to $[d]^{2m}$.
 
 \begin{algorithm}[Simulation check]\label{alg:bench-tools-sim}
 \begin{enumerate}
@@ -948,7 +951,7 @@ The driver \file{drivers/tket.py} imports \py!FullPeepholeOptimise! and \py!circ
 \end{lstlisting}
 Each Z or X spider keeps its type and its phase entry at index $1$ in turns; each F node is a \code!hadamard! vertex; any other generator is unsupported (\code!generator NAME!) and a weighted phase is unsupported (\code!a weighted spider!). Wire $k$ of the diagram is edge \code!e!$k$; boundary input $k$ is wire vertex \code!i!$k$ joined by edge \code!bi!$k$ to its node, and boundary output $k$ is \code!o!$k$ joined by \code!bo!$k$.
 
-\paragraph{The run.} The symbolic run is unsupported (\code!symbolic n through Quantomatic's own !-boxes is not built!); so are a failed \py!supports! and $d\neq2$. The two sides are \py!stages.diagrams(subject.script(inst, n, 2).text)!, the loaded circuit and \azx!@rhs! (with the parser's default input bounds). The payload
+\paragraph{The run.} The symbolic run is unsupported (\code!symbolic n through Quantomatic's own !-boxes is not built!); so are a failed \py!supports! and $d\neq2$. The two sides are \py!rival.loaded_diagrams(subject.script(inst, n, 2).text)!, the loaded circuit and \azx!@rhs! (with the parser's input bounds lifted). The payload
 \begin{lstlisting}[style=python]
 {"theory": "red_green", "rules": str(rules()), "max_steps": 100000,
  "lhs": qgraph(left), "rhs": qgraph(right)}
@@ -1053,8 +1056,8 @@ qudit\_swap & VyZX & \file{src/Examples/ThreeCNOTs.v} \\
 \py!run(inst, job)!:
 \begin{enumerate}
 \item A \py!supports! reason is returned as unsupported. A concrete point other than \py!stated(inst, cfg)! is unsupported (\code!published proofs are checked once, at their stated size!); the symbolic run passes.
-\item For each (project, file) of the subject, in order: a missing file is unsupported (\code!PROJECT proof file FILE missing!); read its bytes; prepend the directory of the project's \code!coqc! to the worker's \code!PATH! (the change stays in the worker's environment); in a temporary directory run \py!rival.run_binary([coqc, *_flags(root), "-o", tmp/STEM.vo, path], limit)!. The file is \term{accepted} when the status is \code!ok! and the exit status is $0$; otherwise the run's \code!detail! becomes the last 300 characters of the result's detail, standard error, or standard output. Record \py!{"project", "file", "lines": count of newlines, "bytes", "cpu", "status", "accepted"}!, and add the file's \code!cpu! and \code!wall! to the totals.
-\item The preparation CPU is the worker's own CPU since the start minus the total checking CPU, clamped at $0$.
+\item For each (project, file) of the subject, in order: a missing file is unsupported (\code!PROJECT proof file FILE missing!); read its bytes; prepend the directory of the project's \code!coqc! to the worker's \code!PATH! for the check (restored afterwards); in a temporary directory run \py!rival.run_binary([coqc, *_flags(root), "-o", tmp/STEM.vo, path], limit)!. The file is \term{accepted} when the status is \code!ok! and the exit status is $0$; otherwise the run's \code!detail! becomes the last 300 characters of the result's detail, standard error, or standard output. Record \py!{"project", "file", "lines": count of newlines, "bytes", "cpu", "status", "accepted"}!, and add the file's \code!cpu! and \code!wall! to the totals.
+\item The preparation CPU is the worker's own CPU since the start (the checks run as child processes).
 \item \py!status, verdict, limit = summary(files)!; the result holds \code!status!, \code!verdict!, \code!cpu!, \code!wall!, \code!files!, \code!proof_lines! and \code!proof_bytes! (the sums), \code!limit! when set, and \code!detail! when set. The record is \py!rival.finish(..., {project: "pinned in setup_rivals.sh" for each project})!.
 \end{enumerate}
 \end{algorithm}
@@ -1085,7 +1088,7 @@ Variable & Effect \\
 \endhead
 \bottomrule
 \endfoot
-\code!BENCH_VENVS! & the root \code!V! of the environments (default \file{benchmarks/.venvs} beside the script); \file{V/src} and \file{V/logs} are created at start \\
+\code!BENCH_VENVS! & the root \code!V! of the environments (default \file{benchmarks/.venvs} beside the script); \file{V/src} is created at start \\
 \code!UV! & the \tool{uv}{https://github.com/astral-sh/uv} executable (default \code!uv!) \\
 \code!BENCH_OFFLINE! & \code!1! makes the build targets use no network: \code!uv! gets \code!--offline! and \code!UV_PYTHON_DOWNLOADS=never!, \code!ghcup! runs \code!--offline --cache!, \code!sbt! runs with \code!set every offline := true!, \code!opam! uses its download cache, clones are not fetched, and every missing download fails with \code!offline: WHAT missing; run the fetch target first! \\
 \code!BENCH_WHEELS! & a wheel directory: \code!uv! installs with \code!--no-index --find-links DIR!; \code!fetch python! downloads into it (required there) \\
@@ -1127,9 +1130,9 @@ Variable & Effect \\
 \item In the AutoQ tree, delete \file{build}, configure it as a Release build (with the Z3 flags on an old host), build the target \code!autoq! with \code!nproc! jobs, and copy \file{build/cli/autoq} to \file{V/autoq/bin/autoq}.
 \end{enumerate}
 
-\paragraph{\texttt{quantomatic}.} Quantomatic at its pinned commit with the headless driver, built by \tool{sbt}{https://www.scala-sbt.org} on Temurin JDK 8.
+\paragraph{\texttt{quantomatic}.} Quantomatic at its pinned commit with the headless driver, built by \tool{sbt}{https://www.scala-sbt.org} on Temurin JDK 8u432-b06.
 \begin{enumerate}
-\item Clone Quantomatic. Unpack sbt 1.10.7 from \url{https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz} into \code!V! when \file{V/sbt/bin/sbt} is missing; unpack the latest generally available Temurin 8 JDK for x64 Linux (HotSpot, from \url{https://api.adoptium.net/v3/binary/latest/8/ga/linux/x64/jdk/hotspot/normal/eclipse}) into \file{V/jdk8} when \file{V/jdk8/bin/java} is missing. Set \code!JAVA_HOME! to \file{V/jdk8} and put its \file{bin} first on \code!PATH!.
+\item Clone Quantomatic. Unpack sbt 1.10.7 from \url{https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz} into \code!V! when \file{V/sbt/bin/sbt} is missing; unpack the Temurin JDK 8u432-b06 for x64 Linux (HotSpot, from \url{https://api.adoptium.net/v3/binary/version/jdk8u432-b06/linux/x64/jdk/hotspot/normal/eclipse}) into \file{V/jdk8} when \file{V/jdk8/bin/java} is missing. Set \code!JAVA_HOME! to \file{V/jdk8} and put its \file{bin} first on \code!PATH!.
 \item sbt runs as \code!V/sbt/bin/sbt -java-home V/jdk8 -sbt-dir H/sbt -sbt-boot H/boot -ivy H/ivy2 -batch! with \code!H! $=$ \file{V/sbt-home}, in \file{V/src/quantomatic/scala}.
 \item Restore \file{project/plugins.sbt} and \file{build.sbt} from Git; overwrite \file{project/plugins.sbt} with the single line \code!addSbtPlugin("com.eed3si9n" % "sbt-assembly" % "0.14.5")!; delete every line of \file{build.sbt} containing \code!appbundle! and rewrite \code!http://! as \code!https://!; copy \file{drivers/QuantoBench.scala} to \file{src/main/scala/quanto/bench/QuantoBench.scala}.
 \item Download mode: unless \file{H/fetched} exists, run \code!sbt update!, then warm the compiler interface with a one-file project in \file{V/src/sbt-warm} (the same \file{project/build.properties}, \code!scalaVersion := "2.12.6"!, and the source \code!object Warm!) by \code!sbt compile!, and create \file{H/fetched}; stop.
@@ -1139,8 +1142,8 @@ Variable & Effect \\
 \paragraph{\texttt{coq}.} An \tool{opam}{https://opam.ocaml.org} root at \file{C/opam}, $C$ the Coq root, with three switches, each on \code!ocaml-base-compiler.4.14.2!, and the Coq projects at pinned commits under \file{C/src}. The script exports \code!OPAMROOT=C/opam!, \code!OPAMYES=1!, \code!OPAMCONFIRMLEVEL=unsafe-yes!, and \code!OPAMNODEPEXTS=1! (system libraries such as GMP come from the host), and runs \code!opam init --bare -n --disable-sandboxing! when the root is missing. Every opam command names its switch through \code!OPAMSWITCH!.
 \begin{enumerate}
 \item Helpers: \code!newswitch NAME! creates the switch (\code!opam switch create --no-switch NAME ocaml-base-compiler.4.14.2!) when \file{C/opam/NAME} is missing, from the download cache when offline; \code!coqclone! is \code!clone! under \file{C/src}; \code!repoadd NAME URL! adds an opam repository (failures ignored), or offline selects the root's cached repository \code!NAME! together with the others (\code!opam repo set-repos!); \code!have PKG! tests whether a package is installed; \code!oinst! is \code!opam install! (with \code!--download-only! in download mode); \code!build CMD! runs \code!CMD! except in download mode.
-\item Clone SQIR (twice, at two commits), VyZX, CoqQ, QBricks, and QuantumLib at the commits of \cref{tab:bench-tools-pins}.
-\item Switch \code!bench!: add \code!coq-released! (\url{https://coq.inria.fr/opam/released}); install \code!dune! and \code!coq.8.20.1!; install \code!coq-mathcomp-ssreflect! and \code!coq-interval!; unless installed, pin \code!coq-quantumlib! to \file{C/src/QuantumLib} without installing it, then install it; unless installed, pin and install \code!coq-sqir! and \code!coq-voqc! from \file{C/src/SQIR}; run \code!dune build! in \file{C/src/SQIR} and in \file{C/src/VyZX}; install \code!why3.1.8.0! and \code!alt-ergo.2.6.2! (QBricks' pins) with \code!CC="gcc -std=gnu17 -Wno-error=incompatible-pointer-types"!.
+\item Clone SQIR (twice, at two commits), VyZX, CoqQ, and QuantumLib at the commits of \cref{tab:bench-tools-pins}.
+\item Switch \code!bench!: add \code!coq-released! (\url{https://coq.inria.fr/opam/released}); install \code!dune! and \code!coq.8.20.1!; install \code!coq-mathcomp-ssreflect! and \code!coq-interval!; unless installed, pin \code!coq-quantumlib! to \file{C/src/QuantumLib} without installing it, then install it; unless installed, pin and install \code!coq-sqir! and \code!coq-voqc! from \file{C/src/SQIR}; run \code!dune build! in \file{C/src/SQIR} and in \file{C/src/VyZX}.
 \item Switch \code!sqir23!: add \code!coq-released!; remove any \code!coq-quantumlib! pin; install \code!dune!, \code!coq.8.16.1!, and \code!coq-quantumlib.1.1.0!; run \code!dune build SQIR examples/examples examples/ghz! in \file{C/src/SQIR-2023}. These are the Bernstein--Vazirani, Deutsch--Jozsa, Grover, QPE, and GHZ proofs, which last build at that commit (2023-04-08).
 \item Switch \code!coqq!: add \code!coq-released! and \code!archive! (\url{git+https://github.com/ocaml/opam-repository-archive}, which holds dune-configurator 3.12.1); install the dependencies of \file{coq-mathcomp-quantum.opam} (CoqQ's own pins: Coq 8.18.0, MathComp 2.2, MathComp Analysis 1.3.1); run \code!make -j nproc! in \file{C/src/CoqQ}.
 \end{enumerate}
@@ -1166,20 +1169,19 @@ MQT QCEC & PyPI \code!mqt.qcec! & 3.11.0 (\code!{"mqt.qcec": ...}!) \\
 Qiskit & PyPI \code!qiskit! & 2.6.2 (\code!{"qiskit": ...}!); also the harness extra and DiZX's environment \\
 Cirq & PyPI \code!cirq-core! & 1.7.0 (\code!{"cirq-core": ...}!) \\
 tket & PyPI \code!pytket! & 2.18.5 (\code!{"pytket": ...}!) \\
-DiZX & \url{https://github.com/jvdwetering/dizx} & \texttt{e387226c99e2fca04c49\allowbreak 72c0757687cf43cdac33} (\code!{"dizx": "benchmarks/.venvs/src/dizx"}!) \\
+DiZX & \url{https://github.com/jvdwetering/dizx} & \texttt{e387226c99e2fca04c49\allowbreak 72c0757687cf43cdac33} (\code!{"dizx": "e387226"}!) \\
 Feynman & \url{https://github.com/meamy/feynman} & \texttt{d2c382a2ab43a40a87f1\allowbreak 2f4255645bbb55f704f8}, GHC 9.4.8, cabal 3.12.1.0, \code!mtl<2.3! (\code!{"feynman": "d2c382a"}!) \\
 AutoQ & \url{https://github.com/fmlab-iis/AutoQ} & \texttt{3d92eb355a8850ab19dd\allowbreak 3e7d7f620f138deda955}, ANTLR 4.13.2, \code!z3-solver! 4.12.5.0 on old hosts (\code!{"autoq": "3d92eb3"}!) \\
-Quantomatic & \url{https://github.com/Quantomatic/quantomatic} & \texttt{0762b5fad411f80ea0bb\allowbreak a14b4ad5c801efd7f019}, sbt 1.10.7, sbt-assembly 0.14.5, Scala 2.12, Temurin JDK 8 latest GA (\code!{"quantomatic": "0762b5f"}!) \\
+Quantomatic & \url{https://github.com/Quantomatic/quantomatic} & \texttt{0762b5fad411f80ea0bb\allowbreak a14b4ad5c801efd7f019}, sbt 1.10.7, sbt-assembly 0.14.5, Scala 2.12, Temurin JDK 8u432-b06 (\code!{"quantomatic": "0762b5f"}!) \\
 SQIR & \url{https://github.com/inQWIRE/SQIR} & \texttt{134fb942265091baa3e3\allowbreak 972f78f72da41827351f} on Coq 8.20.1 (switch \code!bench!) \\
 SQIR-2023 & \url{https://github.com/inQWIRE/SQIR} & \texttt{b1a3ef452c95f13a9a3f\allowbreak 79fb26064a21df1570ab} on Coq 8.16.1, QuantumLib 1.1.0 (switch \code!sqir23!) \\
 VyZX & \url{https://github.com/inQWIRE/VyZX} & \texttt{10f8c16741952dbaa2bb\allowbreak 7a73e13767945e696b8f} on Coq 8.20.1 (switch \code!bench!) \\
 QuantumLib & \url{https://github.com/inQWIRE/QuantumLib} & \texttt{0b72c0fa552986c8a6b8\allowbreak 2f4cb56384c99b9de963} (QuantumLib 1.8.0 by the script's comment), switch \code!bench! \\
 CoqQ & \url{https://github.com/coq-quantum/CoqQ} & \texttt{b169ea462b13d20b05e0\allowbreak 3615ad1d56cc8d8f5784}, Coq 8.18.0 by its own opam file (switch \code!coqq!) \\
-QBricks & \url{https://github.com/Qbricks/qbricks.github.io} & \texttt{e00fc97f14fb9fcbc44b\allowbreak bfbc5e5ec3e483f87367}, why3 1.8.0, alt-ergo 2.6.2 \\
 OCaml & opam & \code!ocaml-base-compiler.4.14.2! in every switch \\
 \end{longtable}
 
-The published-proof records carry \code!"pinned in setup_rivals.sh"! for each project. QBricks~\cite{chareton2021qbricks} is cloned and its prover pins are installed, but no entry of \py!PROOFS! names a QBricks file.
+The published-proof records carry \code!"pinned in setup_rivals.sh"! for each project.
 
 \section{Summary of the Rivals}\label{sec:bench-tools-summary}
 

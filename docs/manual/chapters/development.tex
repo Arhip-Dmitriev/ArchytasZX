@@ -32,7 +32,7 @@ Every Python source file begins with a twelve-line Apache~2.0 license header.
 
 \section{The Test Suite}\label{sec:dev-tests}
 
-The tests use \tool{pytest}{https://pytest.org} with \tool{pytest-xdist}{https://pytest-xdist.readthedocs.io} for parallel runs. The suite has 144 Python files in \file{tests/} besides \file{__init__.py} and 3{,}071 test functions; parametrization multiplies the number of collected cases.
+The tests use \tool{pytest}{https://pytest.org} with \tool{pytest-xdist}{https://pytest-xdist.readthedocs.io} for parallel runs. The suite has 155 Python files in \file{tests/} besides \file{__init__.py} and 3{,}188 test functions; parametrization multiplies the number of collected cases.
 
 \subsection{Tiers}\label{sec:dev-tiers}
 
@@ -42,7 +42,7 @@ pytest                 # default tier
 pytest -m slow         # slow tier only
 pytest -m "" -n auto   # both tiers, one worker per core (as in CI)
 \end{lstlisting}
-Nineteen files contain slow tests; \cref{tab:dev-tests} marks them with an asterisk.
+Twenty files contain slow tests; \cref{tab:dev-tests} marks them with an asterisk.
 
 \subsection{Organization}\label{sec:dev-test-organization}
 

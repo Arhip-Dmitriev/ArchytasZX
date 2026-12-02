@@ -175,7 +175,7 @@ The \term{parameter environment} maps a symbol name to the concrete integer a us
 \item For every node, substitute the dimension mapping into each port's \py!Dim! and the phase mapping into the phase vector, if any.
 \item Substitute the scalar mapping into the diagram scalar.
 \item Keep every parameter entry whose name is not a key of \py!mapping!.
-\item For every \bbox{} with a copy scalar, substitute into that copy scalar the entries of the scalar mapping that name one of its free symbols and are not the box's own copy index, level index, or position index (\cref{sec:diagrams-box-kinds}). The \bbox{} multiplicities are not substituted.
+\item For every \bbox{} with a copy scalar, substitute into that copy scalar the entries of the scalar mapping that name one of its free symbols and are not the box's own copy index, level index, or position index (\cref{sec:diagrams-box-kinds}). \item For every \bbox{}, substitute into its multiplicity the entries of \py!mapping! whose value is a non-negative \py!int! (not a \py!bool!) and whose name is a free symbol of the multiplicity.
 \end{enumerate}
 Errors raised by the algebra layer's \py!substitute! methods propagate unchanged.
 \end{algorithm}
@@ -955,7 +955,7 @@ For a chain box $b$, the \emph{innermost holder} of a node is the node-scoped bo
 
 \py!copy_box! duplicates a plain node-scoped box structurally. It raises \py!BangBoxGrammarError! for an absent box, a port-scoped box (\code!copy_box only supports a node-scope bang box!), an extended box, and an aligned box. On a copy of the diagram it adds one copy of each scope node (ascending id) and of each internal wire, fans every crossing out to two legs with the maps (identity, copy) (\cref{alg:diagrams-fanout}), and appends the image of each boundary reference on the scope (sorted by key) to the end of its boundary list. The new box has a fresh multiplicity symbol, named from the original's bare symbol (or \code!n! when the original is not a bare symbol) by the first of \texttt{stem}, \texttt{stem1}, \ldots{} not among the diagram's symbol names, no parent, and no children; the original's child boxes are not copied, and the new symbol is not bound in the parameter environment. The two boxes are independent: their multiplicities are never unified.
 
-\py!merge! unions two sibling node-scoped boxes. It raises \py!BangBoxGrammarError! for an absent box, a port-scoped box, an extended box, an aligned box, boxes with different parents, scopes that share a node, and different multiplicities unless \py!assume_equal=True!, which asserts the two counts equal. It removes both boxes and adds one new box with the first box's multiplicity, the union scope, the shared parent, and \py!sheets! when both had it. A wire that crossed from one scope into the other becomes internal, because crossing status is derived from the current scope. Child boxes of the two merged boxes keep their \py!parent! fields.
+\py!merge! unions two sibling node-scoped boxes. It raises \py!BangBoxGrammarError! for an absent box, a port-scoped box, an extended box, an aligned box, boxes with different parents, scopes that share a node, and different multiplicities unless \py!assume_equal=True!, which asserts the two counts equal. It removes both boxes and adds one new box with the first box's multiplicity, the union scope, the shared parent, and \py!sheets! when both had it. A wire that crossed from one scope into the other becomes internal, because crossing status is derived from the current scope. Child boxes of the two merged boxes are re-parented to the new box.
 
 \subsection{Peeling}
 
@@ -981,13 +981,13 @@ The predecessor of a multiplicity $\mu$ is $\operatorname{expand}(\mu)-1$, defin
 \item Copy $D$; raise \py!BangBoxGrammarError! for an absent box. Let \emph{zipped} mean that $b$ is a node-scoped chain with a zip child.
 \item Refuse (\py!BangBoxGrammarError!): \py!last! on a zipped box, a tree box, or a box that is not extended (\code!box B has no last-copy peel!); \py!first! together with \py!last!, or on a zipped box, a tree box, or a box that is not extended (\code!box B has no first-copy peel!); a node-scoped box that belongs to a zip chain, whose parent's links run through a child, or that is zipped while having a parent or pair boxes; an aligned box; a fed box.
 \item Compute the predecessor (\cref{def:diagrams-predecessor}).
-\item Dispatch: a tree box peels its leaf level (\cref{alg:diagrams-peel-tree}); a zipped box peels as below and merges the peeled copy's child box with the boxes at the chain end it now meets; another extended box peels by \cref{alg:diagrams-peel-extended}, passing \py!last! as \py!force_last! and \py!first! as \py!force_first!; a plain node-scoped box adds one concrete copy after its boundary block (\cref{alg:diagrams-peel-node}); a port-scoped box splits its scoped port into its own leg and one bare leg after it.
+\item Dispatch: a tree box peels its leaf level (\cref{alg:diagrams-peel-tree}); a zipped box peels as below and merges the peeled copy's child box with the boxes at the chain end it now meets; another extended box peels by \cref{alg:diagrams-peel-extended}, passing \py!last! as \py!force_last! and \py!first! as \py!force_first!; a plain node-scoped box adds one concrete copy after its boundary block (\cref{alg:diagrams-peel-node}); a port-scoped box splits each scoped port into its own leg and one bare leg after it.
 \item Set $\mu_b$ to the predecessor.
-\item \py!separable! is true for a node-scoped box. \py!copy_node_ids! is, for a node-scoped box, the set of nodes created by the peel that are in neither $b$'s scope nor the scope of a pair box of $b$; for a port-scoped box it is empty.
+\item \py!separable! is true for a node-scoped box. \py!copy_node_ids! is, for a node-scoped box, the set of nodes created by the peel that are in neither $b$'s scope nor the scope of a pair box of $b$, restricted to the nodes of the peeled copy (the tree, zipped, extended, or plain peel's copy map); for a port-scoped box it is empty.
 \end{enumerate}
 \end{algorithm}
 
-A port-scoped peel regrows the single scoped port to two legs, keeps the first leg in the box's scope, and leaves the second as a bare boundary slot right after it.
+A port-scoped peel regrows each scoped port, in port order, to two legs (the ports still pending remapped through each regrowth), keeps the first leg of each in the box's scope, and leaves the second as a bare boundary slot right after it; a scope that does not grow to twice its legs raises \py!BangBoxGrammarError! (\code!peeling port-scope box B grew its scope to N legs, not M!).
 
 \begin{algorithm}[Peeling a plain node-scoped copy]\label{alg:diagrams-peel-node}
 \py!_peel_node_scope(D, b, first)!: add one copy of the scope nodes (ascending id) and internal wires; with the map list $[\mathrm{id}, m]$ ($[m,\mathrm{id}]$ when \py!first!), fan out every crossing and splice the boundary (\cref{alg:diagrams-fanout,def:diagrams-splice}); copy $b$'s subtree under $b$'s parent with $m$; add the copy's nodes to the scope of every node-scoped ancestor. Return $m$.
@@ -1031,7 +1031,7 @@ Both variants require each pair box to meet distinct parent ports, all on Z or X
 
 \py!chain_merged! is \py!align_merged! with the links of all members concatenated in member order on the merged box.
 
-\py!chain_splitted! is the inverse direction: box \py!box_id! keeps its id, its copy scalar, and the first part as node scope, with the links whose two ports lie in that part and no groups; every further part becomes a new box with the same multiplicity, sheets flag, and index, the links lying in that part, and \py!align! set to \py!box_id!. It checks nothing; the proof kernel re-checks every precondition of the corresponding inference (\cref{ch:kernel}).
+\py!chain_splitted! is the inverse direction: box \py!box_id! keeps its id, its copy scalar, and the first part as node scope, with the links whose two ports lie in that part and no groups; every further part becomes a new box with the same multiplicity, sheets flag, index, and parent, the links lying in that part, and \py!align! set to \py!box_id!; a child box of \py!box_id! whose nodes (node scope and port-scope nodes) all lie in a further part is re-parented to that part's box. It checks nothing; the proof kernel re-checks every precondition of the corresponding inference (\cref{ch:kernel}).
 
 \subsection{Splitting a power and offsetting an index}
 
@@ -1154,13 +1154,13 @@ The builder allocates scale ids and node ids $0,1,2,\ldots$ separately, in call 
 \begin{algorithm}[To the scalable form]\label{alg:diagrams-to-scalable}
 \py!to_scalable(D)!:
 \begin{enumerate}
-\item Raise \py!ScalableGrammarError! for a non-\py!Diagram!. Raise \py!ScalableGrammarError! (\code!cannot translate: ...!) when \py!validate(D)! reports a hard error whose kind name starts with \code!BANGBOX_!, or an \code!UNKNOWN_NODE! or \code!PORT_INDEX_OUT_OF_RANGE! error. Raise \py!ScalableGrammarError! when some box is extended (\code!cannot translate a chain, indexed, pair or copy-scalar box!).
+\item Raise \py!ScalableGrammarError! for a non-\py!Diagram!. Raise \py!ScalableGrammarError! (\code!cannot translate: ...!) when \py!validate(D)! reports a hard error whose kind name starts with \code!BANGBOX_!, or an \code!UNKNOWN_NODE! or \code!PORT_INDEX_OUT_OF_RANGE! error. Raise \py!ScalableGrammarError! when some box is extended (\code!cannot translate a chain, indexed, pair or copy-scalar box!) or has sheets, groups, or an alignment (\code!cannot translate a sheets, grouped or aligned box!).
 \item One scale per box, in id order, with the box's id, the kind \code!COPIES! for a node-scoped box and \code!LEGS! for a port-scoped one, the box's multiplicity, and its parent.
 \item Visit the boxes deepest first (depth = length of the parent chain), ties by id; give each node of a node scope, and each port of a port scope, the first box that claims it. So every node's scale and every port's fan is its innermost box.
 \item Build the scaled nodes in id order and check the forest and membership groups of \py!validate_scalable!; any problem raises \py!ScalableGrammarError!. A wire between nodes of different scales raises \py!ScalableGrammarError! (\code!cannot translate: W crosses a node-scope box!).
 \item Group both boundary lists by \cref{alg:diagrams-group} with each node's \code!COPIES! chain, and keep the wires, the scalar, and the parameter environment.
 \end{enumerate}
-The fields \py!sheets!, \py!groups!, and \py!align! of a plain box have no scale counterpart and are not carried.
+The fields \py!sheets!, \py!groups!, and \py!align! have no scale counterpart, so a box that sets any of them is refused in step~1.
 \end{algorithm}
 
 \begin{algorithm}[From the scalable form]\label{alg:diagrams-from-scalable}
@@ -1185,7 +1185,7 @@ For a diagram $D$ whose node ids and box ids are $0,1,\dots$ without gaps, whose
 \begin{enumerate}
 \item Raise \py!ScalableGrammarError! for a non-\py!ScalableDiagram! and for any structural issue (the five groups above, without the bang-box validation). Start the environment from \py!s.parameters! and override it with \py!assignment!; a non-string name or a value that is not a non-negative \py!int! raises \py!ScalableDomainError!.
 \item Evaluate a scale's value on first use by substituting the environment into its multiplicity and caching the integer; an unresolved symbol raises \py!ScalableDomainError! (\code!scale S multiplicity M has unresolved symbol(s) [...]!).
-\item For each node in id order, enumerate its copy vectors: the lexicographic list of all index tuples $(i_1,\dots,i_r)$ over its \code!COPIES! chain $(s_1,\dots,s_r)$, $0\le i_j<\mathrm{value}(s_j)$; a zero value gives no vector. Lay out the node's ports: each port $p$ with fan width $w_p$ (the product of the values of its fan chain) occupies $w_p$ consecutive legs on its side, at the offset reached so far. Add one plain node per copy vector, with the laid-out dimensions and the node's phase.
+\item For each node in id order, enumerate its copy vectors: the lexicographic list of all index tuples $(i_1,\dots,i_r)$ over its \code!COPIES! chain $(s_1,\dots,s_r)$, $0\le i_j<\mathrm{value}(s_j)$; a zero value gives no vector. Lay out the node's ports: each port $p$ with fan width $w_p$ (the product of the values of its fan chain) occupies $w_p$ consecutive legs on its side, at the offset reached so far. Add one plain node per copy vector, with the laid-out dimensions and the node's phase; a node without a phase vector whose generator's phase is tied to its leg dimension (Z, X) and whose legs all lay out to zero width gets the zero phase vector over its first port's dimension.
 \item For each wire in wire-key order and each copy vector of its first end's node, wire the single leg of each end in that copy.
 \item Expand each boundary recursively: a reference contributes its legs in the current copy vector; a bundle of scale $s$ contributes, for each copy $c=0,\dots,\mathrm{value}(s)-1$, the expansion of its items in the vector extended by $c$.
 \item Set the scalar of $s$ and the parameters of $s$ less every multiplicity symbol. The result has no \bboxes{}.
@@ -1311,7 +1311,7 @@ For each node, in insertion order:
 
 \paragraph{Scopes.} For each box in id order: every node of its node scope must exist (\texttt{BANGBOX\_SCOPE\_UNKNOWN\_NODE}); every port of its port scope, in key order, must resolve (\texttt{BANGBOX\_PORT\_UNKNOWN}), must be a boundary slot (\texttt{BANGBOX\_PORT\_NOT\_BOUNDARY}), and must lie on a side with no maximum whose minimum does not exceed one less than the current leg count (\texttt{BANGBOX\_PORT\_FIXED\_ARITY}), so that every count from one below the current count upward is a legal leg count.
 
-\paragraph{Crossings.} For each box with a live node scope, count the crossing wires per outside node and side, skipping a crossing whose inside port is a link port, tree port, tree parent port, or feed port of the box, whose outside node lies in a pair box over the box or in another member of its alignment group, that belongs to a pair box, or that is a zip wire (\cref{def:diagrams-zip}). For each outside node and side in order of (node id, direction value), the side must have no maximum and a minimum at most the current leg count less the count; otherwise \texttt{BANGBOX\_CROSSING\_FIXED\_ARITY}.
+\paragraph{Crossings.} For each box with a live node scope, count the crossing wires per outside node and side, skipping a crossing whose inside port is a link port, tree port, tree parent port, or feed port of the box, whose outside node lies in a pair box over the box or in another member of its alignment group, or that is a zip wire (\cref{def:diagrams-zip}); a pair box counts no crossing. For each outside node and side in order of (node id, direction value), the side must have no maximum and a minimum at most the current leg count less the count; otherwise \texttt{BANGBOX\_CROSSING\_FIXED\_ARITY}.
 
 \paragraph{Links.} When the diagram has boxes:
 \begin{enumerate}
@@ -1433,7 +1433,7 @@ The initial color of a node is computed from id-independent data only.
 The profile of a diagram under a labeling $\lambda$ of its nodes is the tuple of: the sorted labels; the sorted wires, each the sorted pair of its ends $(\lambda(v),\text{direction},\text{index})$ read under \cref{def:diagrams-leg-symmetry}; the boundary inputs and outputs as ends, in order; the box descriptors sorted by representation; \py!repr(scalar)!; and the parameter items sorted by name. A box descriptor is (tag, chain, sorted scope labels, sorted port-scope ends) followed, when non-empty, by one tuple of: its links as pairs of ends; its left and right ports as sorted (side, label, direction, index); its tree ports as (\code!tree0!, \ldots) with the parent port first; its feed (feed-port end and the tree's sorted scope labels); its alignment (the partner's sorted scope labels); and its groups (each a sorted label tuple).
 \end{definition}
 
-\py!canonical_key(D)! is the first 32 hexadecimal digits of the SHA-256 of \py!repr! of the profile of $D$ under its refined colors. \py!canonical_form(D)! returns that key and, when refinement gives every node its own color, the profile itself (\py!None! otherwise); two diagrams with profiles, compared with the same \py!symmetric_legs!, are isomorphic exactly when their profiles are equal. Both run in trace spans named \code!rewrite.canonical_key!; the caches of box tags, zero-phase digests, node color heads, and placed colors hold at most $2^{16}=65536$ entries each and are emptied when full.
+\py!canonical_key(D)! is the first 32 hexadecimal digits of the SHA-256 of \py!repr! of the profile of $D$ under its refined colors. \py!canonical_form(D)! returns that key and, when refinement gives every node its own color, the profile itself (\py!None! otherwise); two diagrams with profiles, compared with the same \py!symmetric_legs!, are isomorphic exactly when their profiles are equal. \py!canonical_key! runs in a trace span named \code!rewrite.canonical_key!; \py!canonical_form! opens no span; the caches of box tags, zero-phase digests, node color heads, and placed colors hold at most $2^{16}=65536$ entries each and are emptied when full.
 
 \subsection{Isomorphism}
 

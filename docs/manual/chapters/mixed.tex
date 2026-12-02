@@ -31,7 +31,7 @@ whose Choi form is $T$. Two mixed diagrams are equal when their doublings are eq
 
 \begin{signature}
 \py!class MixedError(Exception)!\\
-\py!class MixedDomainError(MixedError)!: a G leg that is neither wired nor on the boundary; an output position out of range; a pair, tree, or fed \bbox{} in a diagram to be doubled; boundary counts that do not compose.\\
+\py!class MixedDomainError(MixedError)!: a G leg that is neither wired nor on the boundary; an output position out of range; a pair, tree, fed, or grouped \bbox{} in a diagram to be doubled, purified, or composed; boundary counts that do not compose.\\
 \py!class Sheet(enum.Enum)!: \py!PLAIN = "plain"!, \py!CONJUGATE = "conjugate"!, \py!DISCARD = "discard"!\\
 \py!@dataclass(frozen=True, slots=True) class Origin!: \py!sheet: Sheet!; \py!node: NodeId!\\
 \py!@dataclass(frozen=True, slots=True) class Doubled!: \py!diagram: Diagram!; \py!origin: Mapping[NodeId, Origin]!\\
@@ -123,12 +123,12 @@ Finally the scalar becomes its conjugate. \py!conj(D)! returns the diagram alone
 \end{algorithm}
 
 \begin{algorithm}[Copying \bboxes{} onto a doubled or assembled diagram]\label{alg:mixed-copy-boxes}
-\py!_copy_boxes(source, target, maps, extra, link_sources=None)! visits the boxes of \py!source! by (depth, id), parents first. A pair, tree, or fed box raises \py!MixedDomainError! (\code!bang box B: a pair, tree or fed box has no doubling!).
+\py!_copy_boxes(source, target, maps, extra, link_sources=None)! visits the boxes of \py!source! by (depth, id), parents first. A pair, tree, or fed box raises \py!MixedDomainError! (\code!bang box B: a pair, tree or fed box has no doubling!), and so does a grouped box (\code!bang box B: a grouped box has no doubling!). After all boxes are copied, a box aligned to a box with a copy has its copy aligned to that copy.
 \begin{enumerate}
 \item A node-scoped box becomes one box over the images of its nodes under every map, plus the extra nodes recorded for any of its nodes; its links are, for every map and its link source (the box of that id in that source diagram), the images of the links whose two ports are mapped; its copy scalar $c$ becomes $c\,\bar c$ when there are two or more maps; multiplicity, parent (the copy of the source parent), cyclic flag, and index are kept.
 \item A port-scoped box becomes one box per map over the images of its ports (none when no port is mapped), each with the source box's multiplicity; its parent is the image of the source parent under the same map when that parent is port-scoped, and the copy of the source parent otherwise.
 \end{enumerate}
-The fields \py!groups!, \py!align!, and \py!sheets! of the source boxes are not carried.
+The \py!sheets! field of the source boxes is not carried.
 \end{algorithm}
 
 With \py!sheets! set, a node-scoped box's boundary slots in the first half of each boundary list (the plain sheet) and those in the second half (the conjugate sheet) form one copy-major block each at instantiation (\cref{ch:diagrams}), so instantiating the doubled diagram gives the doubling of the instantiated diagram.
@@ -204,7 +204,7 @@ Each construction takes a dimension as a \py!Dim!, an \py!int! (concrete), or a 
 \item \py!maximally_mixed(d)!: one G with one output, which is the boundary output, and pure scalar $d^{-1/2}$ (\py!Scalar.dim_power(d, -1, 2)!); the CPM state $\mathrm{id}_d/d$.
 \item \py!dephase(d)!: a phase-free Z spider with one input and two outputs, output~1 wired to a G, input~0 and output~0 on the boundary; the map $\rho\mapsto\sum_k\bra{k}\rho\ket{k}\,\ket{k}\bra{k}$. \py!measure_z(d)! is \py!dephase(d)!: the computational-basis measurement with the outcome forgotten.
 \item \py!measure_x(d)!: the same shape with an X spider; the Fourier-basis measurement $F\circ\mathrm{dephase}\circ F^\dagger$.
-\item \py!outcome(k, d)!: an X spider with one input and no outputs whose phase vector has the rule $\mathrm{INDEX}\cdot k/d$ turns (\py!expand=True!), and scalar $d^{-1/2}$; it is the pure effect $\bra{k}$, since the engine's X effect with these phases is $\sqrt d\bra{k}$. A string $k$ becomes \py!sympy.Symbol(k, integer=True)!. Closed against a state through doubling, it gives the Born probability of outcome $k$.
+\item \py!outcome(k, d)!: an X spider with one input and no outputs whose phase vector has the rule $\mathrm{INDEX}\cdot k/d$ turns (\py!expand=True!), and scalar $d^{-1/2}$; it is the pure effect $\bra{k}$, since the engine's X effect with these phases is $\sqrt d\bra{k}$. A string $k$ becomes the exponent symbol $k$ (integer, nonnegative; \py!_exponent_symbol!). Closed against a state through doubling, it gives the Born probability of outcome $k$.
 \item \py!compose(first, second)!: \py!second! after \py!first!. It raises \py!MixedDomainError! (\code!cannot compose: N output(s) against M input(s)!) when the counts differ; otherwise it copies both diagrams (first, then second), wires the outputs of the first to the inputs of the second in order, takes the first's inputs and the second's outputs, the product of the scalars, the union of the parameter environments (the second's values win), and the \bboxes{} of both (\cref{alg:mixed-copy-boxes}, one map each).
 \item \py!tensor(*parts)!: the parallel composition, with the boundaries concatenated in order, the product of the scalars, the parameter environments merged in order, and the \bboxes{} of every part.
 \end{itemize}

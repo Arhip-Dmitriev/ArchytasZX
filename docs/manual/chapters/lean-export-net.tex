@@ -56,22 +56,29 @@ The kernel's \py!lean! function (\cref{ch:kernel}) calls \py!lean_net.export! fi
 plain \py!Theorem! without a domain restriction, when the semantic export is wanted and no guard
 hypotheses are given. When the returned source contains no line beginning
 \code!axiom unproved_!, the kernel returns it. Otherwise the kernel tries the symbolic export
-(\module{archytaszx.semantics.lean_sym}), and falls back on the network source with its axioms
-when that fails too. The restricted export of the kernel (theorems with a domain) calls
+(\module{archytaszx.semantics.lean_sym}), then the family export
+\py!lean_adder.export_family(lhs, rhs, variables, name)!, and falls back on the network source
+with its axioms when both fail. The restricted export of the kernel (theorems with a domain) calls
 \py!lean_net.export! with the \py!original! argument (\cref{sec:lean-export-net-original}). Other
 modules import internal helpers of this module:
-\module{archytaszx.semantics.lean_sym} uses \py!_Export!, \py!_join!, \py!_paren!, \py!LNet!,
-\py!_tail!, \py!_split_net!, \py!_zero_net! and \py!_norm!;
+\module{archytaszx.semantics.lean_sym} uses \py!_Export!, \py!LNet!, \py!LNode!,
+\py!TABLE_CHUNK!, \py!_head!, \py!_join!, \py!_list!, \py!_norm!, \py!_pairs!, \py!_paren!,
+\py!_perm_to_bijection!, \py!_rename_net!, \py!_split_net!, \py!_tail!, \py!_xk!,
+\py!_zero_net! and \py!_zk!;
 \module{archytaszx.semantics.lean_numeric} uses \py!_head!, \py!_join!, \py!_paren!;
-\module{archytaszx.semantics.lean_refute} uses \py!_port_dim! and other names;
+\module{archytaszx.semantics.lean_refute} uses \py!_Export!, \py!LNet!, \py!LNode!,
+\py!TABLE_CHUNK!, \py!_head!, \py!_incs!, \py!_join!, \py!_klean!, \py!_outcs!, \py!_paren!
+and \py!_port_dim!;
+\module{archytaszx.semantics.refute_check} uses \py!LNet! and \py!_port_dim!;
 \module{archytaszx.semantics.lean_famlink} uses \py!LNet!, \py!LNode!, \py!_head!, \py!_join!,
 \py!_list!, \py!_pairs!, \py!_paren!, \py!_perm_to_bijection!, \py!_rename_net!,
 \py!_split_net!, \py!_tail!, \py!_zero_net! and \py!_zk!;
-\module{archytaszx.semantics.lean_subst} uses \py!LNet! and \py!_head!; and
+\module{archytaszx.semantics.lean_adder} uses \py!_Export!;
+\module{archytaszx.semantics.lean_subst} uses \py!LNet! and \py!_head!; all of these, and
 \module{archytaszx.semantics.prove}, \module{archytaszx.semantics.decide},
 \module{archytaszx.semantics.lean_copyphase}, \module{archytaszx.semantics.lean_chainfam},
 \module{archytaszx.semantics.lean_pairs} and
-\module{archytaszx.semantics.certify_decision} catch \py!NetUnsupported!. In turn, \py!export!
+\module{archytaszx.semantics.certify_decision}, catch \py!NetUnsupported!. In turn, \py!export!
 calls \module{archytaszx.semantics.lean_chainnode} and
 \module{archytaszx.semantics.lean_famlink} when its own run fails
 (\cref{alg:lean-export-net-export}). The exporters of
@@ -475,6 +482,7 @@ Field & Initial & Meaning \\
 \texttt{unproved} & \texttt{[]} & Names of the emitted axioms. \\
 \texttt{scalar\_\allowbreak{}gap} & \texttt{""} & Why the diagrams' own scalars are not compared, if they are not. \\
 \texttt{bund}, \texttt{bund\_\allowbreak{}of} & \texttt{\{\}} & (base index, multiplicity index) to bundle index, and back. \\
+\texttt{bundles} & \texttt{\{\}} & Unused: no code reads or writes it after the constructor. \\
 \texttt{mult\_\allowbreak{}ix} & \texttt{\{\}} & Multiplicity expression text to multiplicity index. \\
 \texttt{mult\_\allowbreak{}names}, \texttt{mult\_\allowbreak{}exprs}, \texttt{mult\_\allowbreak{}bare} & \texttt{[]} & Lean text, sympy expression and
   "is a bare symbol" of each multiplicity index. \\
@@ -1040,8 +1048,9 @@ The diagram has two Z spiders on dimension 2: node 0 with input 0 and outputs 0,
 input 0 and output 0; one wire from output 1 of node 0 to input 0 of node 1; boundary outputs
 (node 0, output 0), (node 1, output 0) and boundary input (node 0, input 0). One
 \code!spider_fusion! step merges them into node 2. The call
-\py!export(kernel.rule(d, step))! returns the following file (macro section omitted; it is the
-text of \cref{sec:lean-export-net-macros} with $U$ $=$ \code!E!).
+\py!export(kernel.rule(d, step))! returns the following file (the header, options and macro section
+of \cref{sec:lean-export-net-file}, with $U$ $=$ \code!E!, and the closing
+\code!end ArchytasZX.Export! omitted).
 
 \begin{center}
 \begin{tikzpicture}[zxd]
@@ -1365,8 +1374,9 @@ the inference's \py!RewriteStep! and $k_e$ its introduced scalar's model (1 with
   (\cref{sec:lean-export-net-lift}).
 \item Label each new node: a port that the step's port mapping hits takes the start label of the
   old port; any other port takes a fresh label per wire of \textit{after} (a port without a wire
-  raises \code!new port !$r$\code! has no wire!). Kind and phase as in the translation; bundled
-  legs moved by \py!_bundle_node! with \py!leg_tails!.
+  raises \code!new port !$r$\code! has no wire!). The kind is read from \py!_KINDS! (not
+  \py!zp_kind!), the dimension and auxiliary index from \py!node_dims! and the kind and phase from
+  \py!kind_ph!; bundled legs moved by \py!_bundle_node! with \py!leg_tails!.
 \item Form the deltas (\cref{sec:lean-export-net-data}).
 \item Call the translator with the context; it returns a \py!_Spec!.
 \item The left summed labels default to the labels of the consumed wires with both ends in the
@@ -2144,8 +2154,11 @@ theorem main_diagrams :
   exact ChainNode.cyclic_every (E d) (fun _ => rfl) (fun _ => rfl) n _ le_rfl
 \end{lstlisting}
 with the names from \py!var! (\py!kernel._var! in \py!export!). The theorem is named
-\textit{name}\code!_diagrams!; the header is the network header with the line
-\code!a chain box carrying one wire against a node box holding it once (ArchytasZX/ChainNode.lean, cyclic_every), for every !$n$.
+\textit{name}\code!_diagrams!; the header comment is
+\code!ArchytasZX proof export over the tensor-network semantics of the ArchytasZX Lean library: every diagram is a Net, every step proved there.!
+followed by
+\code!a chain box carrying one wire against a node box holding it once (ArchytasZX/ChainNode.lean, cyclic_every), for every !$n$,
+and the file has no options and no tactic macros.
 
 \subsection{Two closed chain boxes}\label{sec:lean-export-net-chainfam}
 
@@ -2333,9 +2346,11 @@ new last boundary input $K$; for X the new input is $K$ itself. The box loses it
 \begin{lstlisting}[style=leannet]
 noncomputable def Ψ PARAMS (p : ℕ) : ℕ → ℝ :=
   if p < P then Φ ARGS p else fun k =>
-    (if (Nat.unpair p).1 = P then (s0 : ℝ) else (s1 : ℝ)) *
+    (if (Nat.unpair p).1 = P then SGN0 else SGN1) *
       (((Nat.unpair p).2 : ℝ) * k / d)
 \end{lstlisting}
+  with \code!SGN0!, \code!SGN1! the signs $s$ of the left and right gadget nodes, written
+  \code!(1 : ℝ)! or \code!(-1 : ℝ)!;
   the theorem \code!dimx!, the linked diagrams \code!L0!, \code!L1!, the nodes \code!X0!,
   \code!X1!, \code!G0!, \code!G1 : LDiagram.Gad ...!, \code!W0!, \code!W1 : WF ...!,
   \code!CPh0/1! (rows below $P$ read as the family's), \code!CPx0/1! (row

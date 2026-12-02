@@ -160,7 +160,7 @@ $1,\dots,d-2$ and $x$ at $d-1$. At a symbolic dimension it raises \py!RewriteDom
 \code!"the box (0, ..., 0, x) needs a concrete dimension, got {dim}"!.\\
 \py!unit_vector(index, dim)!: at concrete $d$, with $i=\text{index}\bmod d$, weight $1$ at $i$ when
 $i\ne 0$ and $0$ at every other index of $1,\dots,d-1$; write $u_i$ for it ($u_0=(0,\dots,0)$). At a symbolic
-dimension, the weight rule \py!KroneckerDelta(INDEX, 0 + index)!.
+dimension, the weight rule \py!ModDelta(INDEX - index, d)!.
 \end{signature}
 
 \begin{signature}
@@ -385,8 +385,10 @@ over \py!dim!.
 \py!class UnitIndex(Param)!, \py!UnitIndex(name: str, sign: int = 1)!\\
 Matches $u_{\mathit{sign}\cdot j}$ and binds $j$. At a symbolic dimension it fails. At concrete $d$
 every coefficient at $1,\dots,d-1$ must be $0$ (\py!is_zero!) or simplify to $1$, with at most one
-$1$; the index $i$ of that $1$ (or $0$) gives the binding $(\mathit{sign}\cdot i)\bmod d$, which
-replaces any previous binding of \py!name!. Builds \py!unit_vector(sign * j, dim)!.
+$1$; the index $i$ of that $1$ (or $0$) gives the value $(\mathit{sign}\cdot i)\bmod d$, bound to
+\py!name!, or, when \py!name! is bound, compared with that binding modulo $d$ (no match when they
+differ). Builds \py!unit_vector(sign * j, dim)!. Two \py!UnitIndex! are equal when their names and
+signs are.
 \end{signature}
 
 \begin{signature}
@@ -467,8 +469,9 @@ computed from the matched side; exhaustive search enumerates a match with each
 \begin{definition}[Converse]\label{def:completeness-converse}
 \py!axiom.converse(name)! is the template axiom with the sides swapped, the scalar
 $1/s_{\mathrm{ax}}$ (through \py!_inverse!), the same conditions, \py!concrete_only!, and
-quantifiers, the description followed by \code!" Read right to left."!, and \py!free! set to the
-original's \py!converse_free!. It carries no \py!converse_free!, \py!solve!, or \py!candidates!.
+quantifiers, the description followed by \code!" Read right to left."!, \py!free! set to the
+original's \py!converse_free!, and \py!converse_free! set to the original's \py!free!. It carries no
+\py!solve! or \py!candidates!.
 The template scalars swap sides with the templates, so \cref{eq:completeness-engine-scalar}
 gives the reciprocal engine scalar.
 \end{definition}
@@ -481,8 +484,8 @@ conditions, the quantifiers (leg counts: every quantifier other than \code!d!; d
 \cmplr{zxw_ad}, \cmplr{zxw_bs0}, \cmplr{zxw_bsj}, \cmplr{zxw_ta}, \cmplr{zxw_bzw},
 \cmplr{zxw_aso}, \cmplr{zxw_hd}, \cmplr{zxw_va}, \cmplr{zxw_zv}, \cmplr{zxw_kz}, \cmplr{qf_dzx},
 \cmplr{qf_e}, \cmplr{qf_k0}, \cmplr{qf_bzw}, and \cmplr{qf_s1}. Every other template rule,
-converses included, is manual: only an explicit \azx!apply!, the tactics, and exhaustive search
-use it.
+converses included, is manual: only an explicit \azx!apply! and exhaustive search use it; the
+default tactic moves hold only the automatic rules (\cref{ch:rewriting}).
 
 \providecommand{\cmplhead}[2]{\par\medskip\noindent\textbf{\cmplr{#1}}\quad #2\par\nopagebreak\smallskip}
 
@@ -526,7 +529,7 @@ explicit converse \cmplr{zxw_s1_converse} (\cref{sec:completeness-converses}). Q
 Left: a phaseless Z spider with one input (terminal \code!in!) and one output (terminal
 \code!out!). Right: the bare wire \code!(in, out)!. $\sigma=1$; fixed sides. The generated
 converse \cmplr{zxw_s2_converse} inserts a plain green dot on a wire: one match per host wire,
-and one per boundary port whose node is not a merger or splitter (\cref{ch:rewriting}).
+and one per boundary port whose node is not a discard G (\cref{ch:rewriting}).
 
 \cmplhead{zxw_s2_pink}{[P1] S2 (second part), [P2] S2: the pink dot with two ports is the identity.}
 \cmpleq{\begin{tikzpicture}[zxd]

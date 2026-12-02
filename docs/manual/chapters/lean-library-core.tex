@@ -60,14 +60,15 @@ rev = "v4.35.0"
 
 [[lean_lib]]
 name = "ArchytasZX"
+roots = ["ArchytasZX", "ArchytasZX.Light"]
 \end{lstlisting}
 \item[\file{lake-manifest.json}] Manifest format \code|1.3.0|, \code|packagesDir| =
   \code|.lake/packages|, \code|lakeDir| = \code|.lake|, \code|fixedToolchain| = \code|false|. It pins
   the packages of \cref{tab:lean-core-manifest}; only Mathlib is a direct requirement
   (\code|inherited| = \code|false|), the others come in through Mathlib.
-\item[\file{ArchytasZX.lean}] The root module. It consists of 87 \lean|import| lines and nothing
-  else; the imported modules and their transitive imports make up all 91 modules in
-  \file{archytaszx/lean/ArchytasZX/}.
+\item[\file{ArchytasZX.lean}] The root module. It consists of 144 \lean|import| lines and nothing
+  else; the imported modules and their transitive imports make up 148 of the 149 modules in
+  \file{archytaszx/lean/ArchytasZX/}, all but \texttt{Light}, the library's second root.
 \end{description}
 
 \begin{table}[htbp]
@@ -113,7 +114,7 @@ Each package's \code|configFile| is \code|lakefile.toml|, except Mathlib's, whic
 
 \paragraph{Building.} From \file{archytaszx/lean}, \code|lake build| fetches the pinned packages
 into \file{.lake/packages}, then compiles the default target, the library \code|ArchytasZX|, that is
-the root module and every module it imports. Mathlib's command \code|lake exe cache get|
+its two roots \lean|ArchytasZX| and \lean|ArchytasZX.Light| and every module they import. Mathlib's command \code|lake exe cache get|
 downloads Mathlib's compiled files. An exported proof is a Lean source file whose header imports
 the modules it needs (for example \lean|import ArchytasZX| or \lean|import ArchytasZX.PathSumNetW|).
 The engine's checker \py|check(source, path, timeout=1800)| in
@@ -163,10 +164,11 @@ imports, then a module docstring \code|/-! ... -/| headed by a Markdown title, t
 
 \Cref{tab:lean-core-imports} lists every module of \file{archytaszx/lean/ArchytasZX/} with its
 direct imports, its line count, its number of top-level theorems and of top-level definitions
-(\lean|def|, \lean|abbrev|, \lean|structure|, \lean|inductive|), and the chapter that specifies it.
+(\lean|def|, \lean|abbrev|, \lean|structure|, \lean|inductive|, \lean|instance|; \lean|partial| and
+\lean|unsafe| definitions not counted), and the chapter that specifies it.
 Imports from Mathlib are counted, not named, except in \texttt{Net}, which carries all 43
-Mathlib imports of the foundation. The library has 79{,}883 lines, 3{,}977 top-level theorems and
-1{,}990 top-level definitions. \texttt{Light} has no declarations: it imports the 96 modules that import neither \texttt{Cyclo} nor \texttt{NumField} directly or indirectly; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
+Mathlib imports of the foundation. The library has 84{,}652 lines, 4{,}370 top-level theorems and
+2{,}066 top-level definitions. \texttt{Light} has no declarations: it imports 97 of the 98 modules that import neither \texttt{Cyclo} nor \texttt{NumField} directly or indirectly, all but \texttt{NetRelabel}; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
 of this chapter.
 
 {\small
@@ -224,10 +226,24 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{ExpandFacts} & Digits & 230 & 13 & 2 & C \\
 \texttt{FamBridge} & NetDigits & 268 & 11 & 3 & B \\
 \texttt{FamCheck} & FamBridge & 153 & 8 & 10 & B \\
-\texttt{FamDEqual} & ChainPair, FamEval, PairFam & 135 & 9 & 1 & B \\
+\texttt{FamDEqual} & ChainPair, FamEval, PairFam & 135 & 9 & 2 & B \\
 \texttt{FamDiagram} & OrderK, PairBox & 172 & 8 & 19 & B \\
+\texttt{FamDraperEq} & FamDraperWire, FamFcaEq & 335 & 21 & 1 & B \\
+\texttt{FamDraperExpand} & FamFcaExpand & 476 & 48 & 10 & B \\
+\texttt{FamDraperFam} & FamDraperSpecNet & 67 & 6 & 0 & B \\
+\texttt{FamDraperNet} & FamDraperExpand, FamFcaNet, AdderFamDraperEng & 239 & 19 & 5 & B \\
+\texttt{FamDraperSpec} & FamDraperExpand, FamFcaSpec & 520 & 30 & 19 & B \\
+\texttt{FamDraperSpecNet} & FamDraperSpec, FamDraperEq, FamFcaSpecNet & 679 & 64 & 9 & B \\
+\texttt{FamDraperWire} & FamDraperNet, FamFcaWire & 251 & 16 & 3 & B \\
+\texttt{FamEval} & ChainLabel, BoxFree, AdderFamFcaEng, CopyBridge & 129 & 7 & 1 & B \\
 \texttt{FamExpandEq} & FamDiagram & 68 & 7 & 0 & B \\
-\texttt{FamFcaExpand} & FamExpandEq & 135 & 14 & 4 & B \\
+\texttt{FamFcaEq} & FamFcaWire, ChainLabel, ChainFam, FamEval & 280 & 20 & 0 & B \\
+\texttt{FamFcaExpand} & FamExpandEq & 371 & 42 & 5 & B \\
+\texttt{FamFcaFam} & FamFcaSpecNet & 74 & 7 & 0 & B \\
+\texttt{FamFcaNet} & FamFcaExpand, AdderFamFcaEng & 225 & 22 & 5 & B \\
+\texttt{FamFcaSpec} & FamFcaExpand, ChainForm, PortBox & 407 & 29 & 11 & B \\
+\texttt{FamFcaSpecNet} & FamFcaSpec, AdderFamFcaEng, ChainFam, FamFcaEq & 451 & 44 & 6 & B \\
+\texttt{FamFcaWire} & FamFcaNet & 260 & 23 & 2 & B \\
 \texttt{FamK} & OrderK & 237 & 12 & 1 & B \\
 \texttt{FuseB} & Unfuse & 284 & 14 & 1 & C \\
 \texttt{Gather} & PortBox & 246 & 22 & 1 & C \\
@@ -235,7 +251,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{Hopf} & Bialgebra & 245 & 10 & 0 & C \\
 \texttt{Induct} & NodeBox & 299 & 15 & 5 & B \\
 \texttt{Iso} & Net & 156 & 7 & 5 & C \\
-\texttt{Light} & Net, Iso, Rules, Closed, ZXRules, Bialgebra, Hopf, WRules, WAssoc, WFuse, Connective, WZ, Bundle, Unfuse, FuseB, SymNet, SymChunk, SymHint, SymF2, SymF2Chain, SymF2Bridge, DiagramBridge, Port, Assume, Completeness, Weights, Diagram, Expand, Bridge, ChainBox, Elim, Digits, ExpandFacts, Relabel, PortBox, Gather, Split, NodeBox, Induct, BoxFree, Positional, Tower, NodeVal, NodeBridge, Pin, NetDigits, FamBridge, FamCheck, Order, OrderK, FamK, BoxedBridge, Linked, LinkedPeel, LinkedSlide, LinkedRegroup, LinkedSplit, LinkedForm, LinkedGhost, LinkedSplice, LinkedFirst, LinkedDropX, LinkedRead, Mixed, ChainInduct, ChainLink, ChainEvery, Periodic, PeriodicChain, ChainMixed, ChainLabel, ChainForm, ChainBridge, ChainFam, ChainPair, TreeInduct, PhaseMap, ChainNode, PairBox, PairNet, PairEval, PairFam, AdderFam, PairSum, Sym, SymCanon, SymNorm, AdderFamEnv, FamDiagram, FamDraperExpand, FamDraperSpec, FamExpandEq, FamFcaExpand, FamFcaSpec, LinkedMerge, LinkedPair & 105 & 0 & 0 & B \\
+\texttt{Light} & Net, Iso, Rules, Closed, ZXRules, Bialgebra, Hopf, WRules, WAssoc, WFuse, Connective, WZ, Bundle, Unfuse, FuseB, SymNet, SymChunk, SymHint, SymF2, SymF2Chain, SymF2Bridge, DiagramBridge, Port, Assume, EqualLabs, Completeness, Weights, Diagram, Expand, Bridge, ChainBox, Elim, Digits, ExpandFacts, Relabel, PortBox, Gather, Split, NodeBox, Induct, BoxFree, Positional, Tower, NodeVal, NodeBridge, Pin, NetDigits, FamBridge, FamCheck, Order, OrderK, FamK, BoxedBridge, Linked, LinkedPeel, LinkedSlide, LinkedRegroup, LinkedSplit, LinkedForm, LinkedGhost, LinkedSplice, LinkedFirst, LinkedDropX, LinkedRead, Mixed, ChainInduct, ChainLink, ChainEvery, Periodic, PeriodicChain, ChainMixed, ChainLabel, ChainForm, ChainBridge, ChainFam, ChainPair, TreeInduct, PhaseMap, ChainNode, PairBox, PairNet, PairEval, PairFam, AdderFam, PairSum, Sym, SymCanon, SymNorm, AdderFamEnv, FamDiagram, FamDraperExpand, FamDraperSpec, FamExpandEq, FamFcaExpand, FamFcaSpec, LinkedMerge, LinkedPair & 106 & 0 & 0 & B \\
 \texttt{Linked} & Relabel & 515 & 10 & 23 & S \\
 \texttt{LinkedDropX} & LinkedGhost & 302 & 14 & 4 & S \\
 \texttt{LinkedFirst} & LinkedSplice & 656 & 42 & 7 & S \\
@@ -250,7 +266,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{LinkedSplice} & LinkedGhost, LinkedPeel & 1267 & 58 & 24 & S \\
 \texttt{LinkedSplit} & LinkedPeel, Iso & 1812 & 86 & 15 & S \\
 \texttt{Mixed} & Closed & 210 & 16 & 3 & C \\
-\texttt{Net} & 43 Mathlib & 480 & 20 & 40 & C \\
+\texttt{Net} & 43 Mathlib & 482 & 20 & 40 & C \\
 \texttt{NetDigits} & Pin & 244 & 6 & 2 & C \\
 \texttt{NetRelabel} & EqualLabs, Iso & 81 & 4 & 2 & C \\
 \texttt{NodeBox} & Split & 1440 & 85 & 7 & B \\
@@ -602,9 +618,9 @@ in base $d^{\prod_c\mu}$, least significant first, and each digit splits further
 \item \lean|bundled μ d vs cs| keeps the first $|vs|-|cs|$ values and replaces the last $|cs|$ by
   \lean|tailVals μ d (last values) cs|.
 \item \lean|Kind.outCs k n| and \lean|Kind.inCs k n| are the chains of the $n$ outputs, inputs of a
-  copied generator: for \lean|XB co _| the outputs get $n-|co|$ empty chains then \lean|co|, for
-  \lean|WB cs| likewise with \lean|cs|, for \lean|ZB cs| the inputs get $n-|cs|$ empty chains then
-  \lean|cs|, for \lean|Bun m b| every chain of \lean|b| gets \lean|m| prepended, and every other
+  copied generator: for \lean|XB co ci| the outputs get $n-|co|$ empty chains then \lean|co| and
+  the inputs $n-|ci|$ empty chains then \lean|ci|, for \lean|WB cs| the outputs likewise with
+  \lean|cs|, for \lean|ZB cs| the inputs likewise with \lean|cs|, for \lean|Bun m b| every chain of \lean|b| gets \lean|m| prepended, and every other
   case gives $n$ empty chains.
 \item \lean|copyLegs μ d i cs vs| is \lean|zipWith (fun c v => digit (d ^ (c.map μ).prod) i v) cs vs|:
   digit $i$ of each value in base $d$ to the multiplicities of its chain.
@@ -646,7 +662,8 @@ $d=$ \lean|E.dimv n.dim|, $o=$ \lean|n.outs.map σ|, $i=$ \lean|n.ins.map σ|, i
 and \lean|S| with $o=(a,b)$, $i=(k)$ is $\mathrm{tB}(d,\mathrm{dimv}(n.ph),k,a,b)$; every other arity
 of \lean|B| or \lean|S| is $0$. So for \lean|B| and \lean|S| the field \lean|dim| indexes the first
 factor dimension $s$ and \lean|ph| the second factor dimension $t$; the product leg has dimension
-$st$. Copies of a binder or splitter (\lean|Bun m B|) evaluate to $0$.
+$st$. Copies of a binder or splitter (\lean|Bun m B|) evaluate to $0$ when $\mu(m)>0$ (the empty
+product $1$ when $\mu(m)=0$).
 \end{definition}
 
 \subsection{Evaluation and equality}\label{sec:lean-core-net-eval}
@@ -1049,8 +1066,8 @@ reverse, for $o,i<d$), \lean|antipode_iff| ($(j+a)\bmod d=0\iff j=(d-a)\bmod d$ 
   $\langle I,[x],[y],dz,0\rangle$ with $\{x,y\}=\{o,i\}$ in either order; $w\ne o$, $w\ne i$;
   \lean|triangle'| has $\mathtt{Ti}$ first: $[\langle Ti,[w],[i]\rangle,\langle T,[o],[w]\rangle]$.
 \item[fourier4] Four Fourier boxes in series $a\to w_1\to w_2\to w_3\to b$, summed $[w_1,w_2,w_3]$,
-  are $\langle Z,[b],[a],dz,c\rangle$ with $c$ phaseless ($F^4=\mathrm{id}$), scalars $1,1$; all six
-  labels distinct as listed in the hypotheses.
+  are $\langle Z,[b],[a],dz,c\rangle$ with $c$ phaseless ($F^4=\mathrm{id}$), scalars $1,1$; $w_1,w_2,w_3$
+  distinct and different from $a$ and $b$, $a,b\in\mathit{iface}$.
 \end{description}
 
 \subsection{\texttt{Bialgebra}}
@@ -1252,7 +1269,7 @@ Definition & Paper entry & Equality \\
 phases $jk/d$ turns. \lean|paperD_eq| ($d>0$): $\sum_{k<d}F[o,k]F[k,i]=\mathrm{paperD}(d,o,i)$.
 Helpers: \lean|prod_indicator|, \lean|prod_fou_out|, \lean|prod_fou_in| (the products of $F$ entries
 divided, not multiplied, by powers of $\sqrt d$). The docstring of \texttt{Paper} refers the scalars
-of this translation to section 2 of the engine's completeness document.
+of this translation to the completeness chapter of this manual (\cref{ch:completeness}).
 
 \subsection{\texttt{Weights}: rules through coefficient vectors}\label{sec:lean-core-weights}
 
@@ -1408,7 +1425,11 @@ output $u<d$); \lean|tW_cons'|; \lean|wPairSum|, \lean|wPairSum_zero|, \lean|wPa
 with a phaseless pink state, effect summed over $a$: $\sqrt r\,[K=V]$); \lean|wPinkSum|,
 \lean|wMultPinkVal| (W node into gadgets into a pink dot, as a character sum); \lean|prod_om_pow|,
 \lean|prod_vConst|, \lean|vConst_pow| ($\mathrm{vConst}\cdot\sqrt d^{\sum|c.2.1|}=\sqrt d$),
-\lean|vConst_congr|, \lean|vF_congr|; list facts \lean|zip_map_self|, \lean|prod_mapIdx_const|,
+\lean|vConst_congr|, \lean|vF_congr|; \lean|multiplier_reads| (the multiplier reads
+$a{::}b{::}ws$); \lean|zhdChainVal| (the \lean|ZhdC| analogue of \lean|hdChainVal|);
+\lean|MixL.val_nodes| (a mixed leg's product: the pink dot at $a$ times the binder or splitter
+entry); \lean|mix3_ok| (the three-leg form of \lean|mix_ok| under \lean|Mix3OK|);
+\lean|prod_zip_pin| (a product over paired labels with every first label set to $v$); list facts \lean|zip_map_self|, \lean|prod_mapIdx_const|,
 \lean|sum_map_range|, \lean|flatMap_single_snd|, \lean|perm_map_flatMap|, \lean|prod_flatMap'|,
 \lean|prod_ind|, \lean|prod_ite_all|, \lean|prod_map_mul3|, \lean|sum_ind_count|,
 \lean|sum_list_comm|, \lean|filter_single_sum|, \lean|length_filter_fst|, \lean|sum_map_mod|,
@@ -1544,10 +1565,11 @@ holds it as its purification, as in the mixed-state completeness of
 \begin{definition}
 \begin{lstlisting}[style=leancore]
 structure MNet where
-  net : Net          -- the purification
-  env : List ℕ       -- the boundary labels its discards end
+  net : Net
+  env : List ℕ
   deriving DecidableEq, Repr
 \end{lstlisting}
+\lean|net| is the purification and \lean|env| the boundary labels its discards end.
 \lean|envSum D ls f σ σ'| sums over a value $j<D(l)$ for each $l\in ls$, written into both
 assignments:
 $\mathrm{envSum}(D,[\,],f,\sigma,\sigma')=f(\sigma,\sigma')$ and
@@ -1835,15 +1857,17 @@ label out of the factors containing it.
 \begin{definition}[Factor tables]
 \begin{lstlisting}[style=leancore]
 inductive FT where
-  | leaf : Terms → FT          -- a formal sum
-  | nil  : FT                  -- end of a level
-  | cons : FT → FT → FT        -- the subtable of the next value, then the rest
+  | leaf : Terms → FT
+  | nil : FT
+  | cons : FT → FT → FT
   deriving DecidableEq, Repr
 structure Fac where
-  scope : List ℕ               -- one level per label
+  scope : List ℕ
   table : FT
   deriving DecidableEq, Repr
 \end{lstlisting}
+A \lean|leaf| holds a formal sum; a level is a chain of \lean|cons| cells, one subtable per value of
+its label, ending in \lean|nil|. A factor's table has one level per label of its scope.
 \lean|FT.node cs| builds a level from the subtables $cs$; \lean|FT.child T k| is the $k$-th subtable
 (\lean|leaf []| when absent); \lean|FT.get σ ls T| reads the levels at the labels $ls$ in order and
 returns the leaf's terms ($[\,]$ when the shape does not match). \lean|Fac.at D F σ| is
@@ -2199,8 +2223,10 @@ a boundary port).
   distinct, and wire ends have equal dimension index.
 \end{itemize}
 \lean|sumOver_map_on|, \lean|pins_iff|, \lean|lookup_of_mem|, \lean|value_wire|, \lean|value_bnd| lead
-to \lean|evalG_eq|: under the conditions of \lean|checkC| and in-range slots, the constrained sum
-equals the sum over wire values of \lean|Diagram.eval|.
+to \lean|evalG_eq|: when the wire ends and boundary ports are a permutation of the distinct legs,
+$\delta$ agrees on the two ends of every wire, $nv(n,\cdot)$ reads only $n$'s legs, and the slots
+are in range, the constrained sum equals the sum over a value below $\delta$ on every wire of
+$\prod_n nv(n,\mathrm{value}\,\sigma\,\tau)$, the form of \lean|Diagram.eval|.
 
 \subsection{\texttt{Digits}: digit sums}
 
@@ -2237,7 +2263,7 @@ keeps dimensions, the slots read alike, and pins and products agree under $\rho$
   (consecutive blocks of widths $w$ fill $[0,\mathrm{wsum}\,w\,n)$), \lean|find?_unique|,
   \lean|find?_none|; \lean|walk_eq| and the predicate \lean|ChainOK D pr start L| (every box of $L$ is
   in $D$ and satisfies $pr$; every box of $D$ satisfying $pr$ whose parent is $start$ or a box of $L$ is
-  in $L$; box $i$'s parent is $start$ for $i=0$, else box $i-1$; the starts are distinct), with
+  in $L$; box $i$'s parent is $start$ for $i=0$, else box $i-1$; $start$ and the ids of $L$ are distinct), with
   \lean|ChainOK.length_le|, \lean|ChainOK.walk| (\lean|walk| returns $L$), \lean|filter_last|,
   \lean|ChainOK.transport|; \lean|shiftPos_eq|, \lean|growSide_length|, \lean|side_grow|,
   \lean|legs_grow| (a grown node's legs are the \lean|growImg| images of its legs).
@@ -2393,6 +2419,8 @@ noncomputable def tensor (E : Env) : Kind → ℕ → ℕ → List ℕ → List 
   | .XB co ci, d, ph, os, is => tX d (E.phase ph) (bundled E.mult d os co) (bundled E.mult d is ci)
   | .WB cs, d, _, os, [w] => tW d (bundled E.mult d os cs) w
   | .ZP _ _ c, d, _, os, is => tP d c (os ++ is)
+  -- Plain `.B`, `.S` and `Bun m .B`, `Bun m .S` are outside this model and give `0`:
+  -- `val` gives the binder and splitter entries, and no exported net bundles them.
   | .Bun m b, d, ph, os, is => ((List.range (E.mult m)).map fun i =>
       tensor E b d ph (copyOuts E b d i os) (copyIns E b d i is)).prod
   | _, _, _, _, _ => 0

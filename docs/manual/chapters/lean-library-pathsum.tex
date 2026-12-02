@@ -675,10 +675,10 @@ $\textnormal{\texttt{normP M}}(\text{the phase terms containing a digit}) = \tex
 \[
 \{fs\mathbin{+\!\!+}(\text{path after } ds),\ (\text{phase terms free of } ds)\mathbin{+\!\!+}\textnormal{\texttt{dyNew M fs bs}},\ \text{cons},\ \text{rows}\}.
 \]
-\begin{theorem}[\textnormal{\texttt{dyadic\_\allowbreak{}core}}, \textnormal{\texttt{dyadic\_\allowbreak{}sound}}, \textnormal{\texttt{dyadicB\_\allowbreak{}sound}}]
+\begin{theorem}[\textnormal{\texttt{dyadic\_\allowbreak{}core}}, \textnormal{\texttt{dyadicB\_\allowbreak{}sound}}]
 If $|bs|=|ds|$, $2^{|ds|}\mid\textnormal{\texttt{pn \ensuremath{\tau} S}}\iff\forall b\in bs,\ \textnormal{\texttt{fz \ensuremath{\tau} b}}=0$ for every $\tau$,
-and \textnormal{\texttt{dyRest M ds S fs bs s}}, then the value is unchanged. \textnormal{\texttt{dyadic\_\allowbreak{}sound}} and
-\textnormal{\texttt{dyadicB\_\allowbreak{}sound}} derive the divisibility fact from \textnormal{\texttt{dy\_\allowbreak{}bits}} and \textnormal{\texttt{bits\_\allowbreak{}iff}}. The
+and \textnormal{\texttt{dyRest M ds S fs bs s}}, then the value is unchanged.
+\textnormal{\texttt{dyadicB\_\allowbreak{}sound}} derives the divisibility fact from \textnormal{\texttt{bits\_\allowbreak{}iff}}. The
 proof evaluates the sum over the digits as \textnormal{\texttt{dyProd}} (\textnormal{\texttt{bsum\_\allowbreak{}dy}}) and the sum over the fresh
 variables as $\prod_j 2[\textnormal{\texttt{fz \ensuremath{\tau} b\_\allowbreak{}j}} = 0]$ (\textnormal{\texttt{bsum\_\allowbreak{}new}}, \textnormal{\texttt{prod\_\allowbreak{}ite}}).
 \end{theorem}

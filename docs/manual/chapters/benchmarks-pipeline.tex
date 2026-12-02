@@ -1478,7 +1478,7 @@ counterexample speaks).
 \item The table's lines (\cref{alg:bench-table-equal}) show it equal: \code{True}.
 \item A gate kind (\code{wrong_phase}, \code{missing_gate}, \code{swapped_control_target}):
   \code{None} when the edited gate differs between the unrolled probe $n$ and the next 3 domain
-  $n$; \code{True} when the gate is trivial at the point (\cref{alg:bench-gate-trivial}).
+  $n$, or when a dropped \py!ZPhase!/\py!XPhase! with a rule has more than 4096 levels; \code{True} when the gate is trivial at the point (\cref{alg:bench-gate-trivial}).
 \item \code{off_by_one_n}: \code{False}.
 \item A doubling counterexample of method \code{entry}: \code{None}. Otherwise \code{False}.
 \end{enumerate}
@@ -1505,8 +1505,8 @@ non-rational value means not trivial). With sizes $D_i$:
   one-level wire, or, for an entry edit, whose edited level (the least entry key, else 1) is at
   least $D$; a CX or CZ on two wires of equal size $D$ with $D \mid 2s$.
 \item \code{missing_gate}: an $X^a$ or $Z^a$ with $a$ an integer divisible by $D$; a
-  \py!ZPhase!/\py!XPhase! whose phase is an integer at every level $k<D$ (rule) or at every entry
-  key below $D$ (entries), only for $D\le4096$; a CX, CZ (equal sizes), or $F$ with $D=1$.
+  \py!ZPhase!/\py!XPhase! whose phase is an integer at every level $k<D$ (rule, only for
+  $D\le4096$) or at every entry key below $D$ (entries, any $D$); a CX, CZ (equal sizes), or $F$ with $D=1$.
 \item \code{swapped_control_target}: a CX with some wire of one level.
 \end{itemize}
 \end{algorithm}
@@ -1711,10 +1711,10 @@ and skip it; otherwise one unit per tool on the $F$ instance. A unit's id is
 \end{algorithm}
 
 \begin{algorithm}[Stale units]\label{alg:bench-stale}
-A logged unit record is stale, and its unit runs again, when it lacks \code{differs_checked}
-and either (a) its tool is check-once and its \code{K} is not 1, or it has no
-\code{check_phase} and the adapter's \code{symbolic_covered} refuses the subject; or (b) it is
-an $F$ unit with a logged concrete run at a point where the pair does not differ.
+A logged unit record is stale, and its unit runs again, when (a) its tool is check-once and
+its \code{K} is not 1, or it has no \code{check_phase} and the adapter's \code{symbolic_covered}
+refuses the subject; or (b) it lacks \code{differs_checked} and is an $F$ unit with a logged
+concrete run at a point where the pair does not differ.
 \end{algorithm}
 
 \subsection{The unit schedule}

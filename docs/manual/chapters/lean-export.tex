@@ -2933,8 +2933,9 @@ the point) leaves the encoding-level file above.
 \lexpy!MAX_POINTS! of the size-ordered grid) giving every multiplicity a value, each diagram is
 instantiated (\lexpy!instantiate_symbol! for each multiplicity its \bboxes read, substitution of the
 multiplicities its scalar, phases or port dimensions still carry, \lexpy!expand_concrete_boxes!), a
-closed scalar holding $\exp$ is replaced by its cosine form when that is equal and free of
-$\exp$ and $\cos$ (\lexpy!_close_scalar!), a pair with \bboxes left is skipped, and
+closed scalar holding $\exp$ is replaced by its cosine form, expanded and simplified, when that
+expansion is free of $\exp$ and $\cos$, else by the simplified cosine form when that is equal and
+free of both (\lexpy!_close_scalar!), a pair with \bboxes left is skipped, and
 \lexpy!export_refutation! is called on the pair with the remaining point and, at the given point
 only, with \lexcode!index!. The header gains the line \lexcode!the families instantiated at n = 3!.
 Failure everywhere raises the first error or \lexcode!no sample point instantiates both families!.
@@ -4099,7 +4100,7 @@ each reading of a node (port) of $B$, $(\mathit{cp}(x), \mathit{cb}(y), k + u, m
 when $x$ lies at depth 0 in $y$, else $0$.
 
 \paragraph{Readings and alignment.} \lexpy!_seed(ds, tables, names)! numbers, per diagram and node,
-every port dimension reading none of \lexcode!names! and every phase (\lexpy!repr(phase)!) with no free
+every port dimension reading none of \lexcode!names! and every phase (\lexpy!_phase_key(phase)!) with no free
 symbol among them, then the empty text. \lexpy!_readings(d, skip, tables)! is as in
 \cref{sec:lean-export-readings} except that each entry is $(x, y, 0, m)$ with $m$ the multiplicity
 index of $y$, the readings of boxes in \lexcode!skip! are left out, and each rejection returns
@@ -4115,7 +4116,7 @@ walks between the prefix and the innermost box; both nonempty gives \lexpy!None!
 nonempty the ends swap;
 \item with $n = |\mathit{walk}_b|$, $\mathit{perm}_i = i$ for $i < k$, $i + 1$ for $k \le i < n-1$
 and $k$ for $i = n - 1$;
-\item each box of $d_b$ becomes a port box of $p$, ids from \lexcode!base!, the first with parent
+\item each box of $d_b$ becomes a port box of $p$, ids from \lexcode!base! or, when larger, one past the largest node box id, the first with parent
 $a$'s innermost box and each next with the previous port box as parent.
 \end{enumerate}
 \lexpy!_xlinked(d, tables, skip)! is \lexpy!_readings!, \lexpy!_strip!, \lexpy!linked! and \lexpy!_aligned(D, gone, 1000)!;
@@ -4207,7 +4208,7 @@ $R_0$ = \lexpy!_xlinked(after, tables, {bid} | tops)!; \lexpy!LinkedUnsupported!
 $B$ with each scope in order. \lexpy!_appended(R0, B | copies, copies)! and \lexpy!_renamed! give $R$
 and the leg map \lexcode!rn!; $R$'s ids must be $L$'s plus the copies.
 \item Multiplicity indices $m_c$ of $c\cdot h$ for $c = 1..b$; the old multiplicity's index must be
-$m_b$. Each node of $B$ must keep its phase in \lexcode!after!; a node whose phase reads the index
+$m_b$. Each node of $B$ must be in \lexcode!after! and keep its phase there; a node whose phase reads the index
 (and has no other \lexcode!cph! reading) gets $(x, \mathit{bid}, 0, m_1)$; its copy in the $c$-th new
 box must carry the phase with the index replaced by that box's index symbol (\lexpy!_symbol_in!)
 plus $c h$, and then takes $x$'s phase index. $R$'s nodes are ordered as $L$'s followed by the
