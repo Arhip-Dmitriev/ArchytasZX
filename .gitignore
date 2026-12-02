@@ -70,3 +70,10 @@ FULL_PLAN.txt
 Random_crap/
 .lia.cache
 .nia.cache
+
+# local benchmark run outputs
+benchmarks/results/raw/
+benchmarks/results/configs/
+benchmarks/results/environment/
+benchmarks/results_zaratan/
+benchmarks/prelim_*
