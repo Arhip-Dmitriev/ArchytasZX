@@ -531,6 +531,14 @@ def test_rg_cert_accepts_a_residual_with_no_label_to_split() -> None:
     assert got[1] == () and got[2] == ((0, S._NO_CERT),)
 
 
+def test_rg_cert_accepts_a_residual_pinned_by_its_last_unit_of_fuel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(S, "RG_FUEL", 1)
+    got = S.rg_cert(_pinned_out(), {})
+    assert got is not None and got[0] == 1
+
+
 def test_a_rational_table_is_matched_by_ptok() -> None:
     from types import SimpleNamespace
 

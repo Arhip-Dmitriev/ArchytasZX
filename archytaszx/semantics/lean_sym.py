@@ -1283,7 +1283,7 @@ def rg_cert(e: Sequence[STm], ranges: Mapping[int, int]) -> RgCert | None:
     pinned, fuel = [], 1
     for t in e:
         u, k = _pin_count(t)
-        if u[1] or k >= RG_FUEL:
+        if u[1]:
             return None
         pinned.append(u)
         fuel = max(fuel, k)
