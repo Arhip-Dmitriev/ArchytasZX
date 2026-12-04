@@ -830,7 +830,7 @@ theorem equal_symF (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Flo
     (N : ℕ) (cert : FzCert)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N0 N1 : Net) (S0 S1 : List STm) (s0 s1 : ℂ)
     (hs0 : s0 = exDen ρ (fun _ => 0) S0) (hs1 : s1 = exDen ρ (fun _ => 0) S1)
     (h : symCheckF N cert fl dt pt rl labs IX N0 N1 S0 S1 = true) : Equal E s0 N0 s1 N1 := by
@@ -840,12 +840,12 @@ theorem equal_symF (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Flo
   have hp : N0.bnd.Perm N1.bnd := List.isPerm_iff.1 hperm
   rcases hrest with hb | hf
   · exact equal_of_checkF E ρ hρ fl hfl N cert _ N0 N1 S0 S1 s0 s1
-      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hL N0 e hc0 ht σ hσ)
-      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hL N1 e hc1 ht σ hσ)
+      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N0 e hc0 ht σ hσ)
+      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N1 e hc1 ht σ hσ)
       hp hk0 hk1 hs0 hs1 hb
   · exact equal_of_checkF E ρ hρ fl hfl N cert _ N0 N1 S0 S1 s0 s1
-      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hL N0 e hc0 ht σ hσ)
-      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hL N1 e hc1 ht σ hσ)
+      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N0 e hc0 ht σ hσ)
+      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N1 e hc1 ht σ hσ)
       hp hk0 hk1 hs0 hs1 hf
 
 end ArchytasZX.Sym

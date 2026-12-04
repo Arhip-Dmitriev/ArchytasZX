@@ -2608,12 +2608,13 @@ def cp_data(r: tuple[DMon, tuple[int, ...]] | None) -> CpData | None:
 
 
 def cp_row(big_d: int, q: CpData) -> list[tuple[int, CMon, sp.Expr]]:
-    """``cpRow``: the entries off multiples of the modulus, each phase with its value."""
+    """``cpRow``: the entries off multiples of the modulus, each phase with its value reduced
+    mod 1."""
     out = []
     for j in range(big_d):
         n = cp_num(q, j)
         if _emod(n, q[1]):
-            out.append((j, ph_c(Fraction(n, q[1]), ()), sp.Rational(n, q[1])))
+            out.append((j, ph_c(Fraction(n, q[1]), ()), sp.Rational(n % q[1], q[1])))
     return out
 
 
@@ -2684,21 +2685,19 @@ def cp_terms(
     return [(k, ((s, d), (x, (q[3], ())), (y, (q[3], ()))), ds + (delta,), ps + (phase,))]
 
 
-def cp_chk(
-    d: DMon,
-    pt: Sequence[tuple[int, CMon]],
-    q: CpData,
-    s: int,
-    ds: tuple[Fac, ...],
-    ps: tuple[Fac, ...],
-) -> bool:
+def cp_n(q: CpData) -> int:
+    """``cpN``."""
+    return q[3] if q[0] == 1 else q[3] * q[3]
+
+
+def cp_chk(d: DMon, q: CpData, s: int, ds: tuple[Fac, ...], ps: tuple[Fac, ...]) -> bool:
     """``cpChk``."""
-    if not (dm_const(d) and d[0] > 0 and pt_ok_cp(d[0], q, pt)):
+    if not (dm_const(d) and d[0] > 0 and q[1] > 0 and cp_n(q) == d[0]):
         return False
     if q[0] == 1:
         return True
     x = CP_BASE + 2 * s
-    return q[3] * q[3] == d[0] and not any(fac_has(x, f) or fac_has(x + 1, f) for f in (*ds, *ps))
+    return not any(fac_has(x, f) or fac_has(x + 1, f) for f in (*ds, *ps))
 
 
 def spider_c(
@@ -2712,7 +2711,7 @@ def spider_c(
 ) -> list[STm]:
     """``spiderC``."""
     q = cp_data(r)
-    if q is not None and cp_chk(d, pt, q, s, ds, ps):
+    if q is not None and cp_chk(d, q, s, ds, ps):
         return cp_terms(k, d, s, q, ds, ps)
     return spider(k, d, s, pt, ds, ps + r_f(s, r))
 
@@ -2943,7 +2942,7 @@ def fold_bzs(
         and big[0] == d[0] * d[0]
         and q[0] == 2
         and q[3] == d[0]
-        and pt_ok_cp(big[0], q, pt(n2[4]))
+        and q[1] > 0
     ):
         return None
     dels = ((d, ip_sub(ip_v(a1), ip_v(a))), (d, ip_sub(ip_v(b1), ip_v(b))))
@@ -3047,7 +3046,11 @@ def node_chk(
     ph: int,
 ) -> bool:
     d = dt(dim)
-    return d[0] != 0 and all(j < dm_den(d, lambda i: flv(fl, i)) for j, _ in pt(ph))
+    bound = dm_den(d, lambda i: flv(fl, i))
+    q = cp_data(getattr(pt(ph), "rule", None))
+    if q is not None:
+        return d[0] != 0 and cp_n(q) <= bound
+    return d[0] != 0 and all(j < bound for j, _ in pt(ph))
 
 
 def net_chk(
@@ -3948,15 +3951,15 @@ class _SymExport:
                     m = math.lcm(m, v.denominator)
                 zero = Fraction(0)
                 d = math.isqrt(big_d)
-                cands = [(1, m, int(turns.get(1, zero) * m) % m, 0)]
+                cands = [(1, m, int(turns.get(1, zero) * m) % m, big_d)]
                 if d * d == big_d and d > 1 and all(kind == "Z" for kind, _, _ in uses[p]):
                     cands.append((2, m, int(turns.get(d + 1, zero) * m) % m, d))
                 for q in cands:
-                    if cp_chk(dm, pairs, q, OFF, (), ()):
+                    if pt_ok_cp(big_d, q, pairs) and cp_chk(dm, q, OFF, (), ()):
                         self.rules[p] = (CP_MARK, q)
+                        self.pt[p] = cp_row(big_d, q)
                         if big_d > CP_ROW_MIN:
                             self.cp_rows[p] = (big_d, q)
-                            self.pt[p] = cp_row(big_d, q)
                         marked = True
                         break
         return marked
@@ -4453,7 +4456,7 @@ class _SymExport:
         )
         return (
             f"{lemma} {envt} {self.rho} {self.hr} FL {self.call('flOK')}{fzargs} DT PT RL labs IX "
-            f"{self.call('envD', ks)} {self.call('envP', ks)} rfl {n0} {n1} {a0} {a1} _ _ "
+            f"{self.call('envD', ks)} {self.call('envP', ks)} cpOK rfl {n0} {n1} {a0} {a1} _ _ "
             f"{self.call(l0)} {self.call(l1)} {g or chk}"
         )
 
@@ -4694,6 +4697,25 @@ class _SymExport:
             f"* rV {rho} (RL ph) j "
             f":= by\n  intro ph j\n  rcases ph with {' | '.join(['_'] * (nr + 1))}\n"
             + "\n".join("  " + line for line in ph_lines)
+        )
+        cp_lines = []
+        for p in range(nr):
+            rule = self.rules[p] if p < len(self.rules) else None
+            cq = cp_data(rule)
+            if cq is None:
+                cp_lines.append(f"· rw [show cpData (RL {p}) = none by decide] at h\n    cases h")
+                continue
+            qt = f"(({cq[0]}, {cq[1]}, {cq[2]}, {cq[3]}) : ℕ × ℕ × ℤ × ℕ)"
+            close = "rfl" if p in getattr(self, "cp_rows", {}) else "decide +kernel"
+            cp_lines.append(
+                f"· obtain rfl := Option.some.inj ((show cpData (RL {p}) = some {qt} by decide)"
+                f".symm.trans h)\n    {close}"
+            )
+        cp_lines.append("· simp [RL, cpData] at h")
+        decls.append(
+            "theorem cpOK : CpOK PT RL := by\n  intro ph q h\n"
+            f"  rcases ph with {' | '.join(['_'] * (nr + 1))}\n"
+            + "\n".join("  " + line for line in cp_lines)
         )
         hr = self.hr
         for side, sm, st in (("0", self.m0, self.s0t), ("1", self.m1, self.s1t)):

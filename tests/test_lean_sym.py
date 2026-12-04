@@ -705,3 +705,16 @@ def test_a_chunked_table_without_a_rule_is_read_by_tab_phc() -> None:
     text = lean_sym._SymExport.ph_proof(fake, 1, row, "E", "ρ", "GS")
     assert f"exact tab_phC ρ PT0 {TABLE_CHUNK} " in text, text[:300]
     assert "by_cases" not in text
+
+
+def test_a_compact_table_is_checked_from_its_data_not_its_stored_entries() -> None:
+    from archytaszx.semantics import lean_sym
+
+    q = (2, 784, 783, 28)
+    assert lean_sym.cp_n(q) == 784 and lean_sym.cp_n((1, 5, 2, 7)) == 7
+    assert lean_sym.cp_chk((784, ()), q, 0, (), ())
+    assert not lean_sym.cp_chk((785, ()), q, 0, (), ())
+    row: Any = lean_sym.PhRow([(1, None)])
+    row.rule = (lean_sym.CP_MARK, q)
+    assert lean_sym.node_chk([], lambda _i: (784, ()), lambda _p: row, 0, 0)
+    assert not lean_sym.node_chk([], lambda _i: (100, ()), lambda _p: row, 0, 0)

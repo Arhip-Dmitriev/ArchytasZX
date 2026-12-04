@@ -818,7 +818,7 @@ theorem equal_symD (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Flo
     (dc : DgCert)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N0 N1 : Net) (S0 S1 : List STm) (s0 s1 : ℂ)
     (hs0 : s0 = exDen ρ (fun _ => 0) S0) (hs1 : s1 = exDen ρ (fun _ => 0) S1)
     (h : symCheckD dc fl dt pt rl labs IX N0 N1 S0 S1 = true) : Equal E s0 N0 s1 N1 := by
@@ -835,8 +835,8 @@ theorem equal_symD (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Flo
     obtain ⟨hin, hlt⟩ := labOKD_in E ρ dt labs IX hE hL N0.bnd dc.1 hlab σ hσ
     have hz := dgOK_zero ρ hρ fl hfl dc _ hdg ν hin hlt
     rw [exDen_append, exDen_mul ρ hρ _ _ hm0, exDen_mul ρ hρ _ _ hm1, exDen_neg,
-      ← eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hL N0 e0 hc0 ht0 σ hσ,
-      ← eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hL N1 e1 hc1 ht1 σ (hσ.perm hp),
+      ← eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N0 e0 hc0 ht0 σ hσ,
+      ← eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N1 e1 hc1 ht1 σ (hσ.perm hp),
       exDen_const ρ S0 hk0 ν (fun _ => 0), exDen_const ρ S1 hk1 ν (fun _ => 0), ← hs0,
       ← hs1] at hz
     linear_combination hz

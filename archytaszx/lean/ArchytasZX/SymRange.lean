@@ -359,7 +359,7 @@ theorem equal_symR (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Flo
     (rc : RgCert)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N0 N1 : Net) (S0 S1 : List STm) (s0 s1 : ℂ)
     (hs0 : s0 = exDen ρ (fun _ => 0) S0) (hs1 : s1 = exDen ρ (fun _ => 0) S1)
     (h : symCheckR rc fl dt pt rl labs IX N0 N1 S0 S1 = true) : Equal E s0 N0 s1 N1 := by
@@ -370,19 +370,19 @@ theorem equal_symR (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Flo
   have hin := labOK_in E ρ dt labs IX hE hL N0.bnd rc.2.1 hlab
   rcases hrest with hb | hf
   · exact equal_of_checkR E ρ hρ fl hfl rc _ N0 N1 hin S0 S1 s0 s1
-      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hL N0 e hc0 ht σ hσ)
-      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hL N1 e hc1 ht σ hσ)
+      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N0 e hc0 ht σ hσ)
+      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N1 e hc1 ht σ hσ)
       hp hk0 hk1 hs0 hs1 hb
   · exact equal_of_checkR E ρ hρ fl hfl rc _ N0 N1 hin S0 S1 s0 s1
-      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hL N0 e hc0 ht σ hσ)
-      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hL N1 e hc1 ht σ hσ)
+      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N0 e hc0 ht σ hσ)
+      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N1 e hc1 ht σ hσ)
       hp hk0 hk1 hs0 hs1 hf
 
 /-- `equal_symS` with a normaliser of the difference exact where `labOK` gives the ranges. -/
 theorem equal_symSR (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N0 N1 : Net) (S0 S1 : List STm) (s0 s1 : ℂ)
     (hs0 : s0 = exDen ρ (fun _ => 0) S0) (hs1 : s1 = exDen ρ (fun _ => 0) S1)
     (nf0 nf1 : ℕ → List STm → List STm) (hnf0 : ∀ i e ν, exDen ρ ν (nf0 i e) = exDen ρ ν e)
@@ -405,8 +405,8 @@ theorem equal_symSR (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Fl
     rw [← hnfz _ ν (labOK_in E ρ dt labs IX hE hL N0.bnd R hR σ hσ), List.isEmpty_iff.1 hz]
     simp [exDen]
   rw [exDen_append, exDen_mul ρ hρ _ _ hm0, exDen_mul ρ hρ _ _ hm1, exDen_neg,
-    ← eval_trG E ρ hρ fl hfl nf0 hnf0 dt pt rl labs IX hE hP hL N0 e0 hc0 h0 σ hσ,
-    ← eval_trG E ρ hρ fl hfl nf1 hnf1 dt pt rl labs IX hE hP hL N1 e1 hc1 h1 σ (hσ.perm hp'),
+    ← eval_trG E ρ hρ fl hfl nf0 hnf0 dt pt rl labs IX hE hP hT hL N0 e0 hc0 h0 σ hσ,
+    ← eval_trG E ρ hρ fl hfl nf1 hnf1 dt pt rl labs IX hE hP hT hL N1 e1 hc1 h1 σ (hσ.perm hp'),
     exDen_const ρ S0 hk0 ν (fun _ => 0), exDen_const ρ S1 hk1 ν (fun _ => 0), ← hs0,
     ← hs1] at hz'
   linear_combination hz'

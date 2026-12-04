@@ -347,7 +347,7 @@ def foldBZS (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → 
         [k, k', a, b, a', b'].Nodup ∧ dt n1.ph = dt n1.dim ∧ dt n3.dim = dt n1.dim ∧
         dt n3.ph = dt n1.dim ∧ (dt n1.dim).isConst = true ∧ (dt n2.dim).isConst = true ∧
         (dt n2.dim).c = (dt n1.dim).c * (dt n1.dim).c ∧ q.1 = 2 ∧ q.2.2.2 = (dt n1.dim).c ∧
-        ptOK ((List.range (dt n2.dim).c).map (cpNum q)) q.2.1 (pt n2.ph) = true then
+        0 < q.2.1 then
       some (⟨CMon.ofQ 1, [], [(dt n1.dim, ipSub (ipV a') (ipV a)),
         (dt n1.dim, ipSub (ipV b') (ipV b))],
         [(⟨q.2.1, []⟩, ipSmul q.2.2.1 (ipMul (ipV a) (ipV b)))]⟩, k, k')
@@ -405,8 +405,7 @@ theorem foldBZS_spec (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl :
       n2.kind = .Z ∧ n3.kind = .S ∧ [k, k', a, b, a', b'].Nodup ∧ dt n1.ph = dt n1.dim ∧
       dt n3.dim = dt n1.dim ∧ dt n3.ph = dt n1.dim ∧ (dt n1.dim).isConst = true ∧
       (dt n2.dim).isConst = true ∧ (dt n2.dim).c = (dt n1.dim).c * (dt n1.dim).c ∧ q.1 = 2 ∧
-      q.2.2.2 = (dt n1.dim).c ∧
-      ptOK ((List.range (dt n2.dim).c).map (cpNum q)) q.2.1 (pt n2.ph) = true ∧
+      q.2.2.2 = (dt n1.dim).c ∧ 0 < q.2.1 ∧
       t = ⟨CMon.ofQ 1, [], [(dt n1.dim, ipSub (ipV a') (ipV a)),
         (dt n1.dim, ipSub (ipV b') (ipV b))],
         [(⟨q.2.1, []⟩, ipSmul q.2.2.1 (ipMul (ipV a) (ipV b)))]⟩ := by
@@ -433,7 +432,12 @@ theorem foldBZS_val (E : Env) (ρ : Val) (dt : ℕ → DMon) (pt : ℕ → List 
     sumOver (labDim E) [k, k'] (fun μ => val E μ n1 * (val E μ n2 * val E μ n3)) τ =
       t.den ρ (fun x => (τ x : ℤ)) := by
   obtain ⟨a, b, a', b', q, ho1, hi1, ho2, hi2, ho3, hi3, hq, hB, hZ, hS, hnd, hph1, hd3, hph3,
-    hc1, hc2, hc22, hq1, hq2, hpt, rfl⟩ := foldBZS_spec dt pt rl n1 n2 n3 t k k' h
+    hc1, hc2, hc22, hq1, hq2, hM, rfl⟩ := foldBZS_spec dt pt rl n1 n2 n3 t k k' h
+  have hpt : ptOK ((List.range (dt n2.dim).c).map (cpNum q)) q.2.1 (pt n2.ph) = true := by
+    have hN : cpN q = (dt n2.dim).c := by
+      unfold cpN; rw [if_neg (by omega), hq2, hc22]
+    rw [h2.cp q hq, hN]
+    exact ptOK_cpRow _ q hM
   set d := (dt n1.dim).c with hd
   have hdim1 : E.dimv n1.dim = d := by rw [h1.dim, DMon.den_isConst _ _ hc1]
   have hdph1 : E.dimv n1.ph = d := by rw [h1p, hph1, DMon.den_isConst _ _ hc1]
@@ -898,7 +902,7 @@ def trNetK (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → D
 theorem eval_trK (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N : Net) (e : List STm) (hc : netChk fl dt pt rl labs IX N = true)
     (ht : trNetK dt pt rl labs N = some e) (σ : ℕ → ℕ) (hσ : InRange E N.bnd σ) :
     eval E N σ = exDen ρ (fun x => (σ x : ℤ)) e := by
@@ -910,7 +914,7 @@ theorem eval_trK (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Floor
     simp only [Option.map_some, Option.some.injEq] at ht
     subst ht
     rw [exDen_sums]
-    obtain ⟨hc, hci⟩ := netChk_ok E ρ fl hfl dt pt rl labs IX hE hP hL N hc
+    obtain ⟨hc, hci⟩ := netChk_ok E ρ fl hfl dt pt rl labs IX hE hP hT hL N hc
     set rest := N.int.filter fun l => !(labelsOf N.nodes).contains l
     have hfirst : firstOf N.int [] N.nodes = N.int.filter fun l => (labelsOf N.nodes).contains l := by
       unfold firstOf; exact List.filter_congr fun l _ => by simp
@@ -937,7 +941,7 @@ theorem eval_trK (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Floor
 theorem equal_symSK (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N0 N1 : Net) (S0 S1 : List STm) (s0 s1 : ℂ)
     (hs0 : s0 = exDen ρ (fun _ => 0) S0) (hs1 : s1 = exDen ρ (fun _ => 0) S1) (e0 e1 : List STm)
     (h0 : trNetK dt pt rl labs N0 = some e0) (h1 : trNetK dt pt rl labs N1 = some e1)
@@ -958,8 +962,8 @@ theorem equal_symSK (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Fl
     rw [← hnfz _ ν (labOK_in E ρ dt labs IX hE hL N0.bnd R hR σ hσ), List.isEmpty_iff.1 hz]
     simp [exDen]
   rw [exDen_append, exDen_mul ρ hρ _ _ hm0, exDen_mul ρ hρ _ _ hm1, exDen_neg,
-    ← eval_trK E ρ hρ fl hfl dt pt rl labs IX hE hP hL N0 e0 hc0 h0 σ hσ,
-    ← eval_trK E ρ hρ fl hfl dt pt rl labs IX hE hP hL N1 e1 hc1 h1 σ (hσ.perm hp'),
+    ← eval_trK E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N0 e0 hc0 h0 σ hσ,
+    ← eval_trK E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N1 e1 hc1 h1 σ (hσ.perm hp'),
     exDen_const ρ S0 hk0 ν (fun _ => 0), exDen_const ρ S1 hk1 ν (fun _ => 0), ← hs0,
     ← hs1] at hz'
   linear_combination hz'

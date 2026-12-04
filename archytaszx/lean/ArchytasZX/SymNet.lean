@@ -459,19 +459,30 @@ theorem ptOK_cpRow_of (L : List ℤ) (D : ℕ) (q : ℕ × ℕ × ℤ × ℕ) (p
   subst hL hp
   exact ptOK_cpRow_mod D q hM
 
-/-- Whether the stored phases are the table `q` on the constant dimension `D`; for kind `2`,
-`D = d²` and the digits free in `ds`, `ps`. -/
-def cpChk (D : DMon) (pt : List (ℕ × CMon)) (q : ℕ × ℕ × ℤ × ℕ) (s : ℕ) (ds ps : List Fac) :
-    Bool :=
-  D.isConst && decide (0 < D.c) && cpTab D.c pt q &&
-    (q.1 == 1 || (q.2.2.2 * q.2.2.2 == D.c &&
-      (ds ++ ps).all fun f => !facHas (cpX s) f && !facHas (cpX s + 1) f))
+/-- The index count of a compact table: `d` for kind `1`, `d²` else. -/
+def cpN (q : ℕ × ℕ × ℤ × ℕ) : ℕ := if q.1 = 1 then q.2.2.2 else q.2.2.2 * q.2.2.2
+
+/-- Each phase vector whose rule marks a compact table `q` stores `cpRow (cpN q) q`. -/
+def CpOK (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) : Prop :=
+  ∀ ph q, cpData (rl ph) = some q → pt ph = cpRow (cpN q) q
+
+theorem cpRow_fst_lt (D : ℕ) (q : ℕ × ℕ × ℤ × ℕ) (p : ℕ × CMon) (hp : p ∈ cpRow D q) :
+    p.1 < D := by
+  unfold cpRow at hp
+  obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hp
+  exact List.mem_range.1 (List.mem_filter.1 hj).1
+
+/-- Whether the table `q` fits the constant dimension `D` (`cpN q = D`, positive modulus); for
+kind `2`, the digits free in `ds`, `ps`. -/
+def cpChk (D : DMon) (q : ℕ × ℕ × ℤ × ℕ) (s : ℕ) (ds ps : List Fac) : Bool :=
+  D.isConst && decide (0 < D.c) && decide (0 < q.2.1) && cpN q == D.c &&
+    (q.1 == 1 || (ds ++ ps).all fun f => !facHas (cpX s) f && !facHas (cpX s + 1) f)
 
 /-- A spider, compact when its rule marks a table `cpChk` accepts. -/
 def spiderC (k : CMon) (D : DMon) (s : ℕ) (pt : List (ℕ × CMon)) (r : DMon × List ℤ)
     (ds ps : List Fac) : List STm :=
   match cpData r with
-  | some q => if cpChk D pt q s ds ps then cpTerms k D s q ds ps
+  | some q => if cpChk D q s ds ps then cpTerms k D s q ds ps
     else spider k D s pt ds (ps ++ rF s r)
   | none => spider k D s pt ds (ps ++ rF s r)
 
@@ -600,6 +611,7 @@ theorem cpTerms_den (ρ : Val) (k : CMon) (D : DMon) (s : ℕ) (q : ℕ × ℕ �
 
 theorem spiderC_den (ρ : Val) (hρ : ρ.OK) (k : CMon) (D : DMon) (s : ℕ) (pt : List (ℕ × CMon))
     (r : DMon × List ℤ) (ds ps : List Fac) (ν : ℕ → ℤ) (hsupp : ∀ p ∈ pt, p.1 < D.den ρ.dv)
+    (hcp : ∀ q, cpData r = some q → pt = cpRow (cpN q) q)
     (φ : ℕ → ℝ) (hφ : ∀ j, ex (φ j) = phF ρ pt j * rV ρ r j) :
     exDen ρ ν (spiderC k D s pt r ds ps) = k.den ρ * ∑ j ∈ range (D.den ρ.dv),
       ex (φ j) * bodyOf ρ.dv ds ps (Function.update ν s j) := by
@@ -608,13 +620,15 @@ theorem spiderC_den (ρ : Val) (hρ : ρ.OK) (k : CMon) (D : DMon) (s : ℕ) (pt
   · next q hq =>
     split_ifs with hc
     · simp only [cpChk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
-      obtain ⟨⟨⟨hD, _⟩, hk0⟩, h2⟩ := hc
-      have hk := cpTab_ptOK D.c pt q hk0
+      obtain ⟨⟨⟨⟨hD, _⟩, hM⟩, hN⟩, h2⟩ := hc
+      have hk : ptOK ((List.range D.c).map (cpNum q)) q.2.1 pt = true := by
+        rw [hcp q hq, hN]; exact ptOK_cpRow D.c q hM
       have hDc : D.den ρ.dv = D.c := DMon.den_isConst _ _ hD
       rw [cpTerms_den ρ k D s q ds ps ν hD (fun hne => by
         rcases h2 with h | h
         · exact absurd h hne
-        · exact h), hDc]
+        · refine ⟨?_, h⟩
+          rw [← hN]; unfold cpN; rw [if_neg hne]), hDc]
       congr 1
       refine Finset.sum_congr rfl fun j hj => ?_
       rw [cp_ph ρ D pt r q hq hk φ hφ j (Finset.mem_range.1 hj)]
@@ -655,6 +669,7 @@ structure NodeOK (E : Env) (ρ : Val) (dt : ℕ → DMon) (pt : ℕ → List (�
   pos : 0 < (dt n.dim).c
   ph : ∀ j, ex (E.phase n.ph j) = phF ρ (pt n.ph) j * rV ρ (rl n.ph) j
   supp : ∀ p ∈ pt n.ph, p.1 < (dt n.dim).den ρ.dv
+  cp : ∀ q, cpData (rl n.ph) = some q → pt n.ph = cpRow (cpN q) q
 
 theorem delV_lt (dv : ℕ → ℕ) (ν : ℕ → ℤ) (D : DMon) (σ : ℕ → ℕ) (a b : ℕ)
     (ha : σ a < D.den dv ∧ ν a = σ a) (hb : σ b < D.den dv ∧ ν b = σ b) :
@@ -793,8 +808,8 @@ theorem val_tr (E : Env) (ρ : Val) (hρ : ρ.OK) (dt : ℕ → DMon) (pt : ℕ 
     (hs : s ∉ n.outs ++ n.ins) (hl : LegsAt (E.dimv n.dim) σ ν (n.outs ++ n.ins))
     (h : trNode dt pt rl s n = some e) : val E σ n = exDen ρ ν e := by
   obtain ⟨kind, os, is, dim, ph⟩ := n
-  obtain ⟨hdim, hpos, hph, hsupp⟩ := hn
-  simp only at hdim hpos hph hsupp hs hl ⊢
+  obtain ⟨hdim, hpos, hph, hsupp, hcp⟩ := hn
+  simp only at hdim hpos hph hsupp hcp hs hl ⊢
   rw [hdim] at hl
   have hD : 0 < (dt dim).den ρ.dv := DMon.den_pos _ hρ.dpos _ hpos
   cases kind with
@@ -802,7 +817,7 @@ theorem val_tr (E : Env) (ρ : Val) (hρ : ρ.OK) (dt : ℕ → DMon) (pt : ℕ 
     simp only [trNode, Option.some.injEq] at h
     subst h
     have hsp := spiderC_den ρ hρ (CMon.ofQ 1) (dt dim) (s : ℕ) (pt ph) (rl ph)
-      (zLegs (dt dim) s (os ++ is)) [] ν hsupp (E.phase ph) hph
+      (zLegs (dt dim) s (os ++ is)) [] ν hsupp hcp (E.phase ph) hph
     rw [hsp, ofQ_den]
     simp only [val, tZ, hdim, Rat.cast_one, one_mul]
     refine Finset.sum_congr rfl fun j hj => ?_
@@ -813,7 +828,7 @@ theorem val_tr (E : Env) (ρ : Val) (hρ : ρ.OK) (dt : ℕ → DMon) (pt : ℕ 
     subst h
     have hsp := spiderC_den ρ hρ (CMon.rtD (dt dim) (-((os.length + is.length : ℕ) : ℤ)))
       (dt dim) s (pt ph) (rl ph) [] [((dt dim), ipMul (ipV s) (ipSub (sumL os) (sumL is)))] ν
-      hsupp (E.phase ph) hph
+      hsupp hcp (E.phase ph) hph
     rw [hsp, rtD_den ρ _ hpos]
     simp only [val, tX, hdim, Finset.mul_sum]
     refine Finset.sum_congr rfl fun j _ => ?_
@@ -898,7 +913,7 @@ theorem val_tr (E : Env) (ρ : Val) (hρ : ρ.OK) (dt : ℕ → DMon) (pt : ℕ 
   | B => simp [bsKind] at hk
   | S => simp [bsKind] at hk
   | ZP dx dy c =>
-    exact val_trP E ρ dt pt rl s ⟨.ZP dx dy c, os, is, dim, ph⟩ e ⟨hdim, hpos, hph, hsupp⟩
+    exact val_trP E ρ dt pt rl s ⟨.ZP dx dy c, os, is, dim, ph⟩ e ⟨hdim, hpos, hph, hsupp, hcp⟩
       rfl σ ν (fun p hp => (hl p.1 (List.of_mem_zip hp).1).2) h
   | _ => simp [trNode] at h
 
@@ -980,7 +995,7 @@ theorem val_trB (E : Env) (ρ : Val) (dt : ℕ → DMon) (pt : ℕ → List (ℕ
     (hl : ∀ p ∈ (n.outs ++ n.ins).zip (legDMs dt n), σ p.1 < p.2.den ρ.dv ∧ ν p.1 = σ p.1)
     (hs : s ∉ n.outs ++ n.ins) (h : trNode dt pt rl s n = some e) : val E σ n = exDen ρ ν e := by
   obtain ⟨kind, os, is, dim, ph⟩ := n
-  obtain ⟨hdim, -, -, -⟩ := hn
+  obtain ⟨hdim, -, -, -, -⟩ := hn
   simp only at hdim hph hl hk hs ⊢
   have key : ∀ k a b : ℕ, bsTerm (dt dim) (dt ph) k a b s = some e →
       σ k < (DMon.mul (dt dim) (dt ph)).den ρ.dv ∧ ν k = σ k →
@@ -1118,9 +1133,25 @@ theorem sumOver_sumsV (ρ : Val) (D : ℕ → ℕ) (dm : ℕ → DMon) (ls : Lis
         · rw [hτ x hm, Function.update_self]; exact Finset.mem_range.1 hj
       · exact hr x hx'
 
-/-- A node's tables are usable: positive constant, stored phases below the floors. -/
+/-- A node's tables are usable: positive constant, stored phases below the floors (a compact
+table `q`: `cpN q` at most the floor). -/
 def nodeChk (fl : List ℕ) (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (n : Node) : Bool :=
-  (dt n.dim).c != 0 && (pt n.ph).all fun p => decide (p.1 < (dt n.dim).den (flv fl))
+  (dt n.dim).c != 0 && match cpData (rl n.ph) with
+    | some q => decide (cpN q ≤ (dt n.dim).den (flv fl))
+    | none => (pt n.ph).all fun p => decide (p.1 < (dt n.dim).den (flv fl))
+
+theorem nodeChk_supp (fl : List ℕ) (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon))
+    (rl : ℕ → DMon × List ℤ) (hT : CpOK pt rl) (n : Node) (h : nodeChk fl dt pt rl n = true) :
+    (dt n.dim).c ≠ 0 ∧ ∀ p ∈ pt n.ph, p.1 < (dt n.dim).den (flv fl) := by
+  unfold nodeChk at h
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+  refine ⟨h.1, fun p hp => ?_⟩
+  have h2 := h.2
+  split at h2
+  · next q hq =>
+    rw [hT n.ph q hq] at hp
+    exact lt_of_lt_of_le (cpRow_fst_lt _ q p hp) (of_decide_eq_true h2)
+  · exact of_decide_eq_true (List.all_eq_true.1 h2 p hp)
 
 /-- The network's labels fit the translation. -/
 def netChk (fl : List ℕ) (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
@@ -1135,7 +1166,7 @@ def netChk (fl : List ℕ) (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon))
 theorem netChk_ok (E : Env) (ρ : Val) (fl : List ℕ) (hfl : FloorOK fl ρ) (dt : ℕ → DMon)
     (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ)) (IX : List ℕ)
     (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N : Net) (hc : netChk fl dt pt rl labs IX N = true) :
     (∀ n ∈ N.nodes, NodeOK E ρ dt pt rl n ∧
       (bsKind n.kind = true → E.dimv n.ph = (dt n.ph).den ρ.dv) ∧
@@ -1149,9 +1180,8 @@ theorem netChk_ok (E : Env) (ρ : Val) (fl : List ℕ) (hfl : FloorOK fl ρ) (dt
   obtain ⟨hc, hci⟩ := hc
   refine ⟨fun n hn => ?_, fun l hl => hlab l (hci l hl)⟩
   obtain ⟨⟨⟨⟨hnc, hnix⟩, hbs⟩, hlegs⟩, hz⟩ := hc n hn
-  simp only [nodeChk, Bool.and_eq_true, bne_iff_ne, ne_eq, List.all_eq_true,
-    decide_eq_true_eq] at hnc
-  refine ⟨⟨hE _ hnix, Nat.pos_of_ne_zero hnc.1, hP _, fun p hp => ?_⟩, fun hk => ?_,
+  replace hnc := nodeChk_supp fl dt pt rl hT n hnc
+  refine ⟨⟨hE _ hnix, Nat.pos_of_ne_zero hnc.1, hP _, fun p hp => ?_, hT n.ph⟩, fun hk => ?_,
     fun l hl => ⟨(hlegs l hl).1.1, (hlegs l hl).1.2⟩, fun p hp => ?_⟩
   · exact lt_of_lt_of_le (hnc.2 p hp) (DMon.den_mono _ _ hfl _)
   · rcases hbs with h | h
@@ -1330,7 +1360,7 @@ def trNet (fl : List ℕ) (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) 
 theorem eval_tr (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N : Net) (e : List STm) (hc : netChk fl dt pt rl labs IX N = true)
     (ht : trNet fl dt pt rl labs N = some e) (σ : ℕ → ℕ) (hσ : InRange E N.bnd σ) :
     eval E N σ = exDen ρ (fun x => (σ x : ℤ)) e := by
@@ -1342,7 +1372,7 @@ theorem eval_tr (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorO
     simp only [Option.map_some, Option.some.injEq] at ht
     subst ht
     rw [exDen_sums]
-    obtain ⟨hc, hci⟩ := netChk_ok E ρ fl hfl dt pt rl labs IX hE hP hL N hc
+    obtain ⟨hc, hci⟩ := netChk_ok E ρ fl hfl dt pt rl labs IX hE hP hT hL N hc
     set rest := N.int.filter fun l => !(labelsOf N.nodes).contains l
     have hfirst : firstOf N.int [] N.nodes = N.int.filter fun l => (labelsOf N.nodes).contains l := by
       unfold firstOf; exact List.filter_congr fun l _ => by simp
@@ -1434,7 +1464,7 @@ def trNetF (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → D
 theorem eval_trF (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N : Net) (e : List STm) (hc : netChk fl dt pt rl labs IX N = true)
     (ht : trNetF dt pt rl labs N = some e) (σ : ℕ → ℕ) (hσ : InRange E N.bnd σ) :
     eval E N σ = exDen ρ (fun x => (σ x : ℤ)) e := by
@@ -1446,7 +1476,7 @@ theorem eval_trF (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Floor
     simp only [Option.map_some, Option.some.injEq] at ht
     subst ht
     rw [exDen_sums]
-    obtain ⟨hc, hci⟩ := netChk_ok E ρ fl hfl dt pt rl labs IX hE hP hL N hc
+    obtain ⟨hc, hci⟩ := netChk_ok E ρ fl hfl dt pt rl labs IX hE hP hT hL N hc
     unfold eval labSums
     refine sumOver_sumsV ρ _ _ _ hci _ _ σ fun τ hτ hr => ?_
     refine trNodesF_ok E ρ hρ dt pt rl τ _ N.nodes 0 e0 (fun n hn => ?_) h0
@@ -1500,7 +1530,7 @@ theorem equal_of_check (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl :
 theorem equal_sym (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ)
     (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
     (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
-    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
     (hL : E.labs = labs) (N0 N1 : Net) (S0 S1 : List STm) (s0 s1 : ℂ)
     (hs0 : s0 = exDen ρ (fun _ => 0) S0) (hs1 : s1 = exDen ρ (fun _ => 0) S1)
     (h : symCheck fl dt pt rl labs IX N0 N1 S0 S1 = true) : Equal E s0 N0 s1 N1 := by
@@ -1510,12 +1540,12 @@ theorem equal_sym (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Floo
   have hp : N0.bnd.Perm N1.bnd := List.isPerm_iff.1 hperm
   rcases hrest with hb | hf
   · exact equal_of_check E ρ hρ fl hfl _ N0 N1 S0 S1 s0 s1
-      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hL N0 e hc0 ht σ hσ)
-      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hL N1 e hc1 ht σ hσ)
+      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N0 e hc0 ht σ hσ)
+      (fun e ht σ hσ => eval_tr E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N1 e hc1 ht σ hσ)
       hp hk0 hk1 hs0 hs1 hb
   · exact equal_of_check E ρ hρ fl hfl _ N0 N1 S0 S1 s0 s1
-      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hL N0 e hc0 ht σ hσ)
-      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hL N1 e hc1 ht σ hσ)
+      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N0 e hc0 ht σ hσ)
+      (fun e ht σ hσ => eval_trF E ρ hρ fl hfl dt pt rl labs IX hE hP hT hL N1 e hc1 ht σ hσ)
       hp hk0 hk1 hs0 hs1 hf
 
 /-! ## Phases and atoms -/
