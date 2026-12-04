@@ -146,9 +146,10 @@ def test_the_phase_modulus_covers_every_table() -> None:
 
 def test_net_facts_are_one_pass_checks() -> None:
     source = _qubit_net("eighths")
-    assert "ownOK_tab ownL labsL digTL (by decide +kernel)" in source
+    assert "theorem digLOK : digAgree digTL digL = true := by decide +kernel" in source
+    assert "ownOK_tabF ownL labsL digTL digL (by decide +kernel) digLOK" in source
     assert "disj := disjB_pairwise _ (by decide +kernel)" in source
-    assert "dims := dims_tab E labsL digTL (by decide +kernel)" in source
+    assert "dims := dims_tabF E labsL digTL digL (by decide +kernel) digLOK" in source
     assert "cover := cover_of NL (by decide +kernel)" in source
     assert "sub := sub_of NL labsL (by decide +kernel)" in source
 

@@ -181,8 +181,26 @@ theorem lookup_of_mem {β : Type*} : ∀ (own : List (ℕ × β)) (a : ℕ) (b :
       simp only [List.lookup, hb]
       exact lookup_of_mem own a b hnd' h
 
-theorem ownOK_tab (own : Own) (labs : List ℕ) (T : List (ℕ × List ℕ))
-    (h : ownT own labs T = true) : ownOK own labs (fun l => (T.lookup l).getD []) = true := by
+/-- A binary search tree of digit lists by label. -/
+inductive DigT where
+  | leaf : DigT
+  | node (l : DigT) (k : ℕ) (v : List ℕ) (r : DigT) : DigT
+
+/-- The digit list of label `x` in `t`, `[]` when absent. -/
+def DigT.find (x : ℕ) : DigT → List ℕ
+  | .leaf => []
+  | .node l k v r => bif x.blt k then l.find x else bif k.blt x then r.find x else v
+
+/-- Whether `f` gives every entry's digit list of the digit table `T`. -/
+def digAgree (T : List (ℕ × List ℕ)) (f : ℕ → List ℕ) : Bool := T.all fun e => f e.1 == e.2
+
+theorem digAgree_get {T : List (ℕ × List ℕ)} {f : ℕ → List ℕ} (h : digAgree T f = true) :
+    ∀ e ∈ T, f e.1 = e.2 := by
+  simp only [digAgree, List.all_eq_true, beq_iff_eq] at h
+  exact h
+
+theorem ownOK_tabF (own : Own) (labs : List ℕ) (T : List (ℕ × List ℕ)) (f : ℕ → List ℕ)
+    (h : ownT own labs T = true) (hf : digAgree T f = true) : ownOK own labs f = true := by
   simp only [ownT, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨⟨hl, ho⟩, hk⟩, hL⟩ := h
   have hk' := nodupF_nodup _ hk
@@ -190,8 +208,7 @@ theorem ownOK_tab (own : Own) (labs : List ℕ) (T : List (ℕ × List ℕ))
   subst hl ho
   have keys : (ownRows T).map Prod.fst = T.flatMap Prod.snd := by
     simp only [ownRows, List.map_flatMap, ownRow_keys]
-  have hdig : ∀ e ∈ T, (T.lookup e.1).getD [] = e.2 := fun e he => by
-    rw [lookup_of_mem T e.1 e.2 hL' he]; rfl
+  have hdig : ∀ e ∈ T, f e.1 = e.2 := digAgree_get hf
   have hown : ∀ e ∈ ownRows T, List.lookup e.1 (ownRows T) = some e.2 := fun e he =>
     lookup_of_mem _ e.1 e.2 hk' he
   simp only [ownOK, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
@@ -214,6 +231,16 @@ theorem ownOK_tab (own : Own) (labs : List ℕ) (T : List (ℕ × List ℕ))
       have hm := getElem_mem_ownRow e.1 0 e.2 i hi'
       rw [zero_add] at hm
       exact hown _ (List.mem_flatMap.2 ⟨e, heT, hm⟩)
+
+theorem ownOK_tab (own : Own) (labs : List ℕ) (T : List (ℕ × List ℕ))
+    (h : ownT own labs T = true) : ownOK own labs (fun l => (T.lookup l).getD []) = true := by
+  refine ownOK_tabF own labs T _ h ?_
+  have hL : (T.map Prod.fst).Nodup := by
+    simp only [ownT, Bool.and_eq_true, beq_iff_eq] at h
+    exact h.1.1.1 ▸ nodupF_nodup _ h.2
+  simp only [digAgree, List.all_eq_true, beq_iff_eq]
+  intro e he
+  rw [lookup_of_mem T e.1 e.2 hL he]; rfl
 
 /-- Whether the keys of the digit table `T` are a subsequence of those of `L` in order, each
 with `D` of its `L` value equal to `2 ^` its digit count. -/
@@ -256,6 +283,18 @@ theorem dims_tab (E : Env) (labs : List ℕ) (T : List (ℕ × List ℕ))
   rw [lookup_of_mem E.labs e.1 k (nodupF_nodup _ hL) hk,
     lookup_of_mem T e.1 e.2 (nodupF_nodup _ hT) he]
   exact hD
+
+theorem dims_tabF (E : Env) (labs : List ℕ) (T : List (ℕ × List ℕ)) (f : ℕ → List ℕ)
+    (h : dimsT E labs T = true) (hf : digAgree T f = true) :
+    ∀ l ∈ labs, labDim E l = 2 ^ (f l).length := by
+  have hd := dims_tab E labs T h
+  simp only [dimsT, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨hl, hT⟩, -⟩, -⟩ := h
+  subst hl
+  intro l hl
+  obtain ⟨e, he, rfl⟩ := List.mem_map.1 hl
+  rw [hd _ hl, lookup_of_mem T e.1 e.2 (nodupF_nodup _ hT) he, digAgree_get hf e he]
+  rfl
 
 theorem dbits_get {own : Own} {labs : List ℕ} {dig : ℕ → List ℕ}
     (h : ownOK own labs dig = true) (σ : ℕ → ℕ) {l : ℕ} (hl : l ∈ labs) {i : ℕ}

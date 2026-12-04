@@ -1503,18 +1503,31 @@ def _weights_text(side: _NetSide) -> str:
     return "".join(f"{sc.text(w)} * " for w in side.weights)
 
 
+def _dig_tree(es: Sequence[tuple[int, list[int]]]) -> str:
+    """The balanced `DigT` literal of the key-sorted digit table `es`."""
+    if not es:
+        return ".leaf"
+    m = len(es) // 2
+    k, v = es[m]
+    return f"(.node {_dig_tree(es[:m])} {k} {v} {_dig_tree(es[m + 1 :])})"
+
+
 def _own_lines(tag: str, side: _NetSide) -> list[str]:
-    """The owner table, labels and digit table of one side and their ownOK fact by `ownOK_tab`."""
+    """The owner table, labels, digit table and its search tree of one side, the tree's agreement
+    with the table and their ownOK fact by `ownOK_tabF`."""
     own = [(x, (lab, j)) for lab in side.labels for j, x in enumerate(side.dig[lab])]
     dig_tbl = [(lab, side.dig[lab]) for lab in side.labels]
     return [
         f"def own{tag} : Own := {own}",
         f"def labs{tag} : List ℕ := {side.labels}",
         f"def digT{tag} : List (ℕ × List ℕ) := {dig_tbl}",
-        f"def dig{tag} (l : ℕ) : List ℕ := (digT{tag}.lookup l).getD []",
+        f"def digB{tag} : DigT := {_dig_tree(sorted(dig_tbl))}",
+        f"def dig{tag} (l : ℕ) : List ℕ := digB{tag}.find l",
+        "",
+        f"theorem dig{tag}OK : digAgree digT{tag} dig{tag} = true := by decide +kernel",
         "",
         f"theorem own{tag}OK : ownOK own{tag} labs{tag} dig{tag} = true :=",
-        f"  ownOK_tab own{tag} labs{tag} digT{tag} (by decide +kernel)",
+        f"  ownOK_tabF own{tag} labs{tag} digT{tag} dig{tag} (by decide +kernel) dig{tag}OK",
         "",
     ]
 
@@ -1587,7 +1600,7 @@ def _net_lines(tag: str, side: _NetSide, m: int) -> list[str]:
         "  nodes := rfl",
         *node,
         "  disj := disjB_pairwise _ (by decide +kernel)",
-        f"  dims := dims_tab E labs{tag} digT{tag} (by decide +kernel)",
+        f"  dims := dims_tabF E labs{tag} digT{tag} dig{tag} (by decide +kernel) dig{tag}OK",
         f"  cover := cover_of N{tag} (by decide +kernel)",
         f"  sub := sub_of N{tag} labs{tag} (by decide +kernel)",
         "",
