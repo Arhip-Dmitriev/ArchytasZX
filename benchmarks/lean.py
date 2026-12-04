@@ -503,6 +503,7 @@ def _attempt(
 
         stats: dict[str, float] = {}
         over = watch(pgid, budget, done, killpg, stats)
+        cap.watch(pgid, killpg)
         timer = threading.Timer(timeout, kill) if timeout else None
         if timer is not None:
             timer.start()
