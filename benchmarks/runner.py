@@ -45,6 +45,7 @@ STAGE_MARK = "@@STAGE "
 RESULT_MARK = "@@RESULT "
 OOMKILL_MARK = "@@OOMKILL "
 SPANS_MARK = "@@SPANS "
+CPULIMIT_MARK = "@@CPULIMIT "
 JOURNAL_WAIT = 3.0
 CALIBRATION = """@rhs =
     dim d
@@ -227,14 +228,34 @@ def terminate(proc: subprocess.Popen[str], grace: float = 5.0) -> None:
 
 def killed_status(timer: bool, code: int, oom_rise: int) -> tuple[str, str]:
     """(outcome, kill source) of a worker that ended without a result: timeout by the stage
-    timer, oom by SIGKILL or a rise of the scope's oom_kill counter, else error."""
+    timer or by SIGXCPU (its stage's RLIMIT_CPU), oom by SIGKILL or a rise of the scope's
+    oom_kill counter, else error."""
     if timer:
         return "timeout", "stage timer"
+    if code in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+        return "timeout", "SIGXCPU"
     if code in (-signal.SIGKILL, 137):
         return "oom", "SIGKILL"
     if oom_rise > 0:
         return "oom", "cgroup oom_kill"
     return "error", f"exit {code}"
+
+
+def cpu_timeout(stage: str, budget: float | None) -> dict[str, Any]:
+    """The fields of a run whose worker died of SIGXCPU in ``stage``: the ArchytasZX stage, or
+    the rival's check, as a timeout of limit stage_cpu with ``cpu`` the stage's CPU budget;
+    ``limit`` prepare_cpu in a rival's preparation."""
+    if stage == "prepare":
+        return {"limit": "prepare_cpu"}
+    st: dict[str, Any] = {
+        "status": "timeout",
+        "limit": "stage_cpu",
+        "detail": "SIGXCPU: the stage's RLIMIT_CPU",
+    }
+    if budget is not None:
+        st["cpu"] = budget
+    name = stage if stage in outcomes.ENGINE_STAGES else "check"
+    return {"stages": {name: st}}
 
 
 def _journal_oom(pid: int, started: float) -> bool:
@@ -322,10 +343,14 @@ def launch(job: dict[str, Any], ctx: Context) -> dict[str, Any]:
     result: dict[str, Any] | None = None
     oom_rise = 0
     spans: list[Any] | None = None
+    budget: float | None = None
     assert proc.stdout is not None
     for line in proc.stdout:
         if line.startswith(STAGE_MARK):
             stage = line[len(STAGE_MARK) :].strip()
+            budget = None
+        elif line.startswith(CPULIMIT_MARK):
+            budget = float(line[len(CPULIMIT_MARK) :])
         elif line.startswith(RESULT_MARK):
             result = json.loads(line[len(RESULT_MARK) :])
         elif line.startswith(OOMKILL_MARK):
@@ -378,6 +403,10 @@ def launch(job: dict[str, Any], ctx: Context) -> dict[str, Any]:
         out["spans"] = spans
         out["spans_source"] = source
         out["open_span"] = "/".join(open_path(spans)) or None
+    if kill == "SIGXCPU" and stage != "start":
+        out |= cpu_timeout(stage, budget)
+        for st in out.get("stages", {}).values():
+            st["open_span"] = out.get("open_span")
     return out
 
 

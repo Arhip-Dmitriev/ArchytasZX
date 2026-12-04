@@ -15,7 +15,9 @@
 
 The job names the equation, version, tool, point, repeat and the resolved config. The worker
 prints ``@@STAGE`` before each stage and ``@@RESULT`` with the run's fields at the end, so the
-parent can tell which stage a killed run was in.
+parent can tell which stage a killed run was in. Each stage runs under a soft RLIMIT_CPU of the
+process CPU at its start plus its CPU limit plus CPU_GRACE (``@@CPULIMIT`` names that stage
+budget); past it the kernel ends the worker with SIGXCPU.
 """
 
 from __future__ import annotations
@@ -30,6 +32,10 @@ STAGE = "@@STAGE "
 RESULT = "@@RESULT "
 OOMKILL = "@@OOMKILL "
 SPANS = "@@SPANS "
+CPULIMIT = "@@CPULIMIT "
+CPU_GRACE = 60.0
+"""CPU seconds past a stage's limit before its RLIMIT_CPU ends the worker."""
+_cpu: dict[str, float] = {"stage": 0.0}
 SNAPSHOT_SECONDS = 30.0
 RESERVE_BYTES = 32 << 20
 _reserve: list[bytearray] = []
@@ -47,6 +53,23 @@ class PrepareTimeout(Exception):
     """A rival's preparation used up its CPU limit."""
 
 
+def cpu_cap(seconds: float) -> None:
+    """Sets the soft RLIMIT_CPU to the process CPU now plus ``seconds`` plus CPU_GRACE and prints
+    ``@@CPULIMIT``; nothing before :func:`main` enables the stage limit."""
+    import resource
+    import time
+
+    if _cpu["stage"] <= 0:
+        return
+    budget = seconds + CPU_GRACE
+    soft = int(time.process_time() + budget) + 1
+    hard = resource.getrlimit(resource.RLIMIT_CPU)[1]
+    if hard != resource.RLIM_INFINITY:
+        soft = min(soft, hard)
+    resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
+    print(f"{CPULIMIT}{budget:g}", flush=True)
+
+
 def _prepare_alarm(signum: int, frame: Any) -> None:
     """Raises PrepareTimeout, re-armed every 0.5 s CPU until it escapes."""
     if not _prepare["on"]:
@@ -61,6 +84,7 @@ def start_prepare(limit: float) -> None:
     import time
 
     _prepare.update(on=True, expired=False, limit=limit, used=0.0, t0=time.process_time())
+    cpu_cap(limit)
     signal.signal(signal.SIGPROF, _prepare_alarm)
     signal.setitimer(signal.ITIMER_PROF, limit)
 
@@ -80,8 +104,9 @@ def end_prepare() -> None:
 
 
 def resume_prepare() -> None:
-    """Re-arms a paused preparation timer with the budget left; raises PrepareTimeout when none
-    is left; nothing outside a rival's preparation."""
+    """Re-arms a paused preparation timer and its RLIMIT_CPU with the budget left, announcing
+    the prepare stage again; raises PrepareTimeout when none is left; nothing outside a rival's
+    preparation."""
     import time
 
     if _prepare["on"] or _prepare["limit"] <= 0:
@@ -91,12 +116,15 @@ def resume_prepare() -> None:
         _prepare["expired"] = True
         raise PrepareTimeout()
     _prepare.update(on=True, t0=time.process_time())
+    print(STAGE + "prepare", flush=True)
+    cpu_cap(left)
     signal.setitimer(signal.ITIMER_PROF, left)
 
 
 def mark(stage: str) -> None:
-    """Announces the stage about to start."""
+    """Announces the stage about to start and sets its RLIMIT_CPU (:func:`cpu_cap`)."""
     print(STAGE + stage, flush=True)
+    cpu_cap(_cpu["stage"])
 
 
 def instance(job: dict[str, Any]) -> Any:
@@ -261,17 +289,19 @@ def main() -> None:
 
         stop = threading.Event()
         threading.Thread(target=_snapshots, args=(side, stop), daemon=True).start()
+    import resource
+
     cap = os.environ.get("BENCH_MEMORY_MB")
     if cap:
-        import resource
-
         resource.setrlimit(resource.RLIMIT_AS, (int(cap) * 2**20, resource.RLIM_INFINITY))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
     from benchmarks import tools
 
     inst = instance(job)
     adapter = tools.adapter(job["tool"])
     rival = job["tool"] != "archytaszx"
     st = job["config"]["stages"]
+    _cpu["stage"] = float(st["timeout_seconds"])
     if rival:
         mark("prepare")
         start_prepare(float(st.get("prepare_timeout_seconds", st["timeout_seconds"])))
@@ -292,4 +322,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("benchmarks.worker", sys.modules[__name__])
     main()
