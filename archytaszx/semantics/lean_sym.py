@@ -516,20 +516,18 @@ def elim_delta(x: int, d: DMon, ds: tuple[Fac, ...], ps: tuple[Fac, ...]) -> Any
 
 
 def char_data(x: int, d: DMon, lst: tuple[Fac, ...]) -> tuple[IPoly, IPoly] | None:
-    if not lst:
-        return (), ()
-    rest = char_data(x, d, lst[1:])
-    if rest is None:
-        return None
-    big_a, big_b = rest
-    f = lst[0]
-    if fac_has(x, f):
-        if f[0] == d:
-            lin = ip_lin(x, f[1])
-            if lin is None:
-                return None
-            return ip_add(big_a, lin[0]), ip_add(big_b, lin[1])
-        return None
+    """``charData``, folded from the last factor."""
+    big_a: IPoly = ()
+    big_b: IPoly = ()
+    for f in reversed(lst):
+        if not fac_has(x, f):
+            continue
+        if f[0] != d:
+            return None
+        lin = ip_lin(x, f[1])
+        if lin is None:
+            return None
+        big_a, big_b = ip_add(big_a, lin[0]), ip_add(big_b, lin[1])
     return big_a, big_b
 
 
@@ -831,11 +829,16 @@ def norm_ph(f: Fac) -> tuple[CMon, Fac | None]:
 
 
 def norm_phs(lst: tuple[Fac, ...]) -> tuple[CMon, tuple[Fac, ...]]:
-    if not lst:
-        return of_q(1), ()
-    k, rest = norm_phs(lst[1:])
-    k1, g = norm_ph(lst[0])
-    return cm_mul(k1, k), (rest if g is None else (g,) + rest)
+    """``normPhs``, folded from the last factor."""
+    k = of_q(1)
+    kept: list[Fac] = []
+    for f in reversed(lst):
+        k1, g = norm_ph(f)
+        k = cm_mul(k1, k)
+        if g is not None:
+            kept.append(g)
+    kept.reverse()
+    return k, tuple(kept)
 
 
 def ph_ins(f: Fac, lst: tuple[Fac, ...]) -> tuple[Fac, ...]:
@@ -2577,9 +2580,10 @@ class PhRow(list):  # type: ignore[type-arg]
 
 def r_poly(s: int, cs: Sequence[int]) -> IPoly:
     """``rPoly``."""
-    if not cs:
-        return ()
-    return ip_add(ip_c(cs[0]), ip_mul(ip_v(s), r_poly(s, cs[1:])))
+    out: IPoly = ()
+    for c in reversed(cs):
+        out = ip_add(ip_c(c), ip_mul(ip_v(s), out))
+    return out
 
 
 def r_f(s: int, rule: tuple[DMon, tuple[int, ...]] | None) -> tuple[Fac, ...]:
