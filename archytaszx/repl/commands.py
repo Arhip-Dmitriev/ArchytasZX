@@ -1478,6 +1478,22 @@ def _proof_body(proof: ProofArtefact, u: bool, depth: int = 0) -> list[str]:
                 f"{pad}{_INDENT * 2}(no rewrite steps)"
             ]
         return lines
+    if isinstance(proof, kernel.FiniteProof):
+        lines = [f"{pad}Proof by cases on {proof.restriction.text()}."]
+        for at, case in proof.instances:
+            lines.append(f"{pad}{_INDENT}Case {_assignment_text(at)}.")
+            lines += _proof_body(case, u, depth + 2)
+        return lines
+    if isinstance(proof, kernel.RestrictedProof):
+        how = "the family proof specialised" if proof.family else "a proof of the restricted pair"
+        inner = proof.proof
+        if isinstance(inner, (Certificate, ProofCertificate, InductionProof)):
+            return [
+                f"{pad}Proof. Under {proof.restriction.text()}, by {how}:",
+                *_proof_body(inner, u, depth + 1),
+            ]
+        line = _artefact_line(inner).removeprefix("certificate: ")  # type: ignore[arg-type]
+        return [f"{pad}Proof. Under {proof.restriction.text()}, by {how} ({line})."]
     assert isinstance(proof, InductionProof)
     region = ", ".join(f"n{int(n)}" for n in sorted(proof.region, key=int))
     side = "left" if proof.side.value == "start" else "right"
