@@ -1029,6 +1029,16 @@ PIN_OFFSET = 1 << 20
 QPIN_OFFSET = 1 << 18
 """The first label of a summed wire on Z_p whose class variable is taken."""
 
+DENSE_MAX = 1 << 20
+"""The most entries of one phase table a qubit network export writes as a list literal."""
+
+
+def _dense_ok(nid: object, size: int) -> int:
+    """``size``; raises :class:`PathSumUnsupported` above ``DENSE_MAX``."""
+    if size > DENSE_MAX:
+        raise PathSumUnsupported(f"node {nid!r} has a phase table of {size} entries")
+    return size
+
 
 def _poly_text(terms: Iterable[tuple[Iterable[int], int]]) -> str:
     """A PSem.Poly literal."""
@@ -1282,11 +1292,11 @@ def _net_side(
         zero: list[int] = []
         extra: list[Any] = []
         if weighted:
-            table, zero, extra, mag, mag_k = _weights(nid, node, 1 << k)
+            table, zero, extra, mag, mag_k = _weights(nid, node, _dense_ok(nid, 1 << k))
             if (any(zero) or extra) and amp is None:
                 raise PathSumUnsupported(f"node {nid!r} has weights of different magnitudes")
         else:
-            table = _turns_table(nid, node, 1 << k)
+            table = _turns_table(nid, node, _dense_ok(nid, 1 << k))
         legless = kind == ".Z" and not legs
         if kind == ".Z" and legs:
             as_ = [anchor[("z", nid, j)] for j in range(k)]
@@ -1478,9 +1488,9 @@ def _table_modulus(diagram: Diagram) -> int:
         else:
             k = _phase_bits(nid, node)
         table = (
-            _weights(nid, node, 1 << k)[0]
+            _weights(nid, node, _dense_ok(nid, 1 << k))[0]
             if node.phase.is_weighted
-            else _turns_table(nid, node, 1 << k)
+            else _turns_table(nid, node, _dense_ok(nid, 1 << k))
         )
         for t in table:
             out = math.lcm(out, Fraction(t % 1).denominator)
