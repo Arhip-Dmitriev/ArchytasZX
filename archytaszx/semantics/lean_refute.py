@@ -53,7 +53,14 @@ from archytaszx.semantics.lean_net import (
     _paren,
 )
 from archytaszx.semantics.lean_scalar import II, NC, Ex, Inv, Om, Rt, ScalarUnsupported
-from archytaszx.semantics.lean_subst import bound, prim_head, sym_decls, sym_plan, wide
+from archytaszx.semantics.lean_subst import (
+    LEAF_GEN_MIN,
+    bound,
+    prim_head,
+    sym_decls,
+    sym_plan,
+    wide,
+)
 
 K = "(by decide +kernel)"
 MAX_ASSIGNMENTS = 4096
@@ -2001,27 +2008,71 @@ class _Refuter:
                 out.append(".x (RT.node [" + ", ".join(f"RT.leaf {v}" for v in g) + "])")
         return out
 
+    def v_tables(
+        self, net: LNet, leaves: Sequence[Any], gs: Sequence[str | None]
+    ) -> list[str | None]:
+        """Per leaf without a `gs` entry whose table has at least `LEAF_GEN_MIN` entries, its
+        closed form `NF` (checked by `leafV`): `.z`, `.x` or `.f` with the residues at each
+        value packed `b` bits each, else `.raw`; None otherwise."""
+        out: list[str | None] = []
+        for n, (_scope, tab), g0 in zip(net.nodes, leaves, gs, strict=True):
+            if g0 is not None or len(tab) < LEAF_GEN_MIN:
+                out.append(None)
+                continue
+            out.append(self.nf_of(n))
+        return out
+
+    def nf_of(self, n: LNode) -> str:
+        """The node's closed form `NF`: `.z`, `.x` or `.f` with the residues at each value
+        packed `b` bits each, else `.raw`."""
+        d = self.dimv(n.dim)
+        if n.kind == "Z" and (n.outs or n.ins):
+            g, nf = [self.res(self.tz(n.ph, d, [k])) for k in range(d)], ".z"
+        elif n.kind == "X" and d and not self.M % d:
+            g, nf = [self.res(self.tx(n.ph, d, [s], [])) for s in range(d)], ".x"
+        elif n.kind == "F" and len(n.outs) == len(n.ins) == 1 and d and not self.M % d:
+            g = [pow(self.w, self.M // d * s % self.M, self.p) for s in range(d)]
+            nf = ".f"
+        else:
+            return ".raw"
+        b = max(1, max(g).bit_length())
+        return f"({nf} {sum(v << (b * s) for s, v in enumerate(g))} {b})"
+
+    def v_table(self, env: str, net: str, n: LNode, scope: Sequence[int], nf: str) -> str:
+        """The `vdesc` table of `leafV` for the node ``n`` with closed form ``nf`` over
+        ``scope``."""
+        sc = _ints_nat(list(scope))
+        val = f"nfVal {env}.shape {self.M} Pt Ct {self.p} {self.w} {n.lean()}"
+        return f"vdesc {env}.shape.dim (fun vs => {val} (lv {net}.bnd σ0 {sc} vs) {nf}) {sc} []"
+
     def res_decls(
         self,
         tag: str,
         plan: tuple[list[Any], list[Any], list[Any]],
         dim: str,
         packed: bool = False,
+        gen: Mapping[int, str] | None = None,
     ) -> list[str]:
-        """Each residue factor a definition (`packed` as `_rfac` packs), each factor list between
-        steps the list of their names, each step's `elimR` a `decide +kernel` theorem of its own
-        and `CH{tag}` the chain through `chainR_step`."""
+        """Each residue factor a definition (`packed` as `_rfac` packs, leaf `i` with the table
+        `gen[i]` when given), each factor list between steps the list of their names, each
+        step's `elimR` a `decide +kernel` theorem of its own and `CH{tag}` the chain through
+        `chainR_step`."""
         leaves, steps, _final = plan
         p = self.p
         out: list[str] = []
         scopes: dict[str, tuple[int, ...]] = {}
+        gen = gen or {}
 
-        def fac(name: str, f: Any) -> str:
+        def fac(name: str, f: Any, table: str | None = None) -> str:
             scopes[name] = tuple(f[0])
+            if table is not None:
+                sc = _ints_nat(list(f[0]))
+                out.append(f"noncomputable def {name} : RFac := ⟨{sc}, {table}⟩")
+                return name
             out.append(f"def {name} : RFac := {_rfac(f, self.labdim, packed or ELIM_DESCENT)}")
             return name
 
-        state = [fac(f"{tag}a{i}", f) for i, f in enumerate(leaves)]
+        state = [fac(f"{tag}a{i}", f, gen.get(i)) for i, f in enumerate(leaves)]
         lists = [state]
         news = []
         untrim = self.__dict__.get("_untrim", {})
@@ -2035,9 +2086,14 @@ class _Refuter:
             state = [x for x in state if l not in scopes[x]] + [kept]
             assert [scopes[x] for x in state] == [tuple(f[0]) for f in fs]
             lists.append(state)
+        nc = {f"{tag}a{i}" for i in gen}
+
+        def kw(names: Sequence[str]) -> str:
+            return "noncomputable def" if nc.intersection(names) else "def"
+
         for k, st in enumerate(lists):
             body = "[" + ", ".join(st) + "]" if st else "([] : List RFac)"
-            out.append(f"def {tag}F{k} : List RFac := {body}")
+            out.append(f"{kw(st)} {tag}F{k} : List RFac := {body}")
         n = len(news)
         out.append(f"def {tag}S{n} : List (ℕ × RFac) := []")
         for k in range(n - 1, -1, -1):
@@ -2055,9 +2111,11 @@ class _Refuter:
                 f"theorem {tag}C{k} : {head} :=\n  chainR_step {p} {dim} {l} {tag}F{k} "
                 f"{tag}F{k + 1} {new} {tag}S{k + 1} {tag}F{n} {tag}E{k} rfl {tag}C{k + 1}"
             )
-        out.append(f"/-- The leaves of {tag}. -/\ndef L{tag} : List RFac := {tag}F0")
+        out.append(f"/-- The leaves of {tag}. -/\n{kw(lists[0])} L{tag} : List RFac := {tag}F0")
         out.append(f"/-- The eliminations of {tag}. -/\ndef ST{tag} : List (ℕ × RFac) := {tag}S0")
-        out.append(f"/-- The final factors of {tag}. -/\ndef FN{tag} : List RFac := {tag}F{n}")
+        out.append(
+            f"/-- The final factors of {tag}. -/\n{kw(lists[-1])} FN{tag} : List RFac := {tag}F{n}"
+        )
         out.append(f"theorem CH{tag} : chainR {p} {dim} L{tag} ST{tag} FN{tag} = true := {tag}C0")
         return out
 
@@ -2069,11 +2127,13 @@ class _Refuter:
         tables: bool,
         atom: tuple[int, int] | None = None,
         net: str | None = None,
+        vleaves: Mapping[int, tuple[str, str, str]] | None = None,
     ) -> list[str]:
         """`Q{tag}` the leaf check of `eval_res` (`eval_resG` when `tables`, `eval_resA` at the
         root and inverse ``atom``) over the network ``net`` (default ``tag``), `H{tag}{k}` its
         `all` over the leaves from `k` on, one `decide +kernel` leaf per theorem through
-        `zipAll_drop`."""
+        `zipAll_drop`; leaf `k` of ``vleaves`` (node text, closed form, scope text) by
+        `leafV_of` with its definition by `rfl`."""
         M, p, w = self.M, self.p, self.w
         net = net or tag
         if tables:
@@ -2091,10 +2151,18 @@ class _Refuter:
             return f"(({net}.nodes.drop {k}).zip ({ls}.drop {k})).all Q{tag} = true"
 
         out.append(f"theorem H{tag}{n} : {head(n)} := by decide +kernel")
+        vleaves = vleaves or {}
         for k in range(n - 1, -1, -1):
+            one = "(by decide +kernel)"
+            if k in vleaves:
+                node, nf, sc = vleaves[k]
+                one = (
+                    f"(take1_of _ _ _ {k} ({node} : Node) ({tag}a{k}, .v {nf}) rfl rfl\n    "
+                    f"(leafV_of {env}.shape {M} Pt Ct {p} {w} {net}.bnd σ0 {node} {tag}a{k} {nf} "
+                    f"(by decide +kernel) {sc} rfl))"
+                )
             out.append(
-                f"theorem H{tag}{k} : {head(k)} :=\n  zipAll_drop _ _ _ {k} (by decide +kernel) "
-                f"H{tag}{k + 1}"
+                f"theorem H{tag}{k} : {head(k)} :=\n  zipAll_drop _ _ _ {k} {one} H{tag}{k + 1}"
             )
         return out
 
@@ -2273,15 +2341,27 @@ class _Refuter:
                 f"(by norm_num) {K} hP {hc} hF"
             )
             if route == "res":
-                decls += self.res_decls(tag, plan, dim)
                 gs = self.x_tables(lnet, plan[0])
+                vs = self.v_tables(lnet, plan[0], gs)
+                gen = {
+                    k: self.v_table(env, tag, n, f[0], nf)
+                    for k, (n, f, nf) in enumerate(zip(lnet.nodes, plan[0], vs, strict=True))
+                    if nf is not None
+                }
+                decls += self.res_decls(tag, plan, dim, gen=gen)
+                gs = [f".v {v}" if v is not None else g for g, v in zip(gs, vs, strict=True)]
                 if any(g is not None for g in gs):
                     items = ", ".join(".plain" if g is None else f"({g})" for g in gs)
                     decls.append(
                         f"/-- How {tag}'s leaves are checked. -/\n"
                         f"def G{tag} : List LeafH := [{items}]"
                     )
-                    decls += self.leaf_decls(tag, env, len(plan[0]), True)
+                    vl = {
+                        k: (n.lean(), nf, _ints_nat(list(f[0])))
+                        for k, (n, f, nf) in enumerate(zip(lnet.nodes, plan[0], vs, strict=True))
+                        if nf is not None
+                    }
+                    decls += self.leaf_decls(tag, env, len(plan[0]), True, vleaves=vl)
                     body.append(
                         f"  have r{i} := {wide(M, 'eval_resG')} {env}.shape {M} Pt Ct {p} {w} "
                         f"(by norm_num) hw1 (by norm_num) {bound(M)}{tag} σ0 L{tag} G{tag} {K} "

@@ -397,3 +397,33 @@ def test_a_pair_phase_node_is_its_root_of_unity_in_the_refuter() -> None:
     got = _Refuter.tensor(fake, ("ZP", 0, 0, 3), 25, 0, [4], [7])  # type: ignore[arg-type]
     assert got == {((), 2 * (3 * 4 * 7 % 25)): 1}
     assert _Refuter.tensor(fake, ("ZP", 0, 0, -1), 25, 0, [2], [3]) == {((), 2 * 19): 1}  # type: ignore[arg-type]
+
+
+CLOSED = (
+    (
+        "a = X(1 -> 1, literal 40); b = Z(1 -> 1, literal 40) phase {1: 1/2}; "
+        "c = F(literal 40); e = X(1 -> 1, literal 40); "
+        "wire a.out0 -- b.in0; wire b.out0 -- c.in0; wire c.out0 -- e.in0"
+    ),
+    "a = Z(1 -> 1, literal 40)",
+)
+"""A refutation whose Z and Fourier leaves have 1600-entry tables."""
+
+
+def _closed() -> str:
+    left, right = (parse_diagram(t) for t in CLOSED)
+    return export_refutation(left, right, decide_equal(left, right).counterexample or {})
+
+
+def test_large_leaf_tables_are_closed_forms() -> None:
+    source = _closed()
+    assert "(.v (.z " in source and "(.v (.f " in source
+    assert source.count("vdesc ") == 2
+    assert len(source) < 60_000
+
+
+@pytest.mark.slow
+@needs_lean
+def test_lean_checks_closed_form_leaves(tmp_path: Path) -> None:
+    passed, message = L.check(_closed(), str(tmp_path / "closed.lean"))
+    assert passed, message

@@ -37,6 +37,8 @@ MAX_XSTEP = 4096
 RUN_STEPS = 64
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
+LEAF_GEN_MIN = 1 << 10
+"""Table entries from which a leaf is checked as a closed form (`leafV`, `leafSV`, `leafQV`)."""
 
 
 def wide(m: int, name: str) -> str:
@@ -779,9 +781,49 @@ def sym_decls(
             )
             links.append(f"({tag}t{k} hw)")
     xt = f"{tag}x"
-    out += refuter.res_decls(xt, plan.final, dim, packed=True)
     last = len(plan.steps)
     nl = len(plan.groups)
+    st_last = f"{tag}s{last}"
+    fin = plan.final[0]
+    css = plan.states[-1].cs
+    gen: dict[int, str] = {}
+    hss: dict[int, str] = {}
+    ess: dict[int, str] = {}
+    fss: dict[int, str] = {}
+    u, sig = set(net.bnd), refuter.sigma
+
+    def closed(i: int, sc: Sequence[int]) -> str | None:
+        fs = list(fin[i][0])
+        if len(fin[i][1]) < LEAF_GEN_MIN or len(set(fs)) != len(fs) or set(fs) != set(sc):
+            return None
+        fss[i] = nat_list(fs)
+        return fss[i]
+
+    for gi, g in enumerate(plan.groups):
+        fs = closed(gi, plan.scopes[gi])
+        if fs is None:
+            continue
+        hss[gi] = "[" + ", ".join(refuter.nf_of(net.nodes[i]) for i in g) + "]"
+        legs = dict.fromkeys(x for i in g for x in _legs(net, i))
+        ess[gi] = (
+            "["
+            + ", ".join(f"({x}, {text(lnorm(plan.states[-1].texpr(x), u, sig))})" for x in legs)
+            + "]"
+        )
+        gen[gi] = (
+            f"vdesc {dim} (svGen {shape} {M} Pt Ct {p} {w} {ns_text(g)} {hss[gi]} {ess[gi]} "
+            f"{fs}) {fs} []"
+        )
+    for qi, (nq, e) in enumerate(css):
+        fs = closed(nl + qi, plan.cscopes[qi])
+        if fs is None:
+            continue
+        ess[nl + qi] = text(lnorm(e, u, sig))
+        gen[nl + qi] = (
+            f"vdesc {dim} (fun vs => if {nq} ∣ ({ess[nl + qi]}).eval "
+            f"(fun y => vs.getD ({fs}.idxOf y) 0) then 1 else 0) {fs} []"
+        )
+    out += refuter.res_decls(xt, plan.final, dim, packed=True, gen=gen)
     names = [f"{xt}a{i}" for i in range(len(plan.final[0]))]
     gss = (
         "[" + ", ".join(ns_text(g) for g in plan.groups) + "]" if nl else "([] : List (List Node))"
@@ -798,7 +840,6 @@ def sym_decls(
     lq_names = names[nl:-1]
     lq = "[" + ", ".join(lq_names) + "]" if lq_names else "([] : List RFac)"
     lemmas = []
-    st_last = f"{tag}s{last}"
     if plan.groups:
         out.append(f"def {xt}bt : BT := {bt_text(plan.states[-1].bs)}")
         out.append(
@@ -815,17 +856,27 @@ def sym_decls(
             and bool(sc)
             and math.prod(ds) * (max(ds) - 1) // 2 > LEAF_WALK_MIN
         )
+        how = (
+            f"V {args} {st_last}.bs {xt}bt {xt}btE {rest} {hss[gi]} {ess[gi]} (by decide +kernel) "
+            f"{fss.get(gi)} rfl"
+            if gi in hss
+            else f"{'W' if walk else 'T'} {args} {st_last}.bs {xt}bt {xt}btE {rest} "
+            "(by decide +kernel)"
+        )
         out.append(
             f"set_option maxHeartbeats 0 in\ntheorem {xt}L{gi} : leafS {args} {st_last}.bs {rest} "
-            f"= true :=\n  leafS_of{'W' if walk else 'T'} {args} {st_last}.bs {xt}bt {xt}btE "
-            f"{rest} (by decide +kernel)"
+            f"= true :=\n  leafS_of{how}"
         )
         lemmas.append(f"{xt}L{gi}")
-    for qi, (nq, e) in enumerate(plan.states[-1].cs):
+    for qi, (nq, e) in enumerate(css):
+        q = f"{dim} {unbnd} σ0 ({nq}, {text(e)}) {nat_list(plan.cscopes[qi])} {names[nl + qi]}"
+        pf = (
+            f"\n  leafQ_ofV {p} {q} {ess[nl + qi]} (by decide +kernel) {fss.get(nl + qi)} rfl"
+            if nl + qi in gen
+            else " by decide +kernel"
+        )
         out.append(
-            f"set_option maxHeartbeats 0 in\ntheorem {xt}Q{qi} : leafQ {p} {dim} {unbnd} σ0 "
-            f"({nq}, {text(e)}) {nat_list(plan.cscopes[qi])} {names[nl + qi]} = true "
-            ":= by decide +kernel"
+            f"set_option maxHeartbeats 0 in\ntheorem {xt}Q{qi} : leafQ {p} {q} = true :={pf}"
         )
         lemmas.append(f"{xt}Q{qi}")
     zs = (
