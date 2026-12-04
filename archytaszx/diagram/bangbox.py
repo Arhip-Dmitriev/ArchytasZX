@@ -1846,8 +1846,9 @@ def _grow_pair_ports(
 ) -> dict[tuple[int, PortRef, int], list[PortRef]]:
     """Grow every parent port of ``templates`` in each copy to one leg per pair it meets, ports
     of one node from the highest index down; the legs per (template, port, copy)."""
+    if not templates:
+        return {}
     k_total = len(id_maps)
-    pairs = [(j, k) for j in range(k_total) for k in range(j + 1, k_total)]
     owners: dict[PortRef, list[tuple[int, str]]] = {}
     for t, template in enumerate(templates):
         for parent_port in dict.fromkeys(a[1] for a in template.attached):
@@ -1857,8 +1858,7 @@ def _grow_pair_ports(
     for parent_port in sorted(owners, key=lambda r: (r.node_id, r.direction.value, -r.index)):
         for m, id_map in enumerate(id_maps):
             counts = [
-                (t, sum(1 for j, k in pairs if (j if side == "left" else k) == m))
-                for t, side in owners[parent_port]
+                (t, k_total - 1 - m if side == "left" else m) for t, side in owners[parent_port]
             ]
             count = sum(c for _, c in counts)
             ref = _moved(parent_port, id_map)
