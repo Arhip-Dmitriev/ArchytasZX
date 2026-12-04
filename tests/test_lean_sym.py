@@ -688,3 +688,20 @@ def test_compact_check_restores_the_node_setting_on_a_refusal() -> None:
         lean_sym.sym_check, lean_sym.fold_steps = saved
     assert lean_sym._BS_ON is False
     assert fake.rules == [1] and fake.pt == [2]
+
+
+def test_a_chunked_table_without_a_rule_is_read_by_tab_phc() -> None:
+    import types
+
+    from archytaszx.semantics import lean_sym
+    from archytaszx.semantics.lean_net import TABLE_CHUNK
+
+    size, den = TABLE_CHUNK + 33, 289
+    nums = [j % den for j in range(size)]
+    row = [(j, S.ph_c(Fraction(n, den), []), sp.Rational(n, den)) for j, n in enumerate(nums) if n]
+    out = types.SimpleNamespace(phase_tables={1: (nums, den)}, table_names={tuple(nums): "PT0"})
+    fake: Any = types.SimpleNamespace(out=out, rules=[None, None], cp_rows={})
+    fake.tab_row = lambda p, r, chunked=False: lean_sym._SymExport.tab_row(fake, p, r, chunked)
+    text = lean_sym._SymExport.ph_proof(fake, 1, row, "E", "ρ", "GS")
+    assert f"exact tab_phC ρ PT0 {TABLE_CHUNK} " in text, text[:300]
+    assert "by_cases" not in text

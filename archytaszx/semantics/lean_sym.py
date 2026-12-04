@@ -3930,6 +3930,15 @@ class _SymExport:
                 return True
         return False
 
+    def long_rows(self) -> bool:
+        """Whether a phase vector without a rule has a table of more than ``CP_ROW_MIN``
+        entries."""
+        tabs = getattr(self.out, "phase_tables", {})
+        return any(
+            len(tabs[p][0]) > CP_ROW_MIN and (p >= len(self.rules) or self.rules[p] is None)
+            for p in tabs
+        )
+
     def compact_check(self, args: tuple[Any, ...]) -> bool:
         """The compact check: the tables marked by :meth:`compact_rules`, binder and splitter
         nodes on, the difference cancelled by ``rx_cert``; the rules, tables and node setting
@@ -4000,7 +4009,7 @@ class _SymExport:
                 self.s1,
             )
             self.cp_rows = {}
-            first = self.chained_gadgets()
+            first = self.chained_gadgets() or self.long_rows()
             if first and self.compact_check(args):
                 return True
             self.fz, self.rg, self.dg = [], [], []
@@ -5702,7 +5711,7 @@ class _SymExport:
                 "(by decide +kernel) j"
             )
         rule = self.rules[p] if p < len(self.rules) else None
-        if cp_data(rule) is not None and self.tab_row(p, row, chunked=True):
+        if (rule is None or cp_data(rule) is not None) and self.tab_row(p, row, chunked=True):
             from archytaszx.semantics.lean_net import TABLE_CHUNK
 
             nums, den = self.out.phase_tables[p]
@@ -5715,8 +5724,9 @@ class _SymExport:
                 big_d, cq = self.cp_rows[p]
                 qt = f"(({cq[0]}, {cq[1]}, {cq[2]}, {cq[3]}) : ℕ × ℕ × ℤ × ℕ)"
                 ok = (
-                    f"(ptOK_cpRow_of _ {big_d} {qt} _ (by decide) (by decide +kernel) "
-                    "(by decide +kernel))"
+                    f"(by rw [beq_iff_eq.mp (show ({name}.flatten == (List.range {big_d}).map "
+                    f"fun j => cpNum {qt} j % ({qt}.2.1 : ℤ)) = true by decide +kernel)]; "
+                    f"exact ptOK_cpRow_mod {big_d} {qt} (by decide))"
                 )
             return (
                 f"simp only [{unfold}, Φ]\n    exact tab_phC {rho} {name} {TABLE_CHUNK} "
