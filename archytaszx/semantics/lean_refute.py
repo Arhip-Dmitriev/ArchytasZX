@@ -1514,7 +1514,11 @@ class _Refuter:
         return rest
 
     def reduce_inverses(self, rest: sp.Expr, terms: list[tuple[sp.Expr, str]]) -> sp.Expr:
-        """``rest`` reduced by ``√x · (√x)⁻¹ = 1`` for each pair of atoms it holds."""
+        """``rest`` reduced by ``√x · (√x)⁻¹ = 1`` for each pair of atoms it holds; unchanged
+        in a run without :attr:`sparse_all` whose Φ_M has degree above
+        `MAX_CYCLOTOMIC_DEGREE`."""
+        if not self.sparse_all and sp.totient(self.M) > MAX_CYCLOTOMIC_DEGREE:
+            return rest
         for s in sorted((s for s in rest.free_symbols if s in self.sym_atom), key=str):
             atom = self.sym_atom[s]
             if not (isinstance(atom, Inv) and isinstance(atom.args[0], Rt)):
