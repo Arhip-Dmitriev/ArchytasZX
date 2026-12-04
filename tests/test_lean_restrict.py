@@ -72,3 +72,20 @@ def test_a_guard_hypothesis_is_discharged_at_a_value() -> None:
     out = corollary(_GUARDED, parse_restriction("n = 5").clauses)
     assert "theorem main_at :\n    (d0 (5 : Nat)) = (d2 (5 : Nat)) :=" in out
     assert "main (5 : Nat) (by norm_num)" in out
+
+
+_FAMILY = """namespace ArchytasZX.Export.Fca
+
+theorem main : ∀ (d : ℕ), 0 < d → ∀ (n : ℕ) (s : ℂ), Equal (E d n) s (L n) s (R n) :=
+  fun d hd => engFam d hd
+
+end ArchytasZX.Export.Fca
+"""
+
+
+def test_a_guard_before_a_second_forall_is_read_with_its_binders() -> None:
+    out = corollary(_FAMILY, parse_restriction("d = 2, n = 3").clauses)
+    assert "∀ (" not in out.split("theorem main_at")[1]
+    stated = "Equal (E (2 : ℕ) (3 : ℕ)) s (L (3 : ℕ)) s (R (3 : ℕ))"
+    assert f"theorem main_at (s : ℂ) :\n    {stated} :=" in out
+    assert "main (2 : ℕ) (by norm_num) (3 : ℕ) s" in out

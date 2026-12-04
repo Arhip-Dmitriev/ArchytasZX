@@ -96,9 +96,10 @@ def _split_proof(text: str) -> str:
 
 
 def _final(source: str, name: str) -> tuple[str, list[_Binder], str]:
-    """The final theorem's name, all its binders (signature, then a leading ``∀``) and its
-    statement body: the last declared of ``name_diagrams_original``, ``name_diagrams`` and
-    ``name``."""
+    """The final theorem's name, all its binders (signature, then each leading ``∀`` group and
+    each leading guard ``c ≤ v →``, or ``c < v →`` followed by a ``∀``, as a hypothesis binder)
+    and its statement body: the last declared of ``name_diagrams_original``, ``name_diagrams``
+    and ``name``."""
     names = "|".join(re.escape(c) for c in (f"{name}_diagrams_original", f"{name}_diagrams", name))
     found = list(re.finditer(rf"^theorem ({names})(?![\w'])", source, re.MULTILINE))
     if not found:
@@ -109,22 +110,25 @@ def _final(source: str, name: str) -> tuple[str, list[_Binder], str]:
     if not rest.startswith(":"):
         raise RestrictUnsupported("the theorem's statement does not follow its binders")
     body = rest[1:].strip()
-    if body.startswith("∀"):
-        more, after = _binders(body[1:])
-        if not more:
-            plain = re.match(r"\s*([^:,()]+?)\s*:\s*([^,]+?)\s*,", body[1:])
-            if plain is None:
-                raise RestrictUnsupported("a ∀ statement this reader does not parse")
-            more = [_Binder("(", tuple(plain[1].split()), plain[2])]
-            after = body[1 + plain.end() - 1 :]
-        if not after.startswith(","):
-            raise RestrictUnsupported("a ∀ statement without a comma")
-        binders += more
-        body = after[1:].strip()
-    while (guard := re.match(r"(\d+) ≤ ([A-Za-z_][\w']*) → ", body)) is not None:
-        binders.append(_Binder("(", (f"h_{guard[2]}",), f"{guard[1]} ≤ {guard[2]}"))
+    while True:
+        if body.startswith("∀"):
+            more, after = _binders(body[1:])
+            if not more:
+                plain = re.match(r"\s*([^:,()]+?)\s*:\s*([^,]+?)\s*,", body[1:])
+                if plain is None:
+                    raise RestrictUnsupported("a ∀ statement this reader does not parse")
+                more = [_Binder("(", tuple(plain[1].split()), plain[2])]
+                after = body[1 + plain.end() - 1 :]
+            if not after.startswith(","):
+                raise RestrictUnsupported("a ∀ statement without a comma")
+            binders += more
+            body = after[1:].strip()
+            continue
+        guard = re.match(r"(\d+) (≤|<) ([A-Za-z_][\w']*) → ", body)
+        if guard is None or (guard[2] == "<" and not body[guard.end() :].startswith("∀")):
+            return candidate, binders, body
+        binders.append(_Binder("(", (f"h_{guard[3]}",), f"{guard[1]} {guard[2]} {guard[3]}"))
         body = body[guard.end() :]
-    return candidate, binders, body
 
 
 def _sub(text: str, var: str, value: str) -> str:
