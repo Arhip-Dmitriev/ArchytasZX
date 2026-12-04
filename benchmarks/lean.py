@@ -12,9 +12,12 @@
 # limitations under the License.
 
 """Lean runner: ``lake env lean FILE`` in archytaszx/lean, at most :func:`slots` at a time across
-every worker of a job, each check killed when its anonymous memory passes :func:`budget_mb` (and
-under a memcap.Cap of OLEAN_MB plus that budget: a systemd scope, a cgroup, or a Slurm step
-whose wrapper's stats replace the rusage CPU and peak memory).
+every worker of a job, each check under a memcap.Cap of OLEAN_MB plus :func:`budget_mb` (a
+systemd scope, a cgroup, or a Slurm step whose wrapper's stats replace the rusage CPU and peak
+memory). Outside a Slurm step a check is also killed when its anonymous memory passes
+:func:`budget_mb`; in a Slurm step its only limit is the step cap of OLEAN_MB plus
+:func:`budget_mb` over anonymous and file pages together (``lean_limit_mb``,
+``lean_anon_budget`` false).
 
 The file is checked as a probe copy with ``set_option profiler true``, a ``#print`` marker
 before every declaration and ``#print axioms`` of the final theorem appended. The runner
@@ -481,8 +484,13 @@ def _attempt(
     probe = path.with_name(path.stem + "_probe.lean")
     probe.write_text(instrument(source, name), encoding="utf-8")
     budget = budget_mb()
-    cap = memcap.Cap(cap_mb(memory_fraction, budget), tag="lean", no_swap=False, anon_mb=budget)
-    out: dict[str, Any] = {"lean_budget_mb": budget, "lean_memcap": cap.mech}
+    cap = memcap.Cap(cap_mb(memory_fraction, budget), tag="lean", no_swap=False)
+    out: dict[str, Any] = {
+        "lean_budget_mb": budget,
+        "lean_memcap": cap.mech,
+        "lean_limit_mb": cap.limit_mb,
+        "lean_anon_budget": cap.mech != "srun",
+    }
     slot = _slot()
     proc: subprocess.Popen[bytes] | None = None
     done = threading.Event()
@@ -550,7 +558,7 @@ def _attempt(
         "lean_peak_anon_mb": round(stats.get("peak_anon_mb", 0.0), 1),
         "decl_ms": declaration_times(messages),
     }
-    if over.is_set() or (step is not None and step.get("over")):
+    if over.is_set():
         out["lean_status"] = "oom"
         out["lean_kill"] = "budget"
     elif cgroup_oom:

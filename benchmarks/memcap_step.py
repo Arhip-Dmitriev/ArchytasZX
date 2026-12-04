@@ -11,19 +11,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""In-step wrapper, standard library only: ``python -I memcap_step.py STATS [--anon-mb MB] CMD...``
-runs CMD as its child, polls the child tree's RssAnon and CPU every 0.25 s, SIGKILLs the tree
-once its RssAnon passes MB, and on its end writes to STATS the JSON ``{"code", "cpu",
-"maxrss_kb", "peak_anon_mb", "cpu_tree", "over"}`` (cpu and maxrss_kb from the reaped
-children's rusage, over whether MB was passed); it exits with CMD's code, 128 + N for a
-signal N."""
+"""In-step wrapper, standard library only: ``python -I memcap_step.py STATS CMD...`` runs CMD as
+its child, polls the child tree's RssAnon and CPU every 0.25 s, and on its end writes to STATS
+the JSON ``{"code", "cpu", "maxrss_kb", "peak_anon_mb", "cpu_tree"}`` (cpu and maxrss_kb from
+the reaped children's rusage); it exits with CMD's code, 128 + N for a signal N."""
 
 from __future__ import annotations
 
 import json
 import os
 import resource
-import signal
 import subprocess
 import sys
 import threading
@@ -41,18 +38,6 @@ def _children(pid: int) -> list[int]:
                 out.extend(int(c) for c in fh.read().split())
         except OSError:
             continue
-    return out
-
-
-def tree_pids(pid: int) -> list[int]:
-    """``pid`` and its descendants."""
-    out: list[int] = []
-    stack = [pid]
-    while stack:
-        p = stack.pop()
-        if p not in out:
-            out.append(p)
-            stack.extend(_children(p))
     return out
 
 
@@ -77,12 +62,8 @@ def tree_usage(pid: int) -> tuple[float, float]:
 
 def main() -> int:
     stats, cmd = sys.argv[1], sys.argv[2:]
-    limit: float | None = None
-    if cmd[:1] == ["--anon-mb"]:
-        limit, cmd = float(cmd[1]), cmd[2:]
     proc = subprocess.Popen(cmd)
     seen = {"peak_anon_mb": 0.0, "cpu_tree": 0.0}
-    over = threading.Event()
     done = threading.Event()
 
     def poll() -> None:
@@ -90,14 +71,6 @@ def main() -> int:
             anon, cpu = tree_usage(proc.pid)
             seen["peak_anon_mb"] = max(seen["peak_anon_mb"], anon)
             seen["cpu_tree"] = max(seen["cpu_tree"], cpu)
-            if limit is not None and anon > limit:
-                over.set()
-                for p in tree_pids(proc.pid):
-                    try:
-                        os.kill(p, signal.SIGKILL)
-                    except OSError:
-                        pass
-                return
 
     threading.Thread(target=poll, daemon=True).start()
     code = proc.wait()
@@ -109,7 +82,6 @@ def main() -> int:
         "cpu": usage.ru_utime + usage.ru_stime,
         "maxrss_kb": usage.ru_maxrss,
         **seen,
-        "over": over.is_set(),
     }
     with open(stats, "w", encoding="utf-8") as fh:
         json.dump(row, fh)

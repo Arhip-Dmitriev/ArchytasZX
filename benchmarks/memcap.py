@@ -201,19 +201,12 @@ def tree_anon_mb(pid: int) -> float:
 
 class Cap:
     """A memory cap of ``limit_mb`` MiB on one child process tree by ``mech`` (default
-    :func:`mechanism`; cgroup_v2 falls back to watchdog when the cgroup cannot be made); under
-    srun the step wrapper also kills the tree past ``anon_mb`` MiB of RssAnon."""
+    :func:`mechanism`; cgroup_v2 falls back to watchdog when the cgroup cannot be made)."""
 
     def __init__(
-        self,
-        limit_mb: float,
-        mech: str | None = None,
-        tag: str = "child",
-        no_swap: bool = True,
-        anon_mb: float | None = None,
+        self, limit_mb: float, mech: str | None = None, tag: str = "child", no_swap: bool = True
     ) -> None:
         self.limit_mb = limit_mb
-        self.anon_mb = anon_mb
         self.mech = mech or mechanism()
         self.no_swap = no_swap
         self.path: Path | None = None
@@ -241,8 +234,7 @@ class Cap:
             return [*head, "-p", f"MemoryMax={mb}M", *swap, *cmd]
         if self.mech == "srun":
             head = ["srun", "--overlap", "--quiet", "-n1", "-N1", f"--mem={mb}M"]
-            anon = [] if self.anon_mb is None else ["--anon-mb", str(int(self.anon_mb))]
-            return [*head, sys.executable, "-I", str(STEP), str(self.stats), *anon, *cmd]
+            return [*head, sys.executable, "-I", str(STEP), str(self.stats), *cmd]
         return cmd
 
     def preexec(self) -> Callable[[], None] | None:
@@ -290,8 +282,8 @@ class Cap:
         threading.Timer(3.0, sig, args=(signal.SIGKILL,)).start()
 
     def usage(self) -> dict[str, float] | None:
-        """Under srun, the wrapper's stats (code, cpu, maxrss_kb, peak_anon_mb, cpu_tree,
-        over); None when absent."""
+        """Under srun, the wrapper's stats (code, cpu, maxrss_kb, peak_anon_mb, cpu_tree);
+        None when absent."""
         if self.stats is None:
             return None
         try:
