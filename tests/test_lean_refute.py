@@ -208,6 +208,24 @@ def _refutation(name: str) -> str:
     return export_refutation(left, right, decide_equal(left, right).counterexample or {})
 
 
+def _big_power() -> str:
+    left = parse_diagram("a = Z(1 -> 1, d) phase {k: (k^d - k)/d}")
+    right = parse_diagram("a = Z(1 -> 1, d)")
+    return export_refutation(left, right, {"d": 260})
+
+
+def test_phase_entries_past_the_exponent_threshold_raise_it() -> None:
+    source = _big_power()
+    assert source.count("(by set_option exponentiation.threshold 260 in norm_num [") == 258
+
+
+@pytest.mark.slow
+@needs_lean
+def test_lean_checks_a_refutation_with_big_powers(tmp_path: Path) -> None:
+    passed, message = L.check(_big_power(), str(tmp_path / "big_power.lean"))
+    assert passed, message
+
+
 def test_a_large_network_is_contracted() -> None:
     assert "elimR " in _refutation("contracted")
 

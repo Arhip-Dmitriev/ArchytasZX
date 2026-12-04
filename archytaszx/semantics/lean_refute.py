@@ -59,6 +59,8 @@ MAX_POINTS = 16
 BRUTE_LIMIT = 256
 MAX_TERMS = 200_000
 MAX_CYCLOTOMIC_DEGREE = 512
+EXP_THRESHOLD = 256
+"""Lean's default `exponentiation.threshold`."""
 MAX_SPARSE = 64
 MAX_PRIMES = 4
 MAX_PINNED = 16
@@ -542,13 +544,17 @@ class _Refuter:
     def labdim(self, lab: int) -> int:
         return self.dimv(self.out.labs.get(lab, 0))
 
-    def phase(self, ph: int, k: int) -> sp.Rational:
+    def phase_model(self, ph: int, k: int) -> sp.Expr:
+        """Entry ``k`` of phase vector ``ph`` in the parameters."""
         specs = self.out.phase_specs
         entries, rule = specs[ph] if ph < len(specs) else ({}, None)
         v = entries.get(k, sp.Integer(0))
         if rule is not None and k != 0:
             v = v + rule.xreplace({INDEX: k})
-        out = self.val(v)
+        return sp.sympify(v)
+
+    def phase(self, ph: int, k: int) -> sp.Rational:
+        out = self.val(self.phase_model(ph, k))
         if not out.is_Rational:
             raise NetUnsupported(f"the phase {out} is not a rational number of turns")
         return sp.Rational(out)
@@ -2642,7 +2648,19 @@ class _Refuter:
         t = self.phase(ph, j)
         p = self.P(ph, j)[0]
         z = (t * self.M - p) / self.M
-        return f"ex_atoms {self.M} {p} ({int(z)}) [] [] (by norm_num) (by norm_num [{unfold}])"
+        top = self.exponent_bound(self.phase_model(ph, j))
+        opt = f"set_option exponentiation.threshold {top} in " if top > EXP_THRESHOLD else ""
+        return f"ex_atoms {self.M} {p} ({int(z)}) [] [] (by norm_num) (by {opt}norm_num [{unfold}])"
+
+    def exponent_bound(self, e: sp.Expr) -> int:
+        """The largest integer exponent of ``e`` at the point."""
+        top = 0
+        for a in sp.preorder_traversal(e):
+            if a.is_Pow:
+                v = self.val(a.exp)
+                if v.is_Integer:
+                    top = max(top, abs(int(v)))
+        return top
 
     def point_note(self) -> str:
         return ", ".join(f"{k} = {v}" for k, v in sorted(self.point.items())) or "no parameters"
