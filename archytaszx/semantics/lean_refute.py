@@ -2007,7 +2007,7 @@ class _Refuter:
             legs = [*n.outs, *n.ins]
             if len(set(legs)) == len(legs) and set(legs) == set(scope):
                 b = max(1, max(g).bit_length())
-                out.append(f".xd {sum(v << (b * s) for s, v in enumerate(g))} {b}")
+                out.append(f".xd {_nat_lit(sum(v << (b * s) for s, v in enumerate(g)))} {b}")
             else:
                 out.append(".x (RT.node [" + ", ".join(f"RT.leaf {v}" for v in g) + "])")
         return out
@@ -2040,7 +2040,7 @@ class _Refuter:
         else:
             return ".raw"
         b = max(1, max(g).bit_length())
-        return f"({nf} {sum(v << (b * s) for s, v in enumerate(g))} {b})"
+        return f"({nf} {_nat_lit(sum(v << (b * s) for s, v in enumerate(g)))} {b})"
 
     def v_table(self, env: str, net: str, n: LNode, scope: Sequence[int], nf: str) -> str:
         """The `vdesc` table of `leafV` for the node ``n`` with closed form ``nf`` over
@@ -3278,6 +3278,11 @@ def _anon(parts: str) -> str:
 
 def _quads(xs: Sequence[tuple[int, int, int, int]]) -> str:
     return "[" + ", ".join(f"({a}, {b}, {c}, {d})" for a, b, c, d in xs) + "]"
+
+
+def _nat_lit(v: int) -> str:
+    """A natural number as a Lean literal: decimal up to 12000 bits, else hexadecimal."""
+    return str(v) if v.bit_length() <= 12000 else f"0x{v:x}"
 
 
 def _ints_nat(xs: Sequence[int]) -> str:
