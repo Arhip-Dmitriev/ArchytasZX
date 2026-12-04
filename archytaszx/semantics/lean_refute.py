@@ -1511,7 +1511,9 @@ class _Refuter:
         """``ζ^M = 1`` and each prime ``p ∣ M``'s ``Σ_{j<p} ζ^{jM/p} = 0``, with Bézout
         coefficients writing Φ_M over them."""
         M = self.M
-        rels = [sp.Poly(_Z**M - 1, _Z, domain="QQ")]
+        big = self.big_field()
+        phi = None if big else self.phi()
+        rels = [] if big else [sp.Poly(_Z**M - 1, _Z, domain="QQ")]
         names = ["hzM"]
         self.rel_lines: list[str] = [
             f"have hzM : om {M} ^ {M} = 1 := om_pow_self {M} (by norm_num)"
@@ -1526,11 +1528,12 @@ class _Refuter:
                 f"have {name} : {text} = 0 := by simpa [Finset.sum_range_succ] using "
                 f"om_geom {M} {p} (by norm_num) (by norm_num) (by norm_num)"
             )
-            rels.append(sp.Poly(g, _Z, domain="QQ"))
+            if not big:
+                rels.append(sp.Poly(g, _Z, domain="QQ"))
             names.append(name)
             self.hyp_diff[name] = g
         self.rel_names = names
-        if self.big_field():
+        if big:
             self.bezout: list[sp.Poly] = []
             return
         cur = rels[0]
@@ -1542,7 +1545,7 @@ class _Refuter:
             cur = h
         lead = cur.LC()
         coeffs = [c * (1 / lead) for c in coeffs]
-        if (cur * (1 / lead)) != self.phi():
+        if (cur * (1 / lead)) != phi:
             raise NetUnsupported("the relations of ζ do not generate Φ_M")
         self.bezout = coeffs
         self.rel_names = names

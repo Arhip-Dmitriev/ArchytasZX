@@ -25,7 +25,7 @@ from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_numeric import export_numeric_refutation
-from archytaszx.semantics.lean_refute import export_refutation
+from archytaszx.semantics.lean_refute import _Refuter, export_refutation
 from archytaszx.semantics.lean_subst import lnorm
 
 CASES: dict[str, tuple[str, str]] = {
@@ -264,6 +264,24 @@ def test_long_phase_vectors_are_tables() -> None:
 
 def test_square_roots_are_gauss_sums() -> None:
     assert "sqrt_of_sq" in _refutation("sqrt_five")
+
+
+def _refuter_of_order(m: int) -> _Refuter:
+    left, right = (parse_diagram(t) for t in REFUTATIONS["sqrt_five"])
+    r = _Refuter(left, right, {}, None)
+    r.M = m
+    r.init_cert()
+    return r
+
+
+def test_relations_above_the_degree_bound_build_no_dense_polynomial() -> None:
+    r = _refuter_of_order(1400**3)
+    with pytest.raises(L.NetUnsupported):
+        r.relations()
+    r = _refuter_of_order(1400**3)
+    r.sparse_all = True
+    r.relations()
+    assert r.bezout == [] and r.rel_names == ["hzM", "hg2", "hg5", "hg7"]
 
 
 @pytest.mark.parametrize("name", list(NUMERIC))
