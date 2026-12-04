@@ -651,9 +651,7 @@ def _cmd_show(session: Session, args: str) -> Outcome:
         if session.certificate is None:
             raise CommandDomainError("no certificate; use certificate emit")
         artefact = session.certificate
-        if isinstance(artefact, (kernel.Theorem, kernel.Refutation, kernel.Symbolic)):
-            return _ok("show", _proof_blocks(artefact), artefact)
-        return _ok("show", [Proof(artefact)], artefact)
+        return _ok("show", _proof_blocks(artefact), artefact)
     diagram, _origin = _resolve(session, what)
     return _ok("show", [State(diagram)], diagram)
 

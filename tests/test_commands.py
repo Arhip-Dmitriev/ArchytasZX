@@ -1791,7 +1791,7 @@ class TestProofText:
         assert lines[-2].rstrip().endswith("(by spider_fusion at n0, n1)")
         assert lines[-1] == "∎  (checked by numeric oracle)"
         shown = format_outcome(run(session, "show certificate"), unicode=True)
-        assert shown == "\n".join(lines[1:])
+        assert shown == out
 
     def test_induction_proof(self) -> None:
         from archytaszx.repl.commands import proof_text

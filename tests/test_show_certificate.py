@@ -70,3 +70,27 @@ def test_a_finite_proof_renders_by_cases() -> None:
         "Case n = 3.",
     ]
     assert "render: unavailable" not in format_outcome(run(s, "show certificate"))
+
+
+COPY = """@copies =
+    count n
+    repeat n: X(0 -> 1)
+    scalar d^((1-n)/2)"""
+
+COPY_LOAD = """load
+    count n
+    X(0 -> 1) -> z = Z(1 -> 1)
+    repeat n: z.out0"""
+
+
+def test_show_certificate_is_certificate_show() -> None:
+    s = _session(COPY, COPY_LOAD, "prove against @copies", "certificate emit induction")
+    shown = format_outcome(run(s, "show certificate"))
+    assert shown.splitlines()[0] == "certificate: induction proof over n, 3 steps"
+    assert shown == format_outcome(run(s, "certificate show"))
+
+
+def test_show_certificate_of_a_restricted_proof_is_certificate_show() -> None:
+    s = _session(SHIFT, SHIFT_LOAD, "decide @x for n >= 1")
+    shown = format_outcome(run(s, "show certificate"))
+    assert shown == format_outcome(run(s, "certificate show"))
