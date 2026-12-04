@@ -365,6 +365,9 @@ _LOAD_SIZE = re.compile(
 NULL_RETURN = "error return without exception set"
 """The SystemError text of a C extension returning NULL with no exception set."""
 
+NULL_RETURN_CALL = "returned NULL without setting an exception"
+"""The SystemError text of a C call returning NULL with no exception set."""
+
 DEFAULT_CAP_MB = 3481
 """The worker memory cap (MiB) of a record that carries no ``memory_cap_mb``."""
 
@@ -389,6 +392,11 @@ def clip(message: str) -> str:
 def is_wrong(outcome: object) -> bool:
     """Whether ``outcome`` is a wrong verdict, certified or not (WRONG_OUTCOMES)."""
     return outcome in WRONG_OUTCOMES
+
+
+def null_return(detail: str) -> bool:
+    """Whether ``detail`` holds a C extension's NULL return with no exception set."""
+    return NULL_RETURN in detail or NULL_RETURN_CALL in detail
 
 
 def near_cap(peak_mb: object, rec: dict[str, Any]) -> bool:
@@ -428,7 +436,7 @@ def _archytaszx(rec: dict[str, Any]) -> tuple[str, str | None, str, str]:
         return "error", s, "lean.rejected", detail
     if re.match(r"RuntimeError: [^\n]*?error: (?:MemoryError\b|Unable to allocate )", detail):
         return "oom", s, "memory.error", detail
-    if NULL_RETURN in detail and near_cap(failed.get("peak_mb"), rec):
+    if null_return(detail) and near_cap(failed.get("peak_mb"), rec):
         return "oom", s, "memory.error", detail
     if s == "decide" and re.match(r"RuntimeError: [^\n]*?(?:load|@\w+ =): error:", detail):
         if _LOAD_SIZE.search(detail):
@@ -466,7 +474,7 @@ def _rival(rec: dict[str, Any], tool: str) -> tuple[str, str | None, str, str]:
         return "timeout", "rival", code, detail
     if status == "oom" or (status == "error" and allocation_failure(detail)):
         return "oom", "rival", "memory.rival", detail
-    if status == "error" and NULL_RETURN in detail and near_cap(check.get("peak_mb"), rec):
+    if status == "error" and null_return(detail) and near_cap(check.get("peak_mb"), rec):
         return "oom", "rival", "memory.rival", detail
     if status == "error" and UNSUPPORTED["qubit_cap"] in detail:
         return "unsupported", "rival", "unsupported.qubit_cap", detail

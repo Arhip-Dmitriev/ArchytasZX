@@ -286,6 +286,23 @@ def test_null_return_near_the_cap_is_oom() -> None:
     assert run(3305.8, 8000) == ("error", "engine.exception")
 
 
+def test_null_call_return_near_the_cap_is_oom() -> None:
+    """ghz_x_basis/main! n = 1882, d = 5: Symbol.__new__ returning NULL at 3239 MiB is oom."""
+    from benchmarks import outcomes
+
+    detail = (
+        "RuntimeError: error: <function Symbol.__new__ at 0x154d0ede19e0> returned NULL"
+        " without setting an exception\n(detail)"
+    )
+    rec: dict[str, Any] = {"tool": "archytaszx", "outcome": "error", "memory_cap_mb": 3481}
+    rec["stages"] = {
+        "generate": {"status": "ok"},
+        "decide": {"status": "error", "detail": detail, "peak_mb": 3239.0},
+    }
+    out = outcomes.classify(rec)
+    assert (out["outcome"], out["cause"]) == ("oom", "memory.error")
+
+
 def test_dizx_amounts_take_the_point_n() -> None:
     """DiZX Clifford ops of Z^(n(n+1)/2) X^n at n = 4, d = 3: Z^1, and X^1 as HAD, Z, HAD^3."""
     from benchmarks import ir
