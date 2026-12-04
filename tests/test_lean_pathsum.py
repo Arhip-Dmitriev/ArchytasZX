@@ -24,6 +24,8 @@ from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.lean_pathsum import (
+    CHAIN_OPTION,
+    _chain_lines,
     export_mixed_net,
     export_net,
     export_pair,
@@ -119,6 +121,14 @@ QUBIT_NETS: dict[str, tuple[str, str]] = {
 def _qubit_net(name: str) -> str:
     left, right = QUBIT_NETS[name]
     return export_net(parse_dsl(left), parse_dsl(right), name)
+
+
+@pytest.mark.parametrize("kind", ["run", "aruns", "qrun"])
+def test_every_chain_command_lifts_the_heartbeat_limit(kind: str) -> None:
+    lines = _chain_lines(kind, 4, "sL", "sR")
+    chains = [i for i, ln in enumerate(lines) if ln.startswith(f"{kind}_chain ")]
+    assert len(chains) == 2
+    assert all(i > 0 and lines[i - 1] == CHAIN_OPTION for i in chains)
 
 
 def test_a_legless_spider_takes_the_legless_x_fragment() -> None:

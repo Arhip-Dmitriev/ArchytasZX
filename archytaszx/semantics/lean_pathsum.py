@@ -1678,6 +1678,7 @@ def _zero_body(
         lines += [
             f"def steps{tag} : List Step := [{', '.join([*side.steps, *steps])}]",
             "",
+            CHAIN_OPTION,
             f"run_chain run{tag} {m} steps{tag} {data} {RUN_BLOCK}",
             "",
         ]
@@ -2270,13 +2271,18 @@ CHAIN_BLOCK = 20
 RUN_BLOCK = 4
 """The steps between two checkpoints of the run_chain and aruns_chain of a side's reduction."""
 
+CHAIN_OPTION = "set_option maxHeartbeats 0 in"
+"""The line before every run_chain, aruns_chain and qrun_chain command."""
+
 
 def _chain_lines(kind: str, m: int, start_l: str, start_r: str) -> list[str]:
     """The run_chain (``kind`` "run"), aruns_chain ("aruns") or qrun_chain ("qrun") commands stating
     ``{kind}L_ok``, ``{kind}L_eq``, ``{kind}R_ok`` and ``{kind}R_eq`` for ``stepsL`` from
     ``start_l`` and ``stepsR`` from ``start_r``."""
     return [
+        CHAIN_OPTION,
         f"{kind}_chain {kind}L {m} stepsL {start_l} {RUN_BLOCK}",
+        CHAIN_OPTION,
         f"{kind}_chain {kind}R {m} stepsR {start_r} {RUN_BLOCK}",
         "",
     ]
@@ -2360,9 +2366,13 @@ def net_quarter_body(
         *("    " + ln for ln in proof.splitlines()),
         "  linear_combination key",
         "",
+        CHAIN_OPTION,
         f"run_chain runL {m} stepsL {d_l} {CHAIN_BLOCK}",
+        CHAIN_OPTION,
         f"run_chain runR {m} stepsR {d_r} {CHAIN_BLOCK}",
+        CHAIN_OPTION,
         f"aruns_chain arunL {m} stepsAL ⟨runL, [], []⟩ {CHAIN_BLOCK}",
+        CHAIN_OPTION,
         f"aruns_chain arunR {m} stepsAR ⟨runR, [], []⟩ {CHAIN_BLOCK}",
         "",
         "/-- The two networks are equal. -/",
