@@ -28,13 +28,16 @@ and a term ``(CMon, sums, dels, phs)``.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import functools
 import itertools
 import math
 import operator
+import pickle
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import Any
 
@@ -6325,6 +6328,25 @@ class _SymExport:
         )
 
 
+_MEMO: contextvars.ContextVar[dict[bytes, str] | None] = contextvars.ContextVar(
+    "lean_sym_memo", default=None
+)
+
+
+@contextlib.contextmanager
+def memo() -> Iterator[None]:
+    """A scope in which :func:`export_symbolic` re-raises the failure of its normaliser check
+    for inputs already checked in the scope; nested scopes share the outermost one."""
+    if _MEMO.get() is not None:
+        yield
+        return
+    token = _MEMO.set({})
+    try:
+        yield
+    finally:
+        _MEMO.reset(token)
+
+
 def export_symbolic(
     left: Diagram,
     right: Diagram,
@@ -6370,6 +6392,15 @@ def _export_symbolic(
 ) -> str:
     """:func:`export_symbolic` with ``floors`` given; with ``roots``, scalar roots of unity of
     symbolic order as constant phase factors (:meth:`_SymExport.with_roots`)."""
+    memo = _MEMO.get()
+    key = None
+    if memo is not None:
+        try:
+            key = pickle.dumps((left, right, sorted(floors.items()), shift, original, fixed, roots))
+        except (pickle.PicklingError, TypeError, AttributeError):
+            key = None
+        if key is not None and key in memo:
+            raise NetUnsupported(memo[key])
     ex = _SymExport(left, right, describe, floors, roots)
     ex.shift = shift
     ex.fixed = fixed
@@ -6378,8 +6409,17 @@ def _export_symbolic(
     saved = _BS_ON
     _BS_ON = _bs_small(ex)
     try:
-        if not ex.check():
-            raise NetUnsupported(getattr(ex, "why", "the normal forms of the two networks differ"))
+        try:
+            ok = ex.check()
+            why = getattr(ex, "why", "the normal forms of the two networks differ")
+        except (NetUnsupported, ScalarUnsupported) as exc:
+            if memo is not None and key is not None:
+                memo[key] = str(exc)
+            raise
+        if not ok:
+            if memo is not None and key is not None:
+                memo[key] = why
+            raise NetUnsupported(why)
         return ex.source(name)
     except ScalarUnsupported as exc:
         raise NetUnsupported(str(exc)) from exc

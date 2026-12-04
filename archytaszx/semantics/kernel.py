@@ -2540,6 +2540,18 @@ def lean(
     the instantiation axioms of substitutions ``s = n - c``, and to each lemma and step axiom
     whose theorem holds only from a floor the enclosing hypotheses give (discharged by
     ``omega``)."""
+    with lean_sym.memo():
+        return _lean(theorem, name, describe, semantic, guards)
+
+
+def _lean(
+    theorem: Theorem | Refutation | Symbolic,
+    name: str,
+    describe: Callable[[Diagram], str] | None,
+    semantic: bool,
+    guards: Mapping[str, int] | None,
+) -> str:
+    """:func:`lean` inside one :func:`lean_sym.memo` scope."""
     if isinstance(theorem, Symbolic):
         if name == "main":
             return theorem.source
