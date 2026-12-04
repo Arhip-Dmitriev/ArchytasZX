@@ -1358,12 +1358,211 @@ theorem leafXD_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
     tmv p w (valW S M P C τ n) = (F.at τ : ZMod p) :=
   leafXD_valW S M P C p w hp hw hM0 U n F G b h τ hτ
 
-/-- How a leaf is checked: by `leafR`, by `leafXR` with the table `g`, or by `leafXD` with
-the packed table `G` of `b`-bit entries. -/
+/-! ## Leaves from closed forms -/
+
+/-- Entry `s` of the packed table `G` of `b`-bit entries. -/
+def gb (G b s : ℕ) : ℕ := (G >>> (b * s)) % 2 ^ b
+
+/-- The table over the labels `xs` of `f` at the values `acc` followed by the labels' values;
+a level whose entries are one leaf is that leaf. -/
+def vdesc (D : ℕ → ℕ) (f : List ℕ → ℕ) : List ℕ → List ℕ → RT
+  | [], acc => .leaf (f acc)
+  | x :: xs, acc => RT.pack (RT.node ((List.range (D x)).map fun v => vdesc D f xs (acc ++ [v])))
+
+theorem vdesc_get (D : ℕ → ℕ) (f : List ℕ → ℕ) (τ : ℕ → ℕ) : ∀ (xs acc : List ℕ),
+    (∀ x ∈ xs, τ x < D x) → RT.get τ xs (vdesc D f xs acc) = f (acc ++ xs.map τ) := by
+  intro xs
+  induction xs with
+  | nil => intro acc _; simp [vdesc, RT.get]
+  | cons x xs ih =>
+    intro acc h
+    have hd : τ x < ((List.range (D x)).map fun v => vdesc D f xs (acc ++ [v])).length := by
+      simpa using h x List.mem_cons_self
+    simp only [vdesc]
+    rw [RT.pack_get _ _ _ _ hd]
+    simp only [RT.get]
+    rw [RT.child_node _ _ hd]
+    simp only [List.getElem_map, List.getElem_range, List.map_cons]
+    rw [ih _ fun y hy => h y (List.mem_cons_of_mem _ hy)]
+    simp
+
+theorem getD_idxOf (τ : ℕ → ℕ) (sc : List ℕ) (x : ℕ) (hx : x ∈ sc) :
+    (sc.map τ).getD (sc.idxOf x) 0 = τ x := by
+  have hl : sc.idxOf x < sc.length := List.idxOf_lt_length_of_mem hx
+  rw [List.getD_eq_getElem _ _ (by simpa using hl), List.getElem_map, List.getElem_idxOf hl]
+
+/-- The value of the label `x`: `σ x` for `x ∈ U`, else the entry of `vs` at `x`'s index in
+`sc`. -/
+def lv (U : List ℕ) (σ : ℕ → ℕ) (sc vs : List ℕ) (x : ℕ) : ℕ :=
+  if U.contains x then σ x else vs.getD (sc.idxOf x) 0
+
+theorem lv_eq (U : List ℕ) (σ τ : ℕ → ℕ) (sc : List ℕ) (hU : ∀ l ∈ U, τ l = σ l) (x : ℕ)
+    (hx : x ∈ sc ∨ x ∈ U) : lv U σ sc (sc.map τ) x = τ x := by
+  unfold lv
+  by_cases hu : x ∈ U
+  · simp [hu, hU x hu]
+  · simp only [List.contains_iff_mem, hu, ite_false]
+    simpa using getD_idxOf τ sc x (hx.resolve_right hu)
+
+/-- A node's residue in closed form: a Z spider's, an X spider's or a Fourier node's through
+the packed table `G` of `b`-bit entries, or the residue of its entry. -/
+inductive NF where
+  | z : ℕ → ℕ → NF
+  | x : ℕ → ℕ → NF
+  | f : ℕ → ℕ → NF
+  | raw : NF
+
+/-- `G`'s entry at the common value of `vs` when it is below `d`, else `0`. -/
+def zcell (d G b : ℕ) : List ℕ → ℕ
+  | [] => 0
+  | v :: vs => if (vs.all (· == v) && decide (v < d)) = true then gb G b v else 0
+
+/-- The closed-form residue of `n` with its labels' values read from `ρ`. -/
+def nfVal (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (n : Node) (ρ : ℕ → ℕ) : NF → ℕ
+  | .z G b => zcell (S.dimv n.dim) G b ((n.outs ++ n.ins).map ρ)
+  | .x G b => gb G b (((n.outs.map ρ).sum + (S.dimv n.dim - 1) * (n.ins.map ρ).sum) %
+      S.dimv n.dim)
+  | .f G b => gb G b ((n.outs.map ρ).prod * (n.ins.map ρ).prod % S.dimv n.dim)
+  | .raw => tmN p w M (valW S M P C ρ n)
+
+/-- The conditions of `nfVal`: the node's kind and `G` holding the residues of its entries. -/
+def nfOK (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : ℕ) (n : Node) : NF → Bool
+  | .z G b => n.kind == .Z && !(n.outs ++ n.ins).isEmpty &&
+      (List.range (S.dimv n.dim)).all fun k =>
+        gb G b k == tmN p w M [(1, (P n.ph k).1, (P n.ph k).2)]
+  | .x G b => n.kind == .X && M % S.dimv n.dim == 0 && 0 < S.dimv n.dim &&
+      (List.range (S.dimv n.dim)).all fun s =>
+        gb G b s == tmN p w M (tXT M (P n.ph) (S.dimv n.dim) [s] [])
+  | .f G b => n.kind == .F && n.outs.length == 1 && n.ins.length == 1 &&
+      M % S.dimv n.dim == 0 && 0 < S.dimv n.dim &&
+      (List.range (S.dimv n.dim)).all fun s =>
+        gb G b s == tmN p w M [(1, M / S.dimv n.dim * s, [])]
+  | .raw => true
+
+theorem tZT_cons (P : ℕ → ℕ × List ℤ) (d v : ℕ) (vs : List ℕ) :
+    tZT P d (v :: vs) =
+      if (vs.all (· == v) && decide (v < d)) = true then [(1, (P v).1, (P v).2)] else [] := by
+  unfold tZT
+  induction d with
+  | zero => simp
+  | succ d ih =>
+    rw [List.range_succ, List.flatMap_append, ih, List.flatMap_cons, List.flatMap_nil,
+      List.append_nil]
+    rcases Nat.lt_trichotomy v d with hlt | rfl | hgt
+    · have e1 : (v == d) = false := by simp; omega
+      have e2 : decide (v < d + 1) = true := by simp; omega
+      have e3 : decide (v < d) = true := by simp; omega
+      simp only [List.all_cons, e1, Bool.false_and, e2, e3, Bool.false_eq_true, ite_false,
+        List.append_nil]
+    · have e2 : decide (v < v + 1) = true := by simp
+      have e3 : decide (v < v) = false := by simp
+      cases ha : vs.all (· == v) <;>
+        simp only [List.all_cons, beq_self_eq_true, ha, e2, e3, Bool.and_false,
+          Bool.and_true, Bool.false_eq_true, ite_false, ite_true, List.nil_append]
+    · have e1 : (v == d) = false := by simp; omega
+      have e2 : decide (v < d + 1) = false := by simp; omega
+      have e3 : decide (v < d) = false := by simp; omega
+      simp only [List.all_cons, e1, Bool.false_and, e2, e3, Bool.and_false, Bool.false_eq_true,
+        ite_false, List.append_nil]
+
+theorem nfVal_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (n : Node) (g : NF) (h : nfOK S M P p w n g = true) (ρ : ℕ → ℕ) :
+    nfVal S M P C p w n ρ g = tmN p w M (valW S M P C ρ n) := by
+  cases g with
+  | raw => rfl
+  | z G b =>
+    simp only [nfOK, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
+      Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
+    obtain ⟨⟨hk, hne⟩, hG⟩ := h
+    obtain ⟨kind, outs, ins, dim, ph⟩ := n
+    simp only at hk hne hG
+    subst hk
+    have hbs : isBS ⟨.Z, outs, ins, dim, ph⟩ = false := by simp [isBS]
+    simp only [nfVal, valW, hbs, Bool.false_eq_true, ite_false, tensorW, tensorT,
+      ← List.map_append]
+    obtain ⟨v, vs, hvs⟩ := List.exists_cons_of_ne_nil hne
+    rw [hvs, List.map_cons, tZT_cons]
+    simp only [zcell]
+    split_ifs with hc
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      exact hG _ hc.2
+    · rfl
+  | x G b =>
+    simp only [nfOK, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
+      decide_eq_true_eq] at h
+    obtain ⟨⟨⟨hk, hmod⟩, hd⟩, hG⟩ := h
+    have hdM : S.dimv n.dim ∣ M := Nat.dvd_of_mod_eq_zero hmod
+    have hbs : isBS n = false := by simp [isBS, hk]
+    simp only [nfVal, valW, hbs, Bool.false_eq_true, ite_false, hk, tensorW, tensorT]
+    rw [tmN_tXT p w M _ (P n.ph) hd hdM, hG _ (Nat.mod_lt _ hd)]
+  | f G b =>
+    simp only [nfOK, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
+      decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨hk, ho⟩, hi⟩, hmod⟩, hd⟩, hG⟩ := h
+    obtain ⟨kind, outs, ins, dim, ph⟩ := n
+    simp only at hk ho hi hmod hd hG
+    subst hk
+    obtain ⟨o, rfl⟩ := List.length_eq_one_iff.1 ho
+    obtain ⟨i, rfl⟩ := List.length_eq_one_iff.1 hi
+    have hbs : isBS ⟨.F, [o], [i], dim, ph⟩ = false := by simp [isBS]
+    simp only [nfVal, valW, hbs, Bool.false_eq_true, ite_false, tensorW, tensorT,
+      List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, mul_one]
+    set d := S.dimv dim
+    rw [hG _ (Nat.mod_lt _ hd)]
+    obtain ⟨q, hq⟩ := Nat.dvd_of_mod_eq_zero hmod
+    have hMd : M / d = q := by rw [hq, Nat.mul_div_cancel_left _ hd]
+    have hx : q * (ρ o * ρ i) = q * (ρ o * ρ i % d) + M * (ρ o * ρ i / d) := by
+      rw [hq]
+      calc q * (ρ o * ρ i) = q * (ρ o * ρ i % d + d * (ρ o * ρ i / d)) := by
+            rw [Nat.mod_add_div]
+        _ = _ := by ring
+    simp only [tmN, List.foldr_cons, List.foldr_nil, hMd]
+    rw [hx, Nat.add_mul_mod_self_left]
+
+/-- A factor whose table is `vdesc` over its scope of the closed-form residue `g` of `n`, the
+labels of `n` in its scope or in `U`, those in `U` read from `σ`. -/
+def leafV (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (n : Node) (F : RFac) (g : NF) : Bool :=
+  nfOK S M P p w n g && (n.outs ++ n.ins).all (fun x => F.scope.contains x || U.contains x) &&
+    RT.beq F.table (vdesc S.dim (fun vs => nfVal S M P C p w n (lv U σ F.scope vs) g) F.scope [])
+
+theorem leafV_valW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (hp : p ≠ 0) (hw : (w : ZMod p) ^ M = 1) (hM0 : 0 < M) (U : List ℕ)
+    (σ : ℕ → ℕ) (n : Node) (F : RFac) (g : NF)
+    (h : leafV S M P C p w U σ n F g = true) (τ : ℕ → ℕ) (hτ : ∀ l ∈ F.scope, τ l < S.dim l)
+    (hU : ∀ l ∈ U, τ l = σ l) : tmv p w (valW S M P C τ n) = (F.at τ : ZMod p) := by
+  simp only [leafV, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem,
+    Bool.or_eq_true] at h
+  obtain ⟨⟨hok, hcov⟩, hT⟩ := h
+  rw [RFac.at, RT.eq_of_beq _ _ hT, vdesc_get _ _ τ _ _ hτ, List.nil_append,
+    nfVal_eq S M P C p w n g hok, tmN_castW p w M hp hw hM0]
+  refine (congrArg (tmv p w) (valW_congr S M P C n _ _ fun l hl => ?_))
+  exact (lv_eq U σ τ F.scope hU l (hcov l hl)).symm
+
+theorem RT.beq_refl : ∀ t : RT, RT.beq t t = true
+  | .leaf a => by simp [RT.beq]
+  | .nil => rfl
+  | .cons a s => by simp only [RT.beq, RT.beq_refl a, RT.beq_refl s, Bool.and_self]
+
+theorem leafV_of (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (n : Node) (F : RFac) (g : NF)
+    (h : (nfOK S M P p w n g &&
+      (n.outs ++ n.ins).all (fun x => F.scope.contains x || U.contains x)) = true)
+    (sc : List ℕ)
+    (hF : F = ⟨sc, vdesc S.dim (fun vs => nfVal S M P C p w n (lv U σ sc vs) g) sc []⟩) :
+    leafV S M P C p w U σ n F g = true := by
+  subst hF
+  simp only [leafV, h, Bool.true_and]
+  exact RT.beq_refl _
+
+/-- How a leaf is checked: by `leafR`, by `leafXR` with the table `g`, by `leafXD` with
+the packed table `G` of `b`-bit entries, or by `leafV` with the closed form `g`. -/
 inductive LeafH where
   | plain : LeafH
   | x : RT → LeafH
   | xd : ℕ → ℕ → LeafH
+  | v : NF → LeafH
 
 /-- A leaf check as its `LeafH` says. -/
 def leafG (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
@@ -1371,6 +1570,7 @@ def leafG (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ �
   | .plain => leafR S M P C p w U σ n F
   | .x g => leafXR S M P p w U σ n F g
   | .xd G b => leafXD S M P p w U n F G b
+  | .v g => leafV S M P C p w U σ n F g
 
 /-- `leafG_val` for every `M`. -/
 theorem leafG_valW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
@@ -1382,6 +1582,7 @@ theorem leafG_valW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
   | plain => exact leafR_valW S M P C p w hp hw hM0 U σ n F h τ hτ hU
   | x g => exact leafXR_valW S M P C p w hp hw hM0 U σ n F g h τ hτ hU
   | xd G b => exact leafXD_valW S M P C p w hp hw hM0 U n F G b h τ hτ
+  | v g => exact leafV_valW S M P C p w hp hw hM0 U σ n F g h τ hτ hU
 
 theorem leafG_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
     (hp : p ≠ 0) (hw : (w : ZMod p) ^ M = 1) (hM0 : 0 < M) (hMb : M ≤ 2 ^ 64) (U : List ℕ)
@@ -1714,6 +1915,20 @@ theorem zipAll_drop {α β : Type*} (g : α × β → Bool) (ns : List α) (ls :
   generalize ns.drop k = A at *
   generalize ls.drop k = B at *
   rcases A with _ | ⟨a, as⟩ <;> rcases B with _ | ⟨b, bs⟩ <;> simp_all
+
+/-- The first entry of the zip of `ns` and `ls` from `k` on, from their entries at `k`. -/
+theorem take1_of {α β : Type*} (g : α × β → Bool) (ns : List α) (ls : List β) (k : ℕ) (a : α)
+    (b : β) (ha : ns[k]? = some a) (hb : ls[k]? = some b) (h : g (a, b) = true) :
+    (((ns.drop k).zip (ls.drop k)).take 1).all g = true := by
+  induction k generalizing ns ls with
+  | zero =>
+    rcases ns with _ | ⟨x, xs⟩ <;> rcases ls with _ | ⟨y, ys⟩ <;> simp_all
+  | succ k ih =>
+    rcases ns with _ | ⟨x, xs⟩ <;> rcases ls with _ | ⟨y, ys⟩
+    · simp at ha
+    · simp at ha
+    · simp at hb
+    · exact ih xs ys (by simpa using ha) (by simpa using hb)
 
 /-! ## Refutation -/
 

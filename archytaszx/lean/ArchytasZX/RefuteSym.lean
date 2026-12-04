@@ -1894,4 +1894,120 @@ theorem prime_lucas (p g : ℕ) (hp : 1 < p) (hpb : p < 2 ^ 64) (ps : List (ℕ 
     p.Prime :=
   prime_lucasB 64 p g hp hpb ps hfac hps h1 h2
 
+/-! ## Substituted leaves from closed forms -/
+
+theorem zip_map_nfVal (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (ρ ρ' : ℕ → ℕ) :
+    ∀ (g : List Node) (hs : List NF), hs.length = g.length →
+      (∀ q ∈ g.zip hs, nfOK S M P p w q.1 q.2 = true) →
+      (∀ n ∈ g, ∀ x ∈ n.outs ++ n.ins, ρ x = ρ' x) →
+      ((g.zip hs).map fun q => nfVal S M P C p w q.1 ρ q.2) =
+        g.map fun n => tmN p w M (valW S M P C ρ' n)
+  | [], [], _, _, _ => rfl
+  | n :: g, h :: hs, hl, hok, hρ => by
+    simp only [List.zip_cons_cons, List.map_cons]
+    rw [zip_map_nfVal S M P C p w ρ ρ' g hs (by simpa using hl)
+      (fun q hq => hok q (by simp [hq])) (fun m hm => hρ m (by simp [hm])),
+      nfVal_eq S M P C p w n h (hok (n, h) (by simp)),
+      valW_congr S M P C n _ _ (hρ n (by simp))]
+  | [], _ :: _, hl, _, _ => by simp at hl
+  | _ :: _, [], hl, _, _ => by simp at hl
+
+/-- The product mod `p` of the closed-form residues `hs` of `g` at the values `vs` of `sc`, leg
+`x` the value of `es`'s entry at `x`. -/
+def svGen (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (g : List Node) (hs : List NF) (es : List (ℕ × LX)) (sc vs : List ℕ) : ℕ :=
+  ((g.zip hs).map fun q => nfVal S M P C p w q.1
+    (fun x => ((es.lookup x).getD (.v x)).eval (fun y => vs.getD (sc.idxOf y) 0)) q.2).foldr
+    (fun a b => a * b % p) 1
+
+/-- The checks of `leafS_ofV` besides the table: scopes, closed forms, and `es` the normalised
+substituted legs. -/
+def leafSVc (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (t : BT) (g : List Node) (sc : List ℕ) (F : RFac)
+    (hs : List NF) (es : List (ℕ × LX)) : Bool :=
+  F.scope.all (sc.contains ·) && sc.all (F.scope.contains ·) && hs.length == g.length &&
+  (g.zip hs).all (fun q => nfOK S M P p w q.1 q.2) &&
+  g.all (fun n => (nlegs n).all fun x =>
+    es.lookup x == some (((t.look x).getD (.v x)).norm U σ) &&
+    (((t.look x).getD (.v x)).norm U σ).vars.all (sc.contains ·))
+
+theorem leafT_ofV (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (t : BT) (g : List Node) (sc : List ℕ) (F : RFac) (hs : List NF)
+    (es : List (ℕ × LX)) (h : leafSVc S M P p w U σ t g sc F hs es = true)
+    (hF : F.table = vdesc S.dim (svGen S M P C p w g hs es F.scope) F.scope []) :
+    leafT S M P C p w U σ t g sc F = true := by
+  simp only [leafSVc, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨hs1, hs2⟩, hl⟩, hok⟩, hv⟩ := h
+  have hv' : ∀ n ∈ g, ∀ x ∈ nlegs n, (((t.look x).getD (.v x)).norm U σ).vars.all
+      (sc.contains ·) = true := fun n hn x hx => by
+    have := (List.all_eq_true.1 (List.all_eq_true.1 hv n hn)) x hx
+    simp only [Bool.and_eq_true] at this
+    exact this.2
+  simp only [leafT, Bool.and_eq_true, hs1, true_and, List.all_eq_true, beq_iff_eq]
+  refine ⟨fun n hn x hx => List.all_eq_true.1 (hv' n hn x hx), ?_⟩
+  intro τ hτ
+  have hlt := assigns_lt S.dim sc τ hτ
+  have hsc : ∀ y ∈ sc, y ∈ F.scope := fun y hy => by
+    simpa using (List.all_eq_true.1 hs2) y hy
+  have hFs : ∀ y ∈ F.scope, y ∈ sc := fun y hy => by
+    simpa using (List.all_eq_true.1 hs1) y hy
+  rw [RFac.at, hF, vdesc_get _ _ τ _ _ fun y hy => hlt y (hFs y hy), List.nil_append]
+  unfold svGen
+  congr 1
+  simp only [valQ_eq]
+  refine zip_map_nfVal S M P C p w _ _ g hs hl (List.all_eq_true.1 hok) ?_
+  intro n hn x hx
+  have hx' : x ∈ nlegs n := by simpa [nlegs] using hx
+  have he := (List.all_eq_true.1 (List.all_eq_true.1 hv n hn)) x hx'
+  simp only [Bool.and_eq_true, beq_iff_eq] at he
+  rw [he.1, Option.getD_some]
+  apply LX.eval_congr
+  intro y hy
+  have hy' : y ∈ sc := by
+    have := (List.all_eq_true.1 (hv' n hn x hx')) y hy
+    simpa using this
+  exact getD_idxOf τ F.scope y (hsc y hy')
+
+theorem leafS_ofV (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (bs : List (ℕ × LX)) (t : BT) (ht : toBT bs = t) (g : List Node)
+    (sc : List ℕ) (F : RFac) (hs : List NF) (es : List (ℕ × LX))
+    (h : leafSVc S M P p w U σ t g sc F hs es = true)
+    (fs : List ℕ) (hF : F = ⟨fs, vdesc S.dim (svGen S M P C p w g hs es fs) fs []⟩) :
+    leafS S M P C p w U σ bs g sc F = true := by
+  subst hF
+  exact leafS_ofT S M P C p w U σ bs t ht g sc _ (leafT_ofV S M P C p w U σ t g sc _ hs es h rfl)
+
+/-- The checks of `leafQ_ofV` besides the table: scopes and `e` the normalised constraint. -/
+def leafQVc (U : List ℕ) (σ : ℕ → ℕ) (q : ℕ × LX) (sc : List ℕ) (F : RFac) (e : LX) : Bool :=
+  F.scope.all (sc.contains ·) && sc.all (F.scope.contains ·) && q.2.norm U σ == e &&
+    e.vars.all (sc.contains ·)
+
+theorem leafQ_ofV (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (σ : ℕ → ℕ) (q : ℕ × LX) (sc : List ℕ)
+    (F : RFac) (e : LX) (h : leafQVc U σ q sc F e = true)
+    (fs : List ℕ) (hF0 : F = ⟨fs, vdesc D (fun vs =>
+      if q.1 ∣ e.eval (fun y => vs.getD (fs.idxOf y) 0) then 1 else 0) fs []⟩) :
+    leafQ p D U σ q sc F = true := by
+  have hF : F.table = vdesc D (fun vs =>
+      if q.1 ∣ e.eval (fun y => vs.getD (F.scope.idxOf y) 0) then 1 else 0) F.scope [] := by
+    subst hF0
+    rfl
+  simp only [leafQVc, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨hs1, hs2⟩, he⟩, hv⟩ := h
+  subst he
+  simp only [leafQ, Bool.and_eq_true, hs1, hv, true_and, List.all_eq_true, beq_iff_eq]
+  intro τ hτ
+  have hlt := assigns_lt D sc τ hτ
+  have hsc : ∀ y ∈ sc, y ∈ F.scope := fun y hy => by
+    simpa using (List.all_eq_true.1 hs2) y hy
+  have hFs : ∀ y ∈ F.scope, y ∈ sc := fun y hy => by
+    simpa using (List.all_eq_true.1 hs1) y hy
+  rw [RFac.at, hF, vdesc_get _ _ τ _ _ fun y hy => hlt y (hFs y hy), List.nil_append]
+  have he : (q.2.norm U σ).eval (fun y => (F.scope.map τ).getD (F.scope.idxOf y) 0) =
+      (q.2.norm U σ).eval τ := by
+    apply LX.eval_congr
+    intro y hy
+    exact getD_idxOf τ F.scope y (hsc y (by simpa using (List.all_eq_true.1 hv) y hy))
+  rw [he]
+
 end ArchytasZX
