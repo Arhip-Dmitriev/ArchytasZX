@@ -377,6 +377,10 @@ def statement_level(source: str) -> str:
     return "network"
 
 
+CRASH_TAIL = 3000
+"""The characters of Lean stderr kept on a crash (``lean_stderr_tail``)."""
+
+
 def aborted(code: int | None) -> bool:
     """Whether exit code ``code`` is a SIGABRT death, direct or through srun (128 + 6)."""
     return code in (-signal.SIGABRT, 128 + signal.SIGABRT)
@@ -559,6 +563,7 @@ def _attempt(
     elif aborted(code):
         out["lean_status"] = "crash"
         out["lean_detail"] = (text.strip()[-300:] or f"exit code {code}")[:300]
+        out["lean_stderr_tail"] = errors_text.strip()[-CRASH_TAIL:]
     elif code == 0 and not re.search(r"(^|\s)error:", text):
         out["lean_status"] = "accepted"
     elif _OOM_TEXT.search(text):
@@ -580,6 +585,7 @@ ATTEMPT_FIELDS = (
     "lean_peak_anon_mb",
     "lean_kill",
     "lean_detail",
+    "lean_stderr_tail",
 )
 
 
