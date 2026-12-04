@@ -2978,11 +2978,47 @@ def _concrete_export(theorem: Theorem, text: str) -> str | None:
     restriction in its header; else None."""
     lhs, rhs = theorem.lhs, theorem.rhs
     if theorem.variables or lhs.bang_boxes or rhs.bang_boxes:
+        if theorem.origin is not None:
+            copies = sum(_copies_floor(side, theorem.domain) for side in theorem.origin)
+            if copies > CONCRETE_NODES:
+                return None
         try:
             lhs, rhs = instantiated(theorem)
         except _INDUCTION_ERRORS:
             return None
     return _concrete_sides(lhs, rhs, text)
+
+
+def _copies_floor(diagram: Diagram, clauses: Sequence[Clause]) -> int:
+    """A lower bound on the node count of ``diagram`` with the substituting multiplicity
+    clauses of ``clauses`` applied in order: each node once per copy of every plain node-scope
+    box holding it whose multiplicity becomes concrete, none under a pair, tree or fed box or
+    a box left symbolic."""
+    from archytaszx.diagram.bangbox import Mult
+    from archytaszx.semantics.restrict import EQ, MULTIPLICITY
+
+    factors: dict[BangBoxId, int] = {}
+    for box_id, box in diagram.bang_boxes.items():
+        if not box.node_scope or box.is_pair or box.is_tree or box.is_fed:
+            continue
+        expr = box.multiplicity.to_sympy()
+        for c in clauses:
+            if not (c.substitutes and c.kind == MULTIPLICITY):
+                continue
+            value = sp.Integer(c.c) if c.form == EQ else c.a * Mult(c.fresh).to_sympy() + c.c
+            for s in expr.free_symbols:
+                if isinstance(s, sp.Symbol) and s.name == c.symbol:
+                    expr = expr.subs(s, value)
+        if not expr.free_symbols:
+            factors[box_id] = int(expr)
+    total = 0
+    for node_id in diagram.nodes:
+        count = 1
+        for box_id, box in diagram.bang_boxes.items():
+            if node_id in box.node_scope:
+                count *= factors.get(box_id, 0)
+        total += count
+    return total
 
 
 DOUBLED_NOTE = "over the doubled (CPM) diagrams"
