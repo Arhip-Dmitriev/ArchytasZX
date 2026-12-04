@@ -1608,11 +1608,8 @@ def _net_lines(tag: str, side: _NetSide, m: int) -> list[str]:
             f"theorem c{tag} : (joinAll (ps{tag}.map Prod.snd)).c = "
             f"{_weights_text(side)}(rt 2)⁻¹ ^ {side.sqrt2_inv} := by"
         ),
-        (
-            f"  simp only [{unfold}, List.cons_append, List.nil_append, List.map_cons, "
-            "List.map_nil, joinAll, Frag.join, Frag.unit, zFragD, xFragD, fFragD, bFrag, wFrag, "
-            "Frag.scale, List.length_cons, List.length_nil]"
-        ),
+        "  rw [joinAll_c]",
+        f"  simp only [{unfold}, {C_SIMP}]",
         "  ring",
         "",
     ]
@@ -1621,6 +1618,13 @@ def _net_lines(tag: str, side: _NetSide, m: int) -> list[str]:
 
 NODE_CHUNK = 25
 """Nodes per chunk theorem of a NetPSD node fact."""
+
+C_SIMP = (
+    "List.map_append, List.map_cons, List.map_nil, List.prod_append, List.prod_cons, "
+    "List.prod_nil, zFragD_c, xFragD_c, fFragD_c, bFrag_c, wFrag_c, Frag.scale_c, "
+    "List.length_cons, List.length_nil"
+)
+"""The simp set of a side's fragment-constant product after `joinAll_c`."""
 
 DK = "(by decide +kernel)"
 """The side conditions of the Z, X, F, B and S fragment lemmas."""
@@ -2148,10 +2152,8 @@ def _anet_lines(tag: str, side: _NetSide, m: int) -> list[str]:
             f"theorem c{tag} : (joinAll (ps{tag}.map (·.2.1))).c = "
             f"{_weights_text(side)}(rt 2)⁻¹ ^ {side.sqrt2_inv} := by"
         ),
-        (
-            f"  simp only [ps{tag}, List.map_cons, List.map_nil, joinAll, Frag.join, Frag.unit, "
-            "zFragD, xFragD, fFragD, bFrag, wFrag, Frag.scale, List.length_cons, List.length_nil]"
-        ),
+        "  rw [joinAll_c]",
+        f"  simp only [ps{tag}, {C_SIMP}]",
         "  ring",
         "",
     ]

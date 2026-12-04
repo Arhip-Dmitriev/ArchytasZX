@@ -53,6 +53,10 @@ def joinAll : List Frag → Frag
   | [] => Frag.unit
   | f :: fs => f.join (joinAll fs)
 
+theorem joinAll_c : ∀ fs : List Frag, (joinAll fs).c = (fs.map Frag.c).prod
+  | [] => rfl
+  | f :: fs => by rw [joinAll, List.map_cons, List.prod_cons, ← joinAll_c fs]; rfl
+
 theorem bsum_inv (g : (ℕ → ZMod 2) → ℂ) (y : ℕ) (b : ZMod 2)
     (hg : ∀ τ, g (Function.update τ y b) = g τ) :
     ∀ (zs : List ℕ) (τ : ℕ → ZMod 2), y ∉ zs →

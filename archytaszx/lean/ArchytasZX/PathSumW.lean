@@ -37,6 +37,8 @@ def wFrag (dig : ℕ → List ℕ) (os : List ℕ) (i : ℕ) : Frag :=
   ⟨[], [], ((dig i ++ os.flatMap dig).map fun x => [x]) ::
     (pairsOf (os.flatMap dig)).map fun p => [[p.1, p.2]], 1⟩
 
+theorem wFrag_c (dig : ℕ → List ℕ) (os : List ℕ) (i : ℕ) : (wFrag dig os i).c = 1 := rfl
+
 /-- The count of nonzero entries. -/
 def ones (vs : List ℕ) : ℕ := (vs.filter (· ≠ 0)).length
 

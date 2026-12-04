@@ -26,6 +26,8 @@ open Complex Finset
 /-- A fragment with its constant multiplied by `C`. -/
 def Frag.scale (C : ℂ) (f : Frag) : Frag := { f with c := C * f.c }
 
+theorem Frag.scale_c (C : ℂ) (f : Frag) : (f.scale C).c = C * f.c := rfl
+
 theorem fval_scale (M : ℕ) (C : ℂ) (f : Frag) (τ : ℕ → ZMod 2) :
     fval M (f.scale C) τ = C * fval M f τ := by
   unfold fval Frag.scale

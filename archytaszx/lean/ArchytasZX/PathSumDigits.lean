@@ -406,6 +406,9 @@ the phase `P` over the anchor digits. -/
 def zFragD (dig : ℕ → List ℕ) (as ls : List ℕ) (P : Poly) : Frag :=
   ⟨[], P, ls.flatMap fun l => eqCons (anchorD dig as) (dig l), 1⟩
 
+theorem zFragD_c (dig : ℕ → List ℕ) (as ls : List ℕ) (P : Poly) : (zFragD dig as ls P).c = 1 :=
+  rfl
+
 theorem fz_pair (τ : ℕ → ZMod 2) (x y : ℕ) : fz τ [[x], [y]] = τ x + τ y := by simp [fz, mz]
 
 theorem mem_eqCons_iff (τ : ℕ → ZMod 2) (xs ys : List ℕ) (h : xs.length = ys.length) :
@@ -561,6 +564,8 @@ theorem digit_hi (q j a b : ℕ) (hb : b < 2 ^ q) : digit 2 (q + j) (b + 2 ^ q *
 /-- The binder's or splitter's fragment: the whole label's digits equal the low part's digits
 then the high part's. -/
 def bFrag (dig : ℕ → List ℕ) (k a b : ℕ) : Frag := ⟨[], [], eqCons (dig k) (dig b ++ dig a), 1⟩
+
+theorem bFrag_c (dig : ℕ → List ℕ) (k a b : ℕ) : (bFrag dig k a b).c = 1 := rfl
 
 theorem b_cond (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ) (hown : ownOK own labs dig = true)
     (σ : ℕ → ℕ) (p q k a b : ℕ) (hk : k ∈ labs) (ha : a ∈ labs) (hb : b ∈ labs)
@@ -765,6 +770,9 @@ theorem ex_prod_digits (M K q k : ℕ) (hK : K = 2 ^ k) (hq : M = K * q) (hM : 0
 noncomputable def fFragD (M K k : ℕ) (dig : ℕ → List ℕ) (o i : ℕ) : Frag :=
   ⟨[], prodTerms M K (dig o) (dig i), [], (rt 2)⁻¹ ^ k⟩
 
+theorem fFragD_c (M K k : ℕ) (dig : ℕ → List ℕ) (o i : ℕ) :
+    (fFragD M K k dig o i).c = (rt 2)⁻¹ ^ k := rfl
+
 theorem f_frag_dig (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
     (hown : ownOK own labs dig = true) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
     (n : Node) (hkind : n.kind = .F) (k : ℕ) (hd : E.dimv n.dim = 2 ^ k) (o i : ℕ)
@@ -817,6 +825,9 @@ noncomputable def xFragD (M K k : ℕ) (dig : ℕ → List ℕ) (P : Poly) (ys o
   ⟨ys, P ++ (os.flatMap fun o => prodTerms M K (dig o) ys) ++
     (is.flatMap fun i => negP M (prodTerms M K (dig i) ys)), [],
     (rt 2)⁻¹ ^ (k * (os.length + is.length))⟩
+
+theorem xFragD_c (M K k : ℕ) (dig : ℕ → List ℕ) (P : Poly) (ys os is : List ℕ) :
+    (xFragD M K k dig P ys os is).c = (rt 2)⁻¹ ^ (k * (os.length + is.length)) := rfl
 
 /-- One term of the X spider's sum on `2^k` as its fragment's summand at the digits of `j` on
 `ys`. -/
