@@ -258,6 +258,47 @@ def cpu_timeout(stage: str, budget: float | None) -> dict[str, Any]:
     return {"stages": {name: st}}
 
 
+OUTSIDE_DIMS = "the F pair differs only outside the tool's dimensions"
+LINE_KINDS_PARAM: dict[str, str | None] = {
+    "beyond_oracle": "rule",
+    "prime_only": "rule",
+    "coincident_dims": "rule",
+    "scalar_small_one": "factor",
+    "box_boundary": "factor",
+    "qubit_only": None,
+}
+"""The F kinds with a closed-form rule in benchmarks.differs, and the parameter it reads."""
+MAX_D_LINES = 64
+
+
+def equal_on_d_range(false: dict[str, Any] | None, ax: points.Axes) -> bool:
+    """Whether the F pair of ``false`` is equal at every domain point of ``ax``: at most
+    MAX_D_LINES domain d, each with no differs_at row that differs, and the kind's closed-form
+    rule (LINE_KINDS_PARAM, its parameter free of n) equal at an untabled n of that d."""
+    from benchmarks import differs
+
+    if false is None or false.get("kind") not in LINE_KINDS_PARAM:
+        return False
+    ds = [d for d in range(ax.d_lo, ax.d_hi + 1) if ax.has_d(d)]
+    if not ds or len(ds) > MAX_D_LINES:
+        return False
+    params = false.get("params") or {}
+    key = LINE_KINDS_PARAM[str(false["kind"])]
+    if key is not None and key not in params:
+        return False
+    if key is not None and differs._N in differs._expr(str(params[key])).free_symbols:
+        return False
+    rows = false.get("differs_at") or []
+    tabled = [r[0] for r in rows if r[0] is not None]
+    free_n = None if ax.n_lo is None else max([ax.n_lo, *tabled]) + 1
+    for d in ds:
+        if any(bool(r[2]) for r in rows if int(r[1]) == d):
+            return False
+        if differs.equal_at(false, free_n, d) is not True:
+            return False
+    return True
+
+
 def _journal_oom(pid: int, started: float) -> bool:
     """Whether the journal shows an OOM-kill failure of the worker's scope (run-p<pid>-*)
     since its start (``started``, a perf_counter time), polled for up to JOURNAL_WAIT
@@ -611,6 +652,20 @@ class UnitRun:
                     **extra,
                     "domain": size,
                     "region_exhausted": False,
+                },
+            )
+            return
+        if dims and equal_on_d_range(self.unit.false, ax):
+            self._finish(
+                unit_key,
+                {
+                    "successes": 0,
+                    "failures": [],
+                    "skipped": [],
+                    "succeeded": [],
+                    **extra,
+                    "region_exhausted": True,
+                    "region_note": OUTSIDE_DIMS,
                 },
             )
             return
