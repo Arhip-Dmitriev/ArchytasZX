@@ -25,10 +25,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from archytaszx.semantics.lean_net import LNet, NetUnsupported, _head
+from archytaszx.semantics.lean_net import LNet, LNode, NetUnsupported, _head
 
 Ex = tuple[Any, ...]
 
@@ -263,6 +263,7 @@ class Plan:
     cscopes: list[tuple[int, ...]]
     final: Any
     value: int
+    net: LNet | None = None
 
 
 def _legs(net: LNet, i: int) -> list[int]:
@@ -343,6 +344,46 @@ def _csolve(n: int, a: Ex, b: Ex, l: int, d: Callable[[int], int]) -> Ex | None:
     return None
 
 
+def _smul(k: int, a: Ex) -> Ex:
+    return ("c", k * a[1]) if a[0] == "c" else ("mul", k, a)
+
+
+def lin(e: Ex, l: int) -> tuple[int, Ex]:
+    """Mirror of `LX.lin`."""
+    h = e[0]
+    if h == "v":
+        return (1, ("c", 0)) if e[1] == l else (0, e)
+    if h == "add":
+        ca, ra = lin(e[1], l)
+        cb, rb = lin(e[2], l)
+        return ca + cb, _sadd(ra, rb)
+    if h == "mul":
+        ca, ra = lin(e[2], l)
+        return int(e[1]) * ca, _smul(int(e[1]), ra)
+    return 0, e
+
+
+def ninv(n: int, c: int) -> int:
+    """Mirror of `ninv`."""
+    if n == 0:
+        return 0
+    r0, r1, s0, s1 = c % n, n, 1 % n, 0
+    for _ in range(n + 1):
+        if r1 == 0:
+            break
+        r0, r1, s0, s1 = r1, r0 % r1, s1, (s0 + r0 // r1 * (n - s1)) % n
+    return (n - s0) % n
+
+
+def _gsolve(n: int, e: Ex, l: int, d: Callable[[int], int]) -> Ex | None:
+    """Mirror of `gsolve`."""
+    c, r = lin(e, l)
+    k = ninv(n, c)
+    if n != d(l) or n == 0 or (c * k + 1) % n:
+        return None
+    return ("mod", r, n) if k == 1 else ("mod", ("mul", k, r), n)
+
+
 def _solve(
     st: State,
     net: LNet,
@@ -358,9 +399,11 @@ def _solve(
         n, e = src[1]
         if e[0] == "v" and bare:
             return _csolve(n, e, ("c", 0), l, d)
-        if e[0] != "add":
+        if e[0] == "v":
             return None
-        return _csolve(n, e[1], e[2], l, d) or _csolve(n, e[2], e[1], l, d)
+        if e[0] != "add":
+            return _gsolve(n, e, l, d)
+        return _csolve(n, e[1], e[2], l, d) or _csolve(n, e[2], e[1], l, d) or _gsolve(n, e, l, d)
     return _solvep(_spair(st, net, dimv, src, mult), l, d)
 
 
@@ -453,42 +496,53 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
             return None
         return e
 
-    def leg_label(s: State, src: tuple[Any, ...]) -> int | None:
-        if src[0] == "cn":
-            e = src[1][1]
-            if e[0] == "v":
-                return int(e[1]) if bare and e[1] in fset else None
-            if e[0] != "add":
-                return None
-            for a in (e[1], e[2]):
-                if a[0] == "v" and a[1] in fset:
-                    return int(a[1])
-                if a[0] == "neg" and a[1][0] == "v" and a[1][1] in fset:
-                    return int(a[1][1])
+    def top_label(e: Ex) -> int | None:
+        if e[0] == "v":
+            return int(e[1]) if bare and e[1] in fset else None
+        if e[0] != "add":
             return None
+        for a in (e[1], e[2]):
+            if a[0] == "v" and a[1] in fset:
+                return int(a[1])
+            if a[0] == "neg" and a[1][0] == "v" and a[1][1] in fset:
+                return int(a[1][1])
+        return None
+
+    def leg_labels(s: State, src: tuple[Any, ...]) -> list[int]:
+        if src[0] == "cn":
+            nq, e = src[1]
+            top = top_label(e)
+            out = [] if top is None else [top]
+            if e[0] == "v":
+                return out
+            for x in dict.fromkeys(vars_(e)):
+                if x == top or x not in fset or s.bound(x) or d(x) != nq:
+                    continue
+                c, r = lin(e, x)
+                if math.gcd(c, nq) == 1 and x not in vars_(r):
+                    out.append(int(x))
+            return out
         pr = _spair(s, net, dimv, src, refuter.mult)
         if pr is None:
-            return None
+            return []
         a = pr[0]
         if a[0] == "mod":
             a = a[1]
         if a[0] == "v":
-            return int(a[1])
+            return [int(a[1])]
         if a[0] == "neg" and a[1][0] == "v":
-            return int(a[1][1])
-        return None
+            return [int(a[1][1])]
+        return []
 
     def first(s: State, closed: bool, srcs: Any) -> tuple[Any, ...] | None:
         for src in srcs:
-            l = leg_label(s, src)
-            if l is None:
-                continue
-            e = dok(s, l, src)
-            if e is None:
-                continue
-            if closed and any(x in fset for x in vars_(e)):
-                continue
-            return ("D", l, src, e)
+            for l in leg_labels(s, src):
+                e = dok(s, l, src)
+                if e is None:
+                    continue
+                if closed and any(x in fset for x in vars_(e)):
+                    continue
+                return ("D", l, src, e)
         return None
 
     memo: dict[Any, tuple[Any, ...] | None] = {}
@@ -531,11 +585,52 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
             return ("G", l, ms[0], ms[1], [i for i in s.ns if i not in ms], x, z)
         return None
 
+    def xfold(s: State) -> tuple[Any, ...] | None:
+        mens: dict[int, list[int]] = {}
+        for i in s.ns:
+            for v in dict.fromkeys(v for x in _legs(net, i) for v in vars_(s.texpr(x))):
+                mens.setdefault(v, []).append(i)
+        cvars = {v for q in s.cs for v in vars_(q[1])}
+        for l in free:
+            ms = mens.get(l, [])
+            if s.bound(l) or len(ms) != 2 or l in cvars:
+                continue
+            n = d(l)
+            if n <= 0 or m % n:
+                continue
+            for ix, i_f in ((ms[0], ms[1]), (ms[1], ms[0])):
+                nx = net.nodes[ix]
+                if nx.kind != "X" or nx.ins or len(nx.outs) != 1:
+                    continue
+                if s.texpr(nx.outs[0]) != ("v", l):
+                    continue
+                if dimv(nx.dim) != n or dimv(net.nodes[i_f].dim) != n:
+                    continue
+                x = _fleg(s, net, i_f, l)
+                if x is None:
+                    continue
+                return ("XF", l, ix, i_f, [i for i in s.ns if i not in ms], x)
+        return None
+
     while free and len(steps) < MAX_SYM_STEPS:
-        step = delta(st, True) or delta(st, False, True) or geom(st) or delta(st, False)
+        step = (
+            delta(st, True) or delta(st, False, True) or geom(st) or xfold(st) or delta(st, False)
+        )
         if step is None:
             break
         l = step[1]
+        if step[0] == "XF":
+            _, _, ix, _, rest, x = step
+            nx = net.nodes[ix]
+            net = replace(net, nodes=(*net.nodes, LNode("Z", nx.outs, (), nx.dim, nx.ph)))
+            k = len(net.nodes) - 1
+            st = State(
+                list(st.bs), [k, *rest], [*st.cs, (d(l), ("add", ("v", l), x))], st.c * d(l) % p
+            )
+            steps.append(step)
+            states.append(st)
+            frees.append(list(free))
+            continue
         if step[0] == "D":
             e = step[3]
             st = State(
@@ -634,7 +729,7 @@ def _finish(
     leaves.append(((), [st.c % p]))
     plan = refuter.res_sorted(*refuter.res_eliminate(leaves, free))
     value = refuter.res_final(plan[2], sigma)
-    return Plan(states, frees, steps, plan[0], groups, scopes, cscopes, plan, value)
+    return Plan(states, frees, steps, plan[0], groups, scopes, cscopes, plan, value, net)
 
 
 def _reduce(
@@ -663,8 +758,8 @@ def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int,
     k = 0
     while k < len(steps):
         b = k + 1
-        if pinned and steps[k][0] != "G":
-            while b < len(steps) and steps[b][0] != "G" and b - k < RUN_STEPS:
+        if pinned and steps[k][0] not in ("G", "XF"):
+            while b < len(steps) and steps[b][0] not in ("G", "XF") and b - k < RUN_STEPS:
                 b += 1
         out.append((k, b))
         k = b
@@ -697,6 +792,7 @@ def sym_decls(
     equal to its final residue."""
     M, p, w = refuter.M, refuter.p, refuter.w
     pinned = bool(getattr(refuter, "sparse_all", False))
+    net = plan.net or net
     shape = f"{env}.shape"
     dim = f"{shape}.dim"
     sv = f"sval {shape} {M} Pt Ct {p} {w}"
@@ -735,7 +831,7 @@ def sym_decls(
         head = (
             f"sumR {dim} {tag}R{k} ({sv} {tag}s{k}) σ0 = sumR {dim} {tag}R{b} ({sv} {tag}s{b}) σ0"
         )
-        if pinned and step[0] != "G":
+        if pinned and step[0] not in ("G", "XF"):
             run = ", ".join(_sstep_text(tag, st) for st in plan.steps[k:b])
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
@@ -768,6 +864,17 @@ def sym_decls(
                 f"  sym_xbstep {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} "
                 f"{tag}s{k} {tag}s{k + 1} {tag}k{i} {ns_text(rest)} σ0 (by decide +kernel) "
                 "(by decide +kernel)"
+            )
+            links.append(f"({tag}t{k} hw)")
+        elif step[0] == "XF":
+            _, l, ix, i_f, rest, x = step
+            rl = nat_list([y for y in plan.frees[k] if y != l])
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
+                f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
+                f"  sym_xfstep {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} {rl} "
+                f"{tag}s{k} {tag}s{k + 1} {l} {tag}k{ix} {tag}k{i_f} {ns_text(rest)} {text(x)} "
+                "σ0 (by decide +kernel) (by decide +kernel) (by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
         else:

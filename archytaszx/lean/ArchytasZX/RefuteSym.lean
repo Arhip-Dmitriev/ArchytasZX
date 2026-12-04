@@ -428,11 +428,37 @@ def csolve (D : ℕ → ℕ) (l N : ℕ) : LX → LX → Option LX
   | .neg (.v x) n, b => if x = l ∧ n = N ∧ N = D l then some (.mod b N) else none
   | _, _ => none
 
+/-- `(c, r)` with `e = c * l + r`, `r` built from the parts of `e` not linear in `l`. -/
+def LX.lin (l : ℕ) : LX → ℕ × LX
+  | .v x => if x = l then (1, .c 0) else (0, .v x)
+  | .add a b => ((a.lin l).1 + (b.lin l).1, LX.sadd (a.lin l).2 (b.lin l).2)
+  | .mul k a => (k * (a.lin l).1, LX.smul k (a.lin l).2)
+  | e => (0, e)
+
+/-- The extended Euclidean algorithm on `r₀, r₁` with Bézout coefficients mod `N`, `f` steps at
+most. -/
+def ninvGo (N : ℕ) : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+  | 0, _, _, s₀, _ => s₀
+  | f + 1, r₀, r₁, s₀, s₁ =>
+    if r₁ = 0 then s₀ else ninvGo N f r₁ (r₀ % r₁) s₁ ((s₀ + r₀ / r₁ * (N - s₁)) % N)
+
+/-- `k` with `c * k + 1 ≡ 0` mod `N` when `c` is a unit mod `N`. -/
+def ninv (N c : ℕ) : ℕ := (N - ninvGo N (N + 1) (c % N) N (1 % N) 0) % N
+
+/-- The value `l` takes where `N ∣ e` holds, `e` linear in `l` with a unit coefficient mod
+`N`. -/
+def gsolve (D : ℕ → ℕ) (l N : ℕ) (e : LX) : Option LX :=
+  if N = D l ∧ ((e.lin l).1 * ninv N (e.lin l).1 + 1) % N = 0 then
+    some (if ninv N (e.lin l).1 = 1 then .mod (e.lin l).2 N
+      else .mod (.mul (ninv N (e.lin l).1) (e.lin l).2) N)
+  else none
+
 /-- The value `l` takes where the source is nonzero. -/
 def solve (S : Shape) (D : ℕ → ℕ) (bs : List (ℕ × LX)) (l : ℕ) : Src → Option LX
-  | .cn (N, .add a b) => (csolve D l N a b).orElse fun _ => csolve D l N b a
+  | .cn (N, .add a b) => ((csolve D l N a b).orElse fun _ => csolve D l N b a).orElse
+      fun _ => gsolve D l N (.add a b)
   | .cn (N, .v x) => csolve D l N (.v x) (.c 0)
-  | .cn _ => none
+  | .cn (N, e) => gsolve D l N e
   | .zz n x y => solveP D l (spair S bs (.zz n x y))
   | .bs n pos => solveP D l (spair S bs (.bs n pos))
 
@@ -665,6 +691,48 @@ theorem csolve_sound (D : ℕ → ℕ) (l N : ℕ) (a b e : LX) (h : csolve D l 
     | _ => simp [csolve] at h
   | _ => simp [csolve] at h
 
+theorem LX.lin_eval (τ : ℕ → ℕ) (l : ℕ) (e : LX) :
+    e.eval τ = (e.lin l).1 * τ l + (e.lin l).2.eval τ := by
+  induction e with
+  | v x =>
+    by_cases h : x = l
+    · subst h; simp [LX.lin, LX.eval]
+    · simp [LX.lin, LX.eval, h]
+  | c k => simp [LX.lin, LX.eval]
+  | add a b iha ihb =>
+    simp only [LX.lin, LX.eval, LX.sadd_eval]
+    rw [iha, ihb]; ring
+  | mul k a ih =>
+    simp only [LX.lin, LX.eval, LX.smul_eval]
+    rw [ih]; ring
+  | div a k _ => simp [LX.lin]
+  | mod a k _ => simp [LX.lin]
+  | neg a n _ => simp [LX.lin]
+
+theorem lin_solve (N c k v R : ℕ) (hv : v < N) (hck : (c * k + 1) % N = 0)
+    (hd : N ∣ c * v + R) : v = k * R % N := by
+  have h1 : ((c * k + 1 : ℕ) : ZMod N) = 0 :=
+    (ZMod.natCast_eq_zero_iff _ _).2 (Nat.dvd_of_mod_eq_zero hck)
+  have h2 : ((c * v + R : ℕ) : ZMod N) = 0 := (ZMod.natCast_eq_zero_iff _ _).2 hd
+  have h3 : ((v : ℕ) : ZMod N) = ((k * R : ℕ) : ZMod N) := by
+    push_cast at h1 h2 ⊢
+    linear_combination (v : ZMod N) * h1 - (k : ZMod N) * h2
+  have h4 := (ZMod.natCast_eq_natCast_iff' _ _ _).1 h3
+  rwa [Nat.mod_eq_of_lt hv] at h4
+
+theorem gsolve_sound (D : ℕ → ℕ) (l N : ℕ) (e e' : LX) (h : gsolve D l N e = some e')
+    (τ : ℕ → ℕ) (hl : τ l < D l) (hd : N ∣ e.eval τ) : τ l = e'.eval τ := by
+  unfold gsolve at h
+  split_ifs at h with hc h1 <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> subst h
+  · obtain ⟨hN, hck⟩ := hc
+    rw [LX.lin_eval τ l e] at hd
+    have := lin_solve N _ _ _ _ (by rw [hN]; exact hl) hck hd
+    rw [h1, one_mul] at this
+    simpa only [LX.eval] using this
+  · obtain ⟨hN, hck⟩ := hc
+    rw [LX.lin_eval τ l e] at hd
+    simpa only [LX.eval] using lin_solve N _ _ _ _ (by rw [hN]; exact hl) hck hd
+
 theorem solve_sound (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) (D : ℕ → ℕ) (bs : List (ℕ × LX)) (l : ℕ) (src : Src) (e : LX)
     (h : solve S D bs l src = some e) (τ : ℕ → ℕ) (hl : τ l < D l)
@@ -682,19 +750,28 @@ theorem solve_sound (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) 
     split_ifs at hv with hd
     · cases ex with
       | add a b =>
-        simp only [LX.eval] at hd
-        simp only [solve, Option.orElse] at h
+        have hd' : N ∣ a.eval τ + b.eval τ := by simpa only [LX.eval] using hd
+        simp only [solve] at h
         cases h1 : csolve D l N a b with
         | some e' =>
-          rw [h1] at h; simp only [Option.some.injEq] at h; subst h
-          exact csolve_sound D l N a b _ h1 τ hl hd
+          rw [h1] at h; simp only [Option.orElse, Option.some.injEq] at h; subst h
+          exact csolve_sound D l N a b _ h1 τ hl hd'
         | none =>
-          rw [h1] at h
-          exact csolve_sound D l N b a _ h τ hl (by rwa [add_comm])
+          cases h2 : csolve D l N b a with
+          | some e' =>
+            rw [h1, h2] at h; simp only [Option.orElse, Option.some.injEq] at h; subst h
+            exact csolve_sound D l N b a _ h2 τ hl (by rwa [add_comm])
+          | none =>
+            rw [h1, h2] at h; simp only [Option.orElse] at h
+            exact gsolve_sound D l N _ e h τ hl hd
       | v x =>
         simp only [solve] at h
         exact csolve_sound D l N (.v x) (.c 0) _ h τ hl (by simpa [LX.eval] using hd)
-      | _ => simp [solve] at h
+      | c k => exact gsolve_sound D l N _ e (by simpa only [solve] using h) τ hl hd
+      | mul k a => exact gsolve_sound D l N _ e (by simpa only [solve] using h) τ hl hd
+      | div a k => exact gsolve_sound D l N _ e (by simpa only [solve] using h) τ hl hd
+      | mod a k => exact gsolve_sound D l N _ e (by simpa only [solve] using h) τ hl hd
+      | neg a n => exact gsolve_sound D l N _ e (by simpa only [solve] using h) τ hl hd
     · exact absurd rfl hv
 
 /-- The source is among the state's factors. -/
@@ -982,6 +1059,152 @@ theorem tZQ_eq (Pk : ℕ → ℕ × List ℤ) (d : ℕ) (vs : List ℕ) : tZQ Pk
         · have : ¬ (v < d + 1) = False := by simp; omega
           simp [hv, hlt, show v < d + 1 by omega]
         · simp [hv, hlt, show ¬ v < d + 1 by omega]
+
+/-! ## X boxes against Fourier boxes -/
+
+theorem zsum_list (p : ℕ) (f : ℕ → ZMod p) (d : ℕ) :
+    ∑ k ∈ range d, f k = ((List.range d).map f).sum := by
+  induction d with
+  | zero => simp
+  | succ d ih => rw [sum_range_succ, ih, List.range_succ, List.map_append, List.sum_append]; simp
+
+theorem valX1_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (τ : ℕ → ℕ) (a dim ph : ℕ) :
+    tmv p w (valW S M P C τ ⟨.X, [a], [], dim, ph⟩) =
+      ∑ k ∈ range (S.dimv dim),
+        (w : ZMod p) ^ (P ph k).1 * ((w : ZMod p) ^ (M / S.dimv dim)) ^ (k * τ a) := by
+  have hb : isBS ⟨.X, [a], [], dim, ph⟩ = false := rfl
+  rw [zsum_list]
+  simp only [valW, hb, Bool.false_eq_true, ite_false, tensorW, tensorT, tXT, tmv, List.map_map,
+    List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero, mul_zero]
+  congr 1
+  apply List.map_congr_left
+  intro k _
+  simp [pow_add, pow_mul]
+
+theorem valZ1_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (τ : ℕ → ℕ) (a dim ph : ℕ) (ha : τ a < S.dimv dim) :
+    tmv p w (valW S M P C τ ⟨.Z, [a], [], dim, ph⟩) = (w : ZMod p) ^ (P ph (τ a)).1 := by
+  have hb : isBS ⟨.Z, [a], [], dim, ph⟩ = false := rfl
+  simp only [valW, hb, Bool.false_eq_true, ite_false, tensorW, tensorT, List.map_cons,
+    List.map_nil, List.append_nil]
+  rw [← tZQ_eq]
+  simp [tZQ, ha, tmv]
+
+/-- A step on `l` folding the X box `n₁`, one output leg reading exactly `l`, into the Fourier
+box `n₂`, the others `ns'`. -/
+def xfOK (S : Shape) (M : ℕ) (D : ℕ → ℕ) (st : SSt) (l : ℕ) (n₁ n₂ : Node) (ns' : List Node)
+    (X : LX) : Bool :=
+  n₁.kind == .X && n₁.ins == [] && n₁.outs.map (texpr st.bs) == [.v l] &&
+    fleg st.bs l n₂ == some X && S.dimv n₁.dim == D l && S.dimv n₂.dim == D l &&
+    decide (0 < D l) && M % D l == 0 && st.ns.isPerm (n₁ :: n₂ :: ns') &&
+    ns'.all (fun n => !nmen st.bs l n) && st.cs.all (fun q => !q.2.vars.contains l)
+
+/-- The state after an X-Fourier step: a Z box on `n₁`'s leg and the constraint
+`D l ∣ l + X`. -/
+def xfapply (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (n₁ : Node) (ns' : List Node) (X : LX) (st : SSt) :
+    SSt :=
+  ⟨st.bs, ⟨.Z, n₁.outs, [], n₁.dim, n₁.ph⟩ :: ns', st.cs ++ [(D l, .add (.v l) X)],
+    st.c * D l % p⟩
+
+theorem xfstep_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M) (D : ℕ → ℕ)
+    (st : SSt) (l : ℕ) (n₁ n₂ : Node) (ns' : List Node) (X : LX)
+    (h : xfOK S M D st l n₁ n₂ ns' X = true) (τ : ℕ → ℕ) :
+    ∑ j ∈ range (D l), sval S M P C p w st (Function.update τ l j) =
+      ∑ j ∈ range (D l), sval S M P C p w (xfapply p D l n₁ ns' X st) (Function.update τ l j) := by
+  simp only [xfOK, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.isPerm_iff,
+    List.all_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hk, hi⟩, ho⟩, h2⟩, hd1⟩, hd2⟩, hN⟩, hMN⟩, hperm⟩, hns⟩, hcs⟩ := h
+  obtain ⟨k1, outs, ins, dim, ph⟩ := n₁
+  simp only at hk hi ho hd1
+  subst hk hi
+  obtain ⟨a, ha⟩ : ∃ a, outs = [a] := by
+    rcases outs with _ | ⟨a, _ | ⟨_, _⟩⟩ <;> simp at ho
+    exact ⟨a, rfl⟩
+  subst ha
+  have hta : texpr st.bs a = .v l := by simpa using ho
+  obtain ⟨r, hr⟩ := Nat.dvd_of_mod_eq_zero hMN
+  have hu : IsPrimitiveRoot ((w : ZMod p) ^ (M / D l)) (D l) := by
+    have hMr : M / D l = r := by rw [hr, Nat.mul_div_cancel_left _ hN]
+    rw [hMr]
+    exact hw.pow hM (by rw [hr, mul_comm])
+  have hja : ∀ j, tval st.bs (Function.update τ l j) a = j := fun j => by
+    simp [tval, hta, LX.eval]
+  have e2 := fun j => fleg_val S M P C p w st.bs l n₂ X h2 τ j
+  rw [hd2] at e2
+  have hA : ∀ j, (ns'.map fun n => tmv p w (valW S M P C (tval st.bs (Function.update τ l j)) n)).prod
+      = (ns'.map fun n => tmv p w (valW S M P C (tval st.bs τ) n)).prod := by
+    intro j
+    congr 1
+    apply List.map_congr_left
+    intro n hn
+    rw [node_frame S M P C st.bs l j n (hns n hn) τ]
+  have hB : ∀ j, (st.cs.map fun q => cval p q (Function.update τ l j)).prod =
+      (st.cs.map fun q => cval p q τ).prod := by
+    intro j
+    congr 1
+    apply List.map_congr_left
+    intro q hq
+    exact cons_frame p q l j (hcs q hq) τ
+  have hXl : l ∉ X.vars := by
+    unfold fleg at h2
+    obtain ⟨kind, os, is, _, _⟩ := n₂
+    dsimp only at h2
+    split at h2 <;> try simp at h2
+    split_ifs at h2 with c1 c2
+    · simp only [Option.some.injEq] at h2; subst h2; simpa using c1.2
+    · simp only [Option.some.injEq] at h2; subst h2; simpa using c2.2
+  obtain ⟨K, hK⟩ : ∃ K, K = (st.c : ZMod p) *
+      (ns'.map fun n => tmv p w (valW S M P C (tval st.bs τ) n)).prod *
+      (st.cs.map fun q => cval p q τ).prod := ⟨_, rfl⟩
+  have lhs : ∀ j, sval S M P C p w st (Function.update τ l j) =
+      ∑ k ∈ range (D l), K * ((w : ZMod p) ^ (P ph k).1 *
+        ((w : ZMod p) ^ (M / D l)) ^ (j * (k + X.eval τ))) := by
+    intro j
+    unfold sval
+    rw [(hperm.map _).prod_eq, List.map_cons, List.map_cons, List.prod_cons, List.prod_cons,
+      e2, hA, hB, valX1_eq, hja, hd1, hK]
+    simp only [Finset.mul_sum, Finset.sum_mul]
+    apply Finset.sum_congr rfl
+    intro k _
+    rw [show j * (k + X.eval τ) = k * j + j * X.eval τ by ring, pow_add]
+    ring
+  have rhs : ∀ j ∈ range (D l), sval S M P C p w (xfapply p D l ⟨.X, [a], [], dim, ph⟩ ns' X st)
+      (Function.update τ l j) =
+      K * ((w : ZMod p) ^ (P ph j).1 * (if D l ∣ j + X.eval τ then (D l : ZMod p) else 0)) := by
+    intro j hj
+    have hj' : j < S.dimv dim := by rw [hd1]; exact Finset.mem_range.1 hj
+    unfold sval xfapply
+    simp only [List.map_cons, List.prod_cons, List.map_append, List.prod_append, List.map_nil,
+      List.prod_nil, hA, ZMod.natCast_mod, Nat.cast_mul]
+    rw [valZ1_eq S M P C p w _ a dim ph (by rw [hja]; exact hj'), hja, hB]
+    simp only [cval, LX.eval, Function.update_self, LX.eval_update τ l j X hXl]
+    rw [hK]
+    simp only [cval]
+    split_ifs <;> ring
+  rw [Finset.sum_congr rfl rhs]
+  simp only [lhs]
+  rw [Finset.sum_comm]
+  apply Finset.sum_congr rfl
+  intro k _
+  rw [← Finset.mul_sum, ← Finset.mul_sum, geom_root p (D l) _ _ hu hN]
+
+/-- An X-Fourier step over sums. -/
+theorem sym_xfstep (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (R R' : List ℕ) (st st' : SSt) (l : ℕ) (n₁ n₂ : Node) (ns' : List Node) (X : LX)
+    (σ : ℕ → ℕ) (hR : R.Perm (R' ++ [l])) (h : xfOK S M S.dim st l n₁ n₂ ns' X = true)
+    (hst : xfapply p S.dim l n₁ ns' X st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R (sval S M P C p w st') σ := by
+  subst hst
+  rw [sumR_step S.dim p _ (fun τ => ∑ j ∈ range (S.dim l), sval S M P C p w st
+      (Function.update τ l j)) R R' l σ hR fun _ _ _ => rfl,
+    sumR_step S.dim p _ (fun τ => ∑ j ∈ range (S.dim l), sval S M P C p w
+      (xfapply p S.dim l n₁ ns' X st) (Function.update τ l j)) R R' l σ hR fun _ _ _ => rfl]
+  apply sumR_congr
+  intro τ _ _
+  exact xfstep_pt S M P C p w hw hM S.dim st l n₁ n₂ ns' X h τ
 
 /-- A node's entry as `valW` gives it, a Z spider read off its first leg. -/
 def valQ (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (τ : ℕ → ℕ)

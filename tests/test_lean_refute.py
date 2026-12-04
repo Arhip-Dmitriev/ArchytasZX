@@ -27,7 +27,7 @@ from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_numeric import export_numeric_refutation
 from archytaszx.semantics.lean_refute import _Refuter, export_refutation
 from archytaszx.semantics.lean_scalar import Inv, Rt
-from archytaszx.semantics.lean_subst import lnorm
+from archytaszx.semantics.lean_subst import _gsolve, lin, lnorm, ninv
 
 CASES: dict[str, tuple[str, str]] = {
     "colour": ("a = Z(0 -> 1, d)", "a = X(0 -> 1, d)"),
@@ -427,3 +427,45 @@ def test_large_leaf_tables_are_closed_forms() -> None:
 def test_lean_checks_closed_form_leaves(tmp_path: Path) -> None:
     passed, message = L.check(_closed(), str(tmp_path / "closed.lean"))
     assert passed, message
+
+
+XFOLD = (
+    (
+        "a = X(0 -> 1, literal 101) phase {1: 1/3}; f = F(literal 101); "
+        "b = Z(1 -> 1, literal 101) phase {1: 1/2}; wire a.out0 -- f.in0; wire f.out0 -- b.in0"
+    ),
+    (
+        "a = X(0 -> 1, literal 101) phase {1: 1/5}; f = F(literal 101); "
+        "b = Z(1 -> 1, literal 101) phase {1: 1/2}; wire a.out0 -- f.in0; wire f.out0 -- b.in0"
+    ),
+)
+"""A refutation whose phased X boxes fold into the Fourier boxes they feed."""
+
+
+def _xfold() -> str:
+    left, right = (parse_diagram(t) for t in XFOLD)
+    return export_refutation(left, right, decide_equal(left, right).counterexample or {})
+
+
+def test_an_x_box_folds_into_a_fourier_box() -> None:
+    source = _xfold()
+    assert source.count("sym_xfstep") == 2
+    assert "vdesc " not in source
+
+
+@pytest.mark.slow
+@needs_lean
+def test_lean_checks_an_x_fourier_fold(tmp_path: Path) -> None:
+    passed, message = L.check(_xfold(), str(tmp_path / "xfold.lean"))
+    assert passed, message
+
+
+def test_constraints_solve_for_a_unit_coefficient() -> None:
+    e = ("add", ("c", 1), ("add", ("mul", 188, ("v", 5)), ("mul", 188, ("v", 3))))
+    rest = ("add", ("c", 1), ("mul", 188, ("v", 5)))
+    assert lin(e, 3) == (188, rest)
+    assert _gsolve(189, e, 3, lambda _: 189) == ("mod", rest, 189)
+    assert ninv(10, 3) == 3
+    e2 = ("add", ("mul", 3, ("v", 0)), ("v", 1))
+    assert _gsolve(10, e2, 0, lambda _: 10) == ("mod", ("mul", 3, ("v", 1)), 10)
+    assert _gsolve(10, ("mul", 2, ("v", 0)), 0, lambda _: 10) is None
