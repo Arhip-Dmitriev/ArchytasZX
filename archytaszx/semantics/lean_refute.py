@@ -18,7 +18,9 @@ parameters and proves it at one point. There each network's entry is, by ``eval_
 product of ``(√d)⁻¹`` and coefficient denominators times a formal sum in ``ζ = om M``.
 ``eval_res`` gives that sum mod a prime ``p = 1 mod M`` at an element ``w`` of order ``M``
 by a checked contraction of residue tables; ``refute_res`` derives that the scaled entries
-differ from their differing images in ``ZMod p``.
+differ from their differing images in ``ZMod p``. With a coefficient ``A + B √r`` outside
+the field, ``√r`` is a formal atom read as ``u`` and as ``p - u`` with ``u² = r`` mod ``p``
+(``eval_WA``, ``eval_resA``, ``refute_resA``).
 """
 
 from __future__ import annotations
@@ -81,6 +83,8 @@ REFUTE_IMPORTS = (
 )
 """The imports of a residue, ball or interface refutation: the light library and the
 refutation, ball and Gauss sum modules."""
+ROOT_IMPORT = "import ArchytasZX.RefuteRoot\n"
+"""The extra import of a refutation with an adjoined square root."""
 
 _Z = sp.Symbol("zeta_lean")
 _Y = sp.Symbol("zeta_sub_lean")
@@ -202,6 +206,9 @@ def export_refutation(
                     failed = failed or exc
                 except (ScalarUnsupported, NetUnsupported):
                     pass
+                src_root = _rooted(left, right, candidate, describe, name, refuter)
+                if src_root is not None:
+                    return src_root
                 raise
         except ScalarUnsupported as exc:
             first = first or NetUnsupported(str(exc))
@@ -536,6 +543,9 @@ class _Refuter:
     weights_ok = True
     sparse_all = False
     lmul: sp.Expr = sp.Integer(1)
+    root = 0
+    u = 0
+    ui = 0
 
     def setup_env(self) -> None:
         if any(_weighted(n.kind) for lab in (self.a, self.b) for n in lab.net.nodes):
@@ -1075,7 +1085,8 @@ class _Refuter:
         for e in (self.at_point(self.s0), self.at_point(self.s1)):
             needs |= self.atom_needs(e)
         for ph, j in self.ckeys:
-            needs |= self.atom_needs(self.coef_at(ph, j))
+            for _ks, part in self.coef_parts(ph, j):
+                needs |= self.atom_needs(part)
         for net in (self.a.net, self.b.net):
             for d, c in self.sq_list(net):
                 if c:
@@ -1086,15 +1097,28 @@ class _Refuter:
             self.ptab[(ph, j)] = (int((t * self.M) % self.M), ())
         self.qtab: dict[int, int] = {}
         self.ctab: dict[tuple[int, int], Vec] = {}
-        polys = {key: self.poly(self.coef_at(*key)) for key in self.ckeys}
-        for (ph, _j), f in polys.items():
-            for c in f.coeffs():
-                self.qtab[ph] = math.lcm(self.qtab.get(ph, 1), int(sp.Rational(c).q))
-        for (ph, j), f in polys.items():
+        polys = {
+            key: [(ks, self.poly(part)) for ks, part in self.coef_parts(*key)] for key in self.ckeys
+        }
+        for (ph, _j), parts in polys.items():
+            for _ks, f in parts:
+                for c in f.coeffs():
+                    self.qtab[ph] = math.lcm(self.qtab.get(ph, 1), int(sp.Rational(c).q))
+        for (ph, j), parts in polys.items():
             vec: Vec = {}
-            for (e,), c in f.terms():
-                _add(vec, ((), int(e)), int(sp.Rational(c) * self.qtab[ph]), self.M)
+            for ks, f in parts:
+                for (e,), c in f.terms():
+                    _add(vec, (ks, int(e)), int(sp.Rational(c) * self.qtab[ph]), self.M)
             self.ctab[(ph, j)] = vec
+
+    def coef_parts(self, ph: int, k: int) -> list[tuple[tuple[int, ...], sp.Expr]]:
+        """Coefficient ``k`` of ``ph`` as ``[((), A), ((1,), B)]`` with value ``A + B √root``
+        when :attr:`root` is set (:func:`_root_split`), else ``[((), coefficient)]``."""
+        e = self.coef_at(ph, k)
+        if not self.root:
+            return [((), e)]
+        a, b = _root_split(e, self.root)
+        return [((), a), ((1,), b)] if b != 0 else [((), a)]
 
     def coef_at(self, ph: int, k: int) -> sp.Expr:
         """Coefficient ``k`` of the weighted spider vector ``ph`` at the point."""
@@ -1667,18 +1691,34 @@ class _Refuter:
         f0, f1 = self.poly(self.lmul * s0 * k0), self.poly(self.lmul * s1 * k1)
         lcd = math.lcm(*(int(sp.Rational(c).q) for f in (f0, f1) for c in f.coeffs()))
         vecs = [_coeff_list(f, lcd) for f in (f0, f1)]
-        found = None
-        for p, w in itertools.islice(_primes(self.M), MAX_PRIMES):
+        found: tuple[Any, ...] | None = None
+        primes: Iterator[tuple[int, int]] = _primes(self.M)
+        if self.root:
+            primes = (
+                (p, w)
+                for p, w in primes
+                if self.root % p and sp.legendre_symbol(self.root % p, p) == 1
+            )
+        for p, w in itertools.islice(primes, MAX_PRIMES):
             self.p, self.w = p, w
             fr = [sum(c * pow(w, i, p) for i, c in enumerate(v)) % p for v in vecs]
-            found = self.find_sigma(fr)
+            if self.root:
+                self.set_root(int(sp.sqrt_mod(self.root, p)))
+                found = self.root_sigma(fr)
+            else:
+                found = self.find_sigma(fr)
             if found is not None:
                 break
         if found is None:
             raise NetUnsupported("the networks agree mod p at every assignment checked")
-        sigma, plans = found
+        sigma, plans = found[0], found[1]
         self.sigma, self.residues = sigma, [pl[2] for pl in plans]
+        if self.root:
+            self.plans2 = found[2]
+            self.residues2 = [pl[2] for pl in self.plans2]
         self.init_cert()
+        if self.root:
+            self.free[self.symbolize(Rt(self.root))] = self.out.sc.text(Rt(self.root))
         hfs = []
         for s, k, v in ((s0, k0, vecs[0]), (s1, k1, vecs[1])):
             goal = lcd * self.symbolize(self.lmul * s) * self.symbolize(k) - sum(
@@ -1690,14 +1730,81 @@ class _Refuter:
     # residues mod p
 
     def res(self, v: Vec) -> int:
-        """Mirror of `tmN`."""
+        """Mirror of `tmN`, of `tmNA` at :attr:`u` when :attr:`root` is set."""
+        if self.root:
+            return (
+                sum(
+                    c * pow(self.w, e % self.M, self.p) * self.apow(ks[0] if ks else 0)
+                    for (ks, e), c in v.items()
+                )
+                % self.p
+            )
         return sum(c * pow(self.w, e % self.M, self.p) for (_ks, e), c in v.items()) % self.p
+
+    def uses_atom(self, net: LNet) -> bool:
+        """With :attr:`root` set, whether a weighted node of ``net`` has a coefficient entry
+        with a `√root` part."""
+        if not self.root:
+            return False
+        phs = {n.ph for n in net.nodes if _weighted(n.kind)}
+        return any(ks for (ph, _j), v in self.ctab.items() if ph in phs for (ks, _e) in v)
+
+    def net_ckeys(self, net: LNet) -> list[tuple[int, int]]:
+        """The coefficient keys of the weighted nodes of ``net``."""
+        phs = {n.ph for n in net.nodes if _weighted(n.kind)}
+        return [(ph, j) for ph, j in self.ckeys if ph in phs]
+
+    def apow(self, k: int) -> int:
+        """Mirror of `apow`: :attr:`u` to the ``k`` mod p, through :attr:`ui` for ``k < 0``."""
+        return pow(self.u, k, self.p) if k >= 0 else pow(self.ui, -k, self.p)
+
+    def set_root(self, u: int) -> None:
+        """:attr:`u` and its inverse :attr:`ui` mod p."""
+        self.u, self.ui = u, pow(u, -1, self.p)
+
+    def root_sigma(self, fr: Sequence[int]) -> tuple[dict[int, int], list[Any], list[Any]] | None:
+        """A boundary assignment where `f₀(w) r₀ ≠ f₁(w) r₁` mod p at the root :attr:`u` and at
+        ``p - u``, with both networks' residue contractions at each."""
+        p, u1 = self.p, self.u
+        nets = [self.a.net, self.b.net]
+        bnd = self.a.net.bnd
+        ranges = [self.labdim(x) for x in bnd]
+
+        def at(sigma: dict[int, int], u: int, prev: list[Any] | None = None) -> list[Any]:
+            self.set_root(u)
+            out = []
+            for i, net in enumerate(nets):
+                if prev is not None and not self.uses_atom(net):
+                    out.append(prev[i])
+                else:
+                    out.append(self.net_plan(net, sigma))
+            return out
+
+        def differ(pls: list[Any]) -> bool:
+            return bool((fr[0] * pls[0][2] - fr[1] * pls[1][2]) % p)
+
+        out = None
+        cands = itertools.chain(self.hinted(bnd), _odometer(ranges))
+        for count, values in enumerate(cands):
+            if count >= MAX_PINNED:
+                break
+            sigma = dict(zip(bnd, values, strict=True))
+            one = at(sigma, u1)
+            if not differ(one):
+                continue
+            two = at(sigma, p - u1, one)
+            if differ(two):
+                out = sigma, one, two
+                break
+        self.set_root(u1)
+        return out
 
     def node_res(self, n: LNode, sigma: Mapping[int, int]) -> int:
         """``res(node(n, sigma))``, kept per (p, w, kind, dimension, phase, leg values)."""
         key = (
             self.p,
             self.w,
+            self.u,
             n.kind,
             n.dim,
             n.ph,
@@ -1802,7 +1909,10 @@ class _Refuter:
     def net_plan(self, net: LNet, sigma: Mapping[int, int]) -> tuple[str, Any, int]:
         """The residue contraction of ``net`` at ``sigma``: by tables, else by substitution and
         geometric sums, the substitution first when a node's table has over `SYM_FIRST` entries;
-        with the residue it gives."""
+        with the residue it gives. By tables only when ``net`` reads the adjoined root."""
+        if self.uses_atom(net):
+            pl = self.res_plan(net, sigma)
+            return "res", pl, self.res_final(pl[2], sigma)
         legs = [dict.fromkeys((*n.outs, *n.ins)) for n in net.nodes]
         widest = max(
             (math.prod(self.labdim(x) for x in ls if x not in sigma) for ls in legs), default=1
@@ -1942,21 +2052,34 @@ class _Refuter:
         out.append(f"theorem CH{tag} : chainR {p} {dim} L{tag} ST{tag} FN{tag} = true := {tag}C0")
         return out
 
-    def leaf_decls(self, tag: str, env: str, n: int, tables: bool) -> list[str]:
-        """`Q{tag}` the leaf check of `eval_res` (`eval_resG` when `tables`), `H{tag}{k}` its
+    def leaf_decls(
+        self,
+        tag: str,
+        env: str,
+        n: int,
+        tables: bool,
+        atom: tuple[int, int] | None = None,
+        net: str | None = None,
+    ) -> list[str]:
+        """`Q{tag}` the leaf check of `eval_res` (`eval_resG` when `tables`, `eval_resA` at the
+        root and inverse ``atom``) over the network ``net`` (default ``tag``), `H{tag}{k}` its
         `all` over the leaves from `k` on, one `decide +kernel` leaf per theorem through
         `zipAll_drop`."""
         M, p, w = self.M, self.p, self.w
+        net = net or tag
         if tables:
             ty, chk, ls = "Node × RFac × LeafH", "leafG", f"(L{tag}.zip G{tag})"
             arg = "q.1 q.2.1 q.2.2"
         else:
             ty, chk, ls, arg = "Node × RFac", "leafR", f"L{tag}", "q.1 q.2"
-        q = f"fun q => {chk} {env}.shape {M} Pt Ct {p} {w} {tag}.bnd σ0 {arg}"
+        wt = f"{w}"
+        if atom is not None:
+            chk, wt = "leafRA", f"{w} {atom[0]} {atom[1]}"
+        q = f"fun q => {chk} {env}.shape {M} Pt Ct {p} {wt} {net}.bnd σ0 {arg}"
         out = [f"/-- The leaf check of {tag}. -/\nnoncomputable def Q{tag} : {ty} → Bool := {q}"]
 
         def head(k: int) -> str:
-            return f"(({tag}.nodes.drop {k}).zip ({ls}.drop {k})).all Q{tag} = true"
+            return f"(({net}.nodes.drop {k}).zip ({ls}.drop {k})).all Q{tag} = true"
 
         out.append(f"theorem H{tag}{n} : {head(n)} := by decide +kernel")
         for k in range(n - 1, -1, -1):
@@ -1996,6 +2119,7 @@ class _Refuter:
         binders = _join(out.binders, out.hyps)
         M, p, w = self.M, self.p, self.w
         dim = f"{env}.shape.dim"
+        xs = f"[{self.out.sc.text(Rt(self.root))}]" if self.root else "[]"
         dense = self.dense_keys()
         pt = ", ".join(
             f"(({ph}, {j}), ({self.P(ph, j)[0]}, []))" for ph, j in self.keys if ph not in dense
@@ -2082,21 +2206,66 @@ class _Refuter:
             f"  have hP : PhOK {env} {M} [] Pt {keys} := {_anon(phok)}",
             *(f"  {line}" for line in self.rel_lines),
             *(f"  {line}" for line in self.facts),
-            (f"  have hC : CoefOK {env} {M} [] Ct Qt {ckeys} := {_anon(coefok)}"),
+            (f"  have hC : CoefOK {env} {M} {xs} Ct Qt {ckeys} := {_anon(coefok)}"),
             (
                 f"  have hF : ∀ i ∈ ({fsl} : List ℕ), ∀ k, ex ({env}.phase i k) = "
                 f"om {M} ^ (Pt i k).1 * mono (([] : List ℝ).map ex) (Pt i k).2 := {fproof}"
             ),
         ]
+        if self.root:
+            x, u, ui = self.root, self.u, self.ui
+            u2, ui2 = p - u, pow(p - u, -1, p)
+            empty = (
+                "(by intro i hi k; fin_cases hi <;> rfl)" if fs else "(by intro i hi; simp at hi)"
+            )
+            body += [
+                f"  have hx : ∀ y ∈ {xs}, y ≠ 0 := by simpa using rt_ne {x} (by norm_num)",
+                f"  have hPA := phok_atoms {xs} {keys} hP {K}",
+                f"  have hFA := hf_atoms {xs} {fsl} hF {empty}",
+                f"  have ha := rt_sqZ {x}",
+                (
+                    f"  obtain ⟨hu, hu0, hu', hui, hui'⟩ := root_facts {p} {u} {u2} {ui} {ui2} "
+                    f"{x} {K} {K} {K} {K} {K}"
+                ),
+            ]
         unbnd = _ints_nat(list(self.a.net.bnd))
         for i, (tag, _sq, (route, plan, _r)) in enumerate(nets):
+            lnet = self.a.net if i == 0 else self.b.net
+            ck, hc = ckeys, "hC"
+            if self.root and not self.uses_atom(lnet):
+                ck, hc = _list_pairs(self.net_ckeys(lnet)), f"hC{i}"
+                coef_i = ", ".join(
+                    f"by rw [show Qt {ph} = {self.qtab[ph]} from rfl]; norm_num, "
+                    f"{self.coef_proof(ph, j, False)}"
+                    for ph, j in self.net_ckeys(lnet)
+                )
+                body.append(f"  have {hc} : CoefOK {env} {M} [] Ct Qt {ck} := {_anon(coef_i)}")
+            if self.root and self.uses_atom(lnet):
+                body.append(
+                    f"  have e{i} := eval_WA {env} {M} {xs} hx Pt Ct Qt {keys} {ckeys} {fsl} "
+                    f"{tag} σ0 (by norm_num) {K} hPA hC hFA"
+                )
+                n_leaves = len(plan[0])
+                for pre, h, at, pl in (
+                    ("r", "hui", (u, ui), plan),
+                    ("rr", "hui'", (u2, ui2), self.plans2[i][1]),
+                ):
+                    rtag = tag if pre == "r" else f"R{tag}"
+                    decls += self.res_decls(rtag, pl, dim)
+                    decls += self.leaf_decls(rtag, env, n_leaves, False, at, tag)
+                    body.append(
+                        f"  have {pre}{i} := eval_resA {env}.shape {M} Pt Ct {p} {w} {at[0]} "
+                        f"{at[1]} hw1 (by norm_num) {h} {tag} σ0 L{rtag} {K} H{rtag}0 "
+                        f"ST{rtag} FN{rtag} {K} CH{rtag} {K} {K} {K}"
+                    )
+                continue
             body.append(
-                f"  have e{i} := eval_W {env} {M} [] Pt Ct Qt {keys} {ckeys} {fsl} {tag} σ0 "
-                f"(by norm_num) {K} hP hC hF"
+                f"  have e{i} := eval_W {env} {M} [] Pt Ct Qt {keys} {ck} {fsl} {tag} σ0 "
+                f"(by norm_num) {K} hP {hc} hF"
             )
             if route == "res":
                 decls += self.res_decls(tag, plan, dim)
-                gs = self.x_tables(self.a.net if i == 0 else self.b.net, plan[0])
+                gs = self.x_tables(lnet, plan[0])
                 if any(g is not None for g in gs):
                     items = ", ".join(".plain" if g is None else f"({g})" for g in gs)
                     decls.append(
@@ -2118,18 +2287,35 @@ class _Refuter:
                         f"ST{tag} FN{tag} {K} CH{tag} {K} {K} {K}"
                     )
             else:
-                more, term = sym_decls(
-                    self, tag, self.a.net if i == 0 else self.b.net, plan, env, unbnd
-                )
+                more, term = sym_decls(self, tag, lnet, plan, env, unbnd)
                 decls += more
                 body.append(f"  have r{i} := {term}")
+            if self.root:
+                body.append(
+                    f"  have rr{i} := strip_pair {p} {w} {self.u} {p - self.u} {M} "
+                    f"{self.out.sc.text(Rt(self.root))} ⟨e{i}, r{i}⟩"
+                )
         two = "1" if len(nets) > 1 else "0"
-        body.append(
-            f"  refine {wide(M, 'refute_res')} σ0 (inRange_of _ _ _ {K}) {M} {p} {w} (by norm_num) "
-            f"{bound(M)}hw "
-            f"_ _ _ _ _ _ ⟨e0, r0⟩ ⟨e{two}, r{two}⟩ he {self.l_text(lcd)} {_ints(vecs[0])} "
-            f"{_ints(vecs[1])} ?_ ?_ {K}"
-        )
+        if self.root:
+            pair = [
+                f"⟨e{i}, r{i}, rr{i}⟩"
+                if self.uses_atom(self.a.net if i == 0 else self.b.net)
+                else f"rr{i}"
+                for i in (0, int(two))
+            ]
+            body.append(
+                f"  refine refute_resA σ0 (inRange_of _ _ _ {K}) {M} {p} {w} (by norm_num) hw "
+                f"{self.out.sc.text(Rt(self.root))} (({self.root} : ℕ) : ℤ) ha {self.u} "
+                f"{p - self.u} hu hu0 hu' _ _ _ _ _ _ _ _ {pair[0]} {pair[1]} he "
+                f"{self.l_text(lcd)} {_ints(vecs[0])} {_ints(vecs[1])} ?_ ?_ {K} {K}"
+            )
+        else:
+            body.append(
+                f"  refine {wide(M, 'refute_res')} σ0 (inRange_of _ _ _ {K}) {M} {p} {w} "
+                f"(by norm_num) {bound(M)}hw "
+                f"_ _ _ _ _ _ ⟨e0, r0⟩ ⟨e{two}, r{two}⟩ he {self.l_text(lcd)} {_ints(vecs[0])} "
+                f"{_ints(vecs[1])} ?_ ?_ {K}"
+            )
         for (tag, sq, _plan), hf in zip([nets[0], nets[-1]], hfs, strict=True):
             body += [
                 (
@@ -2240,10 +2426,23 @@ class _Refuter:
             "\n        simp [ex_zero, mono_nil]"
         )
 
-    def coef_proof(self, ph: int, j: int) -> str:
-        """`Qt ph * coef ph j = tv (om M) [] (Ct ph j)` by the atom facts."""
+    def coef_proof(self, ph: int, j: int, atoms: bool | None = None) -> str:
+        """`Qt ph * coef ph j = tv (om M) xs (Ct ph j)` by the atom facts, ``xs`` the adjoined
+        root when ``atoms`` (default: :attr:`root` is set), else `[]`."""
         q = self.qtab[ph]
         c = self.ctab[(ph, j)]
+        if self.root if atoms is None else atoms:
+            r = self.symbolize(Rt(self.root))
+            goal = q * self.symbolize(self.coef_at(ph, j)) - sum(
+                v * _Z**e * r ** (ks[0] if ks else 0) for (ks, e), v in c.items()
+            )
+            cert = self.combination(sp.expand(goal), [])
+            return (
+                f"by rw [show Qt {ph} = {q} from rfl, show Ct {ph} {j} = {_terms(c)} from rfl]; "
+                "simp only [E, Ψ, tv, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, "
+                "mono_nil, mono_one, List.headD, zpow_zero, zpow_one, mul_one] <;> "
+                f"(try push_cast) <;> {cert}"
+            )
         goal = q * self.symbolize(self.coef_at(ph, j)) - sum(v * _Z**e for (_ks, e), v in c.items())
         cert = self.combination(sp.expand(goal), [])
         return (
@@ -2412,6 +2611,7 @@ class _Refuter:
             key = (
                 self.p,
                 self.w,
+                self.u,
                 self.M,
                 id(n),
                 tuple((x, pinned[x]) for x in legs if x in pinned),
@@ -2732,6 +2932,65 @@ def _rational(e: sp.Expr) -> sp.Rational | None:
     v = v.replace(lambda a: isinstance(a, NC), lambda a: a.args[0])
     v = sp.simplify(v)
     return sp.Rational(v) if v.is_Rational else None
+
+
+def _root_split(e: sp.Expr, x: int) -> tuple[sp.Expr, sp.Expr]:
+    """``(A, B)`` free of ``√x`` with ``e = A + B √x``: ``√x`` read as ``R``, ``(√x)⁻¹`` as
+    ``R / x``, and ``R^k`` as ``x^(k div 2) R^(k mod 2)``."""
+    r = sp.Dummy("root_lean")
+    body = sp.expand(sp.sympify(e).xreplace({Inv(Rt(x)): r / x}).xreplace({Rt(x): r}))
+    a, b = sp.Integer(0), sp.Integer(0)
+    for term in sp.Add.make_args(body):
+        coeff, dep = term.as_independent(r, as_Add=False)
+        k = 0 if dep == 1 else int(dep.as_base_exp()[1])
+        if dep != 1 and dep.as_base_exp()[0] != r:
+            raise NetUnsupported(f"{e} is not a polynomial in √{x}")
+        part = coeff * sp.Integer(x) ** (k // 2)
+        if k % 2:
+            b += part
+        else:
+            a += part
+    return sp.expand(a), sp.expand(b)
+
+
+def _radicands(r: _Refuter) -> list[int]:
+    """The radicands ``x > 1`` of the square roots in ``r``'s coefficient entries, largest
+    first."""
+    found: set[int] = set()
+    for ph, j in getattr(r, "ckeys", []):
+        with contextlib.suppress(NetUnsupported, ScalarUnsupported):
+            for a in sp.preorder_traversal(r.coef_at(ph, j)):
+                if isinstance(a, Rt) and _int(a.args[0]) > 1:
+                    found.add(_int(a.args[0]))
+    return sorted(found, reverse=True)
+
+
+def _rooted(
+    left: Diagram,
+    right: Diagram,
+    point: Mapping[str, object],
+    describe: Callable[[Diagram], str] | None,
+    name: str,
+    base: _Refuter,
+) -> str | None:
+    """The residue refutation with each radicand of ``base``'s coefficients in turn as the
+    adjoined root (:attr:`_Refuter.root`), importing `ArchytasZX.RefuteRoot`; None when none
+    works."""
+    from archytaszx.semantics.refute_check import RecheckFailed, checked_residue
+
+    for x in _radicands(base):
+        r = _Refuter(left, right, point, describe)
+        r.hint, r.root = base.hint, x
+        try:
+            src = checked_residue(r.run(name), left, right, point, describe, r)
+        except (ScalarUnsupported, NetUnsupported) as exc:
+            if isinstance(exc, RecheckFailed):
+                raise
+            continue
+        return refutation_imports(src).replace(
+            "\nimport ArchytasZX.GaussSign\n", "\nimport ArchytasZX.GaussSign\n" + ROOT_IMPORT, 1
+        )
+    return None
 
 
 def _root_factor(es: Sequence[sp.Expr]) -> sp.Expr:

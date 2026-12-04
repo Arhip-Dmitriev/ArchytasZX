@@ -80,6 +80,8 @@ def _net_residue(r: Any, net: LNet, sigma: Mapping[int, int]) -> int:
     def by_substitution() -> int:
         return int(sym_plan(r, net, sigma).value)
 
+    if r.uses_atom(net):
+        return by_tables()
     routes = (by_substitution, by_tables) if widest > SYM_FIRST else (by_tables, by_substitution)
     try:
         return routes[0]()
@@ -96,7 +98,8 @@ def recheck_residue(
 ) -> str | None:
     """None when a fresh refuter at ``point`` gives the residues ``found.residues`` and
     ``f₀(w) r₀ ≠ f₁(w) r₁`` mod ``p`` at the assignment ``found.sigma``, with ``found``'s
-    order, prime and root; else what failed."""
+    order, prime and root; with an adjoined ``√found.root`` also its residues
+    ``found.residues2`` at ``p - found.u``; else what failed."""
     from archytaszx.semantics.lean_refute import _coeff_list, _kw, _Refuter, _root_factor
 
     if found.arity:
@@ -110,6 +113,12 @@ def recheck_residue(
         return f"{w} does not have order {m} mod the prime {p}"
     fresh = _Refuter(left, right, point, describe)
     fresh.sparse_all = found.sparse_all
+    root = getattr(found, "root", 0)
+    if root:
+        fresh.root = root
+        u, ui = found.u, found.ui
+        if root % p == 0 or (u * u - root) % p or (u * ui - 1) % p:
+            return f"{u} is not a square root of {root} with inverse {ui} mod {p}"
     try:
         fresh.setup_env()
         fresh.choose_m()
@@ -126,7 +135,13 @@ def recheck_residue(
         fs = [fresh.poly(fresh.lmul * s0 * k0), fresh.poly(fresh.lmul * s1 * k1)]
         lcd = math.lcm(*(int(sp.Rational(c).q) for f in fs for c in f.coeffs()))
         fr = [sum(c * pow(w, i, p) for i, c in enumerate(_coeff_list(f, lcd))) % p for f in fs]
+        if root:
+            fresh.set_root(u)
         res = [_net_residue(fresh, net, sigma) for net in (a, b)]
+        res2 = None
+        if root:
+            fresh.set_root(p - u)
+            res2 = [_net_residue(fresh, net, sigma) for net in (a, b)]
     except NetUnsupported as exc:
         return f"the fresh evaluation failed ({exc})"
     searched = getattr(found, "residues", None)
@@ -134,6 +149,12 @@ def recheck_residue(
         return f"the residues {res} mod {p} at σ differ from the search's {list(searched)}"
     if (fr[0] * res[0] - fr[1] * res[1]) % p == 0:
         return f"the scaled entries agree mod {p} at σ = {dict(sorted(sigma.items()))}"
+    if res2 is not None:
+        searched2 = getattr(found, "residues2", None)
+        if searched2 is None or [int(x) % p for x in searched2] != res2:
+            return f"the residues {res2} mod {p} at -√{root} differ from the search's"
+        if (fr[0] * res2[0] - fr[1] * res2[1]) % p == 0:
+            return f"the scaled entries agree mod {p} at -√{root}"
     return None
 
 

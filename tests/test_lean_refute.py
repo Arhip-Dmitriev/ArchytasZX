@@ -357,3 +357,25 @@ def test_lean_checks_the_benchmark_first_attempt(name: str, tmp_path: Path) -> N
     source = _source(name) if name in CASES else _refutation(name)
     passed, message = L.check(_benchmark_first(source), str(tmp_path / f"{name}.lean"))
     assert passed, message
+
+
+ROOTED = ("a = Z(0 -> 1, literal 2) weight{1: sqrt(1023)/33}", "a = Z(0 -> 1, literal 2)")
+"""A coefficient whose square root lies in a cyclotomic field above the degree limit."""
+
+
+def _rooted() -> str:
+    left, right = (parse_diagram(t) for t in ROOTED)
+    return export_refutation(left, right, decide_equal(left, right).counterexample or {})
+
+
+def test_a_coefficient_root_outside_the_field_is_adjoined() -> None:
+    source = _rooted()
+    assert "\nimport ArchytasZX.GaussSign\nimport ArchytasZX.RefuteRoot\n" in source
+    assert "refute_resA" in source and "eval_resA" in source and "strip_pair" in source
+
+
+@pytest.mark.slow
+@needs_lean
+def test_lean_checks_an_adjoined_root(tmp_path: Path) -> None:
+    passed, message = L.check(_rooted(), str(tmp_path / "rooted.lean"))
+    assert passed, message
