@@ -1957,8 +1957,8 @@ def _boundary_bits(diagram: Diagram, values: Mapping[str, Any]) -> float | None:
     """A lower bound on log2 of the boundary-dimension product of ``diagram`` at ``values``,
     read from the boxes without expanding them: each boundary port counted by the product of
     its covering boxes' multiplicities, a dimension that is not an integer at ``values`` taken
-    as 1; None when a port's count is not an integer there or its covering boxes are not one
-    nesting chain."""
+    as 1; infinity when the bound exceeds a float; None when a port's count is not an integer
+    there or its covering boxes are not one nesting chain."""
     from archytaszx.diagram.bangbox import _port_multiplicity
 
     def at(expr: sp.Expr) -> sp.Expr:
@@ -1979,6 +1979,8 @@ def _boundary_bits(diagram: Diagram, values: Mapping[str, Any]) -> float | None:
             dim = at(diagram.resolve_dim(legs[ref.index].dim).to_sympy())
             if dim.is_Integer and dim > 1 and count > 0:
                 total += int(count) * math.log2(int(dim))
+    except OverflowError:
+        return math.inf
     except (KeyError, IndexError, TypeError, ValueError, DimensionError):
         return None
     return total
