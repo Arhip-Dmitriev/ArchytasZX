@@ -328,8 +328,34 @@ theorem ipDen_modS (ν : ℕ → ℤ) (k : ℕ) (p : IPoly) :
       simp
     · rw [Int.emod_def]; simp
 
+/-- `p` negated and reduced modulo `k` when its first coefficient `c` with `2c ≢ 0 (mod k)` is
+negative, else `p`. -/
+def ipSignK (k : ℕ) (p : IPoly) : IPoly :=
+  match p.find? (fun t => 2 * t.2 % (k : ℤ) != 0) with
+  | some t => if t.2 < 0 then ipModS k (ipSmul (-1) p) else p
+  | none => p
+
+theorem ipSignK_dvd (ν : ℕ → ℤ) (k : ℕ) (p : IPoly) :
+    (k : ℤ) ∣ ipDen ν (ipSignK k p) ↔ (k : ℤ) ∣ ipDen ν p := by
+  unfold ipSignK
+  split
+  · split_ifs
+    · have hm := ipDen_modS ν k (ipSmul (-1) p)
+      rw [ipDen_smul] at hm
+      constructor
+      · intro h
+        have h2 := dvd_add hm h
+        rw [sub_add_cancel, neg_one_mul, dvd_neg] at h2
+        exact h2
+      · intro h
+        have h2 := dvd_sub (Dvd.dvd.mul_left h (-1)) hm
+        rwa [sub_sub_cancel] at h2
+    · exact Iff.rfl
+  · exact Iff.rfl
+
 /-- A delta's polynomial reduced and signed. -/
-def delPoly (f : Fac) : IPoly := if f.1.isConst then ipSign (ipModS f.1.c f.2) else ipSign f.2
+def delPoly (f : Fac) : IPoly :=
+  if f.1.isConst then ipSignK f.1.c (ipModS f.1.c f.2) else ipSign f.2
 
 /-- A delta normalised: `none` when it vanishes, `some none` when it is one. -/
 def normDel (fl : List ℕ) (f : Fac) : Option (Option Fac) :=
@@ -351,7 +377,7 @@ theorem delV_mod (dv : ℕ → ℕ) (ν : ℕ → ℤ) (f : Fac) :
       ((f.1.den dv : ℕ) : ℤ) ∣ ipDen ν f.2 := by
     unfold delPoly
     split_ifs with h1
-    · rw [hs, DMon.den_isConst dv _ h1]
+    · rw [DMon.den_isConst dv _ h1, ipSignK_dvd]
       have hm := ipDen_modS ν f.1.c f.2
       constructor
       · intro h; have := dvd_add hm h; rwa [sub_add_cancel] at this

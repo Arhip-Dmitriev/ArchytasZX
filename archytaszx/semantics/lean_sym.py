@@ -772,8 +772,18 @@ def ip_mods(k: int, p: IPoly) -> IPoly:
     return acc
 
 
+def ip_sign_k(k: int, p: IPoly) -> IPoly:
+    """``ipSignK``: ``p`` negated and reduced by :func:`ip_mods` when its first coefficient
+    ``c`` with ``2c`` not divisible by ``k`` is negative."""
+    for _, c in p:
+        if _emod(2 * c, k):
+            return ip_mods(k, ip_smul(-1, p)) if c < 0 else p
+    return p
+
+
 def del_poly(f: Fac) -> IPoly:
-    return ip_sign(ip_mods(f[0][0], f[1])) if dm_const(f[0]) else ip_sign(f[1])
+    k = f[0][0]
+    return ip_sign_k(k, ip_mods(k, f[1])) if dm_const(f[0]) else ip_sign(f[1])
 
 
 _ZERO = object()
