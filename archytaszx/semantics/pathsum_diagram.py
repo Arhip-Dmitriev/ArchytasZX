@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations, islice, product
+from math import lcm
 
 from archytaszx.algebra.pathsum import (
     SQRT2,
@@ -184,14 +185,32 @@ def _interpolate(
     if not any(table):
         return
     extra = () if times is None else (times,)
-    for size in range(k + 1):
-        for subset in combinations(range(k), size):
-            coeff = Fraction(0)
-            for inner in range(size + 1):
-                for sub in combinations(subset, inner):
-                    coeff += (-1) ** (size - inner) * table[sum(1 << j for j in sub)]
-            if coeff % 1:
-                phase.add((*(digits[j] for j in subset), *extra), coeff)
+    coeffs, den = _moebius(table[: 1 << k])
+    for mask, subset in _subsets_in_order([m for m, c in enumerate(coeffs) if c % den], k):
+        phase.add((*(digits[j] for j in subset), *extra), Fraction(coeffs[mask], den))
+
+
+def _subsets_in_order(masks: list[int], k: int) -> list[tuple[int, list[int]]]:
+    """Each mask over k digits with its digit list, by size, then lexicographically (the order
+    of ``combinations(range(k), size)`` for size 0 .. k)."""
+    pairs = [(mask, [j for j in range(k) if mask >> j & 1]) for mask in masks]
+    pairs.sort(key=lambda p: (len(p[1]), p[1]))
+    return pairs
+
+
+def _moebius(table: list[Fraction]) -> tuple[list[int], int]:
+    """The subset Moebius transform of ``table`` (length 2^k) as integers over one common
+    denominator: entry ``S`` is ``den * Sum_{T <= S} (-1)^|S - T| table[T]``."""
+    fracs = [Fraction(t) for t in table]
+    den = lcm(*(f.denominator for f in fracs))
+    c = [f.numerator * (den // f.denominator) for f in fracs]
+    n, h = len(c), 1
+    while h < n:
+        for base in range(0, n, h << 1):
+            lo, hi = base + h, base + (h << 1)
+            c[lo:hi] = [a - b for a, b in zip(c[lo:hi], c[base:lo], strict=True)]
+        h <<= 1
+    return c, den
 
 
 def _phase_terms(phase: PhasePoly, digits: list[int], node_id: NodeId, node: Node) -> None:
@@ -227,16 +246,16 @@ def _phase_terms(phase: PhasePoly, digits: list[int], node_id: NodeId, node: Nod
 def _f2_indicator(digits: list[int], table: list[int]) -> F2Poly:
     """The F_2 polynomial over ``digits`` with the 0/1 values ``table`` (Moebius mod 2)."""
     k = len(digits)
-    out: set[frozenset[int]] = set()
-    for size in range(k + 1):
-        for subset in combinations(range(k), size):
-            coeff = 0
-            for inner in range(size + 1):
-                for sub in combinations(subset, inner):
-                    coeff += table[sum(1 << j for j in sub)]
-            if coeff % 2:
-                out.add(frozenset(digits[j] for j in subset))
-    return frozenset(out)
+    c = [t & 1 for t in table[: 1 << k]]
+    n, h = len(c), 1
+    while h < n:
+        for base in range(0, n, h << 1):
+            lo, hi = base + h, base + (h << 1)
+            c[lo:hi] = [a ^ b for a, b in zip(c[lo:hi], c[base:lo], strict=True)]
+        h <<= 1
+    return frozenset(
+        frozenset(digits[j] for j in range(k) if mask >> j & 1) for mask, v in enumerate(c) if v
+    )
 
 
 def _root_square(x: object) -> tuple[Fraction | None, Fraction | None]:
