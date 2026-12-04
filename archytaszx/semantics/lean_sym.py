@@ -1344,11 +1344,44 @@ def geo_data(x: int, big_l: int, lst: Sequence[Fac]) -> tuple[IPoly, IPoly] | No
     return big_a, big_b
 
 
-@functools.lru_cache(maxsize=1 << 16)
-def _geo_am(x: int, k: int, big_l: int, lst: tuple[Fac, ...]) -> IPoly | None:
+@functools.lru_cache(maxsize=1 << 12)
+def _lin_all(p: IPoly) -> dict[int, IPoly | None] | None:
+    """For each variable ``x`` of ``p``, the first entry of ``ip_lin x p`` (None when that is
+    None); None when the monomials of ``p`` do not strictly increase."""
+    if not _strict(p):
+        return None
+    out: dict[int, list[tuple[tuple[int, ...], int]] | None] = {}
+    for m, c in p:
+        for x in set(m):
+            if m.count(x) > 1:
+                out[x] = None
+                continue
+            got = out.setdefault(x, [])
+            if got is not None and c:
+                mm = list(m)
+                mm.remove(x)
+                got.append((tuple(mm), c))
+    return {x: None if a is None else tuple(sorted(a)) for x, a in out.items()}
+
+
+def _geo_am(x: int, k: int, big_l: int, lst: Sequence[Fac]) -> IPoly | None:
     """The first entry of :func:`geo_data` modulo ``k``; None when there is none."""
-    got = geo_data(x, big_l, lst)
-    return None if got is None else ip_modc(k, got[0])
+    big_a: IPoly = ()
+    for f in reversed(lst):
+        if not fac_has(x, f):
+            continue
+        if not (dm_const(f[0]) and f[0][0] > 0 and big_l % f[0][0] == 0):
+            return None
+        idx = _lin_all(f[1])
+        if idx is None:
+            lin = ip_lin(x, f[1])
+            a = None if lin is None else lin[0]
+        else:
+            a = idx[x]
+        if a is None:
+            return None
+        big_a = ip_add(big_a, ip_smul(big_l // f[0][0], a))
+    return ip_modc(k, big_a)
 
 
 def elim_geo1(

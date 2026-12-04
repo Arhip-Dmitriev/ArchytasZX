@@ -88,6 +88,17 @@ def test_ip_lin_matches_insertion() -> None:
             assert ls.ip_lin(x, p) == _lin_ref(x, p)
 
 
+def test_geo_am_matches_geo_data() -> None:
+    rng = random.Random(88)
+    for _ in range(3000):
+        ps = tuple(((rng.choice((2, 4, 3)), ()), _poly(rng, rng.random() < 0.9)) for _ in range(3))
+        for x in range(4):
+            for k, big_l in ((2, 4), (4, 8), (3, 12)):
+                got = ls.geo_data(x, big_l, ps)
+                want = None if got is None else ls.ip_modc(k, got[0])
+                assert ls._geo_am(x, k, big_l, ps) == want
+
+
 def _ren_ref(t: ls.STm, k: int, xs: list[int]) -> ls.STm:
     for x in xs:
         r = ls.ren_one(t, x, ls.RBASE + k)
@@ -122,5 +133,6 @@ if __name__ == "__main__":
     test_ip_modc_matches_insertion()
     test_modc_pm()
     test_ip_lin_matches_insertion()
+    test_geo_am_matches_geo_data()
     test_ren_list_matches_ren_one()
     print("ok")
