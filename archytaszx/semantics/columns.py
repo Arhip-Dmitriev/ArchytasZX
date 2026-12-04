@@ -215,16 +215,20 @@ def _peeled_to(diagram: Diagram, index: str) -> Theorem:
     from archytaszx.diagram.bangbox import index_owners
     from archytaszx.semantics import kernel
 
+    def peeled(d: Diagram) -> bool:
+        constants = [
+            sp.expand(d.bang_boxes[b].multiplicity.to_sympy()).as_coeff_Add()[0]
+            for b in index_owners(d, index)
+        ]
+        return not any(c.is_Integer and c >= 1 for c in constants)
+
     out = kernel.refl(diagram)
     for _ in range(4):
-        d = out.rhs
-        owners = index_owners(d, index)
-        constants = [
-            sp.expand(d.bang_boxes[b].multiplicity.to_sympy()).as_coeff_Add()[0] for b in owners
-        ]
-        if not any(c.is_Integer and c >= 1 for c in constants):
+        if peeled(out.rhs):
             return out
-        out = kernel.trans(out, kernel.peel(d, index))
+        out = kernel.trans(out, kernel.peel(out.rhs, index))
+    if peeled(out.rhs):
+        return out
     raise ColumnsError(f"the boxes carrying {index} do not peel down")
 
 
