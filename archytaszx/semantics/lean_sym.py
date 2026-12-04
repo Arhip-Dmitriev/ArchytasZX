@@ -2632,6 +2632,43 @@ def pt_ok(lst: Sequence[int], c: int, pt: Sequence[tuple[int, CMon]]) -> bool:
     return all(_emod(v, c) == 0 or i in keys for i, v in enumerate(lst))
 
 
+def _nz_run(e: int, n: int, m: int) -> int:
+    """The number of ``b < n`` with ``e * b`` not a multiple of ``m``."""
+    p = m // math.gcd(e % m, m)
+    return n - (n + p - 1) // p
+
+
+def cp_nonzero(big_d: int, q: CpData) -> int:
+    """The number of ``j < big_d`` with ``cpNum q j`` not a multiple of the modulus, counted
+    per residue of the coefficient's factor modulo the modulus."""
+    kind, m, c, d = q
+    if kind == 1:
+        return _nz_run(c, big_d, m)
+    if not d:
+        return 0
+    blocks, tail = divmod(big_d, d)
+    total = _nz_run(c * blocks, tail, m)
+    for r in range(min(blocks, m)):
+        total += ((blocks - r + m - 1) // m) * _nz_run(c * r, d, m)
+    return total
+
+
+def pt_ok_cp(big_d: int, q: CpData, pt: Sequence[tuple[int, CMon]]) -> bool:
+    """``ptOK ((List.range big_d).map (cpNum q)) q.2.1 pt``, from the table's entries and
+    :func:`cp_nonzero`."""
+    m = q[1]
+    keys = {j for j, _ in pt}
+    if m <= 0 or len(keys) != len(pt):
+        return False
+    hit = 0
+    for j, mon in pt:
+        v = cp_num(q, j) if j < big_d else 0
+        if mon != ph_c(Fraction(v, m), ()):
+            return False
+        hit += j < big_d and _emod(v, m) != 0
+    return hit == cp_nonzero(big_d, q)
+
+
 def cp_terms(
     k: CMon, d: DMon, s: int, q: CpData, ds: tuple[Fac, ...], ps: tuple[Fac, ...]
 ) -> list[STm]:
@@ -2653,7 +2690,7 @@ def cp_chk(
     ps: tuple[Fac, ...],
 ) -> bool:
     """``cpChk``."""
-    if not (dm_const(d) and d[0] > 0 and pt_ok([cp_num(q, j) for j in range(d[0])], q[1], pt)):
+    if not (dm_const(d) and d[0] > 0 and pt_ok_cp(d[0], q, pt)):
         return False
     if q[0] == 1:
         return True
@@ -2903,7 +2940,7 @@ def fold_bzs(
         and big[0] == d[0] * d[0]
         and q[0] == 2
         and q[3] == d[0]
-        and pt_ok([cp_num(q, j) for j in range(big[0])], q[1], pt(n2[4]))
+        and pt_ok_cp(big[0], q, pt(n2[4]))
     ):
         return None
     dels = ((d, ip_sub(ip_v(a1), ip_v(a))), (d, ip_sub(ip_v(b1), ip_v(b))))
@@ -3906,11 +3943,11 @@ class _SymExport:
                 m = 1
                 for v in turns.values():
                     m = math.lcm(m, v.denominator)
-                vals = [turns.get(j, Fraction(0)) for j in range(big_d)]
+                zero = Fraction(0)
                 d = math.isqrt(big_d)
-                cands = [(1, m, int(vals[1] * m) % m, 0)]
+                cands = [(1, m, int(turns.get(1, zero) * m) % m, 0)]
                 if d * d == big_d and d > 1 and all(kind == "Z" for kind, _, _ in uses[p]):
-                    cands.append((2, m, int(vals[d + 1] * m) % m, d))
+                    cands.append((2, m, int(turns.get(d + 1, zero) * m) % m, d))
                 for q in cands:
                     if cp_chk(dm, pairs, q, OFF, (), ()):
                         self.rules[p] = (CP_MARK, q)
