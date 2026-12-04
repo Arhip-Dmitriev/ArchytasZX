@@ -287,10 +287,19 @@ def test_relations_above_the_degree_bound_build_no_dense_polynomial() -> None:
 
 def test_a_root_times_its_inverse_takes_no_gauss_sum() -> None:
     r = _refuter_of_order(1400**3)
+    r.sparse_all = True
     root = Rt(1400)
     proof = r.combination(r.symbolize(3 * root * Inv(root) * root**2) - 4200, [])
     assert "hiv0" in proof
     assert not any("sqrt_of_sq" in f for f in r.facts) and not r.rel_lines
+
+
+def test_a_dense_run_above_the_degree_bound_keeps_the_inverse() -> None:
+    r = _refuter_of_order(1400**3)
+    root = Rt(1400)
+    with pytest.raises(L.NetUnsupported):
+        r.combination(r.symbolize(3 * root * Inv(root) * root**2) - 4200, [])
+    assert not r.inv_of
 
 
 @pytest.mark.parametrize("name", list(NUMERIC))
