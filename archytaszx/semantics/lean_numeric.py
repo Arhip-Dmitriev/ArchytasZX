@@ -44,6 +44,7 @@ from archytaszx.semantics.lean_refute import (
     _list_pairs,
     _odometer,
     _Refuter,
+    refutation_imports,
 )
 from archytaszx.semantics.lean_scalar import II, NC, Ex, Inv, Om, Rt, ScalarUnsupported
 
@@ -71,7 +72,7 @@ def export_numeric_refutation(
     except ScalarUnsupported as exc:
         raise NetUnsupported(str(exc)) from exc
     try:
-        return checked_numeric(source, left, right, point, describe, refuter)
+        return refutation_imports(checked_numeric(source, left, right, point, describe, refuter))
     except ScalarUnsupported as exc:
         raise NetUnsupported(f"numeric recheck failed: {exc}") from exc
 

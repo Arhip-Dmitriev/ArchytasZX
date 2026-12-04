@@ -73,8 +73,22 @@ ELIM_DESCENT = True
 DESC_MAX = 300_000
 PT_DENSE_MIN = 16
 
+REFUTE_IMPORTS = (
+    "import ArchytasZX.Light\n"
+    "import ArchytasZX.RefuteSym\n"
+    "import ArchytasZX.Ball\n"
+    "import ArchytasZX.GaussSign"
+)
+"""The imports of a residue, ball or interface refutation: the light library and the
+refutation, ball and Gauss sum modules."""
+
 _Z = sp.Symbol("zeta_lean")
 _Y = sp.Symbol("zeta_sub_lean")
+
+
+def refutation_imports(source: str) -> str:
+    """``source`` with its header line ``import ArchytasZX`` replaced by `REFUTE_IMPORTS`."""
+    return source.replace("\nimport ArchytasZX\n", "\n" + REFUTE_IMPORTS + "\n", 1)
 
 
 def _cyclic_mul(
@@ -171,7 +185,9 @@ def export_refutation(
                 refuter.hint = tuple(index)
             try:
                 src = refuter.run(name)
-                return checked_residue(src, left, right, candidate, describe, refuter)
+                return refutation_imports(
+                    checked_residue(src, left, right, candidate, describe, refuter)
+                )
             except (ScalarUnsupported, NetUnsupported):
                 if not refuter.wide():
                     raise
@@ -179,7 +195,9 @@ def export_refutation(
                 big.hint, big.sparse_all = refuter.hint, True
                 try:
                     src = big.run(name)
-                    return checked_residue(src, left, right, candidate, describe, big)
+                    return refutation_imports(
+                        checked_residue(src, left, right, candidate, describe, big)
+                    )
                 except RecheckFailed as exc:
                     failed = failed or exc
                 except (ScalarUnsupported, NetUnsupported):
@@ -290,11 +308,13 @@ def export_interface_refutation(
             try:
                 at = {**dict(point), **{str(s): v for s, v in vals.items()}}
                 refuter = _Refuter(left, right, at, None, interface=True)
-                return refuter.interface_source(
-                    name,
-                    theorem,
-                    "  ArchytasZX interface refutation: the boundary leg dimensions of the two\n"
-                    f"  diagrams, outputs then inputs, differ at {lead}",
+                return refutation_imports(
+                    refuter.interface_source(
+                        name,
+                        theorem,
+                        "  ArchytasZX interface refutation: the boundary leg dimensions of the "
+                        f"two\n  diagrams, outputs then inputs, differ at {lead}",
+                    )
                 )
             except (NetUnsupported, ScalarUnsupported):
                 pass

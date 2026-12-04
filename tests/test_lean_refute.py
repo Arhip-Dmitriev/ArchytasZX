@@ -333,3 +333,27 @@ def test_lean_checks_the_ball_refutation(name: str, tmp_path: Path) -> None:
 def test_lean_checks_the_other_refutations(name: str, tmp_path: Path) -> None:
     passed, message = L.check(_refutation(name), str(tmp_path / f"{name}.lean"))
     assert passed, message
+
+
+def _benchmark_first(source: str) -> str:
+    from benchmarks import lean as bench_lean
+
+    return bench_lean.light_source(source) or source
+
+
+@pytest.mark.parametrize("name", ["three", "sqrt_five", "pi_scalar"])
+def test_refutations_import_the_refutation_modules(name: str) -> None:
+    source = (
+        _source(name) if name in CASES else _numeric(name) if name in NUMERIC else _refutation(name)
+    )
+    assert _benchmark_first(source) == source
+    assert "\nimport ArchytasZX.RefuteSym\nimport ArchytasZX.Ball\n" in source
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("name", ["three", "sqrt_five"])
+def test_lean_checks_the_benchmark_first_attempt(name: str, tmp_path: Path) -> None:
+    source = _source(name) if name in CASES else _refutation(name)
+    passed, message = L.check(_benchmark_first(source), str(tmp_path / f"{name}.lean"))
+    assert passed, message
