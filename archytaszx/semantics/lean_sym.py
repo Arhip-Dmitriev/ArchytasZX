@@ -2622,6 +2622,13 @@ def cp_row(big_d: int, q: CpData) -> list[tuple[int, CMon, sp.Expr]]:
     return out
 
 
+def cp_text(big_d: int, q: CpData) -> str:
+    """``cpNum q k % M`` below ``big_d``, else ``0``, as a Lean integer in ``k``."""
+    c, m, d = q[2], q[1], q[3]
+    num = "(k : ℤ)" if q[0] == 1 else f"((k / {d} : ℕ) : ℤ) * ((k % {d} : ℕ) : ℤ)"
+    return f"if k < {big_d} then ({c} : ℤ) * {num} % {m} else 0"
+
+
 def cp_num(q: CpData, j: int) -> int:
     """``cpNum``."""
     if q[0] == 1:
@@ -3697,6 +3704,7 @@ class _SymExport:
     """The tables, networks and proof of one symbolic export."""
 
     cp_rows: dict[int, tuple[int, CpData]]
+    cp_forms: dict[int, str]
     rx: list[RxCert]
     fold: bool = False
 
@@ -4690,6 +4698,7 @@ class _SymExport:
             "  intro i hi\n  simp only [IX, List.mem_cons, List.not_mem_nil, or_false] at hi"
             + cases_d
         )
+        self.cp_closed()
         nr = len(self.pt)
         ph_lines = [
             f"· {self.rule_pre(p, unfold, rho)}{self.ph_proof(p, row, unfold, rho, gsa)}"
@@ -4710,7 +4719,12 @@ class _SymExport:
                 cp_lines.append(f"· rw [show cpData (RL {p}) = none by decide] at h\n    cases h")
                 continue
             qt = f"(({cq[0]}, {cq[1]}, {cq[2]}, {cq[3]}) : ℕ × ℕ × ℤ × ℕ)"
-            close = "rfl" if p in getattr(self, "cp_rows", {}) else "decide +kernel"
+            close = "decide +kernel"
+            if p in getattr(self, "cp_rows", {}):
+                close = (
+                    f"rw [show cpN {qt} = {self.cp_rows[p][0]} by decide]\n    "
+                    "simp only [PT, List.getD_cons_succ, List.getD_cons_zero]"
+                )
             cp_lines.append(
                 f"· obtain rfl := Option.some.inj ((show cpData (RL {p}) = some {qt} by decide)"
                 f".symm.trans h)\n    {close}"
@@ -5747,6 +5761,33 @@ class _SymExport:
             f"({dm}, {cs}) from rfl]\n    congr 1\n    "
         )
 
+    def cp_closed(self) -> None:
+        """Each phase vector of ``cp_rows`` whose table is ``cpNum q j % M`` on its ``D`` indices
+        gets the closed form `cp_text` as its ``Φ`` body in place of the table; tables no
+        longer read are dropped. Fills ``cp_forms``."""
+        self.cp_forms = {}
+        out = self.out
+        tabs = getattr(out, "phase_tables", {})
+        for p, (big_d, q) in getattr(self, "cp_rows", {}).items():
+            tab = tabs.get(p)
+            if tab is None or p >= len(out.phases) or q[0] not in (1, 2) or q[3] < 1:
+                continue
+            nums, den = tab
+            if den != q[1] or list(nums) != [cp_num(q, j) % q[1] for j in range(big_d)]:
+                continue
+            g = cp_text(big_d, q)
+            self.cp_forms[p] = f"(fun k => {g})"
+            out.phases[p] = f"fun k => ((({g} : ℤ) : ℝ) / {q[1]})"
+        names = getattr(out, "table_names", {})
+        live = "\n".join(out.phases)
+        dead = {n for n in names.values() if not re.search(rf"\b{n}\.getD", live)}
+        if dead:
+            out.table_defs = [
+                t
+                for t in out.table_defs
+                if not any(f"def {n}_" in t or f"def {n} :" in t for n in dead)
+            ]
+
     def tab_row(self, p: int, row: list[tuple[int, CMon, sp.Expr]], chunked: bool = False) -> bool:
         """Whether ``ptOK`` holds for phase vector ``p``'s flat table (with ``chunked``, one
         read in chunks) and stored ``row``."""
@@ -5770,6 +5811,15 @@ class _SymExport:
     ) -> str:
         if not row:
             return f"simp [{unfold}, Φ, PT, phF, ex_zero]"
+        if p in getattr(self, "cp_forms", {}):
+            big_d, cq = self.cp_rows[p]
+            qt = f"(({cq[0]}, {cq[1]}, {cq[2]}, {cq[3]}) : ℕ × ℕ × ℤ × ℕ)"
+            return (
+                f"simp only [{unfold}, Φ]\n    rw [show PT {p} = cpRow {big_d} {qt} by "
+                "simp only [PT, List.getD_cons_succ, List.getD_cons_zero]]\n"
+                f"    exact cp_phT {rho} {big_d} {qt} (by decide) _ "
+                f"(by norm_num) {self.cp_forms[p]} (fun _ => rfl) j"
+            )
         if self.tab_row(p, row):
             den = self.out.phase_tables[p][1]
             return (

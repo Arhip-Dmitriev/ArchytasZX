@@ -459,6 +459,19 @@ theorem ptOK_cpRow_of (L : List ℤ) (D : ℕ) (q : ℕ × ℕ × ℤ × ℕ) (p
   subst hL hp
   exact ptOK_cpRow_mod D q hM
 
+/-- `tab_ph` for the closed form `g j = cpNum q j % M` below `D`, `0` from `D` on, of a compact
+table against `cpRow D q`. -/
+theorem cp_phT (ρ : Val) (D : ℕ) (q : ℕ × ℕ × ℤ × ℕ) (hM : 0 < q.2.1) (cr : ℝ) (hc : cr = q.2.1)
+    (g : ℕ → ℤ) (hg : ∀ j, g j = if j < D then cpNum q j % (q.2.1 : ℤ) else 0) (j : ℕ) :
+    ex (((g j : ℤ) : ℝ) / cr) = phF ρ (cpRow D q) j := by
+  have hl : g j = ((List.range D).map fun j => cpNum q j % (q.2.1 : ℤ)).getD j 0 := by
+    rw [hg j]
+    by_cases h : j < D
+    · rw [if_pos h, getD_map_range D _ j h]
+    · rw [if_neg h, List.getD_eq_default _ _ (by simpa using h)]
+  rw [hl]
+  exact tab_ph ρ _ q.2.1 cr hc (cpRow D q) (ptOK_cpRow_mod D q hM) j
+
 /-- The index count of a compact table: `d` for kind `1`, `d²` else. -/
 def cpN (q : ℕ × ℕ × ℤ × ℕ) : ℕ := if q.1 = 1 then q.2.2.2 else q.2.2.2 * q.2.2.2
 
