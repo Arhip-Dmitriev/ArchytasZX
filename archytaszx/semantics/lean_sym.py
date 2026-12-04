@@ -31,6 +31,7 @@ from __future__ import annotations
 import functools
 import itertools
 import math
+import operator
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -170,11 +171,40 @@ def ip_ins(m: tuple[int, ...], c: int, p: IPoly) -> IPoly:
     return tuple(out + ([(m, c)] if c != 0 else []))
 
 
+def _strict(p: IPoly) -> bool:
+    """Whether the monomials of ``p`` strictly increase."""
+    ms = [s[0] for s in p]
+    return all(map(operator.lt, ms, ms[1:]))
+
+
 def ip_add(p: IPoly, q: IPoly) -> IPoly:
-    out = p
-    for m, c in reversed(q):
-        out = ip_ins(m, c, out)
-    return out
+    """``q``'s terms inserted into ``p`` by :func:`ip_ins`, last first; a merge when both
+    strictly increase."""
+    if len(q) < 2 or not (_strict(p) and _strict(q)):
+        acc = p
+        for m, c in reversed(q):
+            acc = ip_ins(m, c, acc)
+        return acc
+    out: list[tuple[tuple[int, ...], int]] = []
+    i = j = 0
+    while i < len(p) and j < len(q):
+        m, c = p[i]
+        m2, c2 = q[j]
+        if m == m2:
+            if c + c2:
+                out.append((m, c + c2))
+            i += 1
+            j += 1
+        elif m < m2:
+            out.append(p[i])
+            i += 1
+        else:
+            if c2:
+                out.append(q[j])
+            j += 1
+    out.extend(p[i:])
+    out.extend(s for s in q[j:] if s[1])
+    return tuple(out)
 
 
 def ip_smul(k: int, p: IPoly) -> IPoly:
@@ -253,10 +283,19 @@ def ip_const(p: IPoly) -> int | None:
 
 
 def ip_modc(k: int, p: IPoly) -> IPoly:
-    acc: IPoly = ()
-    for m, c in reversed(p):
-        acc = ip_ins(m, _emod(c, k), acc)
-    return acc
+    """``p``'s coefficients by :func:`_emod`, inserted by :func:`ip_ins` last first; a filter
+    when its monomials strictly increase."""
+    if not _strict(p):
+        acc: IPoly = ()
+        for m, c in reversed(p):
+            acc = ip_ins(m, _emod(c, k), acc)
+        return acc
+    out = []
+    for m, c in p:
+        e = _emod(c, k)
+        if e:
+            out.append((m, e))
+    return tuple(out)
 
 
 @functools.lru_cache(maxsize=1 << 16)
