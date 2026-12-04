@@ -1943,11 +1943,12 @@ def c_rc(t: STm, i: int, j: int) -> STm | None:
     return ((c[0] * math.isqrt(a * b), c[1], c[2], tuple(rc), c[4], c[5]), t[1], t[2], t[3])
 
 
-def rg_loc(
-    r: Sequence[tuple[int, int]], sums: Sequence[tuple[int, DMon]], x: int, f: Fac
-) -> list[tuple[int, DMon]]:
-    """``rgLoc``: for each variable of ``f`` other than ``x``, in order, its sum when ``sums``
-    binds it once, else its label range in ``r``."""
+@functools.lru_cache(maxsize=64)
+def _rg_maps(
+    r: tuple[tuple[int, int], ...], sums: tuple[tuple[int, DMon], ...]
+) -> tuple[dict[int, DMon], dict[int, int], dict[int, int]]:
+    """The first sum of each variable of ``sums``, the count of its sums, and the first range
+    of each label of ``r``."""
     first: dict[int, DMon] = {}
     counts: dict[int, int] = {}
     for v, m in sums:
@@ -1956,6 +1957,15 @@ def rg_loc(
     labs: dict[int, int] = {}
     for lab, dv in r:
         labs.setdefault(lab, dv)
+    return first, counts, labs
+
+
+def rg_loc(
+    r: Sequence[tuple[int, int]], sums: Sequence[tuple[int, DMon]], x: int, f: Fac
+) -> list[tuple[int, DMon]]:
+    """``rgLoc``: for each variable of ``f`` other than ``x``, in order, its sum when ``sums``
+    binds it once, else its label range in ``r``."""
+    first, counts, labs = _rg_maps(tuple(r), tuple(sums))
     out: list[tuple[int, DMon]] = []
     for mon, _c in f[1]:
         for u in mon:
@@ -2058,8 +2068,10 @@ def _c_row(r: Sequence[tuple[int, int]], t: STm) -> Any:
     for j, f in enumerate(t[2]):
         if not (dm_const(f[0]) and f[0][0] > 1):
             continue
+        vf = ip_varset(f[1])
+        whole = ip_varset(ip_modc(f[0][0], f[1])) == vf
         for i, g in enumerate(_without(t[2], j)):
-            if g[0] != f[0]:
+            if g[0] != f[0] or (whole and not vf & ip_varset(g[1])):
                 continue
             for rule in (8, 9):
                 got = _c_try(r, t, i, rule, j)
@@ -2086,7 +2098,10 @@ def _c_split(r: Sequence[tuple[int, int]], t: STm) -> Any:
     names = {v for v, _ in t[1]}
     labs = [lab for lab, _d in r if lab not in names]
     for j in range(len(t[2])):
+        vs = ip_varset(t[2][j][1])
         for y in labs:
+            if y not in vs:
+                continue
             got = _c_try(r, t, y, 12, j)
             if got is not None:
                 return got
