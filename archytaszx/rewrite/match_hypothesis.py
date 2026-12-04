@@ -15,8 +15,9 @@
 
 * :class:`HypothesisPattern` peels ``c`` copies off every owner of ``k`` in the host, ``c``
   the constant ``M' - m_b(k)`` of the host boxes against the hypothesis boxes, then embeds
-  ``L(k)`` in the remainder: nodes by generator, dimensions and phase, wires port for port,
-  each box of ``L`` onto one host box with the mapped scope, links and fields.
+  ``L(k)`` in the remainder: nodes by generator, dimensions and phase, wires port for port
+  (the legs of an unboxed Z or X spider up to a permutation per direction), each box of ``L``
+  onto one host box with the mapped scope, links and fields.
 * :func:`apply_hypothesis` swaps the embedded ``L(k)`` for ``R(k)``: cut wires rejoined slot
   for slot, boxed slots kept in their boundary positions, scalar times ``R / L``.
 """
@@ -24,11 +25,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.dimension import Dim
 from archytaszx.diagram.bangbox import BangBox, BangBoxError, add_box_image, peel_owners
+from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
 from archytaszx.rewrite.rule import (
     DimensionConstraint,
@@ -47,12 +50,13 @@ HYPOTHESIS_SIDE_CONDITIONS: tuple[SideCondition, ...] = (
 @dataclass(frozen=True, slots=True, eq=False)
 class HypothesisMatch:
     """``L(k)`` embedded in ``host`` (the matched diagram with ``peels`` copies peeled) by
-    ``node_map`` and ``box_map``."""
+    ``node_map``, ``box_map`` and ``port_map`` (empty: ports by direction and index)."""
 
     peels: int
     host: Diagram
     node_map: Mapping[NodeId, NodeId]
     box_map: Mapping[BangBoxId, BangBoxId]
+    port_map: Mapping[PortRef, PortRef] = field(default_factory=dict)
 
     @property
     def side_condition_outcomes(self) -> tuple[SideConditionOutcome, ...]:
@@ -93,15 +97,25 @@ def _ports(diagram: Diagram, node_id: NodeId) -> Iterator[PortRef]:
             yield PortRef(node_id, direction, index)
 
 
-def _same_node(pattern: Diagram, p: NodeId, host: Diagram, h: NodeId) -> bool:
-    """Same generator, leg dimensions and phase."""
+def _same_node(pattern: Diagram, p: NodeId, host: Diagram, h: NodeId, symmetric: bool) -> bool:
+    """Same generator, phase and leg dimensions per direction, as multisets when
+    ``symmetric``."""
     a, b = pattern.nodes[p], host.nodes[h]
-    return (
-        a.generator_type == b.generator_type
-        and [x.dim for x in a.inputs] == [x.dim for x in b.inputs]
-        and [x.dim for x in a.outputs] == [x.dim for x in b.outputs]
-        and a.phase == b.phase
-    )
+    if a.generator_type != b.generator_type or a.phase != b.phase:
+        return False
+    for xs, ys in ((a.inputs, b.inputs), (a.outputs, b.outputs)):
+        da, db = [x.dim for x in xs], [y.dim for y in ys]
+        if symmetric:
+            if len(da) != len(db) or any(da.count(x) != db.count(x) for x in da):
+                return False
+        elif da != db:
+            return False
+    return True
+
+
+def _port_dim(diagram: Diagram, ref: PortRef) -> Dim:
+    """The dimension of one port."""
+    return diagram.nodes[ref.node_id].legs(ref.direction)[ref.index].dim
 
 
 def _moved(ref: PortRef, node_map: Mapping[NodeId, NodeId]) -> PortRef:
@@ -206,10 +220,49 @@ def _match_boxes(
     return box_map
 
 
+def _box_ports(box: BangBox) -> Iterator[PortRef]:
+    """Every port a field of ``box`` names."""
+    yield from box.port_scope
+    for x, y in box.links:
+        yield x
+        yield y
+    yield from box.left_ports
+    yield from box.right_ports
+    yield from box.tree
+    for ref in (box.tree_parent, box.feed_port):
+        if ref is not None:
+            yield ref
+
+
+def _symmetric_nodes(pattern: Diagram, boxed: set[NodeId]) -> frozenset[NodeId]:
+    """The Z and X spiders of ``pattern`` outside every box footprint with no port named by a
+    box."""
+    named = {ref.node_id for box in pattern.bang_boxes.values() for ref in _box_ports(box)}
+    return frozenset(
+        n
+        for n, node in pattern.nodes.items()
+        if node.generator_type.name in (Z_SPIDER.name, X_SPIDER.name)
+        and n not in boxed
+        and n not in named
+    )
+
+
 def embeddings(pattern: Diagram, host: Diagram) -> Iterator[dict[NodeId, NodeId]]:
-    """Every injective node map from ``pattern`` into ``host`` keeping generators, dimensions,
-    phases and every wire port for port, each pattern boundary port landing on a host port
-    wired off the image or on the host boundary, a boxed slot on the host boundary."""
+    """The node maps of :func:`port_embeddings`."""
+    for node_map, _port_map in port_embeddings(pattern, host):
+        yield node_map
+
+
+def port_embeddings(
+    pattern: Diagram, host: Diagram
+) -> Iterator[tuple[dict[NodeId, NodeId], dict[PortRef, PortRef]]]:
+    """Every injective node map from ``pattern`` into ``host`` with a port map keeping
+    generators, dimensions, phases and every wire, each pattern boundary port landing on a host
+    port wired off the image or on the host boundary, a boxed slot on the host boundary.
+
+    Ports keep their direction and index, except on an unboxed Z or X spider no box names:
+    there each direction's legs map by a permutation, the pattern's boundary legs onto the
+    remaining host legs in index order."""
     if not pattern.nodes:
         return
     p_partner, h_partner = _partners(pattern), _partners(host)
@@ -218,6 +271,7 @@ def embeddings(pattern: Diagram, host: Diagram) -> Iterator[dict[NodeId, NodeId]
     boxed_slots = frozenset(ref for ref in p_boundary if slot_owners(pattern, ref))
     p_boxed = {n for n, s in _boxes_of(pattern).items() if s}
     h_boxed = {n for n, s in _boxes_of(host).items() if s}
+    symmetric = _symmetric_nodes(pattern, p_boxed)
     order: list[NodeId] = []
     seen: set[NodeId] = set()
     for start in sorted(pattern.nodes):
@@ -234,39 +288,92 @@ def embeddings(pattern: Diagram, host: Diagram) -> Iterator[dict[NodeId, NodeId]
                     seen.add(far.node_id)
                     queue.append(far.node_id)
 
-    def consistent(p: NodeId, h: NodeId, mapping: dict[NodeId, NodeId]) -> bool:
-        if (p in p_boxed) != (h in h_boxed) or not _same_node(pattern, p, host, h):
+    def fits(
+        port: PortRef,
+        hport: PortRef,
+        h: NodeId,
+        mapping: dict[NodeId, NodeId],
+        ports: dict[PortRef, PortRef],
+    ) -> bool:
+        """Whether ``port`` may map to ``hport``, ``p`` mapped to ``h`` and ``ports`` so far."""
+        if _port_dim(pattern, port) != _port_dim(host, hport):
             return False
-        for port in _ports(pattern, p):
-            hport = PortRef(h, port.direction, port.index)
-            far = p_partner.get(port)
-            hfar = h_partner.get(hport)
-            if far is not None:
-                if far.node_id in mapping and hfar != _moved(far, mapping):
-                    return False
-                if far.node_id not in mapping and (
-                    hfar is None or hfar.node_id in mapping.values()
-                ):
-                    return False
-                continue
-            if port in boxed_slots and hport not in h_boundary:
-                return False
-            if hfar is not None and hfar.node_id in mapping.values():
-                return False
-            if hfar is None and hport not in h_boundary:
-                return False
-        return True
+        far = p_partner.get(port)
+        hfar = h_partner.get(hport)
+        image = mapping.values()
+        if far is not None:
+            if far in ports:
+                return hfar == ports[far]
+            if far.node_id == port.node_id:
+                return hfar is not None and hfar.node_id == h
+            return hfar is not None and hfar.node_id != h and hfar.node_id not in image
+        if port in boxed_slots and hport not in h_boundary:
+            return False
+        if hfar is not None and (hfar.node_id == h or hfar.node_id in image):
+            return False
+        return hfar is not None or hport in h_boundary
 
-    def extend(i: int, mapping: dict[NodeId, NodeId]) -> Iterator[dict[NodeId, NodeId]]:
+    def assign(
+        p: NodeId, h: NodeId, mapping: dict[NodeId, NodeId], ports: dict[PortRef, PortRef]
+    ) -> Iterator[dict[PortRef, PortRef]]:
+        """Every extension of ``ports`` over the ports of ``p`` onto those of ``h``."""
+        own = list(_ports(pattern, p))
+        if p not in symmetric:
+            local = dict(ports)
+            for port in own:
+                hport = PortRef(h, port.direction, port.index)
+                if not fits(port, hport, h, mapping, local):
+                    return
+                local[port] = hport
+            yield local
+            return
+        wired = [port for port in own if port in p_partner]
+        loose = [port for port in own if port not in p_partner]
+
+        def place(j: int, local: dict[PortRef, PortRef]) -> Iterator[dict[PortRef, PortRef]]:
+            if j < len(wired):
+                port = wired[j]
+                taken = set(local.values())
+                for hport in _ports(host, h):
+                    if hport.direction is not port.direction or hport in taken:
+                        continue
+                    if fits(port, hport, h, mapping, local):
+                        local[port] = hport
+                        yield from place(j + 1, local)
+                        del local[port]
+                return
+            done = dict(local)
+            taken = set(done.values())
+            for port in loose:
+                spare = next(
+                    (
+                        r
+                        for r in _ports(host, h)
+                        if r.direction is port.direction
+                        and r not in taken
+                        and _port_dim(host, r) == _port_dim(pattern, port)
+                    ),
+                    None,
+                )
+                if spare is None or not fits(port, spare, h, mapping, done):
+                    return
+                done[port] = spare
+                taken.add(spare)
+            yield done
+
+        yield from place(0, dict(ports))
+
+    def extend(
+        i: int, mapping: dict[NodeId, NodeId], ports: dict[PortRef, PortRef]
+    ) -> Iterator[tuple[dict[NodeId, NodeId], dict[PortRef, PortRef]]]:
         if i == len(order):
+            image = set(mapping.values())
             if all(
-                h_partner.get(PortRef(h, port.direction, port.index)) is None
-                or h_partner[PortRef(h, port.direction, port.index)].node_id not in mapping.values()
-                or PortRef(p, port.direction, port.index) in p_partner
-                for p, h in mapping.items()
-                for port in _ports(pattern, p)
+                h_partner.get(hport) is None or h_partner[hport].node_id not in image
+                for port, hport in ports.items()
+                if port not in p_partner
             ):
-                yield dict(mapping)
+                yield dict(mapping), dict(ports)
             return
         p = order[i]
         anchored = [
@@ -276,7 +383,7 @@ def embeddings(pattern: Diagram, host: Diagram) -> Iterator[dict[NodeId, NodeId]
         ]
         if anchored:
             port, far = anchored[0]
-            hfar = h_partner.get(_moved(far, mapping))
+            hfar = h_partner.get(ports[far])
             candidates = (
                 [hfar.node_id] if hfar is not None and hfar.direction is port.direction else []
             )
@@ -284,13 +391,16 @@ def embeddings(pattern: Diagram, host: Diagram) -> Iterator[dict[NodeId, NodeId]
             candidates = sorted(host.nodes)
         used = set(mapping.values())
         for h in candidates:
-            if h in used or not consistent(p, h, mapping):
+            if h in used or (p in p_boxed) != (h in h_boxed):
                 continue
-            mapping[p] = h
-            yield from extend(i + 1, mapping)
-            del mapping[p]
+            if not _same_node(pattern, p, host, h, p in symmetric):
+                continue
+            for local in assign(p, h, mapping, ports):
+                mapping[p] = h
+                yield from extend(i + 1, mapping, local)
+                del mapping[p]
 
-    yield from extend(0, {})
+    yield from extend(0, {}, {})
 
 
 def _peel_counts(pattern: Diagram, host: Diagram, index: str) -> list[int]:
@@ -328,10 +438,10 @@ class HypothesisPattern(Pattern):
                     host = peel_owners(host, self.index).diagram
             except BangBoxError:
                 continue
-            for node_map in embeddings(self.pattern, host):
+            for node_map, port_map in port_embeddings(self.pattern, host):
                 box_map = _match_boxes(self.pattern, host, node_map)
                 if box_map is not None:
-                    found.append(HypothesisMatch(c, host, node_map, box_map))
+                    found.append(HypothesisMatch(c, host, node_map, box_map, port_map))
         return tuple(found)
 
     def order_key(self, match: Match) -> tuple[object, ...]:
@@ -351,7 +461,7 @@ def apply_hypothesis(match: HypothesisMatch, hypothesis: Diagram, replacement: D
     h_in, h_out = list(host.boundary_inputs), list(host.boundary_outputs)
     ends: list[tuple[str, int] | PortRef] = []
     for ref in [*hypothesis.boundary_inputs, *hypothesis.boundary_outputs]:
-        hport = _moved(ref, match.node_map)
+        hport = match.port_map.get(ref) or _moved(ref, match.node_map)
         if hport in h_in:
             ends.append(("in", h_in.index(hport)))
         elif hport in h_out:

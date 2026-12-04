@@ -106,6 +106,68 @@ def test_the_hypothesis_does_not_match_the_unpeeled_goal() -> None:
         assert getattr(match, "peels", 0) >= 1
 
 
+def _forked(swap: bool, head: str = "Z(1 -> 2, d) phase{1: 1/3}") -> str:
+    """A chain of n Z spiders fed by one leg of ``head``, its other leg through an X spider;
+    ``swap`` exchanges the head's two output legs."""
+    a, b = ("out1", "out0") if swap else ("out0", "out1")
+    return (
+        "dim d\ncount n\ng = Z(1 -> 1, d)\nrepeat n as C: g\nchain C: g.out0 -> g.in0\n"
+        f"h = {head}\nx = X(1 -> 1, d) phase{{1: 1/4}}\n"
+        f"wire h.{a} -- g.in0\nwire h.{b} -- x.in0\ninputs h.in0\noutputs g.out0, x.out0"
+    )
+
+
+def test_the_hypothesis_matches_a_spider_with_permuted_legs() -> None:
+    from archytaszx.diagram.compare import isomorphic
+    from archytaszx.rewrite.match_hypothesis import HypothesisMatch, apply_hypothesis
+
+    plain = induction.build_obligation(
+        parse_dsl(_forked(False)), parse_dsl(_forked(False)), witness={"d": 2}
+    )
+    swapped = induction.build_obligation(
+        parse_dsl(_forked(True)), parse_dsl(_forked(True)), witness={"d": 2}
+    )
+    rule = induction.hypothesis_rule(plain)
+    assert rule is not None
+    for host in (swapped.left_at_k, swapped.left_at_successor):
+        matches = rule.pattern.find_matches(host)
+        assert matches
+        match = matches[0]
+        assert isinstance(match, HypothesisMatch)
+        out = apply_hypothesis(match, plain.left_at_k, plain.left_at_k)
+        assert isomorphic(out, match.host, symmetric_legs=True)
+
+
+def test_the_hypothesis_keeps_the_leg_order_of_a_w_node() -> None:
+    head = "W(1 -> 2, d)"
+    plain = induction.build_obligation(
+        parse_dsl(_forked(False, head)), parse_dsl(_forked(False, head)), witness={"d": 2}
+    )
+    swapped = induction.build_obligation(
+        parse_dsl(_forked(True, head)), parse_dsl(_forked(True, head)), witness={"d": 2}
+    )
+    rule = induction.hypothesis_rule(plain)
+    assert rule is not None
+    assert rule.pattern.find_matches(plain.left_at_k)
+    assert not rule.pattern.find_matches(swapped.left_at_k)
+
+
+def test_a_self_loop_embeds_only_onto_a_self_loop() -> None:
+    from archytaszx.rewrite.match_hypothesis import embeddings
+
+    for head, port, ins in (("Z(2 -> 2, d)", "in1", "h.in0, "), ("W(1 -> 2, d)", "in0", "")):
+        loop = parse_dsl(
+            f"dim d\nh = {head}\nwire h.out1 -- h.{port}\ninputs {ins.rstrip(', ')}\noutputs h.out0"
+        )
+        open_legs = parse_dsl(
+            f"dim d\nh = {head}\nx = X(1 -> 1, d)\ny = X(1 -> 1, d)\n"
+            f"wire h.out1 -- x.in0\nwire y.out0 -- h.{port}\n"
+            f"inputs {ins}y.in0\noutputs h.out0, x.out0"
+        )
+        assert list(embeddings(loop, loop))
+        assert not list(embeddings(loop, open_legs))
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
