@@ -259,6 +259,12 @@ def ip_modc(k: int, p: IPoly) -> IPoly:
     return acc
 
 
+@functools.lru_cache(maxsize=1 << 16)
+def _modc_pm(k: int, p: IPoly) -> tuple[IPoly, IPoly]:
+    """``p`` and ``-p`` modulo ``k``."""
+    return ip_modc(k, p), ip_modc(k, ip_smul(-1, p))
+
+
 def ip_divby(k: int, p: IPoly) -> bool:
     return all(_emod(c, k) == 0 for _, c in p)
 
@@ -1241,6 +1247,13 @@ def geo_data(x: int, big_l: int, lst: Sequence[Fac]) -> tuple[IPoly, IPoly] | No
     return big_a, big_b
 
 
+@functools.lru_cache(maxsize=1 << 16)
+def _geo_am(x: int, k: int, big_l: int, lst: tuple[Fac, ...]) -> IPoly | None:
+    """The first entry of :func:`geo_data` modulo ``k``; None when there is none."""
+    got = geo_data(x, big_l, lst)
+    return None if got is None else ip_modc(k, got[0])
+
+
 def elim_geo1(
     x: int, d: DMon, pre: tuple[Fac, ...], f: Fac, post: tuple[Fac, ...], ps: tuple[Fac, ...]
 ) -> tuple[CMon, tuple[Fac, ...], tuple[Fac, ...]] | None:
@@ -1338,29 +1351,37 @@ def x_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int,
     pin (rule 20, the ranges ``rgLoc``) only by deltas reading the variable."""
     dd, pp = _occ(t)
     names = [v for v, _ in t[1]]
-    if len(set(names)) == len(names):
-        ds, ps = t[2], t[3]
-        for i, (x, d) in enumerate(t[1]):
-            if x not in pp or x in dd or not (dm_const(d) and d[0] > 0):
-                continue
-            cache: dict[int, tuple[IPoly, IPoly] | None] = {}
-            for j, f in enumerate(ds):
-                if not (dm_const(f[0]) and f[0][0] > 0):
-                    continue
-                k = f[0][0]
-                if k not in cache:
-                    cache[k] = geo_data(x, k * d[0], ps)
-                got = cache[k]
-                if got is None:
-                    continue
-                am = ip_modc(k, got[0])
-                if ip_modc(k, f[1]) != am and ip_modc(k, ip_smul(-1, f[1])) != am:
-                    continue
-                e = elim_geo1(x, d, ds[:j], f, ds[j + 1 :], ps)
-                if e is not None:
-                    rest = t[1][:i] + t[1][i + 1 :]
-                    return (cm_mul(t[0], e[0]), rest, e[1], e[2]), (i, 5, j)
     ds, ps = t[2], t[3]
+    if len(set(names)) == len(names):
+        xs = [
+            (i, x, d)
+            for i, (x, d) in enumerate(t[1])
+            if x in pp and x not in dd and dm_const(d) and d[0] > 0
+        ]
+        if xs:
+            at: dict[tuple[int, IPoly], list[int]] = {}
+            for j, f in enumerate(ds):
+                if dm_const(f[0]) and f[0][0] > 0:
+                    k = f[0][0]
+                    for q in set(_modc_pm(k, f[1])):
+                        at.setdefault((k, q), []).append(j)
+            ks = sorted({k for k, _ in at})
+            px: dict[int, list[Fac]] = {}
+            for g in ps:
+                for v in ip_varset(g[1]):
+                    px.setdefault(v, []).append(g)
+            for i, x, d in xs:
+                js: set[int] = set()
+                sub = tuple(px[x])
+                for k in ks:
+                    am = _geo_am(x, k, k * d[0], sub)
+                    if am is not None:
+                        js.update(at.get((k, am), ()))
+                for j in sorted(js):
+                    e = elim_geo1(x, d, ds[:j], ds[j], ds[j + 1 :], ps)
+                    if e is not None:
+                        rest = t[1][:i] + t[1][i + 1 :]
+                        return (cm_mul(t[0], e[0]), rest, e[1], e[2]), (i, 5, j)
     counts = Counter(names)
     first: dict[int, DMon] = {}
     for v, m in t[1]:
@@ -1370,11 +1391,13 @@ def x_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int,
         if lab not in first:
             labs.setdefault(lab, (dv, ()))
     rng = {v: m for v, m in first.items() if counts[v] == 1}
+    pos = {x: i for i, (x, _) in enumerate(t[1]) if counts[x] == 1}
     for j, f in enumerate(ds):
         if not (dm_const(f[0]) and f[0][0] > 0):
             continue
-        for i, (x, d) in enumerate(t[1]):
-            if d != f[0] or counts[x] != 1 or j not in dd.get(x, ()):
+        for i in sorted(pos[x] for x in ip_varset(f[1]) if x in pos):
+            x, d = t[1][i]
+            if d != f[0]:
                 continue
             e = _xpin_fast(rng, labs, x, d, ds[:j], f, ds[j + 1 :], ps)
             if e is not None:
