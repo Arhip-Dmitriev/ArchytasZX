@@ -32,7 +32,7 @@ SUBJECT = Subject(
     id="ghz_x_basis",
     name="GHZ state in the Fourier basis",
     category="circuit",
-    source="greenberger1989ghz",
+    source="ghz1989beyond",
     size_parameter="qudits after the first",
     dimension="general",
     domain=Domain(n_min=0, d_min=1),

@@ -38,7 +38,7 @@ SUBJECT = Subject(
     id="ghz_disentangle",
     name="GHZ disentangling",
     category="circuit",
-    source="greenberger1989ghz",
+    source="ghz1989beyond",
     size_parameter="qudits after the first",
     dimension="general",
     domain=Domain(n_min=0, d_min=1),
