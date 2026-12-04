@@ -2,7 +2,7 @@ name: Lean
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, post-qip]
     paths:
       - "archytaszx/lean/**"
       - ".github/workflows/lean.yml"
