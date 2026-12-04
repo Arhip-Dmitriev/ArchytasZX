@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""benchmarks.runner.equal_on_d_range: an F pair equal on every d line of a tool's range is
+"""benchmarks.runner.equal_on_d_range: an F pair that differs on no d line of a tool's range is
 found without scanning points."""
 
 from __future__ import annotations
@@ -27,6 +27,12 @@ BV: dict[str, Any] = {
     "kind": "scalar_small_one",
     "params": {"factor": "1 + (d-1)*(d-2)*(d-3)*(d-4)"},
     "differs_at": [[0, 2, False], [1, 2, False], [0, 5, True]],
+}
+HS: dict[str, Any] = {
+    "equation": "hidden_shift/main",
+    "kind": "wrong_phase",
+    "params": {"index": 6},
+    "differs_at": [[1, 2, False], [1, 3, True], [2, 4, True]],
 }
 
 
@@ -48,7 +54,9 @@ def _ax(d_lo: int, d_hi: int, n: bool = True) -> points.Axes:
         ({**BV, "params": {}}, _ax(2, 2), False),
         ({**BV, "kind": "qubit_only", "params": {}}, _ax(2, 2), True),
         ({**BV, "kind": "qubit_only", "params": {}}, _ax(2, 3), False),
-        ({**BV, "kind": "wrong_phase", "params": {"index": 6}}, _ax(2, 2), False),
+        (HS, _ax(2, 2), True),
+        (HS, _ax(2, 3), False),
+        ({**HS, "kind": "off_by_one_n"}, _ax(2, 2), False),
         (None, _ax(2, 2), False),
     ],
 )

@@ -271,22 +271,54 @@ LINE_KINDS_PARAM: dict[str, str | None] = {
 MAX_D_LINES = 64
 
 
-def equal_on_d_range(false: dict[str, Any] | None, ax: points.Axes) -> bool:
-    """Whether the F pair of ``false`` is equal at every domain point of ``ax``: at most
-    MAX_D_LINES domain d, each with no differs_at row that differs, and the kind's closed-form
-    rule (LINE_KINDS_PARAM, its parameter free of n) equal at an untabled n of that d."""
+def _n_free(texts: list[Any]) -> bool:
+    """Whether every text reads as an expression without n."""
     from benchmarks import differs
 
-    if false is None or false.get("kind") not in LINE_KINDS_PARAM:
+    try:
+        return all(differs._N not in differs._expr(str(t)).free_symbols for t in texts)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _gate_n_free(false: dict[str, Any]) -> bool:
+    """Whether a gate-kind edit's gate (its amount a, s, rule and entries) and wire dimensions
+    read no n (benchmarks.differs._edited_gate); True when that gate is unfound or unknown."""
+    from benchmarks import differs
+
+    try:
+        found = differs._edited_gate(
+            str(false.get("equation")), json.dumps(false.get("params") or {})
+        )
+    except Exception:  # noqa: BLE001
+        return True
+    if found is None:
+        return True
+    g, dims = found
+    texts: list[Any] = list(dims)
+    texts += [v for f in ("a", "s", "rule") if (v := getattr(g, f, None)) is not None]
+    texts += list((getattr(g, "entries", None) or {}).values())
+    return _n_free(texts)
+
+
+def equal_on_d_range(false: dict[str, Any] | None, ax: points.Axes) -> bool:
+    """Whether the F pair of ``false`` differs at no domain point of ``ax``: at most
+    MAX_D_LINES domain d, each with no differs_at row that differs, and at an untabled n of that
+    d the kind's closed-form rule (LINE_KINDS_PARAM, its parameter free of n) equal, or a
+    gate-kind edit's _gate_trivial (its gate free of n) not False."""
+    from benchmarks import differs
+
+    kind = None if false is None else false.get("kind")
+    if false is None or (kind not in LINE_KINDS_PARAM and kind not in differs.GATE_KINDS):
         return False
     ds = [d for d in range(ax.d_lo, ax.d_hi + 1) if ax.has_d(d)]
     if not ds or len(ds) > MAX_D_LINES:
         return False
     params = false.get("params") or {}
-    key = LINE_KINDS_PARAM[str(false["kind"])]
-    if key is not None and key not in params:
+    key = LINE_KINDS_PARAM.get(str(kind))
+    if key is not None and (key not in params or not _n_free([params[key]])):
         return False
-    if key is not None and differs._N in differs._expr(str(params[key])).free_symbols:
+    if kind in differs.GATE_KINDS and not _gate_n_free(false):
         return False
     rows = false.get("differs_at") or []
     tabled = [r[0] for r in rows if r[0] is not None]
@@ -294,7 +326,10 @@ def equal_on_d_range(false: dict[str, Any] | None, ax: points.Axes) -> bool:
     for d in ds:
         if any(bool(r[2]) for r in rows if int(r[1]) == d):
             return False
-        if differs.equal_at(false, free_n, d) is not True:
+        if kind in differs.GATE_KINDS:
+            if differs._gate_trivial(false, free_n, d) is False:
+                return False
+        elif differs.equal_at(false, free_n, d) is not True:
             return False
     return True
 
