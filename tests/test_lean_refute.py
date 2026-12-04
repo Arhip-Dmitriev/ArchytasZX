@@ -388,3 +388,12 @@ def test_a_coefficient_root_outside_the_field_is_adjoined() -> None:
 def test_lean_checks_an_adjoined_root(tmp_path: Path) -> None:
     passed, message = L.check(_rooted(), str(tmp_path / "rooted.lean"))
     assert passed, message
+
+
+def test_a_pair_phase_node_is_its_root_of_unity_in_the_refuter() -> None:
+    import types
+
+    fake: object = types.SimpleNamespace(M=50)
+    got = _Refuter.tensor(fake, ("ZP", 0, 0, 3), 25, 0, [4], [7])  # type: ignore[arg-type]
+    assert got == {((), 2 * (3 * 4 * 7 % 25)): 1}
+    assert _Refuter.tensor(fake, ("ZP", 0, 0, -1), 25, 0, [2], [3]) == {((), 2 * 19): 1}  # type: ignore[arg-type]

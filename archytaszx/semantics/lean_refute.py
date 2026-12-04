@@ -662,6 +662,11 @@ class _Refuter:
             return _const(self.twz(d, os, is_[0])) if len(is_) == 1 else {}
         if h == "I":
             return _const(1 if one and os[0] == is_[0] and os[0] < d else 0) if one else {}
+        if h == "ZP":
+            vs = [*os, *is_]
+            if len(vs) != 2:
+                return {}
+            return {((), self.M // d * (kind[3] * vs[0] * vs[1] % d)): 1}
         if h == "ZW":
             out: Vec = {}
             vs = [*os, *is_]
