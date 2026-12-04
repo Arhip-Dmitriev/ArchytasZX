@@ -826,6 +826,10 @@ class TemplateAxiom:
     candidates: Callable[[Dim, Bindings], Sequence[Bindings]] | None = None
     """Values of the :attr:`free` variables beyond the defaults, computed from the matched side;
     exhaustive search enumerates a match with each of them."""
+    converse_solve: Callable[[Dim, Bindings], Bindings | None] | None = None
+    """The :attr:`solve` of :meth:`converse`."""
+    converse_candidates: Callable[[Dim, Bindings], Sequence[Bindings]] | None = None
+    """The :attr:`candidates` of :meth:`converse`."""
 
     def converse(self, name: str) -> TemplateAxiom:
         """The same equation read right to left."""
@@ -841,6 +845,10 @@ class TemplateAxiom:
             self.quantifiers,
             free=self.converse_free,
             converse_free=self.free,
+            solve=self.converse_solve,
+            candidates=self.converse_candidates,
+            converse_solve=self.solve,
+            converse_candidates=self.candidates,
         )
 
     @property

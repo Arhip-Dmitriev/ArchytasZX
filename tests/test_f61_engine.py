@@ -255,6 +255,15 @@ def test_converse_of_a_converse_keeps_the_free_defaults() -> None:
     assert set(there.converse("back").free) == set(axiom.free)
 
 
+def test_converse_of_a_converse_keeps_solve_and_candidates() -> None:
+    for axiom in (R.ZXW_S1_CONVERSE, R.X_FUSION_CONVERSE, R.ZXW_AD_CONVERSE):
+        there = axiom.converse("there")
+        assert there.solve is None and there.candidates is None
+        back = there.converse("back")
+        assert back.solve is axiom.solve
+        assert back.candidates is axiom.candidates
+
+
 def test_z_fusion_prime_d_fuses_only_z_spiders() -> None:
     dim = Dim.concrete(3)
     for generator, count in ((X_SPIDER, 0), (Z_SPIDER, 1)):
