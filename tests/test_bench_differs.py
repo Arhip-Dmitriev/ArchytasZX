@@ -136,6 +136,21 @@ def test_off_by_one_boxed_chain_and_tree() -> None:
         assert {_dense(rec, n, d) for n, d in pts} == {"interface"}
 
 
+def test_false_gate_pure_doubled_shape_interface() -> None:
+    from tests._bench_suite_script import _false_job
+
+    sq = "semiclassical_qft/main"
+    for eq, n, iface, ok in (
+        ("bv_secret_pattern/main", 1, "left [2, 2]->[], right [2]->[]", True),
+        ("ghz/main", 0, "left [2, 2]->[], right [2]->[]", True),
+        (sq, 1, "left [2, 2, 2, 2]->[2, 2, 2, 2], right [2, 2]->[2, 2]", True),
+        (sq, 1, "left [2, 2]->[2, 2], right [2]->[2]", False),
+    ):
+        w = {"n": n, "d": 2, "outs": [], "ins": [], "left": [], "right": [], "interface": iface}
+        rec = {**_record(eq, "off_by_one_n"), "witness": {**w, "method": "entry"}}
+        assert (_false_job(rec) == []) is ok
+
+
 def test_beyond_n_unrolled_small_n() -> None:
     from benchmarks import breaks
 

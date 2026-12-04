@@ -15,9 +15,10 @@
 [rivals] [stats] [resume] [trace] [--jobs J]`` (all when none is named; default 2 workers,
 each capped at 6 GiB of address space; docs/manual, benchmark chapter):
 
-- false: every F record differs at its stored witness and is equal wherever its break kind
-  says; the boxed beyond_N gadget equals its closed form at N = 1, 2, 3 (its equal-where check:
-  the gadget is 1 below N + 1 and the S equation holds);
+- false: every F record differs at its stored witness (an interface witness: the pair's
+  interfaces, both sides doubled when either is mixed, differ and equal the stored ones) and is
+  equal wherever its break kind says; the boxed beyond_N gadget equals its closed form at
+  N = 1, 2, 3 (its equal-where check: the gadget is 1 below N + 1 and the S equation holds);
 - rivals: the shared Quantomatic red_green rule set (each rule's sides agree up to a scalar under
   the oracle), then every installed rival on every S equation at n <= 3 (d = 2, and d = 3 for
   Cirq) gives no wrong verdict, and Qiskit and Cirq reproduce the specification tensor exactly;
@@ -69,7 +70,6 @@ def _limit_memory() -> None:
 def _false_job(rec: dict[str, Any]) -> list[str]:
     from archytaszx.semantics import check
     from benchmarks import breaks, config, subject
-    from benchmarks.differs import doubling_mismatch
 
     cfg = config.load()
     insts = {i.id: i for i in subject.instances(breaks._selected(cfg))}
@@ -89,8 +89,11 @@ def _false_job(rec: dict[str, Any]) -> list[str]:
         elif w.get("interface"):
             lo = breaks._boundary_dims(breaks._pure(left, mixed))
             ro = breaks._boundary_dims(breaks._pure(right, mixed))
-            if lo == ro or doubling_mismatch(w["interface"]):
+            now = f"left {lo[0]}->{lo[1]}, right {ro[0]}->{ro[1]}"
+            if lo == ro:
                 out.append(f"{tag}: interfaces agree at the witness")
+            elif w["interface"] != now:
+                out.append(f"{tag}: stored interface {w['interface']} is not the pair's {now}")
         else:
             pl, pr = breaks._pure(left, mixed), breaks._pure(right, mixed)
             x = _entry(left, pl, w["outs"], w["ins"], mixed)
