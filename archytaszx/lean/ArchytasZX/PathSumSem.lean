@@ -334,6 +334,55 @@ theorem halve_perm {α : Type} : ∀ l : List α, ((halve l).1 ++ (halve l).2).P
     simp only [halve, List.cons_append]
     exact (List.perm_middle.trans ((halve_perm l).cons b)).cons a
 
+/-- `mergeN` with an accumulator. -/
+def mergeNTR {α : Type} (le : α → α → Bool) (n : ℕ) (xs ys : List α) : List α :=
+  go n xs ys []
+where
+  /-- `acc` reversed onto `mergeN le n xs ys`. -/
+  go : ℕ → List α → List α → List α → List α
+  | 0, xs, ys, acc => acc.reverseAux (xs ++ ys)
+  | _ + 1, [], ys, acc => acc.reverseAux ys
+  | _ + 1, x :: xs, [], acc => acc.reverseAux (x :: xs)
+  | n + 1, x :: xs, y :: ys, acc =>
+    if le x y then go n xs (y :: ys) (x :: acc) else go n (x :: xs) ys (y :: acc)
+
+theorem mergeNTR_go {α : Type} (le : α → α → Bool) :
+    ∀ (n : ℕ) (xs ys acc : List α), mergeNTR.go le n xs ys acc = acc.reverseAux (mergeN le n xs ys)
+  | 0, _, _, _ => rfl
+  | _ + 1, [], _, _ => rfl
+  | _ + 1, _ :: _, [], _ => rfl
+  | n + 1, x :: xs, y :: ys, acc => by
+    simp only [mergeNTR.go, mergeN]
+    split
+    · exact mergeNTR_go le n xs (y :: ys) (x :: acc)
+    · exact mergeNTR_go le n (x :: xs) ys (y :: acc)
+
+@[csimp] theorem mergeN_eq_mergeNTR : @mergeN = @mergeNTR := by
+  funext α le n xs ys
+  exact (mergeNTR_go le n xs ys []).symm
+
+/-- `halve` with accumulators. -/
+def halveTR {α : Type} (l : List α) : List α × List α :=
+  go l [] []
+where
+  /-- `a` and `b` reversed onto the two halves of `l`. -/
+  go : List α → List α → List α → List α × List α
+  | [], a, b => (a.reverseAux [], b.reverseAux [])
+  | [x], a, b => (a.reverseAux [x], b.reverseAux [])
+  | x :: y :: l, a, b => go l (x :: a) (y :: b)
+
+theorem halveTR_go {α : Type} :
+    ∀ l a b : List α, halveTR.go l a b = (a.reverseAux (halve l).1, b.reverseAux (halve l).2)
+  | [], _, _ => rfl
+  | [_], _, _ => rfl
+  | x :: y :: l, a, b => by
+    rw [halveTR.go, halveTR_go l (x :: a) (y :: b)]
+    rfl
+
+@[csimp] theorem halve_eq_halveTR : @halve = @halveTR := by
+  funext α l
+  exact (halveTR_go l [] []).symm
+
 /-- Merge sort by `le`, at most `n` levels deep. -/
 def msortN {α : Type} (le : α → α → Bool) : ℕ → List α → List α
   | 0, l => l
