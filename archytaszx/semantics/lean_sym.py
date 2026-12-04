@@ -1594,6 +1594,25 @@ RxCert = tuple[
 ]
 
 
+RX_MEMO = 4
+"""The most results of :func:`rx_cert` kept for repeated inputs."""
+_RX_MEMO: dict[Any, RxCert | None] = {}
+
+
+def _rx_copy(rc: Any) -> Any:
+    """A copy of a result of :func:`rx_cert` with fresh lists."""
+    if rc is None:
+        return None
+    out: tuple[Any, ...] = (
+        rc[0],
+        [[(c, list(es)) for c, es in h] for h in rc[1]],
+        [(list(terms), got) for terms, got in rc[2]],
+    )
+    if len(rc) > 3:
+        out += ([[list(c) for c in mids] for mids in rc[3]],)
+    return out
+
+
 def rx_cert(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) -> RxCert | None:
     """``rxNf``'s labels and rounds for a residual whose terms, normalised with the labels'
     ranges, cancel, with each term's path (the term before each round, the result); None
@@ -1601,6 +1620,16 @@ def rx_cert(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) -> R
     if not e or not ranges:
         return None
     r = tuple(sorted(ranges.items()))
+    key = (tuple(fl), tuple(e), r)
+    if key not in _RX_MEMO:
+        if len(_RX_MEMO) >= RX_MEMO:
+            del _RX_MEMO[next(iter(_RX_MEMO))]
+        _RX_MEMO[key] = _rx_cert(fl, e, r)
+    return _rx_copy(_RX_MEMO[key])  # type: ignore[no-any-return]
+
+
+def _rx_cert(fl: Sequence[int], e: Sequence[STm], r: tuple[tuple[int, int], ...]) -> RxCert | None:
+    """:func:`rx_cert` for the labels' ranges ``r``."""
     acc: tuple[STm, ...] = ()
     hs = []
     paths: list[tuple[list[STm], STm | None]] = []
