@@ -21,6 +21,7 @@ held to its own CPU limit by a profiling timer.
 
 from __future__ import annotations
 
+import re
 import resource
 import signal
 import time
@@ -57,6 +58,15 @@ def peak_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
+_ALLOC = re.compile(r"RuntimeError: [^\n]*?error: (?:MemoryError\b|Unable to allocate )")
+"""An engine error wrapping a MemoryError or a numpy allocation failure."""
+
+
+def _alloc_failed(detail: str) -> bool:
+    """Whether an engine error ``detail`` is a wrapped MemoryError or numpy allocation failure."""
+    return bool(_ALLOC.match(detail))
+
+
 def timed(fn: Callable[[], dict[str, Any]], limit: float | None) -> dict[str, Any]:
     """``fn()`` under a CPU limit of ``limit`` seconds: its fields plus ``status`` (ok,
     timeout, oom, error), ``cpu``, ``wall`` and ``peak_mb``; on a timeout also
@@ -78,7 +88,8 @@ def timed(fn: Callable[[], dict[str, Any]], limit: float | None) -> dict[str, An
     except MemoryError:
         out = {"status": "oom", "detail": "MemoryError"}
     except Exception as exc:  # noqa: BLE001
-        out = {"status": "error", "detail": traceback.format_exception_only(exc)[-1].strip()[:500]}
+        detail = traceback.format_exception_only(exc)[-1].strip()[:500]
+        out = {"status": "oom" if _alloc_failed(detail) else "error", "detail": detail}
     finally:
         signal.setitimer(signal.ITIMER_PROF, 0)
         signal.signal(signal.SIGPROF, old)

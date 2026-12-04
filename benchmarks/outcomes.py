@@ -153,6 +153,7 @@ CAUSES: dict[str, str] = {
     "product too large, a leg count above the bound)",
     "engine.exception": "an exception in an ArchytasZX stage",
     "lean.rejected": "Lean did not accept the exported file",
+    "lean.crash": "Lean died of SIGABRT before a verdict on the exported file",
     "harness.prepare": "an exception in the worker while preparing a rival's input",
     "harness.spec_bound": "the engine's loader refused a rival's specification script",
     "harness.driver": "an exception raised in the harness's own driver code",
@@ -433,6 +434,8 @@ def _archytaszx(rec: dict[str, Any]) -> tuple[str, str | None, str, str]:
     if s == "generate":
         return "harness_error", s, "harness.generate", detail
     if s == "lean_check":
+        if failed.get("lean_status") == "crash":
+            return "error", s, "lean.crash", detail
         return "error", s, "lean.rejected", detail
     if re.match(r"RuntimeError: [^\n]*?error: (?:MemoryError\b|Unable to allocate )", detail):
         return "oom", s, "memory.error", detail
