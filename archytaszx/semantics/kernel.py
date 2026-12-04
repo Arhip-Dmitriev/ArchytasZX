@@ -3051,19 +3051,24 @@ def _concrete_sides(
 
 def _stuck_path_sums(x: Diagram, y: Diagram) -> bool:
     """Whether both diagrams are qubit path sums without amplitude atoms and the reduction of
-    either leaves no canonical form."""
+    either leaves no canonical form or raises :class:`PathSumError`."""
     from archytaszx.algebra.pathsum import PathSum, PathSumError, canonical, reduce
     from archytaszx.semantics.pathsum_diagram import from_diagram
 
-    try:
-        with _trace.span("lean.concrete.path_sum_gate"):
+    with _trace.span("lean.concrete.path_sum_gate"):
+        try:
             raws = (from_diagram(x, w_nodes=True), from_diagram(y, w_nodes=True))
-            sums = [r for r in raws if isinstance(r, PathSum) and not r.amps]
-            if len(sums) != 2:
-                return False
+        except (PathSumError, ValueError):
+            return False
+        sums = [r for r in raws if isinstance(r, PathSum) and not r.amps]
+        if len(sums) != 2:
+            return False
+        try:
             return any(canonical(reduce(r)) is None for r in sums)
-    except (PathSumError, ValueError):
-        return False
+        except PathSumError:
+            return True
+        except ValueError:
+            return False
 
 
 WIDE_RULE = 1 << 16
