@@ -160,7 +160,9 @@ def export_refutation(
 ) -> str:
     """Lean 4 source proving that ``left`` and ``right`` are not equal for every value of
     their parameters, at ``point`` or else at the first default sample point that works;
-    ``index``, a boundary value per slot, is the first assignment tried at ``point``."""
+    ``index``, a boundary value per slot, is the first assignment tried at ``point``. The
+    candidate points take the first refuter in turn; then each wide one (:meth:`_Refuter.wide`)
+    takes the :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`."""
     from archytaszx.semantics.decide import sample_grid
 
     if any(box.is_extended for d in (left, right) for box in d.bang_boxes.values()):
@@ -189,40 +191,42 @@ def export_refutation(
     for candidate in candidates:
         if candidate not in seen:
             seen.append(candidate)
+    wide: list[tuple[dict[str, object], _Refuter]] = []
     for candidate in seen:
+        refuter: _Refuter | None = None
         try:
             refuter = _Refuter(left, right, candidate, describe)
             if index is not None and candidate == seen[0]:
                 refuter.hint = tuple(index)
-            try:
-                src = refuter.run(name)
-                return refutation_imports(
-                    checked_residue(src, left, right, candidate, describe, refuter)
-                )
-            except (ScalarUnsupported, NetUnsupported):
-                if not refuter.wide():
-                    raise
-                big = _Refuter(left, right, candidate, describe)
-                big.hint, big.sparse_all = refuter.hint, True
-                try:
-                    src = big.run(name)
-                    return refutation_imports(
-                        checked_residue(src, left, right, candidate, describe, big)
-                    )
-                except RecheckFailed as exc:
-                    failed = failed or exc
-                except (ScalarUnsupported, NetUnsupported):
-                    pass
-                src_root = _rooted(left, right, candidate, describe, name, refuter)
-                if src_root is not None:
-                    return src_root
-                raise
-        except ScalarUnsupported as exc:
-            first = first or NetUnsupported(str(exc))
-        except NetUnsupported as exc:
-            first = first or exc
+            src = refuter.run(name)
+            return refutation_imports(
+                checked_residue(src, left, right, candidate, describe, refuter)
+            )
+        except (ScalarUnsupported, NetUnsupported) as exc:
+            first = first or (exc if isinstance(exc, NetUnsupported) else NetUnsupported(str(exc)))
             if isinstance(exc, RecheckFailed):
                 failed = failed or exc
+            if refuter is not None and refuter.wide():
+                wide.append((candidate, refuter))
+    for candidate, refuter in wide:
+        big = _Refuter(left, right, candidate, describe)
+        big.hint, big.sparse_all = refuter.hint, True
+        try:
+            src = big.run(name)
+            return refutation_imports(checked_residue(src, left, right, candidate, describe, big))
+        except RecheckFailed as exc:
+            failed = failed or exc
+        except (ScalarUnsupported, NetUnsupported):
+            pass
+        try:
+            src_root = _rooted(left, right, candidate, describe, name, refuter)
+        except RecheckFailed as exc:
+            failed = failed or exc
+            continue
+        except (ScalarUnsupported, NetUnsupported):
+            continue
+        if src_root is not None:
+            return src_root
     from archytaszx.semantics.lean_numeric import export_numeric_refutation
 
     for candidate in seen:

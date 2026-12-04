@@ -302,6 +302,20 @@ def test_a_dense_run_above_the_degree_bound_keeps_the_inverse() -> None:
     assert not r.inv_of
 
 
+WIDE = (
+    "a = Z(0 -> 1, d) phase {k: k/d}; scalar 1/sqrt(d)",
+    "a = Z(0 -> 1, d) phase {k: -k/d}; scalar 1/sqrt(d)",
+)
+"""A pair whose first refuter fails at d = 1031 (Φ_4124 of degree 2060) and refutes at d = 3."""
+
+
+def test_a_sample_point_refutes_before_the_sparse_run_at_a_wide_point() -> None:
+    left, right = (parse_diagram(t) for t in WIDE)
+    source = export_refutation(left, right, {"d": 1031})
+    assert "refutation at d = 3," in source
+    assert "prime_lucas" not in source and len(source) < 20_000
+
+
 @pytest.mark.parametrize("name", list(NUMERIC))
 def test_irrational_values_use_balls(name: str) -> None:
     source = _numeric(name)
