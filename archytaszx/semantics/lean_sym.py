@@ -262,6 +262,20 @@ def ip_has(x: int, p: IPoly) -> bool:
 def ip_lin(x: int, p: IPoly) -> tuple[IPoly, IPoly] | None:
     if not all(m.count(x) <= 1 for m, _ in p):
         return None
+    if _strict(p):
+        la: list[tuple[tuple[int, ...], int]] = []
+        lb: list[tuple[tuple[int, ...], int]] = []
+        for m, c in p:
+            if not c:
+                continue
+            if x in m:
+                mm = list(m)
+                mm.remove(x)
+                la.append((tuple(mm), c))
+            else:
+                lb.append((m, c))
+        la.sort()
+        return tuple(la), tuple(lb)
     a: IPoly = ()
     b: IPoly = ()
     for m, c in reversed(p):
@@ -865,7 +879,51 @@ def ren_one(t: STm, x: int, y: int) -> STm | None:
     return None
 
 
+def _normal(p: IPoly) -> bool:
+    """Whether ``p`` has sorted monomials, strictly increasing, with nonzero coefficients."""
+    return _strict(p) and all(c and all(map(operator.le, m, m[1:])) for m, c in p)
+
+
+def _ren_poly(p: IPoly, sub: Mapping[int, int]) -> IPoly:
+    """``p`` with each variable renamed by ``sub``, normalised."""
+    acc: dict[tuple[int, ...], int] = {}
+    for m, c in p:
+        m2 = tuple(sorted(sub.get(v, v) for v in m))
+        acc[m2] = acc.get(m2, 0) + c
+    return tuple(sorted((m, c) for m, c in acc.items() if c))
+
+
 def ren_list(t: STm, k: int, xs: Sequence[int]) -> STm:
+    """:func:`ren_one` by ``RBASE + k``, ``RBASE + k + 1``, ... over ``xs`` in turn; the renames
+    decided on the names alone and applied in one pass when every factor is normalised."""
+    if all(_normal(f[1]) for f in (*t[2], *t[3])):
+        cnt = Counter(bvs(t))
+        fv = set(tm_vars(t))
+        inv: dict[int, list[int]] = {}
+        sub: dict[int, int] = {}
+        for x in xs:
+            y = RBASE + k
+            k += 1
+            if cnt[x] != 1 or cnt[y] or y in fv:
+                continue
+            del cnt[x]
+            cnt[y] = 1
+            if x in fv:
+                fv.discard(x)
+                fv.add(y)
+            origs = inv.pop(x, [x] if x not in sub else [])
+            for o in origs:
+                sub[o] = y
+            inv[y] = origs
+        if not sub:
+            return t
+        moved = set(sub)
+        return (
+            t[0],
+            tuple((sub[v], d) if v in moved else (v, d) for v, d in t[1]),
+            tuple((f[0], _ren_poly(f[1], sub)) if ip_varset(f[1]) & moved else f for f in t[2]),
+            tuple((f[0], _ren_poly(f[1], sub)) if ip_varset(f[1]) & moved else f for f in t[3]),
+        )
     for x in xs:
         r = ren_one(t, x, RBASE + k)
         t = t if r is None else r

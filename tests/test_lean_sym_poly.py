@@ -11,7 +11,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The merged ``ip_add`` and filtered ``ip_modc`` of lean_sym against term-by-term insertion."""
+"""lean_sym's merged ``ip_add``, filtered ``ip_modc`` and ``ip_lin`` against term-by-term
+insertion, and the one-pass ``ren_list`` against ``ren_one`` in turn."""
 
 from __future__ import annotations
 
@@ -64,8 +65,62 @@ def test_modc_pm() -> None:
     assert ls._modc_pm(4, p) == ((((), 3), ((1,), 3)), ls.ip_modc(4, ls.ip_smul(-1, p)))
 
 
+def _lin_ref(x: int, p: ls.IPoly) -> tuple[ls.IPoly, ls.IPoly] | None:
+    if not all(m.count(x) <= 1 for m, _ in p):
+        return None
+    a: ls.IPoly = ()
+    b: ls.IPoly = ()
+    for m, c in reversed(p):
+        if x in m:
+            mm = list(m)
+            mm.remove(x)
+            a = ls.ip_ins(tuple(mm), c, a)
+        else:
+            b = ls.ip_ins(m, c, b)
+    return a, b
+
+
+def test_ip_lin_matches_insertion() -> None:
+    rng = random.Random(86)
+    for _ in range(4000):
+        p = _poly(rng, rng.random() < 0.8)
+        for x in range(4):
+            assert ls.ip_lin(x, p) == _lin_ref(x, p)
+
+
+def _ren_ref(t: ls.STm, k: int, xs: list[int]) -> ls.STm:
+    for x in xs:
+        r = ls.ren_one(t, x, ls.RBASE + k)
+        t = t if r is None else r
+        k += 1
+    return t
+
+
+def test_ren_list_matches_ren_one() -> None:
+    rng = random.Random(87)
+    names = [0, 1, 2, 3, ls.RBASE, ls.RBASE + 1, ls.RBASE + 2]
+    for _ in range(3000):
+
+        def poly() -> ls.IPoly:
+            acc: ls.IPoly = ()
+            for _ in range(rng.randint(0, 4)):
+                m = tuple(sorted(rng.choices(names, k=rng.randint(0, 2))))
+                acc = ls.ip_add(acc, ((m, rng.randint(-2, 2)),))
+            return acc
+
+        sums = tuple((rng.choice(names), (2, ())) for _ in range(rng.randint(0, 4)))
+        ds = tuple(((3, ()), poly()) for _ in range(rng.randint(0, 3)))
+        ps = tuple(((4, ()), poly()) for _ in range(rng.randint(0, 3)))
+        t: ls.STm = (ls.of_q(1), sums, ds, ps)
+        xs = [v for v, _ in sums] + rng.choices(names, k=2)
+        k = rng.randint(0, 2)
+        assert ls.ren_list(t, k, xs) == _ren_ref(t, k, xs)
+
+
 if __name__ == "__main__":
     test_ip_add_matches_insertion()
     test_ip_modc_matches_insertion()
     test_modc_pm()
+    test_ip_lin_matches_insertion()
+    test_ren_list_matches_ren_one()
     print("ok")
