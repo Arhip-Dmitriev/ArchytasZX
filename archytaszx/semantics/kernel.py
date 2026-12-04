@@ -2574,7 +2574,12 @@ def lean(
             return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
         except (lean_net.NetUnsupported, ScalarUnsupported):
             pass
-        family = lean_adder.export_family(theorem.lhs, theorem.rhs, theorem.variables, name)
+        boxed = free_mult_symbols(theorem.lhs) & free_mult_symbols(theorem.rhs)
+        family = (
+            lean_adder.export_family(theorem.lhs, theorem.rhs, theorem.variables, name)
+            if set(theorem.variables) <= boxed
+            else None
+        )
         if family is not None:
             return family
         if source is not None:
