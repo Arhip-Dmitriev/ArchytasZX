@@ -1425,7 +1425,8 @@ def _try_columns(
     """[Dyadic] as constraints: Sum_Y exp(2 pi i Y S / 2^k) = 2^k [S = 0 mod 2^k]. With S =
     +-C + R, C = Sum_i 2^i c_i over boundary variables c_i in no other monomial of S, phase term,
     constraint or amplitude exponent, the sum is 2^k Prod_i [c_i = digit i of -+R]
-    (:func:`_column_digits` of R's coefficients mod 2^k by binary digit)."""
+    (:func:`_column_digits` of R's coefficients mod 2^k by binary digit); False when a digit
+    reads a path variable."""
     k = len(digits)
     mod = 1 << k
     group = {m for d in digits for m, _c in occ.get(d, [])}
@@ -1462,6 +1463,8 @@ def _try_columns(
             f2_add(d, frozenset({frozenset({c})}))
             for c, d in zip(chosen, _column_digits(columns), strict=True)
         ]
+        if any(v in ps.path for r in rows for m in r for v in m):
+            return False
         for d in digits:
             _drop_terms(ps, occ.get(d, []))
             ps.path.discard(d)
