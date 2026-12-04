@@ -1413,6 +1413,7 @@ class _Refuter:
         rest = sp.expand(target - sum(c * self.hyp_diff[name] for c, name in hyps))
         free = set(self.free)
         for _ in range(64):
+            rest = self.reduce_inverses(rest, terms)
             rest = self.reduce_squares(rest, terms)
             atoms = sorted((s for s in rest.free_symbols if s != _Z and s not in free), key=str)
             if not atoms:
@@ -1467,6 +1468,36 @@ class _Refuter:
             terms.append((q.as_expr(), name))
             rest = sp.expand(r.as_expr())
         return rest
+
+    def reduce_inverses(self, rest: sp.Expr, terms: list[tuple[sp.Expr, str]]) -> sp.Expr:
+        """``rest`` reduced by ``√x · (√x)⁻¹ = 1`` for each pair of atoms it holds."""
+        for s in sorted((s for s in rest.free_symbols if s in self.sym_atom), key=str):
+            atom = self.sym_atom[s]
+            if not (isinstance(atom, Inv) and isinstance(atom.args[0], Rt)):
+                continue
+            x = self.atom_sym.get(atom.args[0])
+            if x is None or not rest.has(x) or not rest.has(s):
+                continue
+            name = self.inverse_pair(atom.args[0])
+            q, r = sp.reduced(rest, [x * s - 1], x, s)
+            if q[0] != 0:
+                terms.append((q[0], name))
+            rest = sp.expand(r)
+        return rest
+
+    def inverse_pair(self, root: sp.Expr) -> str:
+        """``h : √x * (√x)⁻¹ = 1`` for the atom ``root = √x``, declared once."""
+        if root in self.inv_of:
+            return self.inv_of[root]
+        x = _int(root.args[0])
+        name = f"hiv{len(self.inv_of)}"
+        self.inv_of[root] = name
+        self.hyp_diff[name] = self.symbolize(root) * self.symbolize(Inv(root)) - 1
+        self.facts.append(
+            f"have {name} : {self.text(root)} * {self.text(Inv(root))} = 1 := "
+            f"mul_inv_cancel₀ (rt_ne {x} (by norm_num))"
+        )
+        return name
 
     def square(self, atom: sp.Expr) -> tuple[str, sp.Expr] | None:
         """``h : atom ^ 2 = c`` for ``√x`` and ``(√x)⁻¹``, declared once."""
@@ -1592,6 +1623,7 @@ class _Refuter:
         self.sym_atom: dict[sp.Symbol, sp.Expr] = {}
         self.fact_of: dict[sp.Expr, tuple[str, sp.Expr]] = {}
         self.sq_of: dict[sp.Expr, tuple[str, sp.Expr]] = {}
+        self.inv_of: dict[sp.Expr, str] = {}
         self.free: dict[sp.Symbol, str] = getattr(self, "free", {})
         self.inv_pairs: list[tuple[sp.Symbol, sp.Symbol, str]] = getattr(self, "inv_pairs", [])
         self.facts: list[str] = []

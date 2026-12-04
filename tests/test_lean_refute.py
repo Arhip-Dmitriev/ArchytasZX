@@ -26,6 +26,7 @@ from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_numeric import export_numeric_refutation
 from archytaszx.semantics.lean_refute import _Refuter, export_refutation
+from archytaszx.semantics.lean_scalar import Inv, Rt
 from archytaszx.semantics.lean_subst import lnorm
 
 CASES: dict[str, tuple[str, str]] = {
@@ -282,6 +283,14 @@ def test_relations_above_the_degree_bound_build_no_dense_polynomial() -> None:
     r.sparse_all = True
     r.relations()
     assert r.bezout == [] and r.rel_names == ["hzM", "hg2", "hg5", "hg7"]
+
+
+def test_a_root_times_its_inverse_takes_no_gauss_sum() -> None:
+    r = _refuter_of_order(1400**3)
+    root = Rt(1400)
+    proof = r.combination(r.symbolize(3 * root * Inv(root) * root**2) - 4200, [])
+    assert "hiv0" in proof
+    assert not any("sqrt_of_sq" in f for f in r.facts) and not r.rel_lines
 
 
 @pytest.mark.parametrize("name", list(NUMERIC))
