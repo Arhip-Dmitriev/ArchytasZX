@@ -472,7 +472,7 @@ def _attempt(
     probe = path.with_name(path.stem + "_probe.lean")
     probe.write_text(instrument(source, name), encoding="utf-8")
     budget = budget_mb()
-    cap = memcap.Cap(cap_mb(memory_fraction, budget), tag="lean", no_swap=False)
+    cap = memcap.Cap(cap_mb(memory_fraction, budget), tag="lean", no_swap=False, anon_mb=budget)
     out: dict[str, Any] = {"lean_budget_mb": budget, "lean_memcap": cap.mech}
     slot = _slot()
     proc: subprocess.Popen[bytes] | None = None
@@ -541,7 +541,7 @@ def _attempt(
         "lean_peak_anon_mb": round(stats.get("peak_anon_mb", 0.0), 1),
         "decl_ms": declaration_times(messages),
     }
-    if over.is_set():
+    if over.is_set() or (step is not None and step.get("over")):
         out["lean_status"] = "oom"
         out["lean_kill"] = "budget"
     elif cgroup_oom:
