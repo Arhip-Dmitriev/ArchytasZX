@@ -113,6 +113,21 @@ def test_a_point_without_values_falls_back_to_a_sample_point() -> None:
     assert "refutation at d = 5" in export_refutation(left, right, {"d": 5})
 
 
+def test_a_memory_error_at_the_point_falls_back_to_a_sample_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    left, right = (parse_diagram(t) for t in CASES["colour"])
+    run = _Refuter.run
+
+    def failing(self: _Refuter, name: str) -> str:
+        if self.point.get("d") == 5:
+            raise MemoryError
+        return run(self, name)
+
+    monkeypatch.setattr(_Refuter, "run", failing)
+    assert "refutation at d = 2" in export_refutation(left, right, {"d": 5})
+
+
 @pytest.mark.parametrize(
     "scalar", ["n + 2", "(exp(2*pi*I*(n/4 + 1/8)) + exp(-2*pi*I*(n/4 + 1/8)))/2"]
 )

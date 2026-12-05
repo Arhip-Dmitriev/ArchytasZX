@@ -164,7 +164,8 @@ def export_refutation(
     their parameters, at ``point`` or else at the first default sample point that works;
     ``index``, a boundary value per slot, is the first assignment tried at ``point``. The
     candidate points take the first refuter in turn; then each wide one (:meth:`_Refuter.wide`)
-    takes the :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`."""
+    takes the :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each takes the
+    numeric refuter. A MemoryError ends only the attempt that raised it."""
     from archytaszx.semantics.decide import sample_grid
 
     if any(box.is_extended for d in (left, right) for box in d.bang_boxes.values()):
@@ -204,6 +205,8 @@ def export_refutation(
             return refutation_imports(
                 checked_residue(src, left, right, candidate, describe, refuter)
             )
+        except MemoryError as exc:
+            first = first or NetUnsupported(f"MemoryError: {exc}")
         except (ScalarUnsupported, NetUnsupported) as exc:
             first = first or (exc if isinstance(exc, NetUnsupported) else NetUnsupported(str(exc)))
             if isinstance(exc, RecheckFailed):
@@ -218,14 +221,14 @@ def export_refutation(
             return refutation_imports(checked_residue(src, left, right, candidate, describe, big))
         except RecheckFailed as exc:
             failed = failed or exc
-        except (ScalarUnsupported, NetUnsupported):
+        except (ScalarUnsupported, NetUnsupported, MemoryError):
             pass
         try:
             src_root = _rooted(left, right, candidate, describe, name, refuter)
         except RecheckFailed as exc:
             failed = failed or exc
             continue
-        except (ScalarUnsupported, NetUnsupported):
+        except (ScalarUnsupported, NetUnsupported, MemoryError):
             continue
         if src_root is not None:
             return src_root
@@ -236,7 +239,7 @@ def export_refutation(
             return export_numeric_refutation(left, right, candidate, name, describe)
         except RecheckFailed as exc:
             failed = failed or exc
-        except NetUnsupported:
+        except (NetUnsupported, MemoryError):
             pass
     assert first is not None
     raise failed or first
