@@ -35,7 +35,23 @@ STAGES = ("decide", "certificate", "lean_export", "lean_check")
 
 
 class StageTimeout(Exception):
-    """A stage used up its CPU limit."""
+    """A stage used up its CPU limit; ``bench_fields`` holds the stage fields known then."""
+
+    def __init__(self, fields: dict[str, Any] | None = None) -> None:
+        super().__init__()
+        if fields is not None:
+            self.bench_fields = fields
+
+
+_OWN = ("status", "detail", "cpu", "wall", "peak_mb")
+
+
+def _carried(exc: BaseException) -> dict[str, Any]:
+    """The ``bench_fields`` attached to ``exc`` but the keys of _OWN."""
+    fields = getattr(exc, "bench_fields", None)
+    if not isinstance(fields, dict):
+        return {}
+    return {k: v for k, v in fields.items() if k not in _OWN}
 
 
 _expired = [False]
@@ -70,7 +86,8 @@ def _alloc_failed(detail: str) -> bool:
 def timed(fn: Callable[[], dict[str, Any]], limit: float | None) -> dict[str, Any]:
     """``fn()`` under a CPU limit of ``limit`` seconds: its fields plus ``status`` (ok,
     timeout, oom, error), ``cpu``, ``wall`` and ``peak_mb``; on a timeout also
-    ``spans_at_timeout`` (trace.snapshot when the limit was reached) and ``open_span``."""
+    ``spans_at_timeout`` (trace.snapshot when the limit was reached) and ``open_span``; the
+    ``bench_fields`` a raised exception carries (StageTimeout, lean.carry) come first."""
     from archytaszx import trace
 
     old = signal.signal(signal.SIGPROF, _alarm)
@@ -81,20 +98,24 @@ def timed(fn: Callable[[], dict[str, Any]], limit: float | None) -> dict[str, An
     trace.reset()
     c0, w0 = time.process_time(), time.perf_counter()
     out: dict[str, Any]
+    kept: dict[str, Any] = {}
     try:
         out = {"status": "ok", **fn()}
-    except StageTimeout:
-        out = {"status": "timeout"}
-    except MemoryError:
-        out = {"status": "oom", "detail": "MemoryError"}
+    except StageTimeout as exc:
+        kept = _carried(exc)
+        out = {**kept, "status": "timeout"}
+    except MemoryError as exc:
+        kept = _carried(exc)
+        out = {**kept, "status": "oom", "detail": "MemoryError"}
     except Exception as exc:  # noqa: BLE001
+        kept = _carried(exc)
         detail = traceback.format_exception_only(exc)[-1].strip()[:500]
-        out = {"status": "oom" if _alloc_failed(detail) else "error", "detail": detail}
+        out = {**kept, "status": "oom" if _alloc_failed(detail) else "error", "detail": detail}
     finally:
         signal.setitimer(signal.ITIMER_PROF, 0)
         signal.signal(signal.SIGPROF, old)
     if _expired[0]:
-        out = {"status": "timeout", "detail": out.get("detail", "")}
+        out = {**kept, "status": "timeout", "detail": out.get("detail", "")}
     out["cpu"] = time.process_time() - c0
     out["wall"] = time.perf_counter() - w0
     out["peak_mb"] = round(peak_mb(), 1)
@@ -269,12 +290,13 @@ def lean_export_stage(run_: Run, path: Path) -> dict[str, Any]:
 
 
 def lean_check_stage(path: Path, limit: float | None, memory_fraction: float) -> dict[str, Any]:
-    """The Lean runner on ``path``; a file Lean does not accept is an error."""
+    """The Lean runner on ``path``; a file Lean does not accept is an error, a Lean timeout a
+    StageTimeout carrying the runner's fields."""
     from benchmarks import lean
 
     res = lean.check(path, timeout=limit, memory_fraction=memory_fraction)
     if res["lean_status"] == "timeout":
-        raise StageTimeout()
+        raise StageTimeout(res)
     if res["lean_status"] != "accepted":
         res["status"] = "oom" if res["lean_status"] == "oom" else "error"
         res["detail"] = res.get("lean_detail")

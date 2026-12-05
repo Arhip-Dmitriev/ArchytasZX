@@ -14,13 +14,15 @@
 """In-step wrapper, standard library only: ``python -I memcap_step.py STATS CMD...`` runs CMD as
 its child, polls the child tree's RssAnon and CPU every 0.25 s, and on its end writes to STATS
 the JSON ``{"code", "cpu", "maxrss_kb", "peak_anon_mb", "cpu_tree"}`` (cpu and maxrss_kb from
-the reaped children's rusage); it exits with CMD's code, 128 + N for a signal N."""
+the reaped children's rusage); it exits with CMD's code, 128 + N for a signal N. A SIGTERM to
+the wrapper is passed on to CMD and the stats are still written."""
 
 from __future__ import annotations
 
 import json
 import os
 import resource
+import signal
 import subprocess
 import sys
 import threading
@@ -72,6 +74,10 @@ def main() -> int:
             seen["peak_anon_mb"] = max(seen["peak_anon_mb"], anon)
             seen["cpu_tree"] = max(seen["cpu_tree"], cpu)
 
+    def forward(signum: int, frame: object) -> None:
+        proc.send_signal(signum)
+
+    signal.signal(signal.SIGTERM, forward)
     threading.Thread(target=poll, daemon=True).start()
     code = proc.wait()
     done.set()

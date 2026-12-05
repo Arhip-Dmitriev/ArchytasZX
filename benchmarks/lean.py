@@ -32,7 +32,15 @@ A file whose header imports ArchytasZX is first checked with that line replaced 
 ``import ArchytasZX.Light``; when that attempt is not accepted with the final theorem's axioms
 printed, the file as written is checked and gives the result. ``lean_attempts`` lists each
 attempt (import, lean_status, CPU, wall, peak memory, lean_kill, lean_detail) and
-``lean_import`` names the one reported (light or full).
+``lean_import`` names the one reported (light or full). An attempt that is not accepted also
+keeps ``lean_stderr_tail`` when Lean wrote to stderr.
+
+An exception raised in the harness during a check (a StageTimeout, a MemoryError) kills the
+running Lean process group and carries, as ``bench_fields``, the fields known so far: the
+file fields, ``lean_attempts`` ending with the interrupted attempt (``lean_status`` timeout, oom
+or error, ``lean_kill`` harness, ``lean_detail`` the exception type, ``lean_phase`` read,
+prepare, lean or parse) and that attempt's budget, cap, CPU, wall, peak memory, peak anonymous
+memory and stderr tail.
 """
 
 from __future__ import annotations
@@ -287,6 +295,16 @@ def plan(total_mb: float, jobs: int, fixed: int | None = None) -> tuple[int, int
     return n, max(LEAN_WORK_MB, int(pool // n))
 
 
+def limit_text(budget: int, fraction: float, mech: str | None = None) -> str:
+    """The memory limit of one check for the run banner: :func:`cap_mb`, over anonymous and file
+    pages in a Slurm step (``mech`` srun, default memcap.mechanism), else with the anonymous
+    budget beside it."""
+    cap = cap_mb(fraction, budget)
+    if (mech or memcap.mechanism()) == "srun":
+        return f"{cap} MiB (Slurm step cap over anonymous and file pages, no anon budget)"
+    return f"{cap} MiB (anon budget {budget} MiB)"
+
+
 def _env_int(name: str) -> int | None:
     value = os.environ.get(name)
     return int(value) if value else None
@@ -476,73 +494,194 @@ def light_source(source: str) -> str | None:
     return None
 
 
+def carry(exc: BaseException, fields: dict[str, Any]) -> None:
+    """Attaches ``fields`` to ``exc`` as ``bench_fields``."""
+    try:
+        exc.bench_fields = fields  # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        pass
+
+
+def carried(exc: BaseException) -> dict[str, Any]:
+    """The ``bench_fields`` attached to ``exc``, else an empty dict."""
+    fields = getattr(exc, "bench_fields", None)
+    return fields if isinstance(fields, dict) else {}
+
+
+def _exc_status(exc: BaseException) -> str:
+    """oom for a MemoryError, timeout for a StageTimeout, else error."""
+    if isinstance(exc, MemoryError):
+        return "oom"
+    return "timeout" if type(exc).__name__ == "StageTimeout" else "error"
+
+
+def _reap(proc: subprocess.Popen[bytes], cap: memcap.Cap, wait: float = 10.0) -> Any:
+    """Kills the process group of ``proc`` through ``cap`` and reaps it within ``wait`` seconds:
+    its rusage, None when it is not reaped."""
+    cap.kill_group(proc.pid)
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        try:
+            pid, _, usage = os.wait4(proc.pid, os.WNOHANG)
+        except ChildProcessError:
+            return None
+        if pid:
+            proc.returncode = -signal.SIGKILL
+            return usage
+        time.sleep(0.05)
+    return None
+
+
+def _interrupted(exc: BaseException, run: dict[str, Any]) -> dict[str, Any]:
+    """The fields of an attempt ended by ``exc`` raised in the harness: the run's budget and cap
+    fields, ``lean_phase``, ``lean_status`` (:func:`_exc_status`), ``lean_kill`` harness,
+    ``lean_detail`` (the exception's type), and the CPU, wall, peak memory and stderr tail known
+    when it was raised."""
+    out: dict[str, Any] = dict(run.get("out") or {})
+    out |= {
+        "lean_phase": run["phase"],
+        "lean_status": _exc_status(exc),
+        "lean_kill": "harness",
+        "lean_detail": type(exc).__name__,
+    }
+    proc, cap = run.get("proc"), run.get("cap")
+    if proc is None or cap is None:
+        return out
+    usage = _reap(proc, cap) if proc.returncode is None else run.get("usage")
+    reader = run.get("reader")
+    if reader is not None:
+        reader.join(5.0)
+    stats: dict[str, float] = dict(run.get("stats") or {})
+    step = cap.usage()
+    cpu = usage.ru_utime + usage.ru_stime if usage is not None else 0.0
+    peak_kb: float | None = usage.ru_maxrss if usage is not None else None
+    if step is not None:
+        cpu, peak_kb = step.get("cpu", cpu), step.get("maxrss_kb", peak_kb)
+        for k in ("peak_anon_mb", "cpu_tree"):
+            stats[k] = max(stats.get(k, 0.0), step.get(k, 0.0))
+    out |= {
+        "lean_cpu": max(cpu, stats.get("cpu_tree", 0.0)),
+        "lean_cpu_rusage": cpu,
+        "lean_cpu_tree": round(stats.get("cpu_tree", 0.0), 2),
+        "lean_wall": time.perf_counter() - run["w0"],
+        "lean_peak_mb": round(peak_kb / 1024, 1) if peak_kb is not None else None,
+        "lean_peak_anon_mb": round(stats.get("peak_anon_mb", 0.0), 1),
+        "lean_stderr_tail": _decode(b"".join(run.get("err") or [])).strip()[-CRASH_TAIL:],
+    }
+    return out
+
+
 def _attempt(
     path: Path, source: str, name: str | None, timeout: float | None, memory_fraction: float
 ) -> dict[str, Any]:
     """One Lean run on an instrumented copy of ``source`` next to ``path``: lean_status, CPU,
-    wall, peak memory, decl_ms, lean_detail and lean_kill when set, and the axioms of ``name``."""
+    wall, peak memory, decl_ms, lean_detail and lean_kill when set, and the axioms of ``name``.
+    An exception raised in the harness kills the run and carries :func:`_interrupted`."""
     probe = path.with_name(path.stem + "_probe.lean")
+    run: dict[str, Any] = {"phase": "prepare", "w0": time.perf_counter()}
+    try:
+        return _attempt_run(probe, source, name, timeout, memory_fraction, run)
+    except BaseException as exc:
+        try:
+            carry(exc, _interrupted(exc, run))
+        except BaseException:  # noqa: BLE001, S110
+            pass
+        raise
+    finally:
+        timer = run.get("timer")
+        if timer is not None:
+            timer.cancel()
+        cap = run.get("cap")
+        if cap is not None:
+            cap.close()
+            cap.discard()
+        done = run.get("done")
+        if done is not None:
+            done.set()
+        proc = run.get("proc")
+        if proc is not None:
+            _ACTIVE.discard(proc.pid)
+        slot = run.get("slot")
+        if slot is not None:
+            slot.close()
+        probe.unlink(missing_ok=True)
+
+
+def _attempt_run(
+    probe: Path,
+    source: str,
+    name: str | None,
+    timeout: float | None,
+    memory_fraction: float,
+    run: dict[str, Any],
+) -> dict[str, Any]:
+    """The body of :func:`_attempt`; ``run`` holds its state (phase, cap, slot, process, watch
+    stats, stderr chunks) for :func:`_interrupted` and the cleanup."""
     probe.write_text(instrument(source, name), encoding="utf-8")
     budget = budget_mb()
     cap = memcap.Cap(cap_mb(memory_fraction, budget), tag="lean", no_swap=False)
+    run["cap"] = cap
     out: dict[str, Any] = {
         "lean_budget_mb": budget,
         "lean_memcap": cap.mech,
         "lean_limit_mb": cap.limit_mb,
         "lean_anon_budget": cap.mech != "srun",
     }
-    slot = _slot()
-    proc: subprocess.Popen[bytes] | None = None
+    run["out"] = out
+    run["slot"] = _slot()
     done = threading.Event()
-    try:
-        w0 = time.perf_counter()
-        proc = subprocess.Popen(
-            cap.command([lake(), "env", "lean", str(probe)]),
-            cwd=LEAN_DIR,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-            preexec_fn=memcap.chain(cap.preexec(), _child_limits(timeout)),  # noqa: PLW1509
-        )
-        err_chunks: list[bytes] = []
-        err_reader = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
-        err_reader.start()
-        pgid = proc.pid
-        _ACTIVE.add(pgid)
-        killed = threading.Event()
+    run["done"] = done
+    stats: dict[str, float] = {}
+    run["stats"] = stats
+    err_chunks: list[bytes] = []
+    run["err"] = err_chunks
+    run["phase"] = "lean"
+    w0 = time.perf_counter()
+    run["w0"] = w0
+    proc = subprocess.Popen(
+        cap.command([lake(), "env", "lean", str(probe)]),
+        cwd=LEAN_DIR,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        preexec_fn=memcap.chain(cap.preexec(), _child_limits(timeout)),  # noqa: PLW1509
+    )
+    run["proc"] = proc
+    err_reader = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+    err_reader.start()
+    run["reader"] = err_reader
+    pgid = proc.pid
+    _ACTIVE.add(pgid)
+    killed = threading.Event()
 
-        def killpg() -> None:
-            cap.kill_group(pgid)
+    def killpg() -> None:
+        cap.kill_group(pgid)
 
-        def kill() -> None:
-            killed.set()
-            killpg()
+    def kill() -> None:
+        killed.set()
+        killpg()
 
-        stats: dict[str, float] = {}
-        over = watch(pgid, budget, done, killpg, stats)
-        cap.watch(pgid, killpg)
-        timer = threading.Timer(timeout, kill) if timeout else None
-        if timer is not None:
-            timer.start()
-        messages = _decode(proc.stdout.read() if proc.stdout is not None else b"")
-        _, status, usage = os.wait4(proc.pid, 0)
-        err_reader.join()
-        errors_text = _decode(b"".join(err_chunks))
-        text = messages + ("\n" + errors_text if errors_text else "")
-        if timer is not None:
-            timer.cancel()
-        wall = time.perf_counter() - w0
-        code = os.waitstatus_to_exitcode(status)
-        cgroup_oom = cap.oom(code, text)
-        step = cap.usage()
-    finally:
-        cap.close()
-        cap.discard()
-        done.set()
-        if proc is not None:
-            _ACTIVE.discard(proc.pid)
-        slot.close()
-        probe.unlink(missing_ok=True)
+    over = watch(pgid, budget, done, killpg, stats)
+    cap.watch(pgid, killpg)
+    timer = threading.Timer(timeout, kill) if timeout else None
+    if timer is not None:
+        run["timer"] = timer
+        timer.start()
+    raw = proc.stdout.read() if proc.stdout is not None else b""
+    _, status, usage = os.wait4(proc.pid, 0)
+    proc.returncode = os.waitstatus_to_exitcode(status)
+    run["usage"] = usage
+    if timer is not None:
+        timer.cancel()
+    wall = time.perf_counter() - w0
+    run["phase"] = "parse"
+    err_reader.join()
+    messages = _decode(raw)
+    errors_text = _decode(b"".join(err_chunks))
+    text = messages + ("\n" + errors_text if errors_text else "")
+    code = proc.returncode
+    cgroup_oom = cap.oom(code, text)
+    step = cap.usage()
     rusage_cpu = usage.ru_utime + usage.ru_stime
     maxrss_kb: float = usage.ru_maxrss
     if step is not None:
@@ -581,6 +720,8 @@ def _attempt(
         out["lean_status"] = "rejected"
         errors = [ln for ln in text.splitlines() if "error" in ln]
         out["lean_detail"] = (errors[0] if errors else text.strip()[-300:])[:300]
+    if out["lean_status"] != "accepted" and errors_text.strip():
+        out.setdefault("lean_stderr_tail", errors_text.strip()[-CRASH_TAIL:])
     out["axioms"] = parse_axioms(text, name) if name and out["lean_status"] == "accepted" else None
     return out
 
@@ -594,7 +735,10 @@ ATTEMPT_FIELDS = (
     "lean_kill",
     "lean_detail",
     "lean_stderr_tail",
+    "lean_phase",
 )
+INTERRUPTED_HIDDEN = ("lean_status", "lean_kill", "lean_detail")
+"""The fields of an interrupted attempt kept in ``lean_attempts`` only."""
 
 
 def check(
@@ -602,28 +746,59 @@ def check(
 ) -> dict[str, Any]:
     """Runs Lean on ``path`` with the light import first, when its header imports ArchytasZX,
     and on the file as written whenever that attempt is not accepted with its axioms printed;
-    returns the runner's fields of the final attempt (see the module docstring)."""
+    returns the runner's fields of the final attempt (see the module docstring). An exception
+    raised in the harness carries (:func:`carry`) the file fields, ``lean_attempts`` with the
+    interrupted attempt last, ``lean_import`` and that attempt's fields but INTERRUPTED_HIDDEN."""
+    run: dict[str, Any] = {"meta": {}, "attempts": [], "import": None}
+    try:
+        return _check(path, timeout, memory_fraction, run)
+    except BaseException as exc:
+        try:
+            partial = carried(exc) or {"lean_phase": "read", "lean_status": _exc_status(exc)}
+            used = run["import"]
+            attempts = run["attempts"]
+            if used is not None:
+                part = {k: partial[k] for k in ATTEMPT_FIELDS if k in partial}
+                attempts.append({"import": used, **part})
+            fields = {k: v for k, v in partial.items() if k not in INTERRUPTED_HIDDEN}
+            extra = {"lean_import": used, "lean_attempts": attempts}
+            carry(exc, run["meta"] | fields | extra)
+        except BaseException:  # noqa: BLE001, S110
+            pass
+        raise
+
+
+def _check(
+    path: Path, timeout: float | None, memory_fraction: float, run: dict[str, Any]
+) -> dict[str, Any]:
+    """The body of :func:`check`; ``run`` holds the file fields, the finished attempts and the
+    import of the running one."""
     source = path.read_text(encoding="utf-8")
     name = final_theorem(source)
-    meta: dict[str, Any] = {
+    meta: dict[str, Any] = run["meta"]
+    meta |= {
         "file_bytes": len(source.encode("utf-8")),
         "file_lines": source.count("\n") + 1,
         "final_theorem": name,
         "statement_level": statement_level(source),
         "unproved_declared": len(re.findall(r"^axiom unproved_", source, re.MULTILINE)),
     }
-    attempts: list[dict[str, Any]] = []
+    attempts: list[dict[str, Any]] = run["attempts"]
     light = light_source(source)
     res: dict[str, Any] | None = None
     if light is not None:
+        run["import"] = "light"
         res = _attempt(path, light, name, timeout, memory_fraction)
+        run["import"] = None
         attempts.append({"import": "light", **{k: res[k] for k in ATTEMPT_FIELDS if k in res}})
         if res["lean_status"] != "accepted" or (name and res["axioms"] is None):
             res = None
     used = "light"
     if res is None:
         used = "full"
+        run["import"] = "full"
         res = _attempt(path, source, name, timeout, memory_fraction)
+        run["import"] = None
         attempts.append({"import": "full", **{k: res[k] for k in ATTEMPT_FIELDS if k in res}})
     out = meta | res | {"lean_import": used, "lean_attempts": attempts}
     axioms = out["axioms"]

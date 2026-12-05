@@ -1011,7 +1011,8 @@ def run(
     print(
         f"benchmarks: {len(units)} units, config {cfg_hash}, {jobs} workers, "
         f"{ctx.mem_mb} MiB each, "
-        f"{ctx.lean_slots} Lean slots of {ctx.lean_budget_mb} MiB, "
+        f"{ctx.lean_slots} Lean slots of "
+        f"{lean.limit_text(ctx.lean_budget_mb, cfg['stages']['memory_fraction'])}, "
         f"{len(ctx.done)} runs already logged",
         flush=True,
     )
