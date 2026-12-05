@@ -2066,8 +2066,8 @@ class _Refuter:
         `gen[i]` when given), `{tag}S{k}` the steps from `k` on, each with the names `{tag}I{k}`
         of the factors it sums, each step's `elimR` over them a `decide +kernel` theorem of its
         own, `{tag}M{j}` the factor list after `j * SCHED_CHUNK` steps, `{tag}K{j}` its
-        `schedR` by `schedR_drop` from a `decide +kernel` of the next `SCHED_CHUNK` steps, and
-        `CH{tag}` by `schedR_chain`."""
+        `schedR` through the next `SCHED_CHUNK` steps by `schedR_cons` with `rfl`, and `CH{tag}`
+        by `schedR_chain`."""
         leaves, steps, _final = plan
         p = self.p
         out: list[str] = []
@@ -2144,15 +2144,18 @@ class _Refuter:
         for j in range(1, len(marks)):
             out.append(f"{kw(marks[j])} {tag}M{j} : List RFac := {names(marks[j])}")
         for j in range(len(marks) - 1, -1, -1):
-            a = j * SCHED_CHUNK
-            head = f"theorem {tag}K{j} : schedR {ms[j]} {tag}S{a} FN{tag} = true :="
+            a, b = j * SCHED_CHUNK, min(n, (j + 1) * SCHED_CHUNK)
+            body = "".join(
+                f"\n  schedR_cons {news[k][0]} {news[k][1]} {tag}I{k} {tag}S{k + 1} _ FN{tag} rfl ("
+                for k in range(a, b)
+            )
             if j == len(marks) - 1:
-                out.append(f"set_option maxHeartbeats 0 in\n{head} by decide +kernel")
-                continue
+                body += f"\n  schedR_nil _ FN{tag} rfl"
+            else:
+                body += f"\n  schedR_eq _ {ms[j + 1]} {tag}S{b} FN{tag} rfl {tag}K{j + 1}"
             out.append(
-                f"set_option maxHeartbeats 0 in\n{head}\n  schedR_drop {SCHED_CHUNK} {ms[j]} "
-                f"{tag}S{a} {ms[j + 1]} {tag}S{a + SCHED_CHUNK} FN{tag} (by decide +kernel) rfl "
-                f"{tag}K{j + 1}"
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}K{j} : schedR {ms[j]} {tag}S{a} "
+                f"FN{tag} :={body}{')' * (b - a)}"
             )
         out.append(
             f"theorem CH{tag} : chainR {p} {dim} L{tag} ST{tag} FN{tag} = true :=\n"

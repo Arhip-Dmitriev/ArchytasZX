@@ -1664,40 +1664,20 @@ theorem chainR_step (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs Fs' : List RFac) (
 
 /-- `chainR` on scopes only: each step its label, new factor and the factors of the current list
 containing the label. -/
-def schedR : List RFac → List (ℕ × RFac × List RFac) → List RFac → Bool
-  | Fs, [], final => Fs == final
+def schedR : List RFac → List (ℕ × RFac × List RFac) → List RFac → Prop
+  | Fs, [], final => Fs = final
   | Fs, (l, new, ins) :: st, final =>
-    Fs.filter (fun F => F.scope.contains l) == ins && schedR (elimStepR l Fs new) st final
+    Fs.filter (fun F => F.scope.contains l) = ins ∧ schedR (elimStepR l Fs new) st final
 
-/-- The first `m` steps of `schedR` from `Fs`, ending at the list `mid`. -/
-def schedRn : ℕ → List RFac → List (ℕ × RFac × List RFac) → List RFac → Bool
-  | 0, Fs, _, mid => Fs == mid
-  | _ + 1, Fs, [], mid => Fs == mid
-  | m + 1, Fs, (l, new, ins) :: st, mid =>
-    Fs.filter (fun F => F.scope.contains l) == ins && schedRn m (elimStepR l Fs new) st mid
+theorem schedR_nil (Fs final : List RFac) (h : Fs = final) : schedR Fs [] final := h
 
-theorem schedR_drop : ∀ (m : ℕ) (Fs : List RFac) (st : List (ℕ × RFac × List RFac))
-    (mid : List RFac) (st' : List (ℕ × RFac × List RFac)) (final : List RFac),
-    schedRn m Fs st mid = true → st.drop m = st' → schedR mid st' final = true →
-      schedR Fs st final = true := by
-  intro m
-  induction m with
-  | zero =>
-    intro Fs st mid st' final h hd h2
-    simp only [schedRn, beq_iff_eq] at h
-    subst h; simp only [List.drop_zero] at hd; subst hd; exact h2
-  | succ m ih =>
-    intro Fs st mid st' final h hd h2
-    cases st with
-    | nil =>
-      simp only [schedRn, beq_iff_eq] at h
-      subst h; simp only [List.drop_nil] at hd; subst hd; exact h2
-    | cons s st =>
-      obtain ⟨l, new, ins⟩ := s
-      simp only [schedRn, Bool.and_eq_true] at h
-      simp only [List.drop_succ_cons] at hd
-      simp only [schedR, Bool.and_eq_true]
-      exact ⟨h.1, ih _ st mid st' final h.2 hd h2⟩
+theorem schedR_cons (l : ℕ) (new : RFac) (ins : List RFac) (st : List (ℕ × RFac × List RFac))
+    (Fs final : List RFac) (h1 : Fs.filter (fun F => F.scope.contains l) = ins)
+    (h2 : schedR (elimStepR l Fs new) st final) : schedR Fs ((l, new, ins) :: st) final :=
+  ⟨h1, h2⟩
+
+theorem schedR_eq (Fs Fs' : List RFac) (st : List (ℕ × RFac × List RFac)) (final : List RFac)
+    (h : Fs = Fs') (h2 : schedR Fs' st final) : schedR Fs st final := h ▸ h2
 
 theorem elimR_filter (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac) :
     elimR p D l (Fs.filter fun F => F.scope.contains l) new = elimR p D l Fs new := by
@@ -1708,16 +1688,16 @@ theorem allR_cons {α : Type} (P : α → Bool) (s : α) (st : List α) (h1 : P 
   simp [h1, h2]
 
 theorem schedR_chain (p : ℕ) (D : ℕ → ℕ) :
-    ∀ (st : List (ℕ × RFac × List RFac)) (Fs final : List RFac), schedR Fs st final = true →
+    ∀ (st : List (ℕ × RFac × List RFac)) (Fs final : List RFac), schedR Fs st final →
       (st.all fun s => elimR p D s.1 s.2.2 s.2.1) = true →
         chainR p D Fs (st.map fun s => (s.1, s.2.1)) final = true := by
   intro st
   induction st with
-  | nil => intro Fs final h _; simpa [schedR, chainR] using h
+  | nil => intro Fs final h _; simp only [schedR] at h; simp [chainR, h]
   | cons s st ih =>
     obtain ⟨l, new, ins⟩ := s
     intro Fs final h he
-    simp only [schedR, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [schedR] at h
     simp only [List.all_cons, Bool.and_eq_true] at he
     simp only [List.map_cons, chainR, Bool.and_eq_true]
     refine ⟨?_, ih _ final h.2 he.2⟩
@@ -1761,7 +1741,7 @@ theorem elimR_scope (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new 
   exact ⟨F, (List.mem_filter.1 hF).1, hxF⟩
 
 theorem scopesR_sched_mem (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) :
-    ∀ (st : List (ℕ × RFac × List RFac)) (Fs final : List RFac), schedR Fs st final = true →
+    ∀ (st : List (ℕ × RFac × List RFac)) (Fs final : List RFac), schedR Fs st final →
       (st.all fun s => elimR p D s.1 s.2.2 s.2.1) = true →
       (∀ F ∈ Fs, ∀ x ∈ F.scope, x ∈ U ∨ x ∈ st.map Prod.fst) →
         scopesR U Fs (st.map fun s => (s.1, s.2.1)) = true := by
@@ -1775,7 +1755,7 @@ theorem scopesR_sched_mem (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) :
   | cons s st ih =>
     obtain ⟨l, new, ins⟩ := s
     intro Fs final h he hU
-    simp only [schedR, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [schedR] at h
     simp only [List.all_cons, Bool.and_eq_true] at he
     simp only [List.map_cons, scopesR, Bool.and_eq_true]
     have hfst : ((st.map fun s => (s.1, s.2.1)).map Prod.fst) = st.map Prod.fst := by
@@ -1824,7 +1804,7 @@ theorem testBit_labMask (x : ℕ) : ∀ l : List ℕ, (labMask l).testBit x = de
 /-- `scopesR` of the steps of a `schedR` chain from its leaves' labels: each in the mask of the
 steps' labels or in `U`. -/
 theorem scopesR_sched (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (st : List (ℕ × RFac × List RFac))
-    (Fs final : List RFac) (h : schedR Fs st final = true)
+    (Fs final : List RFac) (h : schedR Fs st final)
     (he : (st.all fun s => elimR p D s.1 s.2.2 s.2.1) = true)
     (hU : (Fs.all fun F => F.scope.all fun x =>
       (labMask (st.map Prod.fst)).testBit x || U.contains x) = true) :
