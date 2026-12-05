@@ -3970,7 +3970,7 @@ class _SymExport:
                     if pt_ok_cp(big_d, q, pairs) and cp_chk(dm, q, OFF, (), ()):
                         self.rules[p] = (CP_MARK, q)
                         self.pt[p] = cp_row(big_d, q)
-                        if big_d > CP_ROW_MIN:
+                        if big_d > CP_ROW_MIN or self.cp_exact(p, big_d, q):
                             self.cp_rows[p] = (big_d, q)
                         marked = True
                         break
@@ -3992,6 +3992,43 @@ class _SymExport:
         return any(
             len(tabs[p][0]) > CP_ROW_MIN and (p >= len(self.rules) or self.rules[p] is None)
             for p in tabs
+        )
+
+    def compact_rows(self) -> bool:
+        """Whether :meth:`compact_rules` marks a phase vector whose phases are exactly the kind-2
+        table ``c (j / d) (j % d) % M / M`` (:meth:`cp_exact`); rules and tables left
+        unchanged."""
+        saved, saved_pt, saved_cp = list(self.rules), list(self.pt), dict(self.cp_rows)
+        try:
+            return self.compact_rules() and any(
+                q[0] == 2 and self.cp_exact(p, big_d, q) for p, (big_d, q) in self.cp_rows.items()
+            )
+        finally:
+            self.rules, self.pt, self.cp_rows = saved, saved_pt, saved_cp
+
+    def cp_exact(self, p: int, big_d: int, q: CpData) -> bool:
+        """Whether phase vector ``p`` has no rule or weights and its phase at each index ``j``
+        is ``(cpNum q j % M) / M`` below ``big_d`` and ``0`` from ``big_d`` on."""
+        out = self.out
+        m = q[1]
+        if p == 0 or p >= len(out.phases) or q[0] not in (1, 2) or q[3] < 1 or m < 1:
+            return False
+        if p in getattr(out, "weight_tab", {}) or p in getattr(out, "phase_polys", {}):
+            return False
+        want = [cp_num(q, j) % m for j in range(big_d)]
+        tab = getattr(out, "phase_tables", {}).get(p)
+        if tab is not None:
+            return tab[1] == m and list(tab[0]) == want
+        specs = getattr(out, "phase_specs", [])
+        if p >= len(specs) or specs[p][1] is not None:
+            return False
+        ents = specs[p][0]
+        if any(not (0 <= j < big_d) or not sp.sympify(v).is_Rational for j, v in ents.items()):
+            return False
+        return all(
+            Fraction(int(sp.Rational(ents.get(j, 0)).p), int(sp.Rational(ents.get(j, 0)).q))
+            == Fraction(want[j], m)
+            for j in range(big_d)
         )
 
     def compact_check(self, args: tuple[Any, ...]) -> bool:
@@ -4064,7 +4101,7 @@ class _SymExport:
                 self.s1,
             )
             self.cp_rows = {}
-            first = self.chained_gadgets() or self.long_rows()
+            first = self.chained_gadgets() or self.long_rows() or self.compact_rows()
             if first and self.compact_check(args):
                 return True
             self.fz, self.rg, self.dg = [], [], []
@@ -5762,18 +5799,13 @@ class _SymExport:
         )
 
     def cp_closed(self) -> None:
-        """Each phase vector of ``cp_rows`` whose table is ``cpNum q j % M`` on its ``D`` indices
-        gets the closed form `cp_text` as its ``Φ`` body in place of the table; tables no
-        longer read are dropped. Fills ``cp_forms``."""
+        """Each phase vector of ``cp_rows`` whose phases are ``cpNum q j % M / M`` on its ``D``
+        indices (:meth:`cp_exact`) gets the closed form `cp_text` as its ``Φ`` body in place of
+        its table or case chain; tables no longer read are dropped. Fills ``cp_forms``."""
         self.cp_forms = {}
         out = self.out
-        tabs = getattr(out, "phase_tables", {})
         for p, (big_d, q) in getattr(self, "cp_rows", {}).items():
-            tab = tabs.get(p)
-            if tab is None or p >= len(out.phases) or q[0] not in (1, 2) or q[3] < 1:
-                continue
-            nums, den = tab
-            if den != q[1] or list(nums) != [cp_num(q, j) % q[1] for j in range(big_d)]:
+            if not self.cp_exact(p, big_d, q):
                 continue
             g = cp_text(big_d, q)
             self.cp_forms[p] = f"(fun k => {g})"

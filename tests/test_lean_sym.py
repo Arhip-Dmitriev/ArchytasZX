@@ -718,3 +718,29 @@ def test_a_compact_table_is_checked_from_its_data_not_its_stored_entries() -> No
     row.rule = (lean_sym.CP_MARK, q)
     assert lean_sym.node_chk([], lambda _i: (784, ()), lambda _p: row, 0, 0)
     assert not lean_sym.node_chk([], lambda _i: (100, ()), lambda _p: row, 0, 0)
+
+
+def test_a_compact_table_without_a_packed_table_gets_its_closed_form() -> None:
+    import types
+
+    from archytaszx.semantics import lean_sym
+
+    q = (2, 9, 8, 3)
+    ents = {j: sp.Rational(lean_sym.cp_num(q, j) % 9, 9) for j in range(9)}
+    ents = {j: v for j, v in ents.items() if v}
+    out = types.SimpleNamespace(
+        phases=["fun k => 0", "fun k => old"],
+        phase_specs=[({}, None), (ents, None)],
+        phase_tables={},
+        table_names={},
+        table_defs=[],
+    )
+    fake: Any = types.SimpleNamespace(out=out, cp_rows={1: (9, q)})
+    fake.cp_exact = lambda p, big_d, qq: lean_sym._SymExport.cp_exact(fake, p, big_d, qq)
+    assert fake.cp_exact(1, 9, q)
+    assert not fake.cp_exact(1, 9, (2, 9, 7, 3))
+    lean_sym._SymExport.cp_closed(fake)
+    assert fake.cp_forms == {1: f"(fun k => {lean_sym.cp_text(9, q)})"}
+    assert "old" not in out.phases[1]
+    out.phase_specs[1] = (ents, sp.Integer(1))
+    assert not fake.cp_exact(1, 9, q)
