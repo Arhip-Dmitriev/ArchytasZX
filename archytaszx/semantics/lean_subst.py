@@ -35,6 +35,8 @@ Ex = tuple[Any, ...]
 MAX_SYM_STEPS = 4000
 MAX_XSTEP = 4096
 RUN_STEPS = 64
+ERASE_CHAIN = 32
+"""Erasures written against an earlier node or label list before a list is written in full."""
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
@@ -766,6 +768,52 @@ def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int,
     return out
 
 
+class _ListChain:
+    """Lean definitions ``{prefix}{k}`` of a list that loses elements step by step: a repeat of
+    the last one, its `List.erase` by the lost elements, or written in full every
+    `ERASE_CHAIN` erasures."""
+
+    def __init__(
+        self, prefix: str, ty: str, item: Callable[[Any], str], full: Callable[[Any], str]
+    ) -> None:
+        self.prefix, self.ty, self.item, self.full = prefix, ty, item, full
+        self.last: tuple[list[Any], str] | None = None
+        self.depth = 0
+
+    def ref(self, k: int, xs: Sequence[Any], out: list[str], named: bool = False) -> str:
+        name = f"{self.prefix}{k}"
+        xs = list(xs)
+        if self.last is not None and xs == self.last[0]:
+            if named:
+                out.append(f"def {name} : {self.ty} := {self.last[1]}")
+            return name if named else self.last[1]
+        body = None
+        if self.last is not None and len(set(self.last[0])) == len(self.last[0]):
+            old, olds = self.last[0], set(self.last[0])
+            new = 0
+            while new < len(xs) and xs[new] not in olds:
+                new += 1
+            tail = xs[new:]
+            keep = set(tail)
+            lost = [x for x in old if x not in keep]
+            if (
+                self.depth + len(lost) <= ERASE_CHAIN
+                and len(keep) == len(tail)
+                and [x for x in old if x in keep] == tail
+                and (lost or new)
+            ):
+                body = self.last[1]
+                for x in lost:
+                    body = f"({body}.erase {self.item(x)})"
+                body = "".join(f"{self.item(x)} :: " for x in xs[:new]) + body
+                self.depth += len(lost)
+        if body is None:
+            body, self.depth = self.full(xs), 0
+        out.append(f"def {name} : {self.ty} := {body}")
+        self.last = (xs, name)
+        return name
+
+
 def _sstep_text(tag: str, step: tuple[Any, ...]) -> str:
     """A delta or X step as a Lean `SStep`."""
     if step[0] == "X":
@@ -796,7 +844,8 @@ def sym_decls(
     shape = f"{env}.shape"
     dim = f"{shape}.dim"
     sv = f"sval {shape} {M} Pt Ct {p} {w}"
-    out: list[str] = []
+    out: list[str] = [f"def {tag}U : List ℕ := {unbnd}"]
+    unbnd = f"{tag}U"
     for i, n in enumerate(net.nodes):
         out.append(f"def {tag}k{i} : Node := {n.lean()}")
 
@@ -817,15 +866,69 @@ def sym_decls(
         return "[" + ", ".join(str(x) for x in xs) + "]" if xs else "([] : List ℕ)"
 
     segs = _segments(plan.steps, pinned)
-    keep = {0, len(plan.steps)} | {a for a, _ in segs} | {b for _, b in segs}
+    last = len(plan.steps)
+    keep = {0, last} | {a for a, _ in segs} | {b for _, b in segs}
+    ns_list = _ListChain(f"{tag}n", "List Node", lambda i: f"{tag}k{i}", ns_text)
+    r_list = _ListChain(f"{tag}R", "List ℕ", str, nat_list)
+    bs_prev: tuple[list[tuple[int, Ex]], str] | None = None
+    cs_prev: tuple[list[tuple[int, Ex]], str, int] | None = None
     for k, (s, fr) in enumerate(zip(plan.states, plan.frees, strict=True)):
         if k not in keep:
             continue
-        body = f"⟨{bs_text(s.bs)}, {ns_text(s.ns)}, {cs_text(s.cs)}, {s.c}⟩"
+        if k in (0, last):
+            body = f"⟨{bs_text(s.bs)}, {ns_text(s.ns)}, {cs_text(s.cs)}, {s.c}⟩"
+        else:
+            if bs_prev is None or s.bs != bs_prev[0]:
+                bs_body = bs_text(s.bs)
+                if bs_prev is not None and len(s.bs) > len(bs_prev[0]):
+                    new = len(s.bs) - len(bs_prev[0])
+                    if s.bs[new:] == bs_prev[0]:
+                        bs_body = (
+                            "".join(f"({a}, {text(e)}) :: " for a, e in s.bs[:new]) + bs_prev[1]
+                        )
+                out.append(f"def {tag}b{k} : List (ℕ × LX) := {bs_body}")
+                bs_prev = (list(s.bs), f"{tag}b{k}")
+            if cs_prev is None or s.cs != cs_prev[0]:
+                cs_body = cs_text(s.cs)
+                cs_depth = 0
+                if cs_prev is not None and cs_prev[2] < ERASE_CHAIN:
+                    old = cs_prev[0]
+                    pre = 0
+                    while pre < min(len(old), len(s.cs)) and old[pre] == s.cs[pre]:
+                        pre += 1
+                    if pre > 0 and len(s.cs) - pre <= 4:
+                        head_cs = cs_prev[1] if pre == len(old) else f"{cs_prev[1]}.take {pre}"
+                        cs_body = (
+                            f"{head_cs} ++ {cs_text(s.cs[pre:])}" if pre < len(s.cs) else head_cs
+                        )
+                        cs_depth = cs_prev[2] + 1
+                if len(s.cs) > 1 or cs_prev is not None:
+                    out.append(f"def {tag}c{k} : List (ℕ × LX) := {cs_body}")
+                    cs_prev = (list(s.cs), f"{tag}c{k}", cs_depth)
+            cs_ref = cs_prev[1] if cs_prev is not None else cs_text(s.cs)
+            body = f"⟨{bs_prev[1]}, {ns_list.ref(k, s.ns, out)}, {cs_ref}, {s.c}⟩"
         out.append(f"def {tag}s{k} : SSt := {body}")
-        out.append(f"def {tag}R{k} : List ℕ := {nat_list(fr)}")
+        r_list.ref(k, fr, out, named=True)
     out.append(f"theorem {tag}hU : ∀ x ∈ ({unbnd} : List ℕ), σ0 x < {dim} x := by decide +kernel")
     links = [f"(sym_start {shape} {M} Pt Ct {p} {w} {tag} σ0)"]
+
+    def rest_text(k: int, rest: Sequence[int]) -> str:
+        if k + 1 in keep and list(rest) == list(plan.states[k + 1].ns):
+            return f"{tag}s{k + 1}.ns"
+        old = list(plan.states[k].ns)
+        keep_r = set(rest)
+        lost = [x for x in old if x not in keep_r]
+        if (
+            len(set(old)) == len(old)
+            and len(lost) <= 4
+            and [x for x in old if x in keep_r] == list(rest)
+        ):
+            body = f"{tag}s{k}.ns"
+            for x in lost:
+                body = f"({body}.erase {tag}k{x})"
+            return body
+        return ns_text(rest)
+
     for k, b in segs:
         step = plan.steps[k]
         head = (
@@ -862,18 +965,24 @@ def sym_decls(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
                 f"  sym_xbstep {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} "
-                f"{tag}s{k} {tag}s{k + 1} {tag}k{i} {ns_text(rest)} σ0 (by decide +kernel) "
+                f"{tag}s{k} {tag}s{k + 1} {tag}k{i} {rest_text(k, rest)} σ0 (by decide +kernel) "
                 "(by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
         elif step[0] == "XF":
             _, l, ix, i_f, rest, x = step
-            rl = nat_list([y for y in plan.frees[k] if y != l])
+            fr_k = plan.frees[k]
+            rl = (
+                f"({tag}R{k}.erase {l})"
+                if l in fr_k and len(set(fr_k)) == len(fr_k)
+                else nat_list([y for y in fr_k if y != l])
+            )
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
                 f"  sym_xfstep {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} {rl} "
-                f"{tag}s{k} {tag}s{k + 1} {l} {tag}k{ix} {tag}k{i_f} {ns_text(rest)} {text(x)} "
+                f"{tag}s{k} {tag}s{k + 1} {l} {tag}k{ix} {tag}k{i_f} {rest_text(k, rest)} "
+                f"{text(x)} "
                 "σ0 (by decide +kernel) (by decide +kernel) (by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
@@ -883,7 +992,7 @@ def sym_decls(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
                 f"  sym_gstep {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} {tag}R{k + 1} "
-                f"{tag}s{k} {tag}s{k + 1} {l} {tag}k{i1} {tag}k{i2} {ns_text(rest)} {text(x)} "
+                f"{tag}s{k} {tag}s{k + 1} {l} {tag}k{i1} {tag}k{i2} {rest_text(k, rest)} {text(x)} "
                 f"{text(z)} σ0 (by decide +kernel) (by decide +kernel) (by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
