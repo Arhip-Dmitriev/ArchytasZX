@@ -164,9 +164,11 @@ def export_refutation(
     """Lean 4 source proving that ``left`` and ``right`` are not equal for every value of
     their parameters, at ``point`` or else at the first default sample point that works;
     ``index``, a boundary value per slot, is the first assignment tried at ``point``. The
-    candidate points take the first refuter in turn; then each wide one (:meth:`_Refuter.wide`)
-    takes the :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each takes the
-    numeric refuter. A MemoryError ends only the attempt that raised it."""
+    candidate points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
+    refuter in turn; then each wide one (:meth:`_Refuter.wide`) takes the
+    :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each, costs above the budget
+    last by cost, takes the numeric refuter; then the points above the budget take the first
+    refuter and the wide ones. A MemoryError ends only the attempt that raised it."""
     from archytaszx.semantics.decide import sample_grid
 
     if any(box.is_extended for d in (left, right) for box in d.bang_boxes.values()):
@@ -195,12 +197,16 @@ def export_refutation(
     for candidate in candidates:
         if candidate not in seen:
             seen.append(candidate)
+    costs = [_lean_cost(left, right, c, describe) for c in seen]
     wide: list[tuple[dict[str, object], _Refuter]] = []
-    for candidate in seen:
+
+    def residue(i: int) -> str | None:
+        nonlocal first, failed
+        candidate = seen[i]
         refuter: _Refuter | None = None
         try:
             refuter = _Refuter(left, right, candidate, describe)
-            if index is not None and candidate == seen[0]:
+            if index is not None and i == 0:
                 refuter.hint = tuple(index)
             src = refuter.run(name)
             return refutation_imports(
@@ -214,6 +220,76 @@ def export_refutation(
                 failed = failed or exc
             if refuter is not None and refuter.wide():
                 wide.append((candidate, refuter))
+        return None
+
+    deferred = [i for i, c in enumerate(costs) if c > RESIDUE_BUDGET]
+    for i in range(len(seen)):
+        if i not in deferred and (src := residue(i)) is not None:
+            return src
+    out = _wide_attempts(left, right, wide, describe, name)
+    if isinstance(out, str):
+        return out
+    failed = failed or out
+    from archytaszx.semantics.lean_numeric import export_numeric_refutation
+
+    by_cost = sorted(range(len(seen)), key=lambda i: costs[i] if costs[i] > RESIDUE_BUDGET else 0)
+    for i in by_cost:
+        try:
+            return export_numeric_refutation(left, right, seen[i], name, describe)
+        except RecheckFailed as exc:
+            failed = failed or exc
+        except (NetUnsupported, MemoryError):
+            pass
+    wide.clear()
+    for i in deferred:
+        if (src := residue(i)) is not None:
+            return src
+    out = _wide_attempts(left, right, wide, describe, name)
+    if isinstance(out, str):
+        return out
+    failed = failed or out
+    assert first is not None
+    raise failed or first
+
+
+RESIDUE_BUDGET = 20_000
+
+
+def _lean_cost(
+    left: Diagram,
+    right: Diagram,
+    point: Mapping[str, object],
+    describe: Callable[[Diagram], str] | None,
+) -> int:
+    """Estimated Lean cost of a residue refutation at ``point``: the sum over both networks'
+    non-boundary nodes of their dimension there; 0 when the networks cannot be built."""
+    try:
+        r = _Refuter(left, right, point, describe)
+        if r.arity:
+            return 0
+        r.setup_env()
+        return sum(
+            r.dimv(n.dim)
+            for net in (r.a.net, r.b.net)
+            for n in net.nodes
+            if _head(n.kind) not in ("B", "S")
+        )
+    except (ScalarUnsupported, NetUnsupported, MemoryError, ValueError, TypeError):
+        return 0
+
+
+def _wide_attempts(
+    left: Diagram,
+    right: Diagram,
+    wide: Sequence[tuple[dict[str, object], _Refuter]],
+    describe: Callable[[Diagram], str] | None,
+    name: str,
+) -> str | NetUnsupported | None:
+    """The first wide refutation of ``wide`` (:attr:`_Refuter.sparse_all`, then
+    :func:`_rooted`), else the first failed recheck, else None."""
+    from archytaszx.semantics.refute_check import RecheckFailed, checked_residue
+
+    failed: NetUnsupported | None = None
     for candidate, refuter in wide:
         big = _Refuter(left, right, candidate, describe)
         big.hint, big.sparse_all = refuter.hint, True
@@ -233,17 +309,7 @@ def export_refutation(
             continue
         if src_root is not None:
             return src_root
-    from archytaszx.semantics.lean_numeric import export_numeric_refutation
-
-    for candidate in seen:
-        try:
-            return export_numeric_refutation(left, right, candidate, name, describe)
-        except RecheckFailed as exc:
-            failed = failed or exc
-        except (NetUnsupported, MemoryError):
-            pass
-    assert first is not None
-    raise failed or first
+    return failed
 
 
 def _by_size(points: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -374,7 +440,8 @@ def _instantiated_refutation(
     index: Sequence[int] | None = None,
 ) -> str:
     """The refutation of the two families instantiated at a point's multiplicities, ``index``
-    the first boundary assignment tried at ``point``."""
+    the first boundary assignment tried at ``point``; instantiations whose :func:`_lean_cost`
+    is above :data:`RESIDUE_BUDGET` go last, by cost."""
     from archytaszx.diagram.bangbox import (
         expand_concrete_boxes,
         free_mult_symbols,
@@ -384,8 +451,9 @@ def _instantiated_refutation(
 
     mults = sorted(free_mult_symbols(left) | free_mult_symbols(right))
     first: NetUnsupported | None = None
+    ready: list[tuple[dict[str, object], list[Diagram], dict[str, object]]] = []
     for cand in [dict(point)] + _by_size(sample_grid(left, right))[:MAX_POINTS]:
-        if any(m not in cand for m in mults):
+        if any(m not in cand for m in mults) or any(cand == c for c, _p, _r in ready):
             continue
         pair = []
         for d in (left, right):
@@ -403,7 +471,11 @@ def _instantiated_refutation(
             pair.append(d)
         if pair[0].bang_boxes or pair[1].bang_boxes:
             continue
-        rest = {k: v for k, v in cand.items() if k not in mults}
+        ready.append((cand, pair, {k: v for k, v in cand.items() if k not in mults}))
+    costs = [_lean_cost(p[0], p[1], r, describe) for _c, p, r in ready]
+    order = sorted(range(len(ready)), key=lambda i: costs[i] if costs[i] > RESIDUE_BUDGET else 0)
+    for i in order:
+        cand, pair, rest = ready[i]
         try:
             hint = index if cand == dict(point) else None
             src = export_refutation(pair[0], pair[1], rest, name, describe, hint)
