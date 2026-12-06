@@ -153,10 +153,12 @@ def new_run(base: str = "") -> Run:
 
 
 def execute(run_: Run, text: str) -> Any:
-    """One command line in the run's session."""
+    """One command line in the run's session, with the parser bounds lifted."""
     from archytaszx.repl.commands import run
+    from archytaszx.repl.parser import lifted_bounds
 
-    out = run(run_.session, text)
+    with lifted_bounds():
+        out = run(run_.session, text)
     run_.outcomes.append(out)
     return out
 
