@@ -40,11 +40,37 @@ def test_light_source() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        SOURCE,
+        "import ArchytasZX.PathSum\nimport ArchytasZX\n\ntheorem t : True := trivial\n\n",
+        "import ArchytasZX\r\n/-- d -/\n@[simp] private theorem t : True := trivial",
+        "import ArchytasZX\x0ctheorem t : True := trivial\n",
+        "theorem t : True := trivial\n",
+    ],
+)
+def test_instrument_pieces_match_the_light_source(source: str) -> None:
+    light = lean.light_source(source)
+    assert lean.has_light(source) == (light is not None)
+    name = lean.final_theorem(source)
+    if light is not None:
+        assert "".join(lean.instrument(source, name, True)) == "".join(lean.instrument(light, name))
+    text = "".join(lean.instrument(source, name))
+    assert text.count(lean.MARK) == 2
+    assert text.endswith(f"#print axioms {name}\n" if name else f'"{lean.MARK}end _"\n')
+
+
 def _fake(results: dict[str, dict[str, Any]], seen: list[str]) -> Any:
     def attempt(
-        path: Path, source: str, name: str | None, timeout: float | None, fraction: float
+        path: Path,
+        source: str,
+        name: str | None,
+        timeout: float | None,
+        fraction: float,
+        light: bool = False,
     ) -> dict[str, Any]:
-        kind = "light" if lean.LIGHT_IMPORT in source else "full"
+        kind = "light" if light else "full"
         seen.append(kind)
         base = {"lean_cpu": 1.0, "lean_wall": 1.0, "lean_peak_mb": 10.0, "decl_ms": []}
         return base | results[kind]

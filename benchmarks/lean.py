@@ -54,7 +54,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +87,12 @@ _TOOK = re.compile(r"^(.*?) took ([0-9.]+)(ms|s)$")
 MARK = "@@DECL "
 FULL_IMPORT = "import ArchytasZX"
 LIGHT_IMPORT = "import ArchytasZX.Light"
+_SEP = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+_IMPORT_LINE = re.compile(r"^import ", re.MULTILINE)
+_FULL_LINE = re.compile(r"^[^\S\n]*import ArchytasZX[^\S\n]*$", re.MULTILINE)
+_NS_LINE = re.compile(r"^[^\S\n]*(namespace|end)[^\S\n]+(\S+)", re.MULTILINE)
+CHUNK = 1 << 20
+"""The characters per piece written or encoded at once."""
 
 
 def cgroups() -> bool:
@@ -364,8 +370,12 @@ def final_theorem(source: str) -> str | None:
     if last is None:
         return None
     stack: list[str] = []
-    for line in source[: last[0]].splitlines():
-        words = line.split()
+    heads: Iterator[list[str]]
+    if _SEP.search(source) is None:
+        heads = (list(m.groups()) for m in _NS_LINE.finditer(source, 0, last[0]))
+    else:
+        heads = (ln.split(None, 2) for ln in source[: last[0]].splitlines())
+    for words in heads:
         if len(words) >= 2 and words[0] == "namespace":
             stack.append(words[1])
         elif len(words) >= 2 and words[0] == "end" and stack and words[1] == stack[-1]:
@@ -378,7 +388,8 @@ def statement(source: str) -> str:
     starts = [m.start() for m in _DECL.finditer(source)]
     if not starts:
         return ""
-    return source[starts[-1] :].split(":=", 1)[0]
+    end = source.find(":=", starts[-1])
+    return source[starts[-1] : end] if end >= 0 else source[starts[-1] :]
 
 
 def _opaque(source: str) -> bool:
@@ -434,18 +445,92 @@ def parse_axioms(output: str, name: str) -> list[str] | None:
     return None
 
 
-def instrument(source: str, name: str | None) -> str:
-    """``source`` with the profiler on after its imports, a marker before every declaration and
-    ``#print axioms name`` appended."""
-    lines = source.splitlines()
-    head = max((i + 1 for i, ln in enumerate(lines) if ln.startswith("import ")), default=0)
-    body = "\n".join(lines[head:])
-    body = _ANY_DECL.sub(
-        lambda m: f'#print "{MARK}{m.group(1)} {m.group(2) or "_"}"\n{m.group(0)}', body
-    )
+def _pieces(source: str, start: int, end: int) -> Iterator[str]:
+    """``source[start:end]`` in slices of at most CHUNK characters."""
+    for a in range(start, end, CHUNK):
+        yield source[a : min(a + CHUNK, end)]
+
+
+def utf8_len(source: str) -> int:
+    """The UTF-8 length of ``source`` in bytes, encoded CHUNK characters at a time."""
+    if source.isascii():
+        return len(source)
+    return sum(len(p.encode("utf-8")) for p in _pieces(source, 0, len(source)))
+
+
+def read_source(path: Path) -> str:
+    """The text of ``path`` as UTF-8 with universal newlines, decoded from one bytes read."""
+    data = path.read_bytes()
+    text = data.decode("utf-8")
+    del data
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text
+
+
+def _last_import(source: str) -> re.Match[str] | None:
+    """The last line of ``source`` that starts with ``import``."""
+    last = None
+    for last in _IMPORT_LINE.finditer(source):
+        pass
+    return last
+
+
+def _light_span(source: str) -> tuple[int, int] | None:
+    """The span of the header line ``import ArchytasZX`` of a ``source`` whose only line
+    separator is newline, without its newline; None when there is none."""
+    last, m = _last_import(source), _FULL_LINE.search(source)
+    if last is None or m is None or m.start() > last.start():
+        return None
+    return m.span()
+
+
+def has_light(source: str) -> bool:
+    """Whether :func:`light_source` of ``source`` is not None."""
+    if _SEP.search(source) is None:
+        return _light_span(source) is not None
+    return light_source(source) is not None
+
+
+def instrument(source: str, name: str | None, light: bool = False) -> Iterator[str]:
+    """The pieces of ``source`` (of :func:`light_source` of it when ``light``) with the profiler
+    on after its imports, a marker before every declaration and ``#print axioms name``
+    appended."""
     tail = f'\n#print "{MARK}end _"\n' + (f"#print axioms {name}\n" if name else "")
     profiler = "set_option profiler true\nset_option profiler.threshold 0\n"
-    return "\n".join(lines[:head]) + "\n" + profiler + body + tail
+    if _SEP.search(source) is not None:
+        if light:
+            source = light_source(source) or source
+        lines = source.splitlines()
+        head = max((i + 1 for i, ln in enumerate(lines) if ln.startswith("import ")), default=0)
+        body = _ANY_DECL.sub(
+            lambda m: f'#print "{MARK}{m.group(1)} {m.group(2) or "_"}"\n{m.group(0)}',
+            "\n".join(lines[head:]),
+        )
+        yield "\n".join(lines[:head]) + "\n" + profiler + body + tail
+        return
+    end = len(source) - source.endswith("\n")
+    last = _last_import(source)
+    stop = pos = 0
+    if last is not None:
+        nl = source.find("\n", last.start())
+        stop = end if nl < 0 or nl > end else nl
+        pos = stop + 1
+    span = _light_span(source) if light else None
+    if span is None:
+        yield from _pieces(source, 0, stop)
+    else:
+        yield from _pieces(source, 0, span[0])
+        yield LIGHT_IMPORT
+        yield from _pieces(source, span[1], stop)
+    yield "\n" + profiler
+    if pos <= end:
+        for m in _ANY_DECL.finditer(source, pos, end):
+            yield from _pieces(source, pos, m.start())
+            yield f'#print "{MARK}{m.group(1)} {m.group(2) or "_"}"\n'
+            pos = m.start()
+        yield from _pieces(source, pos, end)
+    yield tail
 
 
 def declaration_times(output: str) -> list[dict[str, Any]]:
@@ -485,6 +570,11 @@ def _drain(stream: Any, chunks: list[bytes]) -> None:
 def light_source(source: str) -> str | None:
     """``source`` with its header line ``import ArchytasZX`` replaced by LIGHT_IMPORT, None when
     its header has no such line."""
+    if _SEP.search(source) is None:
+        span = _light_span(source)
+        if span is None:
+            return None
+        return "".join([source[: span[0]], LIGHT_IMPORT, source[span[1] :]])
     lines = source.splitlines(keepends=True)
     head = max((i + 1 for i, ln in enumerate(lines) if ln.startswith("import ")), default=0)
     for i in range(head):
@@ -572,13 +662,19 @@ def _interrupted(exc: BaseException, run: dict[str, Any]) -> dict[str, Any]:
 
 
 def _attempt(
-    path: Path, source: str, name: str | None, timeout: float | None, memory_fraction: float
+    path: Path,
+    source: str,
+    name: str | None,
+    timeout: float | None,
+    memory_fraction: float,
+    light: bool = False,
 ) -> dict[str, Any]:
-    """One Lean run on an instrumented copy of ``source`` next to ``path``: lean_status, CPU,
-    wall, peak memory, decl_ms, lean_detail and lean_kill when set, and the axioms of ``name``.
-    An exception raised in the harness kills the run and carries :func:`_interrupted`."""
+    """One Lean run on an instrumented copy of ``source`` (of :func:`light_source` of it when
+    ``light``) next to ``path``: lean_status, CPU, wall, peak memory, decl_ms, lean_detail and
+    lean_kill when set, and the axioms of ``name``. An exception raised in the harness kills the
+    run and carries :func:`_interrupted`."""
     probe = path.with_name(path.stem + "_probe.lean")
-    run: dict[str, Any] = {"phase": "prepare", "w0": time.perf_counter()}
+    run: dict[str, Any] = {"phase": "prepare", "w0": time.perf_counter(), "light": light}
     try:
         return _attempt_run(probe, source, name, timeout, memory_fraction, run)
     except BaseException as exc:
@@ -617,7 +713,8 @@ def _attempt_run(
 ) -> dict[str, Any]:
     """The body of :func:`_attempt`; ``run`` holds its state (phase, cap, slot, process, watch
     stats, stderr chunks) for :func:`_interrupted` and the cleanup."""
-    probe.write_text(instrument(source, name), encoding="utf-8")
+    with probe.open("w", encoding="utf-8") as fh:
+        fh.writelines(instrument(source, name, run["light"]))
     budget = budget_mb()
     cap = memcap.Cap(cap_mb(memory_fraction, budget), tag="lean", no_swap=False)
     run["cap"] = cap
@@ -773,22 +870,21 @@ def _check(
 ) -> dict[str, Any]:
     """The body of :func:`check`; ``run`` holds the file fields, the finished attempts and the
     import of the running one."""
-    source = path.read_text(encoding="utf-8")
+    source = read_source(path)
     name = final_theorem(source)
     meta: dict[str, Any] = run["meta"]
     meta |= {
-        "file_bytes": len(source.encode("utf-8")),
+        "file_bytes": utf8_len(source),
         "file_lines": source.count("\n") + 1,
         "final_theorem": name,
         "statement_level": statement_level(source),
         "unproved_declared": len(re.findall(r"^axiom unproved_", source, re.MULTILINE)),
     }
     attempts: list[dict[str, Any]] = run["attempts"]
-    light = light_source(source)
     res: dict[str, Any] | None = None
-    if light is not None:
+    if has_light(source):
         run["import"] = "light"
-        res = _attempt(path, light, name, timeout, memory_fraction)
+        res = _attempt(path, source, name, timeout, memory_fraction, True)
         run["import"] = None
         attempts.append({"import": "light", **{k: res[k] for k in ATTEMPT_FIELDS if k in res}})
         if res["lean_status"] != "accepted" or (name and res["axioms"] is None):
