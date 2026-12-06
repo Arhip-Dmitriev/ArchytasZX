@@ -44,6 +44,7 @@ from archytaszx.semantics.lean_net import (
     LNet,
     LNode,
     NetUnsupported,
+    _diagram_def,
     _Export,
     _head,
     _incs,
@@ -2978,12 +2979,13 @@ class _Refuter:
                 ndim = out.raw_index(legs[0].dim)
             nodes.append(f"⟨{int(nid)}, {_klean(n.kind)}, {ndim}, {n.ph}, {outs}, {ins}⟩")
         wires = [f"({port(w.a)}, {port(w.b)})" for w in sorted(d.wires, key=lambda w: w.sort_key())]
-        out.decls.append(
-            f"/-- {out.describe(d)}, as the engine's diagram. -/\n"
-            f"def {dname} : Diagram :=\n  {{ nodes := [{', '.join(nodes)}],\n"
-            f"    wires := [{', '.join(wires)}],\n"
-            f"    outs := [{', '.join(map(port, d.boundary_outputs))}],\n"
-            f"    ins := [{', '.join(map(port, d.boundary_inputs))}] }}"
+        out.decls += _diagram_def(
+            f"{out.describe(d)}, as the engine's diagram.",
+            dname,
+            nodes,
+            wires,
+            list(map(port, d.boundary_outputs)),
+            list(map(port, d.boundary_inputs)),
         )
         return out.dim_ids(dname)
 
@@ -3001,7 +3003,8 @@ class _Refuter:
         return " ".join(args)
 
     def arity_diagrams(self, name: str) -> None:
-        """``¬ DEqual`` over the engine's diagrams from their boundary dimension lists."""
+        """``¬ DEqual`` over the engine's diagrams from the lengths of their boundary dimension
+        lists."""
         out = self.out
         assert self.a.source is not None
         saved, out.nb = out.nb, None
@@ -3009,8 +3012,8 @@ class _Refuter:
             b = out.labelled(self.b_diagram)
         finally:
             out.nb = saved
-        la = out.diagram_literal(self.a.source, self.a.net, self.a.name)
-        lb = out.diagram_literal(self.b_diagram, b.net, b.name)
+        la = out.diagram_literal(self.a.source, self.a.net, self.a.name, bridge=False)
+        lb = out.diagram_literal(self.b_diagram, b.net, b.name, bridge=False)
         if la is None or lb is None:
             return
         binders = _join(out.binders, out.hyps)
@@ -3023,7 +3026,7 @@ class _Refuter:
         out.decls.append(
             "/-- The diagrams' boundary dimension lists differ in length. -/\n"
             f"theorem {name}_diagrams :\n    {head} := by\n"
-            f"  {intro}\n  exact absurd h.1 (by decide)"
+            f"  {intro}\n  exact absurd (congrArg List.length h.1) (by decide +kernel)"
         )
 
     def zero_args(self) -> str:

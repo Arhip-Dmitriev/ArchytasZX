@@ -237,6 +237,30 @@ def _split_list(name: str, ty: str, items: Sequence[str]) -> tuple[list[str], st
     return defs, " ++ ".join(f"{name}_{c}" for c in range(len(defs)))
 
 
+def _diagram_def(
+    doc: str,
+    name: str,
+    nodes: Sequence[str],
+    wires: Sequence[str],
+    outs: Sequence[str],
+    ins: Sequence[str],
+) -> list[str]:
+    """The definition of a diagram literal `{name}`, its long node and wire lists as chunk
+    definitions."""
+    dn, ns = _split_list(f"{name}n", "DNode", nodes)
+    dw, ws = _split_list(f"{name}w", "(Port × Port)", wires)
+    return [
+        *dn,
+        *dw,
+        (
+            f"/-- {doc} -/\ndef {name} : Diagram :=\n  {{ nodes := {ns},\n"
+            f"    wires := {ws},\n"
+            f"    outs := [{', '.join(outs)}],\n"
+            f"    ins := [{', '.join(ins)}] }}"
+        ),
+    ]
+
+
 def _net_def(doc: str, name: str, net: LNet) -> list[str]:
     """The definition of ``net`` as `{name}`, its long lists as chunk definitions."""
     if max(len(net.nodes), len(net.summed), len(net.bnd)) <= LIST_SPLIT:
@@ -1024,10 +1048,11 @@ class _Export:
         name: str,
         own: bool = False,
         labs: tuple[str, Mapping[int, int]] | None = None,
+        bridge: bool = True,
     ) -> tuple[str, int] | None:
         """``d`` as a Lean ``Diagram`` named after ``name``, with the offset of ``net``'s wire
-        labels and its translation and check against ``labs`` (Lean name and table, the
-        export's ``labs`` by default); ``None`` when the labels are not consecutive."""
+        labels and, with ``bridge``, its translation and check against ``labs`` (Lean name and
+        table, the export's ``labs`` by default); ``None`` when the labels are not consecutive."""
         nb = len(d.boundary_outputs) + len(d.boundary_inputs)
         off = net.summed[0] if net.summed else nb
         if net.summed != tuple(range(off, off + len(net.summed))):
@@ -1062,14 +1087,17 @@ class _Export:
         dname = f"D{name[1:]}"
         if not own:
             self.literal_info[dname] = (d, info)
-        self.decls.append(
-            f"/-- {_comment(self.describe(d))}, as the engine's diagram. -/\n"
-            f"def {dname} : Diagram :=\n  {{ nodes := [{', '.join(nodes)}],\n"
-            f"    wires := [{', '.join(wires)}],\n"
-            f"    outs := [{', '.join(map(port, d.boundary_outputs))}],\n"
-            f"    ins := [{', '.join(map(port, d.boundary_inputs))}] }}"
+        self.decls += _diagram_def(
+            f"{_comment(self.describe(d))}, as the engine's diagram.",
+            dname,
+            nodes,
+            wires,
+            list(map(port, d.boundary_outputs)),
+            list(map(port, d.boundary_inputs)),
         )
         dexpr = self.dim_ids(dname)
+        if not bridge:
+            return dexpr, off
         lname, ltab = labs or ("labs", self.labs)
         pairs = self.raw_pairs if self.raw_ix else {}
         leg_dims = [
