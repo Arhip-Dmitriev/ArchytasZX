@@ -2611,15 +2611,49 @@ def cp_data(r: tuple[DMon, tuple[int, ...]] | None) -> CpData | None:
     return max(k, 0), max(m, 0), c, max(d, 0)
 
 
-def cp_row(big_d: int, q: CpData) -> list[tuple[int, CMon, sp.Expr]]:
+class CpRow(Sequence[Any]):
+    """``cpRow`` entries ``(j, phC, value)`` (``(j, phC)`` when ``pairs``), generated on
+    iteration from ``big_d`` and ``q``."""
+
+    rule: tuple[DMon, tuple[int, ...]] | None = None
+
+    def __init__(self, big_d: int, q: CpData, pairs: bool = False) -> None:
+        self.big_d, self.q, self.pairs = big_d, q, pairs
+        self._len: int | None = None
+        self._res: dict[int, tuple[CMon, sp.Expr]] = {}
+
+    def __iter__(self) -> Iterator[Any]:
+        m, res = self.q[1], self._res
+        for j in range(self.big_d):
+            n = cp_num(self.q, j)
+            if _emod(n, m):
+                r = n % m
+                got = res.get(r)
+                if got is None:
+                    got = res[r] = (ph_c(Fraction(r, m), ()), sp.Rational(r, m))
+                yield (j, got[0]) if self.pairs else (j, *got)
+
+    def __len__(self) -> int:
+        if self._len is None:
+            self._len = sum(1 for _ in self)
+        return self._len
+
+    def __bool__(self) -> bool:
+        return any(True for _ in self)
+
+    def __getitem__(self, i: Any) -> Any:
+        return list(self)[i]
+
+    def __eq__(self, other: object) -> bool:
+        return list(self) == list(other) if isinstance(other, Sequence) else NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+def cp_row(big_d: int, q: CpData) -> CpRow:
     """``cpRow``: the entries off multiples of the modulus, each phase with its value reduced
     mod 1."""
-    out = []
-    for j in range(big_d):
-        n = cp_num(q, j)
-        if _emod(n, q[1]):
-            out.append((j, ph_c(Fraction(n, q[1]), ()), sp.Rational(n % q[1], q[1])))
-    return out
+    return CpRow(big_d, q)
 
 
 def cp_text(big_d: int, q: CpData) -> str:
@@ -2668,15 +2702,22 @@ def cp_nonzero(big_d: int, q: CpData) -> int:
     return total
 
 
-def pt_ok_cp(big_d: int, q: CpData, pt: Sequence[tuple[int, CMon]]) -> bool:
+def pt_ok_cp(big_d: int, q: CpData, pt: Sequence[Sequence[Any]]) -> bool:
     """``ptOK ((List.range big_d).map (cpNum q)) q.2.1 pt``, from the table's entries and
     :func:`cp_nonzero`."""
     m = q[1]
-    keys = {j for j, _ in pt}
-    if m <= 0 or len(keys) != len(pt):
+    if m <= 0:
         return False
+    prev = -1
+    for e in pt:
+        if e[0] <= prev:
+            if len({e[0] for e in pt}) != len(pt):
+                return False
+            break
+        prev = e[0]
     hit = 0
-    for j, mon in pt:
+    for e in pt:
+        j, mon = e[0], e[1]
         v = cp_num(q, j) if j < big_d else 0
         if mon != ph_c(Fraction(v, m), ()):
             return False
@@ -3536,7 +3577,11 @@ class _Atoms:
 
     def __init__(self, values: Sequence[sp.Expr], phases: Sequence[sp.Expr] = ()) -> None:
         dens: dict[sp.Expr, int] = {}
+        seen: set[tuple[sp.Expr, bool]] = set()
         for v, drop in [(v, False) for v in values] + [(v, True) for v in phases]:
+            if (v, drop) in seen:
+                continue
+            seen.add((v, drop))
             for b, c in self.split(v, drop)[1].items():
                 dens[b] = math.lcm(dens.get(b, 1), int(c.q))
         self.bases = sorted(dens, key=str)
@@ -3546,6 +3591,8 @@ class _Atoms:
     def split(
         v: sp.Expr, drop: bool = False
     ) -> tuple[sp.Rational, dict[sp.Expr, sp.Rational], sp.Expr]:
+        if isinstance(v, sp.Rational):
+            return v, {}, sp.Integer(0)
         q = sp.Integer(0)
         parts: dict[sp.Expr, sp.Rational] = {}
         for term in sp.Add.make_args(sp.expand(v)):
@@ -3817,13 +3864,17 @@ class _SymExport:
                 if isinstance(x, Ex):
                     self.exs.append(sp.expand(x.args[0] / (2 * sp.pi * sp.I)))
         self.atoms = _Atoms(self.exs, values)
-        self.pt: list[list[tuple[int, CMon, sp.Expr]]] = []
+        self.pt: list[Sequence[tuple[int, CMon, sp.Expr]]] = []
+        mons: dict[sp.Expr, CMon] = {}
         for entries, _ in out.phase_specs:
             row = []
             for j, v0 in sorted(entries.items()):
                 v = self.phase_value(v0)
-                q, ks, _ = self.atoms.ks(v, True)
-                row.append((int(j), ph_c(q, ks), v))
+                mon = mons.get(v)
+                if mon is None:
+                    q, ks, _ = self.atoms.ks(v, True)
+                    mon = mons[v] = ph_c(q, ks)
+                row.append((int(j), mon, v))
             self.pt.append(row)
         fl = {str(k): int(v) for k, v in floors.items()}
         for nd in (*self.a.net.nodes, *self.b.net.nodes):
@@ -3860,10 +3911,15 @@ class _SymExport:
     def dtf(self, i: int) -> DMon:
         return self.dt[i] if i < len(self.dt) else (1, ())
 
-    def ptf(self, i: int) -> list[tuple[int, CMon]]:
-        row = PhRow((j, c) for j, c, _ in self.pt[i]) if i < len(self.pt) else PhRow()
+    def ptf(self, i: int) -> Sequence[tuple[int, CMon]]:
+        src = self.pt[i] if i < len(self.pt) else None
+        row: Any
+        if isinstance(src, CpRow):
+            row = CpRow(src.big_d, src.q, pairs=True)
+        else:
+            row = PhRow((j, c) for j, c, _ in src) if src is not None else PhRow()
         row.rule = self.rules[i] if i < len(self.rules) else None
-        return row
+        return row  # type: ignore[no-any-return]
 
     def rule_of(self, turns: sp.Expr) -> tuple[DMon, tuple[int, ...]]:
         """A phase rule ``p(k) / D`` as ``D`` and the integer coefficients of ``p``."""
@@ -3944,13 +4000,21 @@ class _SymExport:
         for p, row in enumerate(self.pt):
             if p >= len(self.rules) or self.rules[p] is not None or not row or p not in uses:
                 continue
-            pairs = [(j, c) for j, c, _ in row]
-            turns = {}
-            for j, c in pairs:
+            seen: dict[CMon, Fraction] = {}
+            for _, c, _ in row:
                 if c[0] not in (1, -1) or c[2] or c[3] or c[4] or c[5]:
                     break
-                turns[j] = (Fraction(c[1]) + (Fraction(1, 2) if c[0] == -1 else 0)) % 1
+                if c not in seen:
+                    seen[c] = (Fraction(c[1]) + (Fraction(1, 2) if c[0] == -1 else 0)) % 1
             else:
+
+                def turn(k: int, row: Any = row, seen: dict[CMon, Fraction] = seen) -> Fraction:
+                    got = Fraction(0)
+                    for j, c, _ in row:
+                        if j == k:
+                            got = seen[c]
+                    return got
+
                 dims = {dm for _, dm, _ in uses[p]}
                 if len(dims) != 1 or any(kind == "" for kind, _, _ in uses[p]):
                     continue
@@ -3959,15 +4023,14 @@ class _SymExport:
                     continue
                 big_d = dm[0]
                 m = 1
-                for v in turns.values():
+                for v in seen.values():
                     m = math.lcm(m, v.denominator)
-                zero = Fraction(0)
                 d = math.isqrt(big_d)
-                cands = [(1, m, int(turns.get(1, zero) * m) % m, big_d)]
+                cands = [(1, m, int(turn(1) * m) % m, big_d)]
                 if d * d == big_d and d > 1 and all(kind == "Z" for kind, _, _ in uses[p]):
-                    cands.append((2, m, int(turns.get(d + 1, zero) * m) % m, d))
+                    cands.append((2, m, int(turn(d + 1) * m) % m, d))
                 for q in cands:
-                    if pt_ok_cp(big_d, q, pairs) and cp_chk(dm, q, OFF, (), ()):
+                    if pt_ok_cp(big_d, q, row) and cp_chk(dm, q, OFF, (), ()):
                         self.rules[p] = (CP_MARK, q)
                         self.pt[p] = cp_row(big_d, q)
                         if big_d > CP_ROW_MIN or self.cp_exact(p, big_d, q):
@@ -4015,10 +4078,13 @@ class _SymExport:
             return False
         if p in getattr(out, "weight_tab", {}) or p in getattr(out, "phase_polys", {}):
             return False
-        want = [cp_num(q, j) % m for j in range(big_d)]
         tab = getattr(out, "phase_tables", {}).get(p)
         if tab is not None:
-            return tab[1] == m and list(tab[0]) == want
+            return (
+                tab[1] == m
+                and len(tab[0]) == big_d
+                and all(a == cp_num(q, j) % m for j, a in enumerate(tab[0]))
+            )
         specs = getattr(out, "phase_specs", [])
         if p >= len(specs) or specs[p][1] is not None:
             return False
@@ -4027,7 +4093,7 @@ class _SymExport:
             return False
         return all(
             Fraction(int(sp.Rational(ents.get(j, 0)).p), int(sp.Rational(ents.get(j, 0)).q))
-            == Fraction(want[j], m)
+            == Fraction(cp_num(q, j) % m, m)
             for j in range(big_d)
         )
 
@@ -5820,7 +5886,9 @@ class _SymExport:
                 if not any(f"def {n}_" in t or f"def {n} :" in t for n in dead)
             ]
 
-    def tab_row(self, p: int, row: list[tuple[int, CMon, sp.Expr]], chunked: bool = False) -> bool:
+    def tab_row(
+        self, p: int, row: Sequence[tuple[int, CMon, sp.Expr]], chunked: bool = False
+    ) -> bool:
         """Whether ``ptOK`` holds for phase vector ``p``'s flat table (with ``chunked``, one
         read in chunks) and stored ``row``."""
         from archytaszx.semantics.lean_net import TABLE_CHUNK
@@ -5839,7 +5907,7 @@ class _SymExport:
         return all(n % den == 0 or i in keys for i, n in enumerate(nums))
 
     def ph_proof(
-        self, p: int, row: list[tuple[int, CMon, sp.Expr]], unfold: str, rho: str, gsa: str
+        self, p: int, row: Sequence[tuple[int, CMon, sp.Expr]], unfold: str, rho: str, gsa: str
     ) -> str:
         if not row:
             return f"simp [{unfold}, Φ, PT, phF, ex_zero]"
