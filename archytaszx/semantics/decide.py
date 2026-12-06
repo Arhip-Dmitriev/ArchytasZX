@@ -2059,6 +2059,15 @@ def _mixed_path_sum_first(left: Diagram, right: Diagram, parameters_agree: bool)
     if isinstance(found, str) or found.status not in ("equal", "unequal"):
         return None
     stops = (("path_sum", found.status),)
+    if found.status == "unequal" and found.index is None:
+        return Decision(
+            EqualityVerdict.UNEQUAL,
+            DecisionMethod.SYMBOLIC_WITNESS,
+            f"path sums differ: {found.reason}; mixed path sum before the other rungs",
+            parameters_agree=parameters_agree,
+            stops=stops,
+            counterexample=MappingProxyType(dict(found.point)),
+        )
     if found.status == "equal":
         return Decision(
             EqualityVerdict.EQUAL,
@@ -2445,7 +2454,15 @@ def _decide(
                 assumptions=(),
                 samples_checked=checked,
             )
-        assert settled_ps.index is not None
+        if settled_ps.index is None:
+            return finish(
+                EqualityVerdict.UNEQUAL,
+                DecisionMethod.SYMBOLIC_WITNESS,
+                f"path sums differ: {settled_ps.reason}",
+                assumptions=(),
+                counterexample=MappingProxyType(dict(settled_ps.point)),
+                samples_checked=checked,
+            )
         assert settled_ps.left is not None and settled_ps.right is not None
         ps_witness = EntryWitness(
             MappingProxyType(dict(settled_ps.point)),

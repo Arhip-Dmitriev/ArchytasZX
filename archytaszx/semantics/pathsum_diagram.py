@@ -24,7 +24,7 @@ variables 0, 1, ... in boundary order (outputs, then inputs), low digit first.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import combinations, islice, product
 from math import lcm
@@ -722,6 +722,19 @@ def compare_path_sums(
                     f"path sums reduce to one residual form up to renaming of {left_n} path "
                     f"variable(s) ({len(ps_l.trace)} and {len(ps_r.trace)} rule steps)",
                 )
+            if (
+                res_l is not None
+                and res_r is not None
+                and replace(res_l, const=res_r.const).same(res_r)
+                and _norm_nonzero(ps_r)
+            ):
+                return PathSumComparison(
+                    "unequal",
+                    f"path sums reduce to one residual form up to renaming of {left_n} path "
+                    f"variable(s) with constants {res_l.const.to_complex():.6g} and "
+                    f"{res_r.const.to_complex():.6g}, and the squared norm of the residual sum "
+                    "reduces to a nonzero constant",
+                )
         stuck = (
             f"path_sum: {left_n} and {right_n} path variable(s) left after reduction"
             if left_n or right_n
@@ -749,6 +762,37 @@ def compare_path_sums(
                 b,
             )
     return PathSumComparison("unknown", "path_sum: the canonical forms differ at no tried point")
+
+
+def _norm_nonzero(ps: PathSum) -> bool:
+    """Whether ``Sum_x |Sum_y [c(x, y) = 0] exp(2 pi i phase(x, y))|^2``, the squared norm of
+    the reduced, amplitude-free ``ps`` without its constant, reduces to a nonzero constant
+    with no path variable and no constraint left."""
+    if ps.amps:
+        return False
+    shift = 1 + max((*ps.boundary, *ps.path, *ps.phase.variables()), default=0)
+    twin = {v: v + shift for v in ps.path}
+
+    def moved(m: frozenset[int]) -> frozenset[int]:
+        return frozenset(twin.get(v, v) for v in m)
+
+    phase = ps.phase.copy()
+    for m, c in ps.phase.terms.items():
+        phase.add(moved(m), -c)
+    constraints = [*ps.constraints, *(frozenset(moved(m) for m in c) for c in ps.constraints)]
+    norm = PathSum(
+        (),
+        set(ps.boundary) | set(ps.path) | set(twin.values()),
+        phase,
+        Cyclo.rational(1),
+        0,
+        constraints,
+    )
+    with zero_indicators():
+        out = reduce(norm)
+    if out.is_zero or out.path or out.amps or any(out.constraints):
+        return False
+    return not out.phase.terms or set(out.phase.terms) == {frozenset()}
 
 
 def _compare_parity(
