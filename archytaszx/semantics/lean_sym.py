@@ -1360,27 +1360,21 @@ def geo_data(x: int, big_l: int, lst: Sequence[Fac]) -> tuple[IPoly, IPoly] | No
     return big_a, big_b
 
 
-@functools.lru_cache(maxsize=1 << 12)
-def _lin_all(p: IPoly) -> dict[int, IPoly | None] | None:
-    """For each variable ``x`` of ``p``, the first entry of ``ip_lin x p`` (None when that is
-    None); None when the monomials of ``p`` do not strictly increase."""
-    if not _strict(p):
-        return None
-    out: dict[int, list[tuple[tuple[int, ...], int]] | None] = {}
+def _lin_x(x: int, p: IPoly) -> IPoly | None:
+    """The first entry of ``ip_lin x p`` for ``p`` whose monomials strictly increase."""
+    out = []
     for m, c in p:
-        for x in set(m):
-            if m.count(x) > 1:
-                out[x] = None
-                continue
-            got = out.setdefault(x, [])
-            if got is not None and c:
-                mm = list(m)
-                mm.remove(x)
-                got.append((tuple(mm), c))
-    return {x: None if a is None else tuple(sorted(a)) for x, a in out.items()}
+        if x not in m:
+            continue
+        if m.count(x) > 1:
+            return None
+        if c:
+            out.append((tuple(y for k, y in enumerate(m) if k != m.index(x)), c))
+    return tuple(sorted(out))
 
 
-def _geo_am(x: int, k: int, big_l: int, lst: Sequence[Fac]) -> IPoly | None:
+@functools.lru_cache(maxsize=1 << 16)
+def _geo_am(x: int, k: int, big_l: int, lst: tuple[Fac, ...]) -> IPoly | None:
     """The first entry of :func:`geo_data` modulo ``k``; None when there is none."""
     big_a: IPoly = ()
     for f in reversed(lst):
@@ -1388,12 +1382,11 @@ def _geo_am(x: int, k: int, big_l: int, lst: Sequence[Fac]) -> IPoly | None:
             continue
         if not (dm_const(f[0]) and f[0][0] > 0 and big_l % f[0][0] == 0):
             return None
-        idx = _lin_all(f[1])
-        if idx is None:
+        if _strict(f[1]):
+            a = _lin_x(x, f[1])
+        else:
             lin = ip_lin(x, f[1])
             a = None if lin is None else lin[0]
-        else:
-            a = idx[x]
         if a is None:
             return None
         big_a = ip_add(big_a, ip_smul(big_l // f[0][0], a))
@@ -1541,15 +1534,19 @@ def x_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int,
     for j, f in enumerate(ds):
         if not (dm_const(f[0]) and f[0][0] > 0):
             continue
-        for i in sorted(pos[x] for x in ip_varset(f[1]) if x in pos):
+        vs = ip_varset(f[1])
+        for i in sorted(pos[x] for x in vs if x in pos):
             x, d = t[1][i]
             if d != f[0]:
+                continue
+            rgs = tuple(rng.get(y, labs.get(y)) for y in sorted(vs) if y != x)
+            if _xpin_val(x, d, f[1], rgs) is None:
                 continue
             e = _xpin_fast(rng, labs, x, d, ds[:j], f, ds[j + 1 :], ps)
             if e is not None:
                 rest = t[1][:i] + t[1][i + 1 :]
                 return (cm_mul(t[0], e[0]), rest, e[1], e[2]), (i, 20, j)
-    return elim_choice(t)
+    return elim_choice(t, (dd, pp))
 
 
 def _xpin_fast(
@@ -1564,13 +1561,30 @@ def _xpin_fast(
 ) -> tuple[CMon, tuple[Fac, ...], tuple[Fac, ...]] | None:
     """:func:`elim_xpin1` with ``rg_of`` read through dictionaries (the sums without
     duplicates, ``x`` absent from the pin's value)."""
-    lin = ip_lin(x, f[1])
+    vs = ip_varset(f[1])
+    val = _xpin_val(x, d, f[1], tuple(rng.get(y, labs.get(y)) for y in sorted(vs) if y != x))
+    if val is None:
+        return None
+    return (
+        of_q(1),
+        tuple(fac_sub(x, val, g) for g in (*pre, *post)),
+        tuple(fac_sub(x, val, g) for g in ps),
+    )
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _xpin_val(x: int, d: DMon, p: IPoly, rgs: tuple[DMon | None, ...]) -> IPoly | None:
+    """The value :func:`_xpin_fast` pins ``x`` to in the delta ``p`` of range ``d``, given the
+    ranges ``rgs`` of ``p``'s other variables in increasing order; None when it pins nothing."""
+    lin = ip_lin(x, p)
     if lin is None:
         return None
     s = ip_const(lin[0])
     if s not in (1, -1):
         return None
     v = pin_val(s, lin[1])
+    others = sorted(y for y in ip_varset(p) if y != x)
+    rg = dict(zip(others, rgs, strict=True))
     lo = hi = 0
     for m, c in v:
         if not m:
@@ -1578,7 +1592,7 @@ def _xpin_fast(
             continue
         if len(m) != 1 or m[0] == x:
             return None
-        dm = rng.get(m[0], labs.get(m[0]))
+        dm = rg.get(m[0])
         if dm is None or not (dm_const(dm) and dm[0] > 0):
             return None
         w = c * (dm[0] - 1)
@@ -1586,12 +1600,7 @@ def _xpin_fast(
     k = _ediv(lo, d[0]) * d[0]
     if not hi < k + d[0]:
         return None
-    val = ip_add(v, ip_c(-k))
-    return (
-        of_q(1),
-        tuple(fac_sub(x, val, g) for g in (*pre, *post)),
-        tuple(fac_sub(x, val, g) for g in ps),
-    )
+    return ip_add(v, ip_c(-k))
 
 
 def rx_hints(
@@ -2019,19 +2028,20 @@ def _c_try(
 
 def _c_pin(r: Sequence[tuple[int, int]], t: STm) -> Any:
     """Rule 7 at a delta of a sum's range that rule 20 then pins."""
-    names = [v for v, _ in t[1]]
+    counts = Counter(v for v, _ in t[1])
+    dd = _occ(t)[0]
     for i, (x, d) in enumerate(t[1]):
-        if names.count(x) != 1:
+        if counts[x] != 1:
             continue
-        rest = t[1][:i] + t[1][i + 1 :]
-        for j, f in enumerate(t[2]):
-            if f[0] != d or not fac_has(x, f):
+        for j in dd.get(x, ()):
+            f = t[2][j]
+            if f[0] != d:
                 continue
             got = _c_try(r, t, i, 7, j)
             if got is None or got[0][2][j] == f:
                 continue
             g = got[0][2][j]
-            rg = rg_loc(r, rest, x, g)
+            rg = rg_loc(r, t[1], x, g)
             if elim_xpin1(rg, x, d, t[2][:j], g, t[2][j + 1 :], t[3]) is not None:
                 return got
     return None
@@ -3311,15 +3321,23 @@ def canon_hint(t: STm) -> int:
     return (1 << len(r[2])) - 1
 
 
-def elim_choice(t: STm) -> tuple[STm, tuple[int, int, int]] | None:
+def elim_choice(
+    t: STm, occ: tuple[dict[int, list[int]], set[int]] | None = None
+) -> tuple[STm, tuple[int, int, int]] | None:
     """``elim_step`` with its choice as ``elimStepH`` reads it: sum index, rule (0 unused,
     1 delta, 2 characters, 3 gcd, 4 split) and delta index. Only the deltas reading a variable
-    are tried for it (a delta without it pins, divides and splits nothing)."""
-    dd, pp = _occ(t)
+    are tried for it (a delta without it pins, divides and splits nothing). ``occ`` is
+    :func:`_occ` of ``t`` when known."""
+    dd, pp = occ or _occ(t)
     names = [y for y, _ in t[1]]
+    counts = Counter(names)
     ds, ps = t[2], t[3]
+    pm: dict[int, list[DMon]] = {}
+    for g in ps:
+        for v in ip_varset(g[1]):
+            pm.setdefault(v, []).append(g[0])
     for i, (x, d) in enumerate(t[1]):
-        if names.count(x) > 1:
+        if counts[x] > 1:
             continue
         js = dd.get(x, [])
         e, r, j = None, 0, 0
@@ -3328,7 +3346,7 @@ def elim_choice(t: STm) -> tuple[STm, tuple[int, int, int]] | None:
         if e is None:
             mods = [ds[k][0] for k in js]
             if x in pp:
-                mods += [g[0] for g in ps if fac_has(x, g)]
+                mods += pm.get(x, [])
             for j in js:
                 fm = ds[j][0]
                 if not all(dm_dvd(m, fm) for m in mods):
