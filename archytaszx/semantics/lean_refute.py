@@ -64,6 +64,7 @@ from archytaszx.semantics.lean_subst import (
 )
 
 K = "(by decide +kernel)"
+PERM = f"(perm_of_permB _ _ {K})"
 MAX_ASSIGNMENTS = 4096
 MAX_POINTS = 16
 BRUTE_LIMIT = 256
@@ -83,6 +84,8 @@ ELIM_DESCENT = True
 DESC_MAX = 300_000
 # Steps per `schedR` check between written factor lists of a residue chain.
 SCHED_CHUNK = 16
+# Leaves per `decide +kernel` theorem of a leaf check.
+LEAF_CHUNK = 16
 PT_DENSE_MIN = 16
 
 REFUTE_IMPORTS = (
@@ -1848,7 +1851,7 @@ class _Refuter:
         if sorted(bnd) != sorted(self.b.net.bnd):
             raise NetUnsupported("the diagrams have different boundaries")
         sq0, sq1 = self.sqw_list(self.a.net), self.sqw_list(self.b.net)
-        k0, k1 = _kw(sq0), _kw(sq1)
+        k0, k1 = _kw_val(_kw_nf(sq0)), _kw_val(_kw_nf(sq1))
         s0, s1 = self.at_point(self.s0), self.at_point(self.s1)
         if self.sparse_all:
             self.lmul = _root_factor([s0 * k0, s1 * k1])
@@ -2200,15 +2203,21 @@ class _Refuter:
         dim: str,
         packed: bool = False,
         gen: Mapping[int, str] | None = None,
+        uniform: bool = False,
     ) -> list[str]:
         """Each residue factor a definition (`packed` as `_rfac` packs, leaf `i` with the table
         `gen[i]` when given), `{tag}S{k}` the steps from `k` on, each with the names `{tag}I{k}`
         of the factors it sums, each step's `elimR` over them a `decide +kernel` theorem of its
         own, `{tag}M{j}` the factor list after `j * SCHED_CHUNK` steps, `{tag}K{j}` its
         `schedR` through the next `SCHED_CHUNK` steps by `schedR_cons` with `rfl`, and `CH{tag}`
-        by `schedR_chain`."""
+        by `schedR_chain`; when `uniform` (every label of dimension index 0) the steps
+        over the constant dimension and `CH{tag}` through `dim_uniform`."""
         leaves, steps, _final = plan
         p = self.p
+        full = dim
+        if uniform and dim.endswith(".dim"):
+            dim = f"(fun _ => {dim[:-4]}.dimv 0)"
+        self.__dict__.setdefault("_res_dim", {})[tag] = dim
         out: list[str] = []
         scopes: dict[str, tuple[int, ...]] = {}
         gen = gen or {}
@@ -2298,14 +2307,17 @@ class _Refuter:
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}K{j} : schedR {ms[j]} {tag}S{a} "
                 f"FN{tag} :={body}{')' * (b - a)}"
             )
+        chain = f"schedR_chain {p} {dim} {tag}S0 L{tag} FN{tag} {tag}K0 {tag}A0"
+        if dim != full:
+            chain = f"by\n  rw [dim_uniform {full[:-4]} (by decide +kernel)]\n  exact {chain}"
         out.append(
-            f"theorem CH{tag} : chainR {p} {dim} L{tag} ST{tag} FN{tag} = true :=\n"
-            f"  schedR_chain {p} {dim} {tag}S0 L{tag} FN{tag} {tag}K0 {tag}A0"
+            f"theorem CH{tag} : chainR {p} {full} L{tag} ST{tag} FN{tag} = true :=\n  {chain}"
         )
         return out
 
     def scope_proof(self, tag: str, net: str, dim: str) -> str:
         """`scopesR` of the residue chain ``tag`` over ``net``'s boundary by `scopesR_sched`."""
+        dim = self.__dict__.get("_res_dim", {}).get(tag, dim)
         return (
             f"(scopesR_sched {self.p} {dim} {net}.bnd {tag}S0 L{tag} FN{tag} {tag}K0 {tag}A0 "
             "(by decide +kernel))"
@@ -2320,12 +2332,15 @@ class _Refuter:
         atom: tuple[int, int] | None = None,
         net: str | None = None,
         vleaves: Mapping[int, tuple[str, str, str]] | None = None,
+        dimf: str | None = None,
     ) -> list[str]:
         """`Q{tag}` the leaf check of `eval_res` (`eval_resG` when `tables`, `eval_resA` at the
-        root and inverse ``atom``) over the network ``net`` (default ``tag``), `H{tag}{k}` its
-        `all` over the leaves from `k` on, one `decide +kernel` leaf per theorem through
-        `zipAll_drop`; leaf `k` of ``vleaves`` (node text, closed form, scope text) by
-        `leafV_of` with its definition by `rfl`."""
+        root and inverse ``atom``; `leafRD` over the dimension function ``dimf`` when given)
+        over the network ``net`` (default ``tag``), `H{tag}{k}` its `all` over the leaves from
+        `k` on: with `leafRD` `LEAF_CHUNK` leaves per `decide +kernel` theorem through
+        `zipAll_dropN`, otherwise one leaf per theorem through `zipAll_drop`, leaf `k` of
+        ``vleaves`` (node text, closed form, scope text) by `leafV_of` with its definition by
+        `rfl`."""
         M, p, w = self.M, self.p, self.w
         net = net or tag
         if tables:
@@ -2336,7 +2351,10 @@ class _Refuter:
         wt = f"{w}"
         if atom is not None:
             chk, wt = "leafRA", f"{w} {atom[0]} {atom[1]}"
-        q = f"fun q => {chk} {env}.shape {M} Pt Ct {p} {wt} {net}.bnd σ0 {arg}"
+        shape = f"{env}.shape"
+        if dimf is not None and chk == "leafR":
+            chk, shape = "leafRD", f"{env}.shape {dimf}"
+        q = f"fun q => {chk} {shape} {M} Pt Ct {p} {wt} {net}.bnd σ0 {arg}"
         out = [f"/-- The leaf check of {tag}. -/\nnoncomputable def Q{tag} : {ty} → Bool := {q}"]
 
         def head(k: int) -> str:
@@ -2344,18 +2362,27 @@ class _Refuter:
 
         out.append(f"theorem H{tag}{n} : {head(n)} := by decide +kernel")
         vleaves = vleaves or {}
-        for k in range(n - 1, -1, -1):
-            one = "(by decide +kernel)"
-            if k in vleaves:
-                node, nf, sc = vleaves[k]
-                one = (
-                    f"(take1_of _ _ _ {k} ({node} : Node) ({tag}a{k}, .v {nf}) rfl rfl\n    "
-                    f"(leafV_of {env}.shape {M} Pt Ct {p} {w} {net}.bnd σ0 {node} {tag}a{k} {nf} "
-                    f"(by decide +kernel) {sc} rfl))"
+        c = LEAF_CHUNK if chk == "leafRD" else 1
+        for a in reversed(range(0, n, c)):
+            b = min(n, a + c)
+            if c > 1 and not any(k in vleaves for k in range(a, b)):
+                out.append(
+                    f"theorem H{tag}{a} : {head(a)} :=\n  zipAll_dropN _ _ _ {a} {b - a} "
+                    f"(by decide +kernel) H{tag}{b}"
                 )
-            out.append(
-                f"theorem H{tag}{k} : {head(k)} :=\n  zipAll_drop _ _ _ {k} {one} H{tag}{k + 1}"
-            )
+                continue
+            for k in range(b - 1, a - 1, -1):
+                one = "(by decide +kernel)"
+                if k in vleaves:
+                    node, nf, sc = vleaves[k]
+                    one = (
+                        f"(take1_of _ _ _ {k} ({node} : Node) ({tag}a{k}, .v {nf}) rfl rfl\n    "
+                        f"(leafV_of {env}.shape {M} Pt Ct {p} {w} {net}.bnd σ0 {node} {tag}a{k} "
+                        f"{nf} (by decide +kernel) {sc} rfl))"
+                    )
+                out.append(
+                    f"theorem H{tag}{k} : {head(k)} :=\n  zipAll_drop _ _ _ {k} {one} H{tag}{k + 1}"
+                )
         return out
 
     def source_res(
@@ -2388,6 +2415,7 @@ class _Refuter:
         binders = _join(out.binders, out.hyps)
         M, p, w = self.M, self.p, self.w
         dim = f"{env}.shape.dim"
+        uni = not any(self.out.labs.values())
         xs = f"[{self.out.sc.text(Rt(self.root))}]" if self.root else "[]"
         dense = self.dense_keys()
         pt = ", ".join(
@@ -2520,7 +2548,7 @@ class _Refuter:
                     ("rr", "hui'", (u2, ui2), self.plans2[i][1]),
                 ):
                     rtag = tag if pre == "r" else f"R{tag}"
-                    decls += self.res_decls(rtag, pl, dim)
+                    decls += self.res_decls(rtag, pl, dim, uniform=uni)
                     decls += self.leaf_decls(rtag, env, n_leaves, False, at, tag)
                     body.append(
                         f"  have {pre}{i} := eval_resA {env}.shape {M} Pt Ct {p} {w} {at[0]} "
@@ -2540,7 +2568,7 @@ class _Refuter:
                     for k, (n, f, nf) in enumerate(zip(lnet.nodes, plan[0], vs, strict=True))
                     if nf is not None
                 }
-                decls += self.res_decls(tag, plan, dim, gen=gen)
+                decls += self.res_decls(tag, plan, dim, gen=gen, uniform=uni)
                 gs = [f".v {v}" if v is not None else g for g, v in zip(gs, vs, strict=True)]
                 if any(g is not None for g in gs):
                     items = ", ".join(".plain" if g is None else f"({g})" for g in gs)
@@ -2558,14 +2586,20 @@ class _Refuter:
                         f"  have r{i} := {wide(M, 'eval_resG')} {env}.shape {M} Pt Ct {p} {w} "
                         f"(by norm_num) hw1 (by norm_num) {bound(M)}{tag} σ0 L{tag} G{tag} {K} "
                         f"H{tag}0 "
-                        f"ST{tag} FN{tag} {K} CH{tag} {self.scope_proof(tag, tag, dim)} {K} {K}"
+                        f"ST{tag} FN{tag} {PERM} CH{tag} {self.scope_proof(tag, tag, dim)} {K} {K}"
                     )
                 else:
-                    decls += self.leaf_decls(tag, env, len(plan[0]), False)
+                    dimf = f"(fun _ => {env}.shape.dimv 0)" if uni else None
+                    decls += self.leaf_decls(tag, env, len(plan[0]), False, dimf=dimf)
+                    hl = f"H{tag}0"
+                    if uni:
+                        hl = (
+                            f"(leafR_D _ _ _ _ _ _ _ _ _ (dim_uniform {env}.shape {K}) _ _ H{tag}0)"
+                        )
                     body.append(
                         f"  have r{i} := {wide(M, 'eval_res')} {env}.shape {M} Pt Ct {p} {w} "
-                        f"(by norm_num) hw1 (by norm_num) {bound(M)}{tag} σ0 L{tag} {K} H{tag}0 "
-                        f"ST{tag} FN{tag} {K} CH{tag} {self.scope_proof(tag, tag, dim)} {K} {K}"
+                        f"(by norm_num) hw1 (by norm_num) {bound(M)}{tag} σ0 L{tag} {K} {hl} "
+                        f"ST{tag} FN{tag} {PERM} CH{tag} {self.scope_proof(tag, tag, dim)} {K} {K}"
                     )
             else:
                 more, term = sym_decls(self, tag, lnet, plan, env, unbnd)
@@ -2598,15 +2632,16 @@ class _Refuter:
                 f"{_ints(vecs[1])} ?_ ?_ {K}"
             )
         for (tag, sq, _plan), hf in zip([nets[0], nets[-1]], hfs, strict=True):
+            o, den = _kw_nf(sq)
             body += [
                 (
-                    f"  · rw [KW, show sqLW {env}.shape Qt {tag} = {_quads(sq)} from "
-                    "by decide +kernel]"
+                    f"  · rw [KW_nf {env}.shape Qt {tag} {_ints_nat(o)} {_nat_lit(den)} "
+                    "(by decide +kernel)]"
                 ),
                 (
-                    "    simp only [List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, "
-                    "cvz, pow_zero, pow_one, mul_one, Nat.cast_one, inv_one] <;> (try push_cast) "
-                    f"<;> {hf}"
+                    "    simp only [rtInv, List.map_cons, List.map_nil, List.prod_cons, "
+                    "List.prod_nil, cvz, pow_zero, pow_one, mul_one, Nat.cast_one, inv_one] <;> "
+                    f"(try push_cast) <;> {hf}"
                 ),
             ]
         theorem = (
@@ -3323,6 +3358,25 @@ def _kw(sq: Sequence[tuple[int, int, int, int]]) -> sp.Expr:
     return sp.Mul(*(Inv(Rt(d)) ** c * sp.Rational(1, q) ** k for d, c, q, k in sq))
 
 
+def _kw_nf(sq: Sequence[tuple[int, int, int, int]]) -> tuple[list[int], int]:
+    """Mirror of `kwNF`: the unpaired roots and the denominator of a `sqLW` list."""
+    o: list[int] = []
+    den = 1
+    for d, c, q, k in sq:
+        den = den * d ** (c // 2) * q**k
+        if c % 2 and d in o:
+            o.remove(d)
+            den *= d
+        elif c % 2:
+            o.insert(0, d)
+    return o, den
+
+
+def _kw_val(nf: tuple[list[int], int]) -> sp.Expr:
+    """The value of `rtInv o * D⁻¹` for ``nf = (o, D)``."""
+    return sp.Mul(*(Inv(Rt(d)) for d in nf[0])) * sp.Rational(1, nf[1])
+
+
 def _coeff_list(f: sp.Poly, scale: int) -> list[int]:
     """The coefficients of scale f, constant first, as integers."""
     out = [0] * (f.degree() + 1) if not f.is_zero else []
@@ -3483,10 +3537,6 @@ def _ptree(f: Any, dim: Callable[[int], int]) -> Any:
 def _anon(parts: str) -> str:
     """The proof of a list predicate ending in `True` from its comma-separated parts."""
     return f"⟨{parts}, trivial⟩" if parts else "trivial"
-
-
-def _quads(xs: Sequence[tuple[int, int, int, int]]) -> str:
-    return "[" + ", ".join(f"({a}, {b}, {c}, {d})" for a, b, c, d in xs) + "]"
 
 
 def _nat_lit(v: int) -> str:

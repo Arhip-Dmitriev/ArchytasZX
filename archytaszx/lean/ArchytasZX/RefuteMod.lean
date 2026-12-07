@@ -364,6 +364,62 @@ def sqLW (E : Shape) (Q : ℕ → ℕ) (N : Net) : List (ℕ × ℕ × ℕ × �
 noncomputable def KW (E : Shape) (Q : ℕ → ℕ) (N : Net) : ℂ :=
   ((sqLW E Q N).map fun t => (rt t.1)⁻¹ ^ t.2.1 * ((t.2.2.1 : ℂ))⁻¹ ^ t.2.2.2).prod
 
+/-- The unpaired roots `√d` and the denominator of a `sqLW` list, from the roots `o` and the
+denominator `D` so far; two factors `(√d)⁻¹` pair to `d⁻¹`. -/
+def kwAcc : List (ℕ × ℕ × ℕ × ℕ) → List ℕ → ℕ → List ℕ × ℕ
+  | [], o, D => (o, D)
+  | (d, c, q, k) :: t, o, D =>
+    if c % 2 = 0 then kwAcc t o (D * d ^ (c / 2) * q ^ k)
+    else if d ∈ o then kwAcc t (o.erase d) (D * d ^ (c / 2) * q ^ k * d)
+    else kwAcc t (d :: o) (D * d ^ (c / 2) * q ^ k)
+
+/-- The unpaired roots and the denominator of a `sqLW` list. -/
+def kwNF (sq : List (ℕ × ℕ × ℕ × ℕ)) : List ℕ × ℕ := kwAcc sq [] 1
+
+/-- The product of `(√d)⁻¹` over `o`. -/
+noncomputable def rtInv (o : List ℕ) : ℂ := (o.map fun d => (rt d)⁻¹).prod
+
+theorem rt_inv_pow (d c : ℕ) :
+    (rt d)⁻¹ ^ c = (rt d)⁻¹ ^ (c % 2) * (((d ^ (c / 2) : ℕ) : ℂ))⁻¹ := by
+  conv_lhs => rw [← Nat.div_add_mod c 2, pow_add, pow_mul, inv_pow (rt d) 2, rt_sq']
+  push_cast
+  ring
+
+theorem kwAcc_val : ∀ (sq : List (ℕ × ℕ × ℕ × ℕ)) (o : List ℕ) (D : ℕ),
+    rtInv o * ((D : ℂ))⁻¹ *
+        (sq.map fun t => (rt t.1)⁻¹ ^ t.2.1 * ((t.2.2.1 : ℂ))⁻¹ ^ t.2.2.2).prod =
+      rtInv (kwAcc sq o D).1 * (((kwAcc sq o D).2 : ℂ))⁻¹
+  | [], o, D => by simp [kwAcc]
+  | (d, c, q, k) :: t, o, D => by
+    have ih := kwAcc_val t
+    set P := (t.map fun t => (rt t.1)⁻¹ ^ t.2.1 * ((t.2.2.1 : ℂ))⁻¹ ^ t.2.2.2).prod
+    rw [List.map_cons, List.prod_cons, rt_inv_pow d c]
+    simp only [kwAcc]
+    split_ifs with h1 h2
+    · rw [← ih, h1]
+      push_cast
+      ring
+    · rw [← ih, show c % 2 = 1 by omega]
+      have hp : rtInv o = (rt d)⁻¹ * rtInv (o.erase d) :=
+        (List.prod_map_erase (fun d => (rt d)⁻¹) h2).symm
+      have hs : (rt d)⁻¹ * (rt d)⁻¹ = ((d : ℂ))⁻¹ := by rw [← mul_inv, rt_sq]
+      rw [hp]
+      push_cast
+      linear_combination (rtInv (o.erase d) * ((D : ℂ))⁻¹ * (((d : ℂ) ^ (c / 2)))⁻¹ *
+        ((q : ℂ))⁻¹ ^ k * P) * hs
+    · rw [← ih, show c % 2 = 1 by omega]
+      simp only [rtInv, List.map_cons, List.prod_cons]
+      push_cast
+      ring
+
+theorem KW_nf (E : Shape) (Q : ℕ → ℕ) (N : Net) (o : List ℕ) (D : ℕ)
+    (h : kwNF (sqLW E Q N) = (o, D)) : KW E Q N = rtInv o * ((D : ℂ))⁻¹ := by
+  unfold kwNF at h
+  have := kwAcc_val (sqLW E Q N) [] 1
+  rw [h] at this
+  rw [KW, ← this]
+  simp [rtInv]
+
 theorem prodVal_W (E : Env) (M : ℕ) (gs : List ℝ) (P : ℕ → ℕ → ℕ × List ℤ)
     (C : ℕ → ℕ → Terms) (Q : ℕ → ℕ) (keys ckeys : List (ℕ × ℕ)) (fs : List ℕ) (hM : 0 < M)
     (hph : PhOK E M gs P keys) (hco : CoefOK E M (gs.map ex) C Q ckeys)
@@ -1679,6 +1735,21 @@ theorem schedR_cons (l : ℕ) (new : RFac) (ins : List RFac) (st : List (ℕ × 
 theorem schedR_eq (Fs Fs' : List RFac) (st : List (ℕ × RFac × List RFac)) (final : List RFac)
     (h : Fs = Fs') (h2 : schedR Fs' st final) : schedR Fs st final := h ▸ h2
 
+theorem dim_uniform (S : Shape) (h : S.labs.all (fun p => p.2 == 0) = true) :
+    S.dim = fun _ => S.dimv 0 := by
+  funext l
+  suffices hs : ∀ L : List (ℕ × ℕ), L.all (fun p => p.2 == 0) = true → (L.lookup l).getD 0 = 0 by
+    simp only [Shape.dim, hs _ h]
+  intro L hL
+  induction L with
+  | nil => rfl
+  | cons p L ih =>
+    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at hL
+    simp only [List.lookup]
+    split
+    · simp [hL.1]
+    · exact ih hL.2
+
 theorem elimR_filter (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac) :
     elimR p D l (Fs.filter fun F => F.scope.contains l) new = elimR p D l Fs new := by
   simp only [elimR, List.filter_filter, Bool.and_self]
@@ -2031,6 +2102,79 @@ theorem zipAll_drop {α β : Type*} (g : α × β → Bool) (ns : List α) (ls :
   generalize ns.drop k = A at *
   generalize ls.drop k = B at *
   rcases A with _ | ⟨a, as⟩ <;> rcases B with _ | ⟨b, bs⟩ <;> simp_all
+
+/-- The mask with the bits `l`. -/
+def rpBits : List ℕ → ℕ
+  | [] => 0
+  | x :: xs => rpBits xs ||| 2 ^ x
+
+theorem testBit_rpBits (y : ℕ) : ∀ l : List ℕ, (rpBits l).testBit y = true ↔ y ∈ l
+  | [] => by simp [rpBits]
+  | x :: xs => by
+    simp only [rpBits, Nat.testBit_or, Nat.testBit_two_pow, Bool.or_eq_true,
+      testBit_rpBits y xs, decide_eq_true_eq, List.mem_cons]
+    tauto
+
+/-- `l` has no repeated entry and none among the bits of `m`. -/
+def rpNodup : List ℕ → ℕ → Bool
+  | [], _ => true
+  | x :: xs, m => !m.testBit x && rpNodup xs (m ||| 2 ^ x)
+
+theorem rpNodup_ok : ∀ (l : List ℕ) (m : ℕ), rpNodup l m = true →
+    l.Nodup ∧ ∀ x ∈ l, m.testBit x = false
+  | [], _, _ => by simp
+  | x :: xs, m, h => by
+    simp only [rpNodup, Bool.and_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨h1, h2⟩ := rpNodup_ok xs _ h.2
+    refine ⟨List.nodup_cons.2 ⟨fun hx => ?_, h1⟩, ?_⟩
+    · have := h2 x hx
+      simp [Nat.testBit_or, Nat.testBit_two_pow] at this
+    · intro y hy
+      rcases List.mem_cons.1 hy with rfl | hy
+      · exact h.1
+      · have := h2 y hy
+        simp only [Nat.testBit_or, Bool.or_eq_false_iff] at this
+        exact this.1
+
+/-- `a` is a permutation of `b`, checked by masks. -/
+def permB (a b : List ℕ) : Bool :=
+  a.length == b.length && rpNodup a 0 && a.all (rpBits b).testBit
+
+theorem perm_of_permB (a b : List ℕ) (h : permB a b = true) : a.Perm b := by
+  simp only [permB, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+  obtain ⟨⟨hl, ha⟩, hs⟩ := h
+  have hsub : a ⊆ b := fun x hx => (testBit_rpBits x b).1 (hs x hx)
+  exact ((rpNodup_ok a 0 ha).1.subperm hsub).perm_of_length_le (by omega)
+
+theorem zip_drop'{α β : Type*} : ∀ (c : ℕ) (A : List α) (B : List β),
+    (A.zip B).drop c = (A.drop c).zip (B.drop c)
+  | 0, _, _ => rfl
+  | _ + 1, [], _ => by simp
+  | _ + 1, _ :: _, [] => by simp
+  | c + 1, _ :: A, _ :: B => by simp [zip_drop' c A B]
+
+theorem zipAll_dropN {α β : Type*} (g : α × β → Bool) (ns : List α) (ls : List β) (k c : ℕ)
+    (h1 : (((ns.drop k).zip (ls.drop k)).take c).all g = true)
+    (h2 : ((ns.drop (k + c)).zip (ls.drop (k + c))).all g = true) :
+    ((ns.drop k).zip (ls.drop k)).all g = true := by
+  rw [show ns.drop (k + c) = (ns.drop k).drop c by simp [List.drop_drop, Nat.add_comm],
+    show ls.drop (k + c) = (ls.drop k).drop c by simp [List.drop_drop, Nat.add_comm],
+    ← zip_drop'] at h2
+  rw [← List.take_append_drop c ((ns.drop k).zip (ls.drop k)), List.all_append, h1, h2]
+  rfl
+
+/-- `leafR` with the dimension function `D` in place of `S.dim`. -/
+def leafRD (S : Shape) (D : ℕ → ℕ) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U : List ℕ) (σ : ℕ → ℕ) (n : Node) (F : RFac) : Bool :=
+  (n.outs ++ n.ins).all (fun x => F.scope.contains x || U.contains x) &&
+    (assigns D F.scope).all fun τ => F.at τ == tmN p w M (valW S M P C (pin U σ τ) n)
+
+theorem leafR_D (S : Shape) (D : ℕ → ℕ) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U : List ℕ) (σ : ℕ → ℕ) (hD : S.dim = D) (ns : List Node) (ls : List RFac)
+    (h : (ns.zip ls).all (fun q => leafRD S D M P C p w U σ q.1 q.2) = true) :
+    (ns.zip ls).all (fun q => leafR S M P C p w U σ q.1 q.2) = true := by
+  subst hD
+  exact h
 
 /-- The first entry of the zip of `ns` and `ls` from `k` on, from their entries at `k`. -/
 theorem take1_of {α β : Type*} (g : α × β → Bool) (ns : List α) (ls : List β) (k : ℕ) (a : α)
