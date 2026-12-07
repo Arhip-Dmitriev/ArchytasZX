@@ -1295,21 +1295,31 @@ def _net_side(
             table, zero, extra, mag, mag_k = _weights(nid, node, _dense_ok(nid, 1 << k))
             if (any(zero) or extra) and amp is None:
                 raise PathSumUnsupported(f"node {nid!r} has weights of different magnitudes")
-        else:
+        big = not weighted and (1 << k) > DENSE_MAX
+        if not weighted and not big:
             table = _turns_table(nid, node, _dense_ok(nid, 1 << k))
         legless = kind == ".Z" and not legs
         if kind == ".Z" and legs:
             as_ = [anchor[("z", nid, j)] for j in range(k)]
             anchor_vars = [dig[a][j] for j, a in enumerate(as_)]
-            poly, ts = _table_poly(anchor_vars, table, m)
         else:
             ys = own_ys[nid]
             anchor_vars = ys
-            poly, ts = _table_poly(ys, table, m)
+        ts: list[int] = []
+        if big:
+            poly, r_text, s_text = _expr_poly(nid, node, k, anchor_vars, m)
+            body = f"((uval ({r_text} : UPoly) v + spv ({s_text} : List (ℕ × ℤ)) v : ℤ) : ℝ)"
+            phok = (
+                f"(phOK_of_expr {m} (by norm_num) _ {DK} {poly} ({r_text} : UPoly) "
+                f"({s_text} : List (ℕ × ℤ)) {DK} _ (fun v => rfl) {DK})"
+            )
+        else:
+            poly, ts = _table_poly(anchor_vars, table, m)
+            body = f"(({ts} : List ℕ).getD v 0 : ℕ)"
         ph = 0
         shared = False
-        if any(ts) or weighted:
-            vec = (f"(({ts} : List ℕ).getD v 0 : ℕ)", m)
+        if big or any(ts) or weighted:
+            vec = (body, m)
             want = (prefer or {}).get(nid)
             if (
                 want is not None
@@ -1325,18 +1335,31 @@ def _net_side(
         nodes.append(f"⟨{kind}{'W' if weighted else ''}, {os_}, {is_}, {k}, {ph}⟩")
         if kind == ".Z" and legs:
             frag = f"zFragD digL {as_} {legs} {poly}"
-            proof = (
-                f"z_frag_dig {common} {k} rfl {DK} {DK} {as_} rfl {DK} "
-                f"{legs[0]} {DK} {m} (by norm_num) {poly} {ts_text} (fun v => rfl) "
-                f"{DK} {DK} {DK}"
-            )
+            if big:
+                proof = (
+                    f"z_frag_digP {common} {k} rfl {DK} {DK} {as_} rfl {DK} "
+                    f"{legs[0]} {DK} {m} {poly} {phok} {DK} {DK}"
+                )
+            else:
+                proof = (
+                    f"z_frag_dig {common} {k} rfl {DK} {DK} {as_} rfl {DK} "
+                    f"{legs[0]} {DK} {m} (by norm_num) {poly} {ts_text} (fun v => rfl) "
+                    f"{DK} {DK} {DK}"
+                )
         else:
             frag = f"xFragD {m} {1 << k} {k} digL {poly} {ys} {os_} {is_}"
-            proof = (
-                f"x_frag_dig {common} {k} rfl {DK} {DK} {ys} rfl {DK} "
-                f"{DK} {m} {1 << k} {m >> k} (by norm_num) (by norm_num) (by norm_num) "
-                f"{poly} {ts_text} (fun v => rfl) {DK} {DK}"
-            )
+            if big:
+                proof = (
+                    f"x_frag_digP {common} {k} rfl {DK} {DK} {ys} rfl {DK} "
+                    f"{DK} {m} {1 << k} {m >> k} (by norm_num) (by norm_num) (by norm_num) "
+                    f"{poly} {phok} {DK}"
+                )
+            else:
+                proof = (
+                    f"x_frag_dig {common} {k} rfl {DK} {DK} {ys} rfl {DK} "
+                    f"{DK} {m} {1 << k} {m >> k} (by norm_num) (by norm_num) (by norm_num) "
+                    f"{poly} {ts_text} (fun v => rfl) {DK} {DK}"
+                )
             k_inv += k * len(legs)
         if legless:
             proof = f"(val_z_legless E σ _ rfl rfl rfl).trans ({proof})"
@@ -1487,6 +1510,11 @@ def _table_modulus(diagram: Diagram) -> int:
             k = _bits(diagram, ref)
         else:
             k = _phase_bits(nid, node)
+        if not node.phase.is_weighted and (1 << k) > DENSE_MAX:
+            rule, entries = _phase_expr(nid, node, k)
+            for _, t in rule + entries:
+                out = math.lcm(out, t.denominator)
+            continue
         table = (
             _weights(nid, node, _dense_ok(nid, 1 << k))[0]
             if node.phase.is_weighted
@@ -1495,6 +1523,98 @@ def _table_modulus(diagram: Diagram) -> int:
         for t in table:
             out = math.lcm(out, Fraction(t % 1).denominator)
     return out
+
+
+EXPR_TERMS_MAX = 1 << 16
+"""The most terms of a phase polynomial expanded from a phase expression."""
+
+
+def _phase_expr(
+    nid: object, node: Any, k: int
+) -> tuple[list[tuple[int, Fraction]], list[tuple[int, Fraction]]]:
+    """The phase of an unweighted node on 2^k in turns: its rule as (exponent, coefficient)
+    pairs in the index, and its entries as (index, value) pairs."""
+    from archytaszx.algebra.phase import INDEX
+
+    phase = node.phase
+    if phase is None:
+        return [], []
+    rule: list[tuple[int, Fraction]] = []
+    if phase.stored_rule is not None:
+        expr = sp.expand(phase.stored_rule.to_sympy_turns())
+        if expr.free_symbols - {INDEX}:
+            raise PathSumUnsupported(f"node {nid!r} has a symbolic phase rule")
+        poly = sp.Poly(expr, INDEX)
+        for (e,), c in sorted(poly.terms()):
+            if not c.is_Rational:
+                raise PathSumUnsupported(f"node {nid!r} has a phase rule {expr}")
+            rule.append((int(e), Fraction(int(c.p), int(c.q))))
+    entries = []
+    for i, ph in sorted(phase._entries.items()):
+        t = ph.to_sympy_turns()
+        if not t.is_Rational or not 0 < i < 1 << k:
+            raise PathSumUnsupported(f"node {nid!r} has a phase entry {t} at {i}")
+        entries.append((i, Fraction(int(t.p), int(t.q))))
+    return rule, entries
+
+
+def _expr_poly(nid: object, node: Any, k: int, ds: list[int], m: int) -> tuple[str, str, str]:
+    """The phase of an unweighted node on 2^k expanded over its digit variables ``ds`` (each
+    index ``Σ 2^j x_j``, ``x_j^2 = x_j``) as a Poly literal in units of 1 / m, with its rule
+    and entries as ``UPoly`` and entry-list literals in units of 1 / m."""
+    rule, entries = _phase_expr(nid, node, k)
+
+    def units(t: Fraction) -> int:
+        v = t * m
+        if v.denominator != 1:
+            raise PathSumUnsupported(f"a phase {t} off the 1/{m} grid")
+        return int(v)
+
+    def mul(
+        a: dict[frozenset[int], int], b: dict[frozenset[int], int]
+    ) -> dict[frozenset[int], int]:
+        out: dict[frozenset[int], int] = {}
+        for ma, ca in a.items():
+            for mb, cb in b.items():
+                mo = ma | mb
+                out[mo] = (out.get(mo, 0) + ca * cb) % m
+                if len(out) > EXPR_TERMS_MAX:
+                    raise PathSumUnsupported(f"node {nid!r} expands to too many phase terms")
+        return {mo: c for mo, c in out.items() if c}
+
+    total: dict[frozenset[int], int] = {}
+
+    def add(q: dict[frozenset[int], int], c: int) -> None:
+        for mo, v in q.items():
+            total[mo] = (total.get(mo, 0) + c * v) % m
+
+    lin = {frozenset([x]): (1 << j) % m for j, x in enumerate(ds)}
+    rs, ss = [], []
+    for e, t in rule:
+        c = units(t)
+        rs.append((e, c))
+        q: dict[frozenset[int], int] = {frozenset(): 1}
+        for _ in range(e):
+            q = mul(lin, q)
+        add(q, c)
+    for i, t in entries:
+        c = units(t)
+        ss.append((i, c))
+        q = {frozenset(): 1}
+        for j, x in enumerate(ds):
+            bit = {frozenset([x]): 1} if i >> j & 1 else {frozenset(): 1, frozenset([x]): m - 1}
+            q = mul(bit, q)
+        add(q, c)
+    terms = [
+        (sorted(mo), c)
+        for mo, c in sorted(total.items(), key=lambda t: (len(t[0]), sorted(t[0])))
+        if c % m
+    ]
+    if len(terms) > EXPR_TERMS_MAX:
+        raise PathSumUnsupported(f"node {nid!r} expands to too many phase terms")
+    r_text = "[" + ", ".join(f"({e}, {c})" for e, c in rs) + "]"
+    s_text = "[" + ", ".join(f"({i}, {c})" for i, c in ss) + "]"
+    return _poly_text(terms), r_text, s_text
 
 
 def _weights_text(side: _NetSide) -> str:

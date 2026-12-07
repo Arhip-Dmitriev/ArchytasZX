@@ -432,15 +432,228 @@ theorem mem_eqCons_iff (τ : ℕ → ZMod 2) (xs ys : List ℕ) (h : xs.length =
     rw [H i hi.1]
     exact z2_add_self _
 
-theorem z_frag_dig (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
+/-- `ex (φ v)` equals `ex` of `P / M` at the digits of `v` on `ds`, for every `v < 2^|ds|`. -/
+def PhOK (M : ℕ) (ds : List ℕ) (P : Poly) (φ : ℕ → ℝ) : Prop :=
+  ∀ v < 2 ^ ds.length, ex ((pn (setBits ds v fun _ => 0) P : ℝ) / M) = ex (φ v)
+
+theorem phOK_of_table (M : ℕ) (hM : 0 < M) (ds : List ℕ) (P : Poly) (ts : List ℕ) (φ : ℕ → ℝ)
+    (hph : ∀ v, φ v = ((ts.getD v 0 : ℕ) : ℝ) / M) (htab : tableOK M ds P ts = true) :
+    PhOK M ds P φ := by
+  intro v hv
+  have := List.all_eq_true.1 htab v (List.mem_range.2 hv)
+  simp only [decide_eq_true_eq] at this
+  obtain ⟨r, hr⟩ := Int.dvd_of_emod_eq_zero this
+  rw [hph]
+  have e : (((ts.getD v 0 : ℕ) : ℝ)) = (((ts.getD v 0 : ℕ) : ℤ) : ℝ) := by push_cast; rfl
+  rw [e]
+  first
+    | exact ex_peq hM ⟨r, by linarith⟩
+    | exact ex_peq hM ⟨-r, by linarith⟩
+
+/-! ## Phases given by an expression in the label value -/
+
+/-- An integer polynomial in one variable: (exponent, coefficient) pairs. -/
+abbrev UPoly := List (ℕ × ℤ)
+
+/-- The value of `R` at `v`. -/
+def uval (R : UPoly) (v : ℕ) : ℤ := (R.map fun t => t.2 * (v : ℤ) ^ t.1).sum
+
+/-- The sum of the values `c` of the entries `(e, c)` of `S` with `e = v`. -/
+def spv (S : List (ℕ × ℤ)) (v : ℕ) : ℤ := (S.map fun t => if v = t.1 then t.2 else 0).sum
+
+/-- The product of two phase polynomials, monomials concatenated. -/
+def mulP (A B : Poly) : Poly := A.flatMap fun a => B.map fun b => (a.1 ++ b.1, a.2 * b.2)
+
+/-- `Σ 2^j x_j` over the digit variables `ds`, low digit first. -/
+def linP : List ℕ → Poly
+  | [] => []
+  | x :: ds => ([x], 1) :: (linP ds).map fun t => (t.1, 2 * t.2)
+
+/-- The `e`-th power of `L`. -/
+def powP (L : Poly) : ℕ → Poly
+  | 0 => [([], 1)]
+  | e + 1 => mulP L (powP L e)
+
+/-- `[x = b]` for a bit `b` over `M`: `x`, or `1 + (M - 1) x`. -/
+def bitP (M x b : ℕ) : Poly := if b = 1 then [([x], 1)] else [([], 1), ([x], M - 1)]
+
+/-- `[Σ 2^j x_j = e]` over the digit variables `ds`. -/
+def indP (M : ℕ) : List ℕ → ℕ → Poly
+  | [], _ => [([], 1)]
+  | x :: ds, e => mulP (bitP M x (e % 2)) (indP M ds (e / 2))
+
+/-- The terms of `Q`, each times `c mod M`. -/
+def scaleZ (M : ℕ) (c : ℤ) (Q : Poly) : Poly := Q.map fun p => (p.1, (c % (M : ℤ)).toNat * p.2)
+
+/-- `uval R + spv S` at the label value `Σ 2^j x_j` over `ds`, as a phase polynomial over `M`. -/
+def expandRS (M : ℕ) (ds : List ℕ) (R : UPoly) (S : List (ℕ × ℤ)) : Poly :=
+  (R.flatMap fun t => scaleZ M t.2 (powP (linP ds) t.1)) ++
+    (S.flatMap fun t => scaleZ M t.2 (indP M ds t.1))
+
+theorem peq_mul2 {M : ℕ} {a b c d : ℤ} (h1 : peq M a b) (h2 : peq M c d) :
+    peq M (a * c) (b * d) := by
+  obtain ⟨n, hn⟩ := h1
+  obtain ⟨k, hk⟩ := h2
+  exact ⟨n * d + b * k + n * k * M, by rw [hn, hk]; ring⟩
+
+theorem pn_map_scale (σ : ℕ → ZMod 2) (c : ℕ) :
+    ∀ P : Poly, pn σ (P.map fun t => (t.1, c * t.2)) = c * pn σ P
+  | [] => by simp [pn]
+  | t :: P => by
+    simp only [List.map_cons, pn_cons, pn_map_scale σ c P]
+    push_cast
+    ring
+
+theorem pn_scaleZ (σ : ℕ → ZMod 2) (M : ℕ) (hM : 0 < M) (c : ℤ) (Q : Poly) :
+    peq M (pn σ (scaleZ M c Q)) (c * pn σ Q) := by
+  unfold scaleZ
+  rw [pn_map_scale]
+  have hnn : 0 ≤ c % (M : ℤ) := Int.emod_nonneg _ (by exact_mod_cast hM.ne')
+  rw [Int.toNat_of_nonneg hnn]
+  refine ⟨-(c / M) * pn σ Q, ?_⟩
+  linear_combination (pn σ Q) * Int.mul_ediv_add_emod c (M : ℤ)
+
+theorem pn_map_mul (σ : ℕ → ZMod 2) (a : Mono × ℕ) :
+    ∀ B : Poly, pn σ (B.map fun b => (a.1 ++ b.1, a.2 * b.2)) = a.2 * zq (mz σ a.1) * pn σ B
+  | [] => by simp [pn]
+  | b :: B => by
+    simp only [List.map_cons, pn_cons, pn_map_mul σ a B, mz_append, zq_mul]
+    push_cast
+    ring
+
+theorem pn_mulP (σ : ℕ → ZMod 2) (B : Poly) : ∀ A : Poly, pn σ (mulP A B) = pn σ A * pn σ B
+  | [] => by simp [mulP, pn]
+  | a :: A => by
+    have h := pn_mulP σ B A
+    simp only [mulP, List.flatMap_cons] at h ⊢
+    rw [pn_append, pn_map_mul, h, pn_cons]
+    ring
+
+theorem pn_powP (σ : ℕ → ZMod 2) (L : Poly) : ∀ e : ℕ, pn σ (powP L e) = pn σ L ^ e
+  | 0 => by simp [powP, pn, mz, zq]
+  | e + 1 => by rw [powP, pn_mulP, pn_powP σ L e, pow_succ']
+
+theorem pn_linP : ∀ (ds : List ℕ) (v : ℕ) (τ : ℕ → ZMod 2), ds.Nodup → v < 2 ^ ds.length →
+    pn (setBits ds v τ) (linP ds) = v
+  | [], v, τ, _, hv => by
+    have : v = 0 := by simpa using hv
+    simp [linP, pn, this]
+  | x :: ds, v, τ, hnd, hv => by
+    obtain ⟨hx, hnd'⟩ := List.nodup_cons.1 hnd
+    have hv' : v / 2 < 2 ^ ds.length := by
+      rw [List.length_cons, pow_succ] at hv; omega
+    simp only [linP, setBits, pn_cons, pn_map_scale, pn_linP ds _ _ hnd' hv']
+    simp only [mz, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, mul_one]
+    rw [setBits_not x ds _ _ hx, Function.update_self, zq_bit _ (Nat.mod_lt _ (by norm_num))]
+    have := Nat.mod_add_div v 2
+    push_cast
+    omega
+
+theorem pn_bitP (σ : ℕ → ZMod 2) (M x v b : ℕ) (hM : 0 < M) (hb : b < 2)
+    (hx : σ x = ((v % 2 : ℕ) : ZMod 2)) :
+    peq M (pn σ (bitP M x b)) (if v % 2 = b then 1 else 0) := by
+  have hz : zq (σ x) = ((v % 2 : ℕ) : ℤ) := by
+    rw [hx]; exact zq_bit _ (Nat.mod_lt _ (by norm_num))
+  have z1 : zq 1 = 1 := by decide
+  have h1 : pn σ [([x], 1)] = zq (σ x) := by
+    simp only [pn_cons, pn_nil, mz, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil,
+      mul_one, add_zero, Nat.cast_one, one_mul]
+  have h0 : pn σ [([], 1), ([x], M - 1)] = 1 + ((M - 1 : ℕ) : ℤ) * zq (σ x) := by
+    simp only [pn_cons, pn_nil, mz, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil,
+      mul_one, add_zero, Nat.cast_one, one_mul, z1]
+  have hc : ((M - 1 : ℕ) : ℤ) = M - 1 := by omega
+  have hb' : b = 0 ∨ b = 1 := by omega
+  rcases hb' with rfl | rfl <;> rcases Nat.mod_two_eq_zero_or_one v with h | h
+  · rw [bitP, if_neg (by norm_num), h0, hz, h, if_pos rfl]; exact ⟨0, by push_cast; ring⟩
+  · rw [bitP, if_neg (by norm_num), h0, hz, h, if_neg (by norm_num), hc]
+    exact ⟨1, by push_cast; ring⟩
+  · rw [bitP, if_pos rfl, h1, hz, h, if_neg (by norm_num)]; exact ⟨0, by push_cast; ring⟩
+  · rw [bitP, if_pos rfl, h1, hz, h, if_pos rfl]; exact ⟨0, by push_cast; ring⟩
+
+theorem pn_indP (M : ℕ) (hM : 0 < M) : ∀ (ds : List ℕ) (v e : ℕ) (τ : ℕ → ZMod 2), ds.Nodup →
+    v < 2 ^ ds.length → e < 2 ^ ds.length →
+    peq M (pn (setBits ds v τ) (indP M ds e)) (if v = e then 1 else 0)
+  | [], v, e, τ, _, hv, he => by
+    have h1 : v = 0 := by simpa using hv
+    have h2 : e = 0 := by simpa using he
+    subst h1; subst h2
+    simpa [indP, pn, mz, zq] using peq_refl M 1
+  | x :: ds, v, e, τ, hnd, hv, he => by
+    obtain ⟨hx, hnd'⟩ := List.nodup_cons.1 hnd
+    rw [List.length_cons, pow_succ] at hv he
+    have hv' : v / 2 < 2 ^ ds.length := by omega
+    have he' : e / 2 < 2 ^ ds.length := by omega
+    simp only [indP, setBits, pn_mulP]
+    have hb := pn_bitP (setBits ds (v / 2) (Function.update τ x ((v % 2 : ℕ) : ZMod 2))) M x v
+      (e % 2) hM (Nat.mod_lt _ (by norm_num))
+      (by rw [setBits_not x ds _ _ hx, Function.update_self])
+    have hi := pn_indP M hM ds (v / 2) (e / 2) (Function.update τ x ((v % 2 : ℕ) : ZMod 2)) hnd'
+      hv' he'
+    refine peq_trans (peq_mul2 hb hi) ?_
+    have hve : (v % 2 = e % 2 ∧ v / 2 = e / 2) ↔ v = e := by omega
+    by_cases h1 : v % 2 = e % 2 <;> by_cases h2 : v / 2 = e / 2 <;>
+      simp only [h1, h2, if_true, if_false] <;>
+      first
+        | (rw [if_pos (hve.1 ⟨h1, h2⟩)]; exact peq_refl M _)
+        | (rw [if_neg (fun h => by omega)]; simpa using peq_refl M 0)
+
+theorem pn_flatMap_peq (σ : ℕ → ZMod 2) (M : ℕ) {α : Type} (f : α → Poly) (g : α → ℤ) :
+    ∀ l : List α, (∀ a ∈ l, peq M (pn σ (f a)) (g a)) →
+      peq M (pn σ (l.flatMap f)) ((l.map g).sum)
+  | [], _ => by simpa [pn] using peq_refl M 0
+  | a :: l, h => by
+    simp only [List.flatMap_cons, pn_append, List.map_cons, List.sum_cons]
+    exact peq_add (h a List.mem_cons_self)
+      (pn_flatMap_peq σ M f g l fun b hb => h b (List.mem_cons_of_mem _ hb))
+
+theorem pn_expandRS (M : ℕ) (hM : 0 < M) (ds : List ℕ) (hnd : ds.Nodup) (R : UPoly)
+    (S : List (ℕ × ℤ)) (hS : S.all (fun t => decide (t.1 < 2 ^ ds.length)) = true) (v : ℕ)
+    (hv : v < 2 ^ ds.length) :
+    peq M (pn (setBits ds v fun _ => 0) (expandRS M ds R S)) (uval R v + spv S v) := by
+  set τ := setBits ds v fun _ => 0
+  unfold expandRS
+  rw [pn_append]
+  refine peq_add ?_ ?_
+  · unfold uval
+    refine pn_flatMap_peq τ M _ _ R (fun t _ => ?_)
+    refine peq_trans (pn_scaleZ τ M hM _ _) ?_
+    rw [pn_powP, pn_linP ds v _ hnd hv]
+    exact peq_refl M _
+  · unfold spv
+    refine pn_flatMap_peq τ M _ _ S (fun t htS => ?_)
+    refine peq_trans (pn_scaleZ τ M hM _ _) ?_
+    have ht : t.1 < 2 ^ ds.length := by simpa using List.all_eq_true.1 hS t htS
+    have := peq_mul t.2 (pn_indP M hM ds v t.1 (fun _ => 0) hnd hv ht)
+    refine peq_trans this ?_
+    split_ifs <;> simpa using peq_refl M _
+
+/-- A phase vector `R + S` at the label value has fragment phase `P` on `ds` when `P` and the
+expansion of `R + S` over `ds` have one normal form. -/
+theorem phOK_of_expr (M : ℕ) (hM : 0 < M) (ds : List ℕ) (hnd : ds.Nodup) (P : Poly) (R : UPoly)
+    (S : List (ℕ × ℤ)) (hS : S.all (fun t => decide (t.1 < 2 ^ ds.length)) = true)
+    (φ : ℕ → ℝ) (hφ : ∀ v, φ v = ((uval R v + spv S v : ℤ) : ℝ) / M)
+    (heq : normP M P = normP M (expandRS M ds R S)) : PhOK M ds P φ := by
+  intro v hv
+  set τ := setBits ds v fun _ => 0
+  have h1 := pn_normP τ M P
+  have h2 := pn_normP τ M (expandRS M ds R S)
+  rw [heq] at h1
+  have h3 := pn_expandRS M hM ds hnd R S hS v hv
+  have h4 : peq M (pn τ P) (uval R v + spv S v) := by
+    obtain ⟨a, ha⟩ := h1
+    obtain ⟨b, hb⟩ := h2
+    obtain ⟨c, hc⟩ := h3
+    exact ⟨b - a + c, by linear_combination hb - ha + hc⟩
+  rw [hφ]
+  exact ex_peq hM h4
+
+theorem z_frag_digP (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
     (hown : ownOK own labs dig = true) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
     (n : Node) (hk : n.kind = .Z) (k : ℕ) (hd : E.dimv n.dim = 2 ^ k)
     (hlabs : ∀ l ∈ n.outs ++ n.ins, l ∈ labs) (hlen : lensOK dig k (n.outs ++ n.ins) = true)
     (as : List ℕ) (has : as.length = k) (hasl : ∀ a ∈ as, a ∈ n.outs ++ n.ins)
     (l0 : ℕ) (hl0 : l0 ∈ n.outs ++ n.ins)
-    (M : ℕ) (hM : 0 < M) (P : Poly) (ts : List ℕ)
-    (hph : ∀ v, E.phase n.ph v = ((ts.getD v 0 : ℕ) : ℝ) / M)
-    (htab : tableOK M (anchorD dig as) P ts = true)
+    (M : ℕ) (P : Poly) (hφ : PhOK M (anchorD dig as) P (E.phase n.ph))
     (hnd : (anchorD dig as).Nodup)
     (hPv : P.all (fun t => t.1.all fun x => decide (x ∈ anchorD dig as)) = true) :
     ArchytasZX.val E σ n = fval M (zFragD dig as (n.outs ++ n.ins) P) (dbits own σ) := by
@@ -540,20 +753,27 @@ theorem z_frag_dig (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (d
       apply hset
       have := List.all_eq_true.1 hPv t ht
       simpa using List.all_eq_true.1 this x hx
-    rw [hpn, hph]
+    rw [hpn]
     have hv0 : σ l0 < 2 ^ (anchorD dig as).length := by rw [hal]; exact hσk l0 hl0
-    have := List.all_eq_true.1 htab (σ l0) (List.mem_range.2 hv0)
-    simp only [decide_eq_true_eq] at this
-    obtain ⟨q, hq⟩ := Int.dvd_of_emod_eq_zero this
-    have e : (((ts.getD (σ l0) 0 : ℕ) : ℝ)) = (((ts.getD (σ l0) 0 : ℕ) : ℤ) : ℝ) := by
-      push_cast; rfl
-    rw [e]
     first
-      | exact ex_peq hM ⟨q, by linarith⟩
-      | exact ex_peq hM ⟨-q, by linarith⟩
-      | exact (ex_peq hM ⟨q, by linarith⟩).symm
-      | exact (ex_peq hM ⟨-q, by linarith⟩).symm
+      | exact hφ (σ l0) hv0
+      | exact (hφ (σ l0) hv0).symm
   · rfl
+
+theorem z_frag_dig (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
+    (hown : ownOK own labs dig = true) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
+    (n : Node) (hk : n.kind = .Z) (k : ℕ) (hd : E.dimv n.dim = 2 ^ k)
+    (hlabs : ∀ l ∈ n.outs ++ n.ins, l ∈ labs) (hlen : lensOK dig k (n.outs ++ n.ins) = true)
+    (as : List ℕ) (has : as.length = k) (hasl : ∀ a ∈ as, a ∈ n.outs ++ n.ins)
+    (l0 : ℕ) (hl0 : l0 ∈ n.outs ++ n.ins)
+    (M : ℕ) (hM : 0 < M) (P : Poly) (ts : List ℕ)
+    (hph : ∀ v, E.phase n.ph v = ((ts.getD v 0 : ℕ) : ℝ) / M)
+    (htab : tableOK M (anchorD dig as) P ts = true)
+    (hnd : (anchorD dig as).Nodup)
+    (hPv : P.all (fun t => t.1.all fun x => decide (x ∈ anchorD dig as)) = true) :
+    ArchytasZX.val E σ n = fval M (zFragD dig as (n.outs ++ n.ins) P) (dbits own σ) :=
+  z_frag_digP E σ own labs dig hown hσ n hk k hd hlabs hlen as has hasl l0 hl0 M P
+    (phOK_of_table M hM _ P ts _ hph htab) hnd hPv
 
 
 theorem digit_hi (q j a b : ℕ) (hb : b < 2 ^ q) : digit 2 (q + j) (b + 2 ^ q * a) = digit 2 j a := by
@@ -837,9 +1057,7 @@ theorem x_term_dig (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ �
     (hlabs : ∀ l ∈ os ++ is, l ∈ labs) (hlen : lensOK dig k (os ++ is) = true)
     (ys : List ℕ) (hys : ys.length = k) (hnd : ys.Nodup)
     (hfresh : ys.all (fun y => (List.lookup y own).isNone) = true)
-    (M q : ℕ) (hq : M = 2 ^ k * q) (hM : 0 < M) (P : Poly) (ts : List ℕ)
-    (hph : ∀ v, φ v = ((ts.getD v 0 : ℕ) : ℝ) / M)
-    (htab : tableOK M ys P ts = true)
+    (M q : ℕ) (hq : M = 2 ^ k * q) (hM : 0 < M) (P : Poly) (hφ : PhOK M ys P φ)
     (hPv : P.all (fun t => t.1.all fun x => decide (x ∈ ys)) = true) (j : ℕ) (hj' : j < 2 ^ k) :
     ex (φ j) * ((os.map σ).map fun o => fou (2 ^ k) o j).prod *
         ((is.map σ).map fun i => (starRingEnd ℂ) (fou (2 ^ k) i j)).prod =
@@ -902,7 +1120,6 @@ theorem x_term_dig (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ �
   simp only [summand, List.append_nil, List.not_mem_nil, IsEmpty.forall_iff, forall_const,
     if_true, pn_append, pn_flatMap]
   have hPj : ex ((pn τ P : ℝ) / M) = ex (φ j) := by
-    rw [hph]
     have hpn : pn τ P = pn (setBits ys j fun _ => 0) P := by
       apply pn_congr
       intro t ht x hx
@@ -912,15 +1129,8 @@ theorem x_term_dig (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ �
       obtain ⟨b, hb, rfl⟩ := List.getElem_of_mem hxy
       rw [hτ, show ys[b] = ys.get ⟨b, hb⟩ from rfl, setBits_idx ys j _ hnd b hb,
         setBits_idx ys j _ hnd b hb]
-    have := List.all_eq_true.1 htab j (List.mem_range.2 (by rw [hys]; exact hj'))
-    simp only [decide_eq_true_eq] at this
-    obtain ⟨r, hr⟩ := Int.dvd_of_emod_eq_zero this
     rw [hpn]
-    have e : (((ts.getD j 0 : ℕ) : ℝ)) = (((ts.getD j 0 : ℕ) : ℤ) : ℝ) := by push_cast; rfl
-    rw [e]
-    first
-      | exact ex_peq hM ⟨r, by linarith⟩
-      | exact ex_peq hM ⟨-r, by linarith⟩
+    exact hφ j (by rw [hys]; exact hj')
   have hO : ((os.map σ).map fun o => fou (2 ^ k) o j).prod =
       ((rt 2)⁻¹ ^ k) ^ os.length *
         ex ((((os.map fun o => pn τ (prodTerms M (2 ^ k) (dig o) ys)).sum : ℤ) : ℝ) / M) := by
@@ -943,15 +1153,14 @@ theorem x_term_dig (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ �
   rw [add_div, add_div, ex_add, ex_add, hPj]
   ring
 
-theorem x_frag_dig (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
+theorem x_frag_digP (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
     (hown : ownOK own labs dig = true) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
     (n : Node) (hkind : n.kind = .X) (k : ℕ) (hd : E.dimv n.dim = 2 ^ k)
     (hlabs : ∀ l ∈ n.outs ++ n.ins, l ∈ labs) (hlen : lensOK dig k (n.outs ++ n.ins) = true)
     (ys : List ℕ) (hys : ys.length = k) (hnd : ys.Nodup)
     (hfresh : ys.all (fun y => (List.lookup y own).isNone) = true)
-    (M K q : ℕ) (hK : K = 2 ^ k) (hq : M = K * q) (hM : 0 < M) (P : Poly) (ts : List ℕ)
-    (hph : ∀ v, E.phase n.ph v = ((ts.getD v 0 : ℕ) : ℝ) / M)
-    (htab : tableOK M ys P ts = true)
+    (M K q : ℕ) (hK : K = 2 ^ k) (hq : M = K * q) (hM : 0 < M) (P : Poly)
+    (hφ : PhOK M ys P (E.phase n.ph))
     (hPv : P.all (fun t => t.1.all fun x => decide (x ∈ ys)) = true) :
     ArchytasZX.val E σ n = fval M (xFragD M K k dig P ys n.outs n.ins) (dbits own σ) := by
   subst hK
@@ -965,7 +1174,21 @@ theorem x_frag_dig (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (d
   rw [← sum_setBits _ ys (dbits own σ), hys]
   unfold tX
   exact Finset.sum_congr rfl fun j hj => x_term_dig σ own labs dig hown hσ _ n.outs n.ins k hlabs
-    hlen ys hys hnd hfresh M q hq hM P ts hph htab hPv j (Finset.mem_range.1 hj)
+    hlen ys hys hnd hfresh M q hq hM P hφ hPv j (Finset.mem_range.1 hj)
+
+theorem x_frag_dig (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
+    (hown : ownOK own labs dig = true) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
+    (n : Node) (hkind : n.kind = .X) (k : ℕ) (hd : E.dimv n.dim = 2 ^ k)
+    (hlabs : ∀ l ∈ n.outs ++ n.ins, l ∈ labs) (hlen : lensOK dig k (n.outs ++ n.ins) = true)
+    (ys : List ℕ) (hys : ys.length = k) (hnd : ys.Nodup)
+    (hfresh : ys.all (fun y => (List.lookup y own).isNone) = true)
+    (M K q : ℕ) (hK : K = 2 ^ k) (hq : M = K * q) (hM : 0 < M) (P : Poly) (ts : List ℕ)
+    (hph : ∀ v, E.phase n.ph v = ((ts.getD v 0 : ℕ) : ℝ) / M)
+    (htab : tableOK M ys P ts = true)
+    (hPv : P.all (fun t => t.1.all fun x => decide (x ∈ ys)) = true) :
+    ArchytasZX.val E σ n = fval M (xFragD M K k dig P ys n.outs n.ins) (dbits own σ) :=
+  x_frag_digP E σ own labs dig hown hσ n hkind k hd hlabs hlen ys hys hnd hfresh M K q hK hq hM P
+    (phOK_of_table M hM ys P ts _ hph htab) hPv
 
 /-! ## Networks over digit variables -/
 

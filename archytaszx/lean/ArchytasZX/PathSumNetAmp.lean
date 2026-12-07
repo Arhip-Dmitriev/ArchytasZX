@@ -294,7 +294,7 @@ theorem xa_frag (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig 
   refine Finset.sum_congr rfl fun j hj => ?_
   have hj' := Finset.mem_range.1 hj
   have ht := x_term_dig σ own labs dig hown hσ (E.phase n.ph) n.outs n.ins k hlabs hlen ys hys hnd
-    hfresh M q hq hM P ts hph htab hPv j hj'
+    hfresh M q hq hM P (phOK_of_table M hM ys P ts _ hph htab) hPv j hj'
   have hag : aval A ats (setBits ys j (dbits own σ)) = aval A ats (setBits ys j fun _ => 0) :=
     aval_agree A _ _ ats fun x hx => setBits_agree ys j _ _ hnd x (hread x hx)
   have hw : aval A ats (setBits ys j fun _ => 0) = ((tbl.getD j []).map A).prod := by
