@@ -170,7 +170,9 @@ def export_refutation(
     refuter in turn; then each wide one (:meth:`_Refuter.wide`) takes the
     :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each, costs above the budget
     last by cost, takes the numeric refuter; then the points above the budget take the first
-    refuter and the wide ones. A MemoryError ends only the attempt that raised it."""
+    refuter and the wide ones; last, a concrete pair takes
+    :func:`~archytaszx.semantics.lean_scaled.export_scaled_refutation`. A MemoryError ends
+    only the attempt that raised it."""
     from archytaszx.semantics.decide import sample_grid
 
     if pinned and point:
@@ -252,6 +254,12 @@ def export_refutation(
     if isinstance(out, str):
         return out
     failed = failed or out
+    from archytaszx.semantics.lean_scaled import export_scaled_refutation
+
+    try:
+        return export_scaled_refutation(left, right, name, describe)
+    except (NetUnsupported, ScalarUnsupported, MemoryError):
+        pass
     assert first is not None
     raise failed or first
 
