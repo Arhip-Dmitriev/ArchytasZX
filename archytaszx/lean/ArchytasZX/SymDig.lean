@@ -16,7 +16,9 @@ multiple of one delta to another of the same modulus; `merge` writes `ω_M^p` as
 `ω_{M d_i}^(d_i p)`; `pchar` sums `x < M` out of roots of unity `ω_{M d_i}^(x A + B)` when a
 delta `[d_i ∣ R]` has `d_i ∣ A - R` (`Σ_x ω_{M d_i}^(x A) = M [M d_i ∣ A]`); `dsplit` writes
 `[M d_i ∣ d_i A + B]` with `|B| < d_i` as `[d_i ∣ B] [M ∣ A]`; `impl` adds `[d_i ∣ B]` beside
-`[M d_i ∣ d_i A + B]`; `nf` is `nfEx`.
+`[M d_i ∣ d_i A + B]`; `par` sums a bit `x` out at `[2 ∣ ±x + c + Σ ±y]` over bits `y` by
+`x := c ⊕ y₁ ⊕ ⋯` (`parP`); `bpin` sums `x < D` out at `[D ∣ ±x + b]` by `x := ∓b` when `∓b`
+lies in `[0, D)` (`posB`); `nf` is `nfEx`.
 -/
 
 namespace ArchytasZX.Sym
@@ -187,6 +189,8 @@ inductive DgOp where
   | pchar (p i k : ℕ)
   | dsplit (j i : ℕ)
   | impl (j i : ℕ)
+  | par (p j : ℕ)
+  | bpin (p j : ℕ)
   deriving DecidableEq, Repr
 
 /-- The pin of the sum at `p` by the delta at `j`. -/
@@ -270,6 +274,69 @@ def opImpl (j i : ℕ) (t : STm) : Option STm :=
     else none
   | none => none
 
+/-- One parity step `r ⊕ y` on bits: `r + y - 2 r y`. -/
+def parStep (r : IPoly) (y : ℕ) : IPoly := ipSub (ipAdd r (ipV y)) (ipSmul 2 (ipMul r (ipV y)))
+
+/-- The parity `c ⊕ y₁ ⊕ ⋯` of bit variables. -/
+def parP (c : ℤ) (ys : List ℕ) : IPoly := ys.foldl parStep (ipC (c % 2))
+
+/-- The constant and the variables of a sum `c + Σ ±y`. -/
+def bitsOf : IPoly → Option (ℤ × List ℕ)
+  | [] => some (0, [])
+  | ([], k) :: p => (bitsOf p).map fun q => (q.1 + k, q.2)
+  | ([y], k) :: p => if k = 1 ∨ k = -1 then (bitsOf p).map fun q => (q.1, y :: q.2) else none
+  | _ :: _ => none
+
+/-- An upper bound of a polynomial with nonnegative coefficients over variables of constant
+range in `L`. -/
+def posB (L : List (ℕ × DMon)) : IPoly → Option ℤ
+  | [] => some 0
+  | ([], k) :: p => if 0 ≤ k then (posB L p).map (· + k) else none
+  | ([y], k) :: p =>
+    match L.lookup y with
+    | some Q => if 0 ≤ k ∧ Q.e = [] then (posB L p).map (· + k * ((Q.c : ℤ) - 1)) else none
+    | none => none
+  | _ :: _ => none
+
+/-- The sum at `p` out at the delta `[2 ∣ ±x + c + Σ ±y]` at `j`, `x` and every `y` bits, by
+`x := c ⊕ y₁ ⊕ ⋯` (`parP`). -/
+def opPar (R : List (ℕ × DMon)) (p j : ℕ) (t : STm) : Option STm :=
+  match t.sums[p]?, t.dels[j]? with
+  | some (x, D), some f =>
+    match ipLin x f.2 with
+    | some (a, b) =>
+      match ipConst a, bitsOf b with
+      | some s, some (c, ys) =>
+        if (s = 1 ∨ s = -1) ∧ D = ⟨2, []⟩ ∧ f.1 = D ∧
+            ys.all (fun y => (R ++ t.sums.eraseIdx p).lookup y == some ⟨2, []⟩) then
+          some ⟨t.c, t.sums.eraseIdx p, t.dels.map (facSub x (parP c ys)),
+            t.phs.map (facSub x (parP c ys))⟩
+        else none
+      | _, _ => none
+    | none => none
+  | _, _ => none
+
+/-- The sum at `p` out at the delta `[D ∣ ±x + b]` at `j`, `D` constant, by `x := ∓b` when
+`∓b` has nonnegative coefficients over variables of constant range and its bound (`posB`)
+lies below `D`. -/
+def opBpin (R : List (ℕ × DMon)) (p j : ℕ) (t : STm) : Option STm :=
+  match t.sums[p]?, t.dels[j]? with
+  | some (x, D), some f =>
+    match ipLin x f.2 with
+    | some (a, b) =>
+      match ipConst a with
+      | some s =>
+        match posB (R ++ t.sums.eraseIdx p) (pinVal s b) with
+        | some h =>
+          if (s = 1 ∨ s = -1) ∧ f.1 = D ∧ D.e = [] ∧ h < D.c then
+            some ⟨t.c, t.sums.eraseIdx p, t.dels.map (facSub x (pinVal s b)),
+              t.phs.map (facSub x (pinVal s b))⟩
+          else none
+        | none => none
+      | none => none
+    | none => none
+  | _, _ => none
+
 /-- One step on a term. -/
 def dgOp (R : List (ℕ × DMon)) : DgOp → STm → Option STm
   | .pin p j => opPin R p j
@@ -278,6 +345,8 @@ def dgOp (R : List (ℕ × DMon)) : DgOp → STm → Option STm
   | .pchar p i k => opPchar p i k
   | .dsplit j i => opSplit R j i
   | .impl j i => opImpl j i
+  | .par p j => opPar R p j
+  | .bpin p j => opBpin R p j
 
 /-- A term's value is kept wherever the dimension variables hold and `R` lies in range. -/
 def KeepsD (ρ : Val) (R : List (ℕ × DMon)) (t t' : STm) : Prop :=
@@ -675,6 +744,209 @@ theorem opPchar_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (p i k : �
     · simp at h
   · simp at h
 
+/-! ### par, bpin -/
+
+theorem parStep_den (ν : ℕ → ℤ) (r : IPoly) (y : ℕ) :
+    ipDen ν (parStep r y) = ipDen ν r + ν y - 2 * (ipDen ν r * ν y) := by
+  simp only [parStep, ipDen_sub, ipDen_add, ipDen_smul, ipDen_mul, ipDen_V]
+
+theorem parFold_den (ν : ℕ → ℤ) : ∀ (ys : List ℕ) (r : IPoly),
+    (ipDen ν r = 0 ∨ ipDen ν r = 1) → (∀ y ∈ ys, ν y = 0 ∨ ν y = 1) →
+    (ipDen ν (ys.foldl parStep r) = 0 ∨ ipDen ν (ys.foldl parStep r) = 1) ∧
+      (2 : ℤ) ∣ ipDen ν (ys.foldl parStep r) - (ipDen ν r + (ys.map ν).sum)
+  | [], r, hr, _ => by
+    simp only [List.foldl_nil, List.map_nil, List.sum_nil, add_zero, sub_self]
+    exact ⟨hr, dvd_zero _⟩
+  | y :: ys, r, hr, hy => by
+    have hy0 := hy y List.mem_cons_self
+    have e := parStep_den ν r y
+    have hs : ipDen ν (parStep r y) = 0 ∨ ipDen ν (parStep r y) = 1 := by
+      rw [e]; rcases hr with h | h <;> rcases hy0 with h' | h' <;> simp [h, h']
+    obtain ⟨h1, k, hk⟩ :=
+      parFold_den ν ys (parStep r y) hs fun z hz => hy z (List.mem_cons_of_mem _ hz)
+    simp only [List.foldl_cons, List.map_cons, List.sum_cons]
+    exact ⟨h1, k - ipDen ν r * ν y, by linear_combination hk + e⟩
+
+theorem parP_den (ν : ℕ → ℤ) (c : ℤ) (ys : List ℕ) (hy : ∀ y ∈ ys, ν y = 0 ∨ ν y = 1) :
+    (ipDen ν (parP c ys) = 0 ∨ ipDen ν (parP c ys) = 1) ∧
+      (2 : ℤ) ∣ ipDen ν (parP c ys) - (c + (ys.map ν).sum) := by
+  have h0 : ipDen ν (ipC (c % 2)) = 0 ∨ ipDen ν (ipC (c % 2)) = 1 := by rw [ipDen_C]; omega
+  obtain ⟨h1, h2⟩ := parFold_den ν ys _ h0 hy
+  refine ⟨h1, ?_⟩
+  unfold parP
+  rw [ipDen_C] at h2
+  omega
+
+theorem bitsOf_spec (ν : ℕ → ℤ) : ∀ (b : IPoly) (c : ℤ) (ys : List ℕ), bitsOf b = some (c, ys) →
+    (2 : ℤ) ∣ ipDen ν b - (c + (ys.map ν).sum)
+  | [], c, ys, h => by
+    simp only [bitsOf, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp [ipDen]
+  | ([], k) :: p, c, ys, h => by
+    simp only [bitsOf, Option.map_eq_some_iff, Prod.mk.injEq] at h
+    obtain ⟨⟨c', ys'⟩, hp, rfl, rfl⟩ := h
+    obtain ⟨q, hq⟩ := bitsOf_spec ν p c' ys' hp
+    rw [ipDen_cons]
+    exact ⟨q, by simp only [imDen, List.map_nil, List.prod_nil]; linarith⟩
+  | ([y], k) :: p, c, ys, h => by
+    simp only [bitsOf] at h
+    split_ifs at h with hk
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
+    obtain ⟨⟨c', ys'⟩, hp, rfl, rfl⟩ := h
+    obtain ⟨q, hq⟩ := bitsOf_spec ν p c' ys' hp
+    rw [ipDen_cons]
+    simp only [imDen, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, mul_one,
+      List.sum_cons]
+    rcases hk with rfl | rfl
+    · exact ⟨q, by linarith⟩
+    · exact ⟨q - ν y, by linarith⟩
+  | (_ :: _ :: _, _) :: _, c, ys, h => by simp [bitsOf] at h
+
+theorem posB_spec (dv : ℕ → ℕ) (L : List (ℕ × DMon)) (ν : ℕ → ℤ) (hL : InR dv L ν) :
+    ∀ (p : IPoly) (h : ℤ), posB L p = some h → 0 ≤ ipDen ν p ∧ ipDen ν p ≤ h
+  | [], h, hp => by
+    simp only [posB, Option.some.injEq] at hp
+    subst hp; simp [ipDen]
+  | ([], k) :: p, h, hp => by
+    simp only [posB] at hp
+    split_ifs at hp with hk
+    simp only [Option.map_eq_some_iff] at hp
+    obtain ⟨h', hq, rfl⟩ := hp
+    obtain ⟨a, b⟩ := posB_spec dv L ν hL p h' hq
+    rw [ipDen_cons]
+    simp only [imDen, List.map_nil, List.prod_nil, mul_one]
+    constructor <;> linarith
+  | ([y], k) :: p, h, hp => by
+    simp only [posB] at hp
+    split at hp
+    · next Q hQ =>
+      split_ifs at hp with hk
+      simp only [Option.map_eq_some_iff] at hp
+      obtain ⟨h', hq, rfl⟩ := hp
+      obtain ⟨a, b⟩ := posB_spec dv L ν hL p h' hq
+      obtain ⟨hy0, hy1⟩ := inR_lookup dv L ν hL y Q hQ
+      have hQd : ((Q.den dv : ℕ) : ℤ) = Q.c := by
+        obtain ⟨c, e⟩ := Q
+        simp only at hk ⊢
+        rw [hk.2]; simp [DMon.den, npow]
+      rw [hQd] at hy1
+      rw [ipDen_cons]
+      simp only [imDen, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, mul_one]
+      have : k * ν y ≤ k * ((Q.c : ℤ) - 1) := mul_le_mul_of_nonneg_left (by linarith) hk.1
+      constructor <;> nlinarith
+    · simp at hp
+  | (_ :: _ :: _, _) :: _, h, hp => by simp [posB] at hp
+
+/-- Summing `x < D` out at `[D ∣ s x + b]` (`s = ±1`) by `x := r`, `r` in `[0, D)` with
+`D ∣ r + s b` wherever the remaining sums and `R` lie in range. -/
+theorem keeps_pinP (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (t : STm) (p j x : ℕ) (D : DMon)
+    (f : Fac) (a b r : IPoly) (s : ℤ) (hok : sumsOK R t.sums = true)
+    (hx : t.sums[p]? = some (x, D)) (hf : t.dels[j]? = some f) (hfD : f.1 = D)
+    (hlin : ipLin x f.2 = some (a, b)) (hs : ipConst a = some s) (hs1 : s = 1 ∨ s = -1)
+    (hr : ∀ ν', InR ρ.dv (R ++ t.sums.eraseIdx p) ν' → 0 ≤ ipDen ν' r ∧
+      ipDen ν' r < ((D.den ρ.dv : ℕ) : ℤ) ∧
+      ((D.den ρ.dv : ℕ) : ℤ) ∣ ipDen ν' r - (-s * ipDen ν' b)) :
+    KeepsD ρ R t ⟨t.c, t.sums.eraseIdx p, t.dels.map (facSub x r), t.phs.map (facSub x r)⟩ := by
+  obtain ⟨hp, hpx⟩ := List.getElem?_eq_some_iff.1 hx
+  obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.1 hf
+  obtain ⟨hnd, _, _⟩ := sumsOK_spec R t.sums hok
+  obtain ⟨hsp, her⟩ := sums_split t.sums p hp
+  have hxn := not_mem_split t.sums p hp hnd
+  rw [hpx] at hxn
+  have hok' : sumsOK R (t.sums.eraseIdx p) = true :=
+    sumsOK_sub R _ _ hok (List.eraseIdx_sublist _ _)
+  obtain ⟨_, hb, hpe⟩ := ipLin_spec x _ a b hlin
+  intro ν hν hR
+  unfold STm.den
+  simp only
+  conv_rhs => rw [hsp, hpx, sumsV_pull ρ.dv _ _ x D hxn]
+  rw [← her]
+  congr 1
+  refine (sumsV_congr_D ρ.dv R _ hok' _ _ ν hν hR fun ν' _ hR' => ?_).symm
+  obtain ⟨hr0, hr1, hrd⟩ := hr ν' hR'
+  simp only [body_eq]
+  rw [bodyOf_sub]
+  have hwn : (ipDen ν' r).toNat < D.den ρ.dv := by omega
+  rw [Finset.sum_eq_single_of_mem (ipDen ν' r).toNat (Finset.mem_range.2 hwn)]
+  · rw [Int.toNat_of_nonneg hr0]
+  · intro k hk hne
+    apply bodyOf_zero ρ.dv _ _ _ _ (List.getElem_mem hj)
+    unfold delV
+    rw [if_neg]
+    rw [hpe, ipConst_spec a s hs, ipDen_upd_of _ _ _ _ hb, Function.update_self, hfD]
+    intro hdv
+    rw [pin_dvd s hs1 _ _ _] at hdv
+    have hd := dvd_sub hdv hrd
+    have e : (k : ℤ) - -s * ipDen ν' b - (ipDen ν' r - -s * ipDen ν' b) = (k : ℤ) - ipDen ν' r := by
+      ring
+    rw [e] at hd
+    have hk' := Finset.mem_range.1 hk
+    have := eq_zero_of_dvd_small _ _ (by constructor <;> omega) hd
+    omega
+
+theorem den_two (dv : ℕ → ℕ) : (((⟨2, []⟩ : DMon).den dv : ℕ) : ℤ) = 2 := by
+  simp [DMon.den, npow]
+
+theorem opPar_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (p j : ℕ) (t t' : STm)
+    (hok : sumsOK R t.sums = true) (h : opPar R p j t = some t') : KeepsD ρ R t t' := by
+  unfold opPar at h
+  split at h
+  · next x D f hx hf =>
+    split at h
+    · next a b hlin =>
+      split at h
+      · next s c ys hs hbits =>
+        split_ifs at h with hc
+        simp only [Option.some.injEq] at h
+        subst h
+        obtain ⟨hs1, rfl, hfD, hys⟩ := hc
+        refine keeps_pinP ρ hρ R t p j x _ f a b _ s hok hx hf hfD hlin hs hs1 fun ν' hR' => ?_
+        have hbit : ∀ y ∈ ys, ν' y = 0 ∨ ν' y = 1 := by
+          intro y hy
+          have hl := List.all_eq_true.1 hys y hy
+          simp only [beq_iff_eq] at hl
+          have := inR_lookup ρ.dv _ ν' hR' y _ hl
+          rw [den_two] at this
+          omega
+        obtain ⟨hv, hvd⟩ := parP_den ν' c ys hbit
+        have hb2 := bitsOf_spec ν' b c ys hbits
+        rw [den_two]
+        rcases hs1 with rfl | rfl <;> omega
+      · simp at h
+    · simp at h
+  · simp at h
+
+theorem opBpin_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (p j : ℕ) (t t' : STm)
+    (hok : sumsOK R t.sums = true) (h : opBpin R p j t = some t') : KeepsD ρ R t t' := by
+  unfold opBpin at h
+  split at h
+  · next x D f hx hf =>
+    split at h
+    · next a b hlin =>
+      split at h
+      · next s hs =>
+        split at h
+        · next hb hpos =>
+          split_ifs at h with hc
+          simp only [Option.some.injEq] at h
+          subst h
+          obtain ⟨hs1, hfD, hDe, hlt⟩ := hc
+          refine keeps_pinP ρ hρ R t p j x _ f a b _ s hok hx hf hfD hlin hs hs1 fun ν' hR' => ?_
+          obtain ⟨h0, h1⟩ := posB_spec ρ.dv _ ν' hR' _ hb hpos
+          have hD : ((D.den ρ.dv : ℕ) : ℤ) = D.c := by
+            obtain ⟨c, e⟩ := D
+            simp only at hDe ⊢
+            rw [hDe]; simp [DMon.den, npow]
+          have hv : ipDen ν' (pinVal s b) = -s * ipDen ν' b := by simp [pinVal, ipDen_smul]
+          rw [hD]
+          refine ⟨h0, by omega, ?_⟩
+          rw [hv, sub_self]; exact dvd_zero _
+        · simp at h
+      · simp at h
+    · simp at h
+  · simp at h
+
 /-! ## Runs -/
 
 theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t t' : STm)
@@ -686,6 +958,8 @@ theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t 
   | pchar p i k => exact opPchar_ok ρ hρ R p i k t t' hok h
   | dsplit j i => exact opSplit_ok ρ hρ R j i t t' hok h
   | impl j i => exact opImpl_ok ρ hρ R j i t t' hok h
+  | par p j => exact opPar_ok ρ hρ R p j t t' hok h
+  | bpin p j => exact opBpin_ok ρ hρ R p j t t' hok h
 
 /-- A step on the expression: `nfEx`, or a step on one term. -/
 inductive DgStep where

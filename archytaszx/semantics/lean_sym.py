@@ -2716,8 +2716,107 @@ def op_impl(j: int, i: int, t: STm) -> STm | None:
     return (t[0], t[1], (*t[2], (unit_d(i), ip_drop_v(dvar(i), f[1]))), t[3])
 
 
+BIT: DMon = (2, ())
+
+
+def par_p(c: int, ys: Sequence[int]) -> IPoly:
+    """``parP``."""
+    r = ip_c(c % 2)
+    for y in ys:
+        v = ip_v(y)
+        r = ip_sub(ip_add(r, v), ip_smul(2, ip_mul(r, v)))
+    return r
+
+
+def bits_of(b: IPoly) -> tuple[int, list[int]] | None:
+    """``bitsOf``."""
+    c = 0
+    ys: list[int] = []
+    for m, k in reversed(b):
+        if not m:
+            c += k
+        elif len(m) == 1 and k in (1, -1):
+            ys.insert(0, m[0])
+        else:
+            return None
+    return c, ys
+
+
+def pos_b(rg: Sequence[tuple[int, DMon]], p: IPoly) -> int | None:
+    """``posB``."""
+    h = 0
+    for m, k in p:
+        if k < 0:
+            return None
+        if not m:
+            h += k
+        elif len(m) == 1:
+            q = _lookup2(rg, m[0])
+            if q is None or q[1]:
+                return None
+            h += k * (q[0] - 1)
+        else:
+            return None
+    return h
+
+
+def _pin_parts(p: int, j: int, t: STm) -> tuple[int, DMon, Fac, int, IPoly] | None:
+    sp_, f = _nth(t[1], p), _nth(t[2], j)
+    if sp_ is None or f is None:
+        return None
+    x, d = sp_
+    lin = ip_lin(x, f[1])
+    if lin is None:
+        return None
+    s = ip_const(lin[0])
+    if s not in (1, -1) or f[0] != d:
+        return None
+    return x, d, f, s, lin[1]
+
+
+def _pin_to(t: STm, p: int, x: int, r: IPoly) -> STm:
+    return (
+        t[0],
+        t[1][:p] + t[1][p + 1 :],
+        tuple(fac_sub(x, r, g) for g in t[2]),
+        tuple(fac_sub(x, r, g) for g in t[3]),
+    )
+
+
+def op_par(r: Sequence[tuple[int, DMon]], p: int, j: int, t: STm) -> STm | None:
+    """``opPar``."""
+    got = _pin_parts(p, j, t)
+    if got is None or got[1] != BIT:
+        return None
+    x, _, _, _, b = got
+    bits = bits_of(b)
+    if bits is None:
+        return None
+    rest = (*r, *(t[1][:p] + t[1][p + 1 :]))
+    if any(_lookup2(rest, y) != BIT for y in bits[1]):
+        return None
+    return _pin_to(t, p, x, par_p(*bits))
+
+
+def op_bpin(r: Sequence[tuple[int, DMon]], p: int, j: int, t: STm) -> STm | None:
+    """``opBpin``."""
+    got = _pin_parts(p, j, t)
+    if got is None:
+        return None
+    x, d, _, s, b = got
+    v = pin_val(s, b)
+    h = pos_b((*r, *(t[1][:p] + t[1][p + 1 :])), v)
+    if h is None or d[1] or h >= d[0]:
+        return None
+    return _pin_to(t, p, x, v)
+
+
 def dg_op(r: Sequence[tuple[int, DMon]], o: DgOp, t: STm) -> STm | None:
     """``dgOp``."""
+    if o[0] == "par":
+        return op_par(r, o[1], o[2], t)
+    if o[0] == "bpin":
+        return op_bpin(r, o[1], o[2], t)
     if o[0] == "pin":
         return op_pin(r, o[1], o[2], t)
     if o[0] == "comb":
@@ -2758,7 +2857,8 @@ def _syms(t: STm) -> list[int]:
 
 def _dg_sum_step(r: Sequence[tuple[int, DMon]], t: STm) -> tuple[list[DgOp], STm] | None:
     """The first of: a pin, a pin after a combination, a merge of a root of unity into a
-    larger modulus a bound variable also reads, a partial character sum."""
+    larger modulus a bound variable also reads, a partial character sum, a parity pin, a
+    bounded pin."""
     for p in range(len(t[1])):
         for j in range(len(t[2])):
             got = op_pin(r, p, j, t)
@@ -2792,6 +2892,12 @@ def _dg_sum_step(r: Sequence[tuple[int, DMon]], t: STm) -> tuple[list[DgOp], STm
                     got = op_merge(j, i, t)
                     if got is not None:
                         return [("merge", j, i)], got
+    for name, op in (("par", op_par), ("bpin", op_bpin)):
+        for p in range(len(t[1])):
+            for j in range(len(t[2])):
+                got = op(r, p, j, t)
+                if got is not None:
+                    return [(name, p, j)], got
     return None
 
 
@@ -2809,22 +2915,38 @@ def dg_cert(fl: Sequence[int], e: Sequence[STm], r: Sequence[tuple[int, DMon]]) 
     """``dgOK``'s certificate: on each term, pins, merges and partial character sums
     (:func:`_dg_sum_step`), ``nf``, then on each term every delta split (``dsplit``), ``nf``,
     every implied delta of a symbol variable (``impl``), ``nf``; None unless that leaves
-    nothing."""
+    nothing. Failing that, the same with the sum steps and ``nf`` repeated while a sum step
+    applies, at most DG_PASSES times."""
     if any(x >= DV0 for t in e for x in tm_vars(t)):
         return None
+    return _dg_cert(fl, e, r, 1) or _dg_cert(fl, e, r, DG_PASSES)
+
+
+DG_PASSES = 8
+"""The most rounds of sum steps and ``nf`` of the second try of :func:`dg_cert`."""
+
+
+def _dg_cert(
+    fl: Sequence[int], e: Sequence[STm], r: Sequence[tuple[int, DMon]], passes: int
+) -> DgCert | None:
     steps: list[DgStep] = []
     cur = list(e)
-    for k in range(len(cur)):
-        for _ in range(DG_ROUNDS):
-            if not sums_ok(r, cur[k][1]):
-                break
-            got = _dg_sum_step(r, cur[k])
-            if got is None:
-                break
-            steps += [("op", k, o) for o in got[0]]
-            cur[k] = got[1]
-    steps.append(("nf",))
-    cur = list(nf_ex(fl, cur))
+    for _ in range(passes):
+        moved = False
+        for k in range(len(cur)):
+            for _ in range(DG_ROUNDS):
+                if not sums_ok(r, cur[k][1]):
+                    break
+                got = _dg_sum_step(r, cur[k])
+                if got is None:
+                    break
+                steps += [("op", k, o) for o in got[0]]
+                cur[k] = got[1]
+                moved = True
+        steps.append(("nf",))
+        cur = list(nf_ex(fl, cur))
+        if not moved:
+            break
     for k in range(len(cur)):
         for _ in range(DG_ROUNDS):
             if not sums_ok(r, cur[k][1]):
