@@ -31,7 +31,8 @@ opaque: no ``import ArchytasZX`` or opaque diagrams; other: any other axiom; els
 A file whose header imports ArchytasZX is first checked with that line replaced by
 ``import ArchytasZX.Light``; when that attempt is not accepted with the final theorem's axioms
 printed, the file as written is checked and gives the result. ``lean_attempts`` lists each
-attempt (import, lean_status, CPU, wall, peak memory, lean_kill, lean_detail) and
+attempt (import, lean_status, CPU, wall, ``lean_slot_wait`` (seconds waited for a slot, outside
+the wall), peak memory, lean_kill, lean_detail) and
 ``lean_import`` names the one reported (light or full). An attempt that is not accepted also
 keeps ``lean_stderr_tail`` when Lean wrote to stderr.
 
@@ -634,6 +635,8 @@ def _interrupted(exc: BaseException, run: dict[str, Any]) -> dict[str, Any]:
         "lean_kill": "harness",
         "lean_detail": type(exc).__name__,
     }
+    if "s0" in run and "lean_slot_wait" not in out:
+        out["lean_slot_wait"] = round(time.perf_counter() - run["s0"], 2)
     proc, cap = run.get("proc"), run.get("cap")
     if proc is None or cap is None:
         return out
@@ -726,7 +729,9 @@ def _attempt_run(
         "lean_anon_budget": cap.mech != "srun",
     }
     run["out"] = out
+    run["s0"] = time.perf_counter()
     run["slot"] = _slot()
+    out["lean_slot_wait"] = round(time.perf_counter() - run["s0"], 2)
     done = threading.Event()
     run["done"] = done
     stats: dict[str, float] = {}
@@ -833,6 +838,7 @@ ATTEMPT_FIELDS = (
     "lean_status",
     "lean_cpu",
     "lean_wall",
+    "lean_slot_wait",
     "lean_peak_mb",
     "lean_peak_anon_mb",
     "lean_kill",
