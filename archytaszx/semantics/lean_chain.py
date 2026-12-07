@@ -941,6 +941,12 @@ def _scaled(split: _Split, j: int) -> Diagram:
     return out
 
 
+def _chain_text(net: NetT) -> str:
+    """Lean's ``Net`` literal of ``net``."""
+    nodes = ", ".join(f"⟨{k}, {list(o)}, {list(i)}, {d}, {ph}⟩" for k, o, i, d, ph in net[0])
+    return f"⟨[{nodes}], {net[1]}, {net[2]}⟩"
+
+
 def _labels(net: NetT) -> set[int]:
     """Every label of ``net``."""
     return {x for nd in net[0] for x in (*nd[1], *nd[2])} | set(net[1]) | set(net[2])
@@ -1148,6 +1154,7 @@ def _link_lines(
     out: list[str] = []
     for k in checks:
         texts: list[tuple[str, list[tuple[int, int]], str]] = []
+        chains: list[str] = []
         scal: list[tuple[str, str, str, sp.Expr]] = []
         digits: dict[int, int] = {}
         for (tag, fam), (m_base, m_copies) in zip(
@@ -1193,9 +1200,13 @@ def _link_lines(
             if sorted(ints) == sorted(summed):
                 summed = ints
             texts.append((tag, pi, f"⟨[{', '.join(nodes)}], {summed}, {list(range(nb))}⟩"))
+            chains.append(_chain_text(chain))
         out += [f"namespace At{k}", ""]
         for tag, pi, net in texts:
             out += [f"def π{tag} : List (ℕ × ℕ) := {pi}", f"def D{tag} : Net := {net}", ""]
+        if not mixed:
+            for tag, net in zip(("L", "R"), chains, strict=True):
+                out += [f"def C{tag} : Net := {net}", ""]
 
         def family_of(c: str, k: int = k) -> str:
             return f"(fun j => {c} (0 + {k} - 1 - j))" if offset else c
@@ -1210,6 +1221,12 @@ def _link_lines(
             ("R", f"{bases[1]} {family_of('cX')}"),
         ):
             chain_k = f"(chainNet W cut {fam_net} {k}).mapL (ren π{tag})"
+            if not mixed:
+                out += [
+                    f"theorem hC{tag} : chainNet W cut {fam_net} {k} = C{tag} := by decide",
+                    "",
+                ]
+                chain_k = f"C{tag}.mapL (ren π{tag})"
             out += [
                 f"theorem link{tag} : ({chain_k}).nodes.Perm D{tag}.nodes ∧",
                 f"    ({chain_k}).int.Perm D{tag}.int ∧ ({chain_k}).bnd.Perm D{tag}.bnd := by",
@@ -1234,10 +1251,12 @@ def _link_lines(
             ]
         else:
             mapped = [
+                f"  have m := {main_k}",
+                "  rw [hCL, hCR] at m",
                 "  have h := Equal.mapL2 E (ren πL) (ren πR)",
                 "    (ren_injective πL (by decide) (by decide))",
                 "    (ren_injective πR (by decide) (by decide)) (fun _ => hD _ _)",
-                f"    (fun _ => hD _ _) ({main_k}) (by decide) (by decide)",
+                "    (fun _ => hD _ _) m (by decide) (by decide)",
             ]
         out += [
             f"/-- Both sides instantiated at `k = {k}` are equal. -/",
