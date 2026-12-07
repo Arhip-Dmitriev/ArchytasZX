@@ -458,7 +458,8 @@ def fac_has(x: int, f: Fac) -> bool:
 
 
 def fac_sub(x: int, v: IPoly, f: Fac) -> Fac:
-    return (f[0], ip_subst(x, v, f[1]))
+    p = ip_subst(x, v, f[1])
+    return f if p is f[1] else (f[0], p)
 
 
 def pin_val(s: int, b: IPoly) -> IPoly:
@@ -1393,6 +1394,37 @@ def _geo_am(x: int, k: int, big_l: int, lst: tuple[Fac, ...]) -> IPoly | None:
     return ip_modc(k, big_a)
 
 
+def _lin_all(p: IPoly) -> dict[int, IPoly | None]:
+    """:func:`_lin_x` of ``p`` for every variable of ``p``, for ``p`` whose monomials strictly
+    increase."""
+    acc: dict[int, list[tuple[tuple[int, ...], int]] | None] = {}
+    for m, c in p:
+        for k, y in enumerate(m):
+            if k and m[k - 1] == y:
+                continue
+            if y in acc and acc[y] is None:
+                continue
+            if m.count(y) > 1:
+                acc[y] = None
+                continue
+            lst = acc.setdefault(y, [])
+            if c and lst is not None:
+                lst.append((m[:k] + m[k + 1 :], c))
+    return {y: None if v is None else tuple(sorted(v)) for y, v in acc.items()}
+
+
+def _geo_am_t(k: int, big_l: int, terms: Sequence[tuple[DMon, IPoly | None]]) -> IPoly | None:
+    """:func:`_geo_am` from the :func:`_geo_terms` of its factors."""
+    big_a: IPoly = ()
+    for m, a in terms:
+        if not (dm_const(m) and m[0] > 0 and big_l % m[0] == 0):
+            return None
+        if a is None:
+            return None
+        big_a = ip_add(big_a, ip_smul(big_l // m[0], a))
+    return ip_modc(k, big_a)
+
+
 def elim_geo1(
     x: int, d: DMon, pre: tuple[Fac, ...], f: Fac, post: tuple[Fac, ...], ps: tuple[Fac, ...]
 ) -> tuple[CMon, tuple[Fac, ...], tuple[Fac, ...]] | None:
@@ -1484,10 +1516,270 @@ def rg_of(
     return tuple(sums) + tuple((lab, (d, ())) for lab, d in r if lab not in names)
 
 
+class _XIdx:
+    """The deltas and roots of unity of the last term :func:`x_choice` saw, by variable, with
+    the outcome of the rule-5 test of each variable and the rule-20 test of each delta; updated
+    by the factors and sums added and removed since."""
+
+    def __init__(self, r: tuple[tuple[int, int], ...]) -> None:
+        self.r = r
+        self.dfac: dict[int, Fac] = {}
+        self.pfac: dict[int, Fac] = {}
+        self.sent: dict[int, tuple[int, DMon]] = {}
+        self.porder: list[int] = []
+        self.dorder: list[int] = []
+        self.elim: dict[int, bool] = {}
+        self.plin: dict[int, dict[int, IPoly | None] | None] = {}
+        self.dvar: dict[int, set[int]] = {}
+        self.pvar: dict[int, set[int]] = {}
+        self.at: dict[tuple[int, IPoly], set[int]] = {}
+        self.dkeys: dict[int, tuple[tuple[int, IPoly], ...]] = {}
+        self.kcount: Counter[int] = Counter()
+        self.watch: dict[tuple[int, IPoly], set[int]] = {}
+        self.geo: dict[int, str] = {}
+        self.pin: dict[int, bool] = {}
+        self.pin_todo: set[int] = set()
+        self.pin_true: set[int] = set()
+
+    def lin_a(self, g: int, x: int) -> IPoly | None:
+        """The first entry of ``ip_lin x`` of the root of unity ``g``'s polynomial; None when
+        there is none."""
+        p = self.pfac[g][1]
+        if g not in self.plin:
+            self.plin[g] = _lin_all(p) if _strict(p) else None
+        got = self.plin[g]
+        if got is not None:
+            return got[x]
+        lin = ip_lin(x, p)
+        return None if lin is None else lin[0]
+
+    def update(self, t: STm) -> bool:
+        """Moves the indices to ``t``; False when ``t`` holds one object twice."""
+        ds, ps, sums = t[2], t[3], t[1]
+        dnew = {id(f): f for f in ds}
+        pnew = {id(f): f for f in ps}
+        snew = {id(s): s for s in sums}
+        if len(dnew) != len(ds) or len(pnew) != len(ps) or len(snew) != len(sums):
+            return False
+        sdirty: set[int] = set()
+        ddirty: set[int] = set()
+        pdirty: set[int] = set()
+        wdirty: set[int] = set()
+        k_new = False
+        for i in self.dfac.keys() - dnew.keys():
+            f = self.dfac.pop(i)
+            vs = ip_varset(f[1])
+            ddirty |= vs
+            for v in vs:
+                self.dvar[v].discard(i)
+            for key in self.dkeys.pop(i):
+                self.at[key].discard(i)
+            if dm_const(f[0]) and f[0][0] > 0:
+                self.kcount[f[0][0]] -= 1
+            self.pin.pop(i, None)
+            self.pin_todo.discard(i)
+            self.pin_true.discard(i)
+        for i in dnew.keys() - self.dfac.keys():
+            f = dnew[i]
+            self.dfac[i] = f
+            vs = ip_varset(f[1])
+            ddirty |= vs
+            for v in vs:
+                self.dvar.setdefault(v, set()).add(i)
+            keys: tuple[tuple[int, IPoly], ...] = ()
+            if dm_const(f[0]) and f[0][0] > 0:
+                k = f[0][0]
+                keys = tuple((k, q) for q in set(_modc_pm(k, f[1])))
+                k_new |= self.kcount[k] == 0
+                self.kcount[k] += 1
+            self.dkeys[i] = keys
+            for key in keys:
+                self.at.setdefault(key, set()).add(i)
+                wdirty |= self.watch.pop(key, set())
+            self.pin_todo.add(i)
+        for i in self.pfac.keys() - pnew.keys():
+            vs = ip_varset(self.pfac.pop(i)[1])
+            self.plin.pop(i, None)
+            pdirty |= vs
+            for v in vs:
+                self.pvar[v].discard(i)
+        for i in pnew.keys() - self.pfac.keys():
+            f = pnew[i]
+            self.pfac[i] = f
+            vs = ip_varset(f[1])
+            pdirty |= vs
+            for v in vs:
+                self.pvar.setdefault(v, set()).add(i)
+        p_moved = _moved(self.porder, pnew)
+        d_moved = _moved(self.dorder, dnew)
+        self.porder = list(pnew)
+        self.dorder = list(dnew)
+        for i in self.sent.keys() - snew.keys():
+            sdirty.add(self.sent.pop(i)[0])
+        for i in snew.keys() - self.sent.keys():
+            self.sent[i] = snew[i]
+            sdirty.add(snew[i][0])
+        if p_moved or d_moved:
+            self.elim.clear()
+        else:
+            for v in ddirty | pdirty | sdirty:
+                self.elim.pop(v, None)
+        if k_new or p_moved:
+            self.geo.clear()
+            self.watch.clear()
+        else:
+            for v in pdirty | sdirty | wdirty:
+                self.geo.pop(v, None)
+            for v in ddirty:
+                if self.geo.get(v) == "dd" and not self.dvar.get(v):
+                    del self.geo[v]
+        for v in sdirty:
+            for i in self.dvar.get(v, ()):
+                if i in self.pin:
+                    del self.pin[i]
+                    self.pin_true.discard(i)
+                    self.pin_todo.add(i)
+        return True
+
+
+def _moved(old: Sequence[int], new: Mapping[int, Any]) -> bool:
+    """Whether the entries of ``old`` that ``new`` keeps change their order."""
+    olds = set(old)
+    return [i for i in new if i in olds] != [i for i in old if i in new]
+
+
+def _sub_at(x: int, v: IPoly, lst: tuple[Fac, ...], at: Sequence[int]) -> list[Fac]:
+    """``lst`` with ``x`` replaced by ``v`` in the factors at the positions ``at``."""
+    out = list(lst)
+    for k in at:
+        out[k] = fac_sub(x, v, out[k])
+    return out
+
+
+_XI: list[_XIdx] = []
+"""The index :func:`x_choice` keeps, at most one."""
+
+
+def _xidx(r: Sequence[tuple[int, int]], t: STm) -> _XIdx | None:
+    """The index moved to ``t`` for the labels' ranges ``r``; None when it cannot hold ``t``."""
+    rt = tuple(r)
+    if not _XI or _XI[0].r != rt:
+        _XI[:] = [_XIdx(rt)]
+    if _XI[0].update(t):
+        return _XI[0]
+    _XI.clear()
+    return None
+
+
 def x_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int, int]] | None:
     """A step of ``elimStepX`` and its hint: a geometric sum, else a pin by ranges, else
     :func:`elim_choice`. A geometric sum (rule 5) is tried only for variables no delta reads; a
     pin (rule 20, the ranges ``rgLoc``) only by deltas reading the variable."""
+    ix = _xidx(r, t)
+    if ix is None:
+        return _x_choice_full(r, t)
+    ds, ps = t[2], t[3]
+    dpos = {id(f): j for j, f in enumerate(ds)}
+    names = [v for v, _ in t[1]]
+    spos: dict[int, int] = {}
+    for i, v in enumerate(names):
+        spos.setdefault(v, i)
+    ppos = {i: k for k, i in enumerate(ix.porder)}
+    if len(spos) == len(names):
+        ks = sorted(k for k, c in ix.kcount.items() if c)
+        cand = [v for v, s in ix.pvar.items() if s and v in spos and v not in ix.geo]
+        for x in sorted(cand, key=spos.__getitem__):
+            i = spos[x]
+            d = t[1][i][1]
+            if ix.dvar.get(x):
+                ix.geo[x] = "dd"
+                continue
+            if not (dm_const(d) and d[0] > 0):
+                ix.geo[x] = "fail"
+                continue
+            terms = tuple(
+                (ix.pfac[g][0], ix.lin_a(g, x))
+                for g in sorted(ix.pvar[x], key=ppos.__getitem__, reverse=True)
+            )
+            js: set[int] = set()
+            for k in ks:
+                am = _geo_am_t(k, k * d[0], terms)
+                if am is not None:
+                    key = (k, am)
+                    ix.watch.setdefault(key, set()).add(x)
+                    js.update(dpos[g] for g in ix.at.get(key, ()))
+            for j in sorted(js):
+                e = elim_geo1(x, d, ds[:j], ds[j], ds[j + 1 :], ps)
+                if e is not None:
+                    rest = t[1][:i] + t[1][i + 1 :]
+                    return (cm_mul(t[0], e[0]), rest, e[1], e[2]), (i, 5, j)
+            ix.geo[x] = "fail"
+    counts = Counter(names)
+    first: dict[int, DMon] = {}
+    for v, m in t[1]:
+        first.setdefault(v, m)
+    labs: dict[int, DMon] = {}
+    for lab, dv in r:
+        if lab not in first:
+            labs.setdefault(lab, (dv, ()))
+    rng = {v: m for v, m in first.items() if counts[v] == 1}
+    pos = {x: i for i, (x, _) in enumerate(t[1]) if counts[x] == 1}
+
+    def pin_at(j: int) -> tuple[STm, tuple[int, int, int]] | None:
+        f = ds[j]
+        if not (dm_const(f[0]) and f[0][0] > 0):
+            return None
+        vs = ip_varset(f[1])
+        for i in sorted(pos[x] for x in vs if x in pos):
+            x, d = t[1][i]
+            if d != f[0]:
+                continue
+            rgs = tuple(rng.get(y, labs.get(y)) for y in sorted(vs) if y != x)
+            val = _xpin_val(x, d, f[1], rgs)
+            if val is None:
+                continue
+            dl = _sub_at(x, val, ds, [dpos[g] for g in ix.dvar[x] if dpos[g] != j])
+            del dl[j]
+            pl = _sub_at(x, val, ps, [ppos[g] for g in ix.pvar.get(x, ())])
+            rest = t[1][:i] + t[1][i + 1 :]
+            return (cm_mul(t[0], of_q(1)), rest, tuple(dl), tuple(pl)), (i, 20, j)
+        return None
+
+    for g in ix.pin_todo:
+        ok = _pin_ok(ds[dpos[g]], pos, t[1], rng, labs)
+        ix.pin[g] = ok
+        if ok:
+            ix.pin_true.add(g)
+    ix.pin_todo.clear()
+    if ix.pin_true:
+        got = pin_at(min(dpos[g] for g in ix.pin_true))
+        if got is not None:
+            return got
+    return _elim_choice_ix(t, ix, dpos, ppos)
+
+
+def _pin_ok(
+    f: Fac,
+    pos: Mapping[int, int],
+    sums: Sequence[tuple[int, DMon]],
+    rng: Mapping[int, DMon],
+    labs: Mapping[int, DMon],
+) -> bool:
+    """Whether :func:`x_choice` pins a variable by the delta ``f`` (rule 20)."""
+    if not (dm_const(f[0]) and f[0][0] > 0):
+        return False
+    vs = ip_varset(f[1])
+    for x in vs:
+        if x not in pos or sums[pos[x]][1] != f[0]:
+            continue
+        rgs = tuple(rng.get(y, labs.get(y)) for y in sorted(vs) if y != x)
+        if _xpin_val(x, f[0], f[1], rgs) is not None:
+            return True
+    return False
+
+
+def _x_choice_full(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int, int]] | None:
+    """:func:`x_choice` without the index."""
     dd, pp = _occ(t)
     names = [v for v, _ in t[1]]
     ds, ps = t[2], t[3]
@@ -3363,6 +3655,12 @@ def elim_choice(
             r = 3
         if e is not None:
             return (cm_mul(t[0], e[0]), t[1][:i] + t[1][i + 1 :], e[1], e[2]), (i, r, j)
+    return _split_choice(t)
+
+
+def _split_choice(t: STm) -> tuple[STm, tuple[int, int, int]] | None:
+    """Rule 4 of :func:`elim_choice`."""
+    ds = t[2]
     for j, f in enumerate(ds):
         vs = ip_varset(f[1])
         for i, (y, d) in enumerate(t[1]):
@@ -3372,6 +3670,87 @@ def elim_choice(
             if got is not None:
                 return (t[0], t[1], (*ds[:j], got[0], got[1], *ds[j + 1 :]), t[3]), (i, 4, j)
     return None
+
+
+def _elim_choice_ix(
+    t: STm, ix: _XIdx, dpos: Mapping[int, int], ppos: Mapping[int, int]
+) -> tuple[STm, tuple[int, int, int]] | None:
+    """:func:`elim_choice` reading the deltas and roots of unity of each variable from ``ix``,
+    skipping the variables whose rules 0 to 3 failed and whose factors and sum are unchanged."""
+    names = [y for y, _ in t[1]]
+    counts = Counter(names)
+    ds, ps = t[2], t[3]
+    for i, (x, d) in enumerate(t[1]):
+        if counts[x] > 1 or ix.elim.get(x) is False:
+            continue
+        js = sorted(dpos[g] for g in ix.dvar.get(x, ()))
+        pj = sorted(ppos[g] for g in ix.pvar.get(x, ()))
+        e: Any = None
+        r, j = 0, 0
+        if not js and not pj and d[0] != 0:
+            e = (rt_d(d, 2), ds, ps)
+        if e is None:
+            mods = [ds[k][0] for k in js] + [ps[k][0] for k in pj]
+            for j in js:
+                fm = ds[j][0]
+                if not all(dm_dvd(m, fm) for m in mods):
+                    continue
+                e = _delta_ix(x, d, j, ds, ps, js, pj)
+                if e is not None:
+                    r = 1
+                    break
+        if e is None and not js:
+            r, j = 2, 0
+            if d[0] != 0:
+                cd = char_data(x, d, tuple(ps[k] for k in pj))
+                if cd is not None:
+                    drop = set(pj)
+                    e = (
+                        rt_d(d, 2),
+                        ds + ((d, cd[0]),),
+                        tuple(f for k, f in enumerate(ps) if k not in drop) + ((d, cd[1]),),
+                    )
+        if e is None and len(js) == 1 and not pj:
+            j = js[0]
+            r = 3
+            g = elim_gcd1(x, d, (), ds[j], (), ())
+            if g is not None:
+                e = (g[0], ds[:j] + ds[j + 1 :], ps)
+        if e is not None:
+            return (cm_mul(t[0], e[0]), t[1][:i] + t[1][i + 1 :], e[1], e[2]), (i, r, j)
+        ix.elim[x] = False
+    return _split_choice(t)
+
+
+def _delta_ix(
+    x: int,
+    d: DMon,
+    j: int,
+    ds: tuple[Fac, ...],
+    ps: tuple[Fac, ...],
+    js: Sequence[int],
+    pj: Sequence[int],
+) -> tuple[CMon, tuple[Fac, ...], tuple[Fac, ...]] | None:
+    """:func:`elim_delta1` at ``ds[j]``, given the positions ``js`` of the deltas and ``pj`` of
+    the roots of unity reading ``x``."""
+    f = ds[j]
+    lin = ip_lin(x, f[1])
+    if lin is None:
+        return None
+    a, b = lin
+    s = ip_const(a)
+    if s is None:
+        return None
+    if not (s in (1, -1) and d[0] != 0 and dm_dvd(f[0], d)):
+        return None
+    if not all(dm_dvd(ds[k][0], f[0]) for k in js if k != j):
+        return None
+    if not all(dm_dvd(ps[k][0], f[0]) for k in pj):
+        return None
+    v = pin_val(s, b)
+    dl = _sub_at(x, v, ds, [k for k in js if k != j])
+    del dl[j]
+    return rt_d(dm_div(d, f[0]), 2), tuple(dl), tuple(_sub_at(x, v, ps, pj))
 
 
 def _occ(t: STm) -> tuple[dict[int, list[int]], set[int]]:
