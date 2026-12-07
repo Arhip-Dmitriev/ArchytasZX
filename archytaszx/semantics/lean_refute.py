@@ -2883,7 +2883,21 @@ class _Refuter:
     ) -> tuple[list[Any], list[tuple[int, list[Any]]], list[Any]]:
         """The elimination of ``labels`` from the residue factors ``leaves``, a mirror of
         `elimR` and `elimStepR`, each next label the one whose new table has the fewest nonzero
-        entries; a constant new factor is kept with no scope, its full form in `_untrim`."""
+        entries, else, when that order exceeds the residue entry limits, the one whose new
+        table is smallest; a constant new factor is kept with no scope, its full form in
+        `_untrim`."""
+        start = self.__dict__.get("_res_entries", 0)
+        try:
+            return self._res_eliminate(leaves, labels, False)
+        except NetUnsupported:
+            self.__dict__["_res_entries"] = start
+            return self._res_eliminate(leaves, labels, True)
+
+    def _res_eliminate(
+        self, leaves: list[Any], labels: Sequence[int], by_size: bool
+    ) -> tuple[list[Any], list[tuple[int, list[Any]]], list[Any]]:
+        """`res_eliminate` in one order: fewest nonzero entries, or smallest table when
+        ``by_size``."""
         facd: dict[int, Any] = dict(enumerate(leaves))
         nid = len(facd)
         idx: dict[int, set[int]] = {}
@@ -2903,6 +2917,10 @@ class _Refuter:
             return trial[l]
 
         def cost(l: int) -> tuple[int, int]:
+            if by_size:
+                hit = idx.get(l, set())
+                scope = dict.fromkeys(x for i in hit for x in facd[i][0] if x != l)
+                return (0, math.prod(self.labdim(x) for x in scope))
             t = table(l)
             return (1, 0) if t is None else (0, sum(1 for v in t[1] if v))
 
