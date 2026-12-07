@@ -84,6 +84,7 @@ class _Split:
     copy_in: list[int]
     copy_out: list[int]
     ratio: sp.Expr = _ONE
+    shift: int = 0
 
 
 def _sub(
@@ -146,7 +147,8 @@ def _split(
 ) -> _Split:
     """The exposed successor at ``k = 0`` split into the side at ``k = 0`` and the copy, and
     the copies at ``k = 0 .. P - 1`` (with ``offset``, at ``k = 0`` and offset ``0 .. P - 1``),
-    P the least period of the copies; raises
+    P the least period of the copies (each ``k`` raised by ``shift = 1`` when the exposed
+    successor at ``k = 0`` is the copy alone); raises
     :class:`PathSumUnsupported` when the copy meets the rest off its link-in ports or has no
     period up to :data:`MAX_PERIOD`."""
 
@@ -162,14 +164,21 @@ def _split(
     q_ports = [_moved(q, scope_map) for _p, q in box.links]
     p_ports = [_moved(p, scope_map) for p, _q in box.links]
 
+    shift = 0
+
     def at(j: int) -> dict[str, int]:
         if offset is None:
-            return {step: j, **values}
+            return {step: j + shift, **values}
         return {step: 0, offset: j, **values}
 
     x0 = instantiate(exposed, at(0))
     if not copy_ids <= frozenset(x0.nodes):
         raise PathSumUnsupported("the copy does not survive instantiation at k = 0")
+    if frozenset(x0.nodes) == copy_ids and offset is None:
+        shift = 1
+        x0 = instantiate(exposed, at(0))
+        if not copy_ids <= frozenset(x0.nodes):
+            raise PathSumUnsupported("the copy does not survive instantiation at k = 1")
     base_ids = frozenset(x0.nodes) - copy_ids
     cut: dict[PortRef, PortRef] = {}
     for wire in x0.wires:
@@ -255,6 +264,7 @@ def _split(
         [c_bnd.index(q) for q in q_ports],
         [c_bnd.index(p) for p in p_ports],
         ratio,
+        shift,
     )
 
 
@@ -725,6 +735,8 @@ def export_chain(
     sp_x = _split(exposed_x, other_k, copy_oth, vals, step, offset)
     if (sp_o.base_cut, sp_o.copy_in, sp_o.copy_out) != (sp_x.base_cut, sp_x.copy_in, sp_x.copy_out):
         raise PathSumUnsupported("the two sides' cut and link positions differ")
+    if sp_o.shift != sp_x.shift or any(k < sp_o.shift for k in checks):
+        raise PathSumUnsupported("the two sides' chains start at different k")
     period = math.lcm(len(sp_o.copies), len(sp_x.copies))
     ratio = sp.nsimplify(sp_o.ratio ** (period // len(sp_o.copies)))
     if sp.simplify(ratio - sp_x.ratio ** (period // len(sp_x.copies))) != 0:
@@ -797,8 +809,11 @@ def export_chain(
             offset is not None,
             mixed,
             r_model,
+            sp_o.shift,
         )
 
+    if mixed and sp_o.shift:
+        raise PathSumUnsupported("a chain over mixed wire dimensions starts past k = 0")
     if mixed:
         return _export_mixed(
             name, side, other, bodies, phases, coefs, cut, pis, offset is not None, links(), grow
@@ -1134,8 +1149,10 @@ def _link_lines(
     offset: bool = False,
     mixed: bool = False,
     ratio: sp.Expr = _ONE,
+    shift: int = 0,
 ) -> list[str]:
-    """For each ``k`` of ``checks``: both sides' instances at ``k`` as networks DL, DR, the
+    """For each ``k`` of ``checks``: both sides' instances at ``k`` (the chain networks at
+    ``k - shift``) as networks DL, DR, the
     relabellings of the chain networks onto them, their node, summed and boundary permutations
     by ``decide``, instK (the two instances equal under the chain scalars), each side's chain
     scalar at ``k`` equal to its instance's (scalL, scalR) and inst (the two instances equal
@@ -1153,6 +1170,7 @@ def _link_lines(
 
     out: list[str] = []
     for k in checks:
+        lv = k - shift
         texts: list[tuple[str, list[tuple[int, int]], str]] = []
         chains: list[str] = []
         scal: list[tuple[str, str, str, sp.Expr]] = []
@@ -1170,7 +1188,7 @@ def _link_lines(
                     _map_net(_parse_net(body.lines, tag), functools.partial(_ren, pi))
                     for body, pi in zip(copies, pis, strict=True)
                 ],
-                k,
+                lv,
                 offset,
             )
             inst_d = instantiate(fam, {step: k, **values})
@@ -1181,7 +1199,7 @@ def _link_lines(
                     if digits.setdefault(x, d) != d:
                         raise PathSumUnsupported("an instance label has two dimensions")
             lhs = m_base * sp.Mul(
-                *(m_copies[i % len(m_copies)] * ratio ** (i // len(m_copies)) for i in range(k))
+                *(m_copies[i % len(m_copies)] * ratio ** (i // len(m_copies)) for i in range(lv))
             )
             rhs = model(inst_d)
             scal.append((tag, sc.text(rhs), sc.prove(lhs, rhs), lhs))
@@ -1231,16 +1249,16 @@ def _link_lines(
         def arg(a: str, k: int = k) -> str:
             return f"{a} (0 + {k} - 1 - i)" if offset else f"{a} i"
 
-        main_k = f"main 0 {k}" if offset else f"main {k}"
+        main_k = f"main 0 {k}" if offset else f"main {lv}"
         bases = ("bO", "bX") if mixed else ("Base.NL", "Base.NR")
         for tag, fam_net in (
             ("L", f"{bases[0]} {family_of('cO')}"),
             ("R", f"{bases[1]} {family_of('cX')}"),
         ):
-            chain_k = f"(chainNet W cut {fam_net} {k}).mapL (ren π{tag})"
+            chain_k = f"(chainNet W cut {fam_net} {lv}).mapL (ren π{tag})"
             if not mixed:
                 out += [
-                    f"theorem hC{tag} : chainNet W cut {fam_net} {k} = C{tag} := by decide",
+                    f"theorem hC{tag} : chainNet W cut {fam_net} {lv} = C{tag} := by decide",
                     "",
                 ]
                 chain_k = f"C{tag}.mapL (ren π{tag})"
@@ -1278,8 +1296,8 @@ def _link_lines(
         out += [
             f"/-- Both sides instantiated at `k = {k}` are equal. -/",
             f"theorem instK : Equal {env}",
-            f"    (({base.s_l}) * ∏ i ∈ Finset.range {k}, {arg('aO')}) DL",
-            f"    (({base.s_r}) * ∏ i ∈ Finset.range {k}, {arg('aX')}) DR := by",
+            f"    (({base.s_l}) * ∏ i ∈ Finset.range {lv}, {arg('aO')}) DL",
+            f"    (({base.s_r}) * ∏ i ∈ Finset.range {lv}, {arg('aX')}) DR := by",
             *mapped,
             f"  exact (h.reorderL {env} linkL.1 linkL.2.1 linkL.2.2).reorder {env} linkR.1",
             "    linkR.2.1 linkR.2.2",
@@ -1288,8 +1306,19 @@ def _link_lines(
         for (tag, rhs_text, proof, lhs), (a_tab, b_text) in zip(
             scal, (("aO", base.s_l), ("aX", base.s_r)), strict=True
         ):
+            key = [
+                f"  have key : ({sc.text(lhs)} : ℂ) = {rhs_text} :=",
+                *("    " + ln for ln in proof.splitlines()),
+                "  all_goals linear_combination key",
+            ]
+            if rhs_text == "1":
+                key = [
+                    "  all_goals",
+                    *("  " + ln for ln in key[:-1]),
+                    "    linear_combination key",
+                ]
             out += [
-                f"theorem scal{tag} : ({b_text}) * ∏ i ∈ Finset.range {k}, {arg(a_tab)} =",
+                f"theorem scal{tag} : ({b_text}) * ∏ i ∈ Finset.range {lv}, {arg(a_tab)} =",
                 f"    {rhs_text} := by",
                 (
                     f"  simp only [Finset.prod_range_succ, Finset.prod_range_zero, {a_tab}, "
@@ -1298,9 +1327,7 @@ def _link_lines(
                     + (", Nat.reduceSub, zero_add" if offset else "")
                     + (", Nat.reduceDiv]" if ratio != 1 else "]")
                 ),
-                f"  have key : ({sc.text(lhs)} : ℂ) = {rhs_text} :=",
-                *("    " + ln for ln in proof.splitlines()),
-                "  all_goals linear_combination key",
+                *key,
                 "",
             ]
         out += [
