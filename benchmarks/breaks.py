@@ -907,9 +907,20 @@ def differs_table(broken: Any, seconds: float) -> list[list[Any]]:
     return out
 
 
+def _one_side_mixed(broken: Any, w: dict[str, Any]) -> bool:
+    """Whether exactly one side of ``broken`` is mixed at the witness point of ``w``; True when
+    the pair does not load."""
+    try:
+        left, right = _pair(broken, w.get("n"), w["d"])
+    except Exception:  # noqa: BLE001
+        return True
+    return bool(left.is_pure() != right.is_pure())
+
+
 def annotate(rec: dict[str, Any], insts: dict[str, Any], seconds: float) -> dict[str, Any]:
-    """``rec`` with its differs_at table; a pure-against-doubled interface witness is replaced
-    by a dense one on the doubled pair at the first differing table point (none: kept)."""
+    """``rec`` with its differs_at table; a pure-against-doubled interface witness (doubling
+    shape, exactly one side mixed) is replaced by a dense one on the doubled pair at the first
+    differing table point (none: kept)."""
     from benchmarks.differs import doubling_mismatch
 
     if rec.get("kind") is None:
@@ -918,7 +929,7 @@ def annotate(rec: dict[str, Any], insts: dict[str, Any], seconds: float) -> dict
     table = differs_table(broken, seconds)
     out = {**rec, "differs_at": table}
     w = rec.get("witness") or {}
-    if not doubling_mismatch(w.get("interface")):
+    if not (doubling_mismatch(w.get("interface")) and _one_side_mixed(broken, w)):
         if w.get("d") is not None and not any(r[:2] == [w.get("n"), w["d"]] for r in table):
             table.append([w.get("n"), w["d"], True])
     else:

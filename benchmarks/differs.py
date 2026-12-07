@@ -36,8 +36,8 @@ gate unchanged (_gate_trivial), and is None off the table when its gate on an un
 equation differs between the probe n and the next GATE_LATER n. Otherwise it differs at every
 point of its domain,
 unless its witness is an interface mismatch between a pure side and a doubled side (one side's
-boundary is the other's taken twice): such a witness reads no entry, and the pair counts as
-not differing.
+boundary is the other's taken twice, and exactly one side of the pair at the witness point is
+mixed): such a witness reads no entry, and the pair counts as not differing.
 """
 
 from __future__ import annotations
@@ -123,6 +123,41 @@ def doubling_mismatch(interface: str | None) -> bool:
         return Counter({k: 2 * v for k, v in c.items()})
 
     return (lo, li) == (twice(ro), twice(ri)) or (ro, ri) == (twice(lo), twice(li))
+
+
+@functools.cache
+def _one_side_mixed(key: str) -> bool:
+    """Whether exactly one side of the F pair of the JSON record ``key`` is mixed at its
+    witness point; True when the pair does not load."""
+    import json
+
+    from benchmarks import breaks
+
+    rec = json.loads(key)
+    try:
+        inst = breaks.false_instance(rec, {rec["equation"]: _instances()[rec["equation"]]})
+    except Exception:  # noqa: BLE001
+        return True
+    return breaks._one_side_mixed(inst, rec["witness"])
+
+
+def pure_against_doubled(false: dict[str, Any]) -> bool:
+    """Whether the witness of ``false`` is an entry-method interface mismatch of doubling shape
+    between a pure side and a mixed side."""
+    import json
+
+    witness = false.get("witness") or {}
+    if witness.get("method", "entry") != "entry" or not doubling_mismatch(witness.get("interface")):
+        return False
+    rec = {
+        "equation": str(false.get("equation")).removesuffix("!"),
+        "kind": false.get("kind"),
+        "label": false.get("label"),
+        "params": false.get("params") or {},
+        "witness": {"n": witness.get("n"), "d": witness.get("d")},
+        "equal_where": false.get("equal_where") or {},
+    }
+    return _one_side_mixed(json.dumps(rec, sort_keys=True, default=str))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -326,8 +361,7 @@ def equal_at(false: dict[str, Any] | None, n: int | None, d: int | None) -> bool
             return True
     if kind == "off_by_one_n":
         return False
-    witness = false.get("witness") or {}
-    if witness.get("method", "entry") == "entry" and doubling_mismatch(witness.get("interface")):
+    if pure_against_doubled(false):
         return None
     return False
 
@@ -338,4 +372,4 @@ def differs(false: dict[str, Any] | None, n: int | None, d: int | None) -> bool:
     return equal_at(false, n, d) is False
 
 
-__all__ = ["differs", "doubling_mismatch", "equal_at"]
+__all__ = ["differs", "doubling_mismatch", "equal_at", "pure_against_doubled"]
