@@ -1469,9 +1469,52 @@ def normalP (M : ℕ) : Poly → Bool
 def substNF (z : ℕ) (B : F2) (q : F2) : F2 :=
   if (!decide (z ∈ q.flatMap id) && normalF q) = true then q else normF (substF z B q)
 
-/-- `normP M (substP M z B P)`; `P` when `P` is normal and free of `z`. -/
+/-- `xs` and `ys` merged by `mle`, terms of one monomial added mod M and zero terms dropped, at
+most `n` heads compared, the rest appended. -/
+def mergeH (M : ℕ) : ℕ → Poly → Poly → Poly
+  | 0, xs, ys => xs ++ ys
+  | _ + 1, [], ys => ys
+  | _ + 1, x :: xs, [] => x :: xs
+  | n + 1, x :: xs, y :: ys =>
+    if x.1 = y.1 then
+      (if (x.2 + y.2) % M = 0 then mergeH M n xs ys else (x.1, (x.2 + y.2) % M) :: mergeH M n xs ys)
+    else if mle x.1 y.1 then x :: mergeH M n xs (y :: ys) else y :: mergeH M n (x :: xs) ys
+
+theorem pn_mergeH (σ : ℕ → ZMod 2) (M : ℕ) :
+    ∀ (n : ℕ) (xs ys : Poly), peq M (pn σ (mergeH M n xs ys)) (pn σ xs + pn σ ys)
+  | 0, xs, ys => by rw [mergeH, pn_append]; exact peq_refl M _
+  | _ + 1, [], ys => by rw [mergeH, pn_nil, zero_add]; exact peq_refl M _
+  | _ + 1, x :: xs, [] => by rw [mergeH, pn_nil, add_zero]; exact peq_refl M _
+  | n + 1, x :: xs, y :: ys => by
+    simp only [mergeH]
+    split_ifs with h1 h2 h3
+    · obtain ⟨k, hk⟩ := pn_mergeH σ M n xs ys
+      obtain ⟨j, hj⟩ := peq_mod M (x.2 + y.2) (zq (mz σ x.1))
+      rw [h2, Nat.cast_add] at hj
+      refine ⟨k + j, ?_⟩
+      rw [pn_cons, pn_cons, ← h1, hk]
+      push_cast at hj
+      linear_combination hj
+    · obtain ⟨k, hk⟩ := pn_mergeH σ M n xs ys
+      obtain ⟨j, hj⟩ := peq_mod M (x.2 + y.2) (zq (mz σ x.1))
+      rw [Nat.cast_add] at hj
+      refine ⟨k + j, ?_⟩
+      rw [pn_cons, pn_cons, pn_cons, ← h1, hk]
+      linear_combination hj
+    · obtain ⟨k, hk⟩ := pn_mergeH σ M n xs (y :: ys)
+      exact ⟨k, by rw [pn_cons, hk]; simp only [pn_cons]; ring⟩
+    · obtain ⟨k, hk⟩ := pn_mergeH σ M n (x :: xs) ys
+      exact ⟨k, by rw [pn_cons, hk]; simp only [pn_cons]; ring⟩
+
+/-- `normP M (substP M z B P)`; `P` when `P` is normal and free of `z`; for a normal `P`, its
+terms with `z` substituted and normalised, merged into its other terms by `mergeH`. -/
 def substNP (M z : ℕ) (B : F2) (P : Poly) : Poly :=
-  if (!decide (z ∈ pvars P) && normalP M P) = true then P else normP M (substP M z B P)
+  if (!decide (z ∈ pvars P) && normalP M P) = true then P
+  else if normalP M P = true then
+    let a := normP M (substP M z B (P.filter fun t => t.1.contains z))
+    let b := P.filter fun t => !t.1.contains z
+    mergeH M (a.length + b.length) a b
+  else normP M (substP M z B P)
 
 theorem fz_substNF (σ : ℕ → ZMod 2) (z : ℕ) (B q : F2) :
     fz σ (substNF z B q) = fz (Function.update σ z (fz σ B)) q := by
@@ -1484,10 +1527,21 @@ theorem fz_substNF (σ : ℕ → ZMod 2) (z : ℕ) (B q : F2) :
 theorem pn_substNP (σ : ℕ → ZMod 2) (M z : ℕ) (hM : 2 ≤ M) (B : F2) (P : Poly) :
     peq M (pn σ (substNP M z B P)) (pn (Function.update σ z (fz σ B)) P) := by
   unfold substNP
-  split_ifs with h
+  split_ifs with h h'
   · simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at h
     rw [pn_update_not σ z _ P (not_mem_pvars h.1)]
     exact peq_refl M _
+  · dsimp only
+    refine peq_trans (pn_mergeH σ M _ _ _) ?_
+    have hb : pn σ (P.filter fun t => !t.1.contains z) =
+        pn (Function.update σ z (fz σ B)) (P.filter fun t => !t.1.contains z) := by
+      refine (pn_update_not σ z _ _ ?_).symm
+      intro t ht hz
+      simp [List.mem_filter] at ht
+      exact ht.2 hz
+    rw [hb, ← pn_perm _ (List.filter_append_perm (fun t : Mono × ℕ => t.1.contains z) P),
+      pn_append]
+    exact peq_add (peq_trans (pn_normP σ M _) (pn_substP σ M z hM B _)) (peq_refl M _)
   · exact peq_trans (pn_normP σ M _) (pn_substP σ M z hM B P)
 
 /-! ## Permutation of the path -/
