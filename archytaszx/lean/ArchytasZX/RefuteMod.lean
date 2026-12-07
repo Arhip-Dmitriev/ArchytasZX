@@ -1885,6 +1885,27 @@ theorem scopesR_sched (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (st : List (ℕ
   simp only [Bool.or_eq_true, testBit_labMask, decide_eq_true_eq, List.contains_iff_mem] at this
   exact this.symm
 
+/-- `scopesR_sched` with the step labels and `U` read from the mask `m`. -/
+theorem scopesR_schedM (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (st : List (ℕ × RFac × List RFac))
+    (Fs final : List RFac) (h : schedR Fs st final)
+    (he : (st.all fun s => elimR p D s.1 s.2.2 s.2.1) = true) (m : ℕ)
+    (hm : labMask (st.map Prod.fst) ||| labMask U = m)
+    (hU : (Fs.all fun F => F.scope.all fun x => m.testBit x) = true) :
+    scopesR U Fs (st.map fun s => (s.1, s.2.1)) = true := by
+  refine scopesR_sched p D U st Fs final h he ?_
+  subst hm
+  simp only [List.all_eq_true, Nat.testBit_or, testBit_labMask] at hU ⊢
+  intro F hF x hx
+  simpa [List.contains_iff_mem] using hU F hF x hx
+
+/-- No label of `S` is in `U`, from the mask `m` of `S`. -/
+theorem dis_mask (U S : List ℕ) (m : ℕ) (hm : labMask S = m)
+    (h : U.all (fun x => !m.testBit x) = true) : U.all (fun x => !S.contains x) = true := by
+  subst hm
+  simp only [List.all_eq_true, testBit_labMask] at h ⊢
+  intro x hx
+  simpa [List.contains_iff_mem] using h x hx
+
 theorem chainR_val (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) : ∀ (st : List (ℕ × RFac)) (Fs final : List RFac),
     chainR p D Fs st final = true → scopesR U Fs st = true →
     ∀ σ, (∀ x ∈ U, σ x < D x) →
@@ -2174,6 +2195,41 @@ theorem leafR_D (S : Shape) (D : ℕ → ℕ) (M : ℕ) (P : ℕ → ℕ → ℕ
     (h : (ns.zip ls).all (fun q => leafRD S D M P C p w U σ q.1 q.2) = true) :
     (ns.zip ls).all (fun q => leafR S M P C p w U σ q.1 q.2) = true := by
   subst hD
+  exact h
+
+/-- `pin` with the membership in `U` read from the mask `m`. -/
+def pinM (m : ℕ) (σ τ : ℕ → ℕ) (x : ℕ) : ℕ := if m.testBit x then σ x else τ x
+
+/-- `leafRD` with the membership in `U` read from the mask `m`, boundary values from `σ`. -/
+def leafRM (S : Shape) (D : ℕ → ℕ) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (m : ℕ) (σ : ℕ → ℕ) (n : Node) (F : RFac) : Bool :=
+  (n.outs ++ n.ins).all (fun x => F.scope.contains x || m.testBit x) &&
+    (assigns D F.scope).all fun τ => F.at τ == tmN p w M (valW S M P C (pinM m σ τ) n)
+
+theorem leafR_M (S : Shape) (D : ℕ → ℕ) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U : List ℕ) (σ σP : ℕ → ℕ) (m : ℕ) (hD : S.dim = D) (hm : rpBits U = m)
+    (hσ : U.all (fun x => σ x == σP x) = true) (ns : List Node) (ls : List RFac)
+    (h : (ns.zip ls).all (fun q => leafRM S D M P C p w m σP q.1 q.2) = true) :
+    (ns.zip ls).all (fun q => leafR S M P C p w U σ q.1 q.2) = true := by
+  subst hD
+  have hb : ∀ x, m.testBit x = U.contains x := by
+    intro x
+    subst hm
+    rw [Bool.eq_iff_iff, testBit_rpBits, List.contains_iff_mem]
+  have hp : ∀ τ, pin U σ τ = pinM m σP τ := by
+    intro τ
+    funext x
+    simp only [pin, pinM, hb]
+    split
+    · next hx =>
+      simp only [List.all_eq_true, beq_iff_eq] at hσ
+      exact hσ x (List.contains_iff_mem.1 hx)
+    · rfl
+  have e : (fun q : Node × RFac => leafR S M P C p w U σ q.1 q.2) =
+      fun q => leafRM S S.dim M P C p w m σP q.1 q.2 := by
+    funext q
+    simp only [leafR, leafRM, hb, hp]
+  rw [e]
   exact h
 
 /-- The first entry of the zip of `ns` and `ls` from `k` on, from their entries at `k`. -/

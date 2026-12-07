@@ -2313,14 +2313,19 @@ class _Refuter:
         out.append(
             f"theorem CH{tag} : chainR {p} {full} L{tag} ST{tag} FN{tag} = true :=\n  {chain}"
         )
+        self.__dict__.setdefault("_res_ms", {})[tag] = sum(1 << x for x in {lab for lab, _ in news})
         return out
 
-    def scope_proof(self, tag: str, net: str, dim: str) -> str:
-        """`scopesR` of the residue chain ``tag`` over ``net``'s boundary by `scopesR_sched`."""
+    def scope_proof(self, tag: str, net: str, dim: str, bnd: Sequence[int]) -> str:
+        """`scopesR` of the residue chain ``tag`` over ``net``'s boundary ``bnd`` by
+        `scopesR_schedM`, then the boundary apart from the step labels by `dis_mask`."""
         dim = self.__dict__.get("_res_dim", {}).get(tag, dim)
+        ms = self.__dict__["_res_ms"][tag]
+        mu = ms | sum(1 << x for x in set(bnd))
         return (
-            f"(scopesR_sched {self.p} {dim} {net}.bnd {tag}S0 L{tag} FN{tag} {tag}K0 {tag}A0 "
-            "(by decide +kernel))"
+            f"(scopesR_schedM {self.p} {dim} {net}.bnd {tag}S0 L{tag} FN{tag} {tag}K0 {tag}A0 "
+            f"{mu:#x} (by decide +kernel) (by decide +kernel)) "
+            f"(dis_mask _ _ {ms:#x} (by decide +kernel) (by decide +kernel))"
         )
 
     def leaf_decls(
@@ -2333,14 +2338,15 @@ class _Refuter:
         net: str | None = None,
         vleaves: Mapping[int, tuple[str, str, str]] | None = None,
         dimf: str | None = None,
+        bnd: Sequence[int] = (),
     ) -> list[str]:
         """`Q{tag}` the leaf check of `eval_res` (`eval_resG` when `tables`, `eval_resA` at the
-        root and inverse ``atom``; `leafRD` over the dimension function ``dimf`` when given)
-        over the network ``net`` (default ``tag``), `H{tag}{k}` its `all` over the leaves from
-        `k` on: with `leafRD` `LEAF_CHUNK` leaves per `decide +kernel` theorem through
-        `zipAll_dropN`, otherwise one leaf per theorem through `zipAll_drop`, leaf `k` of
-        ``vleaves`` (node text, closed form, scope text) by `leafV_of` with its definition by
-        `rfl`."""
+        root and inverse ``atom``; `leafRM` over the dimension function ``dimf``, the mask of
+        the boundary ``bnd`` and `σP` when given) over the network ``net`` (default ``tag``),
+        `H{tag}{k}` its `all` over the leaves from `k` on: with `leafRM` `LEAF_CHUNK` leaves
+        per `decide +kernel` theorem through `zipAll_dropN`, otherwise one leaf per theorem
+        through `zipAll_drop`, leaf `k` of ``vleaves`` (node text, closed form, scope text) by
+        `leafV_of` with its definition by `rfl`."""
         M, p, w = self.M, self.p, self.w
         net = net or tag
         if tables:
@@ -2352,9 +2358,11 @@ class _Refuter:
         if atom is not None:
             chk, wt = "leafRA", f"{w} {atom[0]} {atom[1]}"
         shape = f"{env}.shape"
+        u = f"{net}.bnd σ0"
         if dimf is not None and chk == "leafR":
-            chk, shape = "leafRD", f"{env}.shape {dimf}"
-        q = f"fun q => {chk} {shape} {M} Pt Ct {p} {wt} {net}.bnd σ0 {arg}"
+            chk, shape = "leafRM", f"{env}.shape {dimf}"
+            u = f"{sum(1 << x for x in set(bnd)):#x} σP"
+        q = f"fun q => {chk} {shape} {M} Pt Ct {p} {wt} {u} {arg}"
         out = [f"/-- The leaf check of {tag}. -/\nnoncomputable def Q{tag} : {ty} → Bool := {q}"]
 
         def head(k: int) -> str:
@@ -2362,7 +2370,7 @@ class _Refuter:
 
         out.append(f"theorem H{tag}{n} : {head(n)} := by decide +kernel")
         vleaves = vleaves or {}
-        c = LEAF_CHUNK if chk == "leafRD" else 1
+        c = LEAF_CHUNK if chk == "leafRM" else 1
         for a in reversed(range(0, n, c)):
             b = min(n, a + c)
             if c > 1 and not any(k in vleaves for k in range(a, b)):
@@ -2424,6 +2432,8 @@ class _Refuter:
         ct = ", ".join(f"(({ph}, {j}), {_terms(self.ctab[(ph, j)])})" for ph, j in self.ckeys)
         qt = ", ".join(f"({ph}, {q})" for ph, q in sorted(self.qtab.items()))
         sig = ", ".join(f"({x}, {v})" for x, v in sorted(sigma.items()))
+        sbw = max(1, max((int(v) for v in sigma.values()), default=0).bit_length())
+        spk = sum(int(v) << (int(x) * sbw) for x, v in sigma.items())
         unfold = "Fam.env, F, Φ" if out.family else "E, Φ"
         fs = [*self.zs, *self.tabs, *self.polys, *self.sparse]
         fsl = _ints_nat(fs)
@@ -2464,6 +2474,10 @@ class _Refuter:
             (
                 "/-- The boundary assignment where the diagrams differ. -/\n"
                 f"def σ0 (l : ℕ) : ℕ := ((([{sig}] : List (ℕ × ℕ)).lookup l).getD 0)"
+            ),
+            (
+                "/-- `σ0` packed in fields of equal width. -/\n"
+                f"def σP (l : ℕ) : ℕ := ({spk:#x} >>> (l * {sbw})) % 2 ^ {sbw}"
             ),
         ]
         nets = [(self.a.name, sq0, plans[0])]
@@ -2553,7 +2567,8 @@ class _Refuter:
                     body.append(
                         f"  have {pre}{i} := eval_resA {env}.shape {M} Pt Ct {p} {w} {at[0]} "
                         f"{at[1]} hw1 (by norm_num) {h} {tag} σ0 L{rtag} {K} H{rtag}0 "
-                        f"ST{rtag} FN{rtag} {K} CH{rtag} {self.scope_proof(rtag, tag, dim)} {K} {K}"
+                        f"ST{rtag} FN{rtag} {K} CH{rtag} "
+                        f"{self.scope_proof(rtag, tag, dim, lnet.bnd)} {K}"
                     )
                 continue
             body.append(
@@ -2586,20 +2601,23 @@ class _Refuter:
                         f"  have r{i} := {wide(M, 'eval_resG')} {env}.shape {M} Pt Ct {p} {w} "
                         f"(by norm_num) hw1 (by norm_num) {bound(M)}{tag} σ0 L{tag} G{tag} {K} "
                         f"H{tag}0 "
-                        f"ST{tag} FN{tag} {PERM} CH{tag} {self.scope_proof(tag, tag, dim)} {K} {K}"
+                        f"ST{tag} FN{tag} {PERM} CH{tag} "
+                        f"{self.scope_proof(tag, tag, dim, lnet.bnd)} {K}"
                     )
                 else:
                     dimf = f"(fun _ => {env}.shape.dimv 0)" if uni else None
-                    decls += self.leaf_decls(tag, env, len(plan[0]), False, dimf=dimf)
+                    decls += self.leaf_decls(tag, env, len(plan[0]), False, dimf=dimf, bnd=lnet.bnd)
                     hl = f"H{tag}0"
                     if uni:
                         hl = (
-                            f"(leafR_D _ _ _ _ _ _ _ _ _ (dim_uniform {env}.shape {K}) _ _ H{tag}0)"
+                            f"(leafR_M _ _ _ _ _ _ _ _ _ _ _ (dim_uniform {env}.shape {K}) {K} {K} "
+                            f"_ _ H{tag}0)"
                         )
                     body.append(
                         f"  have r{i} := {wide(M, 'eval_res')} {env}.shape {M} Pt Ct {p} {w} "
                         f"(by norm_num) hw1 (by norm_num) {bound(M)}{tag} σ0 L{tag} {K} {hl} "
-                        f"ST{tag} FN{tag} {PERM} CH{tag} {self.scope_proof(tag, tag, dim)} {K} {K}"
+                        f"ST{tag} FN{tag} {PERM} CH{tag} "
+                        f"{self.scope_proof(tag, tag, dim, lnet.bnd)} {K}"
                     )
             else:
                 more, term = sym_decls(self, tag, lnet, plan, env, unbnd)
