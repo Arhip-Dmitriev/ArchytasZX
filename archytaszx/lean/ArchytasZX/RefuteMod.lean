@@ -1979,30 +1979,342 @@ theorem prod_leavesR (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ)
         (ns.map fun n => tmv p w (valW S M P C τ n)).prod = rprod p leaves τ :=
   prod_leavesRW S M P C p w hp hw hM0 U σ
 
+/-- A chain's value and its leaves' labels: the sum of the leaves' product over `labs` (last
+label innermost) is the product of `final`, and each leaf label lies in `U` or `labs`. -/
+def ChainV (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (leaves : List RFac) (labs : List ℕ)
+    (final : List RFac) : Prop :=
+  (∀ σ, (∀ x ∈ U, σ x < D x) → sumR D labs.reverse (rprod p leaves) σ = rprod p final σ) ∧
+    ∀ F ∈ leaves, ∀ x ∈ F.scope, x ∈ U ∨ x ∈ labs
+
+theorem chainV_of_chainR (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (leaves : List RFac)
+    (steps : List (ℕ × RFac)) (final : List RFac) (hchain : chainR p D leaves steps final = true)
+    (hscope : scopesR U leaves steps = true) :
+    ChainV p D U leaves (steps.map Prod.fst) final :=
+  ⟨chainR_val p D U steps leaves final hchain hscope, scopesR_leaves U leaves steps hscope⟩
+
+theorem chainV_D {p : ℕ} {D D' : ℕ → ℕ} {U : List ℕ} {leaves : List RFac} {labs : List ℕ}
+    {final : List RFac} (h : D = D') (hc : ChainV p D' U leaves labs final) :
+    ChainV p D U leaves labs final := h ▸ hc
+
+theorem rprod_perm (p : ℕ) (g : ℕ → RFac) {a b : List ℕ} (h : a.Perm b) (σ : ℕ → ℕ) :
+    rprod p (a.map g) σ = rprod p (b.map g) σ := by
+  unfold rprod
+  rw [List.map_map, List.map_map]
+  exact (h.map _).prod_eq
+
+/-- The label checks of an indexed chain from step index `k`, the labels before it in the
+mask `P`: each factor summed at a step holds its label, is older than the step and holds no
+earlier label; each final factor holds no label. -/
+def chkI (g : ℕ → RFac) : ℕ → ℕ → List (ℕ × RFac × List ℕ) → List ℕ → Bool
+  | _, P, [], fin => fin.all fun i => labMask (g i).scope &&& P == 0
+  | k, P, (l, _, idx) :: st, fin =>
+    (idx.all fun i => decide (i < k) && (g i).scope.contains l &&
+      (labMask (g i).scope &&& P == 0)) && chkI g (k + 1) (P ||| 2 ^ l) st fin
+
+theorem not_mem_of_mask (F : RFac) (P x : ℕ) (h : (labMask F.scope &&& P == 0) = true)
+    (hx : P.testBit x = true) : x ∉ F.scope := by
+  intro hm
+  have h0 : labMask F.scope &&& P = 0 := by simpa using h
+  have := congrArg (fun n => n.testBit x) h0
+  simp [Nat.testBit_and, testBit_labMask, hx, hm] at this
+
+theorem chkI_bit (g : ℕ → RFac) : ∀ (st : List (ℕ × RFac × List ℕ)) (k P : ℕ) (fin : List ℕ),
+    chkI g k P st fin = true → ∀ i ∈ st.flatMap (fun s => s.2.2) ++ fin, ∀ x,
+      P.testBit x = true → x ∉ (g i).scope := by
+  intro st
+  induction st with
+  | nil =>
+    intro k P fin h i hi x hx
+    simp only [chkI, List.all_eq_true] at h
+    simp only [List.flatMap_nil, List.nil_append] at hi
+    exact not_mem_of_mask _ P x (h i hi) hx
+  | cons s st ih =>
+    obtain ⟨l, new, idx⟩ := s
+    intro k P fin h i hi x hx
+    simp only [chkI, Bool.and_eq_true, List.all_eq_true] at h
+    simp only [List.flatMap_cons, List.append_assoc, List.mem_append] at hi
+    rcases hi with hi | hi
+    · exact not_mem_of_mask _ P x (h.1 i hi).2 hx
+    · refine ih (k + 1) (P ||| 2 ^ l) fin h.2 i (List.mem_append.2 hi) x ?_
+      simp [Nat.testBit_or, hx]
+
+theorem chainI_core (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (g : ℕ → RFac) :
+    ∀ (st : List (ℕ × RFac × List ℕ)) (c P : ℕ) (S fin : List ℕ),
+      (∀ k (h : k < st.length), g (c + k) = (st[k]).2.1.trim) →
+      (st.all fun s => elimR p D s.1 (s.2.2.map g) s.2.1) = true →
+      (st.flatMap (fun s => s.2.2) ++ fin).Perm (S ++ (List.range st.length).map (c + ·)) →
+      (∀ i ∈ S, i < c) →
+      chkI g c P st fin = true →
+      (∀ i ∈ S, ∀ x ∈ (g i).scope, x ∈ U ∨ x ∈ st.map Prod.fst) →
+      ∀ σ, (∀ x ∈ U, σ x < D x) →
+        sumR D (st.map Prod.fst).reverse (rprod p (S.map g)) σ = rprod p (fin.map g) σ := by
+  intro st
+  induction st with
+  | nil =>
+    intro c P S fin _ _ hP _ _ _ σ _
+    simp only [List.flatMap_nil, List.nil_append, List.length_nil, List.range_zero,
+      List.map_nil, List.append_nil] at hP
+    simp only [List.map_nil, List.reverse_nil, sumR]
+    exact (rprod_perm p g hP σ).symm
+  | cons s st ih =>
+    obtain ⟨l, new, idx⟩ := s
+    intro c P S fin hN hE hP hS hchk hU σ hσ
+    simp only [List.all_cons, Bool.and_eq_true] at hE
+    simp only [chkI, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hchk
+    obtain ⟨hidx, hchk'⟩ := hchk
+    have hc : g c = new.trim := hN 0 (by simp)
+    have hN' : ∀ k (h : k < st.length), g (c + 1 + k) = (st[k]).2.1.trim := by
+      intro k h
+      have := hN (k + 1) (by simpa using h)
+      rw [show c + (k + 1) = c + 1 + k by omega] at this
+      simpa using this
+    have hr : List.range (st.length + 1) = 0 :: (List.range st.length).map Nat.succ :=
+      List.range_succ_eq_map
+    have hnews : (List.range (st.length + 1)).map (c + ·) =
+        c :: (List.range st.length).map (c + 1 + ·) := by
+      rw [hr, List.map_cons, List.map_map, Nat.add_zero]
+      congr 1
+      apply List.map_congr_left; intro k _; simp; omega
+    simp only [List.length_cons, hnews, List.flatMap_cons, List.append_assoc] at hP
+    have hsub : idx.Subperm S := by
+      have h1 : idx.Subperm (S ++ c :: (List.range st.length).map (c + 1 + ·)) :=
+        (List.sublist_append_left _ _).subperm.trans hP.subperm
+      have h2 := h1.filter (fun i => decide (i < c))
+      rwa [List.filter_eq_self.2 (fun i hi => by simpa using (hidx i hi).1.1),
+        List.filter_append, List.filter_eq_self.2 (fun i hi => by simpa using hS i hi),
+        List.filter_eq_nil_iff.2 (by intro i hi; simp at hi ⊢; omega), List.append_nil] at h2
+    obtain ⟨l0, hp0, hs0⟩ := id hsub
+    obtain ⟨R, hR0⟩ := hs0.exists_perm_append
+    have hR : S.Perm (idx ++ R) := hR0.trans (hp0.append_right R)
+    have hP' : (st.flatMap (fun s => s.2.2) ++ fin).Perm
+        ((R ++ [c]) ++ (List.range st.length).map (c + 1 + ·)) := by
+      have := hP.trans (hR.append_right _)
+      rw [List.append_assoc] at this
+      have := (List.perm_append_left_iff idx).1 this
+      simpa using this
+    have hRS : ∀ i ∈ R, i ∈ S := fun i hi => hR.symm.subset (List.mem_append_right _ hi)
+    have hRl : ∀ i ∈ R, l ∉ (g i).scope := by
+      intro i hi
+      refine chkI_bit g st (c + 1) (P ||| 2 ^ l) fin hchk' i ?_ l (by simp [Nat.testBit_or])
+      exact hP'.symm.subset (List.mem_append_left _ (List.mem_append_left _ hi))
+    have hnew : ∀ x ∈ new.scope, x ≠ l ∧ (x ∈ U ∨ x ∈ st.map Prod.fst) := by
+      intro x hx
+      obtain ⟨hxl, F, hF, hxF⟩ := elimR_scope p D l _ new hE.1 x hx
+      obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hF
+      refine ⟨hxl, ?_⟩
+      rcases hU j (hsub.subset hj) x hxF with h | h
+      · exact Or.inl h
+      · simp only [List.map_cons, List.mem_cons] at h
+        rcases h with h | h
+        · exact absurd h hxl
+        · exact Or.inr h
+    have hU' : ∀ i ∈ R ++ [c], ∀ x ∈ (g i).scope, x ∈ U ∨ x ∈ st.map Prod.fst := by
+      intro i hi x hx
+      rcases List.mem_append.1 hi with hi | hi
+      · rcases hU i (hRS i hi) x hx with h | h
+        · exact Or.inl h
+        · simp only [List.map_cons, List.mem_cons] at h
+          rcases h with h | h
+          · exact absurd (h ▸ hx) (hRl i hi)
+          · exact Or.inr h
+      · rw [List.mem_singleton.1 hi, hc] at hx
+        exact (hnew x (RFac.scope_trim new x hx)).2
+    have hS' : ∀ i ∈ R ++ [c], i < c + 1 := by
+      intro i hi
+      rcases List.mem_append.1 hi with hi | hi
+      · exact Nat.lt_succ_of_lt (hS i (hRS i hi))
+      · simp [List.mem_singleton.1 hi]
+    have IH := ih (c + 1) (P ||| 2 ^ l) (R ++ [c]) fin hN' hE.2 hP' hS' hchk' hU'
+    simp only [List.map_cons, List.reverse_cons]
+    rw [sumR_append]
+    have inner : ∀ τ, (∀ x ∈ U, τ x < D x) → (∀ x ∈ st.map Prod.fst, τ x < D x) →
+        sumR D [l] (rprod p (S.map g)) τ = rprod p ((R ++ [c]).map g) τ := by
+      intro τ hτU hτS
+      have hb : ∀ x ∈ new.scope, τ x < D x := by
+        intro x hx
+        rcases (hnew x hx).2 with h | h
+        · exact hτU x h
+        · exact hτS x h
+      have hv := elimR_val p D l _ new hE.1 τ hb
+      have hfil : (idx.map g).filter (fun F => !F.scope.contains l) = [] := by
+        rw [List.filter_eq_nil_iff]
+        intro F hF
+        obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hF
+        simpa using (hidx j hj).1.2
+      rw [elimStepR, hfil, List.nil_append] at hv
+      have hsplit : ∀ τ', rprod p (S.map g) τ' =
+          rprod p (R.map g) τ' * rprod p (idx.map g) τ' := by
+        intro τ'
+        rw [rprod_perm p g hR τ']
+        simp only [rprod, List.map_append, List.prod_append]
+        ring
+      have hRc : ∀ j, rprod p (R.map g) (Function.update τ l j) = rprod p (R.map g) τ := by
+        intro j
+        refine rprod_congr _ _ _ _ fun F hF x hxF => ?_
+        obtain ⟨i, hi, rfl⟩ := List.mem_map.1 hF
+        have hxl : x ≠ l := fun e => hRl i hi (e ▸ hxF)
+        exact Function.update_of_ne hxl _ _
+      simp only [sumR, hsplit, hRc, ← Finset.mul_sum, hv]
+      simp only [rprod, List.map_append, List.map_cons, List.map_nil, List.prod_append,
+        List.prod_cons, List.prod_nil, hc]
+    calc sumR D (st.map Prod.fst).reverse (sumR D [l] (rprod p (S.map g))) σ
+        = sumR D (st.map Prod.fst).reverse (rprod p ((R ++ [c]).map g)) σ := by
+          apply sumR_congr
+          intro τ hτ hr
+          apply inner τ
+          · intro x hxU
+            by_cases hm : x ∈ (st.map Prod.fst).reverse
+            · exact hr x hm
+            · rw [hτ x hm]; exact hσ x hxU
+          · intro x hx; exact hr x (by simpa using hx)
+      _ = rprod p (fin.map g) σ := IH σ hσ
+
+theorem chainI_val (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (g : ℕ → RFac) (L : List RFac)
+    (st : List (ℕ × RFac × List ℕ)) (fin : List ℕ)
+    (hL : (List.range L.length).map g = L)
+    (hN : ∀ k (h : k < st.length), g (L.length + k) = (st[k]).2.1.trim)
+    (hE : (st.all fun s => elimR p D s.1 (s.2.2.map g) s.2.1) = true)
+    (hP : (st.flatMap (fun s => s.2.2) ++ fin).Perm (List.range (L.length + st.length)))
+    (hchk : chkI g L.length 0 st fin = true) (m : ℕ)
+    (hm : labMask (st.map Prod.fst) ||| labMask U = m)
+    (hU : (L.all fun F => F.scope.all fun x => m.testBit x) = true) :
+    ChainV p D U L (st.map Prod.fst) (fin.map g) := by
+  have hU' : ∀ F ∈ L, ∀ x ∈ F.scope, x ∈ U ∨ x ∈ st.map Prod.fst := by
+    subst hm
+    simp only [List.all_eq_true, Nat.testBit_or, testBit_labMask, Bool.or_eq_true,
+      decide_eq_true_eq] at hU
+    exact fun F hF x hx => (hU F hF x hx).symm
+  refine ⟨fun σ hσ => ?_, hU'⟩
+  rw [← hL]
+  refine chainI_core p D U g st L.length 0 (List.range L.length) fin hN hE
+    (by rw [List.range_add] at hP; exact hP) (fun i hi => List.mem_range.1 hi) hchk ?_ σ hσ
+  intro i hi x hx
+  refine hU' _ ?_ x hx
+  rw [← hL]
+  exact List.mem_map_of_mem hi
+
+/-- Entry `i` of the concatenation of chunks of length `B`. -/
+def chunkGet {α : Type} (B : ℕ) (d : α) (CS : List (List α)) (i : ℕ) : α :=
+  (CS.getD (i / B) []).getD (i % B) d
+
+/-- Every chunk at most `B` long, every chunk but the last exactly `B`. -/
+def chunksOK {α : Type} (B : ℕ) (CS : List (List α)) : Bool :=
+  CS.all (fun c => decide (c.length ≤ B)) && CS.dropLast.all (fun c => c.length == B)
+
+theorem chunksOK_tail {α : Type} (B : ℕ) (c : List α) (rest : List (List α))
+    (h : chunksOK B (c :: rest) = true) : chunksOK B rest = true := by
+  cases rest with
+  | nil => simp [chunksOK]
+  | cons c' cs =>
+    simp only [chunksOK, List.all_cons, List.dropLast_cons_cons, Bool.and_eq_true] at h ⊢
+    exact ⟨h.1.2, h.2.2⟩
+
+theorem chunkGet_eq {α : Type} (B : ℕ) (hB : 0 < B) (d : α) :
+    ∀ (CS : List (List α)), chunksOK B CS = true →
+      ∀ i, chunkGet B d CS i = CS.flatten.getD i d
+  | [], _, i => by simp [chunkGet]
+  | [c], h, i => by
+    simp only [chunksOK, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq,
+      List.dropLast_singleton] at h
+    simp only [chunkGet, List.flatten_cons, List.flatten_nil, List.append_nil]
+    by_cases hi : i < B
+    · rw [Nat.div_eq_of_lt hi, Nat.mod_eq_of_lt hi]; rfl
+    · have h1 : 1 ≤ i / B := (Nat.one_le_div_iff hB).2 (by omega)
+      have e1 : [c].getD (i / B) [] = [] := List.getD_eq_default _ _ (by simp; omega)
+      have e2 : c.getD i d = d := List.getD_eq_default _ _ (by omega)
+      rw [e1, e2]; simp
+  | c :: c' :: cs, h, i => by
+    have h' := chunksOK_tail B c (c' :: cs) h
+    have hc : c.length = B := by
+      simp only [chunksOK, List.all_cons, List.dropLast_cons_cons, Bool.and_eq_true,
+        beq_iff_eq] at h
+      exact h.2.1
+    have ih := chunkGet_eq B hB d (c' :: cs) h'
+    simp only [List.flatten_cons] at ih ⊢
+    by_cases hi : i < B
+    · simp only [chunkGet, Nat.div_eq_of_lt hi, Nat.mod_eq_of_lt hi, List.getD_cons_zero]
+      rw [List.getD_append _ _ _ _ (by omega)]
+    · rw [List.getD_append_right _ _ _ _ (by omega), hc, ← ih]
+      have e1 : i / B = (i - B) / B + 1 := Nat.div_eq_sub_div hB (by omega)
+      have e2 : i % B = (i - B) % B := Nat.mod_eq_sub_mod (by omega)
+      simp only [chunkGet, e1, e2, List.getD_cons_succ]
+
+/-- The factor with index `i`: leaf `i` below `nL`, else step `i - nL`'s new factor trimmed. -/
+def gI (B nL : ℕ) (LC : List (List RFac)) (SC : List (List (ℕ × RFac × List ℕ))) (i : ℕ) :
+    RFac :=
+  if i < nL then chunkGet B ⟨[], .leaf 0⟩ LC i
+  else (chunkGet B (0, ⟨[], .leaf 0⟩, []) SC (i - nL)).2.1.trim
+
+theorem all_flatten_of {α : Type} (P : α → Bool) (CS : List (List α))
+    (h : (CS.all fun c => c.all P) = true) : CS.flatten.all P = true := by
+  simpa [List.all_eq_true] using h
+
+/-- `chainI_val` over the leaves `LC` and steps `SC` in chunks of `B`, the factors read by
+`gI`. -/
+theorem chainI_chunks (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (B nL : ℕ) (LC : List (List RFac))
+    (SC : List (List (ℕ × RFac × List ℕ))) (fin : List ℕ) (hB : 0 < B)
+    (hok : (chunksOK B LC && chunksOK B SC && LC.flatten.length == nL) = true)
+    (hE : (SC.flatten.all fun s => elimR p D s.1 (s.2.2.map (gI B nL LC SC)) s.2.1) = true)
+    (hP : (SC.flatten.flatMap (fun s => s.2.2) ++ fin).Perm
+      (List.range (nL + SC.flatten.length)))
+    (hchk : chkI (gI B nL LC SC) nL 0 SC.flatten fin = true) (m : ℕ)
+    (hm : labMask (SC.flatten.map Prod.fst) ||| labMask U = m)
+    (hU : (LC.flatten.all fun F => F.scope.all fun x => m.testBit x) = true) :
+    ChainV p D U LC.flatten (SC.flatten.map Prod.fst) (fin.map (gI B nL LC SC)) := by
+  simp only [Bool.and_eq_true, beq_iff_eq] at hok
+  obtain ⟨⟨hL, hS⟩, hn⟩ := hok
+  subst hn
+  refine chainI_val p D U _ LC.flatten SC.flatten fin ?_ ?_ hE hP hchk m hm hU
+  · apply List.ext_getElem (by simp)
+    intro i h1 h2
+    simp only [List.getElem_map, List.getElem_range, gI, if_pos h2,
+      chunkGet_eq B hB _ LC hL, List.getD_eq_getElem _ _ h2]
+  · intro k h
+    simp only [gI, if_neg (by omega : ¬ (LC.flatten.length + k < LC.flatten.length)),
+      Nat.add_sub_cancel_left, chunkGet_eq B hB _ SC hS, List.getD_eq_getElem _ _ h]
+
+/-- `chainI_chunks` onto the leaves `L`, the labels `labs` and the final factors `final`, the
+eliminations checked per chunk. -/
+theorem chainI_out (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (B nL : ℕ) (LC : List (List RFac))
+    (SC : List (List (ℕ × RFac × List ℕ))) (fin : List ℕ) (L : List RFac) (labs : List ℕ)
+    (final : List RFac) (hB : 0 < B)
+    (hok : (chunksOK B LC && chunksOK B SC && LC.flatten.length == nL) = true)
+    (hLC : LC.flatten = L) (hlabs : SC.flatten.map Prod.fst = labs)
+    (hfin : fin.map (gI B nL LC SC) = final)
+    (hE : (SC.all fun c => c.all fun s => elimR p D s.1 (s.2.2.map (gI B nL LC SC)) s.2.1) =
+      true)
+    (hP : (SC.flatten.flatMap (fun s => s.2.2) ++ fin).Perm
+      (List.range (nL + SC.flatten.length)))
+    (hchk : chkI (gI B nL LC SC) nL 0 SC.flatten fin = true) (m : ℕ)
+    (hm : labMask labs ||| labMask U = m)
+    (hU : (L.all fun F => F.scope.all fun x => m.testBit x) = true) :
+    ChainV p D U L labs final := by
+  subst hLC hlabs hfin
+  exact chainI_chunks p D U B nL LC SC fin hB hok (all_flatten_of _ _ hE) hP hchk m hm hU
+
 /-- `eval_res` for every `M`. -/
 theorem eval_resW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
     (hp : p ≠ 0) (hw : (w : ZMod p) ^ M = 1) (hM0 : 0 < M) (N : Net)
     (σ : ℕ → ℕ) (leaves : List RFac)
     (hlen : leaves.length = N.nodes.length)
     (hleaf : (N.nodes.zip leaves).all (fun q => leafR S M P C p w N.bnd σ q.1 q.2) = true)
-    (steps : List (ℕ × RFac)) (final : List RFac)
-    (hperm : N.int.Perm (steps.map Prod.fst).reverse)
-    (hchain : chainR p S.dim leaves steps final = true)
-    (hscope : scopesR N.bnd leaves steps = true)
-    (hdis : N.bnd.all (fun x => !(steps.map Prod.fst).contains x) = true)
+    (labs : List ℕ) (final : List RFac)
+    (hperm : N.int.Perm labs.reverse)
+    (hc : ChainV p S.dim N.bnd leaves labs final)
+    (hdis : N.bnd.all (fun x => !labs.contains x) = true)
     (hσ : ∀ x ∈ N.bnd, σ x < S.dim x) :
     tmv p w (sumLT S.dim N.int (prodW S M P C N.nodes) σ) = (rfold p final σ : ZMod p) := by
   rw [tmv_sumLT, sumR_perm _ hperm, rfold_cast]
   simp only [List.all_eq_true, Bool.not_eq_true'] at hdis
-  rw [← chainR_val p S.dim N.bnd steps leaves final hchain hscope σ hσ]
+  rw [← hc.1 σ hσ]
   apply sumR_congr
   intro τ hτ hr
   show tmv p w (prodW S M P C N.nodes τ) = rprod p leaves τ
   rw [tmv_prodW]
   refine prod_leavesRW S M P C p w hp hw hM0 N.bnd σ N.nodes leaves hlen hleaf τ ?_ ?_
   · intro F hF x hxF
-    rcases scopesR_leaves N.bnd leaves steps hscope F hF x hxF with hb | hs
-    · by_cases hm : x ∈ (steps.map Prod.fst).reverse
+    rcases hc.2 F hF x hxF with hb | hs
+    · by_cases hm : x ∈ labs.reverse
       · exact hr x hm
       · rw [hτ x hm]; exact hσ x hb
     · exact hr x (by simpa using hs)
@@ -2018,14 +2330,13 @@ theorem eval_res (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
     (σ : ℕ → ℕ) (leaves : List RFac)
     (hlen : leaves.length = N.nodes.length)
     (hleaf : (N.nodes.zip leaves).all (fun q => leafR S M P C p w N.bnd σ q.1 q.2) = true)
-    (steps : List (ℕ × RFac)) (final : List RFac)
-    (hperm : N.int.Perm (steps.map Prod.fst).reverse)
-    (hchain : chainR p S.dim leaves steps final = true)
-    (hscope : scopesR N.bnd leaves steps = true)
-    (hdis : N.bnd.all (fun x => !(steps.map Prod.fst).contains x) = true)
+    (labs : List ℕ) (final : List RFac)
+    (hperm : N.int.Perm labs.reverse)
+    (hc : ChainV p S.dim N.bnd leaves labs final)
+    (hdis : N.bnd.all (fun x => !labs.contains x) = true)
     (hσ : ∀ x ∈ N.bnd, σ x < S.dim x) :
     tmv p w (sumLT S.dim N.int (prodW S M P C N.nodes) σ) = (rfold p final σ : ZMod p) :=
-  eval_resW S M P C p w hp hw hM0 N σ leaves hlen hleaf steps final hperm hchain hscope hdis hσ
+  eval_resW S M P C p w hp hw hM0 N σ leaves hlen hleaf labs final hperm hc hdis hσ
 
 /-- `prod_leavesG` for every `M`. -/
 theorem prod_leavesGW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
@@ -2070,16 +2381,15 @@ theorem eval_resGW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
     (hlen : leaves.length = N.nodes.length ∧ gs.length = N.nodes.length)
     (hleaf : (N.nodes.zip (leaves.zip gs)).all
       (fun q => leafG S M P C p w N.bnd σ q.1 q.2.1 q.2.2) = true)
-    (steps : List (ℕ × RFac)) (final : List RFac)
-    (hperm : N.int.Perm (steps.map Prod.fst).reverse)
-    (hchain : chainR p S.dim leaves steps final = true)
-    (hscope : scopesR N.bnd leaves steps = true)
-    (hdis : N.bnd.all (fun x => !(steps.map Prod.fst).contains x) = true)
+    (labs : List ℕ) (final : List RFac)
+    (hperm : N.int.Perm labs.reverse)
+    (hc : ChainV p S.dim N.bnd leaves labs final)
+    (hdis : N.bnd.all (fun x => !labs.contains x) = true)
     (hσ : ∀ x ∈ N.bnd, σ x < S.dim x) :
     tmv p w (sumLT S.dim N.int (prodW S M P C N.nodes) σ) = (rfold p final σ : ZMod p) := by
   rw [tmv_sumLT, sumR_perm _ hperm, rfold_cast]
   simp only [List.all_eq_true, Bool.not_eq_true'] at hdis
-  rw [← chainR_val p S.dim N.bnd steps leaves final hchain hscope σ hσ]
+  rw [← hc.1 σ hσ]
   apply sumR_congr
   intro τ hτ hr
   show tmv p w (prodW S M P C N.nodes τ) = rprod p leaves τ
@@ -2087,8 +2397,8 @@ theorem eval_resGW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
   refine prod_leavesGW S M P C p w hp hw hM0 N.bnd σ N.nodes leaves gs hlen.1 hlen.2 hleaf τ
     ?_ ?_
   · intro F hF x hxF
-    rcases scopesR_leaves N.bnd leaves steps hscope F hF x hxF with hb | hs
-    · by_cases hm : x ∈ (steps.map Prod.fst).reverse
+    rcases hc.2 F hF x hxF with hb | hs
+    · by_cases hm : x ∈ labs.reverse
       · exact hr x hm
       · rw [hτ x hm]; exact hσ x hb
     · exact hr x (by simpa using hs)
@@ -2104,14 +2414,13 @@ theorem eval_resG (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     (hlen : leaves.length = N.nodes.length ∧ gs.length = N.nodes.length)
     (hleaf : (N.nodes.zip (leaves.zip gs)).all
       (fun q => leafG S M P C p w N.bnd σ q.1 q.2.1 q.2.2) = true)
-    (steps : List (ℕ × RFac)) (final : List RFac)
-    (hperm : N.int.Perm (steps.map Prod.fst).reverse)
-    (hchain : chainR p S.dim leaves steps final = true)
-    (hscope : scopesR N.bnd leaves steps = true)
-    (hdis : N.bnd.all (fun x => !(steps.map Prod.fst).contains x) = true)
+    (labs : List ℕ) (final : List RFac)
+    (hperm : N.int.Perm labs.reverse)
+    (hc : ChainV p S.dim N.bnd leaves labs final)
+    (hdis : N.bnd.all (fun x => !labs.contains x) = true)
     (hσ : ∀ x ∈ N.bnd, σ x < S.dim x) :
     tmv p w (sumLT S.dim N.int (prodW S M P C N.nodes) σ) = (rfold p final σ : ZMod p) :=
-  eval_resGW S M P C p w hp hw hM0 N σ leaves gs hlen hleaf steps final hperm hchain hscope hdis hσ
+  eval_resGW S M P C p w hp hw hM0 N σ leaves gs hlen hleaf labs final hperm hc hdis hσ
 
 /-- The `all` of a zipped pair of lists from `k` on, from its entry at `k` and its rest. -/
 theorem zipAll_drop {α β : Type*} (g : α × β → Bool) (ns : List α) (ls : List β) (k : ℕ)

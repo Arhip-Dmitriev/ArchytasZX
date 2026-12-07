@@ -86,6 +86,8 @@ DESC_MAX = 300_000
 SCHED_CHUNK = 16
 # Leaves per `decide +kernel` theorem of a leaf check.
 LEAF_CHUNK = 16
+# Leaves or steps per chunk of an indexed residue chain.
+IDX_CHUNK = 32
 PT_DENSE_MIN = 16
 
 REFUTE_IMPORTS = (
@@ -2204,9 +2206,11 @@ class _Refuter:
         packed: bool = False,
         gen: Mapping[int, str] | None = None,
         uniform: bool = False,
+        indexed: bool = False,
     ) -> list[str]:
         """Each residue factor a definition (`packed` as `_rfac` packs, leaf `i` with the table
-        `gen[i]` when given), `{tag}S{k}` the steps from `k` on, each with the names `{tag}I{k}`
+        `gen[i]` when given); with `indexed` the chain by :meth:`res_idx`, otherwise
+        `{tag}S{k}` the steps from `k` on, each with the names `{tag}I{k}`
         of the factors it sums, each step's `elimR` over them a `decide +kernel` theorem of its
         own, `{tag}M{j}` the factor list after `j * SCHED_CHUNK` steps, `{tag}K{j}` its
         `schedR` through the next `SCHED_CHUNK` steps by `schedR_cons` with `rfl`, and `CH{tag}`
@@ -2232,6 +2236,9 @@ class _Refuter:
             return name
 
         state = [fac(f"{tag}a{i}", f, gen.get(i)) for i, f in enumerate(leaves)]
+        if indexed:
+            self.res_idx(tag, steps, dim, full, state, scopes, fac, out)
+            return out
         first = state
         marks = [state]
         news = []
@@ -2316,17 +2323,116 @@ class _Refuter:
         self.__dict__.setdefault("_res_ms", {})[tag] = sum(1 << x for x in {lab for lab, _ in news})
         return out
 
-    def scope_proof(self, tag: str, net: str, dim: str, bnd: Sequence[int]) -> str:
-        """`scopesR` of the residue chain ``tag`` over ``net``'s boundary ``bnd`` by
-        `scopesR_schedM`, then the boundary apart from the step labels by `dis_mask`."""
-        dim = self.__dict__.get("_res_dim", {}).get(tag, dim)
-        ms = self.__dict__["_res_ms"][tag]
-        mu = ms | sum(1 << x for x in set(bnd))
-        return (
-            f"(scopesR_schedM {self.p} {dim} {net}.bnd {tag}S0 L{tag} FN{tag} {tag}K0 {tag}A0 "
-            f"{mu:#x} (by decide +kernel) (by decide +kernel)) "
-            f"(dis_mask _ _ {ms:#x} (by decide +kernel) (by decide +kernel))"
+    def res_idx(
+        self,
+        tag: str,
+        steps: Sequence[Any],
+        dim: str,
+        full: str,
+        leaves: Sequence[str],
+        scopes: dict[str, tuple[int, ...]],
+        fac: Callable[..., str],
+        out: list[str],
+    ) -> None:
+        """The indexed chain of ``tag`` onto ``out``: factor `i` leaf `i` below the leaf
+        count, else step `i - nL`'s new factor trimmed; `{tag}LC{j}`/`{tag}SC{j}` the leaves
+        and steps (label, new factor, indices summed) in chunks of `IDX_CHUNK`, `{tag}G`
+        their `gI`, each step's `elimR` a theorem `{tag}E{k}`, `{tag}A{j}` a chunk's checks,
+        `{tag}AA` all of them, `FN{tag}` the final factors and `{tag}LB` the step labels."""
+        p, B = self.p, IDX_CHUNK
+        nl = len(leaves)
+        iscope = {i: scopes[x] for i, x in enumerate(leaves)}
+        live = list(range(nl))
+        untrim = self.__dict__.get("_untrim", {})
+        rows = []
+        for k, (l, ins_f, newf) in enumerate(steps):
+            hit = untrim.get(id(newf))
+            trim = hit is not None and hit[0] is newf
+            new = fac(f"{tag}b{k}", hit[1] if hit and trim else newf)
+            idx = [i for i in live if l in iscope[i]]
+            assert [iscope[i] for i in idx] == [tuple(f[0]) for f in ins_f]
+            rows.append((l, new, idx, ins_f))
+            iscope[nl + k] = () if trim else scopes[new]
+            live = [i for i in live if l not in iscope[i]] + [nl + k]
+        g = f"{tag}G"
+        nd = "noncomputable def"
+
+        def lst(xs: Sequence[str], ty: str) -> str:
+            return "[" + ", ".join(xs) + "]" if xs else f"([] : {ty})"
+
+        lcs = [leaves[a : a + B] for a in range(0, nl, B)]
+        scs = [rows[a : a + B] for a in range(0, len(rows), B)]
+        for j, c in enumerate(lcs):
+            out.append(f"{nd} {tag}LC{j} : List RFac := {lst(c, 'List RFac')}")
+        sty = "List (ℕ × RFac × List ℕ)"
+        for j, rc in enumerate(scs):
+            items = [f"({l}, {new}, {_ints_nat(idx)})" for l, new, idx, _ in rc]
+            out.append(f"def {tag}SC{j} : {sty} := {lst(items, sty)}")
+        lc = lst([f"{tag}LC{j}" for j in range(len(lcs))], "List (List RFac)")
+        sc = lst([f"{tag}SC{j}" for j in range(len(scs))], f"List ({sty})")
+        out.append(
+            f"/-- The leaves of {tag}. -/\n{nd} L{tag} : List RFac := {lst(leaves, 'List RFac')}"
         )
+        out.append(f"{nd} {tag}LCs : List (List RFac) := {lc}")
+        out.append(f"def {tag}SCs : List ({sty}) := {sc}")
+        out.append(
+            f"/-- The factors of {tag} by index. -/\n"
+            f"{nd} {g} : ℕ → RFac := gI {B} {nl} {tag}LCs {tag}SCs"
+        )
+        out.append(
+            f"/-- The elimination check of a step of {tag}. -/\n"
+            f"{nd} {tag}EP (s : ℕ × RFac × List ℕ) : Bool :=\n"
+            f"  elimR {p} {dim} s.1 (s.2.2.map {g}) s.2.1"
+        )
+        for k, (l, new, idx, ins_f) in enumerate(rows):
+            out += self.elim_decls(
+                f"{tag}E{k}", l, f"({_ints_nat(idx)}.map {g})", new, scopes[new], dim, ins_f
+            )
+        for j, rc in enumerate(scs):
+            body = "".join(
+                f"\n  allR_cons {tag}EP ({l}, {new}, {_ints_nat(idx)}) _ {tag}E{j * B + i} ("
+                for i, (l, new, idx, _) in enumerate(rc)
+            )
+            out.append(
+                f"theorem {tag}A{j} : {tag}SC{j}.all {tag}EP = true :={body}rfl{')' * len(rc)}"
+            )
+        hs = "".join(f", {tag}A{j}" for j in range(len(scs)))
+        out.append(
+            f"theorem {tag}AA : {tag}SCs.all (fun c => c.all {tag}EP) = true := by\n"
+            f"  simp only [{tag}SCs, List.all_cons, List.all_nil{hs}, Bool.and_true, Bool.true_and]"
+        )
+        out.append(
+            f"/-- The final factors of {tag}. -/\n"
+            f"{nd} FN{tag} : List RFac := {_ints_nat(live)}.map {g}"
+        )
+        labs = [l for l, *_ in rows]
+        out.append(f"/-- The step labels of {tag}. -/\ndef {tag}LB : List ℕ := {_ints_nat(labs)}")
+        ms = sum(1 << x for x in set(labs))
+        self.__dict__.setdefault("_res_ms", {})[tag] = ms
+        self.__dict__.setdefault("_res_idx", {})[tag] = (nl, _ints_nat(live), full)
+
+    def chain_decls(self, tag: str, net: str, bnd: Sequence[int]) -> list[str]:
+        """`CV{tag}` the `ChainV` of the indexed chain ``tag`` over ``net``'s boundary
+        ``bnd`` by `chainI_out`, through `chainV_D` and `dim_uniform` when its steps run over
+        the constant dimension."""
+        dim = self.__dict__["_res_dim"][tag]
+        nl, fin, full = self.__dict__["_res_idx"][tag]
+        mu = self.__dict__["_res_ms"][tag] | sum(1 << x for x in set(bnd))
+        pf = (
+            f"chainI_out {self.p} {dim} {net}.bnd {IDX_CHUNK} {nl} {tag}LCs {tag}SCs {fin} "
+            f"L{tag} {tag}LB FN{tag} (by norm_num) {K} rfl {K} rfl {tag}AA {PERM} {K} "
+            f"{mu:#x} {K} {K}"
+        )
+        if dim != full:
+            pf = f"chainV_D (dim_uniform {full[:-4]} {K}) ({pf})"
+        head = f"theorem CV{tag} : ChainV {self.p} {full} {net}.bnd L{tag} {tag}LB FN{tag}"
+        return [f"set_option maxHeartbeats 0 in\n{head} :=\n  {pf}"]
+
+    def dis_proof(self, tag: str) -> str:
+        """The boundary of the indexed chain ``tag`` apart from its step labels by
+        `dis_mask`."""
+        ms = self.__dict__["_res_ms"][tag]
+        return f"(dis_mask _ _ {ms:#x} {K} {K})"
 
     def leaf_decls(
         self,
@@ -2562,13 +2668,13 @@ class _Refuter:
                     ("rr", "hui'", (u2, ui2), self.plans2[i][1]),
                 ):
                     rtag = tag if pre == "r" else f"R{tag}"
-                    decls += self.res_decls(rtag, pl, dim, uniform=uni)
+                    decls += self.res_decls(rtag, pl, dim, uniform=uni, indexed=True)
+                    decls += self.chain_decls(rtag, tag, lnet.bnd)
                     decls += self.leaf_decls(rtag, env, n_leaves, False, at, tag)
                     body.append(
                         f"  have {pre}{i} := eval_resA {env}.shape {M} Pt Ct {p} {w} {at[0]} "
                         f"{at[1]} hw1 (by norm_num) {h} {tag} σ0 L{rtag} {K} H{rtag}0 "
-                        f"ST{rtag} FN{rtag} {K} CH{rtag} "
-                        f"{self.scope_proof(rtag, tag, dim, lnet.bnd)} {K}"
+                        f"{rtag}LB FN{rtag} {K} CV{rtag} {self.dis_proof(rtag)} {K}"
                     )
                 continue
             body.append(
@@ -2583,7 +2689,8 @@ class _Refuter:
                     for k, (n, f, nf) in enumerate(zip(lnet.nodes, plan[0], vs, strict=True))
                     if nf is not None
                 }
-                decls += self.res_decls(tag, plan, dim, gen=gen, uniform=uni)
+                decls += self.res_decls(tag, plan, dim, gen=gen, uniform=uni, indexed=True)
+                decls += self.chain_decls(tag, tag, lnet.bnd)
                 gs = [f".v {v}" if v is not None else g for g, v in zip(gs, vs, strict=True)]
                 if any(g is not None for g in gs):
                     items = ", ".join(".plain" if g is None else f"({g})" for g in gs)
@@ -2601,8 +2708,7 @@ class _Refuter:
                         f"  have r{i} := {wide(M, 'eval_resG')} {env}.shape {M} Pt Ct {p} {w} "
                         f"(by norm_num) hw1 (by norm_num) {bound(M)}{tag} σ0 L{tag} G{tag} {K} "
                         f"H{tag}0 "
-                        f"ST{tag} FN{tag} {PERM} CH{tag} "
-                        f"{self.scope_proof(tag, tag, dim, lnet.bnd)} {K}"
+                        f"{tag}LB FN{tag} {PERM} CV{tag} {self.dis_proof(tag)} {K}"
                     )
                 else:
                     dimf = f"(fun _ => {env}.shape.dimv 0)" if uni else None
@@ -2616,8 +2722,7 @@ class _Refuter:
                     body.append(
                         f"  have r{i} := {wide(M, 'eval_res')} {env}.shape {M} Pt Ct {p} {w} "
                         f"(by norm_num) hw1 (by norm_num) {bound(M)}{tag} σ0 L{tag} {K} {hl} "
-                        f"ST{tag} FN{tag} {PERM} CH{tag} "
-                        f"{self.scope_proof(tag, tag, dim, lnet.bnd)} {K}"
+                        f"{tag}LB FN{tag} {PERM} CV{tag} {self.dis_proof(tag)} {K}"
                     )
             else:
                 more, term = sym_decls(self, tag, lnet, plan, env, unbnd)

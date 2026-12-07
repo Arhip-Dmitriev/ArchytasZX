@@ -223,25 +223,24 @@ theorem eval_resA (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     (hui : (u : ZMod p) * ui = 1) (N : Net) (σ : ℕ → ℕ) (leaves : List RFac)
     (hlen : leaves.length = N.nodes.length)
     (hleaf : (N.nodes.zip leaves).all (fun q => leafRA S M P C p w u ui N.bnd σ q.1 q.2) = true)
-    (steps : List (ℕ × RFac)) (final : List RFac)
-    (hperm : N.int.Perm (steps.map Prod.fst).reverse)
-    (hchain : chainR p S.dim leaves steps final = true)
-    (hscope : scopesR N.bnd leaves steps = true)
-    (hdis : N.bnd.all (fun x => !(steps.map Prod.fst).contains x) = true)
+    (labs : List ℕ) (final : List RFac)
+    (hperm : N.int.Perm labs.reverse)
+    (hc : ChainV p S.dim N.bnd leaves labs final)
+    (hdis : N.bnd.all (fun x => !labs.contains x) = true)
     (hσ : ∀ x ∈ N.bnd, σ x < S.dim x) :
     tmvA p w u (sumLT S.dim N.int (prodW S M P C N.nodes) σ) = (rfold p final σ : ZMod p) := by
   have hu : (u : ZMod p) ≠ 0 := left_ne_zero_of_mul_eq_one hui
   rw [tmvA_sumLT, sumR_perm _ hperm, rfold_cast]
   simp only [List.all_eq_true, Bool.not_eq_true'] at hdis
-  rw [← chainR_val p S.dim N.bnd steps leaves final hchain hscope σ hσ]
+  rw [← hc.1 σ hσ]
   apply sumR_congr
   intro τ hτ hr
   show tmvA p w u (prodW S M P C N.nodes τ) = rprod p leaves τ
   rw [tmvA_prodW p w u hu]
   refine prod_leavesRA S M P C p w u ui hw hM0 hui N.bnd σ N.nodes leaves hlen hleaf τ ?_ ?_
   · intro F hF x hxF
-    rcases scopesR_leaves N.bnd leaves steps hscope F hF x hxF with hb | hs
-    · by_cases hm : x ∈ (steps.map Prod.fst).reverse
+    rcases hc.2 F hF x hxF with hb | hs
+    · by_cases hm : x ∈ labs.reverse
       · exact hr x hm
       · rw [hτ x hm]; exact hσ x hb
     · exact hr x (by simpa using hs)
