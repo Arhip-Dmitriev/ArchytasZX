@@ -198,6 +198,8 @@ inductive DgOp where
   | lower (j x g : ℕ)
   | raise (j k : ℕ)
   | dsub (j u : ℕ)
+  | csplit (j : ℕ) (q : IPoly)
+  | prod1 (j : ℕ)
   deriving DecidableEq, Repr
 
 /-- The pin of the sum at `p` by the delta at `j`. -/
@@ -403,6 +405,58 @@ def opDsub (R : List (ℕ × DMon)) (j u : ℕ) (t : STm) : Option STm :=
     | none => none
   | none => none
 
+/-- Affine bounds `(lo, hi)` of a polynomial over variables of constant range in `L`. -/
+def sBnd (L : List (ℕ × DMon)) : IPoly → Option (ℤ × ℤ)
+  | [] => some (0, 0)
+  | ([], k) :: p => (sBnd L p).map fun b => (b.1 + k, b.2 + k)
+  | ([y], k) :: p =>
+    match L.lookup y with
+    | some Q =>
+      if Q.e = [] then
+        (sBnd L p).map fun b => (b.1 + min 0 (k * ((Q.c : ℤ) - 1)), b.2 + max 0 (k * ((Q.c : ℤ) - 1)))
+      else none
+    | none => none
+  | _ :: _ => none
+
+/-- The delta `[M ∣ P]` at `j`, `M` constant and even, as `[2 ∣ Q] [M/2 ∣ (P - Q)/2]`, with
+`P - Q` even and `Q` in `(-2, 2)` (`sBnd`). -/
+def opCsplit (R : List (ℕ × DMon)) (j : ℕ) (q : IPoly) (t : STm) : Option STm :=
+  match t.dels[j]?, sBnd (R ++ t.sums) q with
+  | some f, some b =>
+    if f.1.e = [] ∧ 2 ≤ f.1.c ∧ f.1.c % 2 = 0 ∧ -2 < b.1 ∧ b.2 < 2 ∧
+        (ipSub f.2 q).all (fun u => u.2 % 2 == 0) then
+      some ⟨t.c, t.sums, t.dels.set j (⟨2, []⟩, q) ++
+        [(⟨f.1.c / 2, []⟩, (ipSub f.2 q).map fun u => (u.1, u.2 / 2))], t.phs⟩
+    else none
+  | _, _ => none
+
+/-- The delta `[2 ∣ c ± y₁⋯yₙ]` at `j`, `c` odd and every `y` a bit, as `[2 ∣ y₁ - 1] ⋯`. -/
+def opProd1 (R : List (ℕ × DMon)) (j : ℕ) (t : STm) : Option STm :=
+  match t.dels[j]? with
+  | some (D, [([], c), (ys, k)]) =>
+    if D = ⟨2, []⟩ ∧ c % 2 = 1 ∧ (k = 1 ∨ k = -1) ∧ 2 ≤ ys.length ∧
+        ys.all (fun y => (R ++ t.sums).lookup y == some ⟨2, []⟩) then
+      some ⟨t.c, t.sums, t.dels.set j (⟨2, []⟩, []) ++
+        ys.map (fun y => (⟨2, []⟩, ipSub (ipV y) (ipC 1))), t.phs⟩
+    else none
+  | _ => none
+
+/-- A term with `[2 ∣ q]` and with `[2 ∣ q + 1]`. -/
+def splitTm (q : IPoly) (t : STm) : STm × STm :=
+  (⟨t.c, t.sums, t.dels ++ [(⟨2, []⟩, q)], t.phs⟩,
+    ⟨t.c, t.sums, t.dels ++ [(⟨2, []⟩, ipAdd q (ipC 1))], t.phs⟩)
+
+/-- The sign `ω₂^p` at `j` as `[2 ∣ p]` and `-[2 ∣ p + 1]`. -/
+def phsplitTm (j : ℕ) (t : STm) : Option (STm × STm) :=
+  match t.phs[j]? with
+  | some f =>
+    if f.1 = ⟨2, []⟩ then
+      some (⟨t.c, t.sums, t.dels ++ [(⟨2, []⟩, f.2)], t.phs.set j (⟨2, []⟩, [])⟩,
+        withQ ⟨t.c, t.sums, t.dels ++ [(⟨2, []⟩, ipAdd f.2 (ipC 1))], t.phs.set j (⟨2, []⟩, [])⟩
+          (-t.c.q))
+    else none
+  | none => none
+
 /-- One step on a term. -/
 def dgOp (R : List (ℕ × DMon)) : DgOp → STm → Option STm
   | .pin p j => opPin R p j
@@ -417,6 +471,8 @@ def dgOp (R : List (ℕ × DMon)) : DgOp → STm → Option STm
   | .lower j x g => opLower j x g
   | .raise j k => opRaise j k
   | .dsub j u => opDsub R j u
+  | .csplit j q => opCsplit R j q
+  | .prod1 j => opProd1 R j
 
 /-- A term's value is kept wherever the dimension variables hold and `R` lies in range. -/
 def KeepsD (ρ : Val) (R : List (ℕ × DMon)) (t t' : STm) : Prop :=
@@ -1206,6 +1262,199 @@ theorem opDsub_ok (ρ : Val) (R : List (ℕ × DMon)) (j u : ℕ) (t t' : STm)
     · simp at h
   · simp at h
 
+/-! ### csplit, prod1, split, phsplit -/
+
+theorem sBnd_spec (dv : ℕ → ℕ) (L : List (ℕ × DMon)) (ν : ℕ → ℤ) (hL : InR dv L ν) :
+    ∀ (p : IPoly) (b : ℤ × ℤ), sBnd L p = some b → b.1 ≤ ipDen ν p ∧ ipDen ν p ≤ b.2
+  | [], b, hp => by
+    simp only [sBnd, Option.some.injEq] at hp
+    subst hp; simp [ipDen]
+  | ([], k) :: p, b, hp => by
+    simp only [sBnd, Option.map_eq_some_iff] at hp
+    obtain ⟨b', hq, rfl⟩ := hp
+    obtain ⟨h1, h2⟩ := sBnd_spec dv L ν hL p b' hq
+    rw [ipDen_cons]
+    simp only [imDen, List.map_nil, List.prod_nil, mul_one]
+    constructor <;> linarith
+  | ([y], k) :: p, b, hp => by
+    simp only [sBnd] at hp
+    split at hp
+    · next Q hQ =>
+      split_ifs at hp with he
+      simp only [Option.map_eq_some_iff] at hp
+      obtain ⟨b', hq, rfl⟩ := hp
+      obtain ⟨h1, h2⟩ := sBnd_spec dv L ν hL p b' hq
+      obtain ⟨hy0, hy1⟩ := inR_lookup dv L ν hL y Q hQ
+      rw [den_of_e dv Q he] at hy1
+      rw [ipDen_cons]
+      simp only [imDen, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, mul_one]
+      have hlo : min 0 (k * ((Q.c : ℤ) - 1)) ≤ k * ν y := by
+        rcases le_total 0 k with hk | hk
+        · exact (min_le_left _ _).trans (mul_nonneg hk hy0)
+        · exact (min_le_right _ _).trans (by nlinarith)
+      have hhi : k * ν y ≤ max 0 (k * ((Q.c : ℤ) - 1)) := by
+        rcases le_total 0 k with hk | hk
+        · exact le_trans (by nlinarith) (le_max_right _ _)
+        · exact le_trans (by nlinarith) (le_max_left _ _)
+      constructor <;> (try dsimp only) <;> linarith
+    · simp at hp
+  | (_ :: _ :: _, _) :: _, b, hp => by simp [sBnd] at hp
+
+theorem opCsplit_ok (ρ : Val) (R : List (ℕ × DMon)) (j : ℕ) (q : IPoly) (t t' : STm)
+    (hok : sumsOK R t.sums = true) (h : opCsplit R j q t = some t') : KeepsD ρ R t t' := by
+  unfold opCsplit at h
+  split at h
+  · next f b hf hb =>
+    split_ifs at h with hc
+    simp only [Option.some.injEq] at h
+    subst h
+    obtain ⟨he, h2, hev, hlo, hhi, hall⟩ := hc
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.1 hf
+    refine keeps_body ρ R _ _ rfl rfl hok fun ν _ hR => ?_
+    obtain ⟨hq1, hq2⟩ := sBnd_spec ρ.dv _ ν hR q b hb
+    simp only [body_eq, bodyOf]
+    congr 1
+    rw [List.map_append, List.prod_append, List.map_singleton, List.prod_singleton]
+    refine map_set_prod (delV ρ.dv ν) t.dels j hj _ _ ?_
+    have hdiv := ipDen_divG ν 2 _ hall
+    rw [ipDen_sub] at hdiv
+    have hc2 : ((t.dels[j].1.c : ℕ) : ℤ) = 2 * ((t.dels[j].1.c / 2 : ℕ) : ℤ) := by omega
+    have hm : ((t.dels[j].1.c / 2 : ℕ) : ℤ) ≠ 0 := by omega
+    have key := dvd_small 2 ((t.dels[j].1.c / 2 : ℕ) : ℤ)
+      (ipDen ν ((ipSub t.dels[j].2 q).map fun u => (u.1, u.2 / 2))) (ipDen ν q) (by norm_num) hm
+      (by constructor <;> omega)
+    have hP : ipDen ν t.dels[j].2 =
+        2 * ipDen ν ((ipSub t.dels[j].2 q).map fun u => (u.1, u.2 / 2)) + ipDen ν q := by
+      linarith
+    have hiff : ((t.dels[j].1.c : ℕ) : ℤ) ∣ ipDen ν t.dels[j].2 ↔ (2 : ℤ) ∣ ipDen ν q ∧
+        ((t.dels[j].1.c / 2 : ℕ) : ℤ) ∣
+          ipDen ν ((ipSub t.dels[j].2 q).map fun u => (u.1, u.2 / 2)) := by
+      rw [hP, hc2]; exact key
+    simp only [delV, den_of_e _ _ he, den_two, den_nil]
+    by_cases ha : (2 : ℤ) ∣ ipDen ν q <;>
+      by_cases hb' : ((t.dels[j].1.c / 2 : ℕ) : ℤ) ∣
+        ipDen ν ((ipSub t.dels[j].2 q).map fun u => (u.1, u.2 / 2)) <;> simp [hiff, ha, hb']
+  · simp at h
+
+theorem prod1_aux (dv : ℕ → ℕ) (ν : ℕ → ℤ) :
+    ∀ (ys : List ℕ), (∀ y ∈ ys, ν y = 0 ∨ ν y = 1) →
+      (ys.map fun y => delV dv ν (⟨2, []⟩, ipSub (ipV y) (ipC 1))).prod = ((imDen ν ys : ℤ) : ℂ)
+        ∧ (imDen ν ys = 0 ∨ imDen ν ys = 1)
+  | [], _ => by simp [imDen]
+  | y :: ys, hb => by
+    obtain ⟨h1, h2⟩ := prod1_aux dv ν ys fun z hz => hb z (List.mem_cons_of_mem _ hz)
+    rw [List.map_cons, List.prod_cons, h1, imDen_cons]
+    have hdv : delV dv ν (⟨2, []⟩, ipSub (ipV y) (ipC 1)) = ((ν y : ℤ) : ℂ) := by
+      simp only [delV, den_two, ipDen_sub, ipDen_V, ipDen_C]
+      rcases hb y List.mem_cons_self with h | h <;> simp [h]
+    rw [hdv]
+    refine ⟨by push_cast; ring, ?_⟩
+    rcases hb y List.mem_cons_self with h | h <;> rcases h2 with h' | h' <;> simp [h, h']
+
+theorem opProd1_ok (ρ : Val) (R : List (ℕ × DMon)) (j : ℕ) (t t' : STm)
+    (hok : sumsOK R t.sums = true) (h : opProd1 R j t = some t') : KeepsD ρ R t t' := by
+  unfold opProd1 at h
+  split at h
+  · next D c ys k hf =>
+    split_ifs at h with hc
+    simp only [Option.some.injEq] at h
+    subst h
+    obtain ⟨rfl, hodd, hk, _, hys⟩ := hc
+    obtain ⟨hj, hjf⟩ := List.getElem?_eq_some_iff.1 hf
+    refine keeps_body ρ R _ _ rfl rfl hok fun ν _ hR => ?_
+    have hbit : ∀ y ∈ ys, ν y = 0 ∨ ν y = 1 := by
+      intro y hy
+      have hl := List.all_eq_true.1 hys y hy
+      simp only [beq_iff_eq] at hl
+      have := inR_lookup ρ.dv _ ν hR y _ hl
+      rw [den_two] at this
+      omega
+    obtain ⟨hp, hm⟩ := prod1_aux ρ.dv ν ys hbit
+    simp only [body_eq, bodyOf]
+    congr 1
+    rw [List.map_append, List.prod_append, List.map_map]
+    rw [show (delV ρ.dv ν ∘ fun y => ((⟨2, []⟩ : DMon), ipSub (ipV y) (ipC 1))) =
+      (fun y => delV ρ.dv ν (⟨2, []⟩, ipSub (ipV y) (ipC 1))) from rfl, hp]
+    refine map_set_prod (delV ρ.dv ν) t.dels j hj _ _ ?_
+    rw [hjf]
+    have h0' : imDen ν [] = 1 := rfl
+    have hc : (2 : ℤ) ∣ c * imDen ν [] + (k * imDen ν ys + ipDen ν []) ↔ imDen ν ys = 1 := by
+      rw [h0', ipDen_nil]
+      rcases hm with h0 | h0 <;> rcases hk with rfl | rfl <;> rw [h0] <;> omega
+    simp only [delV, den_two, ipDen_cons]
+    rw [if_pos (by simp [ipDen_nil] : (2 : ℤ) ∣ ipDen ν []), one_mul]
+    by_cases hd : (2 : ℤ) ∣ c * imDen ν [] + (k * imDen ν ys + ipDen ν [])
+    · rw [if_pos hd, hc.1 hd]; simp
+    · rw [if_neg hd]
+      rcases hm with h0 | h0
+      · rw [h0]; simp
+      · exact absurd (hc.2 h0) hd
+  · simp at h
+
+theorem omTwoD : om 2 = -1 := by
+  unfold om
+  rw [show (2 : ℂ) * Real.pi * Complex.I / ((2 : ℕ) : ℂ) = Real.pi * Complex.I by push_cast; ring]
+  exact Complex.exp_pi_mul_I
+
+theorem split_den (ρ : Val) (ν : ℕ → ℤ) (q : IPoly) (t : STm) :
+    (splitTm q t).1.den ρ ν + (splitTm q t).2.den ρ ν = t.den ρ ν := by
+  unfold STm.den splitTm
+  simp only
+  rw [← mul_add, ← sumsV_add]
+  congr 1
+  refine sumsV_congr ρ.dv t.sums _ _ (fun ν' => ?_) ν
+  simp only [body_eq, bodyOf, List.map_append, List.prod_append, List.map_singleton,
+    List.prod_singleton]
+  have : delV ρ.dv ν' (⟨2, []⟩, q) + delV ρ.dv ν' (⟨2, []⟩, ipAdd q (ipC 1)) = 1 := by
+    simp only [delV, den_two, ipDen_add, ipDen_C]
+    by_cases h : (2 : ℤ) ∣ ipDen ν' q
+    · have : ¬ (2 : ℤ) ∣ ipDen ν' q + 1 := by omega
+      simp [h, this]
+    · have : (2 : ℤ) ∣ ipDen ν' q + 1 := by omega
+      simp [h, this]
+  linear_combination ((t.dels.map (delV ρ.dv ν')).prod * (t.phs.map (phV ρ.dv ν')).prod) * this
+
+theorem phsplit_den (ρ : Val) (ν : ℕ → ℤ) (j : ℕ) (t a b : STm) (h : phsplitTm j t = some (a, b)) :
+    a.den ρ ν + b.den ρ ν = t.den ρ ν := by
+  unfold phsplitTm at h
+  split at h
+  · next f hf =>
+    split_ifs at h with hB
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.1 hf
+    set t2 : STm := ⟨t.c, t.sums, t.dels ++ [(⟨2, []⟩, ipAdd t.phs[j].2 (ipC 1))],
+      t.phs.set j (⟨2, []⟩, [])⟩ with ht2
+    have hb : (withQ t2 (-t.c.q)).den ρ ν = -t2.den ρ ν := by
+      rw [den_withQ, den_self ρ ν t2]; push_cast; ring
+    rw [hb]
+    unfold STm.den
+    simp only [ht2]
+    have hs := sumsV_add ρ.dv t.sums (body ρ.dv ⟨t.c, t.sums, t.dels ++ [(⟨2, []⟩, t.phs[j].2)],
+      t.phs.set j (⟨2, []⟩, [])⟩) (fun ν' => -1 * body ρ.dv t2 ν') ν
+    rw [sumsV_mul_left] at hs
+    rw [show ∀ x y : ℂ, t.c.den ρ * x + -(t.c.den ρ * y) = t.c.den ρ * (x + -1 * y) from
+      fun x y => by ring, ← hs]
+    congr 1
+    refine sumsV_congr ρ.dv t.sums _ _ (fun ν' => ?_) ν
+    have e := map_set_prod (phV ρ.dv ν') t.phs j hj (⟨2, []⟩, []) (phV ρ.dv ν' t.phs[j])
+      (by simp [phV, ipDen])
+    simp only [ht2, body_eq, bodyOf, List.map_append, List.prod_append, List.map_singleton,
+      List.prod_singleton]
+    rw [← e]
+    generalize (List.map (phV ρ.dv ν') (t.phs.set j (⟨2, []⟩, []))).prod = P
+    generalize (List.map (delV ρ.dv ν') t.dels).prod = Q
+    simp only [phV, hB, den_nil, omTwoD, delV, den_two, ipDen_add, ipDen_C]
+    rcases Int.even_or_odd (ipDen ν' t.phs[j].2) with hp | hp
+    · have h1 : (2 : ℤ) ∣ ipDen ν' t.phs[j].2 := even_iff_two_dvd.1 hp
+      have h2 : ¬ (2 : ℤ) ∣ ipDen ν' t.phs[j].2 + 1 := by omega
+      simp [h1, h2, hp.neg_one_zpow]
+    · have h1 : ¬ (2 : ℤ) ∣ ipDen ν' t.phs[j].2 := by
+        obtain ⟨m, hm⟩ := hp; omega
+      have h2 : (2 : ℤ) ∣ ipDen ν' t.phs[j].2 + 1 := by obtain ⟨m, hm⟩ := hp; omega
+      simp [h1, h2, hp.neg_one_zpow]
+  · simp at h
+
 /-! ## Runs -/
 
 theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t t' : STm)
@@ -1223,11 +1472,15 @@ theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t 
   | lower j x g => exact opLower_ok ρ R j x g t t' hok h
   | raise j k => exact opRaise_ok ρ R j k t t' hok h
   | dsub j u => exact opDsub_ok ρ R j u t t' hok h
+  | csplit j q => exact opCsplit_ok ρ R j q t t' hok h
+  | prod1 j => exact opProd1_ok ρ R j t t' hok h
 
 /-- A step on the expression: `nfEx`, or a step on one term. -/
 inductive DgStep where
   | nf
   | op (k : ℕ) (o : DgOp)
+  | split (k : ℕ) (q : IPoly)
+  | phsplit (k j : ℕ)
   deriving DecidableEq, Repr
 
 /-- The steps in turn. -/
@@ -1243,6 +1496,17 @@ def dgRun (fl : List ℕ) (R : List (ℕ × DMon)) : List DgStep → List STm �
         | none => none
       else none
     | none => none
+  | .split k q :: s, e =>
+    match e[k]? with
+    | some t => dgRun fl R s (e.set k (splitTm q t).1 ++ [(splitTm q t).2])
+    | none => none
+  | .phsplit k j :: s, e =>
+    match e[k]? with
+    | some t =>
+      match phsplitTm j t with
+      | some (a, b) => dgRun fl R s (e.set k a ++ [b])
+      | none => none
+    | none => none
 
 theorem exDen_set (ρ : Val) (ν : ℕ → ℤ) (e : List STm) (k : ℕ) (hk : k < e.length) (t' : STm)
     (h : t'.den ρ ν = e[k].den ρ ν) : exDen ρ ν (e.set k t') = exDen ρ ν e := by
@@ -1251,6 +1515,20 @@ theorem exDen_set (ρ : Val) (ν : ℕ → ℤ) (e : List STm) (k : ℕ) (hk : k
   congr 1
   have : STm.den ρ ν t' = (e.map (STm.den ρ ν))[k]'(by simpa using hk) := by simpa using h
   rw [this, List.set_getElem_self]
+
+theorem exDen_setApp (ρ : Val) (ν : ℕ → ℤ) (e : List STm) (k : ℕ) (hk : k < e.length)
+    (a b : STm) (h : a.den ρ ν + b.den ρ ν = e[k].den ρ ν) :
+    exDen ρ ν (e.set k a ++ [b]) = exDen ρ ν e := by
+  rw [exDen_append, exDen_cons, exDen_nil, add_zero]
+  have e1 := exDen_set ρ ν e k hk e[k] rfl
+  unfold exDen at e1 ⊢
+  rw [List.map_set] at e1 ⊢
+  have h1 := List.sum_set (e.map (STm.den ρ ν)) k (a.den ρ ν)
+  have h2 := List.sum_set (e.map (STm.den ρ ν)) k (e[k].den ρ ν)
+  rw [e1] at h2
+  simp only [List.length_map, hk, if_true] at h1 h2
+  rw [h1, h2, ← h]
+  ring
 
 theorem dgRun_ok (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ) (R : List (ℕ × DMon)) :
     ∀ (s : List DgStep) (e e' : List STm), dgRun fl R s e = some e' → ∀ ν, DimsOK ρ.dv ν →
@@ -1268,6 +1546,25 @@ theorem dgRun_ok (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ) 
         obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 ht
         rw [dgRun_ok ρ hρ fl hfl R s _ e' h ν hν hR,
           exDen_set ρ ν e k hk t' (dgOp_ok ρ hρ R o _ t' hok ho ν hν hR)]
+      · simp at h
+    · simp at h
+  | .split k q :: s, e, e', h, ν, hν, hR => by
+    simp only [dgRun] at h
+    split at h
+    · next t ht =>
+      obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 ht
+      rw [dgRun_ok ρ hρ fl hfl R s _ e' h ν hν hR,
+        exDen_setApp ρ ν e k hk _ _ (split_den ρ ν q e[k])]
+    · simp at h
+  | .phsplit k j :: s, e, e', h, ν, hν, hR => by
+    simp only [dgRun] at h
+    split at h
+    · next t ht =>
+      split at h
+      · next a b hp =>
+        obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 ht
+        rw [dgRun_ok ρ hρ fl hfl R s _ e' h ν hν hR,
+          exDen_setApp ρ ν e k hk _ _ (phsplit_den ρ ν j e[k] a b hp)]
       · simp at h
     · simp at h
 

@@ -2954,6 +2954,10 @@ def dg_op(r: Sequence[tuple[int, DMon]], o: DgOp, t: STm) -> STm | None:
         return op_raise(o[1], o[2], t)
     if o[0] == "dsub":
         return op_dsub(r, o[1], o[2], t)
+    if o[0] == "csplit":
+        return op_csplit(r, o[1], o[2], t)
+    if o[0] == "prod1":
+        return op_prod1(r, o[1], t)
     if o[0] == "pin":
         return op_pin(r, o[1], o[2], t)
     if o[0] == "comb":
@@ -2967,6 +2971,138 @@ def dg_op(r: Sequence[tuple[int, DMon]], o: DgOp, t: STm) -> STm | None:
     return op_impl(o[1], o[2], t)
 
 
+def split_tm(q: IPoly, t: STm) -> tuple[STm, STm]:
+    """``splitTm``."""
+    return (
+        (t[0], t[1], (*t[2], (BIT, q)), t[3]),
+        (t[0], t[1], (*t[2], (BIT, ip_add(q, ip_c(1)))), t[3]),
+    )
+
+
+def phsplit_tm(j: int, t: STm) -> tuple[STm, STm] | None:
+    """``phsplitTm``."""
+    f = _nth(t[3], j)
+    if f is None or f[0] != BIT:
+        return None
+    ps = list(t[3])
+    ps[j] = (BIT, ())
+    return (
+        (t[0], t[1], (*t[2], (BIT, f[1])), tuple(ps)),
+        with_q((t[0], t[1], (*t[2], (BIT, ip_add(f[1], ip_c(1)))), tuple(ps)), -t[0][0]),
+    )
+
+
+def s_bnd(rg: Sequence[tuple[int, DMon]], p: IPoly) -> tuple[int, int] | None:
+    """``sBnd``."""
+    lo = hi = 0
+    for m, k in p:
+        if not m:
+            lo += k
+            hi += k
+            continue
+        if len(m) != 1:
+            return None
+        q = _lookup2(rg, m[0])
+        if q is None or q[1]:
+            return None
+        lo += min(0, k * (q[0] - 1))
+        hi += max(0, k * (q[0] - 1))
+    return lo, hi
+
+
+def op_csplit(r: Sequence[tuple[int, DMon]], j: int, q: IPoly, t: STm) -> STm | None:
+    """``opCsplit``."""
+    f = _nth(t[2], j)
+    if f is None or f[0][1] or f[0][0] < 2 or f[0][0] % 2:
+        return None
+    d = ip_sub(f[1], q)
+    b = s_bnd((*r, *t[1]), q)
+    if b is None or not (-2 < b[0] and b[1] < 2) or any(c % 2 for _, c in d):
+        return None
+    ds = list(t[2])
+    ds[j] = (BIT, q)
+    ds.append(((f[0][0] // 2, ()), tuple((m, c // 2) for m, c in d)))
+    return (t[0], t[1], tuple(ds), t[3])
+
+
+def op_prod1(r: Sequence[tuple[int, DMon]], j: int, t: STm) -> STm | None:
+    """``opProd1``."""
+    f = _nth(t[2], j)
+    if f is None or f[0] != BIT or len(f[1]) != 2:
+        return None
+    (m0, c), (ys, k) = f[1]
+    rng = (*r, *t[1])
+    if (
+        m0
+        or c % 2 == 0
+        or k not in (1, -1)
+        or len(ys) < 2
+        or any(_lookup2(rng, y) != BIT for y in ys)
+    ):
+        return None
+    ds = list(t[2])
+    ds[j] = (BIT, ())
+    ds += [(BIT, ip_sub(ip_v(y), ip_c(1))) for y in ys]
+    return (t[0], t[1], tuple(ds), t[3])
+
+
+def _bit_mono(rng: Sequence[tuple[int, DMon]], m: tuple[int, ...]) -> bool:
+    return len(m) > 1 and all(_lookup2(rng, y) == BIT for y in m)
+
+
+def _dg_free_step(r: Sequence[tuple[int, DMon]], t: STm) -> tuple[list[DgOp], STm] | None:
+    """For a sum-free term, the first of: a constant-modulus delta split into a parity and a
+    halved delta, a product of bits pinned to one, a parity delta's bit monomial cancelled
+    by another delta's, a bit step (:func:`_dg_bit_step`)."""
+    rng = (*r, *t[1])
+    for j, f in enumerate(t[2]):
+        if f[0][1] or f[0][0] < 4 or f[0][0] % 2:
+            continue
+        odd = [(m, c) for m, c in f[1] if c % 2]
+        if len(odd) > 3:
+            continue
+        for signs in itertools.product((1, -1), repeat=len(odd)):
+            q: IPoly = ()
+            for (m, _), s in zip(reversed(odd), reversed(signs), strict=True):
+                q = ip_ins(m, s, q)
+            got = op_csplit(r, j, q, t)
+            if got is not None:
+                return [("csplit", j, q)], got
+    for j in range(len(t[2])):
+        got = op_prod1(r, j, t)
+        if got is not None:
+            return [("prod1", j)], got
+    for j, f in enumerate(t[2]):
+        if f[0] != BIT:
+            continue
+        for m, a in f[1]:
+            if not _bit_mono(rng, m) or len(f[1]) < 2:
+                continue
+            for k, g in enumerate(t[2]):
+                if k == j or g[0] != BIT or len(g[1]) > 2:
+                    continue
+                b = dict(g[1]).get(m)
+                if b not in (1, -1) or any(u for u, _ in g[1] if u != m and u):
+                    continue
+                got = op_comb(j, k, -a * b, t)
+                if got is not None:
+                    return [("comb", j, k, -a * b)], got
+    return _dg_bit_step(r, t)
+
+
+def _split_mono(r: Sequence[tuple[int, DMon]], e: Sequence[STm], used: set[IPoly]) -> IPoly | None:
+    for t in e:
+        rng = (*r, *t[1])
+        for f in t[2]:
+            if f[0] != BIT:
+                continue
+            for m, _ in f[1]:
+                q = ((m, 1),)
+                if _bit_mono(rng, m) and q not in used:
+                    return q
+    return None
+
+
 def dg_run(
     fl: Sequence[int], r: Sequence[tuple[int, DMon]], steps: Sequence[DgStep], e: Sequence[STm]
 ) -> tuple[STm, ...] | None:
@@ -2975,6 +3111,15 @@ def dg_run(
     for st in steps:
         if st[0] == "nf":
             out = nf_ex(fl, out)
+            continue
+        if st[0] in ("split", "phsplit"):
+            t = _nth(out, st[1])
+            if t is None:
+                return None
+            pair = (split_tm if st[0] == "split" else phsplit_tm)(st[2], t)
+            if pair is None:
+                return None
+            out = (*out[: st[1]], pair[0], *out[st[1] + 1 :], pair[1])
             continue
         t = _nth(out, st[1])
         if t is None or not sums_ok(r, t[1]):
@@ -3063,6 +3208,60 @@ DG_PASSES = 8
 """The most rounds of sum steps and ``nf`` of the second try of :func:`dg_cert`."""
 
 
+def _dg_free(
+    fl: Sequence[int], r: Sequence[tuple[int, DMon]], cur: list[STm], steps: list[DgStep]
+) -> list[STm]:
+    """Rounds on the sum-free terms: :func:`_dg_free_step` on each, ``nf``, then a mod-2 root
+    of unity split into its two parity cases (``phsplit``), else every sum-free term split on
+    a new bit monomial of a parity delta (``split``); at most DG_PASSES rounds."""
+    used: set[IPoly] = set()
+    for _ in range(DG_PASSES):
+        moved = False
+        for k in range(len(cur)):
+            if cur[k][1] or not sums_ok(r, cur[k][1]):
+                continue
+            for _ in range(DG_ROUNDS):
+                got = _dg_free_step(r, cur[k])
+                if got is None:
+                    break
+                steps += [("op", k, o) for o in got[0]]
+                cur[k] = got[1]
+                moved = True
+        steps.append(("nf",))
+        cur = list(nf_ex(fl, cur))
+        if not cur:
+            break
+        sp = next(
+            (
+                (k, j)
+                for k, t in enumerate(cur)
+                if not t[1]
+                for j, f in enumerate(t[3])
+                if f[0] == BIT and f[1]
+            ),
+            None,
+        )
+        if sp is not None:
+            pair = phsplit_tm(sp[1], cur[sp[0]])
+            assert pair is not None
+            steps.append(("phsplit", *sp))
+            cur = [*cur[: sp[0]], pair[0], *cur[sp[0] + 1 :], pair[1]]
+            continue
+        q = _split_mono(r, cur, used)
+        if q is not None:
+            used.add(q)
+            for k in range(len(cur)):
+                if not cur[k][1]:
+                    pair2 = split_tm(q, cur[k])
+                    steps.append(("split", k, q))
+                    cur[k] = pair2[0]
+                    cur.append(pair2[1])
+            continue
+        if not moved:
+            break
+    return cur
+
+
 def _dg_cert(
     fl: Sequence[int], e: Sequence[STm], r: Sequence[tuple[int, DMon]], passes: int
 ) -> DgCert | None:
@@ -3086,6 +3285,8 @@ def _dg_cert(
         cur = list(nf_ex(fl, cur))
         if not moved:
             break
+    if passes > 1:
+        cur = _dg_free(fl, r, cur, steps)
     for k in range(len(cur)):
         for _ in range(DG_ROUNDS):
             if not sums_ok(r, cur[k][1]):
@@ -3126,17 +3327,29 @@ def dg_ranges(
     return tuple(out)
 
 
+def _lean_arg(a: Any) -> str:
+    if isinstance(a, tuple):
+        return f"({_lean_ip(a)} : IPoly)"
+    return f"({a})" if a < 0 else str(a)
+
+
 def _lean_dgop(o: DgOp) -> str:
-    args = " ".join(f"({a})" if isinstance(a, int) and a < 0 else str(a) for a in o[1:])
+    args = " ".join(_lean_arg(a) for a in o[1:])
     return f"DgOp.{o[0]} {args}"
+
+
+def _lean_step(s: DgStep) -> str:
+    if s[0] == "nf":
+        return "DgStep.nf"
+    if s[0] in ("split", "phsplit"):
+        return f"DgStep.{s[0]} {s[1]} {_lean_arg(s[2])}"
+    return f"DgStep.op {s[1]} ({_lean_dgop(s[2])})"
 
 
 def _lean_dg(dc: DgCert) -> tuple[str, str]:
     """The labels' ranges and the steps of a step certificate, as list literals."""
     labs = ", ".join(f"({x}, ({_lean_dm(m)} : DMon))" for x, m in dc[0])
-    steps = ", ".join(
-        "DgStep.nf" if s[0] == "nf" else f"DgStep.op {s[1]} ({_lean_dgop(s[2])})" for s in dc[1]
-    )
+    steps = ", ".join(_lean_step(s) for s in dc[1])
     return f"[{labs}]", f"[{steps}]"
 
 
@@ -4835,7 +5048,8 @@ class _SymExport:
         return False
 
     def _compact_run(self, args: tuple[Any, ...]) -> bool:
-        """The folded, then the plain :func:`sym_check` of :meth:`compact_check`."""
+        """The folded, then the plain :func:`sym_check` of :meth:`compact_check`, then the plain
+        one with the step certificate (``dg``)."""
         fl, dtf, ptf, labs, ix, n0, n1, s0, s1 = args
         global _FOLD
         if any(
@@ -4851,7 +5065,10 @@ class _SymExport:
             finally:
                 _FOLD = False
             self.rx = []
-        return bool(sym_check(fl, dtf, ptf, labs, ix, n0, n1, s0, s1, None, None, self.rx))
+        if sym_check(fl, dtf, ptf, labs, ix, n0, n1, s0, s1, None, None, self.rx):
+            return True
+        self.rx, self.dg = [], []
+        return bool(sym_check(fl, dtf, ptf, labs, ix, n0, n1, s0, s1, None, None, None, self.dg))
 
     def check(self) -> bool:
         if not self.mults:
