@@ -637,8 +637,13 @@ def mul (a b : CMon) : CMon :=
   ⟨qr.1 * rr.1, qr.2, ztrim (zadd a.sq b.sq), rr.2, ztrim (zadd a.am b.am),
     b.gc.foldr gcIns a.gc⟩
 
-/-- The square root of `c` found by search, `0` when `c` is no square. -/
-def sqrtS (c : ℕ) : ℕ := ((List.range (c + 1)).find? fun r => r * r == c).getD 0
+/-- Newton steps `x ↦ (x + c / x) / 2` from `x` while they decrease, at most `f` of them. -/
+def sqrtN (c : ℕ) : ℕ → ℕ → ℕ
+  | 0, x => x
+  | f + 1, x => if (x + c / x) / 2 < x then sqrtN c f ((x + c / x) / 2) else x
+
+/-- The integer square root of `c` by Newton steps from `c`. -/
+def sqrtS (c : ℕ) : ℕ := sqrtN c c c
 
 /-- `(√c)^k` for a constant `c ≥ 1`. -/
 def rtC (c : ℕ) (k : ℤ) : CMon :=
