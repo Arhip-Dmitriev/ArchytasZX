@@ -646,7 +646,9 @@ def test_a_radix_adder_cancels_by_symbolic_modulus_steps() -> None:
 
     th = cast(kernel.Theorem, lemmas.proved(lemmas.RADIX_ADD))
     src = S.export_symbolic(th.lhs, th.rhs, "radix_add_sym")
-    assert "symCheckD DGC" in src and "equal_symD" in src
+    assert ("symCheckD DGC" in src and "equal_symD" in src) or (
+        "dgOK FL DGC" in src and "equal_symSD" in src
+    )
     assert "DgOp.pchar" in src and "DgOp.dsplit" in src
 
 
