@@ -432,7 +432,7 @@ def fpTm (t : STm) : ℕ :=
 def tmAddP (k : ℕ) (t : STm) : List (ℕ × STm) → List (ℕ × STm)
   | [] => if t.c.q = 0 then [] else [(k, t)]
   | u :: l =>
-    if u.1 = k ∧ shape u.2 = shape t then
+    if u.1 = k ∧ shapeEq u.2 t = true then
       (if qAdd u.2.c.q t.c.q = 0 then l else (u.1, withQ u.2 (qAdd u.2.c.q t.c.q)) :: l)
     else u :: tmAddP k t l
 
@@ -458,18 +458,18 @@ theorem tmAddP_eq (t : STm) : ∀ acc : List (ℕ × STm), FpOK acc →
   | u :: l, hok => by
     have hu : u.1 = fpTm u.2 := hok u List.mem_cons_self
     have hl : FpOK l := fun p hp => hok p (List.mem_cons_of_mem _ hp)
-    have hiff : (u.1 = fpTm t ∧ shape u.2 = shape t) ↔ shape u.2 = shape t :=
-      ⟨fun h => h.2, fun h => ⟨hu.trans (fpTm_shape _ _ h), h⟩⟩
+    have hiff : (u.1 = fpTm t ∧ shapeEq u.2 t = true) ↔ shapeEq u.2 t = true :=
+      ⟨fun h => h.2, fun h => ⟨hu.trans (fpTm_shape _ _ ((shapeEq_iff _ _).1 h)), h⟩⟩
     simp only [tmAddP, List.map_cons, tmAdd]
-    by_cases hs : shape u.2 = shape t
-    · rw [if_pos (hiff.2 hs), if_pos ((shapeEq_iff _ _).2 hs)]
+    by_cases hs : shapeEq u.2 t = true
+    · rw [if_pos (hiff.2 hs), if_pos hs]
       split_ifs
       · exact ⟨rfl, hl⟩
       · refine ⟨rfl, fun p hp => ?_⟩
         rcases List.mem_cons.1 hp with rfl | hp
         · exact hu
         · exact hl p hp
-    · rw [if_neg (fun h => hs (hiff.1 h)), if_neg (fun h => hs ((shapeEq_iff _ _).1 h))]
+    · rw [if_neg (fun h => hs (hiff.1 h)), if_neg hs]
       obtain ⟨h1, h2⟩ := tmAddP_eq t l hl
       refine ⟨by simp only [List.map_cons, h1], fun p hp => ?_⟩
       rcases List.mem_cons.1 hp with rfl | hp
