@@ -462,14 +462,14 @@ theorem tmAddP_eq (t : STm) : ∀ acc : List (ℕ × STm), FpOK acc →
       ⟨fun h => h.2, fun h => ⟨hu.trans (fpTm_shape _ _ h), h⟩⟩
     simp only [tmAddP, List.map_cons, tmAdd]
     by_cases hs : shape u.2 = shape t
-    · rw [if_pos (hiff.2 hs), if_pos hs]
+    · rw [if_pos (hiff.2 hs), if_pos ((shapeEq_iff _ _).2 hs)]
       split_ifs
       · exact ⟨rfl, hl⟩
       · refine ⟨rfl, fun p hp => ?_⟩
         rcases List.mem_cons.1 hp with rfl | hp
         · exact hu
         · exact hl p hp
-    · rw [if_neg (fun h => hs (hiff.1 h)), if_neg hs]
+    · rw [if_neg (fun h => hs (hiff.1 h)), if_neg (fun h => hs ((shapeEq_iff _ _).1 h))]
       obtain ⟨h1, h2⟩ := tmAddP_eq t l hl
       refine ⟨by simp only [List.map_cons, h1], fun p hp => ?_⟩
       rcases List.mem_cons.1 hp with rfl | hp

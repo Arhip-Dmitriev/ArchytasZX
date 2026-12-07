@@ -346,10 +346,15 @@ def opBpin (R : List (ℕ × DMon)) (p j : ℕ) (t : STm) : Option STm :=
     | none => none
   | _, _ => none
 
+/-- `imIdem` on `x :: m`. -/
+def imIdemA (B : ℕ → Bool) (x : ℕ) : IMon → IMon
+  | [] => [x]
+  | y :: m => if x = y ∧ B x = true then imIdemA B y m else x :: imIdemA B y m
+
 /-- A monomial with each repeated bit variable once. -/
 def imIdem (B : ℕ → Bool) : IMon → IMon
-  | x :: y :: m => if x = y ∧ B x = true then imIdem B (y :: m) else x :: imIdem B (y :: m)
-  | m => m
+  | [] => []
+  | x :: m => imIdemA B x m
 
 /-- `ipIdem` on every monomial, reinserted by `ipIns`. -/
 def ipIdem (B : ℕ → Bool) (p : IPoly) : IPoly :=
@@ -1076,16 +1081,23 @@ theorem opBpin_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (p j : ℕ) 
 /-! ### idem, lower, raise, dsub -/
 
 theorem imDen_idem (B : ℕ → Bool) (ν : ℕ → ℤ) (hB : ∀ x, B x = true → ν x = 0 ∨ ν x = 1) :
-    ∀ m, imDen ν (imIdem B m) = imDen ν m
-  | x :: y :: m => by
-    unfold imIdem
-    split_ifs with h
-    · obtain ⟨rfl, hb⟩ := h
-      rw [imDen_idem B ν hB (x :: m), imDen_cons, imDen_cons, imDen_cons]
-      rcases hB x hb with h | h <;> simp [h]
-    · rw [imDen_cons, imDen_idem B ν hB (y :: m), imDen_cons ν x (y :: m)]
-  | [] => rfl
-  | [_] => rfl
+    ∀ m, imDen ν (imIdem B m) = imDen ν m := by
+  have hA : ∀ m x, imDen ν (imIdemA B x m) = imDen ν (x :: m) := by
+    intro m
+    induction m with
+    | nil => intro x; rfl
+    | cons y m ih =>
+      intro x
+      unfold imIdemA
+      split_ifs with h
+      · obtain ⟨rfl, hb⟩ := h
+        rw [ih, imDen_cons, imDen_cons, imDen_cons]
+        rcases hB x hb with h | h <;> simp [h]
+      · rw [imDen_cons, ih, imDen_cons ν x (y :: m)]
+  intro m
+  cases m with
+  | nil => rfl
+  | cons x m => exact hA m x
 
 theorem ipDen_idem (B : ℕ → Bool) (ν : ℕ → ℤ) (hB : ∀ x, B x = true → ν x = 0 ∨ ν x = 1)
     (p : IPoly) : ipDen ν (ipIdem B p) = ipDen ν p := by
@@ -1675,5 +1687,36 @@ theorem equal_symD (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : Flo
       ← hs1] at hz
     linear_combination hz
   · simp at hrest
+
+/-- `equal_symS` with the steps of `dc` on the difference and the labels' ranges by `labOKD`. -/
+theorem equal_symSD (E : Env) (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ)
+    (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ))
+    (IX : List ℕ) (hE : ∀ i ∈ IX, E.dimv i = (dt i).den ρ.dv)
+    (hP : ∀ ph j, ex (E.phase ph j) = phF ρ (pt ph) j * rV ρ (rl ph) j) (hT : CpOK pt rl)
+    (hL : E.labs = labs) (N0 N1 : Net) (S0 S1 : List STm) (s0 s1 : ℂ)
+    (hs0 : s0 = exDen ρ (fun _ => 0) S0) (hs1 : s1 = exDen ρ (fun _ => 0) S1)
+    (nf0 nf1 : ℕ → List STm → List STm) (hnf0 : ∀ i e ν, exDen ρ ν (nf0 i e) = exDen ρ ν e)
+    (hnf1 : ∀ i e ν, exDen ρ ν (nf1 i e) = exDen ρ ν e) (e0 e1 : List STm)
+    (h0 : trNetG nf0 dt pt rl labs N0 = some e0) (h1 : trNetG nf1 dt pt rl labs N1 = some e1)
+    (hp : N0.bnd.isPerm N1.bnd = true) (hc0 : netChk fl dt pt rl labs IX N0 = true)
+    (hc1 : netChk fl dt pt rl labs IX N1 = true) (hk : (exConst S0 && exConst S1) = true)
+    (hm : (exMulOK S0 e0 && exMulOK (exNeg S1) e1) = true) (dc : DgCert)
+    (hz : dgOK fl dc (exMul S0 e0 ++ exMul (exNeg S1) e1) = true)
+    (hR : labOKD labs IX dt N0.bnd dc.1 = true) :
+    Equal E s0 N0 s1 N1 := by
+  simp only [Bool.and_eq_true] at hk hm
+  obtain ⟨hk0, hk1⟩ := hk
+  obtain ⟨hm0, hm1⟩ := hm
+  have hp' : N0.bnd.Perm N1.bnd := List.isPerm_iff.1 hp
+  refine ⟨hp', fun σ hσ => ?_⟩
+  set ν : ℕ → ℤ := fun x => (σ x : ℤ)
+  obtain ⟨hin, hlt⟩ := labOKD_in E ρ dt labs IX hE hL N0.bnd dc.1 hR σ hσ
+  have hz' := dgOK_zero ρ hρ fl hfl dc _ hz ν hin hlt
+  rw [exDen_append, exDen_mul ρ hρ _ _ hm0, exDen_mul ρ hρ _ _ hm1, exDen_neg,
+    ← eval_trG E ρ hρ fl hfl nf0 hnf0 dt pt rl labs IX hE hP hT hL N0 e0 hc0 h0 σ hσ,
+    ← eval_trG E ρ hρ fl hfl nf1 hnf1 dt pt rl labs IX hE hP hT hL N1 e1 hc1 h1 σ (hσ.perm hp'),
+    exDen_const ρ S0 hk0 ν (fun _ => 0), exDen_const ρ S1 hk1 ν (fun _ => 0), ← hs0,
+    ← hs1] at hz'
+  linear_combination hz'
 
 end ArchytasZX.Sym

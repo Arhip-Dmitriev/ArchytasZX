@@ -788,11 +788,24 @@ def qAdd (a b : ℚ) : ℚ := mkRat (a.num * b.den + b.num * a.den) (a.den * b.d
 
 theorem qAdd_eq (a b : ℚ) : qAdd a b = a + b := (Rat.add_def' a b).symm
 
+/-- `shape u = shape t`, field by field. -/
+def shapeEq (u t : STm) : Bool :=
+  decide (u.c.r = t.c.r) && decide (u.c.sq = t.c.sq) && decide (u.c.rc = t.c.rc) &&
+    decide (u.c.am = t.c.am) && decide (u.c.gc = t.c.gc) && decide (u.sums = t.sums) &&
+    decide (u.dels = t.dels) && decide (u.phs = t.phs)
+
+theorem shapeEq_iff (u t : STm) : shapeEq u t = true ↔ shape u = shape t := by
+  obtain ⟨⟨q, r, sq, rc, am, gc⟩, s, d, p⟩ := u
+  obtain ⟨⟨q', r', sq', rc', am', gc'⟩, s', d', p'⟩ := t
+  simp only [shapeEq, shape, STm.mk.injEq, CMon.mk.injEq, Bool.and_eq_true, decide_eq_true_eq,
+    true_and]
+  tauto
+
 /-- A term added to an expression, merged with one of the same shape. -/
 def tmAdd (t : STm) : List STm → List STm
   | [] => if t.c.q = 0 then [] else [t]
   | u :: l =>
-    if shape u = shape t then
+    if shapeEq u t = true then
       (if qAdd u.c.q t.c.q = 0 then l else withQ u (qAdd u.c.q t.c.q) :: l)
     else u :: tmAdd t l
 
@@ -824,13 +837,13 @@ theorem tmAdd_ok (ρ : Val) (ν : ℕ → ℤ) (t : STm) (l : List STm) :
   | cons u l ih =>
     simp only [tmAdd, qAdd_eq]
     split_ifs with h1 h2
-    · have e := withQ_shape t u h1 1
+    · have e := withQ_shape t u ((shapeEq_iff u t).1 h1) 1
       have hq : ((u.c.q + t.c.q : ℚ) : ℂ) = 0 := by rw [h2]; simp
       simp only [exDen, List.map_cons, List.sum_cons]
       rw [den_self ρ ν t, den_self ρ ν u, e]
       push_cast at hq
       linear_combination -(withQ t 1).den ρ ν * hq
-    · have e := withQ_shape t u h1 1
+    · have e := withQ_shape t u ((shapeEq_iff u t).1 h1) 1
       simp only [exDen, List.map_cons, List.sum_cons]
       rw [den_withQ, den_self ρ ν t, den_self ρ ν u, e]
       push_cast; ring

@@ -7278,6 +7278,14 @@ class _SymExport:
         through the stated intermediate expressions, when ``tr_net`` decides the pair; else
         one ``decide`` of the whole check."""
         (ta, a, na), (tb, b, nb) = nets
+        dg_defs: list[str] = []
+        if self.dg and name == "chk":
+            dgr, dgs = _lean_dg(self.dg[0])
+            dg_defs = [
+                f"/-- The labels' ranges. -/\ndef DGR : List (ℕ × DMon) := {dgr}",
+                f"/-- The steps that cancel the difference. -/\ndef DGS : List DgStep := {dgs}",
+                "/-- The step certificate. -/\ndef DGC : DgCert := (DGR, DGS)",
+            ]
         if self.fz and name == "chk":
             fzn, fzc = self.fz[0]
             whole = [
@@ -7303,11 +7311,8 @@ class _SymExport:
                 "true := by decide +kernel",
             ]
         elif self.dg and name == "chk":
-            dgr, dgs = _lean_dg(self.dg[0])
-            return [
-                f"/-- The labels' ranges. -/\ndef DGR : List (ℕ × DMon) := {dgr}",
-                f"/-- The steps that cancel the difference. -/\ndef DGS : List DgStep := {dgs}",
-                "/-- The step certificate. -/\ndef DGC : DgCert := (DGR, DGS)",
+            whole = [
+                *dg_defs,
                 "set_option maxHeartbeats 0 in\n"
                 + doc
                 + f"theorem {name} : symCheckD DGC FL DT PT RL labs IX {a} {b} {s0t} {s1t} = "
@@ -7345,9 +7350,17 @@ class _SymExport:
         rgs = None
         if rest and fzs is None and self.rg and name == "chk":
             rgs = rg_cert(rest, lab_ranges(labs, self.dtf, self.ix, self.net(na)[2]))
-        if rest and fzs is None and rgs is None:
+        dgz = ex_mul(s0, e[ta]) + ex_mul(neg, eb)
+        dg_on = (
+            bool(rest)
+            and fzs is None
+            and rgs is None
+            and bool(dg_defs)
+            and dg_run(self.fl, self.dg[0][0], self.dg[0][1], dgz) == ()
+        )
+        if rest and fzs is None and rgs is None and not dg_on:
             return whole
-        out: list[str] = []
+        out: list[str] = list(dg_defs) if dg_on else []
         nfn = "nfHP" if rgs is not None else "nfH"
         if fzs is not None:
             out += [
@@ -7465,6 +7478,10 @@ class _SymExport:
             parts.insert(3, ("r", f"labOK labs IX DT {a}.bnd {name}RC.2.1"))
             rgx = f" {name}RC.2.1"
             self.g_lemma[name] = "equal_symSR"
+        if dg_on:
+            parts[3] = ("z", f"dgOK FL DGC (exMul {s0t} {e0} ++ exMul (exNeg {s1t}) {e1})")
+            parts.append(("r", f"labOKD labs IX DT {a}.bnd DGR"))
+            self.g_lemma[name] = "equal_symSD"
         for k, (sfx, stmt) in enumerate(parts):
             out.append(
                 "set_option maxHeartbeats 0 in\n"
@@ -7475,8 +7492,12 @@ class _SymExport:
             f"({nfn} FL {ta}H) ({nfn} FL {tb2}H) ({nfn}_den {self.rho} {self.hr} FL {fl_ok} {ta}H) "
             f"({nfn}_den {self.rho} {self.hr} FL {fl_ok} {tb2}H) _ _ "
             f"({ta}R.trans (congrArg some {ta}XE)) ({tb2}R.trans (congrArg some {tb2}XE)) "
-            f"{name}p {nets_ok[ta]} {nets_ok[tb2]} {name}k {name}m{rgx} {nfz} {hnfz} {name}z"
-            + (f" {name}r" if rgs is not None else "")
+            f"{name}p {nets_ok[ta]} {nets_ok[tb2]} {name}k {name}m"
+            + (
+                f" DGC {name}z {name}r"
+                if dg_on
+                else f"{rgx} {nfz} {hnfz} {name}z" + (f" {name}r" if rgs is not None else "")
+            )
         )
         return ["noncomputable section", *out, "end"]
 
