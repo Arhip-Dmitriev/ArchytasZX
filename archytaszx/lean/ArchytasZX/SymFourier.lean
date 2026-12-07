@@ -12,10 +12,11 @@ A term with no sum, constant moduli dividing `N` and a constant `q ex r` (`r N` 
 expands into characters `w ω_N^P`: each root of unity `ω_M^p` as `ω_N^((N/M) p)`, each delta
 `[M ∣ p]` as `(1/M) Σ_{k<M} ω_N^(k (N/M) p)` (`expTerm`). Each character linear over the
 certificate's variables gets a slot, its coefficients mod `N` read as digits in base `N`
-(`slotOf`, `slot_eq`). `fzOK` sorts the characters and the certificate's cycles
-`-λ Σ_{i<p} ω_N^(K + a + i N/p)` (`1 < p ∣ N`, each worth `0` by `om_geom`) by slot and checks
-that every run of one slot sums to zero (`runsGo`); `fz_zero` gives `exDen e = 0` at every
-valuation.
+(`slotOf`, `slot_eq`). `fzOK` splits the pinned labels into residues case by case (`fzGo`,
+the recursion of `explode`); in each case it sorts the characters and the certificate's cycles
+at that case's residues, `-λ Σ_{i<p} ω_N^(K + a + i N/p)` (`1 < p ∣ N`, each worth `0` by
+`om_geom`), by slot and checks that every run of one slot sums to zero (`fzLeaf`, `charsZ`,
+`runsGo`); `fz_zero` gives `exDen e = 0` at every valuation.
 `symCheckF` and `equal_symF` are `symCheck` and `equal_sym` with this check beside the empty
 normal form.
 -/
@@ -571,33 +572,6 @@ theorem explode_ok (ρ : Val) (hρ : ρ.OK) (D : ℕ) (hD : 0 < D) (ν : ℕ →
     rw [List.map_map, ← List.sum_map_mul_left]
     rfl
 
-/-! ## Slots with residues -/
-
-/-- The slot of residues `vv` and a character `P`: `vv` then `P`'s digits, read in base `N`. -/
-def slot2 (vs : List ℕ) (N : ℕ) (vv : List ℕ) (P : IPoly) : ℕ :=
-  Nat.ofDigits N (vv ++ digitsOf vs N P)
-
-theorem slot2_eq (vs : List ℕ) (N : ℕ) (hN : 1 < N) (vv vv' : List ℕ) (P P' : IPoly)
-    (hl : vv.length = vv'.length) (hv : ∀ a ∈ vv, a < N) (hv' : ∀ a ∈ vv', a < N)
-    (h : linOK vs P = true) (h' : linOK vs P' = true) (hs : slot2 vs N vv P = slot2 vs N vv' P')
-    (ν : ℕ → ℤ) : vv = vv' ∧ (N : ℤ) ∣ ipDen ν P - ipDen ν P' := by
-  have hN0 : (0 : ℤ) < N := by exact_mod_cast (by omega : 0 < N)
-  have hlt : ∀ Q : IPoly, ∀ l ∈ digitsOf vs N Q, l < N := by
-    intro Q l hl
-    simp only [digitsOf, List.mem_map, List.mem_range] at hl
-    obtain ⟨i, _, rfl⟩ := hl
-    have h1 := Int.emod_lt_of_pos (cAt vs Q i) hN0
-    have h2 := Int.emod_nonneg (cAt vs Q i) hN0.ne'
-    have : ((cAt vs Q i % N).toNat : ℤ) = cAt vs Q i % N := Int.toNat_of_nonneg h2
-    omega
-  have hd := Nat.ofDigits_inj_of_len_eq hN (by simp [digitsOf, hl])
-    (fun a ha => (List.mem_append.1 ha).elim (hv a) (hlt P a))
-    (fun a ha => (List.mem_append.1 ha).elim (hv' a) (hlt P' a)) hs
-  obtain ⟨h1, h2⟩ := List.append_inj hd hl
-  refine ⟨h1, ?_⟩
-  have := slot_eq vs N hN P P' h h' (by unfold slotOf; rw [h2]) ν
-  exact this
-
 /-! ## The certified check -/
 
 /-- The cycles' characters, each weight negated, with their residues. -/
@@ -642,103 +616,142 @@ theorem itV_cert (N : ℕ) (hN : 0 < N) (ν : ℕ → ℤ) (pv : List ℕ)
       ring
     simp only [e, ← Finset.mul_sum, hg, mul_zero]
 
-/-- The characters of each split term, with its residues. -/
-def charsOf (N : ℕ) : List (List ℕ × STm) → Option (List (List ℕ × ℚ × IPoly))
-  | [] => some []
-  | s :: l =>
-    match expTerm N s.2, charsOf N l with
-    | some L, some a => some (L.map (fun c => (s.1, c.1, c.2)) ++ a)
-    | _, _ => none
-
-theorem charsOf_ok (ρ : Val) (N : ℕ) (hN : 0 < N) (ν : ℕ → ℤ) (pv : List ℕ) :
-    ∀ (l : List (List ℕ × STm)) (a : List (List ℕ × ℚ × IPoly)), charsOf N l = some a →
-      itV N ν pv a = (l.map fun s => indV N ν pv s.1 * s.2.den ρ ν).sum
-  | [], a, h => by simp only [charsOf, Option.some.injEq] at h; subst h; simp [itV]
-  | s :: l, a, h => by
-    simp only [charsOf] at h
-    split at h
-    · next L b hL hb =>
-      simp only [Option.some.injEq] at h
-      subst h
-      rw [itV_append, charsOf_ok ρ N hN ν pv l b hb, List.map_cons, List.sum_cons,
-        ← expTerm_ok ρ N hN s.2 L hL ν]
-      congr 1
-      unfold itV expV
-      rw [List.map_map, ← List.sum_map_mul_left]
-      congr 1
-      refine List.map_congr_left fun c _ => ?_
-      simp only [Function.comp_apply]
-      ring
-    · simp at h
-
 /-- A certificate: the pinned labels, the slot variables and the cycles `(vv, K, p, a, λ)`,
 each `λ [residues vv] Σ_{i<p} ω_N^(K + a + i N/p)`. -/
 abbrev FzCert := List ℕ × List ℕ × List (List ℕ × IPoly × ℕ × ℕ × ℚ)
 
-/-- Slot order. -/
-def slotLe (a b : ℕ × (List ℕ × IPoly) × ℚ) : Bool := decide (a.1 ≤ b.1)
+/-- Order on the first component. -/
+def keyLe {α : Type} (a b : ℕ × α) : Bool := decide (a.1 ≤ b.1)
 
-/-- The items of a sum-free `e` (every modulus dividing `N`, the pinned labels split into
-residues) and the certificate's negated cycles cancel slot by slot. -/
+/-- Characters `Σ w ω_N^P`, each `P` linear in `vs`, cancelling slot by slot. -/
+def charsZ (N : ℕ) (vs : List ℕ) (L : List (ℚ × IPoly)) : Bool :=
+  L.all (fun s => linOK vs s.2) &&
+    runsGo none 0 (PSem.sortB keyLe (L.map fun s => (slotOf vs N s.2, s.2, s.1)))
+
+theorem charsZ_zero (N : ℕ) (hN : 1 < N) (vs : List ℕ) (L : List (ℚ × IPoly))
+    (h : charsZ N vs L = true) (ν : ℕ → ℤ) : expV N ν L = 0 := by
+  unfold charsZ at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hall, hruns⟩ := h
+  have hN0 : 0 < N := by omega
+  set S := L.map fun s => (slotOf vs N s.2, s.2, s.1) with hS
+  let χ : IPoly → ℂ := fun P => om N ^ ipDen ν P
+  let g : ℕ → ℂ := fun s => match S.find? (fun b => b.1 == s) with
+    | some b => χ b.2.1
+    | none => 0
+  have hg : ∀ b ∈ S, χ b.2.1 = g b.1 := by
+    intro b hb
+    have hsome : (S.find? fun c => c.1 == b.1).isSome := by
+      rw [List.find?_isSome]; exact ⟨b, hb, by simp⟩
+    obtain ⟨c, hc⟩ := Option.isSome_iff_exists.1 hsome
+    have hcm := List.mem_of_find?_eq_some hc
+    have hck : c.1 = b.1 := by simpa using List.find?_some hc
+    simp only [g, hc]
+    simp only [hS, List.mem_map] at hb hcm
+    obtain ⟨s, hs, rfl⟩ := hb
+    obtain ⟨u, hu, rfl⟩ := hcm
+    have hdv := slot_eq vs N hN s.2 u.2 (hall s hs) (hall u hu) hck.symm ν
+    simp only [χ, om_zpow_congr N hN0 _ _ hdv]
+  have hS1 : expV N ν L = (S.map fun b => (b.2.2 : ℂ) * χ b.2.1).sum := by
+    simp only [hS, expV, List.map_map]
+    rfl
+  have hperm := PSem.sortB_perm keyLe S
+  rw [hS1, ← (hperm.map _).sum_eq]
+  have hc : ((PSem.sortB keyLe S).map fun b => (b.2.2 : ℂ) * χ b.2.1) =
+      (PSem.sortB keyLe S).map fun b => (b.2.2 : ℂ) * g b.1 := by
+    refine List.map_congr_left fun b hb => ?_
+    rw [hg b (hperm.mem_iff.1 hb)]
+  rw [hc]
+  exact runs_ok g _ hruns
+
+theorem rowsOK_filter (N : ℕ) (rows : List (List ℕ × IPoly × ℕ × ℕ × ℚ))
+    (p : List ℕ × IPoly × ℕ × ℕ × ℚ → Bool) (h : rowsOK N rows = true) :
+    rowsOK N (rows.filter p) = true := by
+  simp only [rowsOK, List.all_eq_true, List.mem_filter] at h ⊢
+  exact fun r hr => h r hr.1
+
+theorem expV_cert (N : ℕ) (hN : 0 < N) (ν : ℕ → ℤ) (rows : List (List ℕ × IPoly × ℕ × ℕ × ℚ))
+    (h : rowsOK N rows = true) : expV N ν ((certItems N rows).map (·.2)) = 0 := by
+  rw [← itV_cert N hN ν [] rows h]
+  unfold expV itV
+  rw [List.map_map]
+  refine congrArg List.sum (List.map_congr_left fun s _ => ?_)
+  simp [indV]
+
+/-- A case at residues `vv`: its characters and the certificate's cycles at `vv` cancel slot
+by slot. -/
+def fzLeaf (N : ℕ) (cert : FzCert) (vv : List ℕ) (e : List STm) : Bool :=
+  match expEx N e with
+  | some L =>
+    charsZ N cert.2.1 (L ++ (certItems N (cert.2.2.filter fun r => r.1 == vv)).map (·.2))
+  | none => false
+
+theorem fzLeaf_zero (ρ : Val) (N : ℕ) (hN : 1 < N) (cert : FzCert)
+    (hr : rowsOK N cert.2.2 = true) (vv : List ℕ) (e : List STm)
+    (h : fzLeaf N cert vv e = true) (ν : ℕ → ℤ) : exDen ρ ν e = 0 := by
+  unfold fzLeaf at h
+  split at h
+  · next L hL =>
+    have h0 := charsZ_zero N hN _ _ h ν
+    rw [expV_append, expV_cert N (by omega) ν _ (rowsOK_filter N _ _ hr), add_zero,
+      expEx_ok ρ N (by omega) e L hL ν] at h0
+    exact h0
+  · simp at h
+
+/-- `explode`'s cases, each empty or passing `fzLeaf`. -/
+def fzGo (N : ℕ) (cert : FzCert) : List ℕ → List ℕ → List STm → Bool
+  | [], vv, e => e.isEmpty || fzLeaf N cert vv e
+  | x :: xs, vv, e => e.isEmpty || (List.range N).all fun v =>
+      fzGo N cert xs (vv ++ [v]) ((e.map (subTm x v)).filterMap pruneTm)
+
+theorem fzGo_zero (ρ : Val) (hρ : ρ.OK) (N : ℕ) (hN : 1 < N) (cert : FzCert)
+    (hr : rowsOK N cert.2.2 = true) :
+    ∀ (xs vv : List ℕ) (e : List STm), fzGo N cert xs vv e = true →
+      (∀ t ∈ e, modOK N t = true) → ∀ ν, exDen ρ ν e = 0
+  | [], vv, e, h, _, ν => by
+    simp only [fzGo, Bool.or_eq_true, List.isEmpty_iff] at h
+    rcases h with h | h
+    · subst h; simp [exDen]
+    · exact fzLeaf_zero ρ N hN cert hr vv e h ν
+  | x :: xs, vv, e, h, hm, ν => by
+    simp only [fzGo, Bool.or_eq_true, List.isEmpty_iff, List.all_eq_true, List.mem_range] at h
+    rcases h with h | h
+    · subst h; simp [exDen]
+    · have hD : 0 < N := by omega
+      have hv0 : ∀ v, v < N → ((explode N xs [v] ((e.map (subTm x v)).filterMap pruneTm)).map
+          fun s => indV N ν (x :: xs) s.1 * s.2.den ρ ν).sum = 0 := by
+        intro v hvN
+        have hsub : ∀ t ∈ (e.map (subTm x v)).filterMap pruneTm, modOK N t = true := by
+          intro t ht
+          simp only [List.mem_filterMap, List.mem_map] at ht
+          obtain ⟨u, ⟨w, hw, rfl⟩, hu⟩ := ht
+          exact modOK_prune N _ t (modOK_sub N x v w (hm w hw)) hu
+        have := explode_ok ρ hρ N hD ν xs [x] [v] _ rfl hsub
+        rw [List.singleton_append] at this
+        rw [this, fzGo_zero ρ hρ N hN cert hr xs (vv ++ [v]) _ (h v hvN) hsub ν, mul_zero]
+      have he := explode_ok ρ hρ N hD ν (x :: xs) [] [] e rfl hm
+      simp only [explode, List.map_flatMap, List.nil_append] at he
+      rw [lsum_flatMap] at he
+      have h1 : indV N ν [] [] = 1 := by simp [indV]
+      rw [h1, one_mul] at he
+      rw [← he]
+      apply List.sum_eq_zero
+      intro y hy
+      simp only [List.mem_map, List.mem_range] at hy
+      obtain ⟨v, hv, rfl⟩ := hy
+      exact hv0 v hv
+
+/-- A sum-free `e`, every modulus dividing `N`, its pinned labels split into residues, each
+case's characters and the certificate's cycles at its residues cancelling slot by slot. -/
 def fzOK (N : ℕ) (cert : FzCert) (e : List STm) : Bool :=
-  decide (1 < N) && rowsOK N cert.2.2 && e.all (modOK N) &&
-    match charsOf N (explode N cert.1 [] e) with
-    | none => false
-    | some a =>
-      (a ++ certItems N cert.2.2).all (fun s => s.1.length == cert.1.length &&
-        s.1.all (fun v => decide (v < N)) && linOK cert.2.1 s.2.2) &&
-      runsGo none 0 (PSem.sortB slotLe ((a ++ certItems N cert.2.2).map fun s =>
-        (slot2 cert.2.1 N s.1 s.2.2, (s.1, s.2.2), s.2.1)))
+  decide (1 < N) && rowsOK N cert.2.2 && e.all (modOK N) && fzGo N cert cert.1 [] e
 
 theorem fz_zero (ρ : Val) (hρ : ρ.OK) (N : ℕ) (cert : FzCert) (e : List STm)
     (h : fzOK N cert e = true) (ν : ℕ → ℤ) : exDen ρ ν e = 0 := by
   unfold fzOK at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨hN, hrows⟩, hmod⟩, h⟩ := h
-  have hN0 : 0 < N := by omega
-  split at h
-  · simp at h
-  · next a ha =>
-    simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-    obtain ⟨hall, hruns⟩ := h
-    set A := a ++ certItems N cert.2.2 with hA
-    have hval : itV N ν cert.1 A = exDen ρ ν e := by
-      rw [hA, itV_append, itV_cert N hN0 ν cert.1 _ hrows, add_zero,
-        charsOf_ok ρ N hN0 ν cert.1 _ a ha]
-      have := explode_ok ρ hρ N hN0 ν cert.1 [] [] e rfl hmod
-      simpa [indV] using this
-    set S := A.map fun s => (slot2 cert.2.1 N s.1 s.2.2, (s.1, s.2.2), s.2.1) with hS
-    let χ : List ℕ × IPoly → ℂ := fun q => indV N ν cert.1 q.1 * om N ^ ipDen ν q.2
-    let g : ℕ → ℂ := fun s => match S.find? (fun b => b.1 == s) with
-      | some b => χ b.2.1
-      | none => 0
-    have hg : ∀ b ∈ S, χ b.2.1 = g b.1 := by
-      intro b hb
-      have hsome : (S.find? fun c => c.1 == b.1).isSome := by
-        rw [List.find?_isSome]; exact ⟨b, hb, by simp⟩
-      obtain ⟨c, hc⟩ := Option.isSome_iff_exists.1 hsome
-      have hcm := List.mem_of_find?_eq_some hc
-      have hck : c.1 = b.1 := by simpa using List.find?_some hc
-      simp only [g, hc]
-      simp only [hS, List.mem_map] at hb hcm
-      obtain ⟨s, hs, rfl⟩ := hb
-      obtain ⟨u, hu, rfl⟩ := hcm
-      obtain ⟨⟨hl1, hv1⟩, hn1⟩ := hall s hs
-      obtain ⟨⟨hl2, hv2⟩, hn2⟩ := hall u hu
-      obtain ⟨hvv, hdv⟩ := slot2_eq cert.2.1 N hN s.1 u.1 s.2.2 u.2.2 (by rw [hl1, hl2])
-        hv1 hv2 hn1 hn2 hck.symm ν
-      simp only [χ, hvv, om_zpow_congr N hN0 _ _ hdv]
-    have hS1 : itV N ν cert.1 A = (S.map fun b => (b.2.2 : ℂ) * χ b.2.1).sum := by
-      simp only [hS, itV, List.map_map]
-      rfl
-    have hperm := PSem.sortB_perm slotLe S
-    rw [← hval, hS1, ← (hperm.map _).sum_eq]
-    have hc : ((PSem.sortB slotLe S).map fun b => (b.2.2 : ℂ) * χ b.2.1) =
-        (PSem.sortB slotLe S).map fun b => (b.2.2 : ℂ) * g b.1 := by
-      refine List.map_congr_left fun b hb => ?_
-      rw [hg b (hperm.mem_iff.1 hb)]
-    rw [hc]
-    exact runs_ok g _ hruns
+  exact fzGo_zero ρ hρ N hN cert hrows cert.1 [] e h hmod ν
 
 /-- `nf e`, or nothing when its characters are certified to vanish. -/
 def fzNf (N : ℕ) (cert : FzCert) (nf : List STm → List STm) (e : List STm) : List STm :=
