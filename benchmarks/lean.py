@@ -76,7 +76,7 @@ _OOM_TEXT = re.compile(r"out of memory|std::bad_alloc|Cannot allocate memory")
 STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 _DECL = re.compile(r"^(?:private\s+)?(?:theorem|lemma)\s+([^\s(:{\[]+)", re.MULTILINE)
 _ANY_DECL = re.compile(
-    r"^(?:(?:/--(?:(?!-/)[\s\S])*-/|set_option[^\n]*\sin)[ \t]*\n)*"
+    r"^(?:(?:/--(?>[\s\S]*?-/)|set_option[^\n]*\sin)[ \t]*\n)*"
     r"(?:@\[[^\]]*\]\s*)?(?:private\s+|noncomputable\s+|protected\s+)*"
     r"(theorem|lemma|def|abbrev|instance|example)\b\s*([^\s(:{\[]*)",
     re.MULTILINE,

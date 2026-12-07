@@ -126,3 +126,15 @@ def test_check_without_aggregate_import(tmp_path: Path, monkeypatch: pytest.Monk
     assert seen == ["full"]
     assert out["lean_import"] == "full"
     assert out["axiom_class"] == "clean"
+
+
+def test_long_doc_comment_scan_is_flat() -> None:
+    import tracemalloc
+
+    source = "import ArchytasZX\n\n/-- " + "Σ k " * 1_000_000 + "-/\ntheorem t : True := trivial\n"
+    tracemalloc.start()
+    pieces = "".join(lean.instrument(source, "t", True))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert pieces.count(lean.MARK) == 2
+    assert peak < 3 * len(source.encode("utf-8")) + (16 << 20), peak
