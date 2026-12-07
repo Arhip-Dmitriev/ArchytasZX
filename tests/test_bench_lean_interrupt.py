@@ -159,6 +159,49 @@ def test_step_wrapper_writes_stats_on_sigterm(tmp_path: Path) -> None:
     assert {"cpu", "maxrss_kb", "peak_anon_mb", "cpu_tree"} <= set(row)
 
 
+SIGKILLED_SRUN = """#!/bin/sh
+while [ "${1#-}" != "$1" ]; do shift; done
+trap '' TERM
+"$@"
+"""
+HOLDER = """echo $$ > "{pid}"
+exec {py} -c "import time; b = b'\\\\x01' * (120 << 20); time.sleep(60)"
+"""
+
+
+def test_srun_timeout_keeps_kill_and_peak_anon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shim_dir = Path(tempfile.mkdtemp(dir=Path.home() / ".cache"))
+    shim = shim_dir / "srun"
+    shim.write_text(SIGKILLED_SRUN, encoding="ascii")
+    shim.chmod(0o755)
+    pid_file = tmp_path / "lean.pid"
+    (tmp_path / "env").write_text(HOLDER.format(pid=pid_file, py=sys.executable), "ascii")
+    monkeypatch.setattr(lean, "lake", lambda: "/bin/sh")
+    monkeypatch.setattr(lean, "LEAN_DIR", tmp_path)
+    monkeypatch.setattr(lean, "SLOT_DIR", tmp_path)
+    monkeypatch.setenv("PATH", f"{shim_dir}:{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("SLURM_JOB_ID", "4242")
+    monkeypatch.setenv("BENCH_MEMCAP", "srun")
+    monkeypatch.setenv("BENCH_LEAN_SLOTS", "1")
+    monkeypatch.setenv("BENCH_LEAN_BUDGET_MB", "8192")
+    try:
+        out = lean.check(_export(tmp_path), timeout=4.0)
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        shim.unlink()
+        shim_dir.rmdir()
+    assert out["lean_memcap"] == "srun", out
+    assert (out["lean_status"], out["lean_kill"]) == ("timeout", "timeout"), out
+    assert out["lean_peak_anon_mb"] >= 100, out
+    assert out["lean_attempts"][-1]["lean_kill"] == "timeout"
+
+
 def test_limit_text(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lean, "total_memory_mb", lambda: 64000.0)
     assert lean.limit_text(9728, 0.85, "srun").startswith("14848 MiB (Slurm step cap")

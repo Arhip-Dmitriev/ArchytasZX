@@ -12,10 +12,11 @@
 # limitations under the License.
 
 """In-step wrapper, standard library only: ``python -I memcap_step.py STATS CMD...`` runs CMD as
-its child, polls the child tree's RssAnon and CPU every 0.25 s, and on its end writes to STATS
-the JSON ``{"code", "cpu", "maxrss_kb", "peak_anon_mb", "cpu_tree"}`` (cpu and maxrss_kb from
-the reaped children's rusage); it exits with CMD's code, 128 + N for a signal N. A SIGTERM to
-the wrapper is passed on to CMD and the stats are still written."""
+its child in a session of its own, polls the child tree's RssAnon and CPU every 0.25 s, writes
+to STATS every second the JSON ``{"code": null, "cpu", "maxrss_kb": 0, "peak_anon_mb",
+"cpu_tree"}`` of the polls so far (cpu the tree CPU), and on its end the same with ``code`` and
+cpu and maxrss_kb from the reaped children's rusage; it exits with CMD's code, 128 + N for a
+signal N. A SIGTERM to the wrapper is passed on to CMD's process group."""
 
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping
 
 
 def _children(pid: int) -> list[int]:
@@ -62,35 +64,56 @@ def tree_usage(pid: int) -> tuple[float, float]:
     return anon / 1024, ticks / os.sysconf("SC_CLK_TCK")
 
 
+def write(stats: str, row: Mapping[str, object]) -> None:
+    """``row`` as JSON to ``stats``, through a temporary file renamed over it."""
+    tmp = f"{stats}.part"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(row, fh)
+    os.replace(tmp, stats)
+
+
 def main() -> int:
     stats, cmd = sys.argv[1], sys.argv[2:]
-    proc = subprocess.Popen(cmd)
+    proc = subprocess.Popen(cmd, start_new_session=True)
     seen = {"peak_anon_mb": 0.0, "cpu_tree": 0.0}
     done = threading.Event()
+    lock = threading.Lock()
 
     def poll() -> None:
+        k = 0
         while not done.wait(0.25):
             anon, cpu = tree_usage(proc.pid)
             seen["peak_anon_mb"] = max(seen["peak_anon_mb"], anon)
             seen["cpu_tree"] = max(seen["cpu_tree"], cpu)
+            k += 1
+            if k % 4 == 0:
+                row = {"code": None, "cpu": seen["cpu_tree"], "maxrss_kb": 0, **seen}
+                with lock:
+                    if not done.is_set():
+                        write(stats, row)
 
     def forward(signum: int, frame: object) -> None:
-        proc.send_signal(signum)
+        try:
+            os.killpg(proc.pid, signum)
+        except OSError:
+            pass
 
     signal.signal(signal.SIGTERM, forward)
     threading.Thread(target=poll, daemon=True).start()
     code = proc.wait()
-    done.set()
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     code = 128 - code if code < 0 else code
-    row = {
-        "code": code,
-        "cpu": usage.ru_utime + usage.ru_stime,
-        "maxrss_kb": usage.ru_maxrss,
-        **seen,
-    }
-    with open(stats, "w", encoding="utf-8") as fh:
-        json.dump(row, fh)
+    with lock:
+        done.set()
+        write(
+            stats,
+            {
+                "code": code,
+                "cpu": usage.ru_utime + usage.ru_stime,
+                "maxrss_kb": usage.ru_maxrss,
+                **seen,
+            },
+        )
     return code
 
 

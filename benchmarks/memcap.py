@@ -282,8 +282,8 @@ class Cap:
         threading.Timer(3.0, sig, args=(signal.SIGKILL,)).start()
 
     def usage(self) -> dict[str, float] | None:
-        """Under srun, the wrapper's stats (code, cpu, maxrss_kb, peak_anon_mb, cpu_tree);
-        None when absent."""
+        """Under srun, the wrapper's last stats (code, cpu, maxrss_kb, peak_anon_mb, cpu_tree;
+        code None while the step runs); None when absent."""
         if self.stats is None:
             return None
         try:
@@ -302,6 +302,7 @@ class Cap:
         """Removes the srun stats file."""
         if self.stats is not None:
             self.stats.unlink(missing_ok=True)
+            self.stats.with_name(self.stats.name + ".part").unlink(missing_ok=True)
 
 
 def worker_mechanism() -> str:

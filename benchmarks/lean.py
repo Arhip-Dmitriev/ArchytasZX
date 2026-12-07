@@ -646,7 +646,8 @@ def _interrupted(exc: BaseException, run: dict[str, Any]) -> dict[str, Any]:
     cpu = usage.ru_utime + usage.ru_stime if usage is not None else 0.0
     peak_kb: float | None = usage.ru_maxrss if usage is not None else None
     if step is not None:
-        cpu, peak_kb = step.get("cpu", cpu), step.get("maxrss_kb", peak_kb)
+        if step.get("code") is not None:
+            cpu, peak_kb = step.get("cpu", cpu), step.get("maxrss_kb", peak_kb)
         for k in ("peak_anon_mb", "cpu_tree"):
             stats[k] = max(stats.get(k, 0.0), step.get(k, 0.0))
     out |= {
@@ -782,7 +783,8 @@ def _attempt_run(
     rusage_cpu = usage.ru_utime + usage.ru_stime
     maxrss_kb: float = usage.ru_maxrss
     if step is not None:
-        rusage_cpu, maxrss_kb = step["cpu"], step["maxrss_kb"]
+        if step.get("code") is not None:
+            rusage_cpu, maxrss_kb = step["cpu"], step["maxrss_kb"]
         for k in ("peak_anon_mb", "cpu_tree"):
             stats[k] = max(stats.get(k, 0.0), step.get(k, 0.0))
     out |= {
@@ -800,8 +802,12 @@ def _attempt_run(
     elif cgroup_oom:
         out["lean_status"] = "oom"
         out["lean_kill"] = f"memcap.{cap.mech}"
-    elif killed.is_set() or code in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+    elif killed.is_set():
         out["lean_status"] = "timeout"
+        out["lean_kill"] = "timeout"
+    elif code in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+        out["lean_status"] = "timeout"
+        out["lean_kill"] = "rlimit_cpu"
     elif code in (-signal.SIGKILL, 128 + signal.SIGKILL):
         out["lean_status"] = "oom"
     elif aborted(code):
