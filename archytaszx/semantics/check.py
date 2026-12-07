@@ -1579,11 +1579,80 @@ def _pin(delta: ModDelta, pins: Mapping[sp.Symbol, int]) -> tuple[sp.Symbol, int
     return symbol, int(-rest * coefficient) % int(modulus)
 
 
+def _solve_radix(
+    argument: sp.Expr,
+    modulus: int,
+    pins: dict[sp.Symbol, int],
+    extents: Mapping[sp.Symbol, int],
+    default: int,
+) -> None:
+    """Pins the free indices of ``argument`` = 0 mod ``modulus`` level by level of coefficient
+    size: at coefficient c with next coefficient (or modulus) g, all but the last index by name
+    take ``default`` and the last solves the level mod g / c; stops at a level with no solution
+    inside the index extents."""
+    expr = sp.expand(argument.xreplace({s: sp.Integer(v) for s, v in pins.items()}))
+    free = sorted(expr.free_symbols, key=lambda symbol: str(symbol.name))
+    coeffs = {s: expr.coeff(s) for s in free}
+    if not all(c.is_Integer and c != 0 for c in coeffs.values()):
+        return
+    rest = sp.expand(expr - sum(c * s for s, c in coeffs.items()))
+    if not rest.is_Integer:
+        return
+    carry = int(rest)
+    levels = sorted({abs(int(c)) for c in coeffs.values()})
+    for position, level in enumerate(levels):
+        upper = levels[position + 1] if position + 1 < len(levels) else modulus
+        if upper % level or carry % level:
+            return
+        members = [s for s in free if abs(int(coeffs[s])) == level]
+        for symbol in members[:-1]:
+            pins[symbol] = default % extents.get(symbol, default + 1)
+            carry += int(coeffs[symbol]) * pins[symbol]
+        last = members[-1]
+        sign = 1 if int(coeffs[last]) > 0 else -1
+        value = (-sign * (carry // level)) % (upper // level)
+        if value >= extents.get(last, value + 1):
+            return
+        pins[last] = value
+        carry += int(coeffs[last]) * value
+
+
+def _solve_deltas(
+    deltas: Sequence[ModDelta], default: int, extents: Mapping[sp.Symbol, int]
+) -> dict[sp.Symbol, int]:
+    """Residues meeting ``deltas`` in turn: a delta with one unpinned unit-coefficient index is
+    solved for it; else the delta with fewest unpinned indices by :func:`_solve_radix`."""
+    pins: dict[sp.Symbol, int] = {}
+    tried: set[int] = set()
+    while True:
+        pinned = next(
+            (p for delta in deltas if (p := _pin(delta, pins)) is not None and p[0] not in pins),
+            None,
+        )
+        if pinned is not None:
+            pins[pinned[0]] = pinned[1]
+            continue
+        best: tuple[int, int] | None = None
+        for k, delta in enumerate(deltas):
+            argument, modulus = delta.args
+            if k in tried or not modulus.is_Integer:
+                continue
+            free = argument.xreplace({s: sp.Integer(v) for s, v in pins.items()}).free_symbols
+            if free and (best is None or len(free) < best[0]):
+                best = (len(free), k)
+        if best is None:
+            return pins
+        tried.add(best[1])
+        argument, modulus = deltas[best[1]].args
+        _solve_radix(argument, int(modulus), pins, extents, default)
+
+
 def support_points(
     difference: Scalar, indices: Sequence[str], extents: Sequence[int]
 ) -> tuple[tuple[int, ...], ...]:
     """Index tuples at which ``difference`` is likely nonzero: all zeros, all ones, then per
-    term the point its unit-coefficient deltas pin, every other index 0, deduplicated."""
+    term the point its unit-coefficient deltas pin, every other index 0, then per term the
+    points of :func:`_solve_deltas` with defaults 0 and 1, deduplicated."""
     expr = difference.to_sympy()
     symbols = {str(symbol.name): symbol for symbol in expr.free_symbols}
     ordered = [symbols.get(name) for name in indices]
@@ -1591,7 +1660,8 @@ def support_points(
         tuple(0 for _ in extents),
         tuple(1 % extent for extent in extents),
     ]
-    for term in sp.Add.make_args(sp.expand(expr)):
+    terms = sp.Add.make_args(sp.expand(expr))
+    for term in terms:
         deltas = [factor for factor in sp.Mul.make_args(term) if isinstance(factor, ModDelta)]
         pins: dict[sp.Symbol, int] = {}
         progress = True
@@ -1608,6 +1678,17 @@ def support_points(
                 for symbol, extent in zip(ordered, extents, strict=True)
             )
         )
+    bounds = {s: extent for s, extent in zip(ordered, extents, strict=True) if s is not None}
+    for default in (0, 1):
+        for term in terms:
+            deltas = [f for f in sp.Mul.make_args(term) if isinstance(f, ModDelta)]
+            solved = _solve_deltas(deltas, default, bounds)
+            points.append(
+                tuple(
+                    (solved.get(symbol, default) if symbol is not None else 0) % extent
+                    for symbol, extent in zip(ordered, extents, strict=True)
+                )
+            )
     return tuple(dict.fromkeys(points))
 
 
