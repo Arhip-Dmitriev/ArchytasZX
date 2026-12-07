@@ -169,11 +169,50 @@ theorem phSplit_ok (ρ : Val) (t t' : STm) (i j : ℕ) (h : phSplit t i j = some
     rw [hb]
   · simp at h
 
+/-! ## Rule 19 -/
+
+/-- Rule `19`: the root of unity `[m ∣ p]` at `i` as `[M ∣ (M / m) p]`, `M` the constant modulus
+of the root at `j`, `m ∣ M`. -/
+def phLift (t : STm) (i j : ℕ) : Option STm :=
+  match t.phs[i]?, t.phs[j]? with
+  | some g, some q =>
+    if g.1.isConst = true ∧ 0 < g.1.c ∧ q.1.isConst = true ∧ 0 < q.1.c ∧ q.1.c % g.1.c = 0 then
+      some ⟨t.c, t.sums, t.dels, t.phs.set i (q.1, ipSmul ((q.1.c / g.1.c : ℕ) : ℤ) g.2)⟩
+    else none
+  | _, _ => none
+
+theorem phLift_ok (ρ : Val) (t t' : STm) (i j : ℕ) (h : phLift t i j = some t') (ν : ℕ → ℤ) :
+    t'.den ρ ν = t.den ρ ν := by
+  unfold phLift at h
+  split at h
+  · next g q hg _ =>
+    split_ifs at h with hc
+    obtain ⟨hgk, _, hqk, hqpos, hdvd⟩ := hc
+    simp only [Option.some.injEq] at h
+    subst h
+    have hb : body ρ.dv ⟨t.c, t.sums, t.dels,
+        t.phs.set i (q.1, ipSmul ((q.1.c / g.1.c : ℕ) : ℤ) g.2)⟩ = body ρ.dv t := by
+      funext μ
+      simp only [body]
+      congr 1
+      have hx : phV ρ.dv μ g =
+          phV ρ.dv μ (q.1, ipSmul ((q.1.c / g.1.c : ℕ) : ℤ) g.2) * 1 := by
+        rw [mul_one]
+        simp only [phV, DMon.den_isConst ρ.dv g.1 hgk, DMon.den_isConst ρ.dv q.1 hqk, ipDen_smul]
+        exact om_up q.1.c g.1.c hqpos hdvd _
+      have := prod_set_mul (phV ρ.dv μ) 1 g _ hx t.phs i hg
+      rwa [mul_one] at this
+    unfold STm.den
+    rw [hb]
+  · simp at h
+
 /-! ## Steps and normal forms -/
 
-/-- Rule `18` `phSplit`; rule `17` `carry17` at the delta at `j`; else `elimStepC`. -/
+/-- Rule `19` `phLift`; rule `18` `phSplit`; rule `17` `carry17` at the delta at `j`; else
+`elimStepC`. -/
 def elimStepF (R : List (ℕ × ℕ)) (t : STm) (i r j : ℕ) : Option STm :=
-  if r = 18 then phSplit t i j
+  if r = 19 then phLift t i j
+  else if r = 18 then phSplit t i j
   else if r = 17 then
     match t.dels.drop j with
     | f :: post =>
@@ -187,7 +226,8 @@ theorem elimStepF_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × ℕ)) (t t' : ST
     (h : elimStepF R t i r j = some t') (ν : ℕ → ℤ) (hν : InLab R ν) :
     t'.den ρ ν = t.den ρ ν := by
   unfold elimStepF at h
-  split_ifs at h with h18 h17
+  split_ifs at h with h19 h18 h17
+  · exact phLift_ok ρ t t' i j h ν
   · exact phSplit_ok ρ t t' i j h ν
   · split at h
     · next f post hd =>

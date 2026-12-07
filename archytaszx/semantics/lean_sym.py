@@ -79,6 +79,8 @@ BLOCK_TERMS = 24
 TR_BLOCK = 32
 """The most nodes of one ``trBlockM`` theorem of an unnormalised translation (``trNetG`` with
 the identity)."""
+TR_BLOCK_L = 4
+"""TR_BLOCK on the rule-19 route (:func:`rx_cert_l`)."""
 NORM_TERMS = 1 << 14
 """The most terms :func:`sym_check` multiplies out in the unnormalised translation."""
 
@@ -1958,7 +1960,9 @@ def _rx_copy(rc: Any) -> Any:
         [[(c, list(es)) for c, es in h] for h in rc[1]],
         [(list(terms), got) for terms, got in rc[2]],
     )
-    if len(rc) > 3:
+    if len(rc) > 3 and isinstance(rc[3], tuple):
+        out += ((rc[3][0], [[list(c) for c in mids] for mids in rc[3][1]]),)
+    elif len(rc) > 3:
         out += ([[list(c) for c in mids] for mids in rc[3]],)
     return out
 
@@ -1974,7 +1978,7 @@ def rx_cert(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) -> R
     if key not in _RX_MEMO:
         if len(_RX_MEMO) >= RX_MEMO:
             del _RX_MEMO[next(iter(_RX_MEMO))]
-        _RX_MEMO[key] = _rx_cert(fl, e, r)
+        _RX_MEMO[key] = _rx_cert(fl, e, r) or rx_cert_l(fl, e, ranges)
     return _rx_copy(_RX_MEMO[key])  # type: ignore[no-any-return]
 
 
@@ -2103,6 +2107,40 @@ def _c18(r: Sequence[tuple[int, int]], t: STm) -> Any:
     return None
 
 
+def ph_lift(t: STm, i: int, j: int) -> STm | None:
+    """``phLift``: the root of unity ``[m ∣ p]`` at ``i`` as ``[M ∣ (M / m) p]``, ``M`` the
+    constant modulus of the root at ``j``, ``m ∣ M``."""
+    if i >= len(t[3]) or j >= len(t[3]):
+        return None
+    g, h = t[3][i], t[3][j]
+    if not (dm_const(g[0]) and g[0][0] > 0 and dm_const(h[0]) and h[0][0] > 0):
+        return None
+    if h[0][0] % g[0][0]:
+        return None
+    phs = (*t[3][:i], (h[0], ip_smul(h[0][0] // g[0][0], g[1])), *t[3][i + 1 :])
+    return (t[0], t[1], t[2], phs)
+
+
+def _c19(r: Sequence[tuple[int, int]], t: STm) -> Any:
+    """Rule 19 at the first root of unity whose constant modulus properly divides another's."""
+    ps = t[3]
+    for i, g in enumerate(ps):
+        if not (dm_const(g[0]) and g[0][0] > 0):
+            continue
+        for j, h in enumerate(ps):
+            if dm_const(h[0]) and h[0][0] > g[0][0] and h[0][0] % g[0][0] == 0:
+                u = ph_lift(t, i, j)
+                if u is not None:
+                    return u, (i, 19, j)
+    return None
+
+
+def l_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int, int]] | None:
+    """A step of ``elimStepF`` and its hint: :func:`c_choice`, else rule 19."""
+    got: tuple[STm, tuple[int, int, int]] | None = c_choice(r, t)
+    return got if got is not None else _c19(r, t)
+
+
 def f_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int, int]] | None:
     """A step of ``elimStepF`` and its hint: :func:`x_choice`, else rule 17, else rule 18."""
     for fn in (x_choice, _c17, _c18):
@@ -2112,7 +2150,18 @@ def f_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int,
     return None
 
 
-def rx_cert_f(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) -> RxCert | None:
+def rx_cert_l(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) -> RxCert | None:
+    """:func:`rx_cert_f` with :func:`l_choice`, rounds of at most C_STEPS steps."""
+    return rx_cert_f(fl, e, ranges, l_choice, (C_STEPS,))
+
+
+def rx_cert_f(
+    fl: Sequence[int],
+    e: Sequence[STm],
+    ranges: Mapping[int, int],
+    choice: Callable[[Sequence[tuple[int, int]], STm], Any] | None = None,
+    sizes: tuple[int, ...] = (C_STEPS, RX_STEPS),
+) -> RxCert | None:
     """``rxNfF``'s labels, rounds and paths as :func:`rx_cert`'s, for a residual whose terms,
     normalised with :func:`f_choice`, cancel; None otherwise. The fourth entry is ``("F",
     cuts)`` for rounds of at most C_STEPS steps with each round's terms after every RX_STEPS
@@ -2120,14 +2169,14 @@ def rx_cert_f(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) ->
     if not e or not ranges:
         return None
     r = tuple(sorted(ranges.items()))
-    for steps in (C_STEPS, RX_STEPS):
+    for steps in sizes:
         acc: tuple[STm, ...] = ()
         hs = []
         paths: list[tuple[list[STm], STm | None]] = []
         cuts: list[list[list[STm]]] = []
         for t in e:
             mids: list[list[STm]] = []
-            got, h, terms = rx_hints(fl, r, t, f_choice, steps, mids)
+            got, h, terms = rx_hints(fl, r, t, choice or f_choice, steps, mids)
             hs.append(h)
             paths.append((terms, got))
             cuts.append(mids)
@@ -6420,6 +6469,7 @@ class _SymExport:
         out: list[str] = []
         e: dict[str, list[STm]] = {}
         nets_ok: dict[str, str] = {}
+        at: list[tuple[int, Any]] = []
         for tag, (text, lnet) in own.items():
             nt = _paren(text)
             nodes, internal, bnd = self.net(lnet)
@@ -6435,7 +6485,7 @@ class _SymExport:
                     f"some {tag}X := by\n  rw [← trNetKM_eq]\n  decide +kernel"
                 )
             else:
-                out += self.id_blocks(tag, nt, lnet, nodes, internal, labs)
+                at.append((len(out), (tag, nt, lnet, nodes, internal, labs)))
             if all(v == 0 for v in labs.values()) and 0 in self.ix:
                 out.append(f"def {tag}MK : ℕ := {hex(_mask((*bnd, *internal)))}")
                 out.append(
@@ -6460,8 +6510,12 @@ class _SymExport:
         )
         if rxs is None:
             raise NetUnsupported("the compact residual does not cancel")
-        rx_labs, _ = _lean_rx(rxs)
         mark: Any = rxs[3] if len(rxs) > 3 else None
+        block = TR_BLOCK_L if not fold and isinstance(mark, tuple) else TR_BLOCK
+        for pos, args in reversed(at):
+            tg, nt2, ln, nds, inl, lb = args
+            out[pos:pos] = self.id_blocks(tg, nt2, ln, nds, inl, lb, block=block)
+        rx_labs, _ = _lean_rx(rxs)
         cx = "X" if mark is None else ("F" if mark == "F" or mark[0] == "F" else "C")
         chunked = cx == "C" or (cx == "F" and mark != "F")
         cuts: list[list[list[STm]]] = []
@@ -6560,9 +6614,10 @@ class _SymExport:
         nodes: Sequence[Node],
         internal: Sequence[int],
         labs: dict[int, int],
+        block: int = TR_BLOCK,
     ) -> list[str]:
         """``{tag}R : trNetG (fun _ e => e) .. = some {tag}X`` through ``trNodesM``: blocks of
-        TR_BLOCK nodes, each one ``decide`` of ``trBlockM`` from the stated product of the nodes
+        ``block`` nodes, each one ``decide`` of ``trBlockM`` from the stated product of the nodes
         after it (``{tag}E{k}``), the free labels by ``filter_free``."""
         dt, pt = self.dtf, self.ptf
         m = len(nodes)
@@ -6590,7 +6645,7 @@ class _SymExport:
         out.append(f"def {tag}D{m} : List Node := []")
         for k in range(m - 1, -1, -1):
             out.append(f"def {tag}D{k} : List Node := {tag}n{k} :: {tag}D{k + 1}")
-        marks = sorted({*range(0, m, TR_BLOCK), m})
+        marks = sorted({*range(0, m, block), m})
         pm = 0
         for k in range(m + 1):
             if k in marks:
