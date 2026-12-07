@@ -1189,6 +1189,23 @@ def _link_lines(
             labels = {x for n in chain[0] for x in (*n[1], *n[2])} | set(chain[1]) | set(chain[2])
             if sorted(fwd[x] for x in chain[2]) != list(range(nb)):
                 raise PathSumUnsupported("the chain boundary is not the instance boundary")
+            if not mixed:
+                target = {x: fwd[x] for x in chain[2]}
+                taken = set(target.values())
+                fresh = max(labels | taken) + 1
+                for x in sorted(labels - set(target)):
+                    if x in taken:
+                        target[x], fresh = fresh, fresh + 1
+                pi = _relabel(labels, target)
+                lab = dict(pi)
+                nodes = [
+                    f"⟨{kd}, {[lab.get(x, x) for x in o]}, {[lab.get(x, x) for x in i]}, {d}, {ph}⟩"
+                    for kd, o, i, d, ph in chain[0]
+                ]
+                ints = [lab.get(x, x) for x in chain[1]]
+                texts.append((tag, pi, f"⟨[{', '.join(nodes)}], {ints}, {list(range(nb))}⟩"))
+                chains.append(_chain_text(chain))
+                continue
             pi = _relabel(labels, fwd)
             nodes = [
                 f"⟨{kd}, {list(o)}, {list(i)}, {d}, {chain[0][j][4]}⟩"
