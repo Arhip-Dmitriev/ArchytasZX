@@ -160,9 +160,11 @@ def export_refutation(
     name: str = "main",
     describe: Callable[[Diagram], str] | None = None,
     index: Sequence[int] | None = None,
+    pinned: bool = False,
 ) -> str:
     """Lean 4 source proving that ``left`` and ``right`` are not equal for every value of
     their parameters, at ``point`` or else at the first default sample point that works;
+    ``pinned`` refutes the two diagrams with ``point`` substituted (:func:`_pinned_refutation`);
     ``index``, a boundary value per slot, is the first assignment tried at ``point``. The
     candidate points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
     refuter in turn; then each wide one (:meth:`_Refuter.wide`) takes the
@@ -171,6 +173,8 @@ def export_refutation(
     refuter and the wide ones. A MemoryError ends only the attempt that raised it."""
     from archytaszx.semantics.decide import sample_grid
 
+    if pinned and point:
+        return _pinned_refutation(left, right, point, name, describe, index)
     if any(box.is_extended for d in (left, right) for box in d.bang_boxes.values()):
         return _instantiated_refutation(left, right, point, name, describe, index)
     if _mult_phases(left) or _mult_phases(right):
@@ -485,6 +489,60 @@ def _instantiated_refutation(
         at = ", ".join(f"{m} = {cand[m]}" for m in mults)
         return src.replace("/-\n", f"/-\n  the families instantiated at {at}\n", 1)
     raise first or NetUnsupported("no sample point instantiates both families")
+
+
+PINNED_HEAD = "  the claim pinned at "
+"""The header line of a :func:`_pinned_refutation`, before its point."""
+
+
+def _pin(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
+    """``diagram`` with each multiplicity, dimension, phase and scalar symbol ``point`` names
+    replaced by its value there, concrete boxes expanded."""
+    from archytaszx.diagram.bangbox import (
+        expand_concrete_boxes,
+        free_mult_symbols,
+        instantiate_symbol,
+    )
+
+    def value(v: object) -> Any:
+        r = sp.Rational(sp.nsimplify(v))
+        return int(r) if r.q == 1 else r
+
+    for m in sorted(free_mult_symbols(diagram)):
+        if m in point:
+            diagram = instantiate_symbol(diagram, m, int(value(point[m])))
+    rest = {k: value(v) for k, v in point.items() if k in _carried_names(diagram)}
+    if rest:
+        diagram = diagram.substitute(rest)
+    diagram = expand_concrete_boxes(diagram)
+    _close_scalar(diagram)
+    return diagram
+
+
+def _pinned_refutation(
+    left: Diagram,
+    right: Diagram,
+    point: Mapping[str, object],
+    name: str,
+    describe: Callable[[Diagram], str] | None,
+    index: Sequence[int] | None,
+) -> str:
+    """The refutation of ``left`` and ``right`` with ``point`` substituted, its header naming
+    the point (:data:`PINNED_HEAD`)."""
+    pair = [_pin(d, point) for d in (left, right)]
+    src = export_refutation(pair[0], pair[1], {}, name, describe, index)
+    at = ", ".join(f"{k} = {v}" for k, v in sorted(point.items()))
+    return src.replace("/-\n", f"/-\n{PINNED_HEAD}{at}\n", 1)
+
+
+def pinned_point(source: str) -> dict[str, str] | None:
+    """The point a :func:`_pinned_refutation` names in its header, None for any other source."""
+    head = source.split("-/")[0]
+    for line in head.splitlines():
+        if line.startswith(PINNED_HEAD):
+            at = line.removeprefix(PINNED_HEAD)
+            return dict(re.findall(r"(\w+) = ([^,]+)", at))
+    return None
 
 
 def _carried_names(diagram: Diagram) -> set[str]:

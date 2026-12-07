@@ -1588,12 +1588,14 @@ def instantiated(theorem: Theorem) -> tuple[Diagram, Diagram]:
 @dataclass(frozen=True, eq=False)
 class Refutation:
     """The claim ``lhs = rhs`` for every parameter value, refuted at the values ``point``;
-    ``source`` is its Lean export when already written."""
+    ``source`` is its Lean export when already written; ``pinned``, the claim at ``point``
+    alone (its export refutes the pair with ``point`` substituted)."""
 
     lhs: Diagram
     rhs: Diagram
     point: Mapping[str, object]
     source: str = ""
+    pinned: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -2566,7 +2568,7 @@ def _lean(
             return theorem.source
         try:
             return lean_refute.export_refutation(
-                theorem.lhs, theorem.rhs, theorem.point, name, describe
+                theorem.lhs, theorem.rhs, theorem.point, name, describe, pinned=theorem.pinned
             )
         except (lean_net.NetUnsupported, ScalarUnsupported) as exc:
             raise KernelError(f"no Lean refutation: {exc}") from exc

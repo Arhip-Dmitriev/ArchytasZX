@@ -984,7 +984,7 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
     if restricted and decision.counterexample_original is not None:
         point = decision.counterexample_original
     if decision.verdict is EqualityVerdict.UNEQUAL:
-        refuted = _refutation(left, right, point, decision.refutation)
+        refuted = _refutation(left, right, point, decision.refutation, restricted)
         session.last_proof = refuted
         if refuted is None:
             session.no_proof = "the decide built no Lean refutation"
@@ -1025,19 +1025,20 @@ def _refutation(
     right: Diagram,
     point: Mapping[str, CheckAssignmentValue] | None,
     source: str | None = None,
+    pinned: bool = False,
 ) -> kernel.Refutation | None:
     """The refutation of ``left = right`` at ``point`` with its Lean export (``source`` when
-    given), or None when it has none."""
+    given), pinned to ``point`` when ``pinned``, or None when it has none."""
     if not (is_pure(left) and is_pure(right)):
         left, right = double(left), double(right)
     if source:
-        return kernel.Refutation(left, right, dict(point or {}), source)
-    ref = kernel.Refutation(left, right, dict(point or {}))
+        return kernel.Refutation(left, right, dict(point or {}), source, pinned)
+    ref = kernel.Refutation(left, right, dict(point or {}), pinned=pinned)
     try:
         source = kernel.lean(ref, describe=lambda d: _math(d, True))
     except kernel.KernelError:
         return None
-    return kernel.Refutation(left, right, ref.point, source)
+    return kernel.Refutation(left, right, ref.point, source, pinned)
 
 
 def _disproof(ref: kernel.Refutation | None, method: str) -> Text:
@@ -1155,7 +1156,7 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
     refuted = None
     if point is not None and outcome.status is ProofStatus.REFUTED:
         own = outcome.refutation if outcome.restriction is None else None
-        refuted = _refutation(left, right, point, own)
+        refuted = _refutation(left, right, point, own, outcome.restriction is not None)
     plain = outcome.status is ProofStatus.REFUTED and point is None
     relation = "!=" if refuted is not None or plain else "?="
     blocks = [Text(head), *_dirac_outcome(left, right, relation)]
@@ -1262,7 +1263,7 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
         point = {**dict(result.witness), result.index: result.counterexample}
         if result.counterexample_original is not None:
             point = dict(result.counterexample_original)
-        refuted = _refutation(left, right, point)
+        refuted = _refutation(left, right, point, pinned=rr is not None)
         if refuted is None:
             blocks[0] = Text(f"{line}; not reported refuted: no Lean refutation")
     relation = "!=" if refuted is not None else "?="

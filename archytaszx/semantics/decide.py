@@ -1644,17 +1644,21 @@ def lean_refutation(
     point: Mapping[str, CheckAssignmentValue] | None,
     describe: Callable[[Diagram], str] | None = None,
     index: Sequence[int] | None = None,
+    pinned: bool = False,
 ) -> str:
     """The Lean refutation of ``left = right`` at ``point`` (or a default sample point), over
     the doubled diagrams when either side has a discard, the boundary values ``index`` tried
-    first; raises :class:`~archytaszx.semantics.lean_net.NetUnsupported` when there is none."""
+    first, of the pair with ``point`` substituted when ``pinned``; raises
+    :class:`~archytaszx.semantics.lean_net.NetUnsupported` when there is none."""
     from archytaszx.semantics.lean_net import NetUnsupported
     from archytaszx.semantics.lean_refute import export_refutation
 
     if not (is_pure(left) and is_pure(right)):
         left, right = double(left), double(right)
     try:
-        return export_refutation(left, right, dict(point or {}), describe=describe, index=index)
+        return export_refutation(
+            left, right, dict(point or {}), describe=describe, index=index, pinned=pinned
+        )
     except NetUnsupported:
         raise
     except Exception as exc:
@@ -1719,6 +1723,7 @@ def _certify(
     at_cx = point is decision.counterexample or (
         point is not None and point is decision.counterexample_original
     )
+    pinned = decision.restriction is not None and not decision.restriction.empty
     witness = decision.witness
     index = witness.index if witness is not None and at_cx else None
     comparison = decision.comparison
@@ -1726,7 +1731,7 @@ def _certify(
         index = comparison.index
     try:
         with _trace.span("decide.refutation"):
-            source = lean_refutation(left, right, point, describe, index)
+            source = lean_refutation(left, right, point, describe, index, pinned)
     except NetUnsupported as exc:
         from archytaszx.semantics.refute_check import RecheckFailed
 

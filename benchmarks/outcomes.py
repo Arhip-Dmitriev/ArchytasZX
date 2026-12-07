@@ -154,6 +154,7 @@ CAUSES: dict[str, str] = {
     "engine.exception": "an exception in an ArchytasZX stage",
     "lean.rejected": "Lean did not accept the exported file",
     "lean.crash": "Lean died of SIGABRT before a verdict on the exported file",
+    "lean.off_point": "a point claim's Lean refutation is not pinned at the claimed point",
     "harness.prepare": "an exception in the worker while preparing a rival's input",
     "harness.spec_bound": "the engine's loader refused a rival's specification script",
     "harness.driver": "an exception raised in the harness's own driver code",
@@ -406,6 +407,21 @@ def near_cap(peak_mb: object, rec: dict[str, Any]) -> bool:
     return isinstance(peak_mb, (int, float)) and peak_mb >= NEAR_CAP * float(cap)
 
 
+def off_point(rec: dict[str, Any]) -> bool:
+    """Whether a certified unequal point-claim run's Lean export records (``lean_point``) a
+    refutation not pinned at the run's n and d; False for a record without ``lean_point``."""
+    st = rec.get("stages") or {}
+    exp = st.get("lean_export") or {}
+    if rec.get("verdict") != "unequal" or "lean_point" not in exp:
+        return False
+    if not (st.get("generate") or {}).get("point_claim"):
+        return False
+    got = exp["lean_point"]
+    if not isinstance(got, dict):
+        return True
+    return any(k in got and str(got[k]).strip() != str(rec.get(k)) for k in ("n", "d"))
+
+
 def _archytaszx(rec: dict[str, Any]) -> tuple[str, str | None, str, str]:
     st = rec.get("stages") or {}
     oc = rec.get("outcome") or "error"
@@ -415,6 +431,10 @@ def _archytaszx(rec: dict[str, Any]) -> tuple[str, str | None, str, str]:
         if oc == "unknown":
             rungs = dec.get("rungs") or rung_codes(reason)
             return oc, "decide", "unknown." + (rungs[-1] if rungs else "none"), reason
+        if off_point(rec):
+            oc2 = "uncertified" if oc == "ok" else "wrong (uncertified)"
+            got = (st.get("lean_export") or {}).get("lean_point")
+            return oc2, "lean_export", "lean.off_point", f"refuted at {got}"
         return oc, "decide", f"verdict.{rec.get('verdict')}", str(dec.get("method") or "")
     s, failed = _first_failed(st)
     detail = str(failed.get("detail") or rec.get("detail") or "")
