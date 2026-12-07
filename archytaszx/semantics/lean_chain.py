@@ -36,6 +36,7 @@ from __future__ import annotations
 import functools
 import math
 import re
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
@@ -420,42 +421,64 @@ def _iso(
         for a, b in new:
             del fwd[a], back[b]
 
+    at: dict[int, list[int]] = {}
+    for b, node in enumerate(inst):
+        for x in (*node[1], *node[2]):
+            at.setdefault(x, []).append(b)
     order: list[int] = []
+    seen: set[int] = set()
     for start in range(len(inst)):
-        if start in order:
+        if start in seen:
             continue
-        queue = [start]
+        queue = deque([start])
+        seen.add(start)
         order.append(start)
         while queue:
-            a = queue.pop(0)
-            legs = {*inst[a][1], *inst[a][2]}
-            for b in range(len(inst)):
-                if b not in order and legs & {*inst[b][1], *inst[b][2]}:
-                    order.append(b)
-                    queue.append(b)
-    found: dict[int, int] = {}
+            a = queue.popleft()
+            for x in (*inst[a][1], *inst[a][2]):
+                for b in at[x]:
+                    if b not in seen:
+                        seen.add(b)
+                        order.append(b)
+                        queue.append(b)
+    chain_at: dict[int, list[int]] = {}
+    for j, cnode in enumerate(nodes):
+        for x in (*cnode[1], *cnode[2]):
+            chain_at.setdefault(x, []).append(j)
 
-    def go(t: int) -> bool:
-        if t == len(order):
-            return True
+    def candidates(i: int) -> list[int]:
+        for x in (*inst[i][1], *inst[i][2]):
+            if x in back:
+                return chain_at.get(back[x], [])
+        return list(range(len(nodes)))
+
+    found: dict[int, int] = {}
+    stack: list[tuple[list[int], int, list[tuple[int, int]]]] = []
+    t, p, cands = 0, 0, candidates(order[0]) if order else []
+    while t < len(order):
         i = order[t]
-        for j in range(len(nodes)):
-            if used[j]:
-                continue
-            new = fits(j, i)
-            if new is None:
-                continue
+        new = None
+        while p < len(cands):
+            new = None if used[cands[p]] else fits(cands[p], i)
+            if new is not None:
+                break
+            p += 1
+        if new is not None:
+            j = cands[p]
             used[j] = True
             found[i] = j
-            if go(t + 1):
-                return True
-            del found[i]
-            used[j] = False
-            undo(new)
-        return False
-
-    if not go(0):
-        raise PathSumUnsupported("the chain at k is not the instance's network")
+            stack.append((cands, p, new))
+            t += 1
+            p, cands = 0, candidates(order[t]) if t < len(order) else []
+            continue
+        if not stack:
+            raise PathSumUnsupported("the chain at k is not the instance's network")
+        t -= 1
+        cands, p, new = stack.pop()
+        del found[order[t]]
+        used[cands[p]] = False
+        undo(new)
+        p += 1
     match[:] = [found[i] for i in range(len(inst))]
     return fwd, match
 
