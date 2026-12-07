@@ -6307,7 +6307,10 @@ class _SymExport:
             except NetUnsupported:
                 got = self.tower_open_leg(x, zn)
                 if got is None:
-                    raise
+                    fused = self.tower_prefuse(i, x, xt, y, yt, sc, zn)
+                    if fused is None:
+                        raise
+                    return fused
                 opened[id(zn)] = got
         held = [z for z in held if id(z) not in opened]
         for j, zn in enumerate(held):
@@ -6467,6 +6470,66 @@ class _SymExport:
                     f"{self.call(f'Q{i}', *kvs, 'ih')}"
                 ),
             ]
+        )
+        if i == 0:
+            self.top = f"P{i}"
+        return f"P{i}"
+
+    def tower_prefuse(
+        self, i: int, x: Any, xt: str, y: Any, yt: str, sc: Any, zn: Any
+    ) -> str | None:
+        """The lemma ``P{i}`` through ``fusionZG`` of the phaseless Z spider ``zn`` with a
+        phaseless plain Z spider of ``x`` holding a boundary leg and meeting ``zn`` at one summed
+        label, then the lemma of the fused network against ``y``; None without such a spider."""
+        from archytaszx.semantics.lean_net import LNet, LNode, _head, _list
+
+        if _head(zn.kind) != "ZB" or zn.ph:
+            return None
+        plain_n = (*zn.outs, *zn.ins[: len(zn.ins) - len(zn.kind[1])])
+        zm, w = None, None
+        for n in x.nodes:
+            if n is zn or n.kind != "Z" or n.ph or n.dim != zn.dim:
+                continue
+            legs = (*n.outs, *n.ins)
+            if not any(lab in x.bnd for lab in legs):
+                continue
+            both = [lab for lab in plain_n if lab in legs and lab in x.summed]
+            if len(both) == 1 and plain_n.count(both[0]) == 1 and legs.count(both[0]) == 1:
+                zm, w = n, both[0]
+                break
+        if zm is None or w is None:
+            return None
+        vs = self.var_names()
+        vb = " ".join(vs)
+        env = self.env_at(vs)
+        ctx = tuple(n for n in x.nodes if n is not zn and n is not zm)
+        ic = tuple(lab for lab in x.summed if lab != w)
+        view = LNode(("ZB", ()), zm.outs, zm.ins, zm.dim, zm.ph)
+        f, fuse = self.tower_fuse(env, zn, view, w)
+        before = LNet((*ctx, zn, zm), (*ic, w), x.bnd)
+        fused = LNet((*ctx, f), ic, x.bnd)
+        lit = "[" + ", ".join(n.lean() for n in ctx) + "]"
+        pair = f"[{zn.lean()}, {zm.lean()}]"
+        iface = tuple(dict.fromkeys(f.labels()))
+        step = (
+            f"(plug {env} {lit} {pair} [{f.lean()}] {_list(ic)} [{w}] [] {_list(x.bnd)} "
+            f"{_list(iface)} 1 1 (fun τ hτ => ({fuse}) τ hτ) (by chk) (by chk) (by chk))"
+        )
+        ta, tb = f"T{i}e", f"T{i}f"
+        self.net_decls += [
+            (
+                f"/-- A network with a bundled spider and its neighbour last. -/\n"
+                f"def {ta} : Net := {before.lean()}"
+            ),
+            f"/-- The network with the two spiders fused. -/\ndef {tb} : Net := {fused.lean()}",
+        ]
+        lj = self.fam(fused, tb, y, yt, sc)
+        _mx, _my, sxt, syt = sc
+        iso = self.out.iso_b(env, xt, x, ta, before)
+        self.fam_decls[i] = (
+            f"theorem P{i} {self.bh} : ∀ {vb} : ℕ, Equal {env} {sxt} {xt} {syt} {yt} :=\n"
+            f"  fun {vb} => Equal.congr_s (Equal.mul_trans (Equal.mul_trans {iso}\n"
+            f"    {step})\n    {self.call(lj, *vs)}) (by ring) (by ring)"
         )
         if i == 0:
             self.top = f"P{i}"
