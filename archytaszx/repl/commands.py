@@ -988,6 +988,10 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
     point = decision.counterexample
     if restricted and decision.counterexample_original is not None:
         point = decision.counterexample_original
+    if restricted and not point and decision.restriction is not None:
+        from archytaszx.semantics.restrict import to_original
+
+        point = to_original(decision.restriction, {}) or None
     if decision.verdict is EqualityVerdict.UNEQUAL:
         refuted = _refutation(left, right, point, decision.refutation, restricted)
         session.last_proof = refuted
