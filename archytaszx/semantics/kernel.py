@@ -2928,7 +2928,7 @@ def _lean_restricted(
         return concrete
     if family:
         if semantic and _OPAQUE_AXIOM.search(source):
-            concrete = _concrete_export(theorem, text)
+            concrete = _chain_export(theorem, text) or _concrete_export(theorem, text)
             if concrete is not None:
                 return concrete
         source = header(source, f"restricted to {text}: the family theorem, then {_RESTRICTED}")
@@ -3006,6 +3006,41 @@ def _concrete_export(theorem: Theorem, text: str) -> str | None:
         except _INDUCTION_ERRORS:
             return None
     return _concrete_sides(lhs, rhs, text)
+
+
+CHAIN_NODES = 1 << 8
+"""The fewest nodes, by :func:`_copies_floor` over both family sides, at which
+:func:`_chain_export` is tried before :func:`_concrete_export`."""
+
+
+def _chain_export(theorem: Theorem, text: str) -> str | None:
+    """The chain induction proof (lean_chain.export_chain) of a restricted family theorem whose
+    family pair has one free multiplicity, fixed by an equality clause, the pair's induction
+    rung settling it through a chain cut, checked at that multiplicity, with the restriction
+    in its header, when both sides have at least :data:`CHAIN_NODES` nodes there; else None."""
+    from archytaszx.algebra.pathsum import PathSumUnsupported
+    from archytaszx.semantics.lean_chain import export_chain
+    from archytaszx.semantics.lean_restrict import header
+    from archytaszx.semantics.restrict import EQ
+
+    if theorem.origin is None:
+        return None
+    if sum(_copies_floor(side, theorem.domain) for side in theorem.origin) < CHAIN_NODES:
+        return None
+    names = free_mult_symbols(theorem.origin[0]) | free_mult_symbols(theorem.origin[1])
+    vals = {c.symbol: c.c for c in theorem.domain if c.form == EQ}
+    if len(names) != 1 or next(iter(names)) not in vals:
+        return None
+    (index,) = names
+    proof = _induction_rung(*theorem.origin)
+    if proof is None or proof.inference.data.get("window") != "cut":
+        return None
+    k = vals.pop(index)
+    try:
+        source = export_chain(proof, vals, checks=(k,))
+    except (PathSumUnsupported, KernelError, RecursionError):
+        return None
+    return header(source, f"restricted to {text}: the chain induction, checked at {index} = {k}")
 
 
 def _copies_floor(diagram: Diagram, clauses: Sequence[Clause]) -> int:

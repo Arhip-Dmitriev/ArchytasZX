@@ -348,7 +348,12 @@ def _instance_net(
     if diagram.bang_boxes:
         raise PathSumUnsupported("the instance keeps a bang box")
     names = {Z_SPIDER.name: ".Z", X_SPIDER.name: ".X", FOURIER_BOX.name: ".F", W_NODE.name: ".W"}
-    base_d = diagram_base(diagram)
+    try:
+        base_d = diagram_base(diagram)
+    except PathSumUnsupported:
+        if not qudit:
+            raise
+        base_d = _one_dim(diagram)
     bnd = [*diagram.boundary_outputs, *diagram.boundary_inputs]
     label = {ref: i for i, ref in enumerate(bnd)}
     summed = []
@@ -526,7 +531,112 @@ def _bodies(
     spiders' coefficients by phase index. With ``atoms``, pairs with amplitude atoms or
     [Quarter] and [Turn] steps take atom bodies over one coefficient vector ``A``, whose
     definition is the first body's ``head`` and whose atom tables are its ``tabs``, pair i's
-    left nodes on the phase indices of ``prefers[i]`` when listed."""
+    left nodes on the phase indices of ``prefers[i]`` when listed; outside those, symbolic
+    bodies (:func:`_sym_bodies`) taken as qudit bodies over their dimension."""
+    try:
+        return _path_bodies(pairs, names, atoms, prefers)
+    except PathSumUnsupported:
+        if atoms:
+            raise
+        return _sym_bodies(pairs, names), [], True, {}
+
+
+_SYM_MAIN_RE = re.compile(r"^theorem main\s*:\s*\n\s*Equal E (.*) N0 (.*) N1 :=", re.MULTILINE)
+"""The statement of a symbolic export's ``main``: its two scalars."""
+
+SYM_LEMMAS = [
+    "theorem lkz (L : List (ℕ × ℕ)) (h : ∀ p ∈ L, p.2 = 0) (x : ℕ) :",
+    "    (L.lookup x).getD 0 = 0 := by",
+    "  induction L with",
+    "  | nil => rfl",
+    "  | cons p L ih =>",
+    "    obtain ⟨a, b⟩ := p",
+    "    simp only [List.lookup]",
+    "    split",
+    "    · simpa using h (a, b) (by simp)",
+    "    · exact ih (fun q hq => h q (by simp [hq]))",
+    "",
+    "theorem symEnv {E' : Env} {s t : ℂ} {A B : Net} (h : Equal E' s A t B) (d : ℕ)",
+    "    (hd : ∀ x, E.dimv x = d) (hd' : E'.dimv 0 = d) (hl : ∀ p ∈ E'.labs, p.2 = 0)",
+    "    (hph : E'.phase 0 = E.phase 0)",
+    "    (hk : ∀ n ∈ A.nodes ++ B.nodes, n.plainKind = true ∧ n.dim = 0 ∧ n.ph = 0) :",
+    "    Equal E s A t B :=",
+    "  Equal.env h (fun x => by simp only [labDim]; rw [lkz _ hl, hd, hd'])",
+    "    (fun n hn => by",
+    "      obtain ⟨h1, h2, h3⟩ := hk n hn",
+    "      exact ⟨h1, by rw [h2, hd, hd'], by rw [h3, hph]⟩)",
+    "",
+]
+"""Lemmas carrying a symbolic export's equation over plain nodes of dimension and phase index 0
+into the chain environment ``E`` of constant dimension."""
+
+
+def _one_dim(diagram: Diagram) -> int:
+    """The one concrete dimension of every leg of ``diagram``; raises
+    :class:`PathSumUnsupported` otherwise."""
+    dims = {
+        leg.dim.to_int() if leg.dim.is_concrete else None
+        for node in diagram.nodes.values()
+        for direction in (Direction.OUTPUT, Direction.INPUT)
+        for leg in node.legs(direction)
+    }
+    if len(dims) != 1 or None in dims:
+        raise PathSumUnsupported(f"the legs carry dimensions {dims}")
+    return cast(int, dims.pop())
+
+
+def _sym_bodies(pairs: Sequence[tuple[Diagram, Diagram]], names: Sequence[str]) -> list[NetBody]:
+    """Bodies of ``pairs`` from lean_sym.export_symbolic, each export nested in
+    ``ArchytasZX.Export.S<i>`` (the first body's ``pre``) and carried into ``E`` by ``symEnv``;
+    ``m`` the dimension."""
+    from archytaszx.semantics import lean_sym
+    from archytaszx.semantics.kernel import _nest
+
+    out: list[NetBody] = []
+    pre: list[str] = []
+    for i, ((a, b), name) in enumerate(zip(pairs, names, strict=True)):
+        d = _one_dim(a)
+        if _one_dim(b) != d:
+            raise PathSumUnsupported("the pair has no one dimension")
+        try:
+            source = lean_sym.export_symbolic(a, b, "main")
+        except Exception as exc:
+            raise PathSumUnsupported(f"no symbolic export: {exc}") from exc
+        stated = _SYM_MAIN_RE.search(source)
+        nets = [
+            next((ln for ln in source.splitlines() if ln.startswith(f"def N{t} : Net := ")), "")
+            for t in (0, 1)
+        ]
+        if stated is None or not all(nets):
+            raise PathSumUnsupported("the symbolic export has no main over N0 and N1")
+        body, _imports, ns = _nest(source, f"S{i}")
+        pre += [body, ""]
+        lit = [
+            line.split(" := ", 1)[1].replace("⟨([", "⟨[", 1).replace("] : List Node), [", "], [", 1)
+            for line in nets
+        ]
+        lines = [
+            f"def NL : Net := {lit[0]}",
+            f"def NR : Net := {lit[1]}",
+            "",
+            f"theorem {name} : Equal E ({stated[1]}) NL ({stated[2]}) NR :=",
+            f"  symEnv {ns}.main {d} (fun _ => rfl) rfl (by simp only [{ns}.E]; decide)",
+            f"    (by funext v; simp [{ns}.E, {ns}.Φ, E, Φ]) (by decide)",
+            "",
+        ]
+        labels = _labels(_parse_net(lines, "L")) | _labels(_parse_net(lines, "R"))
+        out.append(NetBody(lines, dict.fromkeys(sorted(labels), 0), stated[1], stated[2], d))
+    out[0].pre = pre
+    return out
+
+
+def _path_bodies(
+    pairs: Sequence[tuple[Diagram, Diagram]],
+    names: Sequence[str],
+    atoms: bool = False,
+    prefers: Sequence[Mapping[NodeId, int] | None] = (),
+) -> tuple[list[NetBody], list[tuple[str, int]], bool, dict[int, str]]:
+    """:func:`_bodies` by path sums alone."""
     from archytaszx.algebra.pathsum import QuditPathSum
     from archytaszx.semantics.pathsum_diagram import from_diagram
 
@@ -695,28 +805,38 @@ def export_chain(
         )
     ns = f"ArchytasZX.ChainProof.{name}"
     sem = "QSem" if qudit else "PSem"
+    sym = bool(base.pre)
     lines = [
         "import ArchytasZX.PathSumQuditNet" if qudit else "import ArchytasZX.PathSumNetW",
         "import ArchytasZX.ChainInduct",
+        *(["import ArchytasZX"] if sym else []),
         "",
         "/-!",
         f"# Chain induction `{name}`",
         "",
         f"The {side} side (peeled) and the {other} side as chain families: their networks at",
-        "`k = 0` and one period of copies proved equal by path sums, the copies relabelled onto",
+        "`k = 0` and one period of copies proved equal by "
+        + ("the symbolic normaliser" if sym else "path sums")
+        + ", the copies relabelled onto",
         "the chain labels, and `chain_equal` for every `k`.",
         "-/",
         "",
+        *base.pre,
         f"namespace {ns}",
         "",
         f"open ArchytasZX ArchytasZX.{sem}",
         "",
         *(QNET_OPTIONS if qudit else NET_OPTIONS),
         "",
-        *([f"instance : Fact (Nat.Prime {base.m}) := ⟨by norm_num⟩", ""] if qudit else []),
+        *(
+            [f"instance : Fact (Nat.Prime {base.m}) := ⟨by norm_num⟩", ""]
+            if qudit and not sym
+            else []
+        ),
         *net_env(phases, labs, dims, base.m, coefs),
         "theorem hD : ∀ x y, labDim E x = labDim E y := fun _ _ => rfl",
         "",
+        *(SYM_LEMMAS if sym else []),
         "namespace Base",
         "",
         *base.lines,
@@ -1065,8 +1185,13 @@ def _link_lines(
             pi = _relabel(labels, fwd)
             nodes = [
                 f"⟨{kd}, {list(o)}, {list(i)}, {d}, {chain[0][j][4]}⟩"
-                for (kd, o, i, d, _b), j in zip(inst, match, strict=True)
+                for j, (kd, o, i, d, _b) in sorted(
+                    zip(match, inst, strict=True), key=lambda p: p[0]
+                )
             ]
+            ints = [fwd[x] for x in chain[1]]
+            if sorted(ints) == sorted(summed):
+                summed = ints
             texts.append((tag, pi, f"⟨[{', '.join(nodes)}], {summed}, {list(range(nb))}⟩"))
         out += [f"namespace At{k}", ""]
         for tag, pi, net in texts:
@@ -1088,7 +1213,8 @@ def _link_lines(
             out += [
                 f"theorem link{tag} : ({chain_k}).nodes.Perm D{tag}.nodes ∧",
                 f"    ({chain_k}).int.Perm D{tag}.int ∧ ({chain_k}).bnd.Perm D{tag}.bnd := by",
-                "  decide",
+                "  refine ⟨?_, ?_, by decide⟩ <;>",
+                "    first | exact List.Perm.of_eq (by decide) | decide",
                 "",
             ]
         env = "EK" if mixed else "E"

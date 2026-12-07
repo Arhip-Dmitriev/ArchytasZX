@@ -1763,6 +1763,8 @@ class NetBody:
     head: list[str] = field(default_factory=list)
     tabs: dict[int, str] = field(default_factory=dict)
     sides: tuple[tuple[Diagram, Any, int], ...] = ()
+    pre: list[str] = field(default_factory=list)
+    """Top-level Lean lines placed ahead of the proof's namespace."""
 
 
 @dataclass
