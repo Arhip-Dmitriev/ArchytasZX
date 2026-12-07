@@ -2162,16 +2162,19 @@ class _Refuter:
         news = []
         inss = []
         untrim = self.__dict__.get("_untrim", {})
-        for k, (l, fs) in enumerate(steps):
-            hit = untrim.get(id(fs[-1]))
-            trim = hit is not None and hit[0] is fs[-1]
-            new = fac(f"{tag}b{k}", hit[1] if hit and trim else fs[-1])
+        fstate = list(leaves)
+        for k, (l, ins_f, newf) in enumerate(steps):
+            hit = untrim.get(id(newf))
+            trim = hit is not None and hit[0] is newf
+            new = fac(f"{tag}b{k}", hit[1] if hit and trim else newf)
             news.append((l, new))
             inss.append([x for x in state if l in scopes[x]])
             kept = f"{new}.trim" if trim else new
             scopes[kept] = () if trim else scopes[new]
             state = [x for x in state if l not in scopes[x]] + [kept]
-            assert [scopes[x] for x in state] == [tuple(f[0]) for f in fs]
+            assert [f for f in fstate if l in f[0]] == ins_f
+            fstate = [f for f in fstate if l not in f[0]] + [newf]
+            assert [scopes[x] for x in state] == [tuple(f[0]) for f in fstate]
             if (k + 1) % SCHED_CHUNK == 0 and k + 1 < len(steps):
                 marks.append(state)
         nc = {f"{tag}a{i}" for i in gen}
@@ -2191,12 +2194,11 @@ class _Refuter:
         )
         out.append(f"def {tag}S{n} : {ty} := []")
         out.append(f"theorem {tag}A{n} : ({tag}S{n}).all {tag}EP = true := rfl")
-        before = [leaves, *(fs for _l, fs in steps)]
         late = "def"
         for k in range(n - 1, -1, -1):
             l, new = news[k]
             out.append(f"{kw(inss[k])} {tag}I{k} : List RFac := {names(inss[k])}")
-            ins = [f for f in before[k] if l in f[0]]
+            ins = steps[k][1]
             out += self.elim_decls(f"{tag}E{k}", l, f"{tag}I{k}", new, scopes[new], dim, ins)
             if kw(inss[k]) != "def":
                 late = kw(inss[k])
@@ -2811,7 +2813,7 @@ class _Refuter:
 
     def res_plan(
         self, net: LNet, at: Mapping[int, int]
-    ) -> tuple[list[Any], list[tuple[int, list[Any]]], list[Any]]:
+    ) -> tuple[list[Any], list[tuple[int, list[Any], Any]], list[Any]]:
         """Residue leaves, elimination steps and final factors of ``net``, the leaves reading
         the labels of ``at`` from it; a mirror of `leafR` and `elimR`."""
         pinned = dict(at)
@@ -2841,11 +2843,11 @@ class _Refuter:
         return self.res_sorted(*self.res_eliminate(leaves, list(dict.fromkeys(net.summed))))
 
     def res_sorted(
-        self, leaves: list[Any], steps: list[tuple[int, list[Any]]], final: list[Any]
-    ) -> tuple[list[Any], list[tuple[int, list[Any]]], list[Any]]:
+        self, leaves: list[Any], steps: list[tuple[int, list[Any], Any]], final: list[Any]
+    ) -> tuple[list[Any], list[tuple[int, list[Any], Any]], list[Any]]:
         """The plan with every factor's scope ordered by elimination step, latest first and
         labels never eliminated before them, its table transposed to match."""
-        when = {l: k for k, (l, _fs) in enumerate(steps)}
+        when = {l: k for k, (l, _ins, _new) in enumerate(steps)}
 
         def key(x: int) -> tuple[int, int]:
             return (-when.get(x, len(steps)), x)
@@ -2868,24 +2870,25 @@ class _Refuter:
             return memo[id(f)][1]
 
         untrim = self.__dict__.setdefault("_untrim", {})
-        for _l, fs in steps:
-            if fs and id(fs[-1]) in untrim:
-                t, full = untrim[id(fs[-1])]
+        for _l, _ins, new in steps:
+            if id(new) in untrim:
+                t, full = untrim[id(new)]
                 untrim[id(t)] = (t, sort(full))
         return (
             [once(f) for f in leaves],
-            [(l, [once(f) for f in fs]) for l, fs in steps],
+            [(l, [once(f) for f in ins], once(new)) for l, ins, new in steps],
             [once(f) for f in final],
         )
 
     def res_eliminate(
         self, leaves: list[Any], labels: Sequence[int]
-    ) -> tuple[list[Any], list[tuple[int, list[Any]]], list[Any]]:
+    ) -> tuple[list[Any], list[tuple[int, list[Any], Any]], list[Any]]:
         """The elimination of ``labels`` from the residue factors ``leaves``, a mirror of
         `elimR` and `elimStepR`, each next label the one whose new table has the fewest nonzero
         entries, else, when that order exceeds the residue entry limits, the one whose new
-        table is smallest; a constant new factor is kept with no scope, its full form in
-        `_untrim`."""
+        table is smallest; each step its label, the factors it sums and its new factor (the
+        factor list after it: the one before it without the summed factors, then the new one);
+        a constant new factor is kept with no scope, its full form in `_untrim`."""
         start = self.__dict__.get("_res_entries", 0)
         try:
             return self._res_eliminate(leaves, labels, False)
@@ -2895,7 +2898,7 @@ class _Refuter:
 
     def _res_eliminate(
         self, leaves: list[Any], labels: Sequence[int], by_size: bool
-    ) -> tuple[list[Any], list[tuple[int, list[Any]]], list[Any]]:
+    ) -> tuple[list[Any], list[tuple[int, list[Any], Any]], list[Any]]:
         """`res_eliminate` in one order: fewest nonzero entries, or smallest table when
         ``by_size``."""
         facd: dict[int, Any] = dict(enumerate(leaves))
@@ -2955,7 +2958,7 @@ class _Refuter:
                 trial.pop(x, None)
                 if x in costs:
                     costs[x] = cost(x)
-            steps.append((l, list(facd.values())))
+            steps.append((l, ins, new))
         facs = list(facd.values())
         return leaves, steps, facs
 
