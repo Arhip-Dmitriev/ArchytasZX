@@ -503,15 +503,18 @@ def _phase_corrections(node: Node) -> tuple[tuple[int, sp.Expr], ...]:
 
 
 def _linear_table(node: Node, dim: Dim) -> int | None:
-    """The integer ``a`` when ``node``'s stored phases at a concrete dimension ``D`` are exactly
-    ``a*k/D`` turns mod 1 at every index ``k`` (``a`` nonzero mod ``D``, entry 1 giving ``a``),
-    else None."""
+    """The integer ``a`` when ``node``'s phases at a concrete dimension ``D`` are exactly
+    ``a*k/D`` turns mod 1 at every index ``k`` (``a`` nonzero mod ``D``, entry 1 giving ``a``,
+    an index without a stored entry reading 0 turns), else None."""
     phase = node.phase
     if phase is None or not dim.is_concrete:
         return None
     size = dim.to_int()
     entries = phase.entries()
-    if size < 3 or len(entries) != size - 1:
+    if size < 3 or any(not 0 <= k < size for k in entries):
+        return None
+    zero = entries.get(0)
+    if zero is not None and not sp.sympify(zero.to_sympy_turns()).is_Integer:
         return None
     first = entries.get(1)
     if first is None or not sp.sympify(first.to_sympy_turns()).is_Rational:
@@ -522,9 +525,8 @@ def _linear_table(node: Node, dim: Dim) -> int | None:
     a = int(slope) % size
     for k in range(1, size):
         stored = entries.get(k)
-        if stored is None or not sp.sympify(stored.to_sympy_turns()).is_Rational:
-            return None
-        if not (sp.Rational(stored.to_sympy_turns()) - sp.Rational(a * k, size)).is_Integer:
+        value = sp.Integer(0) if stored is None else sp.sympify(stored.to_sympy_turns())
+        if not value.is_Rational or not (sp.Rational(value) - sp.Rational(a * k, size)).is_Integer:
             return None
     return a
 
