@@ -97,6 +97,7 @@ import ArchytasZX.PathSumQuditDigits
 import ArchytasZX.PathSumMixed
 import ArchytasZX.PathSumMixedNet
 import ArchytasZX.ChainInduct
+import ArchytasZX.ChainEval
 import ArchytasZX.ChainLink
 import ArchytasZX.ChainEvery
 import ArchytasZX.Periodic
