@@ -2811,12 +2811,149 @@ def op_bpin(r: Sequence[tuple[int, DMon]], p: int, j: int, t: STm) -> STm | None
     return _pin_to(t, p, x, v)
 
 
+def im_idem(bits: Callable[[int], bool], m: tuple[int, ...]) -> tuple[int, ...]:
+    """``imIdem``."""
+    out: list[int] = []
+    for i, x in enumerate(m):
+        if i + 1 < len(m) and m[i + 1] == x and bits(x):
+            continue
+        out.append(x)
+    return tuple(out)
+
+
+def ip_idem(bits: Callable[[int], bool], p: IPoly) -> IPoly:
+    """``ipIdem``."""
+    acc: IPoly = ()
+    for m, c in reversed(p):
+        acc = ip_ins(im_idem(bits, m), c, acc)
+    return acc
+
+
+def op_idem(r: Sequence[tuple[int, DMon]], t: STm) -> STm | None:
+    """``opIdem``."""
+    rng = (*r, *t[1])
+
+    def bits(x: int) -> bool:
+        return _lookup2(rng, x) == BIT
+
+    return (
+        t[0],
+        t[1],
+        tuple((f[0], ip_idem(bits, f[1])) for f in t[2]),
+        tuple((f[0], ip_idem(bits, f[1])) for f in t[3]),
+    )
+
+
+def op_lower(j: int, x: int, g: int, t: STm) -> STm | None:
+    """``opLower``."""
+    f = _nth(t[3], j)
+    if f is None or f[0][1] or g <= 0 or f[0][0] % g or f[0][0] == 0:
+        return None
+    take = tuple(u for u in f[1] if x in u[0])
+    if any(c % g for _, c in take):
+        return None
+    ps = list(t[3])
+    ps[j] = (f[0], tuple(u for u in f[1] if x not in u[0]))
+    ps.append(((f[0][0] // g, ()), tuple((m, c // g) for m, c in take)))
+    return (t[0], t[1], t[2], tuple(ps))
+
+
+def op_raise(j: int, k: int, t: STm) -> STm | None:
+    """``opRaise``."""
+    f, g = _nth(t[3], j), _nth(t[3], k)
+    if f is None or g is None or j == k or f[0][1] or g[0][1] or f[0][0] == 0 or g[0][0] == 0:
+        return None
+    if g[0][0] % f[0][0]:
+        return None
+    ps = list(t[3])
+    ps[j] = (f[0], ())
+    ps[k] = (g[0], ip_add(g[1], ip_smul(g[0][0] // f[0][0], f[1])))
+    return (t[0], t[1], t[2], tuple(ps))
+
+
+def op_dsub(r: Sequence[tuple[int, DMon]], j: int, u: int, t: STm) -> STm | None:
+    """``opDsub``."""
+    f = _nth(t[2], j)
+    if f is None or f[0] != BIT:
+        return None
+    lin = ip_lin(u, f[1])
+    if lin is None or ip_const(lin[0]) not in (1, -1):
+        return None
+    bits = bits_of(lin[1])
+    rng = (*r, *t[1])
+    if bits is None or _lookup2(rng, u) != BIT or any(_lookup2(rng, y) != BIT for y in bits[1]):
+        return None
+    v = par_p(*bits)
+    return (
+        t[0],
+        t[1],
+        (f, *(fac_sub(u, v, g) for g in t[2])),
+        tuple(fac_sub(u, v, g) for g in t[3]),
+    )
+
+
+def _dg_bit_step(r: Sequence[tuple[int, DMon]], t: STm) -> tuple[list[DgOp], STm] | None:
+    """The first of: bit idempotence, for a term with sums a lowering of a sum variable's
+    roots of unity, for a sum-free term a merge of a root of unity into a larger constant
+    modulus or a label substitution from a parity delta."""
+    got = op_idem(r, t)
+    if got is not None and got != t:
+        return [("idem",)], got
+    if t[1]:
+        for x, _ in t[1]:
+            for j, f in enumerate(t[3]):
+                if f[0][1] or not f[0][0]:
+                    continue
+                cs = [c for m, c in f[1] if x in m]
+                if not cs:
+                    continue
+                g = math.gcd(f[0][0], *cs)
+                if g > 1:
+                    got = op_lower(j, x, g, t)
+                    if got is not None:
+                        return [("lower", j, x, g)], got
+        return None
+    mods = [(f[0][0], j) for j, f in enumerate(t[3]) if not f[0][1] and f[0][0] and f[1]]
+    if len(mods) > 1:
+        top, k = max(mods)
+        for m, j in mods:
+            if j != k and top % m == 0:
+                got = op_raise(j, k, t)
+                if got is not None:
+                    return [("raise", j, k)], got
+    rng = (*r, *t[1])
+    for j, f in enumerate(t[2]):
+        if f[0] != BIT:
+            continue
+        cand = [
+            m[0] for m, c in f[1] if len(m) == 1 and c in (1, -1) and _lookup2(rng, m[0]) == BIT
+        ]
+        for u in sorted(cand, reverse=True)[:1]:
+            if not any(fac_has(u, g) for g in t[2] if g != f) and not any(
+                fac_has(u, g) for g in t[3]
+            ):
+                continue
+            got = op_dsub(r, j, u, t)
+            if got is not None:
+                return [("dsub", j, u)], got
+            break
+    return None
+
+
 def dg_op(r: Sequence[tuple[int, DMon]], o: DgOp, t: STm) -> STm | None:
     """``dgOp``."""
     if o[0] == "par":
         return op_par(r, o[1], o[2], t)
     if o[0] == "bpin":
         return op_bpin(r, o[1], o[2], t)
+    if o[0] == "idem":
+        return op_idem(r, t)
+    if o[0] == "lower":
+        return op_lower(o[1], o[2], o[3], t)
+    if o[0] == "raise":
+        return op_raise(o[1], o[2], t)
+    if o[0] == "dsub":
+        return op_dsub(r, o[1], o[2], t)
     if o[0] == "pin":
         return op_pin(r, o[1], o[2], t)
     if o[0] == "comb":
@@ -2938,6 +3075,8 @@ def _dg_cert(
                 if not sums_ok(r, cur[k][1]):
                     break
                 got = _dg_sum_step(r, cur[k])
+                if got is None and passes > 1:
+                    got = _dg_bit_step(r, cur[k])
                 if got is None:
                     break
                 steps += [("op", k, o) for o in got[0]]

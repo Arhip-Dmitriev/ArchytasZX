@@ -18,7 +18,10 @@ delta `[d_i ∣ R]` has `d_i ∣ A - R` (`Σ_x ω_{M d_i}^(x A) = M [M d_i ∣ A
 `[M d_i ∣ d_i A + B]` with `|B| < d_i` as `[d_i ∣ B] [M ∣ A]`; `impl` adds `[d_i ∣ B]` beside
 `[M d_i ∣ d_i A + B]`; `par` sums a bit `x` out at `[2 ∣ ±x + c + Σ ±y]` over bits `y` by
 `x := c ⊕ y₁ ⊕ ⋯` (`parP`); `bpin` sums `x < D` out at `[D ∣ ±x + b]` by `x := ∓b` when `∓b`
-lies in `[0, D)` (`posB`); `nf` is `nfEx`.
+lies in `[0, D)` (`posB`); `idem` writes `y²` as `y` for bits; `lower` writes the monomials
+reading `x` of `ω_M^p`, multiples of `g ∣ M`, as `ω_{M/g}`; `raise` moves `ω_A^p` into
+`ω_B^q` for constant `A ∣ B`; `dsub` substitutes a bit `u` of `[2 ∣ ±u + c + Σ ±y]` by
+`c ⊕ y₁ ⊕ ⋯` in every factor, the delta kept; `nf` is `nfEx`.
 -/
 
 namespace ArchytasZX.Sym
@@ -191,6 +194,10 @@ inductive DgOp where
   | impl (j i : ℕ)
   | par (p j : ℕ)
   | bpin (p j : ℕ)
+  | idem
+  | lower (j x g : ℕ)
+  | raise (j k : ℕ)
+  | dsub (j u : ℕ)
   deriving DecidableEq, Repr
 
 /-- The pin of the sum at `p` by the delta at `j`. -/
@@ -337,6 +344,65 @@ def opBpin (R : List (ℕ × DMon)) (p j : ℕ) (t : STm) : Option STm :=
     | none => none
   | _, _ => none
 
+/-- A monomial with each repeated bit variable once. -/
+def imIdem (B : ℕ → Bool) : IMon → IMon
+  | x :: y :: m => if x = y ∧ B x = true then imIdem B (y :: m) else x :: imIdem B (y :: m)
+  | m => m
+
+/-- `ipIdem` on every monomial, reinserted by `ipIns`. -/
+def ipIdem (B : ℕ → Bool) (p : IPoly) : IPoly :=
+  p.foldr (fun t acc => ipIns (imIdem B t.1) t.2 acc) []
+
+/-- Whether `x` has range `2` in `L`. -/
+def bitB (L : List (ℕ × DMon)) (x : ℕ) : Bool := L.lookup x == some ⟨2, []⟩
+
+/-- Every repeated bit variable of `R` and the sums once. -/
+def opIdem (R : List (ℕ × DMon)) (t : STm) : Option STm :=
+  some ⟨t.c, t.sums, t.dels.map (fun f => (f.1, ipIdem (bitB (R ++ t.sums)) f.2)),
+    t.phs.map (fun f => (f.1, ipIdem (bitB (R ++ t.sums)) f.2))⟩
+
+/-- The monomials reading `x` of the root of unity at `j`, all multiples of `g ∣ M`, as a root
+of unity of modulus `M / g`. -/
+def opLower (j x g : ℕ) (t : STm) : Option STm :=
+  match t.phs[j]? with
+  | some f =>
+    if f.1.e = [] ∧ 0 < g ∧ f.1.c % g = 0 ∧ 0 < f.1.c ∧
+        (f.2.filter (fun u => u.1.contains x)).all (fun u => u.2 % (g : ℤ) == 0) then
+      some ⟨t.c, t.sums, t.dels, t.phs.set j (f.1, f.2.filter (fun u => !u.1.contains x)) ++
+        [(⟨f.1.c / g, []⟩, (f.2.filter (fun u => u.1.contains x)).map
+          fun u => (u.1, u.2 / (g : ℤ)))]⟩
+    else none
+  | none => none
+
+/-- The root of unity at `j` of constant modulus `A` moved into the one at `k` of constant
+modulus `B`, `A ∣ B`. -/
+def opRaise (j k : ℕ) (t : STm) : Option STm :=
+  match t.phs[j]?, t.phs[k]? with
+  | some f, some g =>
+    if j ≠ k ∧ f.1.e = [] ∧ g.1.e = [] ∧ 0 < f.1.c ∧ 0 < g.1.c ∧ g.1.c % f.1.c = 0 then
+      some ⟨t.c, t.sums, t.dels, (t.phs.set j (f.1, [])).set k
+        (g.1, ipAdd g.2 (ipSmul ((g.1.c / f.1.c : ℕ) : ℤ) f.2))⟩
+    else none
+  | _, _ => none
+
+/-- The bit `u` of `[2 ∣ ±u + c + Σ ±y]` at `j` substituted by `c ⊕ y₁ ⊕ ⋯` in every factor,
+the delta kept in front. -/
+def opDsub (R : List (ℕ × DMon)) (j u : ℕ) (t : STm) : Option STm :=
+  match t.dels[j]? with
+  | some f =>
+    match ipLin u f.2 with
+    | some (a, b) =>
+      match ipConst a, bitsOf b with
+      | some s, some (c, ys) =>
+        if (s = 1 ∨ s = -1) ∧ f.1 = ⟨2, []⟩ ∧ (R ++ t.sums).lookup u = some ⟨2, []⟩ ∧
+            ys.all (fun y => (R ++ t.sums).lookup y == some ⟨2, []⟩) then
+          some ⟨t.c, t.sums, f :: t.dels.map (facSub u (parP c ys)),
+            t.phs.map (facSub u (parP c ys))⟩
+        else none
+      | _, _ => none
+    | none => none
+  | none => none
+
 /-- One step on a term. -/
 def dgOp (R : List (ℕ × DMon)) : DgOp → STm → Option STm
   | .pin p j => opPin R p j
@@ -347,6 +413,10 @@ def dgOp (R : List (ℕ × DMon)) : DgOp → STm → Option STm
   | .impl j i => opImpl j i
   | .par p j => opPar R p j
   | .bpin p j => opBpin R p j
+  | .idem => opIdem R
+  | .lower j x g => opLower j x g
+  | .raise j k => opRaise j k
+  | .dsub j u => opDsub R j u
 
 /-- A term's value is kept wherever the dimension variables hold and `R` lies in range. -/
 def KeepsD (ρ : Val) (R : List (ℕ × DMon)) (t t' : STm) : Prop :=
@@ -947,6 +1017,195 @@ theorem opBpin_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (p j : ℕ) 
     · simp at h
   · simp at h
 
+/-! ### idem, lower, raise, dsub -/
+
+theorem imDen_idem (B : ℕ → Bool) (ν : ℕ → ℤ) (hB : ∀ x, B x = true → ν x = 0 ∨ ν x = 1) :
+    ∀ m, imDen ν (imIdem B m) = imDen ν m
+  | x :: y :: m => by
+    unfold imIdem
+    split_ifs with h
+    · obtain ⟨rfl, hb⟩ := h
+      rw [imDen_idem B ν hB (x :: m), imDen_cons, imDen_cons, imDen_cons]
+      rcases hB x hb with h | h <;> simp [h]
+    · rw [imDen_cons, imDen_idem B ν hB (y :: m), imDen_cons ν x (y :: m)]
+  | [] => rfl
+  | [_] => rfl
+
+theorem ipDen_idem (B : ℕ → Bool) (ν : ℕ → ℤ) (hB : ∀ x, B x = true → ν x = 0 ∨ ν x = 1)
+    (p : IPoly) : ipDen ν (ipIdem B p) = ipDen ν p := by
+  induction p with
+  | nil => rfl
+  | cons t p ih =>
+    obtain ⟨m, c⟩ := t
+    simp only [ipIdem, List.foldr_cons] at ih ⊢
+    rw [ipDen_ins, ih, imDen_idem B ν hB, ipDen_cons]
+
+theorem bitB_ok (dv : ℕ → ℕ) (L : List (ℕ × DMon)) (ν : ℕ → ℤ) (hL : InR dv L ν) :
+    ∀ x, bitB L x = true → ν x = 0 ∨ ν x = 1 := by
+  intro x hx
+  simp only [bitB, beq_iff_eq] at hx
+  have := inR_lookup dv L ν hL x _ hx
+  rw [den_two] at this
+  omega
+
+theorem opIdem_ok (ρ : Val) (R : List (ℕ × DMon)) (t t' : STm)
+    (hok : sumsOK R t.sums = true) (h : opIdem R t = some t') : KeepsD ρ R t t' := by
+  simp only [opIdem, Option.some.injEq] at h
+  subst h
+  refine keeps_body ρ R _ _ rfl rfl hok fun ν _ hR => ?_
+  have hB := bitB_ok ρ.dv _ ν hR
+  simp only [body_eq, bodyOf, List.map_map]
+  congr 2
+  · refine List.map_congr_left fun f _ => ?_
+    simp [delV, ipDen_idem _ ν hB]
+  · refine List.map_congr_left fun f _ => ?_
+    simp [phV, ipDen_idem _ ν hB]
+
+theorem ipDen_filterP (ν : ℕ → ℤ) (P : IMon × ℤ → Bool) (p : IPoly) :
+    ipDen ν p = ipDen ν (p.filter P) + ipDen ν (p.filter fun u => !P u) := by
+  induction p with
+  | nil => rfl
+  | cons t p ih =>
+    obtain ⟨m, c⟩ := t
+    by_cases hP : P (m, c) = true
+    · simp only [List.filter_cons, hP, Bool.not_true, ite_true, Bool.false_eq_true, ite_false,
+        ipDen_cons, ih]; ring
+    · simp only [Bool.not_eq_true] at hP
+      simp only [List.filter_cons, hP, Bool.not_false, ite_true, Bool.false_eq_true, ite_false,
+        ipDen_cons, ih]; ring
+
+theorem ipDen_divG (ν : ℕ → ℤ) (g : ℤ) (q : IPoly) (h : q.all (fun u => u.2 % g == 0) = true) :
+    ipDen ν (q.map fun u => (u.1, u.2 / g)) * g = ipDen ν q := by
+  induction q with
+  | nil => simp [ipDen]
+  | cons t q ih =>
+    obtain ⟨m, c⟩ := t
+    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [List.map_cons, ipDen_cons]
+    rw [← ih h.2, add_mul]
+    congr 1
+    have := Int.ediv_mul_cancel (Int.dvd_of_emod_eq_zero h.1)
+    linear_combination imDen ν m * this
+
+theorem den_nil (dv : ℕ → ℕ) (c : ℕ) : (⟨c, []⟩ : DMon).den dv = c := by simp [DMon.den, npow]
+
+theorem den_of_e (dv : ℕ → ℕ) (M : DMon) (h : M.e = []) : M.den dv = M.c := by
+  obtain ⟨c, e⟩ := M
+  simp only at h
+  subst h
+  exact den_nil _ _
+
+theorem opLower_ok (ρ : Val) (R : List (ℕ × DMon)) (j x g : ℕ) (t t' : STm)
+    (hok : sumsOK R t.sums = true) (h : opLower j x g t = some t') : KeepsD ρ R t t' := by
+  unfold opLower at h
+  split at h
+  · next f hf =>
+    split_ifs at h with hc
+    simp only [Option.some.injEq] at h
+    subst h
+    obtain ⟨he, hg, hmod, hpos, hall⟩ := hc
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.1 hf
+    refine keeps_body ρ R _ _ rfl rfl hok fun ν _ _ => ?_
+    simp only [body_eq, bodyOf]
+    congr 1
+    have hsplit : ipDen ν t.phs[j].2 =
+        ipDen ν (t.phs[j].2.filter (fun u => u.1.contains x)) +
+          ipDen ν (t.phs[j].2.filter (fun u => !u.1.contains x)) := ipDen_filterP ν _ _
+    have hdiv := ipDen_divG ν g _ hall
+    have hcg : t.phs[j].1.c = t.phs[j].1.c / g * g :=
+      (Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero hmod)).symm
+    rw [List.map_append, List.prod_append, List.map_singleton, List.prod_singleton]
+    refine map_set_prod (phV ρ.dv ν) t.phs j hj _ _ ?_
+    simp only [phV, den_nil, den_of_e _ _ he]
+    rw [om_sub _ (t.phs[j].1.c / g) g hpos hcg, ← zpow_natCast, ← zpow_mul,
+      ← zpow_add₀ (om_ne_zero _ hpos), hsplit, ← hdiv]
+    congr 1
+    ring
+  · simp at h
+
+theorem opRaise_ok (ρ : Val) (R : List (ℕ × DMon)) (j k : ℕ) (t t' : STm)
+    (hok : sumsOK R t.sums = true) (h : opRaise j k t = some t') : KeepsD ρ R t t' := by
+  unfold opRaise at h
+  split at h
+  · next f g hf hg =>
+    split_ifs at h with hc
+    simp only [Option.some.injEq] at h
+    subst h
+    obtain ⟨hjk, hfe, hge, hfp, hgp, hmod⟩ := hc
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.1 hf
+    obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 hg
+    refine keeps_body ρ R _ _ rfl rfl hok fun ν _ _ => ?_
+    simp only [body_eq, bodyOf]
+    congr 1
+    have hA := den_of_e ρ.dv _ hfe
+    have hB := den_of_e ρ.dv _ hge
+    have hvf : phV ρ.dv ν t.phs[j] ≠ 0 := by
+      simp only [phV, hA]; exact zpow_ne_zero _ (om_ne_zero _ hfp)
+    have e1 := map_set_prod (phV ρ.dv ν) t.phs j hj (t.phs[j].1, []) (phV ρ.dv ν t.phs[j]) (by
+      simp [phV, ipDen])
+    have hk1 : k < (t.phs.set j (t.phs[j].1, [])).length := by simpa using hk
+    have hl1 : (t.phs.set j (t.phs[j].1, []))[k] = t.phs[k] := by
+      simp [List.getElem_set, hjk]
+    have hn : t.phs[k].1.c = t.phs[j].1.c * (t.phs[k].1.c / t.phs[j].1.c) :=
+      (Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero hmod)).symm
+    have e2 := map_set_prod (phV ρ.dv ν) (t.phs.set j (t.phs[j].1, [])) k hk1
+      (t.phs[k].1, ipAdd t.phs[k].2 (ipSmul ((t.phs[k].1.c / t.phs[j].1.c : ℕ) : ℤ) t.phs[j].2))
+      (phV ρ.dv ν t.phs[j])⁻¹ (by
+        rw [hl1]
+        simp only [phV, hA, hB]
+        rw [ipDen_add, ipDen_smul, zpow_add₀ (om_ne_zero _ hgp), om_sub _ _ _ hgp hn,
+          ← zpow_natCast, ← zpow_mul, mul_assoc,
+          mul_inv_cancel₀ (zpow_ne_zero _ (om_ne_zero _ hgp)), mul_one])
+    rw [← e1, ← e2, mul_assoc, inv_mul_cancel₀ hvf, mul_one]
+  · simp at h
+
+theorem opDsub_ok (ρ : Val) (R : List (ℕ × DMon)) (j u : ℕ) (t t' : STm)
+    (hok : sumsOK R t.sums = true) (h : opDsub R j u t = some t') : KeepsD ρ R t t' := by
+  unfold opDsub at h
+  split at h
+  · next f hf =>
+    split at h
+    · next a b hlin =>
+      split at h
+      · next s c ys hs hbits =>
+        split_ifs at h with hc
+        simp only [Option.some.injEq] at h
+        subst h
+        obtain ⟨hs1, hf2, hu, hys⟩ := hc
+        obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.1 hf
+        refine keeps_body ρ R _ _ rfl rfl hok fun ν _ hR => ?_
+        have hbit : ∀ y ∈ ys, ν y = 0 ∨ ν y = 1 := by
+          intro y hy
+          have hl := List.all_eq_true.1 hys y hy
+          simp only [beq_iff_eq] at hl
+          have := inR_lookup ρ.dv _ ν hR y _ hl
+          rw [den_two] at this
+          omega
+        have hu01 : ν u = 0 ∨ ν u = 1 := by
+          have := inR_lookup ρ.dv _ ν hR u _ hu
+          rw [den_two] at this
+          omega
+        obtain ⟨hv, hvd⟩ := parP_den ν c ys hbit
+        have hb2 := bitsOf_spec ν b c ys hbits
+        obtain ⟨_, _, hpe⟩ := ipLin_spec u _ a b hlin
+        simp only [body_eq]
+        show bodyOf ρ.dv (t.dels[j] :: t.dels.map (facSub u (parP c ys)))
+            (t.phs.map (facSub u (parP c ys))) ν = bodyOf ρ.dv t.dels t.phs ν
+        rw [show bodyOf ρ.dv (t.dels[j] :: t.dels.map (facSub u (parP c ys)))
+            (t.phs.map (facSub u (parP c ys))) ν = delV ρ.dv ν t.dels[j] *
+            bodyOf ρ.dv (t.dels.map (facSub u (parP c ys))) (t.phs.map (facSub u (parP c ys))) ν
+          by simp only [bodyOf, List.map_cons, List.prod_cons]; ring, bodyOf_sub]
+        rcases delV_cases ρ.dv ν t.dels[j] with h0 | h1
+        · rw [h0, zero_mul, bodyOf_zero ρ.dv _ _ ν _ (List.getElem_mem hj) h0]
+        · have hd := delV_one ρ.dv ν _ h1
+          rw [hf2, den_two, hpe, ipConst_spec a s hs] at hd
+          have heq : ipDen ν (parP c ys) = ν u := by
+            rcases hs1 with rfl | rfl <;> omega
+          rw [h1, one_mul, heq, Function.update_eq_self]
+      · simp at h
+    · simp at h
+  · simp at h
+
 /-! ## Runs -/
 
 theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t t' : STm)
@@ -960,6 +1219,10 @@ theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t 
   | impl j i => exact opImpl_ok ρ hρ R j i t t' hok h
   | par p j => exact opPar_ok ρ hρ R p j t t' hok h
   | bpin p j => exact opBpin_ok ρ hρ R p j t t' hok h
+  | idem => exact opIdem_ok ρ R t t' hok h
+  | lower j x g => exact opLower_ok ρ R j x g t t' hok h
+  | raise j k => exact opRaise_ok ρ R j k t t' hok h
+  | dsub j u => exact opDsub_ok ρ R j u t t' hok h
 
 /-- A step on the expression: `nfEx`, or a step on one term. -/
 inductive DgStep where
