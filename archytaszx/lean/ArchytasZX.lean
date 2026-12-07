@@ -118,6 +118,7 @@ import ArchytasZX.PairNet
 import ArchytasZX.PairEval
 import ArchytasZX.PairFam
 import ArchytasZX.AdderFam
+import ArchytasZX.AdderCarry
 import ArchytasZX.AdderFamEnv
 import ArchytasZX.AdderFamFca
 import ArchytasZX.AdderFamFcaEng
