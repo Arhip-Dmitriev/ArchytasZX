@@ -627,6 +627,7 @@ ZXW_K0 = TemplateAxiom(
     fixed_side(_k0_right),
     description="[P1] K0: a pink K_j state copied by a plain green dot (1 -> 2).",
     quantifiers=("j", "d"),
+    parameters=("j",),
 )
 
 
@@ -677,6 +678,7 @@ ZXW_K1 = TemplateAxiom(
     Side(_k1_right, arity_from_anchor(_k1_right_arities)),
     description="[P1] K1: pink K_j (1 -> 1) commutes through a plain green dot (1 -> n).",
     quantifiers=("n", "j", "d"),
+    parameters=("j",),
 )
 
 
@@ -726,6 +728,7 @@ ZXW_K2 = TemplateAxiom(
     concrete_only=True,
     description="[P1] K2, [P2] K2: pink K_j through a Z box a, times the scalar a_{-j}.",
     quantifiers=("j", "d"),
+    parameters=("j",),
 )
 
 
@@ -848,6 +851,7 @@ ZXW_H1 = TemplateAxiom(
         "outputs."
     ),
     quantifiers=("n", "m", "j", "d"),
+    parameters=("j",),
 )
 
 
@@ -1131,6 +1135,7 @@ ZXW_BSJ = TemplateAxiom(
         "effect is the Z box T_j state."
     ),
     quantifiers=("j", "d"),
+    parameters=("j",),
 )
 
 
@@ -1378,6 +1383,7 @@ ZXW_KZ = TemplateAxiom(
         "transposed multipliers e_1..e_n is a pink K_1 state and n pink dot states."
     ),
     quantifiers=("n", "e_1..e_n", "d"),
+    parameters=("e_1..e_n",),
 )
 
 
@@ -1512,6 +1518,7 @@ QF_W_SYM = TemplateAxiom(
     Side(_w_swap_side(True), arity_from_anchor(_w_swap_arities)),
     description="[P2] (2.10): outputs k and k+1 of a W node with n outputs may be swapped.",
     quantifiers=("n", "k", "d"),
+    parameters=("k",),
 )
 
 
@@ -1616,6 +1623,7 @@ QF_MW = TemplateAxiom(
     Side(_mw_right, _mw_right_arities),
     description="[P2] MW: a multiplier e (e != 0 mod d) through the box 1 and a W node.",
     quantifiers=("e", "d"),
+    parameters=("e",),
 )
 
 
@@ -2148,6 +2156,7 @@ BINDER_DEFINITION = TemplateAxiom(
     concrete_only=True,
     description="[P2] (2.8): the dimension merger B is the splitter S with its legs bent.",
     quantifiers=("s", "t"),
+    dimensions=("s", "t"),
 )
 
 
@@ -2204,6 +2213,7 @@ QF_DD = TemplateAxiom(
         "two-legged plain green dots, the first through the multiplier n."
     ),
     quantifiers=("m", "n"),
+    dimensions=("m", "n"),
 )
 
 
@@ -2264,6 +2274,8 @@ QF_E = TemplateAxiom(
         "two-legged plain green dot (n -> 2) is the pink dot state of dimension 2."
     ),
     quantifiers=("n", "e"),
+    dimensions=("n",),
+    parameters=("e",),
 )
 
 
@@ -2327,6 +2339,7 @@ QF_DZX = TemplateAxiom(
         "two-legged plain green dots to dimension m is the pink dot of dimension m."
     ),
     quantifiers=("m", "n", "p", "q"),
+    dimensions=("m", "n"),
 )
 
 
@@ -2389,6 +2402,8 @@ QF_K0 = TemplateAxiom(
         "n2 is pink K_{-j} states of dimensions n1 and n2 times [j < min(m, n1, n2)]."
     ),
     quantifiers=("m", "n1", "n2", "j"),
+    dimensions=("m", "n1", "n2"),
+    parameters=("j",),
 )
 
 
@@ -2466,6 +2481,7 @@ QF_BZW = TemplateAxiom(
         "(legs m, n, k) are the Z box a into a W node of dimension k."
     ),
     quantifiers=("m", "n", "k"),
+    dimensions=("m", "n", "k"),
 )
 
 
@@ -2522,6 +2538,8 @@ QF_TA = TemplateAxiom(
         "dimension k; the pink dot may be replaced by a W node of dimension n."
     ),
     quantifiers=("m", "n", "k", "i", "e_1..e_i"),
+    dimensions=("m", "n", "k"),
+    parameters=("e_1..e_i",),
 )
 
 
@@ -2689,6 +2707,7 @@ QF_S1 = TemplateAxiom(
         "the Z box ab' = (a_1 b_1, ..., a_{M-1} b_{M-1}, 0, ...), M the least leg dimension."
     ),
     quantifiers=("legs", "dimensions"),
+    dimensions=("dimensions",),
 )
 
 
@@ -3242,6 +3261,7 @@ CONNECTIVE_INVERSE_T = TemplateAxiom(
     concrete_only=True,
     description="S taking s t to s and t, both into B, is the identity.",
     quantifiers=("s", "t"),
+    dimensions=("s", "t"),
 )
 
 
@@ -3290,6 +3310,7 @@ def _conn_states(gen: GeneratorType, effect: bool) -> TemplateAxiom:
             f"are one plain {gen.name} {'effect' if effect else 'state'}."
         ),
         quantifiers=("s", "t"),
+        dimensions=("s", "t"),
     )
 
 
@@ -3404,6 +3425,7 @@ ZXW_K2_CONVERSE = TemplateAxiom(
     concrete_only=True,
     description="[P1] K2 read right to left.",
     quantifiers=("j", "d"),
+    parameters=("j",),
 )
 
 
@@ -3506,6 +3528,7 @@ ZXW_S1_CONVERSE = TemplateAxiom(
         "wires, the legs split by a mask; by default a = c and b is the plain green dot."
     ),
     quantifiers=("n", "mask", "k", "d"),
+    parameters=("mask",),
 )
 
 
@@ -3597,6 +3620,7 @@ ZXW_BSJ_CONVERSE = TemplateAxiom(
     concrete_only=True,
     description="[P1] Bsj read right to left.",
     quantifiers=("j", "d"),
+    parameters=("j",),
 )
 
 

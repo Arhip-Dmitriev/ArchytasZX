@@ -1849,7 +1849,13 @@ def template_rule(axiom: TemplateAxiom) -> Rule:
         builder=template_builder(axiom),
         side_conditions=axiom.side_conditions,
         quantifiers=Quantifiers(
-            leg_counts=tuple(q for q in axiom.quantifiers if q != "d"), dimensions=("d",)
+            leg_counts=tuple(
+                q
+                for q in axiom.quantifiers
+                if q != "d" and q not in axiom.dimensions and q not in axiom.parameters
+            ),
+            dimensions=axiom.dimensions,
+            parameters=tuple(q for q in axiom.quantifiers if q in axiom.parameters),
         ),
         scalar_introduced=fixed_template_scalar(axiom) or Scalar.one(),
         scalar_in_match=lambda match: template_scalar(axiom, match),

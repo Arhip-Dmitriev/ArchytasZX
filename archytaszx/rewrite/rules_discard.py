@@ -370,6 +370,7 @@ DISCARD_BINDER = TemplateAxiom(
     concrete_only=True,
     description="[CJPV] for the [P2] unitary B (s, t): a discard after it discards both inputs.",
     quantifiers=("s", "t"),
+    dimensions=("s", "t"),
 )
 
 DISCARD_SPLITTER = TemplateAxiom(
@@ -379,6 +380,7 @@ DISCARD_SPLITTER = TemplateAxiom(
     concrete_only=True,
     description="[CJPV] for the [P2] unitary S (s, t): both outputs discarded is one discard.",
     quantifiers=("s", "t"),
+    dimensions=("s", "t"),
 )
 
 DISCARD_AXIOMS: tuple[TemplateAxiom, ...] = (
@@ -406,6 +408,7 @@ DISCARD_CONVERSES: tuple[TemplateAxiom, ...] = (
         concrete_only=True,
         description=f"{DISCARD_BINDER.description} Read right to left.",
         quantifiers=("s", "t"),
+        dimensions=("s", "t"),
     ),
     TemplateAxiom(
         "discard_splitter_converse",
@@ -414,6 +417,7 @@ DISCARD_CONVERSES: tuple[TemplateAxiom, ...] = (
         concrete_only=True,
         description=f"{DISCARD_SPLITTER.description} Read right to left.",
         quantifiers=("s", "t"),
+        dimensions=("s", "t"),
     ),
 )
 """The converses of the spanning-set rules: each inserts an isometry before a discard."""

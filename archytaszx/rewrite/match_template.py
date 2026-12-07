@@ -814,6 +814,11 @@ class TemplateAxiom:
     concrete_only: bool = False
     description: str = ""
     quantifiers: tuple[str, ...] = ()
+    dimensions: tuple[str, ...] = ("d",)
+    """The dimension variables the equation is stated over."""
+    parameters: tuple[str, ...] = ()
+    """The :attr:`quantifiers` that are neither leg counts nor dimensions (phase indices,
+    multipliers, output positions, masks)."""
     free: Mapping[str, Callable[[Dim, Bindings], object]] = field(default_factory=dict)
     """Variables the built side reads that the matched side does not bind, each with the
     default value a match carries; ``apply ... with NAME=VALUE`` supplies another value,
@@ -843,6 +848,8 @@ class TemplateAxiom:
             self.concrete_only,
             f"{self.description} Read right to left.",
             self.quantifiers,
+            self.dimensions,
+            self.parameters,
             free=self.converse_free,
             converse_free=self.free,
             solve=self.converse_solve,

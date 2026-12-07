@@ -687,6 +687,11 @@ def _rule_lines(name: str) -> list[str]:
         (
             f"{_INDENT}quantifiers: leg counts {', '.join(rule.quantifiers.leg_counts) or 'none'}; "
             f"dimensions {', '.join(rule.quantifiers.dimensions) or 'none'}"
+            + (
+                f"; parameters {', '.join(rule.quantifiers.parameters)}"
+                if rule.quantifiers.parameters
+                else ""
+            )
         ),
         f"{_INDENT}side conditions: {', '.join(c.name for c in rule.side_conditions) or 'none'}",
         f"{_INDENT}dimension guards: {guards or 'none'}",

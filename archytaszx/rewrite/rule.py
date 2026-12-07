@@ -374,14 +374,15 @@ class DimensionGuard:
 
 @dataclass(frozen=True, slots=True)
 class Quantifiers:
-    """Declared quantifier metadata: which leg-count and dimension names a rule ranges over.
+    """Declared quantifier metadata: which leg-count, dimension and other names a rule ranges over.
 
-    ``leg_counts`` and ``dimensions`` name the variables the rule's equation is stated
-    over. Not consulted in this phase.
+    ``leg_counts``, ``dimensions`` and ``parameters`` (phase indices, multipliers, positions,
+    masks) name the variables the rule's equation is stated over. Not consulted in this phase.
     """
 
     leg_counts: tuple[str, ...] = ()
     dimensions: tuple[str, ...] = ()
+    parameters: tuple[str, ...] = ()
 
 
 class Match(Protocol):
