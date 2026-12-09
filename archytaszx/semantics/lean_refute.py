@@ -459,7 +459,9 @@ def _instantiated_refutation(
     """The refutation of the two families instantiated at a point's multiplicities, ``index``
     the first boundary assignment tried at ``point``; instantiations whose :func:`_lean_cost`
     is above :data:`RESIDUE_BUDGET` go last, by cost."""
+    from archytaszx.algebra.scalar import ScalarGrammarError
     from archytaszx.diagram.bangbox import (
+        BangBoxDomainError,
         expand_concrete_boxes,
         free_mult_symbols,
         instantiate_symbol,
@@ -473,19 +475,22 @@ def _instantiated_refutation(
         if any(m not in cand for m in mults) or any(cand == c for c, _p, _r in ready):
             continue
         pair = []
-        for d in (left, right):
-            for m in mults:
-                if any(
-                    m in {str(x) for x in b.multiplicity.free_symbols}
-                    for b in d.bang_boxes.values()
-                ):
-                    d = instantiate_symbol(d, m, int(cand[m]))
-            left_over = {m: int(cand[m]) for m in mults if m in _carried_names(d)}
-            if left_over:
-                d = d.substitute(left_over)
-            d = expand_concrete_boxes(d)
-            _close_scalar(d)
-            pair.append(d)
+        try:
+            for d in (left, right):
+                for m in mults:
+                    if any(
+                        m in {str(x) for x in b.multiplicity.free_symbols}
+                        for b in d.bang_boxes.values()
+                    ):
+                        d = instantiate_symbol(d, m, int(cand[m]))
+                left_over = {m: int(cand[m]) for m in mults if m in _carried_names(d)}
+                if left_over:
+                    d = d.substitute(left_over)
+                d = expand_concrete_boxes(d)
+                _close_scalar(d)
+                pair.append(d)
+        except (BangBoxDomainError, ScalarGrammarError):
+            continue
         if pair[0].bang_boxes or pair[1].bang_boxes:
             continue
         ready.append((cand, pair, {k: v for k, v in cand.items() if k not in mults}))
