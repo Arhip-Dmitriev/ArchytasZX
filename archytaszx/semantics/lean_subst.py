@@ -437,20 +437,21 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     pinned = bool(getattr(refuter, "sparse_all", False))
     pu: set[int] = bset if pinned else set()
     psig: Mapping[int, int] = sigma if pinned else {}
-    if pinned:
-        for i in list(st.ns):
-            n = net.nodes[i]
-            dn = dimv(n.dim)
-            if _head(n.kind) != "X" or not 0 < dn <= MAX_XSTEP or m % dn:
-                continue
-            if any(refuter.P(n.ph, k)[0] for k in range(dn)):
-                continue
-            rest = [j for j in st.ns if j != i]
-            e = _xexpr(st, n, dn)
-            st = State(list(st.bs), rest, [*st.cs, (dn, e)], st.c * dn % p)
-            steps.append(("X", i, rest))
-            states.append(st)
-            frees.append(list(free))
+    for i in list(st.ns):
+        n = net.nodes[i]
+        dn = dimv(n.dim)
+        if _head(n.kind) != "X" or dn <= 0 or m % dn:
+            continue
+        if (dn <= MAX_XSTEP) != pinned:
+            continue
+        if any(refuter.P(n.ph, k)[0] for k in range(dn)):
+            continue
+        rest = [j for j in st.ns if j != i]
+        e = _xexpr(st, n, dn)
+        st = State(list(st.bs), rest, [*st.cs, (dn, e)], st.c * dn % p)
+        steps.append(("X", i, rest))
+        states.append(st)
+        frees.append(list(free))
     for i in list(st.ns):
         n = net.nodes[i]
         dn = dimv(n.dim)
@@ -959,12 +960,13 @@ def sym_decls(
                 f"(by decide +kernel) (by decide +kernel) (by decide +kernel)"
             )
             links.append(f"{tag}t{k}")
-        elif step[0] == "XB":
+        elif step[0] in ("X", "XB"):
             _, i, rest = step
+            lemma = "sym_xstep" if step[0] == "X" else "sym_xbstep"
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
-                f"  sym_xbstep {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} "
+                f"  {lemma} {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} "
                 f"{tag}s{k} {tag}s{k + 1} {tag}k{i} {rest_text(k, rest)} σ0 (by decide +kernel) "
                 "(by decide +kernel)"
             )

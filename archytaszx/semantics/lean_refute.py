@@ -1227,7 +1227,7 @@ class _Refuter:
                     self.polys[n.ph] = dp
                     needs.add(dp.den)
                     continue
-                if d > MAX_TERMS:
+                if d > MAX_TERMS and (_weighted(n.kind) or not self.zero_vector(n.ph)):
                     self.wide_node = True
                     raise NetUnsupported(f"a node of dimension {d}, above {MAX_TERMS}")
                 if _weighted(n.kind):
