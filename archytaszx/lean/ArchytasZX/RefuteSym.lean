@@ -2250,4 +2250,133 @@ theorem leafQ_ofV (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (σ : ℕ → ℕ) 
     exact getD_idxOf τ F.scope y (hsc y (by simpa using (List.all_eq_true.1 hv) y hy))
   rw [he]
 
+/-! ## Combination leaves -/
+
+/-- The level of subtables `g j, g (j + 1), …`, `n` of them. -/
+def RT.gen (g : ℕ → RT) : ℕ → ℕ → RT
+  | 0, _ => .nil
+  | n + 1, j => .cons (g j) (RT.gen g n (j + 1))
+
+theorem RT.gen_child (g : ℕ → RT) :
+    ∀ (n j k : ℕ), k < n → (RT.gen g n j).child k = g (j + k) := by
+  intro n
+  induction n with
+  | zero => intro j k h; omega
+  | succ n ih =>
+    intro j k h
+    cases k with
+    | zero => rfl
+    | succ k =>
+      show (RT.gen g n (j + 1)).child k = g (j + (k + 1))
+      rw [ih (j + 1) k (by omega), Nat.add_assoc, Nat.add_comm 1 k]
+
+/-- The table with `d` subtables per level over the labels `sc`, its entry `f` of the
+assignment, labels outside `sc` read from `ρ`. -/
+def fnRT (d : ℕ) (f : (ℕ → ℕ) → ℕ) : List ℕ → (ℕ → ℕ) → RT
+  | [], ρ => .leaf (f ρ)
+  | x :: xs, ρ => RT.gen (fun j => fnRT d f xs (Function.update ρ x j)) d 0
+
+theorem fnRT_get (d : ℕ) (f : (ℕ → ℕ) → ℕ) :
+    ∀ (sc : List ℕ) (ρ τ : ℕ → ℕ), (∀ y ∈ sc, τ y < d) →
+      (fnRT d f sc ρ).get τ sc = f (fun y => if y ∈ sc then τ y else ρ y) := by
+  intro sc
+  induction sc with
+  | nil => intro ρ τ _; simp [fnRT, RT.get]
+  | cons x xs ih =>
+    intro ρ τ h
+    show RT.get τ xs ((RT.gen _ d 0).child (τ x)) = _
+    rw [RT.gen_child _ d 0 (τ x) (h x (by simp)), Nat.zero_add,
+      ih _ τ fun y hy => h y (by simp [hy])]
+    congr 1
+    funext y
+    by_cases hy : y ∈ xs
+    · simp [hy]
+    · by_cases e : y = x
+      · subst e; simp [hy]
+      · simp [hy, e]
+
+/-- The table over `sc` whose entry is `tab` at the value of `e` mod `d`. -/
+def linRT (sc : List ℕ) (e : LX) (d : ℕ) (tab : List ℕ) : RT :=
+  fnRT d (fun ρ => tab.getD (e.eval ρ % d) 0) sc fun _ => 0
+
+theorem linRT_get (sc : List ℕ) (e : LX) (d : ℕ) (tab : List ℕ) (τ : ℕ → ℕ)
+    (hv : ∀ y ∈ e.vars, y ∈ sc) (hτ : ∀ y ∈ sc, τ y < d) :
+    (RFac.mk sc (linRT sc e d tab)).at τ = tab.getD (e.eval τ % d) 0 := by
+  simp only [RFac.at, linRT]
+  rw [fnRT_get d _ sc _ τ hτ, LX.eval_congr _ τ e fun y hy => by simp [hv y hy]]
+
+/-- A formal sum's coefficients and exponents mod `M` at `ζ ↦ w` mod `p`. -/
+def tmNg (p w M : ℕ) (u : List (ℤ × ℕ)) : ℕ :=
+  u.foldr (fun q acc => ((q.1 % (p : ℤ)).toNat * pm p M w (q.2 % M) + acc) % p) 0
+
+theorem tmN_eq_g (p w M : ℕ) (t : Terms) :
+    tmN p w M t = tmNg p w M (t.map fun q => (q.1, q.2.1 % M)) := by
+  induction t with
+  | nil => rfl
+  | cons q t ih =>
+    simp only [tmN, tmNg, List.foldr_cons, List.map_cons, Nat.mod_mod] at ih ⊢
+    rw [ih]
+
+theorem tXT_comb (p w M : ℕ) (Pk : ℕ → ℕ × List ℤ) (d : ℕ) (os is : List ℕ)
+    (hM : M % d = 0) :
+    tmN p w M (tXT M Pk d os is) = tmN p w M (tXT M Pk d [(os.sum + (d - 1) * is.sum) % d] []) := by
+  obtain ⟨q, hq⟩ := Nat.dvd_of_mod_eq_zero hM
+  rw [tmN_eq_g, tmN_eq_g]
+  congr 1
+  simp only [tXT, List.map_map]
+  apply List.map_congr_left
+  intro k _
+  simp only [Function.comp, Prod.mk.injEq, true_and, List.sum_cons, List.sum_nil, Nat.add_zero,
+    Nat.mul_zero]
+  set A := os.sum + (d - 1) * is.sum
+  rcases Nat.eq_zero_or_pos d with hd | hd
+  · subst hd; simp at hq; subst hq; simp
+  have hMd : M / d = q := by rw [hq, Nat.mul_div_cancel_left _ hd]
+  rw [hMd]
+  have h1 : (P : ℕ) → P + q * (k * os.sum) + q * ((d - 1) * (k * is.sum)) = P + q * (k * A) := by
+    intro P; simp only [A]; ring
+  have h2 : q * (k * A) % M = q * (k * (A % d)) % M := by
+    rw [hq, Nat.mul_comm d q, Nat.mul_mod_mul_left, Nat.mul_mod_mul_left, Nat.mul_mod k A,
+      Nat.mul_mod k (A % d), Nat.mod_mod]
+  rw [h1, Nat.add_mod, h2, ← Nat.add_mod]
+
+/-- A single X spider `n` of dimension `d`, its labels in `sc`, `F`'s labels `sc'` among them
+of dimension `d`, `e` its output legs plus `d - 1` times its input legs under the bindings, and
+`tab` its residue at each value of `e` mod `d`. -/
+def leafL (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : ℕ) (U : List ℕ) (σ : ℕ → ℕ)
+    (bs : List (ℕ × LX)) (n : Node) (sc sc' : List ℕ) (e : LX) (d : ℕ) (tab : List ℕ) : Bool :=
+  n.kind == .X && S.dimv n.dim == d && decide (0 < d) && M % d == 0 &&
+    sc'.all (fun x => sc.contains x && S.dim x == d) &&
+    (xexpr bs d n).norm U σ == e && e.vars.all (sc'.contains ·) &&
+    (nlegs n).all (fun x => ((texpr bs x).norm U σ).vars.all (sc.contains ·)) &&
+    (List.range d).all fun s => tab.getD s 0 == tmN p w M (tXT M (P n.ph) d [s] []) * 1 % p
+
+theorem leafL_leafS (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (bs : List (ℕ × LX)) (n : Node) (sc sc' : List ℕ) (e : LX) (d : ℕ)
+    (tab : List ℕ) (h : leafL S M P p w U σ bs n sc sc' e d tab = true) :
+    leafS S M P C p w U σ bs [n] sc ⟨sc', linRT sc' e d tab⟩ = true := by
+  simp only [leafL, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+    List.contains_iff_mem, List.mem_range] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hX, hdim⟩, hd⟩, hM⟩, hsc⟩, he⟩, hev⟩, hlv⟩, htab⟩ := h
+  simp only [leafS, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, beq_iff_eq,
+    List.mem_singleton, forall_eq]
+  refine ⟨⟨fun x hx => (hsc x hx).1, hlv⟩, fun τ hτ => ?_⟩
+  have hτd : ∀ y ∈ sc', τ y < d := fun y hy =>
+    (hsc y hy).2 ▸ assigns_lt S.dim sc τ hτ y (hsc y hy).1
+  rw [linRT_get sc' e d tab τ hev hτd]
+  obtain ⟨kind, outs, ins, dim, ph⟩ := n
+  simp only at hX hdim
+  subst hX hdim
+  simp only [List.map_cons, List.map_nil, List.foldr_cons, List.foldr_nil]
+  rw [valQ_eq]
+  show _ = tmN p w M (tXT M (P ph) (S.dimv dim) _ _) * 1 % p
+  rw [tXT_comb p w M _ _ _ _ hM]
+  have hA : ((outs.map fun x => ((texpr bs x).norm U σ).eval τ).sum +
+      (S.dimv dim - 1) * (ins.map fun x => ((texpr bs x).norm U σ).eval τ).sum) = e.eval τ := by
+    rw [← he, LX.norm_eval, xexpr_eval]
+    simp only [LX.norm_eval]
+    rfl
+  rw [hA]
+  exact (htab _ (Nat.mod_lt _ hd)).symm ▸ rfl
+
 end ArchytasZX
