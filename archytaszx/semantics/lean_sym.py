@@ -2992,6 +2992,52 @@ def phsplit_tm(j: int, t: STm) -> tuple[STm, STm] | None:
     )
 
 
+def bsum_tm(p: int, t: STm) -> tuple[STm, STm, STm] | None:
+    """``bsumTm``."""
+    s = _nth(t[1], p)
+    if s is None or s[1] != BIT:
+        return None
+    x = s[0]
+    if any(fac_has(x, f) for f in t[2]):
+        return None
+    big_f: IPoly = ()
+    ps: list[Fac] = []
+    for f in t[3]:
+        if not fac_has(x, f):
+            ps.append(f)
+            continue
+        if f[0][1] or f[0][0] not in (2, 4, 8):
+            return None
+        b = ip_take_v(x, f[1])
+        if ip_has(x, b):
+            return None
+        if f[0][0] == 8:
+            if any(c % 2 for _, c in b):
+                return None
+            big_f = ip_add(big_f, tuple((m, c // 2) for m, c in b))
+        else:
+            big_f = ip_add(big_f, ip_smul(4 // f[0][0], b))
+        ps.append((f[0], ip_drop_v(x, f[1])))
+    rest = (*t[1][:p], *t[1][p + 1 :])
+    r2 = cm_mul(t[0], rt_c(2, 1))
+    four: DMon = (4, ())
+    return (
+        (
+            cm_mul(r2, ex_q(Fraction(1, 8))),
+            rest,
+            (*t[2], (four, ip_sub(big_f, ip_c(1)))),
+            tuple(ps),
+        ),
+        (
+            cm_mul(r2, ex_q(Fraction(-1, 8))),
+            rest,
+            (*t[2], (four, ip_add(big_f, ip_c(1)))),
+            tuple(ps),
+        ),
+        (cm_mul(t[0], of_q(2)), rest, (*t[2], (four, big_f)), tuple(ps)),
+    )
+
+
 def s_bnd(rg: Sequence[tuple[int, DMon]], p: IPoly) -> tuple[int, int] | None:
     """``sBnd``."""
     lo = hi = 0
@@ -3124,6 +3170,12 @@ def dg_run(
         t = _nth(out, st[1])
         if t is None or not sums_ok(r, t[1]):
             return None
+        if st[0] == "bsum":
+            tri = bsum_tm(st[2], t)
+            if tri is None:
+                return None
+            out = (*out[: st[1]], tri[0], *out[st[1] + 1 :], tri[1], tri[2])
+            continue
         t2 = dg_op(r, st[2], t)
         if t2 is None:
             return None
@@ -3207,21 +3259,25 @@ def dg_cert(fl: Sequence[int], e: Sequence[STm], r: Sequence[tuple[int, DMon]]) 
 DG_PASSES = 8
 """The most rounds of sum steps and ``nf`` of the second try of :func:`dg_cert`."""
 
+DG_FREE = 64
+"""The most rounds of :func:`_dg_free`."""
+
 
 def _dg_free(
     fl: Sequence[int], r: Sequence[tuple[int, DMon]], cur: list[STm], steps: list[DgStep]
 ) -> list[STm]:
-    """Rounds on the sum-free terms: :func:`_dg_free_step` on each, ``nf``, then a mod-2 root
-    of unity split into its two parity cases (``phsplit``), else every sum-free term split on
-    a new bit monomial of a parity delta (``split``); at most DG_PASSES rounds."""
+    """Rounds on every term: :func:`_dg_sum_step` or :func:`_dg_free_step` on each, ``nf``,
+    then a sum-free term's mod-2 root of unity split into its two parity cases (``phsplit``),
+    else every term split on a new bit monomial of a parity delta (``split``); at most
+    DG_FREE rounds."""
     used: set[IPoly] = set()
-    for _ in range(DG_PASSES):
+    for _ in range(DG_FREE):
         moved = False
         for k in range(len(cur)):
-            if cur[k][1] or not sums_ok(r, cur[k][1]):
+            if not sums_ok(r, cur[k][1]):
                 continue
             for _ in range(DG_ROUNDS):
-                got = _dg_free_step(r, cur[k])
+                got = _dg_sum_step(r, cur[k]) or _dg_free_step(r, cur[k])
                 if got is None:
                     break
                 steps += [("op", k, o) for o in got[0]]
@@ -3231,6 +3287,20 @@ def _dg_free(
         cur = list(nf_ex(fl, cur))
         if not cur:
             break
+        for k, t in enumerate(cur):
+            if t[1]:
+                continue
+            for j, f in enumerate(t[3]):
+                m0 = f[0][0]
+                if f[0][1] or m0 <= 2 or not f[1]:
+                    continue
+                xs = set(f[1][0][0]).intersection(*(m for m, _ in f[1]))
+                if not xs or math.gcd(m0, *(c for _, c in f[1])) != m0 // 2:
+                    continue
+                low = op_lower(j, min(xs), m0 // 2, t)
+                if low is not None:
+                    steps.append(("op", k, ("lower", j, min(xs), m0 // 2)))
+                    cur[k] = t = low
         sp = next(
             (
                 (k, j)
@@ -3247,15 +3317,29 @@ def _dg_free(
             steps.append(("phsplit", *sp))
             cur = [*cur[: sp[0]], pair[0], *cur[sp[0] + 1 :], pair[1]]
             continue
+        bs = next(
+            (
+                (k, p, tri)
+                for k, t in enumerate(cur)
+                if sums_ok(r, t[1])
+                for p in range(len(t[1]))
+                if (tri := bsum_tm(p, t)) is not None
+            ),
+            None,
+        )
+        if bs is not None:
+            k, p, tri = bs
+            steps.append(("bsum", k, p))
+            cur = [*cur[:k], tri[0], *cur[k + 1 :], tri[1], tri[2]]
+            continue
         q = _split_mono(r, cur, used)
         if q is not None:
             used.add(q)
             for k in range(len(cur)):
-                if not cur[k][1]:
-                    pair2 = split_tm(q, cur[k])
-                    steps.append(("split", k, q))
-                    cur[k] = pair2[0]
-                    cur.append(pair2[1])
+                pair2 = split_tm(q, cur[k])
+                steps.append(("split", k, q))
+                cur[k] = pair2[0]
+                cur.append(pair2[1])
             continue
         if not moved:
             break
@@ -3341,9 +3425,17 @@ def _lean_dgop(o: DgOp) -> str:
 def _lean_step(s: DgStep) -> str:
     if s[0] == "nf":
         return "DgStep.nf"
-    if s[0] in ("split", "phsplit"):
+    if s[0] in ("split", "phsplit", "bsum"):
         return f"DgStep.{s[0]} {s[1]} {_lean_arg(s[2])}"
     return f"DgStep.op {s[1]} ({_lean_dgop(s[2])})"
+
+
+DG_CHUNK = 32
+
+
+def _dg_chunks(steps: Sequence[DgStep]) -> list[list[DgStep]]:
+    """The steps in runs of ``DG_CHUNK``."""
+    return [list(steps[i : i + DG_CHUNK]) for i in range(0, len(steps), DG_CHUNK)] or [[]]
 
 
 def _lean_dg(dc: DgCert) -> tuple[str, str]:
@@ -7280,10 +7372,17 @@ class _SymExport:
         (ta, a, na), (tb, b, nb) = nets
         dg_defs: list[str] = []
         if self.dg and name == "chk":
-            dgr, dgs = _lean_dg(self.dg[0])
+            dgr, _ = _lean_dg(self.dg[0])
+            cks = _dg_chunks(self.dg[0][1])
             dg_defs = [
                 f"/-- The labels' ranges. -/\ndef DGR : List (ℕ × DMon) := {dgr}",
-                f"/-- The steps that cancel the difference. -/\ndef DGS : List DgStep := {dgs}",
+                *(
+                    f"def DGS{i} : List DgStep := [" + ", ".join(map(_lean_step, c)) + "]"
+                    for i, c in enumerate(cks)
+                ),
+                "/-- The steps that cancel the difference. -/\ndef DGS : List DgStep := "
+                + " ++ (".join(f"DGS{i}" for i in range(len(cks)))
+                + ")" * (len(cks) - 1),
                 "/-- The step certificate. -/\ndef DGC : DgCert := (DGR, DGS)",
             ]
         if self.fz and name == "chk":
@@ -7478,15 +7577,20 @@ class _SymExport:
             parts.insert(3, ("r", f"labOK labs IX DT {a}.bnd {name}RC.2.1"))
             rgx = f" {name}RC.2.1"
             self.g_lemma[name] = "equal_symSR"
+        zpf = ""
         if dg_on:
-            parts[3] = ("z", f"dgOK FL DGC (exMul {s0t} {e0} ++ exMul (exNeg {s1t}) {e1})")
+            z0 = f"(exMul {s0t} {e0} ++ exMul (exNeg {s1t}) {e1})"
+            parts[3] = ("z", f"dgOK FL DGC {z0}")
             parts.append(("r", f"labOKD labs IX DT {a}.bnd DGR"))
             self.g_lemma[name] = "equal_symSD"
+            out += self._dg_chunks(dgz, z0, name)
+            zpf = f"dgOK_of FL DGC {z0} {name}zv {name}z0"
         for k, (sfx, stmt) in enumerate(parts):
+            pf = zpf if sfx == "z" and zpf else "by decide +kernel"
             out.append(
                 "set_option maxHeartbeats 0 in\n"
                 + (doc if k == len(parts) - 1 else "")
-                + f"theorem {name}{sfx} : {stmt} = true := by decide +kernel"
+                + f"theorem {name}{sfx} : {stmt} = true := {pf}"
             )
         self.g_args[name] = (
             f"({nfn} FL {ta}H) ({nfn} FL {tb2}H) ({nfn}_den {self.rho} {self.hr} FL {fl_ok} {ta}H) "
@@ -7500,6 +7604,40 @@ class _SymExport:
             )
         )
         return ["noncomputable section", *out, "end"]
+
+    def _dg_chunks(self, dgz: Sequence[STm], z0: str, name: str) -> list[str]:
+        """``dgRun`` of each chunk ``DGSi`` from the stated ``{name}Zi`` to the next, one
+        ``decide`` each, chained by ``dgRun_step``."""
+        r, steps = self.dg[0]
+        cks = _dg_chunks(steps)
+        zs = [z0]
+        done = 0
+        zv = f"{z0}.all (fun t => (tmVars t).all (· < DV0)) = true"
+        out = [f"theorem {name}zv : {zv} := by decide +kernel"]
+        for i, c in enumerate(cks[:-1]):
+            done += len(c)
+            mid = dg_run(self.fl, r, steps[:done], dgz)
+            assert mid is not None
+            out.append(f"def {name}Z{i + 1} : List STm := {_lean_ex(mid)}")
+            zs.append(f"{name}Z{i + 1}")
+        zs.append("[]")
+        for i in range(len(cks)):
+            out.append(
+                "set_option maxHeartbeats 0 in\n"
+                f"theorem {name}r{i} : dgRun FL DGR DGS{i} {zs[i]} = some {zs[i + 1]} := "
+                "by decide +kernel"
+            )
+        last = len(cks) - 1
+        out.append(
+            f"theorem {name}z{last} : dgRun FL DGR DGS{last} {zs[last]} = some [] := {name}r{last}"
+        )
+        for i in range(last - 1, -1, -1):
+            tail = " ++ (".join(f"DGS{j}" for j in range(i + 1, len(cks))) + ")" * (last - i - 1)
+            out.append(
+                f"theorem {name}z{i} : dgRun FL DGR (DGS{i} ++ ({tail})) {zs[i]} = some [] := "
+                f"dgRun_step FL DGR _ _ _ _ _ {name}r{i} {name}z{i + 1}"
+            )
+        return out
 
     def scalar_proof(self, model: sp.Expr, rho: str, tab: str = "S0, S1") -> str:
         """The tactic proving a scalar equal to its constant terms; roots of unity of

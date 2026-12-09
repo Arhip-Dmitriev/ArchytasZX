@@ -21,7 +21,8 @@ delta `[d_i ∣ R]` has `d_i ∣ A - R` (`Σ_x ω_{M d_i}^(x A) = M [M d_i ∣ A
 lies in `[0, D)` (`posB`); `idem` writes `y²` as `y` for bits; `lower` writes the monomials
 reading `x` of `ω_M^p`, multiples of `g ∣ M`, as `ω_{M/g}`; `raise` moves `ω_A^p` into
 `ω_B^q` for constant `A ∣ B`; `dsub` substitutes a bit `u` of `[2 ∣ ±u + c + Σ ±y]` by
-`c ⊕ y₁ ⊕ ⋯` in every factor, the delta kept; `nf` is `nfEx`.
+`c ⊕ y₁ ⊕ ⋯` in every factor, the delta kept; `bsum` sums a bit out of roots of unity of
+modulus `2`, `4`, `8` (`bsumTm`); `nf` is `nfEx`.
 -/
 
 namespace ArchytasZX.Sym
@@ -459,6 +460,49 @@ def phsplitTm (j : ℕ) (t : STm) : Option (STm × STm) :=
       some (⟨t.c, t.sums, t.dels ++ [(⟨2, []⟩, f.2)], t.phs.set j (⟨2, []⟩, [])⟩,
         withQ ⟨t.c, t.sums, t.dels ++ [(⟨2, []⟩, ipAdd f.2 (ipC 1))], t.phs.set j (⟨2, []⟩, [])⟩
           (-t.c.q))
+    else none
+  | none => none
+
+/-- The exponent of `i` that a phase in `x` adds when `x` is `1`. -/
+def bsF (x : ℕ) (f : Fac) : Option IPoly :=
+  if f.1.e = [] ∧ ipHas x (ipTakeV x f.2) = false then
+    if f.1.c = 2 then some (ipSmul 2 (ipTakeV x f.2))
+    else if f.1.c = 4 then some (ipSmul 1 (ipTakeV x f.2))
+    else if f.1.c = 8 ∧ (ipTakeV x f.2).all (fun u => u.2 % 2 == 0) then
+      some ((ipTakeV x f.2).map fun u => (u.1, u.2 / 2))
+    else none
+  else none
+
+/-- The phases without `x`, and `F` plus the exponents of `i` of the phases in `x`. -/
+def bsPhs (x : ℕ) : IPoly → List Fac → Option (IPoly × List Fac)
+  | F, [] => some (F, [])
+  | F, f :: ps =>
+    if facHas x f then
+      match bsF x f with
+      | some b =>
+        match bsPhs x (ipAdd F b) ps with
+        | some (G, r) => some (G, (f.1, ipDropV x f.2) :: r)
+        | none => none
+      | none => none
+    else
+      match bsPhs x F ps with
+      | some (G, r) => some (G, f :: r)
+      | none => none
+
+/-- The bit sum at `p` with phases of modulus `2`, `4`, `8`, by
+`1 + i^F = √2 ω₈ [4 ∣ F - 1] + √2 ω₈⁻¹ [4 ∣ F + 1] + 2 [4 ∣ F]`. -/
+def bsumTm (p : ℕ) (t : STm) : Option (STm × STm × STm) :=
+  match t.sums[p]? with
+  | some (x, M) =>
+    if M = ⟨2, []⟩ ∧ t.dels.all (fun f => !facHas x f) = true then
+      match bsPhs x [] t.phs with
+      | some (G, ps) =>
+        some (⟨CMon.mul (CMon.mul t.c (CMon.rtC 2 1)) (CMon.exQ (1 / 8)), t.sums.eraseIdx p,
+            t.dels ++ [(⟨4, []⟩, ipSub G (ipC 1))], ps⟩,
+          ⟨CMon.mul (CMon.mul t.c (CMon.rtC 2 1)) (CMon.exQ (-1 / 8)), t.sums.eraseIdx p,
+            t.dels ++ [(⟨4, []⟩, ipAdd G (ipC 1))], ps⟩,
+          ⟨CMon.mul t.c (CMon.ofQ 2), t.sums.eraseIdx p, t.dels ++ [(⟨4, []⟩, G)], ps⟩)
+      | none => none
     else none
   | none => none
 
@@ -1467,6 +1511,194 @@ theorem phsplit_den (ρ : Val) (ν : ℕ → ℤ) (j : ℕ) (t a b : STm) (h : p
       simp [h1, h2, hp.neg_one_zpow]
   · simp at h
 
+theorem ipHas_dropV (x : ℕ) (p : IPoly) : ipHas x (ipDropV x p) = false := by
+  rw [ipHas_iff]
+  intro t ht
+  simp only [ipDropV, List.mem_filter, Bool.not_eq_true'] at ht
+  exact ht.2
+
+theorem ipDen_half (ν : ℕ → ℤ) (b : IPoly) (h : b.all (fun u => u.2 % 2 == 0) = true) :
+    ipDen ν b = 2 * ipDen ν (b.map fun u => (u.1, u.2 / 2)) := by
+  induction b with
+  | nil => simp [ipDen]
+  | cons t b ih =>
+    obtain ⟨m, c⟩ := t
+    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [List.map_cons, ipDen_cons]
+    have e : c = 2 * (c / 2) := by omega
+    linear_combination imDen ν m * e + ih h.2
+
+theorem I_eq_om8 : Complex.I = om 8 ^ 2 := I_sub 8 2 (by norm_num) rfl
+
+theorem om4_eq : om 4 = Complex.I := by
+  rw [I_sub 4 1 (by norm_num) rfl, pow_one]
+
+theorem om2_eq : om 2 = Complex.I ^ 2 := by
+  rw [om_sub 4 2 2 (by norm_num) rfl, om4_eq]
+
+theorem bsF_spec (dv : ℕ → ℕ) (x : ℕ) (f : Fac) (b : IPoly) (h : bsF x f = some b)
+    (ν : ℕ → ℤ) (j : ℤ) :
+    phV dv (Function.update ν x j) f = phV dv ν (f.1, ipDropV x f.2) * Complex.I ^ (j * ipDen ν b) := by
+  obtain ⟨⟨c, e⟩, q⟩ := f
+  unfold bsF at h
+  simp only at h
+  split_ifs at h with h1 h2 h3 h4 <;> simp only [Option.some.injEq] at h
+  all_goals
+    obtain ⟨rfl, hb⟩ := h1
+    subst h
+    simp only [phV, den_nil]
+    rw [ipDen_splitV _ x q, Function.update_self, ipDen_upd_of _ _ _ _ hb,
+      ipDen_upd_of _ _ _ _ (ipHas_dropV x q)]
+  · subst h2
+    rw [ipDen_smul, om2_eq]
+    simp only [← zpow_natCast, ← zpow_mul]
+    rw [← zpow_add₀ Complex.I_ne_zero]
+    congr 1; push_cast; ring
+  · subst h3
+    rw [ipDen_smul, om4_eq, ← zpow_add₀ Complex.I_ne_zero]
+    congr 1; ring
+  · obtain ⟨rfl, hev⟩ := h4
+    rw [ipDen_half ν _ hev, I_eq_om8]
+    simp only [← zpow_natCast, ← zpow_mul]
+    rw [← zpow_add₀ (om_ne_zero 8 (by norm_num))]
+    congr 1; push_cast; ring
+
+theorem bsPhs_spec (dv : ℕ → ℕ) (x : ℕ) : ∀ (ps : List Fac) (F G : IPoly) (ps' : List Fac),
+    bsPhs x F ps = some (G, ps') → ∀ (ν : ℕ → ℤ) (j : ℤ),
+      (ps.map (phV dv (Function.update ν x j))).prod * Complex.I ^ (j * ipDen ν F) =
+        (ps'.map (phV dv ν)).prod * Complex.I ^ (j * ipDen ν G)
+  | [], F, G, ps', h, ν, j => by
+    simp only [bsPhs, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+  | f :: ps, F, G, ps', h, ν, j => by
+    simp only [bsPhs] at h
+    split_ifs at h with hx
+    · split at h
+      · next b hb =>
+        split at h
+        · next G' r hr =>
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          have ih := bsPhs_spec dv x ps _ _ _ hr ν j
+          rw [ipDen_add, mul_add, zpow_add₀ Complex.I_ne_zero] at ih
+          simp only [List.map_cons, List.prod_cons, bsF_spec dv x f b hb ν j]
+          linear_combination phV dv ν (f.1, ipDropV x f.2) * ih
+        · simp at h
+      · simp at h
+    · split at h
+      · next G' r hr =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        have ih := bsPhs_spec dv x ps _ _ _ hr ν j
+        simp only [List.map_cons, List.prod_cons]
+        have : phV dv (Function.update ν x j) f = phV dv ν f := by
+          simp only [Bool.not_eq_true] at hx
+          simp only [phV, ipDen_upd_of _ _ _ _ hx]
+        rw [this, mul_assoc, ih, mul_assoc]
+      · simp at h
+
+theorem rt2_om8 : rt 2 * om 8 = 1 + Complex.I := by
+  rw [rt_sub2 8 1 (by norm_num) rfl, I_eq_om8]
+  have := om_pow_self 8 (by norm_num)
+  linear_combination this
+
+theorem rt2_om8' : rt 2 * om 8 ^ 7 = 1 - Complex.I := by
+  rw [rt_sub2 8 1 (by norm_num) rfl, I_eq_om8]
+  have := om_pow_self 8 (by norm_num)
+  have h6 : om 8 ^ 6 = -(om 8 ^ 2) := by
+    have h4 : om 8 ^ 4 = -1 := by
+      have : (om 8 ^ 2) ^ 2 = -1 := by rw [← I_eq_om8, Complex.I_sq]
+      rw [← this]; ring
+    linear_combination (om 8 ^ 2) * h4
+  linear_combination (1 + om 8 ^ 6) * this + h6
+
+theorem bsum_one (F : ℤ) :
+    1 + Complex.I ^ F = rt 2 * om 8 * (if (4 : ℤ) ∣ F - 1 then 1 else 0) +
+      rt 2 * om 8 ^ 7 * (if (4 : ℤ) ∣ F + 1 then 1 else 0) + 2 * (if (4 : ℤ) ∣ F then 1 else 0) := by
+  rw [rt2_om8, rt2_om8']
+  have hI : Complex.I ^ F = Complex.I ^ (F % 4) := by
+    have hF : F = F % 4 + 4 * (F / 4) := by omega
+    conv_lhs => rw [hF, zpow_add₀ Complex.I_ne_zero, zpow_mul]
+    simp [Complex.I_pow_four]
+  rw [hI]
+  have h4 := Int.emod_nonneg F (by norm_num : (4 : ℤ) ≠ 0)
+  have h4' := Int.emod_lt_of_pos F (by norm_num : (0 : ℤ) < 4)
+  interval_cases hr : F % 4
+  · have a : ¬ (4 : ℤ) ∣ F - 1 := by omega
+    have b : ¬ (4 : ℤ) ∣ F + 1 := by omega
+    have c : (4 : ℤ) ∣ F := by omega
+    simp [a, b, c]; norm_num
+  · have a : (4 : ℤ) ∣ F - 1 := by omega
+    have b : ¬ (4 : ℤ) ∣ F + 1 := by omega
+    have c : ¬ (4 : ℤ) ∣ F := by omega
+    simp [a, b, c]
+  · have a : ¬ (4 : ℤ) ∣ F - 1 := by omega
+    have b : ¬ (4 : ℤ) ∣ F + 1 := by omega
+    have c : ¬ (4 : ℤ) ∣ F := by omega
+    simp [a, b, c]
+  · have a : ¬ (4 : ℤ) ∣ F - 1 := by omega
+    have b : (4 : ℤ) ∣ F + 1 := by omega
+    have c : ¬ (4 : ℤ) ∣ F := by omega
+    rw [show (3 : ℤ) = ((3 : ℕ) : ℤ) from rfl, zpow_natCast, Complex.I_pow_three]
+    simp [a, b, c]; try ring
+
+theorem bsum_den (ρ : Val) (hρ : ρ.OK) (ν : ℕ → ℤ) (p : ℕ) (t a b c : STm)
+    (hnd : (t.sums.map (·.1)).Nodup) (h : bsumTm p t = some (a, b, c)) :
+    a.den ρ ν + b.den ρ ν + c.den ρ ν = t.den ρ ν := by
+  unfold bsumTm at h
+  split at h
+  · next x M hx =>
+    split_ifs at h with hc
+    split at h
+    · next G ps hb =>
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      obtain ⟨rfl, hfree⟩ := hc
+      obtain ⟨hp, hpx⟩ := List.getElem?_eq_some_iff.1 hx
+      obtain ⟨hsp, her⟩ := sums_split t.sums p hp
+      have hxn := not_mem_split t.sums p hp hnd
+      rw [hpx] at hxn
+      have key : ∀ ν', ∑ j ∈ Finset.range ((⟨2, []⟩ : DMon).den ρ.dv),
+          body ρ.dv t (Function.update ν' x j) =
+          rt 2 * om 8 * body ρ.dv ⟨t.c, t.sums.eraseIdx p,
+            t.dels ++ [(⟨4, []⟩, ipSub G (ipC 1))], ps⟩ ν' +
+          rt 2 * om 8 ^ 7 * body ρ.dv ⟨t.c, t.sums.eraseIdx p,
+            t.dels ++ [(⟨4, []⟩, ipAdd G (ipC 1))], ps⟩ ν' +
+          2 * body ρ.dv ⟨t.c, t.sums.eraseIdx p, t.dels ++ [(⟨4, []⟩, G)], ps⟩ ν' := by
+        intro ν'
+        have hds : ∀ j : ℤ, (t.dels.map (delV ρ.dv (Function.update ν' x j))).prod =
+            (t.dels.map (delV ρ.dv ν')).prod := by
+          intro j
+          have := bodyOf_upd ρ.dv x t.dels [] (by simpa using hfree) ν' j
+          simpa [bodyOf] using this
+        have hph := bsPhs_spec ρ.dv x t.phs [] G ps hb ν'
+        simp only [show ipDen ν' [] = 0 from rfl, mul_zero, zpow_zero, mul_one] at hph
+        simp only [body_eq, bodyOf, hds, hph, den_nil, Finset.sum_range_succ,
+          Finset.sum_range_zero, List.map_append, List.prod_append, List.map_cons, List.map_nil,
+          List.prod_cons, List.prod_nil, delV, ipDen_sub, ipDen_add, ipDen_C]
+        have e := bsum_one (ipDen ν' G)
+        push_cast
+        simp only [zero_mul, zpow_zero, one_mul, zero_add]
+        linear_combination ((t.dels.map (delV ρ.dv ν')).prod * (ps.map (phV ρ.dv ν')).prod) * e
+      unfold STm.den
+      simp only
+      conv_rhs => rw [hsp, hpx, sumsV_pull ρ.dv _ _ x _ hxn, ← her,
+        sumsV_congr ρ.dv _ _ _ key, sumsV_add, sumsV_add, sumsV_mul_left, sumsV_mul_left,
+        sumsV_mul_left]
+      have r2 : (CMon.rtC 2 1).den ρ = rt 2 := by
+        rw [rtC_den ρ 2 (by norm_num)]; simp
+      have e1 : (CMon.exQ (1 / 8)).den ρ = om 8 := by
+        rw [exQ_den, ex_of 8 1 0 (θ := ((1 / 8 : ℚ) : ℝ)) (by norm_num) (by push_cast; ring), pow_one]
+      have e2 : (CMon.exQ (-1 / 8)).den ρ = om 8 ^ 7 := by
+        rw [exQ_den]; exact ex_of 8 7 (-1) (θ := ((-1 / 8 : ℚ) : ℝ)) (by norm_num) (by push_cast; ring)
+      simp only [CMon.den_mul ρ hρ, r2, e1, e2, ofQ_den]
+      unfold body
+      push_cast
+      ring
+    · simp at h
+  · simp at h
+
 /-! ## Runs -/
 
 theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t t' : STm)
@@ -1493,6 +1725,7 @@ inductive DgStep where
   | op (k : ℕ) (o : DgOp)
   | split (k : ℕ) (q : IPoly)
   | phsplit (k j : ℕ)
+  | bsum (k p : ℕ)
   deriving DecidableEq, Repr
 
 /-- The steps in turn. -/
@@ -1519,6 +1752,15 @@ def dgRun (fl : List ℕ) (R : List (ℕ × DMon)) : List DgStep → List STm �
       | some (a, b) => dgRun fl R s (e.set k a ++ [b])
       | none => none
     | none => none
+  | .bsum k p :: s, e =>
+    match e[k]? with
+    | some t =>
+      if sumsOK R t.sums then
+        match bsumTm p t with
+        | some (a, b, c) => dgRun fl R s (e.set k a ++ [b, c])
+        | none => none
+      else none
+    | none => none
 
 theorem exDen_set (ρ : Val) (ν : ℕ → ℤ) (e : List STm) (k : ℕ) (hk : k < e.length) (t' : STm)
     (h : t'.den ρ ν = e[k].den ρ ν) : exDen ρ ν (e.set k t') = exDen ρ ν e := by
@@ -1539,6 +1781,19 @@ theorem exDen_setApp (ρ : Val) (ν : ℕ → ℤ) (e : List STm) (k : ℕ) (hk 
   have h2 := List.sum_set (e.map (STm.den ρ ν)) k (e[k].den ρ ν)
   rw [e1] at h2
   simp only [List.length_map, hk, if_true] at h1 h2
+  rw [h1, h2, ← h]
+  ring
+theorem exDen_setApp2 (ρ : Val) (ν : ℕ → ℤ) (e : List STm) (k : ℕ) (hk : k < e.length)
+    (a b c : STm) (h : a.den ρ ν + b.den ρ ν + c.den ρ ν = e[k].den ρ ν) :
+    exDen ρ ν (e.set k a ++ [b, c]) = exDen ρ ν e := by
+  rw [exDen_append, exDen_cons, exDen_cons, exDen_nil, add_zero]
+  have e1 := exDen_set ρ ν e k hk e[k] rfl
+  unfold exDen at e1 ⊢
+  rw [List.map_set] at e1 ⊢
+  have h1 := List.sum_set (e.map (STm.den ρ ν)) k (a.den ρ ν)
+  have h2 := List.sum_set (e.map (STm.den ρ ν)) k (e[k].den ρ ν)
+  rw [e1] at h2
+  simp only [List.length_map, hk, ite_true] at h1 h2
   rw [h1, h2, ← h]
   ring
 
@@ -1577,6 +1832,18 @@ theorem dgRun_ok (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ) 
         obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 ht
         rw [dgRun_ok ρ hρ fl hfl R s _ e' h ν hν hR,
           exDen_setApp ρ ν e k hk _ _ (phsplit_den ρ ν j e[k] a b hp)]
+      · simp at h
+    · simp at h
+  | .bsum k p :: s, e, e', h, ν, hν, hR => by
+    simp only [dgRun] at h
+    split at h
+    · next t ht =>
+      split_ifs at h with hok
+      split at h
+      · next a b c hb =>
+        obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.1 ht
+        rw [dgRun_ok ρ hρ fl hfl R s _ e' h ν hν hR, exDen_setApp2 ρ ν e k hk _ _ _
+          (bsum_den ρ hρ ν p e[k] a b c (sumsOK_spec R _ hok).1 hb)]
       · simp at h
     · simp at h
 
@@ -1623,6 +1890,61 @@ theorem dgOK_zero (ρ : Val) (hρ : ρ.OK) (fl : List ℕ) (hfl : FloorOK fl ρ)
       simp only [withDims, if_pos (hv t ht x hx)], ← this]
     rfl
   · simp at hr
+
+theorem dgRun_append (fl : List ℕ) (R : List (ℕ × DMon)) (s2 : List DgStep) :
+    ∀ (s1 : List DgStep) (e : List STm),
+      dgRun fl R (s1 ++ s2) e = (dgRun fl R s1 e).bind (dgRun fl R s2)
+  | [], _ => rfl
+  | .nf :: s1, e => dgRun_append fl R s2 s1 _
+  | .op k o :: s1, e => by
+    simp only [List.cons_append, dgRun]
+    cases e[k]? with
+    | none => rfl
+    | some t =>
+      simp only
+      split_ifs
+      · cases dgOp R o t with
+        | none => rfl
+        | some t' => exact dgRun_append fl R s2 s1 _
+      · rfl
+  | .split k q :: s1, e => by
+    simp only [List.cons_append, dgRun]
+    cases e[k]? with
+    | none => rfl
+    | some t => exact dgRun_append fl R s2 s1 _
+  | .phsplit k j :: s1, e => by
+    simp only [List.cons_append, dgRun]
+    cases e[k]? with
+    | none => rfl
+    | some t =>
+      simp only
+      cases phsplitTm j t with
+      | none => rfl
+      | some ab => exact dgRun_append fl R s2 s1 _
+  | .bsum k p :: s1, e => by
+    simp only [List.cons_append, dgRun]
+    cases e[k]? with
+    | none => rfl
+    | some t =>
+      simp only
+      split_ifs
+      · cases bsumTm p t with
+        | none => rfl
+        | some abc => exact dgRun_append fl R s2 s1 _
+      · rfl
+
+/-- `dgRun` through `s1` then `s2`. -/
+theorem dgRun_step (fl : List ℕ) (R : List (ℕ × DMon)) (s1 s2 : List DgStep) (e e1 e2 : List STm)
+    (h1 : dgRun fl R s1 e = some e1) (h2 : dgRun fl R s2 e1 = some e2) :
+    dgRun fl R (s1 ++ s2) e = some e2 := by
+  rw [dgRun_append, h1]; exact h2
+
+theorem dgOK_of (fl : List ℕ) (dc : DgCert) (e : List STm)
+    (hv : e.all (fun t => (tmVars t).all (· < DV0)) = true) (h : dgRun fl dc.1 dc.2 e = some []) :
+    dgOK fl dc e = true := by
+  unfold dgOK
+  rw [hv, h]
+  rfl
 
 /-- Each pair `(l, D)` of `R`: `l` below `DV0`, a boundary label of dimension `D`. -/
 def labOKD (labs : List (ℕ × ℕ)) (IX : List ℕ) (dt : ℕ → DMon) (bnd : List ℕ)
