@@ -100,6 +100,8 @@ import ArchytasZX.PathSumMixedNet
 import ArchytasZX.ChainInduct
 import ArchytasZX.ChainEval
 import ArchytasZX.CellEval
+import ArchytasZX.CuccCell
+import ArchytasZX.CuccChain
 import ArchytasZX.ChainFan
 import ArchytasZX.ChainEnds
 import ArchytasZX.ChainLink
