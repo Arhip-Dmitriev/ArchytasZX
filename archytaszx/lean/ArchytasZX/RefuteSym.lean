@@ -1879,6 +1879,23 @@ theorem sym_xstep (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
   subst hst
   exact sumR_congr S.dim R _ _ σ fun τ _ _ => xstep_pt S M P C p w hw hM st n ns' h τ
 
+/-- `xOK` without the phase entries. -/
+def xOK0 (S : Shape) (M : ℕ) (st : SSt) (n : Node) (ns' : List Node) : Bool :=
+  n.kind == .X && decide (0 < S.dimv n.dim) && M % S.dimv n.dim == 0 && st.ns.isPerm (n :: ns')
+
+/-- An X step whose phase entries are zero by `hP`. -/
+theorem sym_xstep0 (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (R : List ℕ) (st st' : SSt) (n : Node) (ns' : List Node) (σ : ℕ → ℕ)
+    (h : xOK0 S M st n ns' = true) (hP : ∀ k, (P n.ph k).1 = 0)
+    (hst : xapply S p n ns' st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R (sval S M P C p w st') σ := by
+  have h' : xOK S M P st n ns' = true := by
+    simp only [xOK0, Bool.and_eq_true] at h
+    simp only [xOK, Bool.and_eq_true, List.all_eq_true]
+    exact ⟨⟨h.1, fun k _ => by simp [hP k]⟩, h.2⟩
+  exact sym_xstep S M P C p w hw hM R st st' n ns' σ h' hst
+
 /-! ## Bundled X steps -/
 
 /-- `d ^ mult m` for a node of kind `.Bun m b`, else its dimension. -/

@@ -455,7 +455,7 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
         if _head(n.kind) != "X" or dn <= 0 or m % dn:
             continue
         big = xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE
-        if (dn <= MAX_XSTEP) != pinned and not big:
+        if ((dn <= MAX_XSTEP) != pinned and not big) or (dn > MAX_XSTEP and n.ph):
             continue
         if any(refuter.P(n.ph, k)[0] for k in range(dn)):
             continue
@@ -976,12 +976,15 @@ def sym_decls(
         elif step[0] in ("X", "XB"):
             _, i, rest = step
             lemma = "sym_xstep" if step[0] == "X" else "sym_xbstep"
+            zero = ""
+            if step[0] == "X" and refuter.dimv(net.nodes[i].dim) > MAX_XSTEP:
+                lemma, zero = "sym_xstep0", "(fun _ => rfl) "
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
                 f"  {lemma} {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} "
                 f"{tag}s{k} {tag}s{k + 1} {tag}k{i} {rest_text(k, rest)} σ0 (by decide +kernel) "
-                "(by decide +kernel)"
+                f"{zero}(by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
         elif step[0] == "XF":
