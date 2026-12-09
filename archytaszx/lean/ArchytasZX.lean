@@ -64,6 +64,7 @@ import ArchytasZX.FamCheck
 import ArchytasZX.Order
 import ArchytasZX.OrderK
 import ArchytasZX.FamK
+import ArchytasZX.OrderKS
 import ArchytasZX.BoxedBridge
 import ArchytasZX.Linked
 import ArchytasZX.LinkedPeel

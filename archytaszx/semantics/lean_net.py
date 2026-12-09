@@ -1617,10 +1617,26 @@ class _Export:
         def dmap(x: int) -> int:
             return self.raw_pairs.get(x, x) if self.raw_ix else x
 
-        if ma.key_sig() != mb.key_sig() or ma.bnd_data(dmap) != mb.bnd_data(dmap):
+        same = ma.key_sig() == mb.key_sig()
+        if (not same and negated) or ma.bnd_data(dmap) != mb.bnd_data(dmap):
             del self.decls[mark:]
             return
         head = f"∀ {binders},\n      " if binders else ""
+        if not same:
+            intro = f"  intro {args}\n" if args else ""
+            self.decls.append(
+                "/-- The family theorem on the expansions of the engine's boxed diagrams, the "
+                "first's boundary in key order and the second's in the first's key order, through "
+                f"`DEqual_expandKs_of_checks`. -/\ntheorem {name}_diagrams :\n"
+                f"    {head}DEqual {env} {_paren(sl)} ({da}.expandK {ks}) {_paren(sr)} "
+                f"({db}.expandKs {da}.keySig {ks}) := by\n{intro}"
+                f"  exact Diagram.DEqual_expandKs_of_checks {ks} _ _\n"
+                f"    (Diagram.FamOK_congr (F := FC) (F' := {fam}) rfl rfl {na}_ok)\n"
+                f"    (Diagram.FamOK_congr (F := FC) (F' := {fam}) rfl rfl {nbt}_ok)\n"
+                f"    (by decide +kernel) ({fpos})\n"
+                f"    ({na}_net ▸ {nbt}_net ▸ {_join(name, args)})"
+            )
+            return
         stmt = (
             f"{head}DEqual {env} {_paren(sl)} ({da}.expandK {ks}) {_paren(sr)} ({db}.expandK {ks})"
         )
