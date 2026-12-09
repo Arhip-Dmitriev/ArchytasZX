@@ -150,7 +150,7 @@ theorem ch_closed (k : ℕ) (σ : ℕ → ℕ) (hz : σ (k * 68) < 2) (hz' : σ 
     simp only [zero_mul, zero_add] at hz hz' ⊢
     have h2 : E2.dimv 1 = 2 := rfl
     rw [h2]
-    simp only [Finset.sum_range_succ, Finset.sum_range_zero, zero_add, not_lt_zero',
+    simp only [Finset.sum_range_succ, Finset.sum_range_zero, zero_add, not_lt_zero,
       IsEmpty.forall_iff, implies_true, and_true]
     interval_cases (σ 0) <;> interval_cases (σ 1) <;> simp
   | succ k ih =>
@@ -226,7 +226,72 @@ theorem ch_closed (k : ℕ) (σ : ℕ → ℕ) (hz : σ (k * 68) < 2) (hz' : σ 
     rw [Finset.sum_comm]
     simp only [Finset.mul_sum]
     by_cases hA : A <;> by_cases hc : σ (k * 68 + 68 + 1) = σ (k * 68 + 68) ∧ σ (ao k) = σ (ai k) <;>
-      simp only [hA, hc, true_and, and_true, false_and, and_false, if_true, if_false] <;>
+      simp only [hA, hc, true_and, and_true, false_and, and_false, ↓reduceIte] <;>
       ring_nf
+
+theorem carrySum_congr (d C : ℕ) {x x' s s' : ℕ → ℕ} :
+    ∀ n, (∀ j < n, x j = x' j) → (∀ j < n, s j = s' j) →
+      ∀ ein eout, carrySum d C x s n ein eout = carrySum d C x' s' n ein eout
+  | 0, _, _, _, _ => rfl
+  | n + 1, hx, hs, ein, eout => by
+    simp only [carrySum, hx n (by omega), hs n (by omega),
+      carrySum_congr d C n (fun j hj => hx j (by omega)) (fun j hj => hs j (by omega))]
+
+theorem digVal_congr (d : ℕ) {x x' : ℕ → ℕ} :
+    ∀ n, (∀ j < n, x j = x' j) → digVal d x n = digVal d x' n
+  | 0, _ => rfl
+  | n + 1, hx => by
+    simp only [digVal, hx n (by omega), digVal_congr d n (fun j hj => hx j (by omega))]
+
+theorem digVal_lt2 {x : ℕ → ℕ} (hx : ∀ j, x j < 2) : ∀ n, digVal 2 x n < 2 ^ n
+  | 0 => by simp [digVal]
+  | n + 1 => by
+    have := digVal_lt2 hx n
+    have := hx n
+    rw [digVal, pow_succ]
+    omega
+
+theorem two_sum (A B S P : ℕ) (hA : A < P) (hB : B < P) (hS : S < P) :
+    (∑ e ∈ range 2, if A + B + 0 = e * P + S then (1 : ℂ) else 0) =
+      if S = (A + B) % P then 1 else 0 := by
+  have hm : (A + B) % P = if A + B < P then A + B else A + B - P := by
+    split_ifs with h
+    · exact Nat.mod_eq_of_lt h
+    · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+  simp only [Finset.sum_range_succ, Finset.sum_range_zero, zero_add, zero_mul, one_mul, hm]
+  split_ifs <;> first | (exfalso; omega) | norm_num
+
+theorem ite01_mul (p q : Prop) [Decidable p] [Decidable q] :
+    ((if p then (1 : ℂ) else 0) * if q then 1 else 0) = if p ∧ q then 1 else 0 := by
+  by_cases hp : p <;> by_cases hq : q <;> simp [hp, hq]
+
+/-- The chain of `k` cells at carry-in `0`: `zout = 0`, `a` kept, `bo = (a + b) mod 2 ^ k`. -/
+theorem ch_add (k : ℕ) (σ : ℕ → ℕ) (hz : σ (k * 68) = 0) (hz' : σ (k * 68 + 1) < 2)
+    (hd : ∀ j < k, σ (ai j) < 2 ∧ σ (ao j) < 2 ∧ σ (bi j) < 2 ∧ σ (bo j) < 2) :
+    eval E2 (ch k) σ = K ^ k * (if σ (k * 68 + 1) = 0 ∧ (∀ j < k, σ (ao j) = σ (ai j)) ∧
+      digVal 2 (fun j => σ (bo j)) k =
+        (digVal 2 (fun j => σ (ai j)) k + digVal 2 (fun j => σ (bi j)) k) % 2 ^ k
+      then 1 else 0) := by
+  rw [ch_closed k σ (by omega) hz' hd, hz]
+  have hc : ∀ e, carrySum 2 2 (fun j => σ (ai j) + σ (bi j)) (fun j => σ (bo j)) k 0 e =
+      carrySum 2 2 (fun j => σ (ai j) % 2 + σ (bi j) % 2) (fun j => σ (bo j) % 2) k 0 e :=
+    fun e => carrySum_congr 2 2 k
+      (fun j hj => by rw [Nat.mod_eq_of_lt (hd j hj).1, Nat.mod_eq_of_lt (hd j hj).2.2.1])
+      (fun j hj => by rw [Nat.mod_eq_of_lt (hd j hj).2.2.2]) 0 e
+  simp only [hc]
+  simp only [carrySum_add 2 2 (by norm_num) le_rfl (fun j => σ (ai j) % 2) (fun j => σ (bi j) % 2)
+    (fun j => σ (bo j) % 2) (fun j => Nat.mod_lt _ (by norm_num))
+    (fun j => Nat.mod_lt _ (by norm_num)) (fun j => Nat.mod_lt _ (by norm_num)) k 0 _ (by norm_num)]
+  rw [two_sum _ _ _ _ (digVal_lt2 (fun j => Nat.mod_lt _ (by norm_num)) k)
+    (digVal_lt2 (fun j => Nat.mod_lt _ (by norm_num)) k)
+    (digVal_lt2 (fun j => Nat.mod_lt _ (by norm_num)) k)]
+  have ea := digVal_congr 2 k (x := fun j => σ (ai j) % 2) (x' := fun j => σ (ai j))
+    (fun j hj => Nat.mod_eq_of_lt (hd j hj).1)
+  have eb := digVal_congr 2 k (x := fun j => σ (bi j) % 2) (x' := fun j => σ (bi j))
+    (fun j hj => Nat.mod_eq_of_lt (hd j hj).2.2.1)
+  have es := digVal_congr 2 k (x := fun j => σ (bo j) % 2) (x' := fun j => σ (bo j))
+    (fun j hj => Nat.mod_eq_of_lt (hd j hj).2.2.2)
+  rw [ea, eb, es, ite01_mul]
+  exact congrArg _ (if_congr and_assoc rfl rfl)
 
 end ArchytasZX.CuccChain
