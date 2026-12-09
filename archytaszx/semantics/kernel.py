@@ -3016,10 +3016,11 @@ CHAIN_NODES = 1 << 8
 def _chain_export(theorem: Theorem, text: str) -> str | None:
     """The chain induction proof (lean_chain.export_chain) of a restricted family theorem whose
     family pair has one free multiplicity, fixed by an equality clause, the pair's induction
-    rung settling it through a chain cut, checked at that multiplicity, with the restriction
+    rung settling it through a chain cut, or else the pair proved as two-ended chain families
+    (lean_chain.export_ends), checked at that multiplicity, with the restriction
     in its header, when both sides have at least :data:`CHAIN_NODES` nodes there; else None."""
     from archytaszx.algebra.pathsum import PathSumUnsupported
-    from archytaszx.semantics.lean_chain import export_chain
+    from archytaszx.semantics.lean_chain import export_chain, export_ends
     from archytaszx.semantics.lean_restrict import header
     from archytaszx.semantics.restrict import EQ
 
@@ -3033,9 +3034,17 @@ def _chain_export(theorem: Theorem, text: str) -> str | None:
         return None
     (index,) = names
     proof = _induction_rung(*theorem.origin)
-    if proof is None or proof.inference.data.get("window") != "cut":
+    if proof is None:
         return None
     k = vals.pop(index)
+    if proof.inference.data.get("window") != "cut":
+        try:
+            source = export_ends(*theorem.origin, vals, checks=(k,))
+        except (PathSumUnsupported, KernelError, RecursionError):
+            return None
+        return header(
+            source, f"restricted to {text}: the two-ended chain families, checked at {index} = {k}"
+        )
     try:
         source = export_chain(proof, vals, checks=(k,))
     except (PathSumUnsupported, KernelError, RecursionError):

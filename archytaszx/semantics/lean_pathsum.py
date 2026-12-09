@@ -1765,6 +1765,10 @@ class NetBody:
     sides: tuple[tuple[Diagram, Any, int], ...] = ()
     pre: list[str] = field(default_factory=list)
     """Top-level Lean lines placed ahead of the proof's namespace."""
+    phi: str = ""
+    """The namespace whose phase vectors ``Φ`` the shared ``E`` takes, when not empty."""
+    ph_tab: list[tuple[str, int]] = field(default_factory=list)
+    """The phase vector bodies of ``phi``'s indices from 1, over their modulus."""
 
 
 @dataclass

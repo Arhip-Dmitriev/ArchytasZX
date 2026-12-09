@@ -33,6 +33,7 @@ labels' digit counts before ``lvEnv E W C B k``'s.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import math
 import re
@@ -85,6 +86,7 @@ class _Split:
     copy_out: list[int]
     ratio: sp.Expr = _ONE
     shift: int = 0
+    tail: list[int] = dataclasses.field(default_factory=list)
 
 
 def _sub(
@@ -144,13 +146,15 @@ def _split(
     values: Mapping[str, int],
     step: str,
     offset: str | None = None,
+    ends: bool = False,
 ) -> _Split:
     """The exposed successor at ``k = 0`` split into the side at ``k = 0`` and the copy, and
     the copies at ``k = 0 .. P - 1`` (with ``offset``, at ``k = 0`` and offset ``0 .. P - 1``),
     P the least period of the copies (each ``k`` raised by ``shift = 1`` when the exposed
     successor at ``k = 0`` is the copy alone); raises
     :class:`PathSumUnsupported` when the copy meets the rest off its link-in ports or has no
-    period up to :data:`MAX_PERIOD`."""
+    period up to :data:`MAX_PERIOD`. With ``ends``, the copy also meets the rest at its link-out
+    ports, wired to the base's tail ports (``tail``, their base boundary positions)."""
 
     from archytaszx.semantics.check import instantiate
 
@@ -187,17 +191,36 @@ def _split(
             inside, end = (wire.a, wire.b) if a_in else (wire.b, wire.a)
             cut[inside] = end
     met = sorted(cut, key=PortRef.sort_key)
-    if met == sorted(p_ports, key=PortRef.sort_key) and met != sorted(
-        q_ports, key=PortRef.sort_key
-    ):
-        q_ports, p_ports = p_ports, q_ports
-    if met != sorted(q_ports, key=PortRef.sort_key):
-        raise PathSumUnsupported("the copy meets the rest off its link ports")
+    if ends:
+        if met != sorted([*q_ports, *p_ports], key=PortRef.sort_key) or offset is not None:
+            raise PathSumUnsupported("the copy meets the rest off its two link sides")
+        x1 = instantiate(exposed, at(1))
+        on_base = {
+            (w.a if w.a.node_id in copy_ids else w.b): (w.b if w.a.node_id in copy_ids else w.a)
+            for w in x1.wires
+            if (w.a.node_id in copy_ids) != (w.b.node_id in copy_ids)
+        }
+
+        def to_base(ports: list[PortRef]) -> bool:
+            return all(q in on_base and on_base[q].node_id in base_ids for q in ports)
+
+        if to_base(q_ports) and not to_base(p_ports):
+            q_ports, p_ports = p_ports, q_ports
+        elif not (to_base(p_ports) and not to_base(q_ports)):
+            raise PathSumUnsupported("the two-ended chain has no tail side")
+    else:
+        if met == sorted(p_ports, key=PortRef.sort_key) and met != sorted(
+            q_ports, key=PortRef.sort_key
+        ):
+            q_ports, p_ports = p_ports, q_ports
+        if met != sorted(q_ports, key=PortRef.sort_key):
+            raise PathSumUnsupported("the copy meets the rest off its link ports")
     far = [cut[q] for q in q_ports]
+    tail_far = [cut[p] for p in p_ports] if ends else []
     b_outs = [r for r in x0.boundary_outputs if r.node_id in base_ids]
     b_ins = [r for r in x0.boundary_inputs if r.node_id in base_ids]
-    b_outs += [r for r in far if r.direction is Direction.OUTPUT]
-    b_ins += [r for r in far if r.direction is Direction.INPUT]
+    b_outs += [r for r in (*far, *tail_far) if r.direction is Direction.OUTPUT]
+    b_ins += [r for r in (*far, *tail_far) if r.direction is Direction.INPUT]
     base = _sub(x0, base_ids, b_outs, b_ins)
     base.set_scalar(instantiate(family, at(0)).scalar)
 
@@ -209,6 +232,9 @@ def _split(
         c_ins = [r for r in xj.boundary_inputs if r.node_id in copy_ids]
         c_outs += [q for q in q_ports if q.direction is Direction.OUTPUT]
         c_ins += [q for q in q_ports if q.direction is Direction.INPUT]
+        if ends:
+            c_outs += [q for q in p_ports if q.direction is Direction.OUTPUT]
+            c_ins += [q for q in p_ports if q.direction is Direction.INPUT]
         copy = _sub(xj, copy_ids, c_outs, c_ins)
         here = instantiate(family, at(j) if env is None else env).scalar.to_sympy()
         if here == 0:
@@ -265,6 +291,7 @@ def _split(
         [c_bnd.index(p) for p in p_ports],
         ratio,
         shift,
+        [b_bnd.index(r) for r in tail_far],
     )
 
 
@@ -548,7 +575,8 @@ def _bodies(
     except PathSumUnsupported:
         if atoms:
             raise
-        return _sym_bodies(pairs, names), [], True, {}
+        bodies = _sym_bodies(pairs, names)
+        return bodies, bodies[0].ph_tab, True, {}
 
 
 _SYM_MAIN_RE = re.compile(r"^theorem main\s*:\s*\n\s*Equal E (.*) N0 (.*) N1 :=", re.MULTILINE)
@@ -580,6 +608,53 @@ SYM_LEMMAS = [
 """Lemmas carrying a symbolic export's equation over plain nodes of dimension and phase index 0
 into the chain environment ``E`` of constant dimension."""
 
+SYM_PH_LEMMAS = [
+    "theorem symEnvP {E' : Env} {s t : ℂ} {A B : Net} (h : Equal E' s A t B) (d : ℕ)",
+    "    (hd : ∀ x, E.dimv x = d) (hd' : E'.dimv 0 = d) (hl : ∀ p ∈ E'.labs, p.2 = 0)",
+    "    (hph : E'.phase = E.phase)",
+    "    (hk : ∀ n ∈ A.nodes ++ B.nodes, n.plainKind = true ∧ n.dim = 0) :",
+    "    Equal E s A t B :=",
+    "  Equal.env h (fun x => by simp only [labDim]; rw [lkz _ hl, hd, hd'])",
+    "    (fun n hn => by",
+    "      obtain ⟨h1, h2⟩ := hk n hn",
+    "      exact ⟨h1, by rw [h2, hd, hd'], by rw [hph]⟩)",
+    "",
+]
+"""The lemma carrying a symbolic export's equation over plain nodes of dimension index 0 into
+the chain environment ``E`` whose phase vectors are that export's."""
+
+_SYM_PHI_RE = re.compile(r"^  \| (\d+) => fun (\w+) => (.*)$")
+_SYM_STEP_RE = re.compile(r"if k = (\d+) then \(\((\d+) : ℝ\) / (\d+)\)")
+
+
+def _sym_phases(source: str, d: int) -> list[tuple[str, int]]:
+    """The phase vector bodies of a symbolic export's ``Φ`` at indices 1, 2, ..., as turn
+    tables over ``d``; raises :class:`PathSumUnsupported` on another form."""
+    lines = source.splitlines()
+    start = lines.index("noncomputable def Φ  : ℕ → ℕ → ℝ")
+    rows: dict[int, list[int]] = {}
+    for line in lines[start + 1 :]:
+        if line.startswith("  | _ =>"):
+            break
+        m = _SYM_PHI_RE.match(line)
+        if m is None:
+            raise PathSumUnsupported(f"a phase vector of another form: {line}")
+        tab = [0] * d
+        steps = _SYM_STEP_RE.findall(m[3])
+        for k, num, den in steps:
+            if (int(num) * d) % int(den) or int(k) >= d:
+                raise PathSumUnsupported("a phase vector off the dimension's turns")
+            tab[int(k)] = int(num) * d // int(den)
+        if not steps and m[3] != "0":
+            raise PathSumUnsupported(f"a phase vector of another form: {line}")
+        rows[int(m[1])] = tab
+    if rows.get(0, [0]) != [0] * d and 0 in rows:
+        raise PathSumUnsupported("phase index 0 is not the zero vector")
+    return [
+        (f"(({rows.get(i, [0] * d)} : List ℕ).getD v 0 : ℕ)", d)
+        for i in range(1, max(rows, default=0) + 1)
+    ]
+
 
 def _one_dim(diagram: Diagram) -> int:
     """The one concrete dimension of every leg of ``diagram``; raises
@@ -604,14 +679,32 @@ def _sym_bodies(pairs: Sequence[tuple[Diagram, Diagram]], names: Sequence[str]) 
 
     out: list[NetBody] = []
     pre: list[str] = []
-    for i, ((a, b), name) in enumerate(zip(pairs, names, strict=True)):
+    sources: list[str] = []
+    for a, b in pairs:
         d = _one_dim(a)
         if _one_dim(b) != d:
             raise PathSumUnsupported("the pair has no one dimension")
         try:
-            source = lean_sym.export_symbolic(a, b, "main")
+            sources.append(lean_sym.export_symbolic(a, b, "main"))
         except Exception as exc:
             raise PathSumUnsupported(f"no symbolic export: {exc}") from exc
+    phased = [
+        i
+        for i, src in enumerate(sources)
+        if any(
+            m[5] != "0"
+            for ln in src.splitlines()
+            if ln.startswith(("def N0 ", "def N1 "))
+            for m in _NODE_RE.finditer(ln)
+        )
+    ]
+    if len(phased) > 1:
+        raise PathSumUnsupported("more than one symbolic pair carries phases")
+    phi = f"ArchytasZX.Export.S{phased[0]}" if phased else ""
+    extra = f", {phi}.Φ" if phi else ""
+    for i, ((a, _b), name) in enumerate(zip(pairs, names, strict=True)):
+        d = _one_dim(a)
+        source = sources[i]
         stated = _SYM_MAIN_RE.search(source)
         nets = [
             next((ln for ln in source.splitlines() if ln.startswith(f"def N{t} : Net := ")), "")
@@ -630,13 +723,25 @@ def _sym_bodies(pairs: Sequence[tuple[Diagram, Diagram]], names: Sequence[str]) 
             f"def NR : Net := {lit[1]}",
             "",
             f"theorem {name} : Equal E ({stated[1]}) NL ({stated[2]}) NR :=",
-            f"  symEnv {ns}.main {d} (fun _ => rfl) rfl (by simp only [{ns}.E]; decide)",
-            f"    (by funext v; simp [{ns}.E, {ns}.Φ, E, Φ]) (by decide)",
+            *(
+                [
+                    f"  symEnvP {ns}.main {d} (fun _ => rfl) rfl (by simp only [{ns}.E]; decide)",
+                    "    rfl (by decide)",
+                ]
+                if phased == [i]
+                else [
+                    f"  symEnv {ns}.main {d} (fun _ => rfl) rfl (by simp only [{ns}.E]; decide)",
+                    f"    (by funext v; simp [{ns}.E, {ns}.Φ, E, Φ{extra}]) (by decide)",
+                ]
+            ),
             "",
         ]
         labels = _labels(_parse_net(lines, "L")) | _labels(_parse_net(lines, "R"))
         out.append(NetBody(lines, dict.fromkeys(sorted(labels), 0), stated[1], stated[2], d))
     out[0].pre = pre
+    if phased:
+        out[0].phi = phi
+        out[0].ph_tab = _sym_phases(sources[phased[0]], out[0].m)
     return out
 
 
@@ -733,7 +838,71 @@ def export_chain(
     exposed_x, copy_oth = peeled
     sp_o = _split(exposed, own_k, copy_own, vals, step, offset)
     sp_x = _split(exposed_x, other_k, copy_oth, vals, step, offset)
-    if (sp_o.base_cut, sp_o.copy_in, sp_o.copy_out) != (sp_x.base_cut, sp_x.copy_in, sp_x.copy_out):
+    side = "start" if data["side"] is InductionSide.START else "goal"
+    other = "goal" if side == "start" else "start"
+    return _export_splits(sp_o, sp_x, families, step, vals, checks, name, side, other, offset)
+
+
+def export_ends(
+    left: Diagram,
+    right: Diagram,
+    values: Mapping[str, int] | None = None,
+    name: str = "main",
+    checks: Sequence[int] = (2,),
+) -> str:
+    """Lean 4 source proving, for every ``k``, that two families, each a chain box of one link
+    hung between two outside nodes, are equal as ``endsNet`` families (ArchytasZX/ChainEnds.lean):
+    the base pair and one period of copy pairs by path sums, ``ends_equal`` for every ``k``,
+    the identity at the top dropped by ``Equal.dropLink`` and the instances at each ``k`` of
+    ``checks`` linked as in :func:`export_chain`; raises :class:`PathSumUnsupported` outside
+    that class."""
+    from archytaszx.diagram.bangbox import Mult
+    from archytaszx.semantics.induction import _peel_step_index, rename_multiplicity
+
+    vals = dict(values or {})
+    splits = []
+    steps = set()
+    for fam in (left, right):
+        if len(fam.bang_boxes) != 1:
+            raise PathSumUnsupported("a side has no single chain box")
+        (box,) = fam.bang_boxes.values()
+        names = {str(x) for x in box.multiplicity.free_symbols}
+        if len(names) != 1 or len(box.links) != 1:
+            raise PathSumUnsupported("the chain box has no single index or link")
+        (step,) = names
+        steps.add(step)
+        peeled = _peel_step_index(rename_multiplicity(fam, step, Mult(step) + 1), step)
+        if peeled is None:
+            raise PathSumUnsupported("a side's chain box does not peel")
+        splits.append(_split(peeled[0], fam, peeled[1], vals, step, ends=True))
+    if len(steps) != 1:
+        raise PathSumUnsupported("the two sides' boxes have different indices")
+    return _export_splits(
+        splits[0], splits[1], (left, right), steps.pop(), vals, checks, name, "left", "right", None
+    )
+
+
+def _export_splits(
+    sp_o: _Split,
+    sp_x: _Split,
+    families: tuple[Diagram, Diagram],
+    step: str,
+    vals: Mapping[str, int],
+    checks: Sequence[int],
+    name: str,
+    side: str,
+    other: str,
+    offset: str | None,
+) -> str:
+    """The Lean source of :func:`export_chain` and :func:`export_ends` from the two sides'
+    splits."""
+    ends = bool(sp_o.tail)
+    if (sp_o.base_cut, sp_o.copy_in, sp_o.copy_out, sp_o.tail) != (
+        sp_x.base_cut,
+        sp_x.copy_in,
+        sp_x.copy_out,
+        sp_x.tail,
+    ):
         raise PathSumUnsupported("the two sides' cut and link positions differ")
     if sp_o.shift != sp_x.shift or any(k < sp_o.shift for k in checks):
         raise PathSumUnsupported("the two sides' chains start at different k")
@@ -771,8 +940,6 @@ def export_chain(
         for x in internal:
             tgt[x] = W + x
         pis.append(_relabel(set(range(n_copy)) | set(internal), tgt))
-    side = "start" if data["side"] is InductionSide.START else "goal"
-    other = "goal" if side == "start" else "start"
     sc = _scalars()
 
     def model(diagram: Diagram) -> sp.Expr:
@@ -810,8 +977,15 @@ def export_chain(
             mixed,
             r_model,
             sp_o.shift,
+            ends_tl,
         )
 
+    if ends and (mixed or offset is not None or len(cut) != 1):
+        raise PathSumUnsupported("a two-ended chain over mixed dimensions, offset or many links")
+    ends_tl: tuple[list[int], int] | None = None
+    if ends:
+        b_nodes = _parse_net(base.lines, "L")[0]
+        ends_tl = (list(sp_o.tail), b_nodes[0][3] if b_nodes else 0)
     if mixed and sp_o.shift:
         raise PathSumUnsupported("a chain over mixed wire dimensions starts past k = 0")
     if mixed:
@@ -823,7 +997,7 @@ def export_chain(
     sym = bool(base.pre)
     lines = [
         "import ArchytasZX.PathSumQuditNet" if qudit else "import ArchytasZX.PathSumNetW",
-        "import ArchytasZX.ChainInduct",
+        "import ArchytasZX.ChainEnds" if ends else "import ArchytasZX.ChainInduct",
         *(["import ArchytasZX"] if sym else []),
         "",
         "/-!",
@@ -848,10 +1022,11 @@ def export_chain(
             if qudit and not sym
             else []
         ),
-        *net_env(phases, labs, dims, base.m, coefs),
+        *_phi_alias(net_env(phases, labs, dims, base.m, coefs), base.phi),
         "theorem hD : ∀ x y, labDim E x = labDim E y := fun _ _ => rfl",
         "",
         *(SYM_LEMMAS if sym else []),
+        *(SYM_PH_LEMMAS if base.phi else []),
         "namespace Base",
         "",
         *base.lines,
@@ -863,6 +1038,7 @@ def export_chain(
     lines += [
         f"def W : ℕ := {W}",
         f"def cut : List ℕ := {cut}",
+        *([f"def tl : List ℕ := {ends_tl[0]}", f"def dz : ℕ := {ends_tl[1]}"] if ends_tl else []),
         *(f"def πC{j} : List (ℕ × ℕ) := {pi}" for j, pi in enumerate(pis)),
         "",
         "def cOt : List Net := ["
@@ -915,7 +1091,18 @@ def export_chain(
         "  perIdx_all cXt _ (fun c => copyOK W cut c = true) (by decide) (by decide)",
         "",
     ]
-    if offset is None:
+    if ends_tl:
+        lines += [
+            f"/-- The {side} and {other} two-ended families agree at every `k`. -/",
+            "theorem main : ∀ k, Equal E",
+            f"    (({base.s_l}) * ∏ i ∈ Finset.range k, aO i) (endsNet W cut tl dz Base.NL cO k)",
+            f"    (({base.s_r}) * ∏ i ∈ Finset.range k, aX i)",
+            "    (endsNet W cut tl dz Base.NR cX k) :=",
+            "  ends_equal E W cut tl dz _ _ _ _ hD (by decide) hcO (by decide) hcX (by decide)",
+            "    (by decide) _ _ _ _ Base.baseEq copyEq",
+            "",
+        ]
+    elif offset is None:
         lines += [
             f"/-- The {side} and {other} families agree at every `k`. -/",
             "theorem main : ∀ k, Equal E",
@@ -942,6 +1129,15 @@ def export_chain(
         ]
     lines += [*links(), f"end {ns}", ""]
     return "\n".join(lines)
+
+
+def _phi_alias(env: list[str], phi: str) -> list[str]:
+    """``env`` with its ``Φ`` replaced by ``phi``'s when ``phi`` is not empty."""
+    if not phi:
+        return env
+    start = env.index("noncomputable def Φ : ℕ → ℕ → ℝ")
+    end = env.index("", start)
+    return [*env[:start], f"noncomputable def Φ : ℕ → ℕ → ℝ := {phi}.Φ", *env[end:]]
 
 
 def _scaled(split: _Split, j: int) -> Diagram:
@@ -1150,6 +1346,7 @@ def _link_lines(
     mixed: bool = False,
     ratio: sp.Expr = _ONE,
     shift: int = 0,
+    ends: tuple[list[int], int] | None = None,
 ) -> list[str]:
     """For each ``k`` of ``checks``: both sides' instances at ``k`` (the chain networks at
     ``k - shift``) as networks DL, DR, the
@@ -1158,7 +1355,9 @@ def _link_lines(
     scalar at ``k`` equal to its instance's (scalL, scalR) and inst (the two instances equal
     under their own scalars); with ``offset``, the chain networks at offset 0; with ``mixed``,
     the base shifted by ``_BASE``, DR's wires labelled from ``1 << 17`` and both instances
-    over ``EK`` (their labels' digit counts, then ``lvEnv E W C B k``'s)."""
+    over ``EK`` (their labels' digit counts, then ``lvEnv E W C B k``'s); with ``ends`` (the
+    tail labels and the identity's dimension index), the ``endsNet`` networks C0L, C0R, their
+    top identity dropped (hKL, hKR)."""
     from archytaszx.semantics.check import instantiate
 
     sc = _scalars()
@@ -1173,6 +1372,7 @@ def _link_lines(
         lv = k - shift
         texts: list[tuple[str, list[tuple[int, int]], str]] = []
         chains: list[str] = []
+        opened: list[NetT] = []
         scal: list[tuple[str, str, str, sp.Expr]] = []
         digits: dict[int, int] = {}
         for (tag, fam), (m_base, m_copies) in zip(
@@ -1191,6 +1391,26 @@ def _link_lines(
                 lv,
                 offset,
             )
+            if ends is not None:
+                a, b = cut[0] + lv * W, ends[0][0]
+                kept = [x for x in chain[2] if x not in (a, b)]
+                opened.append(
+                    ([(".I", (a,), (b,), ends[1], 0), *chain[0]], [a, b, *chain[1]], kept)
+                )
+                chain = (
+                    [
+                        (
+                            kd,
+                            tuple(b if x == a else x for x in o),
+                            tuple(b if x == a else x for x in i),
+                            d,
+                            ph,
+                        )
+                        for kd, o, i, d, ph in chain[0]
+                    ],
+                    [b, *chain[1]],
+                    kept,
+                )
             inst_d = instantiate(fam, {step: k, **values})
             wire_base = 1 << 17 if mixed and tag == "R" else None
             inst, summed, nb = _instance_net(inst_d, phases, qudit, m, wire_base)
@@ -1242,6 +1462,21 @@ def _link_lines(
         if not mixed:
             for tag, net in zip(("L", "R"), chains, strict=True):
                 out += [f"def C{tag} : Net := {net}", ""]
+            for tag, net0 in zip(("L", "R") if opened else (), opened, strict=True):
+                a, b = net0[1][0], net0[1][1]
+                c0 = f"C0{tag}"
+                out += [
+                    f"def {c0} : Net := {_chain_text(net0)}",
+                    "",
+                    f"theorem hK{tag} : Equal E 1 {c0} 1 C{tag} := by",
+                    f"  have h := Equal.dropLink E {c0}.nodes.tail {c0}.int.tail.tail {c0}.bnd",
+                    f"    {a} {b} dz rfl (le_of_eq rfl) (by decide)",
+                    f"  rwa [show (⟨⟨.I, [{a}], [{b}], dz, 0⟩ :: {c0}.nodes.tail, {a} :: {b} ::",
+                    f"      {c0}.int.tail.tail, {c0}.bnd⟩ : Net) = {c0} by decide,",
+                    f"    show (⟨{c0}.nodes.tail.map (Node.rename (swapTo {a} {b})), {b} ::",
+                    f"      {c0}.int.tail.tail, {c0}.bnd⟩ : Net) = C{tag} by decide] at h",
+                    "",
+                ]
 
         def family_of(c: str, k: int = k) -> str:
             return f"(fun j => {c} (0 + {k} - 1 - j))" if offset else c
@@ -1256,7 +1491,13 @@ def _link_lines(
             ("R", f"{bases[1]} {family_of('cX')}"),
         ):
             chain_k = f"(chainNet W cut {fam_net} {lv}).mapL (ren π{tag})"
-            if not mixed:
+            if ends is not None:
+                out += [
+                    f"theorem hC{tag} : endsNet W cut tl dz {fam_net} {lv} = C0{tag} := by decide",
+                    "",
+                ]
+                chain_k = f"C{tag}.mapL (ren π{tag})"
+            elif not mixed:
                 out += [
                     f"theorem hC{tag} : chainNet W cut {fam_net} {lv} = C{tag} := by decide",
                     "",
@@ -1288,6 +1529,7 @@ def _link_lines(
             mapped = [
                 f"  have m := {main_k}",
                 "  rw [hCL, hCR] at m",
+                *(["  have m := m.close hKL hKR"] if ends is not None else []),
                 "  have h := Equal.mapL2 E (ren πL) (ren πR)",
                 "    (ren_injective πL (by decide) (by decide))",
                 "    (ren_injective πR (by decide) (by decide)) (fun _ => hD _ _)",
