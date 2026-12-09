@@ -2953,7 +2953,12 @@ class _Refuter:
         `ELIM_CHUNK` entry sums each."""
         p = self.p
         head = f"elimR {p} {dim} {l} {fs} {new} = true"
-        if ELIM_DESCENT and (ins is None or self.desc_cost(scope, ins, l) is not None):
+        combo = ins is not None and any(id(f) in self.__dict__.get("_combo_fac", ()) for f in ins)
+        if (
+            ELIM_DESCENT
+            and not combo
+            and (ins is None or self.desc_cost(scope, ins, l) is not None)
+        ):
             text = (
                 f"set_option maxHeartbeats 0 in\ntheorem {name} : {head} :=\n"
                 f"  elimT_ok {p} {dim} {l} {fs} {new} (by decide +kernel)"

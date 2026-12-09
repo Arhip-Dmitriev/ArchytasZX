@@ -2379,4 +2379,125 @@ theorem leafL_leafS (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) 
   rw [hA]
   exact (htab _ (Nat.mod_lt _ hd)).symm ▸ rfl
 
+/-! ## Z steps -/
+
+/-- The constraints `d ∣ e_i + (d - 1) e_0` of a Z spider's legs `e_0, e_1, …`. -/
+def zcons (bs : List (ℕ × LX)) (d : ℕ) (n : Node) : List (ℕ × LX) :=
+  match nlegs n with
+  | [] => []
+  | x :: xs => xs.map fun y => (d, .add (texpr bs y) (.mul (d - 1) (texpr bs x)))
+
+/-- A Z step on the node `n`, the others `ns'`: zero phases, at least one leg, each leg
+expression reading labels of `R` or `U` and below the dimension. -/
+def zOK (S : Shape) (P : ℕ → ℕ → ℕ × List ℤ) (U R : List ℕ) (st : SSt) (n : Node)
+    (ns' : List Node) : Bool :=
+  n.kind == .Z && decide (0 < S.dimv n.dim) &&
+    (List.range (S.dimv n.dim)).all (fun k => (P n.ph k).1 == 0) && !(nlegs n).isEmpty &&
+    (nlegs n).all (fun x => (texpr st.bs x).vars.all (fun y => R.contains y || U.contains y) &&
+      decide ((texpr st.bs x).ub S.dim < S.dimv n.dim)) && st.ns.isPerm (n :: ns')
+
+/-- The state after a Z step: the node replaced by its leg constraints. -/
+def zapply (S : Shape) (n : Node) (ns' : List Node) (st : SSt) : SSt :=
+  ⟨st.bs, ns', st.cs ++ zcons st.bs (S.dimv n.dim) n, st.c⟩
+
+theorem dvd_zleg (d u v : ℕ) (hu : u < d) (hv : v < d) : d ∣ u + (d - 1) * v ↔ u = v := by
+  have hd : 0 < d := by omega
+  have key : u + (d - 1) * v + v = u + d * v := by
+    obtain ⟨e, rfl⟩ : ∃ e, d = e + 1 := ⟨d - 1, by omega⟩
+    simp only [Nat.add_sub_cancel]; ring
+  constructor
+  · intro h
+    have h1 : (u + (d - 1) * v + v) % d = v % d := by
+      rw [Nat.add_mod, Nat.mod_eq_zero_of_dvd h, zero_add, Nat.mod_mod]
+    rw [key, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hu, Nat.mod_eq_of_lt hv] at h1
+    exact h1
+  · rintro rfl
+    refine ⟨u, ?_⟩
+    have : u + (d - 1) * u + u = d * u + u := by rw [key]; ring
+    omega
+
+theorem prod_ite_eq (p : ℕ) (v : ℕ) : ∀ rest : List ℕ,
+    (rest.map fun u => if u = v then (1 : ZMod p) else 0).prod =
+      if rest.all (· == v) then 1 else 0
+  | [] => by simp
+  | u :: rest => by
+    rw [List.map_cons, List.prod_cons, prod_ite_eq p v rest]
+    by_cases h : u = v <;> simp [h]
+
+theorem valZ0_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (τ : ℕ → ℕ) (outs ins : List ℕ) (dim ph x : ℕ) (xs : List ℕ) (hL : outs ++ ins = x :: xs)
+    (hx : τ x < S.dimv dim) (hP : (P ph (τ x)).1 = 0) :
+    tmv p w (valW S M P C τ ⟨.Z, outs, ins, dim, ph⟩) =
+      (xs.map fun y => if τ y = τ x then (1 : ZMod p) else 0).prod := by
+  have hb : isBS ⟨.Z, outs, ins, dim, ph⟩ = false := rfl
+  simp only [valW, hb, Bool.false_eq_true, ite_false, tensorW, tensorT]
+  rw [← List.map_append, hL, ← tZQ_eq, List.map_cons]
+  have := prod_ite_eq p (τ x) (xs.map τ)
+  rw [List.map_map] at this
+  simp only [Function.comp_def] at this
+  rw [this]
+  by_cases h : (xs.map τ).all (· == τ x) = true
+  · simp [tZQ, h, hx, tmv, hP]
+  · simp only [tZQ, Bool.and_eq_true, decide_eq_true_eq]
+    rw [ite_eq_right_iff.2 (fun h' => absurd h'.1 h), ite_eq_right_iff.2 (fun h' => absurd h' h)]
+    simp [tmv]
+
+theorem zstep_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U R : List ℕ) (st : SSt) (n : Node) (ns' : List Node)
+    (h : zOK S P U R st n ns' = true) (τ : ℕ → ℕ)
+    (hτ : ∀ x, (x ∈ R ∨ x ∈ U) → τ x < S.dim x) :
+    sval S M P C p w st τ = sval S M P C p w (zapply S n ns' st) τ := by
+  simp only [zOK, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.isPerm_iff,
+    List.all_eq_true, Bool.or_eq_true, List.contains_iff_mem, List.mem_range,
+    Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
+  obtain ⟨⟨⟨⟨⟨hZ, hd⟩, hP⟩, hne⟩, hlegs⟩, hperm⟩ := h
+  obtain ⟨kind, outs, ins, dim, ph⟩ := n
+  simp only at hZ hd hP
+  subst hZ
+  have hlt : ∀ y ∈ outs ++ ins, tval st.bs τ y < S.dimv dim := by
+    intro y hy
+    obtain ⟨hv, hub⟩ := hlegs y (by simpa [nlegs] using hy)
+    have := LX.eval_le_ub S.dim τ (texpr st.bs y) fun z hz => hτ z (hv z hz)
+    exact lt_of_le_of_lt this hub
+  cases hL : outs ++ ins with
+  | nil => exact absurd (by simpa [nlegs] using hL) hne
+  | cons x xs =>
+    have hx := hlt x (by rw [hL]; simp)
+    have hval := valZ0_eq S M P C p w (tval st.bs τ) outs ins dim ph x xs hL hx (hP _ hx)
+    unfold sval zapply
+    rw [(hperm.map _).prod_eq, List.map_cons, List.prod_cons, hval]
+    have hz : zcons st.bs (S.dimv dim) ⟨.Z, outs, ins, dim, ph⟩ =
+        xs.map fun y => (S.dimv dim, LX.add (texpr st.bs y) (.mul (S.dimv dim - 1) (texpr st.bs x))) := by
+      simp only [zcons, nlegs, hL]
+    have hc : (xs.map fun y => if tval st.bs τ y = tval st.bs τ x then (1 : ZMod p) else 0).prod =
+        ((zcons st.bs (S.dimv dim) ⟨.Z, outs, ins, dim, ph⟩).map fun q => cval p q τ).prod := by
+      rw [hz, List.map_map]
+      congr 1
+      apply List.map_congr_left
+      intro y hy
+      simp only [Function.comp_apply, cval, LX.eval]
+      have hy' := hlt y (by rw [hL]; simp [hy])
+      unfold tval at hy' hx ⊢
+      by_cases e : (texpr st.bs y).eval τ = (texpr st.bs x).eval τ
+      · rw [if_pos e]; exact (if_pos ((dvd_zleg _ _ _ hy' hx).2 e)).symm
+      · rw [if_neg e]; exact (if_neg fun h' => e ((dvd_zleg _ _ _ hy' hx).1 h')).symm
+    rw [hc]
+    simp only [List.map_append, List.prod_append]
+    ring
+
+/-- A Z step over sums. -/
+theorem sym_zstep (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U R : List ℕ) (st st' : SSt) (n : Node) (ns' : List Node) (σ : ℕ → ℕ)
+    (hU : ∀ x ∈ U, σ x < S.dim x) (h : zOK S P U R st n ns' = true)
+    (hst : zapply S n ns' st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R (sval S M P C p w st') σ := by
+  subst hst
+  apply sumR_congr
+  intro τ hτ hr
+  apply zstep_pt S M P C p w U R st n ns' h τ
+  intro x hx
+  by_cases hm : x ∈ R
+  · exact hr x hm
+  · rw [hτ x hm]; exact hU x (hx.resolve_left hm)
+
 end ArchytasZX

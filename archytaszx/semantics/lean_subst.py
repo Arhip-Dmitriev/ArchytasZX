@@ -266,6 +266,7 @@ class Plan:
     final: Any
     value: int
     net: LNet | None = None
+    combos: dict[int, tuple[Ex, int, list[int]]] = field(default_factory=dict)
 
 
 def _legs(net: LNet, i: int) -> list[int]:
@@ -666,7 +667,88 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
         steps.append(step)
         states.append(st)
         frees.append(list(free))
-    return _finish(refuter, net, sigma, st, states, frees, steps, free)
+    if xbig:
+        for zstep, zst in _zsteps(refuter, net, sigma, st, free, bset):
+            st = zst
+            steps.append(zstep)
+            states.append(st)
+            frees.append(list(free))
+        u0 = set(net.bnd)
+
+        def worst(s: State) -> int:
+            scs = [
+                [v for x in _legs(net, i) for v in vars_(lnorm(s.texpr(x), u0, sigma))]
+                for i in s.ns
+            ]
+            scs += [vars_(lnorm(e, u0, sigma)) for _, e in s.cs]
+            return int(max([math.prod(d(x) for x in set(sc)) for sc in scs] + [1]))
+
+        def dapply(s: State, l: int, e: Ex) -> State:
+            return State(
+                [
+                    (l, lnorm(e, pu, psig)),
+                    *((a, lnorm(subst(v, l, e), pu, psig)) for a, v in s.bs),
+                ],
+                list(s.ns),
+                [(nq, lnorm(subst(v, l, e), pu, psig)) for nq, v in s.cs],
+                s.c,
+            )
+
+        while len(steps) < MAX_SYM_STEPS:
+            best: tuple[int, int, tuple[Any, ...], State] | None = None
+            for q in st.cs:
+                for l in dict.fromkeys(vars_(q[1])):
+                    ge = dok(st, l, ("cn", q))
+                    if ge is None:
+                        continue
+                    s2 = dapply(st, l, ge)
+                    w = worst(s2)
+                    if best is None or w < best[0]:
+                        best = (w, l, ("D", l, ("cn", q), ge), s2)
+            if best is None:
+                break
+            _, l, dstep, st = best
+            free.remove(l)
+            fset.discard(l)
+            steps.append(dstep)
+            states.append(st)
+            frees.append(list(free))
+    return _finish(refuter, net, sigma, st, states, frees, steps, free, xbig)
+
+
+def _zsteps(
+    refuter: Any,
+    net: LNet,
+    sigma: Mapping[int, int],
+    st: State,
+    free: list[int],
+    bset: set[int],
+) -> list[tuple[tuple[Any, ...], State]]:
+    """Mirror of `zOK` and `zapply` on each Z node with zero phases whose residue table is
+    above `MAX_TABLE`, in order."""
+    d = refuter.labdim
+    u = set(net.bnd)
+    ok = set(free) | bset
+    out = []
+    for i in list(st.ns):
+        n = net.nodes[i]
+        dn = refuter.dimv(n.dim)
+        legs = _legs(net, i)
+        if n.kind != "Z" or dn <= 0 or not legs:
+            continue
+        if any(refuter.P(n.ph, k)[0] for k in range(dn)):
+            continue
+        es = [st.texpr(x) for x in legs]
+        if any(x not in ok for e in es for x in vars_(e)) or any(ub(e, d) >= dn for e in es):
+            continue
+        sc = dict.fromkeys(x for e in es for x in vars_(lnorm(e, u, sigma)))
+        if math.prod(d(x) for x in sc) <= refuter.MAX_TABLE:
+            continue
+        rest = [j for j in st.ns if j != i]
+        new = [(dn, ("add", e, ("mul", dn - 1, es[0]))) for e in es[1:]]
+        st = State(list(st.bs), rest, [*st.cs, *new], st.c)
+        out.append((("Z", i, rest), st))
+    return out
 
 
 def _xexpr(st: State, n: Any, d: int) -> Ex:
@@ -688,9 +770,11 @@ def _finish(
     frees: list[list[int]],
     steps: list[tuple[Any, ...]],
     free: list[int],
+    xbig: bool = False,
 ) -> Plan:
     """The residue tables of the last state over the labels left, a mirror of `leafS`,
-    `leafQ` and `kleaf`, and their elimination."""
+    `leafQ` and `kleaf`, and their elimination; with ``xbig`` an X node above `MAX_TABLE`
+    whose labels share its dimension a mirror of `leafL`."""
     d = refuter.labdim
     p = refuter.p
     u = set(net.bnd)
@@ -723,7 +807,30 @@ def _finish(
     scopes = [sc for sc, _ in by_scope.values()]
     cscopes: list[tuple[int, ...]] = []
     leaves = []
-    for sc, g in by_scope.values():
+    combos: dict[int, tuple[Ex, int, list[int]]] = {}
+    for gi, (sc, g) in enumerate(by_scope.values()):
+        n0 = net.nodes[g[0]]
+        dn = refuter.dimv(n0.dim)
+        if (
+            xbig
+            and n0.kind == "X"
+            and dn > 0
+            and refuter.M % dn == 0
+            and math.prod(d(x) for x in sc) > refuter.MAX_TABLE
+            and all(d(x) == dn for x in sc)
+        ):
+            ce = lnorm(_xexpr(st, n0, dn), u, sigma)
+            tab = [refuter.tensor_res(n0.kind, dn, n0.ph, [s], []) for s in range(dn)]
+            combos[gi] = (ce, dn, tab)
+            dense = []
+            for idx in range(math.prod(d(x) for x in sc)):
+                tau: dict[int, int] = {}
+                rest = idx
+                for x in sc:
+                    tau[x], rest = rest % dn, rest // dn
+                dense.append(tab[ev(ce, tau.__getitem__) % dn])
+            leaves.append((tuple(sc), dense))
+            continue
         legs_of = [(net.nodes[i], [(x, st.texpr(x)) for x in _legs(net, i)]) for i in reversed(g)]
 
         def group_entry(at: Callable[[int], int], legs_of: list[Any] = legs_of) -> int:
@@ -744,8 +851,10 @@ def _finish(
         leaves.append(_reduce(sc, table(sc, cons_entry), d))
     leaves.append(((), [st.c % p]))
     plan = refuter.res_sorted(*refuter.res_eliminate(leaves, free))
+    if combos:
+        refuter.__dict__["_combo_fac"] = {id(plan[0][gi]) for gi in combos}
     value = refuter.res_final(plan[2], sigma)
-    return Plan(states, frees, steps, plan[0], groups, scopes, cscopes, plan, value, net)
+    return Plan(states, frees, steps, plan[0], groups, scopes, cscopes, plan, value, net, combos)
 
 
 def _reduce(
@@ -774,8 +883,8 @@ def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int,
     k = 0
     while k < len(steps):
         b = k + 1
-        if pinned and steps[k][0] not in ("G", "XF"):
-            while b < len(steps) and steps[b][0] not in ("G", "XF") and b - k < RUN_STEPS:
+        if pinned and steps[k][0] not in ("G", "XF", "Z"):
+            while b < len(steps) and steps[b][0] not in ("G", "XF", "Z") and b - k < RUN_STEPS:
                 b += 1
         out.append((k, b))
         k = b
@@ -948,7 +1057,15 @@ def sym_decls(
         head = (
             f"sumR {dim} {tag}R{k} ({sv} {tag}s{k}) σ0 = sumR {dim} {tag}R{b} ({sv} {tag}s{b}) σ0"
         )
-        if pinned and step[0] not in ("G", "XF"):
+        if step[0] == "Z":
+            _, i, rest = step
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} : {head} :=\n"
+                f"  sym_zstep {shape} {M} Pt Ct {p} {w} {unbnd} {tag}R{k} {tag}s{k} {tag}s{k + 1} "
+                f"{tag}k{i} {rest_text(k, rest)} σ0 {tag}hU (by decide +kernel) (by decide +kernel)"
+            )
+            links.append(f"{tag}t{k}")
+        elif pinned and step[0] not in ("G", "XF"):
             run = ", ".join(_sstep_text(tag, st) for st in plan.steps[k:b])
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
@@ -1033,7 +1150,12 @@ def sym_decls(
         fss[i] = nat_list(fs)
         return fss[i]
 
+    for gi, (ce, dn, tab) in plan.combos.items():
+        fss[gi] = nat_list(fin[gi][0])
+        gen[gi] = f"linRT {fss[gi]} {text(ce)} {dn} {nat_list(tab)}"
     for gi, g in enumerate(plan.groups):
+        if gi in plan.combos:
+            continue
         fs = closed(gi, plan.scopes[gi])
         if fs is None:
             continue
@@ -1090,6 +1212,15 @@ def sym_decls(
             and bool(sc)
             and math.prod(ds) * (max(ds) - 1) // 2 > LEAF_WALK_MIN
         )
+        if gi in plan.combos:
+            ce, dn, tab = plan.combos[gi]
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {xt}L{gi} : leafS {args} {st_last}.bs "
+                f"{rest} = true :=\n  leafL_leafS {args} {st_last}.bs {tag}k{g[0]} "
+                f"{nat_list(sc)} {fss[gi]} {text(ce)} {dn} {nat_list(tab)} (by decide +kernel)"
+            )
+            lemmas.append(f"{xt}L{gi}")
+            continue
         how = (
             f"V {args} {st_last}.bs {xt}bt {xt}btE {rest} {hss[gi]} {ess[gi]} (by decide +kernel) "
             f"{fss.get(gi)} rfl"
