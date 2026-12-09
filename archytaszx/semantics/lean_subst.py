@@ -423,7 +423,19 @@ def _fleg(st: State, net: LNet, i: int, l: int) -> Ex | None:
 
 
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
-    """The substitution contraction of ``net`` at the boundary assignment ``sigma``."""
+    """The substitution contraction of ``net`` at the boundary assignment ``sigma``; when a
+    residue table is too large, again with an X step for every phase-free X node whose dense
+    table is above `MAX_TABLE`."""
+    try:
+        return _sym_plan(refuter, net, sigma, False)
+    except NetUnsupported as exc:
+        if "too large after substitution" not in str(exc):
+            raise
+        return _sym_plan(refuter, net, sigma, True)
+
+
+def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> Plan:
+    """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`."""
     d = refuter.labdim
     dimv = refuter.dimv
     p, m = refuter.p, refuter.M
@@ -442,7 +454,8 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         dn = dimv(n.dim)
         if _head(n.kind) != "X" or dn <= 0 or m % dn:
             continue
-        if (dn <= MAX_XSTEP) != pinned:
+        big = xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE
+        if (dn <= MAX_XSTEP) != pinned and not big:
             continue
         if any(refuter.P(n.ph, k)[0] for k in range(dn)):
             continue
