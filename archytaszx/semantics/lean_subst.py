@@ -387,6 +387,35 @@ def _gsolve(n: int, e: Ex, l: int, d: Callable[[int], int]) -> Ex | None:
     return ("mod", r, n) if k == 1 else ("mod", ("mul", k, r), n)
 
 
+def lin_m(e: Ex, n: int, l: int) -> tuple[int, Ex]:
+    """Mirror of `LX.linM`."""
+    h = e[0]
+    if h == "v":
+        return (1, ("c", 0)) if e[1] == l else (0, e)
+    if h == "add":
+        ca, ra = lin_m(e[1], n, l)
+        cb, rb = lin_m(e[2], n, l)
+        return ca + cb, ("add", ra, rb)
+    if h == "mul":
+        ca, ra = lin_m(e[2], n, l)
+        return int(e[1]) * ca, ("mul", e[1], ra)
+    if h == "mod" and n and e[2] % n == 0:
+        return lin_m(e[1], n, l)
+    if h == "neg" and n and e[2] % n == 0 and e[2] > 0:
+        ca, ra = lin_m(e[1], n, l)
+        return (e[2] - 1) * ca, ("mul", e[2] - 1, ra)
+    return 0, e
+
+
+def _gsolve_m(n: int, e: Ex, l: int, d: Callable[[int], int]) -> Ex | None:
+    """Mirror of `gsolveM`."""
+    c, r = lin_m(e, n, l)
+    k = ninv(n, c)
+    if n != d(l) or n == 0 or (c * k + 1) % n:
+        return None
+    return ("mod", r, n) if k == 1 else ("mod", ("mul", k, r), n)
+
+
 def _solve(
     st: State,
     net: LNet,
@@ -667,8 +696,9 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
         steps.append(step)
         states.append(st)
         frees.append(list(free))
-    if xbig:
-        for zstep, zst in _zsteps(refuter, net, sigma, st, free, bset):
+    zsts = _zsteps(refuter, net, sigma, st, free, bset) if xbig else []
+    if zsts:
+        for zstep, zst in zsts:
             st = zst
             steps.append(zstep)
             states.append(st)
@@ -694,17 +724,29 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
                 s.c,
             )
 
+        def dokm(s: State, l: int, q: tuple[int, Ex]) -> Ex | None:
+            if l not in fset or s.bound(l):
+                return None
+            e = _gsolve_m(q[0], q[1], l, d)
+            if e is None or l in vars_(e):
+                return None
+            if any(x not in fset and x not in bset for x in vars_(e)):
+                return None
+            return None if ub(e, d) >= d(l) else e
+
         while len(steps) < MAX_SYM_STEPS:
             best: tuple[int, int, tuple[Any, ...], State] | None = None
             for q in st.cs:
                 for l in dict.fromkeys(vars_(q[1])):
-                    ge = dok(st, l, ("cn", q))
-                    if ge is None:
-                        continue
-                    s2 = dapply(st, l, ge)
-                    w = worst(s2)
-                    if best is None or w < best[0]:
-                        best = (w, l, ("D", l, ("cn", q), ge), s2)
+                    for kind in ("D", "DM"):
+                        ge = dok(st, l, ("cn", q)) if kind == "D" else dokm(st, l, q)
+                        if ge is None:
+                            continue
+                        s2 = dapply(st, l, ge)
+                        w = worst(s2)
+                        if best is None or w < best[0]:
+                            src = ("cn", q) if kind == "D" else q
+                            best = (w, l, (kind, l, src, ge), s2)
             if best is None:
                 break
             _, l, dstep, st = best
@@ -848,6 +890,24 @@ def _finish(
 
         sc = scope_of([e])
         cscopes.append(sc)
+        if (
+            xbig
+            and nq > 0
+            and math.prod(d(x) for x in sc) > refuter.MAX_TABLE
+            and all(d(x) == nq for x in sc)
+        ):
+            ce = lnorm(e, u, sigma)
+            tab = [1] + [0] * (nq - 1)
+            combos[len(groups) + len(cscopes) - 1] = (ce, nq, tab)
+            dense = []
+            for idx in range(math.prod(d(x) for x in sc)):
+                qtau: dict[int, int] = {}
+                rest = idx
+                for x in sc:
+                    qtau[x], rest = rest % nq, rest // nq
+                dense.append(tab[ev(ce, qtau.__getitem__) % nq])
+            leaves.append((tuple(sc), dense))
+            continue
         leaves.append(_reduce(sc, table(sc, cons_entry), d))
     leaves.append(((), [st.c % p]))
     plan = refuter.res_sorted(*refuter.res_eliminate(leaves, free))
@@ -883,8 +943,10 @@ def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int,
     k = 0
     while k < len(steps):
         b = k + 1
-        if pinned and steps[k][0] not in ("G", "XF", "Z"):
-            while b < len(steps) and steps[b][0] not in ("G", "XF", "Z") and b - k < RUN_STEPS:
+        if pinned and steps[k][0] not in ("G", "XF", "Z", "DM"):
+            while (
+                b < len(steps) and steps[b][0] not in ("G", "XF", "Z", "DM") and b - k < RUN_STEPS
+            ):
                 b += 1
         out.append((k, b))
         k = b
@@ -1057,7 +1119,17 @@ def sym_decls(
         head = (
             f"sumR {dim} {tag}R{k} ({sv} {tag}s{k}) σ0 = sumR {dim} {tag}R{b} ({sv} {tag}s{b}) σ0"
         )
-        if step[0] == "Z":
+        if step[0] == "DM":
+            _, l, q, e = step
+            lemma, hur = ("sym_dstepMU", "(by decide +kernel) ") if pinned else ("sym_dstepM", "")
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} : {head} :=\n"
+                f"  {lemma} {shape} {M} Pt Ct {p} {w} {unbnd} {tag}R{k} {tag}R{k + 1} "
+                f"{tag}s{k} {tag}s{k + 1} {l} ({q[0]}, {text(q[1])}) {text(e)} σ0 {tag}hU "
+                f"{hur}(by decide +kernel) (by decide +kernel) (by decide +kernel)"
+            )
+            links.append(f"{tag}t{k}")
+        elif step[0] == "Z":
             _, i, rest = step
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} : {head} :=\n"
@@ -1153,6 +1225,7 @@ def sym_decls(
     for gi, (ce, dn, tab) in plan.combos.items():
         fss[gi] = nat_list(fin[gi][0])
         gen[gi] = f"linRT {fss[gi]} {text(ce)} {dn} {nat_list(tab)}"
+        ess[gi] = text(ce)
     for gi, g in enumerate(plan.groups):
         if gi in plan.combos:
             continue
@@ -1171,6 +1244,8 @@ def sym_decls(
             f"{fs}) {fs} []"
         )
     for qi, (nq, e) in enumerate(css):
+        if nl + qi in plan.combos:
+            continue
         fs = closed(nl + qi, plan.cscopes[qi])
         if fs is None:
             continue
@@ -1240,6 +1315,13 @@ def sym_decls(
             if nl + qi in gen
             else " by decide +kernel"
         )
+        if nl + qi in plan.combos:
+            qtab = nat_list(plan.combos[nl + qi][2])
+            pf = (
+                f"\n  leafQL_leafQ {p} {dim} {unbnd} σ0 ({nq}, {text(e)}) "
+                f"{nat_list(plan.cscopes[qi])} {fss[nl + qi]} {ess[nl + qi]} {qtab} "
+                "(by decide +kernel)"
+            )
         out.append(
             f"set_option maxHeartbeats 0 in\ntheorem {xt}Q{qi} : leafQ {p} {q} = true :={pf}"
         )

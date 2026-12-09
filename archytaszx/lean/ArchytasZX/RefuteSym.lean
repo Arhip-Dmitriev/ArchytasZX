@@ -2500,4 +2500,186 @@ theorem sym_zstep (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
   · exact hr x hm
   · rw [hτ x hm]; exact hU x (hx.resolve_left hm)
 
+/-! ## Delta steps from constraints solved mod their modulus -/
+
+/-- `(c, r)` with `e ≡ c * l + r` mod `N`, reading `x % k` as `x` and `negN k x` as
+`(k - 1) * x` when `N ∣ k`. -/
+def LX.linM (N l : ℕ) : LX → ℕ × LX
+  | .v x => if x = l then (1, .c 0) else (0, .v x)
+  | .add a b => ((a.linM N l).1 + (b.linM N l).1, .add (a.linM N l).2 (b.linM N l).2)
+  | .mul k a => (k * (a.linM N l).1, .mul k (a.linM N l).2)
+  | .mod a k => if k % N = 0 then a.linM N l else (0, .mod a k)
+  | .neg a k => if k % N = 0 ∧ 0 < k then ((k - 1) * (a.linM N l).1, .mul (k - 1) (a.linM N l).2)
+      else (0, .neg a k)
+  | e => (0, e)
+
+theorem LX.linM_eval (N l : ℕ) (τ : ℕ → ℕ) (e : LX) :
+    ((e.eval τ : ℕ) : ZMod N) = (((e.linM N l).1 * τ l + (e.linM N l).2.eval τ : ℕ) : ZMod N) := by
+  induction e with
+  | v x =>
+    by_cases h : x = l
+    · subst h; simp [LX.linM, LX.eval]
+    · simp [LX.linM, LX.eval, h]
+  | c k => simp [LX.linM, LX.eval]
+  | add a b iha ihb =>
+    simp only [LX.linM, LX.eval]; push_cast at iha ihb ⊢; rw [iha, ihb]; ring
+  | mul k a ih =>
+    simp only [LX.linM, LX.eval]; push_cast at ih ⊢; rw [ih]; ring
+  | div a k _ => simp [LX.linM]
+  | mod a k ih =>
+    simp only [LX.linM]
+    split_ifs with hk
+    · rw [← ih, LX.eval, ZMod.natCast_eq_natCast_iff', Nat.mod_mod_of_dvd _ (Nat.dvd_of_mod_eq_zero hk)]
+    · simp
+  | neg a k ih =>
+    simp only [LX.linM]
+    split_ifs with hk
+    · obtain ⟨hk, hk0⟩ := hk
+      have hNk : ((k : ℕ) : ZMod N) = 0 := (ZMod.natCast_eq_zero_iff _ _).2 (Nat.dvd_of_mod_eq_zero hk)
+      have hm : ∀ x : ℕ, ((x % k : ℕ) : ZMod N) = (x : ZMod N) := fun x => by
+        rw [ZMod.natCast_eq_natCast_iff', Nat.mod_mod_of_dvd _ (Nat.dvd_of_mod_eq_zero hk)]
+      have hle : a.eval τ % k ≤ k := (Nat.mod_lt _ hk0).le
+      simp only [LX.eval]
+      unfold negN
+      rw [hm, Nat.cast_sub hle, hm, hNk]
+      push_cast at ih ⊢
+      rw [ih, Nat.cast_sub (by omega : 1 ≤ k), hNk]
+      ring
+    · simp
+
+/-- The value `l` takes where `N ∣ e` holds, `e` linear in `l` mod `N` with a unit
+coefficient. -/
+def gsolveM (D : ℕ → ℕ) (l N : ℕ) (e : LX) : Option LX :=
+  if N = D l ∧ ((e.linM N l).1 * ninv N (e.linM N l).1 + 1) % N = 0 then
+    some (if ninv N (e.linM N l).1 = 1 then .mod (e.linM N l).2 N
+      else .mod (.mul (ninv N (e.linM N l).1) (e.linM N l).2) N)
+  else none
+
+theorem gsolveM_sound (D : ℕ → ℕ) (l N : ℕ) (e e' : LX) (h : gsolveM D l N e = some e')
+    (τ : ℕ → ℕ) (hl : τ l < D l) (hd : N ∣ e.eval τ) : τ l = e'.eval τ := by
+  unfold gsolveM at h
+  split_ifs at h with hc h1 <;> simp only [Option.some.injEq] at h <;> subst h
+  all_goals
+    obtain ⟨hN, hck⟩ := hc
+    have hd' : N ∣ (e.linM N l).1 * τ l + (e.linM N l).2.eval τ := by
+      rw [← ZMod.natCast_eq_zero_iff, ← LX.linM_eval]
+      exact (ZMod.natCast_eq_zero_iff _ _).2 hd
+    have := lin_solve N _ _ _ _ (by rw [hN]; exact hl) hck hd'
+  · rw [h1, one_mul] at this
+    simpa only [LX.eval] using this
+  · simpa only [LX.eval] using this
+
+/-- A delta step on `l` from the constraint `q` solved mod its modulus, giving `e`. -/
+def dOKM (D : ℕ → ℕ) (U R : List ℕ) (st : SSt) (l : ℕ) (q : ℕ × LX) (e : LX) : Bool :=
+  R.contains l && blook st.bs l == none && st.cs.contains q && gsolveM D l q.1 q.2 == some e &&
+    !e.vars.contains l && e.vars.all (fun x => R.contains x || U.contains x) &&
+    decide (e.ub D < D l)
+
+theorem dstepM_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (D : ℕ → ℕ) (U R : List ℕ) (st : SSt) (l : ℕ) (q : ℕ × LX) (e : LX)
+    (h : dOKM D U R st l q e = true) (τ : ℕ → ℕ)
+    (hτ : ∀ x, (x ∈ R ∨ x ∈ U) → x ≠ l → τ x < D x) :
+    ∑ j ∈ range (D l), sval S M P C p w st (Function.update τ l j) =
+      sval S M P C p w (dapply l e st) τ := by
+  simp only [dOKM, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.all_eq_true,
+    Bool.or_eq_true, List.contains_iff_mem, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨_, hfree⟩, hin⟩, hsolve⟩, hnl⟩, hvars⟩, hub⟩ := h
+  have hnl' : l ∉ e.vars := by simpa using hnl
+  have hj0lt : e.eval τ < D l := by
+    have := LX.eval_le_ub D τ e fun x hx => by
+      have hxl : x ≠ l := fun h' => hnl' (h' ▸ hx)
+      exact hτ x (hvars x hx) hxl
+    omega
+  rw [Finset.sum_eq_single (e.eval τ)]
+  · have hT := tval_step st.bs l e hfree τ
+    simp only [sval, dapply, tval_bnz, List.map_map, Function.comp_def, hT, cval, LX.nz_eval,
+      LX.eval_subst]
+  · intro j hj hne
+    apply sval_zero S M P C p w st (.cn q) (by simpa [sin] using hin)
+    simp only [sfac, cval]
+    split_ifs with hd
+    · exfalso
+      have := gsolveM_sound D l q.1 q.2 e hsolve (Function.update τ l j)
+        (by simpa using Finset.mem_range.1 hj) hd
+      rw [Function.update_self, LX.eval_update τ l j e hnl'] at this
+      exact hne this
+    · rfl
+  · intro h; exact absurd (Finset.mem_range.2 hj0lt) h
+
+/-- A modular delta step over sums. -/
+theorem sym_dstepM (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U R R' : List ℕ) (st st' : SSt) (l : ℕ) (q : ℕ × LX) (e : LX) (σ : ℕ → ℕ)
+    (hU : ∀ x ∈ U, σ x < S.dim x) (hR : R.Perm (R' ++ [l]))
+    (h : dOKM S.dim U R st l q e = true) (hst : dapply l e st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ := by
+  subst hst
+  apply sumR_step S.dim p _ _ R R' l σ hR
+  intro τ hτ hr
+  apply dstepM_pt S M P C p w S.dim U R st l q e h τ
+  intro x hx hxl
+  by_cases hm : x ∈ R'
+  · exact hr x hm
+  · rw [hτ x hm]
+    rcases hx with hx | hx
+    · have := hR.subset hx
+      simp only [List.mem_append, List.mem_singleton] at this
+      rcases this with h' | h'
+      · exact absurd h' hm
+      · exact absurd h' hxl
+    · exact hU x hx
+
+/-- A modular delta step over sums, the bindings pinned on the labels `U` outside `R`. -/
+theorem sym_dstepMU (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U R R' : List ℕ) (st st' : SSt) (l : ℕ) (q : ℕ × LX) (e : LX) (σ : ℕ → ℕ)
+    (hU : ∀ x ∈ U, σ x < S.dim x) (hUR : U.all (fun x => !R.contains x) = true)
+    (hR : R.Perm (R' ++ [l]))
+    (h : dOKM S.dim U R st l q e = true) (hst : dapplyU U σ l e st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ := by
+  subst hst
+  simp only [List.all_eq_true, Bool.not_eq_true'] at hUR
+  have hUR' : ∀ y ∈ U, y ∉ R := fun y hy => by simpa using hUR y hy
+  apply sumR_step S.dim p _ _ R R' l σ hR
+  intro τ hτ hr
+  have hUτ : ∀ y ∈ U, τ y = σ y := fun y hy =>
+    hτ y fun h' => hUR' y hy (hR.symm.subset (List.mem_append_left _ h'))
+  rw [sval_dapplyU S M P C p w U σ τ hUτ]
+  apply dstepM_pt S M P C p w S.dim U R st l q e h τ
+  intro x hx hxl
+  by_cases hm : x ∈ R'
+  · exact hr x hm
+  · rw [hτ x hm]
+    rcases hx with hx | hx
+    · have := hR.subset hx
+      simp only [List.mem_append, List.mem_singleton] at this
+      rcases this with h' | h'
+      · exact absurd h' hm
+      · exact absurd h' hxl
+    · exact hU x hx
+
+/-! ## Combination constraint leaves -/
+
+/-- A constraint `q` whose expression under the bindings is `e`, `F`'s labels `sc'` among `sc` of
+dimension `N = q.1`, `tab` one at `0` and zero below `N` elsewhere. -/
+def leafQL (D : ℕ → ℕ) (U : List ℕ) (σ : ℕ → ℕ) (q : ℕ × LX) (sc sc' : List ℕ) (e : LX)
+    (tab : List ℕ) : Bool :=
+  decide (0 < q.1) && sc'.all (fun x => sc.contains x && D x == q.1) && q.2.norm U σ == e &&
+    e.vars.all (sc'.contains ·) && e.vars.all (sc.contains ·) &&
+    (List.range q.1).all fun s => tab.getD s 0 == if s = 0 then 1 else 0
+
+theorem leafQL_leafQ (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (σ : ℕ → ℕ) (q : ℕ × LX)
+    (sc sc' : List ℕ) (e : LX) (tab : List ℕ) (h : leafQL D U σ q sc sc' e tab = true) :
+    leafQ p D U σ q sc ⟨sc', linRT sc' e q.1 tab⟩ = true := by
+  simp only [leafQL, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+    List.contains_iff_mem, List.mem_range] at h
+  obtain ⟨⟨⟨⟨⟨hN, hsc⟩, he⟩, hev⟩, hes⟩, htab⟩ := h
+  subst he
+  simp only [leafQ, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, beq_iff_eq]
+  refine ⟨⟨fun x hx => (hsc x hx).1, hes⟩, fun τ hτ => ?_⟩
+  have hτd : ∀ y ∈ sc', τ y < q.1 := fun y hy =>
+    (hsc y hy).2 ▸ assigns_lt D sc τ hτ y (hsc y hy).1
+  rw [linRT_get sc' _ q.1 tab τ hev hτd, htab _ (Nat.mod_lt _ hN)]
+  by_cases hd : q.1 ∣ (q.2.norm U σ).eval τ
+  · rw [if_pos hd, if_pos (Nat.mod_eq_zero_of_dvd hd)]
+  · rw [if_neg hd, if_neg fun h0 => hd (Nat.dvd_of_mod_eq_zero h0)]
+
 end ArchytasZX
