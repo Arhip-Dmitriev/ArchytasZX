@@ -873,6 +873,35 @@ def _finish(
                 dense.append(tab[ev(ce, tau.__getitem__) % dn])
             leaves.append((tuple(sc), dense))
             continue
+        if (
+            xbig
+            and n0.kind == "F"
+            and len(n0.outs) == 1
+            and len(n0.ins) == 1
+            and dn > 0
+            and refuter.M % dn == 0
+            and math.prod(d(x) for x in sc) > refuter.MAX_TABLE
+            and all(d(x) == dn for x in sc)
+        ):
+            e1 = lnorm(st.texpr(n0.outs[0]), u, sigma)
+            e2 = lnorm(st.texpr(n0.ins[0]), u, sigma)
+            ftab = [
+                refuter.tensor_res(n0.kind, dn, n0.ph, [a], [b])
+                for a in range(dn)
+                for b in range(dn)
+            ]
+            combos[gi] = (("pair", e1, e2), dn, ftab)
+            fdense = []
+            for idx in range(math.prod(d(x) for x in sc)):
+                ftau: dict[int, int] = {}
+                rest = idx
+                for x in sc:
+                    ftau[x], rest = rest % dn, rest // dn
+                fdense.append(
+                    ftab[ev(e1, ftau.__getitem__) % dn * dn + ev(e2, ftau.__getitem__) % dn]
+                )
+            leaves.append((tuple(sc), fdense))
+            continue
         legs_of = [(net.nodes[i], [(x, st.texpr(x)) for x in _legs(net, i)]) for i in reversed(g)]
 
         def group_entry(at: Callable[[int], int], legs_of: list[Any] = legs_of) -> int:
@@ -1224,6 +1253,9 @@ def sym_decls(
 
     for gi, (ce, dn, tab) in plan.combos.items():
         fss[gi] = nat_list(fin[gi][0])
+        if ce[0] == "pair":
+            gen[gi] = f"lin2RT {fss[gi]} {text(ce[1])} {text(ce[2])} {dn} {nat_list(tab)}"
+            continue
         gen[gi] = f"linRT {fss[gi]} {text(ce)} {dn} {nat_list(tab)}"
         ess[gi] = text(ce)
     for gi, g in enumerate(plan.groups):
@@ -1289,10 +1321,16 @@ def sym_decls(
         )
         if gi in plan.combos:
             ce, dn, tab = plan.combos[gi]
+            how = (
+                f"leafF_leafS {args} {st_last}.bs {tag}k{g[0]} {nat_list(sc)} {fss[gi]} "
+                f"{text(ce[1])} {text(ce[2])} {dn} {nat_list(tab)}"
+                if ce[0] == "pair"
+                else f"leafL_leafS {args} {st_last}.bs {tag}k{g[0]} {nat_list(sc)} {fss[gi]} "
+                f"{text(ce)} {dn} {nat_list(tab)}"
+            )
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {xt}L{gi} : leafS {args} {st_last}.bs "
-                f"{rest} = true :=\n  leafL_leafS {args} {st_last}.bs {tag}k{g[0]} "
-                f"{nat_list(sc)} {fss[gi]} {text(ce)} {dn} {nat_list(tab)} (by decide +kernel)"
+                f"{rest} = true :=\n  {how} (by decide +kernel)"
             )
             lemmas.append(f"{xt}L{gi}")
             continue

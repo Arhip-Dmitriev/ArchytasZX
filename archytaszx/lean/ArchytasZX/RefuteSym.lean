@@ -2682,4 +2682,88 @@ theorem leafQL_leafQ (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (σ : ℕ → �
   · rw [if_pos hd, if_pos (Nat.mod_eq_zero_of_dvd hd)]
   · rw [if_neg hd, if_neg fun h0 => hd (Nat.dvd_of_mod_eq_zero h0)]
 
+/-! ## Fourier combination leaves -/
+
+/-- The table over `sc` whose entry is `tab` at `(a mod d) * d + b mod d` for the values `a`, `b`
+of `e₁`, `e₂`. -/
+def lin2RT (sc : List ℕ) (e₁ e₂ : LX) (d : ℕ) (tab : List ℕ) : RT :=
+  fnRT d (fun ρ => tab.getD (e₁.eval ρ % d * d + e₂.eval ρ % d) 0) sc fun _ => 0
+
+theorem lin2RT_get (sc : List ℕ) (e₁ e₂ : LX) (d : ℕ) (tab : List ℕ) (τ : ℕ → ℕ)
+    (hv₁ : ∀ y ∈ e₁.vars, y ∈ sc) (hv₂ : ∀ y ∈ e₂.vars, y ∈ sc) (hτ : ∀ y ∈ sc, τ y < d) :
+    (RFac.mk sc (lin2RT sc e₁ e₂ d tab)).at τ =
+      tab.getD (e₁.eval τ % d * d + e₂.eval τ % d) 0 := by
+  simp only [RFac.at, lin2RT]
+  rw [fnRT_get d _ sc _ τ hτ, LX.eval_congr _ τ e₁ fun y hy => by simp [hv₁ y hy],
+    LX.eval_congr _ τ e₂ fun y hy => by simp [hv₂ y hy]]
+
+theorem tF_comb (p w M d a b : ℕ) (hM : M % d = 0) :
+    tmN p w M [(1, M / d * (a * b), [])] = tmN p w M [(1, M / d * (a % d * (b % d)), [])] := by
+  obtain ⟨q, hq⟩ := Nat.dvd_of_mod_eq_zero hM
+  rw [tmN_eq_g, tmN_eq_g]
+  congr 1
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, Prod.mk.injEq, true_and, and_true]
+  rcases Nat.eq_zero_or_pos d with hd | hd
+  · subst hd; simp at hq; subst hq; simp
+  have hMd : M / d = q := by rw [hq, Nat.mul_div_cancel_left _ hd]
+  rw [hMd, hq, Nat.mul_comm d q, Nat.mul_mod_mul_left, Nat.mul_mod_mul_left, Nat.mul_mod a b,
+    Nat.mul_mod (a % d) (b % d), Nat.mod_mod, Nat.mod_mod]
+
+/-- A single Fourier box `n` of dimension `d`, its labels in `sc`, `F`'s labels `sc'` among them
+of dimension `d`, `e₁`, `e₂` its output and input legs under the bindings, and `tab` its
+residue at `a * d + b` for each `a, b < d`. -/
+def leafF (S : Shape) (M : ℕ) (p w : ℕ) (U : List ℕ) (σ : ℕ → ℕ) (bs : List (ℕ × LX))
+    (n : Node) (sc sc' : List ℕ) (e₁ e₂ : LX) (d : ℕ) (tab : List ℕ) : Bool :=
+  match n.outs, n.ins with
+  | [o], [i] =>
+    n.kind == .F && S.dimv n.dim == d && decide (0 < d) && M % d == 0 &&
+      sc'.all (fun x => sc.contains x && S.dim x == d) &&
+      (texpr bs o).norm U σ == e₁ && (texpr bs i).norm U σ == e₂ &&
+      e₁.vars.all (sc'.contains ·) && e₂.vars.all (sc'.contains ·) &&
+      (nlegs n).all (fun x => ((texpr bs x).norm U σ).vars.all (sc.contains ·)) &&
+      tab == (List.range (d * d)).map (fun k => tmN p w M [(1, M / d * (k / d * (k % d)), [])] * 1 % p)
+  | _, _ => false
+
+theorem tabF_get (p w M d : ℕ) (tab : List ℕ)
+    (h : tab = (List.range (d * d)).map (fun k => tmN p w M [(1, M / d * (k / d * (k % d)), [])] * 1 % p))
+    (a b : ℕ) (ha : a < d) (hb : b < d) :
+    tab.getD (a * d + b) 0 = tmN p w M [(1, M / d * (a * b), [])] * 1 % p := by
+  have hd : 0 < d := lt_of_le_of_lt (Nat.zero_le _) ha
+  have hk : a * d + b < d * d := by
+    calc a * d + b < a * d + d := by omega
+      _ = (a + 1) * d := by ring
+      _ ≤ d * d := Nat.mul_le_mul_right _ ha
+  have hq : (a * d + b) / d = a := by
+    rw [Nat.add_comm, Nat.add_mul_div_right _ _ hd, Nat.div_eq_of_lt hb, Nat.zero_add]
+  have hr : (a * d + b) % d = b := by
+    rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hb]
+  subst h
+  rw [List.getD_eq_getElem _ _ (by simpa using hk)]
+  simp [hq, hr]
+
+theorem leafF_leafS (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (bs : List (ℕ × LX)) (n : Node) (sc sc' : List ℕ) (e₁ e₂ : LX)
+    (d : ℕ) (tab : List ℕ) (h : leafF S M p w U σ bs n sc sc' e₁ e₂ d tab = true) :
+    leafS S M P C p w U σ bs [n] sc ⟨sc', lin2RT sc' e₁ e₂ d tab⟩ = true := by
+  obtain ⟨kind, outs, ins, dim, ph⟩ := n
+  unfold leafF at h
+  match outs, ins, h with
+  | [o], [i], h =>
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+    List.contains_iff_mem] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hF, hdim⟩, hd⟩, hM⟩, hsc⟩, he₁⟩, he₂⟩, hv₁⟩, hv₂⟩, hlv⟩, htab⟩ := h
+  have htab := tabF_get p w M _ tab htab
+  subst hF hdim he₁ he₂
+  simp only [leafS, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, beq_iff_eq,
+    List.mem_singleton, forall_eq]
+  refine ⟨⟨fun x hx => (hsc x hx).1, hlv⟩, fun τ hτ => ?_⟩
+  have hτd : ∀ y ∈ sc', τ y < S.dimv dim := fun y hy =>
+    (hsc y hy).2 ▸ assigns_lt S.dim sc τ hτ y (hsc y hy).1
+  rw [lin2RT_get sc' _ _ _ tab τ hv₁ hv₂ hτd]
+  simp only [List.map_cons, List.map_nil, List.foldr_cons, List.foldr_nil]
+  rw [valQ_eq]
+  show _ = tmN p w M [(1, M / S.dimv dim * (((texpr bs o).norm U σ).eval τ *
+    ((texpr bs i).norm U σ).eval τ), [])] * 1 % p
+  rw [tF_comb p w M _ _ _ hM, htab _ _ (Nat.mod_lt _ hd) (Nat.mod_lt _ hd)]
+
 end ArchytasZX
