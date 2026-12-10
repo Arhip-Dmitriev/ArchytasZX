@@ -23,8 +23,25 @@ namespace ArchytasZX.CuccChain
 
 open ArchytasZX ArchytasZX.PSem ArchytasZX.CuccCell Finset
 
+/-- A phase table entry in eighths of a turn. -/
+noncomputable def phF (t : List ℕ) : ℕ → ℝ := fun v => ((t.getD v 0 : ℕ) : ℝ) / ((8 : ℕ) : ℝ)
+
+/-- The cell's phase tables by index. -/
+def cellT (p : ℕ) : List ℕ := ([[], [0, 7], [0, 1], [0, 7], [0, 1], [0, 1], [0, 1], [0, 7], [0, 7], [0, 1], [0, 7], [0, 1], [0, 1], [0, 1], [0, 7], [0, 7], [0, 1], [0, 7], [0, 1], [0, 1], [0, 1], [0, 7], [0, 7], [0, 1], [0, 7], [0, 1], [0, 1], [0, 1], [0, 7]] : List (List ℕ)).getD p []
+
+theorem phF_of (k : ℕ) (hk : 0 < k) (t t' : List ℕ) (h : t'.map (· * k) = t) :
+    (fun v => ((t.getD v 0 : ℕ) : ℝ) / ((8 * k : ℕ) : ℝ)) = phF t' := by
+  funext v
+  subst h
+  simp only [phF, List.getD_eq_getElem?_getD, List.getElem?_map]
+  cases t'[v]? <;> simp; field_simp
+
+theorem cellT_phi (p : ℕ) (hp : p ≤ 28) : phF (cellT p) = Φ p := by
+  interval_cases p <;> rfl
+
 /-- The chain environment: every label of dimension `2`. -/
-noncomputable def E2 : Env := { dimv := fun k => if k = 0 then 2 else Δ k, phase := Φ, labs := [] }
+noncomputable def E2 : Env :=
+  { dimv := fun k => if k = 0 then 2 else Δ k, phase := fun p => phF (cellT p), labs := [] }
 
 theorem labDim_E2 (x : ℕ) : labDim E2 x = 2 := rfl
 
@@ -74,7 +91,8 @@ theorem sumOver_congrD (D D' : ℕ → ℕ) (ls : List ℕ) (hD : ∀ x ∈ ls, 
     rw [hD l List.mem_cons_self]
     exact Finset.sum_congr rfl fun j _ => ih (fun x hx => hD x (List.mem_cons_of_mem _ hx)) _
 
-theorem NL_ok : NL.nodes.all (fun n => n.plainKind && n.dim == 1) = true := by decide +kernel
+theorem NL_ok : NL.nodes.all (fun n => n.plainKind && n.dim == 1 && decide (n.ph ≤ 28)) = true := by
+  decide +kernel
 
 theorem NL_int : NL.int.all (fun x => labDim E x == 2) = true := by decide +kernel
 

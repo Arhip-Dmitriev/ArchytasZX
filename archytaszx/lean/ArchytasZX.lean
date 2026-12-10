@@ -102,6 +102,8 @@ import ArchytasZX.ChainEval
 import ArchytasZX.CellEval
 import ArchytasZX.CuccCell
 import ArchytasZX.CuccChain
+import ArchytasZX.CuccSpec
+import ArchytasZX.CuccInst
 import ArchytasZX.ChainFan
 import ArchytasZX.ChainEnds
 import ArchytasZX.ChainLink
