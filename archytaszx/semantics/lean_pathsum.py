@@ -2600,7 +2600,10 @@ def export_net(left: Diagram, right: Diagram, name: str = "main", diagrams: bool
         f"end {ns}",
         "",
     ]
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    from archytaszx.semantics import lean_cucc
+
+    return lean_cucc.rewrite(text) or text
 
 
 def _export_quarter_net(left: Diagram, right: Diagram, name: str, diagrams: bool = False) -> str:

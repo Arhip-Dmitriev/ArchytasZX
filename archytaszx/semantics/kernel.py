@@ -2582,8 +2582,13 @@ def _lean(
             source = lean_net.export(theorem, name, describe)
         except (lean_net.NetUnsupported, ScalarUnsupported):
             pass
-        if source is not None and "\naxiom unproved_" not in source:
+        if source is not None and (
+            "\naxiom unproved_" not in source or "CuccInst.inst_main" in source
+        ):
             return source
+        cucc = _cucc_net(theorem.lhs, theorem.rhs, name)
+        if cucc is not None:
+            return cucc
         try:
             return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
         except (lean_net.NetUnsupported, ScalarUnsupported):
@@ -2808,6 +2813,24 @@ def diagram_level(source: str) -> bool:
     return re.search(r"\bDEqual\w*\b", stmt) is not None
 
 
+def _cucc_net(x: Diagram, y: Diagram, name: str = "main") -> str | None:
+    """The path-sum network export of ``x = y`` when it is a cuccaro instance proof
+    (:mod:`~archytaszx.semantics.lean_cucc`), else None."""
+    from archytaszx.algebra.pathsum import PathSumError
+    from archytaszx.semantics.lean_pathsum import export_net
+
+    ports = len(x.boundary_inputs) + len(x.boundary_outputs)
+    if ports % 4 != 1 or ports < 9:
+        return None
+    try:
+        source = export_net(x, y)
+    except (lean_net.NetUnsupported, ScalarUnsupported, PathSumError, ValueError):
+        return None
+    if "CuccInst.inst_main" not in source:
+        return None
+    return source if name == "main" else _renamed(source, name)
+
+
 def _semantic_pair(x: Diagram, y: Diagram, diagrams: bool = False) -> str | None:
     """Lean source whose theorem ``main`` proves ``x`` and ``y`` equal over their networks: the
     normaliser of symbolic sums, else the qubit or odd-prime path-sum network proof, with
@@ -2815,6 +2838,9 @@ def _semantic_pair(x: Diagram, y: Diagram, diagrams: bool = False) -> str | None
     from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics.lean_pathsum import export_net, export_qudit_net
 
+    first = None if diagrams else _cucc_net(x, y)
+    if first is not None:
+        return first
     builders: tuple[Callable[[], str], ...] = (
         lambda: lean_sym.export_symbolic(x, y, "main"),
         lambda: export_net(x, y, diagrams=diagrams),
