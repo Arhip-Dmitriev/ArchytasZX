@@ -156,3 +156,6 @@ import ArchytasZX.LinkedMerge
 import ArchytasZX.McxFam
 import ArchytasZX.McxTof2
 import ArchytasZX.McxTof
+import ArchytasZX.McxTofR2
+import ArchytasZX.McxTofR
+import ArchytasZX.McxEng
