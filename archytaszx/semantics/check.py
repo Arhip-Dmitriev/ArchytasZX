@@ -1336,6 +1336,19 @@ def _absorb_deltas(expr: sp.Expr) -> sp.Expr:
     return sp.Add(*(absorb(t) for t in sp.Add.make_args(expr)))
 
 
+@functools.lru_cache(maxsize=1 << 14)
+def _unit_shift(argument: sp.Expr) -> tuple[sp.Symbol, int] | None:
+    """``(x, r)`` when ``argument`` is ``x + r`` for one symbol ``x`` and an integer ``r``,
+    else None."""
+    free = sorted(argument.free_symbols, key=lambda x: str(x))
+    if len(free) != 1 or sp.expand(argument).coeff(free[0]) != 1:
+        return None
+    offset = sp.expand(argument - free[0])
+    if not offset.is_Integer:
+        return None
+    return free[0], int(offset)
+
+
 def _fold_residue_sets(expr: sp.Expr) -> sp.Expr:
     """``expr`` with each sum ``c [x + r_0] + ... + c [x + r_(m-1)]`` over all residues mod a
     concrete m replaced by ``c``, ``c`` possibly holding other deltas; groups taken in order of
@@ -1348,15 +1361,13 @@ def _fold_residue_sets(expr: sp.Expr) -> sp.Expr:
             if not isinstance(delta, ModDelta) or not delta.args[1].is_Integer:
                 continue
             argument, modulus = delta.args
-            free = sorted(argument.free_symbols, key=lambda x: str(x))
-            if len(free) != 1 or sp.expand(argument).coeff(free[0]) != 1:
+            shifted = _unit_shift(argument)
+            if shifted is None:
                 continue
-            offset = sp.expand(argument - free[0])
-            if not offset.is_Integer:
-                continue
+            symbol, offset = shifted
             rest = sp.Mul(*(f for f in factors if f is not delta))
-            groups.setdefault((rest, free[0], int(modulus)), {}).setdefault(
-                int(offset) % int(modulus), index
+            groups.setdefault((rest, symbol, int(modulus)), {}).setdefault(
+                offset % int(modulus), index
             )
     used: set[int] = set()
     out: list[sp.Expr] = []
@@ -1462,16 +1473,37 @@ def _lattice(
         found = _turns(f.args[0] / m, gens)
         if found is not None:
             gensets.append((found, m))
-    elements: list[_TurnPoly] = [{}]
+    return _lattice_of(tuple((_turn_key(g), m) for g, m in gensets))
+
+
+@functools.lru_cache(maxsize=1 << 12)
+def _lattice_of(
+    gensets: tuple[tuple[frozenset[tuple[tuple[int, ...], Fraction]], int], ...],
+) -> dict[frozenset[tuple[tuple[int, ...], Fraction]], _TurnPoly]:
+    """The :func:`_lattice` of the generators ``(g, m)``, in order of first appearance of
+    ``sum_j t_j g_j`` over ``(t_1, t_2, ...)`` lexicographic, duplicates dropped after each
+    generator."""
     size = 1
-    for g, m in gensets:
+    for _key, m in gensets:
         size *= m
         if size > _LATTICE_MAX:
             return {_turn_key({}): {}}
-        elements = [_combine(e, g, t) for e in elements for t in range(m)]
+    monomials = sorted({mono for key, _m in gensets for mono, _c in key})
+    den = math.lcm(1, *(c.denominator for key, _m in gensets for _mono, c in key))
+    zero = (0,) * len(monomials)
+    vectors: dict[tuple[int, ...], None] = {zero: None}
+    for key, m in gensets:
+        coeffs = dict(key)
+        g = [int(coeffs.get(mono, 0) * den) for mono in monomials]
+        step: dict[tuple[int, ...], None] = {}
+        for e in vectors:
+            for t in range(m):
+                step.setdefault(tuple((a + t * b) % den for a, b in zip(e, g, strict=True)))
+        vectors = step
     out: dict[frozenset[tuple[tuple[int, ...], Fraction]], _TurnPoly] = {}
-    for e in elements:
-        out.setdefault(_turn_key(e), e)
+    for v in vectors:
+        poly = {mono: Fraction(a, den) for mono, a in zip(monomials, v, strict=True) if a}
+        out[_turn_key(poly)] = poly
     return out
 
 
@@ -1498,6 +1530,20 @@ def _resum_orbits(expr: sp.Expr, gens: tuple[sp.Symbol, ...]) -> sp.Expr:
             continue
         out.extend(_orbits(coefficient, members, gens))
     return sp.Add(*out)
+
+
+def _orbit_order(
+    g: _TurnPoly,
+    bound: int,
+    lattice: dict[frozenset[tuple[tuple[int, ...], Fraction]], _TurnPoly],
+) -> int:
+    """The least ``r >= 2`` with ``r g`` in ``lattice``, ``bound`` the order of ``g`` mod 1;
+    searched over the divisors of ``bound``, 2 when ``g`` is in ``lattice``."""
+    if _turn_key(g) in lattice:
+        return 2
+    small = [r for r in range(2, math.isqrt(bound) + 1) if bound % r == 0]
+    divisors = small + [bound // r for r in reversed(small) if r * r != bound] + [bound]
+    return next(r for r in divisors if _turn_key(_combine({}, g, r)) in lattice)
 
 
 def _orbits(
@@ -1534,7 +1580,7 @@ def _orbits(
             bound = math.lcm(*(c.denominator for c in g.values()))
             if bound > _ORBIT_MAX:
                 continue
-            r = next(r for r in range(2, bound + 1) if _turn_key(_combine({}, g, r)) in lattice)
+            r = _orbit_order(g, bound, lattice)
             candidates.append((r, str(sorted(g.items())), g))
         candidates.sort(key=lambda c: (-c[0], c[1]))
         for r, _text, g in candidates:
