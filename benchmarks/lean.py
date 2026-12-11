@@ -336,6 +336,21 @@ def budget_mb(jobs: int | None = None) -> int:
     return plan(total_memory_mb(), n_jobs, slots(n_jobs))[1]
 
 
+def threads(jobs: int | None = None) -> int:
+    """Lean threads of one check: the CPUs this process may run on (SLURM_CPUS_PER_TASK,
+    else its affinity) over :func:`slots`, at least 1; BENCH_LEAN_THREADS overrides."""
+    fixed = _env_int("BENCH_LEAN_THREADS")
+    if fixed:
+        return max(1, fixed)
+    cpus = _env_int("SLURM_CPUS_PER_TASK") or len(os.sched_getaffinity(0))
+    return max(1, cpus // slots(jobs))
+
+
+def lean_args() -> list[str]:
+    """The options of every check: :func:`threads` threads and synchronous elaboration."""
+    return [f"-j{threads()}", "-DElab.async=false"]
+
+
 def _slot_scope() -> str:
     """The slot pool's name: the Slurm job and array task (each has its own allocation), else
     the machine's single pool."""
@@ -742,7 +757,7 @@ def _attempt_run(
     w0 = time.perf_counter()
     run["w0"] = w0
     proc = subprocess.Popen(
-        cap.command([lake(), "env", "lean", str(probe)]),
+        cap.command([lake(), "env", "lean", *lean_args(), str(probe)]),
         cwd=LEAN_DIR,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
