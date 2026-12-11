@@ -1329,6 +1329,17 @@ def _export_mixed(
     return "\n".join(lines)
 
 
+_COMPILED_NODES = 5000
+"""The most nodes of a network literal compiled as a computable def."""
+
+
+def _net_def(name: str, net: str) -> str:
+    """The Lean def of the network literal ``net``, noncomputable above :data:`_COMPILED_NODES`
+    nodes."""
+    kw = "noncomputable def" if net.count("⟨.") > _COMPILED_NODES else "def"
+    return f"{kw} {name} : Net := {net}"
+
+
 def _link_lines(
     cut: Sequence[int],
     bodies: Sequence[NetBody],
@@ -1458,15 +1469,15 @@ def _link_lines(
             chains.append(_chain_text(chain))
         out += [f"namespace At{k}", ""]
         for tag, pi, net in texts:
-            out += [f"def π{tag} : List (ℕ × ℕ) := {pi}", f"def D{tag} : Net := {net}", ""]
+            out += [f"def π{tag} : List (ℕ × ℕ) := {pi}", _net_def(f"D{tag}", net), ""]
         if not mixed:
             for tag, net in zip(("L", "R"), chains, strict=True):
-                out += [f"def C{tag} : Net := {net}", ""]
+                out += [_net_def(f"C{tag}", net), ""]
             for tag, net0 in zip(("L", "R") if opened else (), opened, strict=True):
                 a, b = net0[1][0], net0[1][1]
                 c0 = f"C0{tag}"
                 out += [
-                    f"def {c0} : Net := {_chain_text(net0)}",
+                    _net_def(c0, _chain_text(net0)),
                     "",
                     f"theorem hK{tag} : Equal E 1 {c0} 1 C{tag} := by",
                     f"  have h := Equal.dropLink E {c0}.nodes.tail {c0}.int.tail.tail {c0}.bnd",
