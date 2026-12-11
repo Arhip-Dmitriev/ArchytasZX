@@ -1365,16 +1365,19 @@ def _fold_residue_sets(expr: sp.Expr) -> sp.Expr:
             if shifted is None:
                 continue
             symbol, offset = shifted
-            rest = sp.Mul(*(f for f in factors if f is not delta))
-            groups.setdefault((rest, symbol, int(modulus)), {}).setdefault(
+            others = tuple(f for f in factors if f is not delta)
+            groups.setdefault((others, symbol, int(modulus)), {}).setdefault(
                 offset % int(modulus), index
             )
+    complete = [
+        (sp.Mul(*others), symbol, modulus, members)
+        for (others, symbol, modulus), members in groups.items()
+        if len(members) == modulus
+    ]
     used: set[int] = set()
     out: list[sp.Expr] = []
-    for key in sorted(groups, key=str):
-        rest, _symbol, modulus = key
-        members = groups[key]
-        if len(members) != modulus or any(i in used for i in members.values()):
+    for rest, _symbol, modulus, members in sorted(complete, key=lambda c: str(c[:3])):
+        if any(i in used for i in members.values()):
             continue
         used.update(members.values())
         out.append(rest)
