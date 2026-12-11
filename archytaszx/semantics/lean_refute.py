@@ -546,11 +546,226 @@ def _pinned_refutation(
     index: Sequence[int] | None,
 ) -> str:
     """The refutation of ``left`` and ``right`` with ``point`` substituted, its header naming
-    the point (:data:`PINNED_HEAD`)."""
+    the point (:data:`PINNED_HEAD`), by :func:`_cluster_refutation` when it applies."""
     pair = [_pin(d, point) for d in (left, right)]
-    src = export_refutation(pair[0], pair[1], {}, name, describe, index)
+    src = _cluster_refutation(pair[0], pair[1], point, name, describe)
+    if src is None:
+        src = export_refutation(pair[0], pair[1], {}, name, describe, index)
     at = ", ".join(f"{k} = {v}" for k, v in sorted(point.items()))
     return src.replace("/-\n", f"/-\n{PINNED_HEAD}{at}\n", 1)
+
+
+def _cluster_nets(n: int) -> tuple[LNet, LNet]:
+    """``ClusterRef.cfalse n`` and ``ClusterRef.cspec n`` as networks."""
+
+    def nd(k: str, o: Sequence[int], i: Sequence[int], ph: int = 0) -> LNode:
+        return LNode(k, tuple(o), tuple(i), 0, ph)
+
+    b = n + 2
+    ns = [
+        nd("X", [b], []),
+        nd("F", [b + 1], [b]),
+        nd("X", [b + 2], []),
+        nd("F", [b + 3], [b + 2]),
+        nd("Z", [b + 4, b + 5], [b + 3]),
+        nd("Z", [b + 8], [b + 6, b + 7]),
+        nd("F", [b + 7], [b + 5]),
+        nd("X", [0], [b + 4], 1),
+        nd("Z", [b + 9], [b + 8], 2),
+        nd("F", [b + 10], [b + 9]),
+        nd("F", [1], [b + 10]),
+    ]
+    for j in range(n):
+        c = b + 11 + 5 * j
+        o = b + 6 if j == 0 else c - 2
+        last = j == n - 1
+        ns += [
+            nd("X", [c], []),
+            nd("F", [c + 1], [c]),
+            nd("Z", [o, c + 2], [c + 1]),
+            nd("Z", [2 + j], [b + 1 if last else c + 3, c + 3 if last else c + 4]),
+            nd("F", [c + 3 if last else c + 4], [c + 2]),
+        ]
+    top = b + 11 + 5 * n - 1
+    false = LNet(tuple(ns), tuple(range(b, top)), tuple(range(b)))
+    s = 6 * n + 12
+    ms = [nd("Z", [s], []), nd("Z", [1, s + 2], [s + 1]), nd("F", [s + 3], [s + 2])]
+    ms.append(nd("Z", [0, s + 3], []))
+    for j in range(n):
+        c = s + 4 + 3 * j
+        pin = s + 1 if j == 0 else c - 3
+        if j < n - 1:
+            ms += [nd("Z", [2 + j, c + 1], [c]), nd("F", [c + 2], [c + 1]), nd("Z", [pin], [c + 2])]
+        else:
+            ms += [nd("Z", [2 + j, c], [s]), nd("F", [c + 1], [c]), nd("Z", [pin], [c + 1])]
+    spec = LNet(tuple(ms), tuple(range(s, s + 3 * n + 3)), tuple(range(n + 2)))
+    return false, spec
+
+
+def _leg_orders(n: LNode, k: int) -> list[tuple[tuple[int, ...], ...]]:
+    """Each leg order ``nodeEquiv`` accepts for ``n``, as outputs and inputs, ``k`` outputs for a
+    Z spider."""
+    if n.kind == "Z":
+        return [(p[:k], p[k:]) for p in dict.fromkeys(itertools.permutations(n.outs + n.ins))]
+    if n.kind == "X":
+        return [
+            (o, i)
+            for o in dict.fromkeys(itertools.permutations(n.outs))
+            for i in dict.fromkeys(itertools.permutations(n.ins))
+        ]
+    return [(n.outs, n.ins)]
+
+
+def _iso(a: LNet, b: LNet) -> tuple[dict[int, int], list[int]] | None:
+    """A renaming of ``a``'s summed labels and a node order taking ``a`` to ``b`` up to
+    ``nodeEquiv``, None when there is none."""
+    if a.bnd != b.bnd or len(a.nodes) != len(b.nodes) or sorted(a.summed) != sorted(b.summed):
+        return None
+    f = {x: x for x in a.bnd}
+    used: set[int] = set()
+    order: list[int] = []
+
+    def go(j: int) -> bool:
+        if j == len(b.nodes):
+            return True
+        m = b.nodes[j]
+        for i, x in enumerate(a.nodes):
+            if i in used or (x.kind, x.ph, x.dim) != (m.kind, m.ph, m.dim):
+                continue
+            if (len(x.outs), len(x.ins)) != (len(m.outs), len(m.ins)) and x.kind != "Z":
+                continue
+            for o, ins in _leg_orders(x, len(m.outs)):
+                if len(o) != len(m.outs) or len(ins) != len(m.ins):
+                    continue
+                pairs = list(zip(o + ins, m.outs + m.ins, strict=True))
+                new: list[int] = []
+                ok = True
+                inv = {v: k for k, v in f.items()}
+                for s, t in pairs:
+                    if f.get(s, t) != t or inv.get(t, s) != s:
+                        ok = False
+                        break
+                    if s not in f:
+                        f[s] = t
+                        inv[t] = s
+                        new.append(s)
+                if ok:
+                    used.add(i)
+                    order.append(i)
+                    if go(j + 1):
+                        return True
+                    used.discard(i)
+                    order.pop()
+                for s in new:
+                    del f[s]
+        return False
+
+    if not go(0):
+        return None
+    return {x: f[x] for x in a.summed}, order
+
+
+def _cluster_refutation(
+    left: Diagram,
+    right: Diagram,
+    point: Mapping[str, object],
+    name: str,
+    describe: Callable[[Diagram], str] | None,
+) -> str | None:
+    """The refutation by ``ClusterRef.refute_cluster`` when the pinned pair is the cluster
+    stabilizer with an antipode on ``q`` (``cfalse n``, ``cspec n``) at ``d ≥ 3``, else
+    None."""
+    keys = {str(k) for k in point}
+    if keys != {"n", "d"}:
+        return None
+    try:
+        n, d = (int(sp.Rational(sp.nsimplify(point[k]))) for k in ("n", "d"))
+    except (TypeError, ValueError):
+        return None
+    if n < 1 or d < 3 or len(left.nodes) != 11 + 5 * n or len(right.nodes) != 4 + 3 * n:
+        return None
+    try:
+        r = _Refuter(left, right, {}, describe)
+    except (NetUnsupported, ScalarUnsupported):
+        return None
+    out = r.out
+    false, spec = _cluster_nets(n)
+    if r.arity or out.family or out.weight_tab or len(out.phases) != 3:
+        return None
+    if len(out.dim_exprs) != 1 or sp.sympify(out.dim_exprs[0]) != d:
+        return None
+    if any(out.labs.values()) or r.s0 != r.s1 or r.s0 == 0:
+        return None
+    if r.a.net.bnd != false.bnd or r.b.net.bnd != spec.bnd:
+        return None
+    for ph, sign in ((1, -1), (2, 1)):
+        for k in range(d):
+            got = sp.Rational(r.phase_model(ph, k))
+            if (got - sp.Rational(sign * k, d)) % 1 != 0:
+                return None
+    isos: list[tuple[dict[int, int], list[int]] | None] = []
+    for got, want in ((r.a.net, false), (r.b.net, spec)):
+        if got == want:
+            isos.append(None)
+            continue
+        m = _iso(want, got)
+        if m is None:
+            return None
+        isos.append(m)
+    out.phases[1] = f"fun k => ClusterRef.cph1 {d} k"
+    out.phases[2] = f"fun k => ClusterRef.cph2 {d} k"
+    s = r.scalar_text(r.s0)
+    decls = [
+        (
+            f"/-- The environment meets `ClusterRef.CEnv` at `d = {d}`. -/\n"
+            f"theorem clEnv : ClusterRef.CEnv E {d} :=\n"
+            "  ⟨by norm_num, fun l => (ClusterRef.labDim_zero E (by decide +kernel) l).trans rfl,\n"
+            "    rfl, fun k _ => by simp [E, Φ, ex_zero],\n"
+            f"    fun k hk => ClusterRef.ex_cph1 {d} (by norm_num) k hk,\n"
+            f"    fun k _ => ClusterRef.ex_cph2 {d} (by norm_num) k⟩"
+        )
+    ]
+    sides = []
+    for lab, ref, m in ((r.a, "cfalse", isos[0]), (r.b, "cspec", isos[1])):
+        tag = lab.name
+        if m is None:
+            decls.append(
+                f"/-- `{tag}` is `ClusterRef.{ref} {n}`. -/\n"
+                f"theorem cl{tag} : {tag} = ClusterRef.{ref} {n} := by decide +kernel"
+            )
+            sides.append(f"(by rw [cl{tag}]; exact Equal.refl _ _ _)")
+        else:
+            pi, order = m
+            pis = ", ".join(f"({a}, {b})" for a, b in sorted(pi.items()))
+            ps = ", ".join(map(str, order))
+            decls.append(
+                f"/-- `{tag}` is `ClusterRef.{ref} {n}` relabelled and reordered. -/\n"
+                f"theorem cl{tag} : isoOK labs (ClusterRef.{ref} {n}) {tag} [{pis}] "
+                f"[{ps}] = true := by decide +kernel"
+            )
+            sides.append(f"(iso E ({s}) (ClusterRef.{ref} {n}) {tag} [{pis}] [{ps}] cl{tag})")
+    if all(m is None for m in isos):
+        body = (
+            f"ClusterRef.refute_cluster clEnv (by norm_num) {n} (by norm_num) (by nzt) rfl "
+            f"cl{r.a.name} cl{r.b.name}"
+        )
+    else:
+        body = (
+            f"fun h => ClusterRef.refute_cluster clEnv (by norm_num) {n} (by norm_num) "
+            f"(s₁ := {s}) (by nzt) rfl rfl rfl ({sides[0]}.trans (h.trans {sides[1]}.symm))"
+        )
+    decls.append(
+        f"/-- The diagrams are not equal (`ClusterRef.refute_cluster`). -/\n"
+        f"theorem {name} :\n    {r.statement()} :=\n  {body}"
+    )
+    out.decls += decls
+    r.diagram_negation(name)
+    src = out.source(lead="  refutation by ClusterRef.refute_cluster")
+    return refutation_imports(src).replace(
+        "\nimport ArchytasZX.GaussSign\n",
+        "\nimport ArchytasZX.GaussSign\nimport ArchytasZX.ClusterRef\n",
+        1,
+    )
 
 
 def pinned_point(source: str) -> dict[str, str] | None:
