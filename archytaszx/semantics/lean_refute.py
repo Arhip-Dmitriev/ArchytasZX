@@ -2075,8 +2075,9 @@ class _Refuter:
         sq0, sq1 = self.sqw_list(self.a.net), self.sqw_list(self.b.net)
         k0, k1 = _kw_val(_kw_nf(sq0)), _kw_val(_kw_nf(sq1))
         s0, s1 = self.at_point(self.s0), self.at_point(self.s1)
-        if self.sparse_all:
-            self.lmul = _root_factor([s0 * k0, s1 * k1])
+        lm = _root_factor([s0 * k0, s1 * k1])
+        if self.sparse_all or _gauss_root(lm):
+            self.lmul = lm
         f0, f1 = self.poly(self.lmul * s0 * k0), self.poly(self.lmul * s1 * k1)
         lcd = math.lcm(*(int(sp.Rational(c).q) for f in (f0, f1) for c in f.coeffs()))
         vecs = [_coeff_list(f, lcd) for f in (f0, f1)]
@@ -3694,6 +3695,11 @@ def _root_factor(es: Sequence[sp.Expr]) -> sp.Expr:
         return sp.Integer(1)
     r = Rt(x)
     return r if all(_rational(r * e) is not None for e in es) else sp.Integer(1)
+
+
+def _gauss_root(r: sp.Expr) -> bool:
+    """Whether ``r`` is ``√x`` with a prime factor of ``x`` above 3."""
+    return isinstance(r, Rt) and any(q > 3 for q in sp.primefactors(_int(r.args[0])))
 
 
 def _fac_list(m: int) -> str:
