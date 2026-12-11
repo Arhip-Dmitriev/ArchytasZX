@@ -46,6 +46,7 @@ layer, where :class:`~archytaszx.semantics.check.EqualityMode` now carries it, n
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 import math
@@ -242,7 +243,7 @@ def _normalize(expr: sp.Expr) -> sp.Expr:
         return hit
     if _has_outside_flat(expr, sp.Float):
         raise ScalarGrammarError(f"Scalar requires an exact expression, got a float in {expr!r}")
-    normalized = _rename_indices(sp.powsimp(_expand(cyclotomic_trig(expr)), force=True))
+    normalized = _rename_indices(_powsimp(_expand(cyclotomic_trig(expr))))
     _check_scalar_domain(normalized)
     if len(_NORMALIZED) >= _MEMO_CAP:
         _NORMALIZED.clear()
@@ -364,6 +365,19 @@ def _expand(expr: sp.Expr) -> sp.Expr:
     if _expand_fixed(expr):
         return expr
     return cast(sp.Expr, sp.expand(expr))
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _powsimp_term(term: sp.Expr) -> sp.Expr:
+    """``sympy.powsimp(term, force=True)``."""
+    return cast(sp.Expr, sp.powsimp(term, force=True))
+
+
+def _powsimp(expr: sp.Expr) -> sp.Expr:
+    """``sympy.powsimp(expr, force=True)``, term by term over a sum."""
+    if expr.is_Add:
+        return cast(sp.Expr, sp.Add(*(_powsimp_term(t) for t in expr.args)))
+    return _powsimp_term(expr)
 
 
 def _outside_flat(expr: sp.Expr, test: Callable[[sp.Expr], bool]) -> bool:
@@ -2995,7 +3009,7 @@ def _simplify_expr(
         expr, changed = _close_all(split, budget, ranges)
         changed = changed or radix_changed
         expr = _canonical_top(_reduce_integer_phases(expr), ranges)
-        expr = _pull_constants(sp.powsimp(_expand(expr), force=True))
+        expr = _pull_constants(_powsimp(_expand(expr)))
         if not changed:
             break
     return _split_cases(expr, budget, ranges)

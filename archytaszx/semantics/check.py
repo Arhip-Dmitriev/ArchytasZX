@@ -1516,8 +1516,8 @@ _text = functools.lru_cache(maxsize=1 << 16)(str)
 def _resum_orbits(expr: sp.Expr, gens: tuple[sp.Symbol, ...]) -> sp.Expr:
     """``expr`` with each set of terms ``c e(b + k g + l_k)``, k = 0..r-1, ``l_k`` in the
     :func:`_lattice` of ``c`` and ``r`` the least with ``r g`` in it, replaced by
-    ``c r e(b) [M r g == 0 mod M r]``, ``M`` the least making ``M r g`` integral; groups of
-    equal ``c`` in order of their text, generators by decreasing ``r``."""
+    ``c r e(b) [M r g == 0 mod M r]``, ``M`` the least making ``M r g`` integral; members of
+    a group of equal ``c`` in order of their text, generators by decreasing ``r``."""
     groups: dict[sp.Expr, list[tuple[_TurnPoly, sp.Expr]]] = {}
     out: list[sp.Expr] = []
     for term in sp.Add.make_args(expr):
@@ -1526,11 +1526,11 @@ def _resum_orbits(expr: sp.Expr, gens: tuple[sp.Symbol, ...]) -> sp.Expr:
             out.append(term)
             continue
         groups.setdefault(split[0], []).append((split[1], term))
-    for coefficient in sorted(groups, key=_text):
-        members = sorted(groups[coefficient], key=lambda e: _text(e[1]))
-        if len(members) < 2:
-            out.extend(t for _p, t in members)
+    for coefficient, group in groups.items():
+        if len(group) < 2:
+            out.extend(t for _p, t in group)
             continue
+        members = sorted(group, key=lambda e: _text(e[1]))
         out.extend(_orbits(coefficient, members, gens))
     return sp.Add(*out)
 
