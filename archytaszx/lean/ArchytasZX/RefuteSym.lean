@@ -2766,4 +2766,83 @@ theorem leafF_leafS (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) 
     ((texpr bs i).norm U σ).eval τ), [])] * 1 % p
   rw [tF_comb p w M _ _ _ hM, htab _ _ (Nat.mod_lt _ hd) (Nat.mod_lt _ hd)]
 
+/-! ## Shifted X steps -/
+
+/-- An X step on the node `n`, the others `ns'`: its phase at `k` is `M / d * (a * k % d)`. -/
+def xOKa (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (st : SSt) (n : Node) (ns' : List Node)
+    (a : ℕ) : Bool :=
+  n.kind == .X && decide (0 < S.dimv n.dim) && M % S.dimv n.dim == 0 &&
+    (List.range (S.dimv n.dim)).all
+      (fun k => (P n.ph k).1 == M / S.dimv n.dim * (a * k % S.dimv n.dim)) &&
+    st.ns.isPerm (n :: ns')
+
+/-- The state after an `xOKa` step: the node replaced by its shifted divisibility constraint. -/
+def xapplyA (S : Shape) (p : ℕ) (n : Node) (ns' : List Node) (st : SSt) (a : ℕ) : SSt :=
+  ⟨st.bs, ns', st.cs ++ [(S.dimv n.dim, .add (xexpr st.bs (S.dimv n.dim) n) (.c a))],
+    st.c * S.dimv n.dim % p⟩
+
+theorem pow_mod_root {R : Type*} [CommMonoid R] (u : R) (d x : ℕ) (hu : u ^ d = 1) :
+    u ^ (x % d) = u ^ x := by
+  conv_rhs => rw [← Nat.mod_add_div x d, pow_add, pow_mul, hu, one_pow, mul_one]
+
+theorem valXa_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (τ : ℕ → ℕ) (outs ins : List ℕ) (dim ph a : ℕ) (hd : 0 < S.dimv dim)
+    (hMd : M % S.dimv dim = 0)
+    (hP : ∀ k < S.dimv dim, (P ph k).1 = M / S.dimv dim * (a * k % S.dimv dim)) :
+    tmv p w (valW S M P C τ ⟨.X, outs, ins, dim, ph⟩) =
+      if S.dimv dim ∣ (outs.map τ).sum + (S.dimv dim - 1) * (ins.map τ).sum + a
+      then (S.dimv dim : ZMod p) else 0 := by
+  set d := S.dimv dim with hdd
+  obtain ⟨r, hr⟩ := Nat.dvd_of_mod_eq_zero hMd
+  have hu : IsPrimitiveRoot ((w : ZMod p) ^ (M / d)) d := by
+    have hMr : M / d = r := by rw [hr, Nat.mul_div_cancel_left _ hd]
+    rw [hMr]
+    exact hw.pow hM (by rw [hr, mul_comm])
+  have hv : tmv p w (valW S M P C τ ⟨.X, outs, ins, dim, ph⟩) =
+      ∑ k ∈ range d, ((w : ZMod p) ^ (M / d)) ^ (k * ((outs.map τ).sum +
+        (d - 1) * (ins.map τ).sum + a)) := by
+    have hb : isBS ⟨.X, outs, ins, dim, ph⟩ = false := rfl
+    simp only [valW, hb, Bool.false_eq_true, ite_false]
+    simp only [tensorW, tensorT, tXT, tmv, List.map_map, Function.comp_def]
+    rw [fsum_listR]
+    congr 1
+    apply List.map_congr_left
+    intro k hk
+    rw [hP k (List.mem_range.1 hk)]
+    have hm := pow_mod_root ((w : ZMod p) ^ (M / d)) d (a * k) hu.pow_eq_one
+    simp only [← pow_mul] at hm
+    push_cast
+    rw [pow_add, pow_add, hm, ← pow_add, ← pow_add, ← pow_mul]
+    ring
+  rw [hv, geom_root p d _ _ hu hd]
+
+theorem xstepA_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (st : SSt) (n : Node) (ns' : List Node) (a : ℕ) (h : xOKa S M P st n ns' a = true)
+    (τ : ℕ → ℕ) :
+    sval S M P C p w st τ = sval S M P C p w (xapplyA S p n ns' st a) τ := by
+  simp only [xOKa, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.isPerm_iff,
+    List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨hX, hd⟩, hMd⟩, hP⟩, hperm⟩ := h
+  obtain ⟨kind, outs, ins, dim, ph⟩ := n
+  simp only at hX hd hMd hP
+  subst hX
+  have hval := valXa_eq S M P C p w hw hM (tval st.bs τ) outs ins dim ph a hd hMd
+    (fun k hk => by simpa using hP k (List.mem_range.2 hk))
+  unfold sval xapplyA
+  rw [(hperm.map _).prod_eq, List.map_cons, List.prod_cons, hval]
+  simp only [List.map_append, List.map_cons, List.map_nil, List.prod_append, List.prod_cons,
+    List.prod_nil, cval, LX.eval, xexpr_eval, ZMod.natCast_mod, Nat.cast_mul]
+  split_ifs <;> ring
+
+/-- An `xOKa` step over sums. -/
+theorem sym_xstepA (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (R : List ℕ) (st st' : SSt) (n : Node) (ns' : List Node) (a : ℕ) (σ : ℕ → ℕ)
+    (h : xOKa S M P st n ns' a = true) (hst : xapplyA S p n ns' st a = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R (sval S M P C p w st') σ := by
+  subst hst
+  exact sumR_congr S.dim R _ _ σ fun τ _ _ => xstepA_pt S M P C p w hw hM st n ns' a h τ
+
 end ArchytasZX

@@ -464,6 +464,18 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         return _sym_plan(refuter, net, sigma, True)
 
 
+def _xshift(refuter: Any, n: Any, dn: int) -> int:
+    """The ``a`` in ``1..dn-1`` with ``n``'s phase at ``k`` equal to ``M / dn * (a * k % dn)`` for
+    every ``k < dn`` (mirror of `xOKa`), else 0."""
+    u = refuter.M // dn
+    a = refuter.P(n.ph, 1)[0] // u if dn > 1 else 0
+    if not 0 < a < dn:
+        return 0
+    if all(refuter.P(n.ph, k)[0] == u * (a * k % dn) for k in range(dn)):
+        return a
+    return 0
+
+
 def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> Plan:
     """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`; X steps
     on every phase-free X node whose dimension squared is above `MAX_TABLE`."""
@@ -485,7 +497,17 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
         dn = dimv(n.dim)
         if _head(n.kind) != "X" or dn <= 0 or m % dn:
             continue
-        big = (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or dn * dn > refuter.MAX_TABLE
+        sq = dn * dn > refuter.MAX_TABLE
+        big = (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or sq
+        a = _xshift(refuter, n, dn) if sq and n.ph else 0
+        if a:
+            rest = [j for j in st.ns if j != i]
+            e = ("add", _xexpr(st, n, dn), ("c", a))
+            st = State(list(st.bs), rest, [*st.cs, (dn, e)], st.c * dn % p)
+            steps.append(("XA", i, rest, a))
+            states.append(st)
+            frees.append(list(free))
+            continue
         if ((dn <= MAX_XSTEP) != pinned and not big) or (dn > MAX_XSTEP and n.ph):
             continue
         if any(refuter.P(n.ph, k)[0] for k in range(dn)):
@@ -966,6 +988,10 @@ def _reduce(
     return tuple(scope), tab
 
 
+ONE_SEG = ("G", "XF", "Z", "DM", "XA")
+"""Step kinds that are a segment of their own."""
+
+
 def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int, int]]:
     """The steps as ranges ``(a, b)``: with ``pinned`` the runs of at most `RUN_STEPS` delta and
     X steps between geometric steps, else one step each."""
@@ -973,10 +999,8 @@ def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int,
     k = 0
     while k < len(steps):
         b = k + 1
-        if pinned and steps[k][0] not in ("G", "XF", "Z", "DM"):
-            while (
-                b < len(steps) and steps[b][0] not in ("G", "XF", "Z", "DM") and b - k < RUN_STEPS
-            ):
+        if pinned and steps[k][0] not in ONE_SEG:
+            while b < len(steps) and steps[b][0] not in ONE_SEG and b - k < RUN_STEPS:
                 b += 1
         out.append((k, b))
         k = b
@@ -1159,6 +1183,16 @@ def sym_decls(
                 f"{hur}(by decide +kernel) (by decide +kernel) (by decide +kernel)"
             )
             links.append(f"{tag}t{k}")
+        elif step[0] == "XA":
+            _, i, rest, a = step
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
+                f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
+                f"  sym_xstepA {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} "
+                f"{tag}s{k} {tag}s{k + 1} {tag}k{i} {rest_text(k, rest)} {a} σ0 "
+                "(by decide +kernel) (by decide +kernel)"
+            )
+            links.append(f"({tag}t{k} hw)")
         elif step[0] == "Z":
             _, i, rest = step
             out.append(
