@@ -323,6 +323,7 @@ _SYMBOLIC_ERRORS: tuple[type[Exception], ...] = (
     PathSumError,
     SymbolicContractionError,
 )
+_SAMPLE_ERRORS: tuple[type[Exception], ...] = (*_ORACLE_ERRORS, MemoryError)
 _INDUCTION_ERRORS: tuple[type[Exception], ...] = (
     *_ORACLE_ERRORS,
     InductionError,
@@ -812,7 +813,7 @@ def _oracle_compare(
             tolerance=tolerance,
             max_elements=max_elements,
         )
-    except _ORACLE_ERRORS as exc:
+    except _SAMPLE_ERRORS as exc:
         return f"{type(exc).__name__}: {exc}", None
     if result.matched:
         return None, None
@@ -823,7 +824,7 @@ def _oracle_compare(
                 _magnitude(left, assignment, max_elements),
                 _magnitude(right, assignment, max_elements),
             )
-        except _ORACLE_ERRORS:
+        except _SAMPLE_ERRORS:
             return None, None
         if result.max_abs_deviation <= tolerance * scale:
             return None, None
@@ -1477,7 +1478,7 @@ def _base_witness(
                 tolerance=tolerance,
                 max_elements=max_elements,
             )
-        except _ORACLE_ERRORS:
+        except _SAMPLE_ERRORS:
             continue
         return witness
     return {}
