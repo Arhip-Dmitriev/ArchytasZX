@@ -1343,6 +1343,12 @@ theorem mct_every {n : ℕ} (hn : 3 ≤ n) (E : Env) (hE : EOk E n) :
   norm_num
 
 
+/-- `mct_every` at the scalars `s₁ = s₂ · 8 ^ (2n - 3)`. -/
+theorem mct_scaled {n : ℕ} (hn : 3 ≤ n) (E : Env) (hE : EOk E n) (s₁ s₂ : ℂ)
+    (h : s₁ = s₂ * 8 ^ (2 * n - 3)) : Equal E s₁ (engL n) s₂ (engR n) :=
+  ⟨List.Perm.refl _, fun σ hσ => by
+    rw [h, mul_assoc, (mct_every hn E hE).2 σ hσ, one_mul]⟩
+
 end McxEvery
 
 end ArchytasZX
