@@ -77,6 +77,9 @@ MAX_PRIMES = 4
 MAX_PINNED = 16
 SYM_FIRST = 10_000
 ELIM_CHUNK = 2_000
+# Most `elimC` chunks at `ELIM_CHUNK`; past it chunks of at most `ELIM_CHUNK_BIG` entry sums.
+ELIM_MANY = 1_000
+ELIM_CHUNK_BIG = 200_000
 MAX_RES_ENTRIES = 2_000_000
 RES_PRIME_FLOOR = 1 << 20
 LEAF_X_MIN = 1 << 14
@@ -3195,6 +3198,10 @@ class _Refuter:
         k = 0
         while k < len(scope) and math.prod(d[k:]) * self.labdim(l) > ELIM_CHUNK:
             k += 1
+        if math.prod(d[:k]) > ELIM_MANY:
+            k = 1
+            while k < len(scope) and math.prod(d[k:]) * self.labdim(l) > ELIM_CHUNK_BIG:
+                k += 1
         if k == 0:
             return [f"set_option maxHeartbeats 0 in\ntheorem {name} : {head} := by decide +kernel"]
         pre, rest = list(scope[:k]), list(scope[k:])

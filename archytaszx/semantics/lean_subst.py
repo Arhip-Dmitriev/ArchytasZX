@@ -34,6 +34,8 @@ Ex = tuple[Any, ...]
 
 MAX_SYM_STEPS = 4000
 MAX_XSTEP = 4096
+# Dense table size above which an X node with all labels of its dimension is a combination leaf.
+X_COMBO_MIN = 50_000
 RUN_STEPS = 64
 ERASE_CHAIN = 32
 """Erasures written against an earlier node or label list before a list is written in full."""
@@ -877,11 +879,14 @@ def _finish(
         n0 = net.nodes[g[0]]
         dn = refuter.dimv(n0.dim)
         if (
-            xbig
-            and n0.kind == "X"
+            n0.kind == "X"
             and dn > 0
             and refuter.M % dn == 0
-            and math.prod(d(x) for x in sc) > refuter.MAX_TABLE
+            and (
+                math.prod(d(x) for x in sc) > refuter.MAX_TABLE
+                if xbig
+                else X_COMBO_MIN < math.prod(d(x) for x in sc) <= refuter.MAX_TABLE
+            )
             and all(d(x) == dn for x in sc)
         ):
             ce = lnorm(_xexpr(st, n0, dn), u, sigma)
