@@ -557,6 +557,50 @@ theorem eval_glue (E : Env) (cut : List ℕ) (cp N : Net)
     funext fun ρ => prodVal_append E _ _ ρ
   rw [this, sumOver_const_mul _ _ _ _ _ (prodVal_reads E cp.nodes) hoff]
 
+/-! ## The close step on entries -/
+
+/-- The exact Toffoli entry `[x' = x] [y' = y] [a' = a ⊕ x y]`. -/
+def tofE (x y a x' y' a' : ℕ) : ℂ :=
+  if x' = x ∧ y' = y ∧ a' = (if x = 1 ∧ y = 1 then 1 - a else a) then 1 else 0
+
+/-- The exact MCX entry on one listed control `u` and the condition `R` of the others. -/
+def mcxE (R : Prop) [Decidable R] (u ti u' tt : ℕ) : ℂ :=
+  if u' = u ∧ tt = (if u = 1 ∧ R then 1 - ti else ti) then 1 else 0
+
+/-- Toffoli, MCX through the ancilla, Toffoli, with the ancilla clean: MCX on both controls. -/
+theorem tof_close (R : Prop) [Decidable R] (x y ti x' y' a' tt : ℕ) (hx : x < 2) (hy : y < 2)
+    (ht : ti < 2) :
+    ∑ u ∈ range 2, ∑ v ∈ range 2, ∑ x1 ∈ range 2, ∑ y1 ∈ range 2,
+        tofE x y 0 x1 y1 u * mcxE R u ti v tt * tofE x1 y1 v x' y' a' =
+      if x' = x ∧ y' = y ∧ a' = 0 ∧ tt = (if x = 1 ∧ y = 1 ∧ R then 1 - ti else ti)
+      then 1 else 0 := by
+  set p : ℕ := if x = 1 ∧ y = 1 then 1 else 0 with hp
+  have hp2 : p < 2 := by rw [hp]; split_ifs <;> omega
+  have h1 : ∀ u v x1 y1 : ℕ, tofE x y 0 x1 y1 u * mcxE R u ti v tt * tofE x1 y1 v x' y' a' =
+      if y1 = y then (if x1 = x then (if u = p then
+        mcxE R p ti v tt * tofE x y v x' y' a' else 0) else 0) else 0 := by
+    intro u v x1 y1
+    by_cases a1 : x1 = x <;> by_cases a2 : y1 = y <;> by_cases a3 : u = p
+    all_goals first
+      | (subst a1 a2 a3; rw [show tofE x1 y1 0 x1 y1 p = 1 by simp [tofE, hp]]; simp)
+      | (simp only [tofE, a1, a2, a3, if_false, if_true]; simp_all)
+      | (rw [if_neg a2]; unfold tofE; rw [if_neg (fun h => a2 h.2.1.symm)]; ring)
+      | (rw [if_pos a2, if_neg a1]; unfold tofE; rw [if_neg (fun h => a1 h.1.symm)]; ring)
+      | (rw [if_pos a2, if_pos a1, if_neg a3]; unfold tofE
+         rw [if_neg (fun h => a3 (by rw [hp, h.2.2]; simp))]; ring)
+  simp only [h1]
+  rw [Finset.sum_comm]
+  simp only [Finset.sum_ite_eq', mem_range, hx, hy, hp2, if_true]
+  have h2 : ∀ v, mcxE R p ti v tt * tofE x y v x' y' a' =
+      if v = p then mcxE R p ti p tt * tofE x y p x' y' a' else 0 := by
+    intro v; by_cases hv : v = p
+    · rw [if_pos hv, hv]
+    · rw [if_neg hv]; unfold mcxE; rw [if_neg (fun h => hv h.1)]; ring
+  rw [Finset.sum_congr rfl (fun v _ => h2 v), Finset.sum_ite_eq', if_pos (mem_range.2 hp2)]
+  unfold mcxE tofE
+  interval_cases x <;> interval_cases y <;> interval_cases ti <;> by_cases hR : R <;>
+    simp [hp, hR] <;> split_ifs <;> simp_all
+
 end McxFam
 
 end ArchytasZX
