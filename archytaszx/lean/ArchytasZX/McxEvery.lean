@@ -737,6 +737,23 @@ theorem engL_sum {n : ℕ} (hn : 3 ≤ n) (E : Env) (σ : ℕ → ℕ) :
       · exact hIW G hG x hx' h
       · have := hge G hG x hx'; omega
 
+/-! ## Values -/
+
+theorem init_val (E : Env) (h0 : E.dimv 0 = 2) (hp : E.phase 0 = fun _ => 0) (τ : ℕ → ℕ) (o : ℕ)
+    (ho : τ o < 2) :
+    val E τ ⟨.X, [o], [], 0, 0⟩ = if τ o = 0 then ((Real.sqrt 2 : ℝ) : ℂ) else 0 := by
+  have hr : ((Real.sqrt 2 : ℝ) : ℂ) ^ 2 = 2 := by
+    rw [← Complex.ofReal_pow, Real.sq_sqrt (by norm_num)]; norm_num
+  have hs : ((Real.sqrt 2 : ℝ) : ℂ) ≠ 0 := by
+    intro h; rw [h] at hr; norm_num at hr
+  simp only [val, tX, h0, hp, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil,
+    Finset.sum_range_succ, Finset.sum_range_zero, zero_add, ex_zero, fou, mul_one, one_mul]
+  interval_cases h : τ o
+  · simp only [if_true]; field_simp
+    simp only [Nat.cast_ofNat]
+    rw [show ((Real.sqrt 2 : ℝ) : ℂ) * ((Real.sqrt 2 : ℝ) : ℂ) = 2 by rw [← sq, hr]]; norm_num
+  · simp only [om_two', if_neg one_ne_zero]; field_simp; norm_num
+
 end McxEvery
 
 end ArchytasZX
