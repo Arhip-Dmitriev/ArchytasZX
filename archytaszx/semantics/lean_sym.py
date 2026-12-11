@@ -3250,14 +3250,20 @@ def dg_cert(fl: Sequence[int], e: Sequence[STm], r: Sequence[tuple[int, DMon]]) 
     (:func:`_dg_sum_step`), ``nf``, then on each term every delta split (``dsplit``), ``nf``,
     every implied delta of a symbol variable (``impl``), ``nf``; None unless that leaves
     nothing. Failing that, the same with the sum steps and ``nf`` repeated while a sum step
-    applies, at most DG_PASSES times."""
+    applies, at most DG_PASSES times; None when that takes more than DG_MAX_STEPS steps."""
     if any(x >= DV0 for t in e for x in tm_vars(t)):
         return None
-    return _dg_cert(fl, e, r, 1) or _dg_cert(fl, e, r, DG_PASSES)
+    got = _dg_cert(fl, e, r, 1) or _dg_cert(fl, e, r, DG_PASSES)
+    if got is None or len(got[1]) > DG_MAX_STEPS:
+        return None
+    return got
 
 
 DG_PASSES = 8
 """The most rounds of sum steps and ``nf`` of the second try of :func:`dg_cert`."""
+
+DG_MAX_STEPS = 900
+"""The most steps of a :func:`dg_cert` certificate."""
 
 DG_FREE = 64
 """The most rounds of :func:`_dg_free`."""
