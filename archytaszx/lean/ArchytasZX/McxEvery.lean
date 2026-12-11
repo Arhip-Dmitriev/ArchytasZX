@@ -478,6 +478,265 @@ theorem gt_val (E : Env) {n : ℕ} (hn : 3 ≤ n) (hE : EOk E n) {G : Gt} (hG : 
   · exact gt_val2 E _ rfl rfl (tG_ok hn) h0 hE.hph hint τ hτ
   · exact gt_valR E _ rfl rfl (uG_ok hn hk) h0 hE.hph hint τ hτ
 
+/-! ## The label layout -/
+
+/-- A gate's fresh labels. -/
+def Gt.blk (G : Gt) : List ℕ := range' G.base G.len
+
+/-- A gate's fresh labels outside its summed ones. -/
+def Gt.wires (G : Gt) : List ℕ := G.blk.filter (· ∉ G.int)
+
+/-- Consecutive fresh blocks from `s` to `e`. -/
+def chainTo : List Gt → ℕ → ℕ → Prop
+  | [], s, e => s = e
+  | G :: r, s, e => G.base = s ∧ chainTo r (s + G.len) e
+
+theorem chainTo_flat : ∀ (gs : List Gt) (s e : ℕ), chainTo gs s e →
+    s ≤ e ∧ gs.flatMap Gt.blk = range' s (e - s)
+  | [], s, e, h => by simp only [chainTo] at h; subst h; simp
+  | G :: r, s, e, ⟨h1, h2⟩ => by
+    obtain ⟨h3, h4⟩ := chainTo_flat r _ _ h2
+    refine ⟨by omega, ?_⟩
+    rw [List.flatMap_cons, h4, Gt.blk, h1, show e - s = G.len + (e - (s + G.len)) by omega,
+      List.range'_append_1]
+
+theorem chainTo_append : ∀ (a b : List Gt) (s m e : ℕ), chainTo a s m → chainTo b m e →
+    chainTo (a ++ b) s e
+  | [], b, s, m, e, h1, h2 => by simp only [chainTo] at h1; subst h1; exact h2
+  | G :: r, b, s, m, e, ⟨h1, h2⟩, h3 => ⟨h1, chainTo_append r b _ m e h2 h3⟩
+
+theorem cG_len (n g : ℕ) : (cG n g).len = 27 := by simp [Gt.len, cG, ord_C]
+
+theorem tG_len (n : ℕ) : (tG n).len = 25 := by simp [Gt.len, tG, ord_T]
+
+theorem uG_len (n k : ℕ) (hk : k ≠ 0) : (uG n k).len = 25 := by simp [Gt.len, uG, ord_U, hk]
+
+theorem uG0_len (n : ℕ) : (uG n 0).len = 24 := by simp [Gt.len, uG, ord_U0]
+
+theorem chain_c (n : ℕ) : ∀ m, chainTo ((range m).map (cG n)) (cb n 0) (cb n m)
+  | 0 => rfl
+  | m + 1 => by
+    rw [List.range_succ, List.map_append]
+    refine chainTo_append _ _ _ _ _ (chain_c n m) ⟨rfl, ?_⟩
+    show _ = _; rw [cG_len]; simp only [cb]; ring
+
+theorem chain_u (n : ℕ) (hn : 3 ≤ n) : ∀ m, 1 ≤ m → m ≤ n - 2 →
+    chainTo ((range m).reverse.map (uG n)) (ub n (m - 1)) (rb n)
+  | 0, h, _ => absurd h (by omega)
+  | 1, _, _ => ⟨rfl, by show _ = _; rw [uG0_len]; rfl⟩
+  | m + 2, _, hm => by
+    rw [List.range_succ, List.reverse_append, List.map_append]
+    refine ⟨rfl, ?_⟩
+    have := chain_u n hn (m + 1) (by omega) (by omega)
+    rw [uG_len n _ (by omega)]
+    convert this using 2
+    · rfl
+    · show ub n (m + 1) + 25 = ub n m
+      simp only [ub]; omega
+
+theorem gl_chain {n : ℕ} (hn : 3 ≤ n) : chainTo (gl n) (cb n 0) (rb n) := by
+  unfold gl
+  refine chainTo_append _ _ _ (ub n (n - 3)) _ (chainTo_append _ _ _ (cb n (n - 2)) _
+    (chain_c n _) ⟨rfl, ?_⟩) ?_
+  · show _ = _; rw [tG_len]; simp only [ub, lb]; omega
+  · convert chain_u n hn (n - 2) (by omega) le_rfl using 2
+
+theorem int_range (n : ℕ) (hn : 3 ≤ n) :
+    (engL n).int = range' (3 * n) (n - 2) ++ (gl n).flatMap Gt.blk := by
+  obtain ⟨h1, h2⟩ := chainTo_flat _ _ _ (gl_chain hn)
+  rw [h2]
+  show range' (3 * n) (rb n - 3 * n) = _
+  rw [show rb n - 3 * n = (n - 2) + (rb n - cb n 0) by simp only [cb] at h1 ⊢; omega,
+    show cb n 0 = 3 * n + (n - 2) by simp only [cb]; omega, List.range'_append_1]
+
+theorem blk_perm_of (G : Gt) (J : List ℕ) (hI : G.int = J.map (G.base + ·)) (hJ : J.Nodup)
+    (hl : ∀ j ∈ J, j < G.len) : G.blk.Perm (G.wires ++ G.int) := by
+  have hn : G.int.Nodup := by rw [hI]; exact hJ.map (add_right_injective _)
+  have hs : ∀ x ∈ G.int, x ∈ G.blk := fun x hx => by
+    rw [hI] at hx; obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hx
+    simp only [Gt.blk, List.mem_range'_1]; have := hl j hj; omega
+  refine (List.filter_append_perm (fun x => decide (x ∉ G.int)) G.blk).symm.trans
+    (List.Perm.append_left _ ?_)
+  refine (List.perm_ext_iff_of_nodup (List.Nodup.filter _ List.nodup_range') hn).2 fun x => ?_
+  simp only [List.mem_filter, decide_not, Bool.not_not, decide_eq_true_eq]
+  exact ⟨fun h => h.2, fun h => ⟨hs x h, h⟩⟩
+
+theorem wires_of (G : Gt) (J : List ℕ) (hI : G.int = J.map (G.base + ·)) :
+    G.wires = ((range G.len).filter fun j => j ∉ J).map (G.base + ·) := by
+  unfold Gt.wires Gt.blk
+  rw [hI, List.range'_eq_map_range, List.filter_map, List.map_inj_left.2 (fun _ _ => rfl)]
+  congr 1
+  refine List.filter_congr fun j _ => ?_
+  simp only [Function.comp, List.mem_map, add_right_inj, exists_eq_right, decide_not]
+
+theorem cG_wires (n g : ℕ) : (cG n g).wires = [cb n g + 23, cb n g + 25, cb n g + 26] := by
+  rw [wires_of _ _ (cG_int n g), cG_len]; rfl
+
+theorem tG_wires (n : ℕ) : (tG n).wires = [lb n + 24] := by
+  rw [wires_of _ _ (tG_int n), tG_len]; rfl
+
+theorem uG_wires (n k : ℕ) (hk : k ≠ 0) : (uG n k).wires = [ub n k + 22] := by
+  rw [wires_of _ _ (uG_int n k hk), uG_len n k hk]; rfl
+
+theorem uG0_wires (n : ℕ) : (uG n 0).wires = [] := by
+  rw [wires_of _ _ (uG0_int n), uG0_len]; rfl
+
+theorem blk_perm {n : ℕ} {G : Gt} (hG : G ∈ gl n) : G.blk.Perm (G.wires ++ G.int) := by
+  rcases mem_gl.1 hG with ⟨g, hg, rfl⟩ | rfl | ⟨k, hk, rfl⟩
+  · exact blk_perm_of _ _ (cG_int n g) (by decide) (by rw [cG_len]; decide)
+  · exact blk_perm_of _ _ (tG_int n) (by decide) (by rw [tG_len]; decide)
+  · by_cases h0 : k = 0
+    · subst h0; exact blk_perm_of _ _ (uG0_int n) (by decide) (by rw [uG0_len]; decide)
+    · exact blk_perm_of _ _ (uG_int n k h0) (by decide) (by rw [uG_len n k h0]; decide)
+
+theorem flatMap_perm_app {β : Type*} (l : List β) (a b : β → List ℕ) :
+    (l.flatMap fun x => a x ++ b x).Perm (l.flatMap a ++ l.flatMap b) := by
+  induction l with
+  | nil => simp
+  | cons x l ih =>
+    simp only [List.flatMap_cons, List.append_assoc]
+    refine List.Perm.append_left _ ?_
+    exact (ih.append_left (b x)).trans (by
+      rw [← List.append_assoc, ← List.append_assoc]
+      exact List.Perm.append_right _ List.perm_append_comm)
+
+/-- The wire labels: ancilla inits and gate wires. -/
+def W (n : ℕ) : List ℕ := range' (3 * n) (n - 2) ++ (gl n).flatMap Gt.wires
+
+theorem int_perm {n : ℕ} (hn : 3 ≤ n) :
+    (engL n).int.Perm (W n ++ (gl n).flatMap Gt.int) := by
+  rw [int_range n hn, W, List.append_assoc]
+  refine List.Perm.append_left _ ?_
+  exact (List.Perm.flatMap_left _ fun G hG => blk_perm hG).trans (flatMap_perm_app _ _ _)
+
+/-! ## Disjointness -/
+
+theorem lab_cases (G : Gt) (hok : GOk G.T G.fin G.out G.i0 G.i1 G.i2 G.base)
+    (hT : ∀ x ∈ labelsOf G.T, x < 30) {x : ℕ} (hx : x ∈ labelsOf G.nodes) :
+    x = G.i0 ∨ x = G.i1 ∨ x = G.i2 ∨ (∃ y < 3, G.fin y = true ∧ x = G.out y) ∨ x ∈ G.blk := by
+  unfold Gt.nodes at hx
+  rw [gate_eq _ _ _ _ _ _ _ hT] at hx
+  obtain ⟨nd', hnd', hx⟩ := List.mem_flatMap.1 hx
+  obtain ⟨nd, hnd, rfl⟩ := List.mem_map.1 hnd'
+  have hl : ∀ y ∈ nd.labels, y ∈ labelsOf G.T := fun y hy => List.mem_flatMap.2 ⟨nd, hnd, hy⟩
+  have : x ∈ nd.labels.map (gext G.T G.fin G.out G.i0 G.i1 G.i2 G.base) := by
+    simpa [Node.labels, Node.rename] using hx
+  obtain ⟨y, hy, rfl⟩ := List.mem_map.1 this
+  have hy30 := hT y (hl y hy)
+  unfold gext gmap
+  rw [if_pos hy30]
+  by_cases y3 : y = 3; · simp [y3]
+  by_cases y4 : y = 4; · simp [y4]
+  by_cases y5 : y = 5; · simp [y5]
+  simp only [y3, y4, y5, if_false]
+  by_cases fy : y < 3 ∧ G.fin y = true
+  · rw [if_pos fy]; exact Or.inr (Or.inr (Or.inr (Or.inl ⟨y, fy.1, fy.2, rfl⟩)))
+  · rw [if_neg fy]
+    refine Or.inr (Or.inr (Or.inr (Or.inr ?_)))
+    simp only [Gt.blk, Gt.len, List.mem_range'_1]
+    have := List.idxOf_lt_length_iff.2 (hok.hord y hy30 y3 y4 y5 fy)
+    omega
+
+theorem mem_W_wire {n : ℕ} {G : Gt} (hG : G ∈ gl n) {x : ℕ} (hx : x ∈ G.wires) : x ∈ W n :=
+  List.mem_append_right _ (List.mem_flatMap.2 ⟨G, hG, hx⟩)
+
+theorem cG_mem {n g : ℕ} (hg : g < n - 2) : cG n g ∈ gl n :=
+  mem_gl.2 (Or.inl ⟨g, hg, rfl⟩)
+
+theorem uG_mem {n k : ℕ} (hk : k < n - 2) : uG n k ∈ gl n :=
+  mem_gl.2 (Or.inr (Or.inr ⟨k, hk, rfl⟩))
+
+theorem init_W {n i : ℕ} (hi : i < n - 2) : 3 * n + i ∈ W n :=
+  List.mem_append_left _ (by simp only [List.mem_range'_1]; omega)
+
+/-- Every gate label is summed in the gate, a wire, or a boundary label. -/
+theorem lab_W {n : ℕ} (hn : 3 ≤ n) {G : Gt} (hG : G ∈ gl n) {x : ℕ}
+    (hx : x ∈ labelsOf G.nodes) : x ∈ G.int ∨ x ∈ W n ∨ x < 3 * n := by
+  have blk : x ∈ G.blk → x ∈ G.int ∨ x ∈ W n := fun h => by
+    rcases List.mem_append.1 ((blk_perm hG).mem_iff.1 h) with h | h
+    · exact Or.inr (mem_W_wire hG h)
+    · exact Or.inl h
+  rcases mem_gl.1 hG with ⟨g, hg, rfl⟩ | rfl | ⟨k, hk, rfl⟩
+  · rcases lab_cases _ (cG_ok hn) labs_lt hx with h | h | h | ⟨y, _, hy, _⟩ | h
+    · simp only [cG] at h; split_ifs at h <;> omega
+    · simp only [cG] at h; split_ifs at h with h0
+      · omega
+      · refine Or.inr (Or.inl (h ▸ mem_W_wire (cG_mem (g := g - 1) (by omega)) ?_))
+        rw [cG_wires]; simp
+    · simp only [cG] at h; exact Or.inr (Or.inl (h ▸ init_W hg))
+    · simp [cG] at hy
+    · exact (blk h).elim Or.inl (fun h => Or.inr (Or.inl h))
+  · rcases lab_cases _ (tG_ok hn) labs_lt hx with h | h | h | ⟨y, hy3, _, h⟩ | h
+    · simp only [tG] at h; omega
+    · simp only [tG] at h
+      refine Or.inr (Or.inl (h ▸ mem_W_wire (cG_mem (n := n) (g := n - 3) (by omega)) ?_))
+      rw [cG_wires]; simp
+    · simp only [tG] at h; omega
+    · simp only [tG] at h; split_ifs at h <;> omega
+    · exact (blk h).elim Or.inl (fun h => Or.inr (Or.inl h))
+  · rcases lab_cases _ (uG_ok hn hk) labsR_lt hx with h | h | h | ⟨y, hy3, _, h⟩ | h
+    · simp only [uG] at h
+      refine Or.inr (Or.inl (h ▸ mem_W_wire (cG_mem hk) ?_))
+      rw [cG_wires]; simp
+    · simp only [uG] at h
+      refine Or.inr (Or.inl (h ▸ mem_W_wire (cG_mem hk) ?_))
+      rw [cG_wires]; simp
+    · simp only [uG] at h
+      split_ifs at h with h3
+      · refine Or.inr (Or.inl (h ▸ mem_W_wire (mem_gl.2 (Or.inr (Or.inl rfl))) ?_))
+        rw [tG_wires]; simp
+      · refine Or.inr (Or.inl (h ▸ mem_W_wire (uG_mem (n := n) (k := k + 1) (by omega)) ?_))
+        rw [uG_wires n _ (by omega)]; simp
+    · simp only [uG] at h; split_ifs at h <;> (dsimp only at h; split_ifs at h <;> omega)
+    · exact (blk h).elim Or.inl (fun h => Or.inr (Or.inl h))
+
+/-- The V-chain's entry as a sum over the wires of the inits times the gate entries. -/
+theorem engL_sum {n : ℕ} (hn : 3 ≤ n) (E : Env) (σ : ℕ → ℕ) :
+    eval E (engL n) σ = sumOver (labDim E) (W n) (fun τ => prodVal E (initN n (3 * n)) τ *
+      ((gl n).map fun G => sumOver (labDim E) G.int (prodVal E G.nodes) τ).prod) σ := by
+  have hnd : (W n ++ (gl n).flatMap Gt.int).Nodup :=
+    (int_perm hn).nodup_iff.1 (by show (range' _ _).Nodup; exact List.nodup_range')
+  have hWI := List.disjoint_of_nodup_append hnd
+  have hI := (List.nodup_append'.1 hnd).2.1
+  have hpw := (List.nodup_flatMap.1 hI).2
+  have hge : ∀ G ∈ gl n, ∀ x ∈ G.int, 3 * n ≤ x := fun G hG x hx => by
+    have : x ∈ (engL n).int := (int_perm hn).mem_iff.2
+      (List.mem_append_right _ (List.mem_flatMap.2 ⟨G, hG, hx⟩))
+    simp only [engL, List.mem_range'_1] at this; omega
+  have hIW : ∀ G ∈ gl n, ∀ x ∈ G.int, x ∉ W n := fun G hG x hx hw =>
+    hWI hw (List.mem_flatMap.2 ⟨G, hG, hx⟩)
+  unfold eval
+  rw [sumOver_perm _ (int_perm hn), sumOver_append, engL_nodes]
+  refine sumOver_congr _ _ _ _ _ fun τ _ _ => ?_
+  have e1 : (gl n).flatMap Gt.int = ((gl n).map fun G => (G.nodes, G.int)).flatMap Prod.snd := by
+    rw [List.flatMap_map]
+  have e2 : (gl n).flatMap Gt.nodes = ((gl n).map fun G => (G.nodes, G.int)).flatMap Prod.fst := by
+    rw [List.flatMap_map]
+  rw [e1, e2, show prodVal E (initN n (3 * n) ++ ((gl n).map fun G => (G.nodes, G.int)).flatMap
+      Prod.fst) = fun ρ => prodVal E (initN n (3 * n)) ρ * prodVal E
+      (((gl n).map fun G => (G.nodes, G.int)).flatMap Prod.fst) ρ from
+      funext fun ρ => prodVal_append E _ _ ρ]
+  rw [blocks_eval E _ (labelsOf (initN n (3 * n))) _ (prodVal_reads E _)]
+  · rw [List.map_map]; rfl
+  · intro bc hbc x hx
+    obtain ⟨G, hG, rfl⟩ := List.mem_map.1 hbc
+    have hxW : x ∈ W n := by
+      simp only [labelsOf, initN, List.mem_flatMap, List.mem_map, List.mem_range] at hx
+      obtain ⟨_, ⟨i, hi, rfl⟩, hx⟩ := hx
+      simp only [Node.labels, List.mem_append, List.mem_singleton, List.not_mem_nil, or_false] at hx
+      subst hx; exact init_W hi
+    exact fun h => hIW G hG x h hxW
+  · rw [List.pairwise_map]
+    refine hpw.imp_of_mem fun {G G'} hG hG' hdis => ⟨fun x hx hx' => ?_, fun x hx hx' => ?_⟩
+    · rcases lab_W hn hG hx with h | h | h
+      · exact hdis h hx'
+      · exact hIW G' hG' x hx' h
+      · have := hge G' hG' x hx'; omega
+    · rcases lab_W hn hG' hx with h | h | h
+      · exact hdis hx' h
+      · exact hIW G hG x hx' h
+      · have := hge G hG x hx'; omega
+
 end McxEvery
 
 end ArchytasZX
