@@ -75,8 +75,9 @@ FALLBACK_MAX_ELEMENTS = 10_000_000
 
 
 def _memory_limit() -> tuple[int, str] | None:
-    """The process's memory limit in bytes and its source: the smallest ``memory.max`` on its
-    cgroup v2 path, else ``RLIMIT_AS``; None when neither is set."""
+    """The process's memory limit in bytes and its source: the smaller of the smallest
+    ``memory.max`` on its cgroup v2 path and ``RLIMIT_AS``; None when neither is set."""
+    found: list[tuple[int, str]] = []
     root = Path("/sys/fs/cgroup")
     try:
         lines = Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()
@@ -95,18 +96,18 @@ def _memory_limit() -> tuple[int, str] | None:
                 break
             path = path.parent
         if limits:
-            return min(limits), "cgroup memory.max"
+            found.append((min(limits), "cgroup memory.max"))
     except (OSError, StopIteration, ValueError):
         pass
     try:
         import resource
 
         soft, _hard = resource.getrlimit(resource.RLIMIT_AS)
+        if soft != resource.RLIM_INFINITY and soft > 0:
+            found.append((soft, "RLIMIT_AS"))
     except (ImportError, OSError, ValueError):
-        return None
-    if soft == resource.RLIM_INFINITY or soft <= 0:
-        return None
-    return soft, "RLIMIT_AS"
+        pass
+    return min(found) if found else None
 
 
 def _default_cap() -> tuple[int, str]:

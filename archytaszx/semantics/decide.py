@@ -910,8 +910,11 @@ def _run_oracle(
     assumption, or that plans more than both 16 times the largest evaluated size and 2^20
     elements is skipped, and with ``fallback_point`` the smallest admissible point is queued
     after the first refusal; a candidate planning more than ``max_planned`` elements is
-    deferred unevaluated, and one that does not instantiate goes to the oracle for its
-    refusal."""
+    deferred unevaluated, one that does not instantiate goes to the oracle for its refusal, and
+    with a finite ``max_planned`` every tensor the oracle allocates is capped at
+    ``_SIZE_GROWTH * max_planned`` elements."""
+    if math.isfinite(max_planned):
+        max_elements = min(max_elements, int(_SIZE_GROWTH * max_planned))
     table = _symbol_table(left, right)
     evaluated: list[Mapping[str, CheckAssignmentValue]] = []
     refusals: list[str] = []
