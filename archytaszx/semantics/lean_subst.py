@@ -465,7 +465,8 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
 
 
 def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> Plan:
-    """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`."""
+    """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`; X steps
+    on every phase-free X node whose dimension squared is above `MAX_TABLE`."""
     d = refuter.labdim
     dimv = refuter.dimv
     p, m = refuter.p, refuter.M
@@ -484,7 +485,7 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
         dn = dimv(n.dim)
         if _head(n.kind) != "X" or dn <= 0 or m % dn:
             continue
-        big = xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE
+        big = (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or dn * dn > refuter.MAX_TABLE
         if ((dn <= MAX_XSTEP) != pinned and not big) or (dn > MAX_XSTEP and n.ph):
             continue
         if any(refuter.P(n.ph, k)[0] for k in range(dn)):
