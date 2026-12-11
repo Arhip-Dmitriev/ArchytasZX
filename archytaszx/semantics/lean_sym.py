@@ -4765,6 +4765,135 @@ def _port_legs(net: Any, m: int, isb: Callable[[int], bool]) -> list[tuple[int, 
     return ports
 
 
+# the engine's mct V-chain networks (McxEng.engL / McxEng.engR)
+
+_MNode = tuple[str, tuple[int, ...], tuple[int, ...], int, int]
+
+
+def _tmpl(spec: str) -> list[_MNode]:
+    """Template nodes from ``kind outs ins ph`` items separated by ``;``."""
+    nodes = []
+    for item in spec.split(";"):
+        k, o, i, p = item.split()
+        nodes.append((k, tuple(map(int, o.split(","))), tuple(map(int, i.split(","))), 0, int(p)))
+    return nodes
+
+
+_TOF2 = _tmpl(
+    "F 6 5 0;Z 7,8 4 0;X 9 6,8 0;Z 10 9 1;Z 11,12 3 0;X 13 10,12 0;Z 14 13 2;Z 15,16 7 0;"
+    "X 17 14,16 0;Z 18 17 1;Z 19,20 11 0;X 21 18,20 0;Z 22 15 2;Z 23 21 2;Z 24,25 19 0;"
+    "X 26 22,25 0;Z 27 24 2;Z 28 26 1;Z 0,29 27 0;X 1 28,29 0;F 2 23 0"
+)
+_TOFR2 = _tmpl(
+    "F 6 5 0;Z 7,8 3 0;X 9 4,8 0;Z 10 9 1;Z 11 7 2;Z 12,13 11 0;X 14 10,13 0;Z 15 6 2;"
+    "Z 16 14 2;Z 17,18 12 0;X 19 15,18 0;Z 20 19 1;Z 21,22 16 0;X 23 20,22 0;Z 24 23 2;"
+    "Z 0,25 17 0;X 26 24,25 0;Z 27 26 1;Z 1,28 21 0;X 29 27,28 0;F 2 29 0"
+)
+
+
+def _gate(
+    t: list[_MNode],
+    fin: Callable[[int], bool],
+    out: Callable[[int], int],
+    i0: int,
+    i1: int,
+    i2: int,
+    base: int,
+) -> list[_MNode]:
+    """``McxEng.gate``: the template's nodes relabelled."""
+    order = [x for nd in t for x in nd[1] if not (x < 3 and fin(x))]
+
+    def f(x: int) -> int:
+        if x in (3, 4, 5):
+            return (i0, i1, i2)[x - 3]
+        if x < 3 and fin(x):
+            return out(x)
+        return base + order.index(x)
+
+    return [(k, tuple(map(f, o)), tuple(map(f, i)), d, p) for k, o, i, d, p in t]
+
+
+def _pin(lo: int, hi: int) -> Callable[[int], int]:
+    """Label 0 to ``lo``, every other to ``hi``."""
+    return lambda x: lo if x == 0 else hi
+
+
+def mct_nets(n: int) -> tuple[tuple[list[_MNode], tuple[int, ...], tuple[int, ...]], ...]:
+    """``McxEng.engL n`` and ``McxEng.engR n`` as (nodes, summed, boundary), ``n ≥ 3``."""
+
+    def cb(g: int) -> int:
+        return 4 * n - 2 + 27 * g
+
+    lb = cb(n - 2)
+
+    def ub(k: int) -> int:
+        return lb + 25 + 25 * (n - 3 - k)
+
+    rb = ub(0) + 24
+
+    def init(o: int) -> list[_MNode]:
+        return [("X", (o + i,), (), 0, 0) for i in range(n - 2)]
+
+    def no(x: int) -> bool:
+        return False
+
+    def ends(x: int) -> bool:
+        return x in (0, 2)
+
+    left = init(3 * n)
+    for g in range(n - 2):
+        ins = (2 * n - 1, 2 * n) if g == 0 else (2 * n + g, cb(g - 1) + 26)
+        left += _gate(_TOF2, no, lambda x: x, *ins, 3 * n + g, cb(g))
+    left += _gate(
+        _TOF2, ends, lambda x: n - 1 if x == 0 else n, 3 * n - 2, cb(n - 3) + 26, 3 * n - 1, lb
+    )
+    for k in reversed(range(n - 2)):
+        i2 = lb + 24 if k == n - 3 else ub(k + 1) + 22
+        if k == 0:
+            left += _gate(
+                _TOFR2,
+                lambda x: True,
+                lambda x: n + 1 if x == 2 else x,
+                cb(0) + 23,
+                cb(0) + 25,
+                i2,
+                ub(0),
+            )
+        else:
+            left += _gate(_TOFR2, ends, _pin(k + 1, n + 1 + k), cb(k) + 23, cb(k) + 25, i2, ub(k))
+    b = rb
+
+    def hi(j: int) -> int:
+        return b + n + 2 if j + 1 == n else b + 2 * n + 2 - j
+
+    right = init(n + 1) + [("F", (b,), (3 * n - 1,), 0, 0)]
+    right += [
+        ("B", (b + 1 + j,), (2 * n - 1 if j == 0 else b + j, 2 * n + j if j + 1 < n else b), j, 0)
+        for j in range(n)
+    ]
+    right += [("Z", (b + n + 1,), (b + n,), n, 3)]
+    right += [
+        (
+            "S",
+            (j if j == 0 else hi(j), b + n + 3 if j + 1 == n else j + 1),
+            (b + n + 1 if j + 1 == n else hi(j + 1),),
+            j,
+            0,
+        )
+        for j in reversed(range(n))
+    ]
+    right += [
+        ("F", (b + 2 * n + 2,), (b + n + 3,), 0, 0),
+        ("F", (b + 2 * n + 3,), (b + 2 * n + 2,), 0, 0),
+        ("F", (n,), (b + 2 * n + 3,), 0, 0),
+    ]
+    bnd = tuple(range(3 * n))
+    return (
+        (left, tuple(range(3 * n, rb)), bnd),
+        (right, tuple(range(rb, rb + 2 * n + 4)), bnd),
+    )
+
+
 class _SymExport:
     """The tables, networks and proof of one symbolic export."""
 
@@ -5870,6 +5999,51 @@ class _SymExport:
                 f"({gsa}.getD j 0) := fun j => rfl\n  {self.scalar_proof(sm, rho)}"
             )
         return decls
+
+    def mct_source(self, name: str) -> str | None:
+        """The proof by ``McxEvery.mct_scaled`` when the networks are ``McxEng.engL n`` and
+        ``McxEng.engR n`` and the scalars differ by ``8 ^ (2n - 3)``, else None."""
+        if self.mults:
+            return None
+        a, b = self.net(self.a.net), self.net(self.b.net)
+        n = len(a[2]) // 3
+        if n < 3 or (a, b) != mct_nets(n):
+            return None
+        self.texts()
+        if self.bh or self.common is not None:
+            return None
+        if sp.simplify(sp.sympify(self.m0) - sp.sympify(self.m1) * 8 ** (2 * n - 3)) != 0:
+            return None
+        self.cp_rows = {}
+        self.compact_rules()
+        self.cp_closed()
+        out, env, A, B = self.out, self.env_at(), self.a.name, self.b.name
+        s0, s1 = self.stated_s(0), self.stated_s(1)
+        decls = [
+            f"theorem h{A} : {A} = McxEng.engL {n} := by decide +kernel",
+            f"theorem h{B} : {B} = McxEng.engR {n} := by decide +kernel",
+            (
+                f"theorem hE : McxEvery.EOk {env} {n} where\n"
+                "  hdim := by intro j hj; interval_cases j <;> rfl\n"
+                "  hph := by\n    intro j hj; funext k\n"
+                "    interval_cases j <;> simp only [E, Φ, McxTof2.E, McxTof2.Φ] <;>\n"
+                "      rcases k with _ | _ | k <;> norm_num\n"
+                "  hφ := by intro m; simp only [E, Φ]; norm_num\n"
+                "  hL := by decide +kernel\n  hD := by decide +kernel\n  hD2 := by decide +kernel"
+            ),
+            (
+                "/-- The diagrams are equal for every value of their dimensions and "
+                f"phases. -/\ntheorem {name}  :\n    Equal {env} {s0} {A} {s1} {B} := by\n"
+                f"  rw [h{A}, h{B}]\n  refine McxEvery.mct_scaled (by norm_num) {env} hE _ _ ?_\n"
+                "  first | (norm_num; done) | (norm_num; ring)"
+            ),
+        ]
+        out.decls += decls
+        out.diagram_theorem(name, "", "", s0, self.a, s1, self.b, env=env)
+        return out.source(
+            lead="  equality by McxEvery.mct_scaled, the multi-controlled Toffoli V-chain at "
+            "every n"
+        )
 
     def source(self, name: str) -> str:
         out = self.out
@@ -7739,6 +7913,8 @@ def _export_symbolic(
     ex.shift = shift
     ex.fixed = fixed
     ex.out.original = original
+    if shift is None and fixed is None and (mct := ex.mct_source(name)) is not None:
+        return mct
     global _BS_ON
     saved = _BS_ON
     _BS_ON = _bs_small(ex)
