@@ -31,7 +31,7 @@ import math
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from fractions import Fraction
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
@@ -1558,7 +1558,10 @@ class _Refuter:
             raise NetUnsupported(
                 f"the cyclotomic field of order {self.M} has degree above {MAX_CYCLOTOMIC_DEGREE}"
             )
-        return sp.Poly(sp.cyclotomic_poly(self.M, _Z), _Z, domain="QQ")
+        memo = self.__dict__.setdefault("_phi_memo", {})
+        if self.M not in memo:
+            memo[self.M] = sp.Poly(sp.cyclotomic_poly(self.M, _Z), _Z, domain="QQ")
+        return cast(sp.Poly, memo[self.M])
 
     def big_field(self) -> bool:
         """Whether Φ_M has degree above `MAX_CYCLOTOMIC_DEGREE` in a :attr:`sparse_all` run."""
@@ -1607,10 +1610,18 @@ class _Refuter:
         return self.lift(k, sp.Poly(inv, _Y, domain="QQ"))
 
     def power(self, base: sp.Poly, n: int) -> sp.Poly:
-        """``base ** n`` modulo :meth:`modulus`; for a big field by square and multiply of
-        sparse polynomials modulo ``ζ^M - 1`` (:func:`_cyclic_mul`)."""
+        """``base ** n`` modulo :meth:`modulus` by square and multiply, reduced at each product;
+        for a big field of sparse polynomials modulo ``ζ^M - 1`` (:func:`_cyclic_mul`)."""
         if not self.big_field():
-            return (base**n).rem(self.modulus())
+            phi = self.modulus()
+            acc, sq = sp.Poly(1, _Z, domain="QQ"), base.rem(phi)
+            while n:
+                if n & 1:
+                    acc = (acc * sq).rem(phi)
+                n >>= 1
+                if n:
+                    sq = (sq * sq).rem(phi)
+            return acc
         M = self.M
         b = {int(e) % M: Fraction(int(c.numerator), int(c.denominator)) for (e,), c in base.terms()}
         out: dict[int, Fraction] = {0: Fraction(1)}
