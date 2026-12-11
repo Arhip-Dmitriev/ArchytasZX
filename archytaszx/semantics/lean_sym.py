@@ -4894,6 +4894,47 @@ def mct_nets(n: int) -> tuple[tuple[list[_MNode], tuple[int, ...], tuple[int, ..
     )
 
 
+_LK_RUN = """theorem lk_run (t : List (ℕ × ℕ)) : ∀ (m s l : ℕ), s ≤ l → l < s + m →
+    (((List.range' s m).map fun i => (i, 0)) ++ t).lookup l = some 0
+  | 0, _, _, h1, h2 => by omega
+  | m + 1, s, l, h1, h2 => by
+    rw [List.range'_succ, List.map_cons, List.cons_append]
+    by_cases h : l = s
+    · subst h; simp [List.lookup]
+    · have ih := lk_run t m (s + 1) l (by omega) (by omega)
+      simp only [List.lookup, ih]; split <;> rfl
+
+theorem lk_skip (t : List (ℕ × ℕ)) : ∀ (m s l : ℕ), s + m ≤ l →
+    (((List.range' s m).map fun i => (i, 0)) ++ t).lookup l = t.lookup l
+  | 0, _, _, _ => rfl
+  | m + 1, s, l, h => by
+    rw [List.range'_succ, List.map_cons, List.cons_append]
+    have hb : (l == s) = false := by simp; omega
+    simp only [List.lookup, hb]
+    exact lk_skip t m (s + 1) l (by omega)
+
+def labsT : List (ℕ × ℕ) := TAIL
+
+theorem labs_run : labs = ((List.range' 0 RUN).map fun i => (i, 0)) ++ labsT := by
+  decide +kernel
+
+"""
+
+
+def mct_run_hl(src: str, n: int) -> str:
+    """``src`` with RUN set to the length of the leading ``(i, 0)`` run of ``labs`` (or its
+    chunks ``labs_k``, in order), the rest ``labsT`` and the lemmas ``lk_run``, ``lk_skip``,
+    ``labs_run`` placed before ``hE``."""
+    rows = re.findall(r"^def labs(?:_\d+)? : List \(ℕ × ℕ\) := \[([^\n]*)\]", src, re.MULTILINE)
+    pairs = [p for row in rows for p in re.findall(r"\((\d+), (\d+)\)", row)]
+    run = 0
+    while run < len(pairs) and pairs[run] == (str(run), "0"):
+        run += 1
+    tail = "[" + ", ".join(f"({a}, {b})" for a, b in pairs[run:]) + "]"
+    src = src.replace("theorem hE :", _LK_RUN.replace("TAIL", tail) + "theorem hE :", 1)
+    return src.replace("RUN", str(run))
+
+
 class _SymExport:
     """The tables, networks and proof of one symbolic export."""
 
@@ -6029,7 +6070,21 @@ class _SymExport:
                 "    interval_cases j <;> simp only [E, Φ, McxTof2.E, McxTof2.Φ] <;>\n"
                 "      rcases k with _ | _ | k <;> norm_num\n"
                 "  hφ := by intro m; simp only [E, Φ]; norm_num\n"
-                "  hL := by decide +kernel\n  hD := by decide +kernel\n  hD2 := by decide +kernel"
+                "  hL := by\n    intro l hl\n"
+                f"    have hr : McxEng.rb {n} ≤ RUN := by decide\n"
+                "    simp only [labDim, E]\n"
+                "    rw [labs_run, lk_run _ RUN 0 l (Nat.zero_le _) (by omega)]\n    rfl\n"
+                "  hD := by\n"
+                "    have hT : ∀ l ∈ McxFam.P "
+                f"{n} (McxEng.rb {n}), Δ ((labsT.lookup l).getD 0) =\n"
+                f"        McxFam.pdim {n} (McxEng.rb {n}) l := by decide +kernel\n"
+                f"    have hr : RUN ≤ McxEng.rb {n} + 1 := by decide\n"
+                "    intro l hl\n"
+                "    have hge : RUN ≤ l := by\n"
+                "      simp only [McxFam.P, List.mem_range'] at hl; omega\n"
+                "    simp only [labDim, E]\n"
+                "    rw [labs_run, lk_skip _ RUN 0 l (by omega)]\n    exact hT l hl\n"
+                "  hD2 := by decide +kernel"
             ),
             (
                 "/-- The diagrams are equal for every value of their dimensions and "
@@ -6040,10 +6095,11 @@ class _SymExport:
         ]
         out.decls += decls
         out.diagram_theorem(name, "", "", s0, self.a, s1, self.b, env=env)
-        return out.source(
+        src = out.source(
             lead="  equality by McxEvery.mct_scaled, the multi-controlled Toffoli V-chain at "
             "every n"
         )
+        return mct_run_hl(src, n)
 
     def source(self, name: str) -> str:
         out = self.out
