@@ -12,6 +12,7 @@ import ArchytasZX.Weights
 
 * `gext`: a gate's label map, injective (`gext_inj`), equal to `gmap` on the template labels.
 * `gate_eval`, `gateR_eval`: each gate's entry is `tofE / 8`.
+* `mct_every`: `8 ^ (2n - 3) • engL n = engR n` for `n ≥ 3` in any env meeting `EOk`.
 -/
 
 namespace ArchytasZX
@@ -753,6 +754,594 @@ theorem init_val (E : Env) (h0 : E.dimv 0 = 2) (hp : E.phase 0 = fun _ => 0) (τ
     simp only [Nat.cast_ofNat]
     rw [show ((Real.sqrt 2 : ℝ) : ℂ) * ((Real.sqrt 2 : ℝ) : ℂ) = 2 by rw [← sq, hr]]; norm_num
   · simp only [om_two', if_neg one_ne_zero]; field_simp; norm_num
+theorem tofE_one (x y a x' y' a' : ℕ) : tofE x y a x' y' a' = 1 ↔
+    x' = x ∧ y' = y ∧ a' = (if x = 1 ∧ y = 1 then 1 - a else a) := by
+  unfold tofE
+  by_cases h : x' = x ∧ y' = y ∧ a' = (if x = 1 ∧ y = 1 then 1 - a else a)
+  · rw [if_pos h]; exact ⟨fun _ => h, fun _ => rfl⟩
+  · rw [if_neg h]; exact ⟨fun e => absurd e zero_ne_one, fun e => absurd e h⟩
+
+theorem tof_01 (G : Gt) (τ : ℕ → ℕ) : G.tof τ = if G.tof τ = 1 then 1 else 0 := by
+  unfold Gt.tof tofE; split_ifs <;> simp_all
+
+theorem cG_tof (n g : ℕ) (τ : ℕ → ℕ) : (cG n g).tof τ =
+    tofE (τ (if g = 0 then 2 * n - 1 else 2 * n + g)) (τ (if g = 0 then 2 * n else cb n (g - 1) + 26))
+      (τ (3 * n + g)) (τ (cb n g + 23)) (τ (cb n g + 25)) (τ (cb n g + 26)) := by
+  obtain ⟨h0, h1, h2⟩ := cG_f n g
+  simp only [Gt.tof, h0, h1, h2]; rfl
+
+theorem tG_tof (n : ℕ) (τ : ℕ → ℕ) : (tG n).tof τ =
+    tofE (τ (3 * n - 2)) (τ (cb n (n - 3) + 26)) (τ (3 * n - 1)) (τ (n - 1)) (τ (lb n + 24)) (τ n) := by
+  obtain ⟨h0, h1, h2⟩ := tG_f n
+  simp only [Gt.tof, h0, h1, h2]; rfl
+
+theorem uG_tof (n k : ℕ) (hk : k ≠ 0) (τ : ℕ → ℕ) : (uG n k).tof τ =
+    tofE (τ (cb n k + 23)) (τ (cb n k + 25)) (τ (if k + 3 = n then lb n + 24 else ub n (k + 1) + 22))
+      (τ (k + 1)) (τ (ub n k + 22)) (τ (n + 1 + k)) := by
+  obtain ⟨h0, h1, h2⟩ := uG_f n k hk
+  simp only [Gt.tof, h0, h1, h2]; rfl
+
+theorem uG0_tof (n : ℕ) (τ : ℕ → ℕ) : (uG n 0).tof τ =
+    tofE (τ (cb n 0 + 23)) (τ (cb n 0 + 25)) (τ (if 3 = n then lb n + 24 else ub n 1 + 22))
+      (τ 0) (τ 1) (τ (n + 1)) := by
+  obtain ⟨h0, h1, h2⟩ := uG0_f n
+  simp only [Gt.tof, h0, h1, h2]; rfl
+
+/-- `[c_0 … c_{g+1} all 1]` on the control inputs. -/
+def Av (n : ℕ) (σ : ℕ → ℕ) (g : ℕ) : ℕ := if ∀ i ≤ g + 1, σ (2 * n - 1 + i) = 1 then 1 else 0
+
+theorem Av_succ (n : ℕ) (σ : ℕ → ℕ) (g : ℕ) :
+    Av n σ (g + 1) = if σ (2 * n - 1 + (g + 2)) = 1 ∧ Av n σ g = 1 then 1 else 0 := by
+  unfold Av
+  by_cases hA : ∀ i ≤ g + 1, σ (2 * n - 1 + i) = 1
+  · by_cases h2 : σ (2 * n - 1 + (g + 2)) = 1
+    · have hB : ∀ i ≤ g + 1 + 1, σ (2 * n - 1 + i) = 1 := by
+        intro i hi
+        rcases Nat.lt_or_ge i (g + 2) with hi' | hi'
+        · exact hA i (by omega)
+        · rw [show i = g + 2 by omega]; exact h2
+      rw [if_pos hB, if_pos hA, if_pos ⟨h2, rfl⟩]
+    · have hB : ¬∀ i ≤ g + 1 + 1, σ (2 * n - 1 + i) = 1 := fun h' => h2 (h' _ le_rfl)
+      rw [if_neg hB, if_pos hA, if_neg (fun h => h2 h.1)]
+  · have hB : ¬∀ i ≤ g + 1 + 1, σ (2 * n - 1 + i) = 1 := fun h' => hA fun i hi => h' i (by omega)
+    rw [if_neg hB, if_neg hA, if_neg (fun h => zero_ne_one h.2)]
+
+theorem Av_zero {n : ℕ} (hn : 1 ≤ n) (σ : ℕ → ℕ) :
+    Av n σ 0 = if σ (2 * n - 1) = 1 ∧ σ (2 * n) = 1 then 1 else 0 := by
+  unfold Av
+  congr 1
+  apply propext
+  constructor
+  · intro h; exact ⟨by simpa using h 0 (by omega), by
+      have := h 1 le_rfl; rwa [show 2 * n - 1 + 1 = 2 * n by omega] at this⟩
+  · rintro ⟨h0, h1⟩ i hi
+    interval_cases i
+    · simpa using h0
+    · rwa [show 2 * n - 1 + 1 = 2 * n by omega]
+
+/-- The output condition: ancillas `0`, controls kept, target flipped by all controls. -/
+def Out (n : ℕ) (σ : ℕ → ℕ) : Prop :=
+  (∀ i < n - 2, σ (n + 1 + i) = 0) ∧ (∀ i < n, σ i = σ (2 * n - 1 + i)) ∧
+    σ n = if ∀ i < n, σ (2 * n - 1 + i) = 1 then 1 - σ (3 * n - 1) else σ (3 * n - 1)
+
+/-- Compute gate `g`'s first control value. -/
+def xv (n : ℕ) (σ : ℕ → ℕ) (g : ℕ) : ℕ := if g = 0 then σ (2 * n - 1) else σ (2 * n + g)
+
+/-- Compute gate `g`'s second control value. -/
+def yv (n : ℕ) (σ : ℕ → ℕ) (g : ℕ) : ℕ := if g = 0 then σ (2 * n) else Av n σ (g - 1)
+
+/-- The forced wire values. -/
+def Vals (n : ℕ) (σ τ : ℕ → ℕ) : Prop :=
+  (∀ i < n - 2, τ (3 * n + i) = 0) ∧
+  (∀ g < n - 2, τ (cb n g + 23) = xv n σ g ∧ τ (cb n g + 25) = yv n σ g ∧
+    τ (cb n g + 26) = Av n σ g) ∧
+  τ (lb n + 24) = Av n σ (n - 3) ∧
+  (∀ k, 1 ≤ k → k < n - 2 → τ (ub n k + 22) = Av n σ (k - 1))
+
+/-- Every gate's `tofE` is `1`. -/
+def GatesX (n : ℕ) (τ : ℕ → ℕ) : Prop :=
+  (∀ g < n - 2, (cG n g).tof τ = 1) ∧ (tG n).tof τ = 1 ∧ ∀ k < n - 2, (uG n k).tof τ = 1
+
+theorem gates_iff (n : ℕ) (τ : ℕ → ℕ) : (∀ G ∈ gl n, G.tof τ = 1) ↔ GatesX n τ := by
+  constructor
+  · intro h
+    exact ⟨fun g hg => h _ (cG_mem hg), h _ (mem_gl.2 (Or.inr (Or.inl rfl))),
+      fun k hk => h _ (uG_mem hk)⟩
+  · rintro ⟨h1, h2, h3⟩ G hG
+    rcases mem_gl.1 hG with ⟨g, hg, rfl⟩ | rfl | ⟨k, hk, rfl⟩
+    · exact h1 g hg
+    · exact h2
+    · exact h3 k hk
+
+theorem Av_step {n : ℕ} (hn : 1 ≤ n) (σ : ℕ → ℕ) (g : ℕ) :
+    Av n σ g = if xv n σ g = 1 ∧ yv n σ g = 1 then 1 else 0 := by
+  cases g with
+  | zero => simp only [xv, yv]; exact Av_zero hn σ
+  | succ j =>
+    simp only [xv, yv, Nat.add_one_ne_zero, if_false, Nat.add_sub_cancel]
+    rw [Av_succ, show 2 * n - 1 + (j + 2) = 2 * n + (j + 1) by omega]
+
+theorem ite_flip (P : Prop) [Decidable P] :
+    (if P then 1 - (if P then 1 else 0) else (if P then 1 else 0) : ℕ) = 0 := by
+  split_ifs <;> rfl
+
+theorem all_ctl {n : ℕ} (hn : 3 ≤ n) (σ : ℕ → ℕ) :
+    (∀ i < n, σ (2 * n - 1 + i) = 1) ↔ (σ (3 * n - 2) = 1 ∧ Av n σ (n - 3) = 1) := by
+  unfold Av
+  constructor
+  · intro h
+    refine ⟨by have := h (n - 1) (by omega); rwa [show 2 * n - 1 + (n - 1) = 3 * n - 2 by omega] at this,
+      by rw [if_pos fun i hi => h i (by omega)]⟩
+  · rintro ⟨h1, h2⟩ i hi
+    split_ifs at h2 with h3
+    · rcases Nat.lt_or_ge i (n - 1) with hi' | hi'
+      · exact h3 i (by omega)
+      · rw [show 2 * n - 1 + i = 3 * n - 2 by omega]; exact h1
+
+theorem cG_eqs {n g : ℕ} (hn : 3 ≤ n) (hg : g < n - 2) (σ τ : ℕ → ℕ)
+    (hb : ∀ l < 3 * n, τ l = σ l) (h : (cG n g).tof τ = 1) :
+    τ (cb n g + 23) = xv n σ g ∧
+    τ (cb n g + 25) = (if g = 0 then σ (2 * n) else τ (cb n (g - 1) + 26)) ∧
+    τ (cb n g + 26) = if xv n σ g = 1 ∧ τ (cb n g + 25) = 1 then 1 - τ (3 * n + g)
+      else τ (3 * n + g) := by
+  rw [cG_tof, tofE_one] at h
+  obtain ⟨h1, h2, h3⟩ := h
+  have e0 : τ (if g = 0 then 2 * n - 1 else 2 * n + g) = xv n σ g := by
+    unfold xv; split_ifs <;> exact hb _ (by omega)
+  have e1 : τ (if g = 0 then 2 * n else cb n (g - 1) + 26) =
+      (if g = 0 then σ (2 * n) else τ (cb n (g - 1) + 26)) := by
+    split_ifs
+    · exact hb _ (by omega)
+    · rfl
+  rw [e0] at h1 h3
+  rw [e1] at h2 h3
+  refine ⟨h1, h2, ?_⟩
+  rw [h3, h2]
+
+theorem cG_of {n g : ℕ} (hn : 3 ≤ n) (hg : g < n - 2) (σ τ : ℕ → ℕ)
+    (hb : ∀ l < 3 * n, τ l = σ l)
+    (h1 : τ (cb n g + 23) = xv n σ g)
+    (h2 : τ (cb n g + 25) = (if g = 0 then σ (2 * n) else τ (cb n (g - 1) + 26)))
+    (h3 : τ (cb n g + 26) = if xv n σ g = 1 ∧ τ (cb n g + 25) = 1 then 1 - τ (3 * n + g)
+      else τ (3 * n + g)) : (cG n g).tof τ = 1 := by
+  rw [cG_tof, tofE_one]
+  have e0 : τ (if g = 0 then 2 * n - 1 else 2 * n + g) = xv n σ g := by
+    unfold xv; split_ifs <;> exact hb _ (by omega)
+  have e1 : τ (if g = 0 then 2 * n else cb n (g - 1) + 26) =
+      (if g = 0 then σ (2 * n) else τ (cb n (g - 1) + 26)) := by
+    split_ifs
+    · exact hb _ (by omega)
+    · rfl
+  rw [e0, e1, ← h2]
+  exact ⟨h1, rfl, h3⟩
+
+/-- Gates and clean inits give the forced wire values. -/
+theorem vals_of {n : ℕ} (hn : 3 ≤ n) (σ τ : ℕ → ℕ) (hb : ∀ l < 3 * n, τ l = σ l)
+    (hG : GatesX n τ) (hI : ∀ i < n - 2, τ (3 * n + i) = 0) : Vals n σ τ := by
+  obtain ⟨hC, hT, hU⟩ := hG
+  have hz : ∀ g < n - 2, τ (cb n g + 25) = yv n σ g ∧ τ (cb n g + 26) = Av n σ g := by
+    intro g
+    induction g with
+    | zero =>
+      intro hg
+      obtain ⟨_, h2, h3⟩ := cG_eqs hn hg σ τ hb (hC 0 hg)
+      simp only at h2
+      have hy : τ (cb n 0 + 25) = yv n σ 0 := by rw [h2]; simp [yv]
+      refine ⟨hy, ?_⟩
+      rw [h3, hy, hI 0 hg, Av_step (by omega)]
+    | succ j ih =>
+      intro hg
+      obtain ⟨_, h2, h3⟩ := cG_eqs hn hg σ τ hb (hC (j + 1) hg)
+      simp only [Nat.add_one_ne_zero, if_false, Nat.add_sub_cancel] at h2
+      have hy : τ (cb n (j + 1) + 25) = yv n σ (j + 1) := by
+        rw [h2, (ih (by omega)).2]; simp [yv]
+      refine ⟨hy, ?_⟩
+      rw [h3, hy, hI _ hg, Av_step (by omega)]
+  refine ⟨hI, fun g hg => ⟨(cG_eqs hn hg σ τ hb (hC g hg)).1, (hz g hg).1, (hz g hg).2⟩, ?_, ?_⟩
+  · rw [tG_tof, tofE_one] at hT
+    rw [hT.2.1, (hz _ (by omega)).2]
+  · intro k hk1 hk
+    have := hU k hk
+    rw [uG_tof n k (by omega), tofE_one] at this
+    rw [this.2.1, (hz k hk).1]
+    simp [yv, show k ≠ 0 by omega]
+
+/-- Uncompute gate `k`'s first output label. -/
+def o0 (k : ℕ) : ℕ := if k = 0 then 0 else k + 1
+
+/-- Uncompute gate `k`'s second output label. -/
+def o1 (n k : ℕ) : ℕ := if k = 0 then 1 else ub n k + 22
+
+theorem uG_tof' (n k : ℕ) (τ : ℕ → ℕ) : (uG n k).tof τ =
+    tofE (τ (cb n k + 23)) (τ (cb n k + 25)) (τ (if k + 3 = n then lb n + 24 else ub n (k + 1) + 22))
+      (τ (o0 k)) (τ (o1 n k)) (τ (n + 1 + k)) := by
+  by_cases hk : k = 0
+  · subst hk; rw [uG0_tof]; rfl
+  · rw [uG_tof n k hk]; simp only [o0, o1, hk, if_false]
+
+theorem vals_y {n : ℕ} {σ τ : ℕ → ℕ} (hV : Vals n σ τ) {g : ℕ} (hg : g < n - 2) :
+    τ (cb n g + 25) = yv n σ g := by
+  exact (hV.2.1 g hg).2.1
+
+theorem vals_in2 {n : ℕ} (hn : 3 ≤ n) {σ τ : ℕ → ℕ} (hV : Vals n σ τ) {k : ℕ} (hk : k < n - 2) :
+    τ (if k + 3 = n then lb n + 24 else ub n (k + 1) + 22) = Av n σ k := by
+  split_ifs with h
+  · rw [hV.2.2.1, show n - 3 = k by omega]
+  · rw [hV.2.2.2 (k + 1) (by omega) (by omega), Nat.add_sub_cancel]
+
+/-- Gates and clean inits give the output condition. -/
+theorem out_of {n : ℕ} (hn : 3 ≤ n) (σ τ : ℕ → ℕ) (hb : ∀ l < 3 * n, τ l = σ l)
+    (hG : GatesX n τ) (hI : ∀ i < n - 2, τ (3 * n + i) = 0) : Out n σ := by
+  have hV := vals_of hn σ τ hb hG hI
+  obtain ⟨_, hT, hU⟩ := hG
+  have hU' : ∀ k < n - 2, τ (o0 k) = xv n σ k ∧ τ (o1 n k) = yv n σ k ∧ τ (n + 1 + k) = 0 := by
+    intro k hk
+    have := hU k hk
+    rw [uG_tof', tofE_one, (hV.2.1 k hk).1, vals_y hV hk, vals_in2 hn hV hk,
+      Av_step (by omega)] at this
+    exact ⟨this.1, this.2.1, by rw [this.2.2, ite_flip]⟩
+  rw [tG_tof, tofE_one, hb (3 * n - 2) (by omega), hb (3 * n - 1) (by omega),
+    hb (n - 1) (by omega), hb n (by omega), (hV.2.1 (n - 3) (by omega)).2.2] at hT
+  refine ⟨fun i hi => by rw [← hb _ (by omega)]; exact (hU' i hi).2.2, fun i hi => ?_, ?_⟩
+  · rw [← hb i (by omega)]
+    rcases Nat.lt_or_ge i 2 with h2 | h2
+    · interval_cases i
+      · have := (hU' 0 (by omega)).1; simp only [o0, xv, ↓reduceIte] at this; rw [this]; rfl
+      · have := (hU' 0 (by omega)).2.1; simp only [o1, yv, ↓reduceIte] at this; rw [this]
+        congr 1; omega
+    · rcases Nat.lt_or_ge i (n - 1) with h3 | h3
+      · have := (hU' (i - 1) (by omega)).1
+        simp only [o0, xv, show i - 1 ≠ 0 by omega, if_false, Nat.sub_add_cancel (by omega : 1 ≤ i)]
+          at this
+        rw [this]; congr 1; omega
+      · rw [show i = n - 1 by omega, hb _ (by omega), hT.1, show 2 * n - 1 + (n - 1) = 3 * n - 2 by omega]
+  · rw [hT.2.2]
+    by_cases hA : ∀ i < n, σ (2 * n - 1 + i) = 1
+    · rw [if_pos hA, if_pos ((all_ctl hn σ).1 hA)]
+    · rw [if_neg hA, if_neg (fun h => hA ((all_ctl hn σ).2 h))]
+
+/-- The forced wire values and the output condition give every gate. -/
+theorem gates_of {n : ℕ} (hn : 3 ≤ n) (σ τ : ℕ → ℕ) (hb : ∀ l < 3 * n, τ l = σ l)
+    (hV : Vals n σ τ) (hO : Out n σ) : GatesX n τ := by
+  obtain ⟨hI, hC, hT, hW⟩ := hV
+  have hV : Vals n σ τ := ⟨hI, hC, hT, hW⟩
+  obtain ⟨hOa, hOc, hOt⟩ := hO
+  refine ⟨fun g hg => ?_, ?_, fun k hk => ?_⟩
+  · refine cG_of hn hg σ τ hb (hC g hg).1 ?_ ?_
+    · rw [(hC g hg).2.1]; unfold yv
+      split_ifs with h0
+      · rfl
+      · rw [(hC (g - 1) (by omega)).2.2]
+    · rw [(hC g hg).2.2, vals_y hV hg, hI g hg, Av_step (by omega)]
+  · rw [tG_tof, tofE_one, hb (3 * n - 2) (by omega), hb (3 * n - 1) (by omega),
+      hb (n - 1) (by omega), hb n (by omega), (hC (n - 3) (by omega)).2.2, hT]
+    refine ⟨?_, rfl, ?_⟩
+    · rw [hOc (n - 1) (by omega), show 2 * n - 1 + (n - 1) = 3 * n - 2 by omega]
+    · rw [hOt]
+      by_cases hA : ∀ i < n, σ (2 * n - 1 + i) = 1
+      · rw [if_pos hA, if_pos ((all_ctl hn σ).1 hA)]
+      · rw [if_neg hA, if_neg (fun h => hA ((all_ctl hn σ).2 h))]
+  · rw [uG_tof', tofE_one, (hC k hk).1, vals_y hV hk, vals_in2 hn hV hk, Av_step (by omega),
+      hb (n + 1 + k) (by omega), hOa k hk, ite_flip]
+    refine ⟨?_, ?_, rfl⟩
+    · by_cases h0 : k = 0
+      · subst h0; simp only [o0, xv, ↓reduceIte]; rw [hb 0 (by omega), hOc 0 (by omega)]; rfl
+      · simp only [o0, xv, h0, if_false]
+        rw [hb _ (by omega), hOc (k + 1) (by omega)]; congr 1; omega
+    · by_cases h0 : k = 0
+      · subst h0; simp only [o1, yv, ↓reduceIte]; rw [hb 1 (by omega), hOc 1 (by omega)]
+        congr 1; omega
+      · simp only [o1, h0, if_false]
+        rw [hW k (by omega) hk]; simp [yv, h0]
+
+theorem core {n : ℕ} (hn : 3 ≤ n) (σ τ : ℕ → ℕ) (hb : ∀ l < 3 * n, τ l = σ l) :
+    (GatesX n τ ∧ ∀ i < n - 2, τ (3 * n + i) = 0) ↔ (Vals n σ τ ∧ Out n σ) :=
+  ⟨fun h => ⟨vals_of hn σ τ hb h.1 h.2, out_of hn σ τ hb h.1 h.2⟩,
+    fun h => ⟨gates_of hn σ τ hb h.1 h.2, h.1.1⟩⟩
+
+/-! ## Pinning the wires -/
+
+theorem memW {n : ℕ} {l : ℕ} (h : l ∈ W n) :
+    (∃ i < n - 2, l = 3 * n + i) ∨
+    (∃ g < n - 2, l = cb n g + 23 ∨ l = cb n g + 25 ∨ l = cb n g + 26) ∨
+    l = lb n + 24 ∨ (∃ k, 1 ≤ k ∧ k < n - 2 ∧ l = ub n k + 22) := by
+  rcases List.mem_append.1 h with h | h
+  · simp only [List.mem_range'_1] at h
+    exact Or.inl ⟨l - 3 * n, by omega, by omega⟩
+  · obtain ⟨G, hG, hx⟩ := List.mem_flatMap.1 h
+    rcases mem_gl.1 hG with ⟨g, hg, rfl⟩ | rfl | ⟨k, hk, rfl⟩
+    · rw [cG_wires] at hx
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      exact Or.inr (Or.inl ⟨g, hg, hx⟩)
+    · rw [tG_wires] at hx
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      exact Or.inr (Or.inr (Or.inl hx))
+    · by_cases h0 : k = 0
+      · subst h0; rw [uG0_wires] at hx; simp at hx
+      · rw [uG_wires n k h0] at hx
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+        exact Or.inr (Or.inr (Or.inr ⟨k, by omega, hk, hx⟩))
+
+theorem W_ge {n : ℕ} (hn : 3 ≤ n) {l : ℕ} (h : l ∈ W n) : 3 * n ≤ l ∧ l < rb n := by
+  rcases memW h with ⟨i, hi, rfl⟩ | ⟨g, hg, h | h | h⟩ | h | ⟨k, hk1, hk, h⟩ <;>
+    (try subst h) <;> simp only [rb, ub, lb, cb] <;> omega
+
+theorem W_nodup {n : ℕ} (hn : 3 ≤ n) : (W n).Nodup :=
+  ((int_perm hn).nodup_iff.1 (by show (range' _ _).Nodup; exact List.nodup_range')).sublist
+    (List.sublist_append_left _ _)
+
+/-- The forced value of wire label `l`. -/
+def vW (n : ℕ) (σ : ℕ → ℕ) (l : ℕ) : ℕ :=
+  if l < cb n 0 then 0
+  else if l < lb n then
+    (if (l - cb n 0) % 27 = 23 then xv n σ ((l - cb n 0) / 27)
+     else if (l - cb n 0) % 27 = 25 then yv n σ ((l - cb n 0) / 27) else Av n σ ((l - cb n 0) / 27))
+  else if l < ub n (n - 3) then Av n σ (n - 3)
+  else Av n σ (n - 3 - (l - ub n (n - 3)) / 25 - 1)
+
+theorem vW_init {n i : ℕ} (hi : i < n - 2) (σ : ℕ → ℕ) : vW n σ (3 * n + i) = 0 := by
+  rw [vW, if_pos (by simp only [cb]; omega)]
+
+theorem vW_c {n g : ℕ} (hg : g < n - 2) (σ : ℕ → ℕ) :
+    vW n σ (cb n g + 23) = xv n σ g ∧ vW n σ (cb n g + 25) = yv n σ g ∧
+      vW n σ (cb n g + 26) = Av n σ g := by
+  have a1 : ∀ j < 27, (cb n g + j - cb n 0) % 27 = j := fun j hj => by simp only [cb]; omega
+  have a2 : ∀ j < 27, (cb n g + j - cb n 0) / 27 = g := fun j hj => by simp only [cb]; omega
+  have b1 : ∀ j < 27, ¬ cb n g + j < cb n 0 := fun j _ => by simp only [cb]; omega
+  have b2 : ∀ j < 27, cb n g + j < lb n := fun j _ => by simp only [lb, cb]; omega
+  refine ⟨?_, ?_, ?_⟩
+  · rw [vW, if_neg (b1 23 (by omega)), if_pos (b2 23 (by omega)), a1 23 (by omega), if_pos rfl,
+      a2 23 (by omega)]
+  · rw [vW, if_neg (b1 25 (by omega)), if_pos (b2 25 (by omega)), a1 25 (by omega),
+      if_neg (by omega), if_pos rfl, a2 25 (by omega)]
+  · rw [vW, if_neg (b1 26 (by omega)), if_pos (b2 26 (by omega)), a1 26 (by omega),
+      if_neg (by omega), if_neg (by omega), a2 26 (by omega)]
+
+theorem vW_t {n : ℕ} (σ : ℕ → ℕ) : vW n σ (lb n + 24) = Av n σ (n - 3) := by
+  rw [vW, if_neg (by simp only [lb, cb]; omega), if_neg (by omega),
+    if_pos (by simp only [ub]; omega)]
+
+theorem vW_u {n k : ℕ} (hn : 3 ≤ n) (hk1 : 1 ≤ k) (hk : k < n - 2) (σ : ℕ → ℕ) :
+    vW n σ (ub n k + 22) = Av n σ (k - 1) := by
+  rw [vW, if_neg (by simp only [ub, lb, cb]; omega), if_neg (by simp only [ub, lb, cb]; omega),
+    if_neg (by simp only [ub]; omega)]
+  congr 1
+  have : (ub n k + 22 - ub n (n - 3)) / 25 = n - 3 - k := by simp only [ub]; omega
+  rw [this]; omega
+
+theorem pin_iff {n : ℕ} (hn : 3 ≤ n) (σ τ : ℕ → ℕ) :
+    (∀ l ∈ W n, τ l = vW n σ l) ↔ Vals n σ τ := by
+  constructor
+  · intro h
+    refine ⟨fun i hi => (h _ (init_W hi)).trans (vW_init hi σ), fun g hg => ?_, ?_, ?_⟩
+    · have hw : ∀ j, j = 23 ∨ j = 25 ∨ j = 26 → cb n g + j ∈ W n := fun j hj =>
+        mem_W_wire (cG_mem hg) (by rw [cG_wires]; rcases hj with rfl | rfl | rfl <;> simp)
+      obtain ⟨e1, e2, e3⟩ := vW_c hg σ
+      exact ⟨(h _ (hw 23 (by omega))).trans e1, (h _ (hw 25 (by omega))).trans e2,
+        (h _ (hw 26 (by omega))).trans e3⟩
+    · exact (h _ (mem_W_wire (mem_gl.2 (Or.inr (Or.inl rfl))) (by rw [tG_wires]; simp))).trans
+        (vW_t σ)
+    · intro k hk1 hk
+      exact (h _ (mem_W_wire (uG_mem hk) (by rw [uG_wires n k (by omega)]; simp))).trans
+        (vW_u hn hk1 hk σ)
+  · rintro ⟨hI, hC, hT, hU⟩ l hl
+    rcases memW hl with ⟨i, hi, rfl⟩ | ⟨g, hg, rfl | rfl | rfl⟩ | rfl | ⟨k, hk1, hk, rfl⟩
+    · rw [hI i hi, vW_init hi]
+    · rw [(hC g hg).1, (vW_c hg σ).1]
+    · rw [(hC g hg).2.1, (vW_c hg σ).2.1]
+    · rw [(hC g hg).2.2, (vW_c hg σ).2.2]
+    · rw [hT, vW_t σ]
+    · rw [hU k hk1 hk, vW_u hn hk1 hk σ]
+
+theorem Av_lt (n : ℕ) (σ : ℕ → ℕ) (g : ℕ) : Av n σ g < 2 := by
+  unfold Av; split_ifs <;> omega
+
+theorem vW_lt {n : ℕ} (hn : 3 ≤ n) (σ : ℕ → ℕ) (hσ : ∀ l < 3 * n, σ l < 2) {l : ℕ}
+    (hl : l ∈ W n) : vW n σ l < 2 := by
+  have hx : ∀ g < n - 2, xv n σ g < 2 := fun g hg => by unfold xv; split_ifs <;> exact hσ _ (by omega)
+  have hy : ∀ g < n - 2, yv n σ g < 2 := fun g hg => by
+    unfold yv; split_ifs
+    · exact hσ _ (by omega)
+    · exact Av_lt _ _ _
+  rcases memW hl with ⟨i, hi, rfl⟩ | ⟨g, hg, rfl | rfl | rfl⟩ | rfl | ⟨k, hk1, hk, rfl⟩
+  · rw [vW_init hi]; omega
+  · rw [(vW_c hg σ).1]; exact hx g hg
+  · rw [(vW_c hg σ).2.1]; exact hy g hg
+  · rw [(vW_c hg σ).2.2]; exact Av_lt _ _ _
+  · rw [vW_t σ]; exact Av_lt _ _ _
+  · rw [vW_u hn hk1 hk σ]; exact Av_lt _ _ _
+
+/-! ## The two entries -/
+
+theorem prod_ite {β : Type*} (l : List β) (p : β → Prop) [DecidablePred p] (a : ℂ) :
+    (l.map fun b => if p b then a else 0).prod = if ∀ b ∈ l, p b then a ^ l.length else 0 := by
+  induction l with
+  | nil => simp
+  | cons b l ih =>
+    simp only [List.map_cons, List.prod_cons, ih, List.mem_cons, forall_eq_or_imp,
+      List.length_cons, pow_succ]
+    by_cases hb : p b <;> by_cases hl : ∀ x ∈ l, p x <;> simp [hb, hl, mul_comm]
+
+/-- The `Init` nodes' entry. -/
+theorem initN_val (E : Env) (h0 : E.dimv 0 = 2) (hp : E.phase 0 = fun _ => 0) (n o : ℕ)
+    (τ : ℕ → ℕ) (hτ : ∀ i < n - 2, τ (o + i) < 2) :
+    prodVal E (initN n o) τ =
+      if ∀ i < n - 2, τ (o + i) = 0 then ((Real.sqrt 2 : ℝ) : ℂ) ^ (n - 2) else 0 := by
+  unfold prodVal initN
+  simp only [List.map_map, Function.comp_def]
+  rw [List.map_congr_left (g := fun i => if τ (o + i) = 0 then ((Real.sqrt 2 : ℝ) : ℂ) else 0)
+    fun i hi => init_val E h0 hp τ _ (hτ i (List.mem_range.1 hi)), prod_ite, List.length_range]
+  simp only [List.mem_range]
+
+theorem f_W {n : ℕ} (hn : 3 ≤ n) {G : Gt} (hG : G ∈ gl n) {i : ℕ} (hi : i < 6) :
+    G.f i ∈ W n ∨ G.f i < 3 * n := by
+  have hT : ∀ x ∈ labelsOf G.T, x < 30 := by
+    rcases mem_gl.1 hG with ⟨g, _, rfl⟩ | rfl | ⟨k, _, rfl⟩
+    · exact labs_lt
+    · exact labs_lt
+    · exact labsR_lt
+  have hiT : i ∈ labelsOf G.T := by
+    rcases mem_gl.1 hG with ⟨g, _, rfl⟩ | rfl | ⟨k, _, rfl⟩ <;>
+      (simp only [cG, tG, uG]; interval_cases i <;> decide)
+  have hok : GOk G.T G.fin G.out G.i0 G.i1 G.i2 G.base := by
+    rcases mem_gl.1 hG with ⟨g, _, rfl⟩ | rfl | ⟨k, hk, rfl⟩
+    · exact cG_ok hn
+    · exact tG_ok hn
+    · exact uG_ok hn hk
+  have hmem : G.f i ∈ labelsOf G.nodes := by
+    unfold Gt.nodes
+    rw [gate_eq _ _ _ _ _ _ _ hT]
+    obtain ⟨nd, hnd, hx⟩ := List.mem_flatMap.1 hiT
+    refine List.mem_flatMap.2 ⟨nd.rename G.f, List.mem_map_of_mem hnd, ?_⟩
+    simp only [Node.labels, Node.rename, List.mem_append, List.mem_map] at hx ⊢
+    rcases hx with hx | hx
+    · exact Or.inl ⟨i, hx, rfl⟩
+    · exact Or.inr ⟨i, hx, rfl⟩
+  have hnot : G.f i ∉ G.int := by
+    intro h
+    obtain ⟨y, hy, he⟩ := List.mem_map.1 h
+    have := gext_inj hok he
+    subst this
+    rcases mem_gl.1 hG with ⟨g, _, rfl⟩ | rfl | ⟨k, _, rfl⟩ <;>
+      (simp only [cG, tG, uG] at hy; interval_cases y <;> revert hy <;> decide)
+  rcases lab_W hn hG hmem with h | h | h
+  · exact absurd h hnot
+  · exact Or.inl h
+  · exact Or.inr h
+
+open Classical in
+/-- The V-chain's entry. -/
+theorem engL_val {n : ℕ} (hn : 3 ≤ n) (E : Env) (hE : EOk E n) (σ : ℕ → ℕ)
+    (hσ : ∀ l < 3 * n, σ l < 2) :
+    eval E (engL n) σ = ((Real.sqrt 2 : ℝ) : ℂ) ^ (n - 2) * (1 / 8) ^ (2 * n - 3) *
+      (if Out n σ then 1 else 0) := by
+  have h0 : E.dimv 0 = 2 := by rw [hE.hdim 0 (by omega)]; rfl
+  have hp : E.phase 0 = fun _ => 0 := by rw [hE.hph 0 (by omega)]; rfl
+  set K := ((Real.sqrt 2 : ℝ) : ℂ) ^ (n - 2) * (1 / 8) ^ (2 * n - 3) * (if Out n σ then 1 else 0)
+  rw [engL_sum hn]
+  rw [sumOver_congr _ _ _ (fun τ => if ∀ l ∈ W n, τ l = vW n σ l then K else 0) σ ?_]
+  · exact sumOver_pinV (W n) (W_nodup hn) (vW n σ)
+      (fun w hw => by rw [hE.hL w (W_ge hn hw).2]; exact vW_lt hn σ hσ hw) (fun _ => K) σ
+  intro τ hoff hin
+  have hb : ∀ l < 3 * n, τ l = σ l := fun l hl => hoff l fun h => by
+    have := (W_ge hn h).1; omega
+  have h2 : ∀ l, l ∈ W n ∨ l < 3 * n → τ l < 2 := by
+    rintro l (h | h)
+    · have := hin l h; rwa [hE.hL l (W_ge hn h).2] at this
+    · rw [hb l h]; exact hσ l h
+  have hgate : ∀ G ∈ gl n, sumOver (labDim E) G.int (prodVal E G.nodes) τ =
+      if G.tof τ = 1 then 1 / 8 else 0 := by
+    intro G hG
+    have := gt_val E hn hE hG τ fun i hi => h2 _ (f_W hn hG hi)
+    rw [tof_01] at this
+    split_ifs at this ⊢ <;> linear_combination this / 8
+  rw [List.map_congr_left hgate, prod_ite,
+    initN_val E h0 hp n (3 * n) τ fun i hi => h2 _ (Or.inl (init_W hi))]
+  have hlen : (gl n).length = 2 * n - 3 := by simp [gl]; omega
+  rw [hlen]
+  have hc := (gates_iff n τ).trans (Iff.rfl)
+  by_cases hP : ∀ l ∈ W n, τ l = vW n σ l
+  · rw [if_pos hP]
+    have hV := (pin_iff hn σ τ).1 hP
+    by_cases hO : Out n σ
+    · obtain ⟨hG, hI⟩ := (core hn σ τ hb).2 ⟨hV, hO⟩
+      rw [if_pos hI, if_pos (hc.2 hG)]
+      simp only [K, if_pos hO]; ring
+    · have : ¬ ((∀ G ∈ gl n, G.tof τ = 1) ∧ ∀ i < n - 2, τ (3 * n + i) = 0) := fun h =>
+        hO ((core hn σ τ hb).1 ⟨hc.1 h.1, h.2⟩).2
+      simp only [K, if_neg hO, mul_zero]
+      by_cases hI : ∀ i < n - 2, τ (3 * n + i) = 0
+      · rw [if_neg fun h => this ⟨h, hI⟩, mul_zero]
+      · rw [if_neg hI, zero_mul]
+  · rw [if_neg hP]
+    by_cases hI : ∀ i < n - 2, τ (3 * n + i) = 0
+    · by_cases hG : ∀ G ∈ gl n, G.tof τ = 1
+      · exact absurd ((pin_iff hn σ τ).2 ((core hn σ τ hb).1 ⟨hc.1 hG, hI⟩).1) hP
+      · rw [if_neg hG, mul_zero]
+    · rw [if_neg hI, zero_mul]
+
+theorem mcxNodes_congr {k b : ℕ} {ci ci' co co' : ℕ → ℕ} (ti tt : ℕ)
+    (hci : ∀ i < k, ci i = ci' i) (hco : ∀ i < k, co i = co' i) :
+    mcxNodes k b ci co ti tt = mcxNodes k b ci' co' ti tt := by
+  have hb : (range k).map (bNode k b ci) = (range k).map (bNode k b ci') :=
+    List.map_congr_left fun j hj => by
+      have hj' := List.mem_range.1 hj
+      unfold bNode
+      rw [hci 0 (by omega)]
+      by_cases h1 : j + 1 < k
+      · simp only [h1, ↓reduceIte, hci (j + 1) h1]
+      · simp only [h1, ↓reduceIte]
+  have hs : (range k).reverse.map (sNode k b co) = (range k).reverse.map (sNode k b co') :=
+    List.map_congr_left fun j hj => by
+      have hj' := List.mem_range.1 (List.mem_reverse.1 hj)
+      unfold sNode
+      rw [hco 0 (by omega)]
+      by_cases h1 : j + 1 = k
+      · simp only [h1, ↓reduceIte]
+      · simp only [h1, ↓reduceIte, hco (j + 1) (by omega)]
+  unfold mcxNodes
+  rw [hb, hs]
+
+open Classical in
+/-- The spec's entry. -/
+theorem engR_val {n : ℕ} (hn : 3 ≤ n) (E : Env) (hE : EOk E n) (σ : ℕ → ℕ)
+    (hσ : ∀ l < 3 * n, σ l < 2) :
+    eval E (engR n) σ = ((Real.sqrt 2 : ℝ) : ℂ) ^ (n - 2) * (if Out n σ then 1 else 0) := by
+  have h0 : E.dimv 0 = 2 := by rw [hE.hdim 0 (by omega)]; rfl
+  have hp : E.phase 0 = fun _ => 0 := by rw [hE.hph 0 (by omega)]; rfl
+  set ci' : ℕ → ℕ := fun i => if i < n then 2 * n - 1 + i else 0
+  set co' : ℕ → ℕ := fun i => if i < n then i else 0
+  have hm : mcxNodes n (rb n) (fun i => 2 * n - 1 + i) id (3 * n - 1) n =
+      mcxNodes n (rb n) ci' co' (3 * n - 1) n :=
+    mcxNodes_congr _ _ (fun i hi => by simp [ci', hi]) (fun i hi => by simp [co', hi])
+  have hrb : 3 * n ≤ rb n := by simp only [rb, ub, lb, cb]; omega
+  unfold eval engR
+  simp only
+  rw [show prodVal E (initN n (n + 1) ++ mcxNodes n (rb n) (fun i => 2 * n - 1 + i) id (3 * n - 1) n)
+      = fun τ => prodVal E (initN n (n + 1)) τ * prodVal E (mcxNodes n (rb n) ci' co' (3 * n - 1) n) τ
+      from funext fun τ => by rw [prodVal_append, hm]]
+  rw [sumOver_const_mul _ _ (labelsOf (initN n (n + 1))) _ _ (prodVal_reads E _) (fun x hx => by
+    simp only [labelsOf, initN, List.mem_flatMap, List.mem_map, List.mem_range] at hx
+    obtain ⟨_, ⟨i, hi, rfl⟩, hx⟩ := hx
+    simp only [Node.labels, List.mem_append, List.mem_singleton, List.not_mem_nil, or_false] at hx
+    subst hx; simp only [List.mem_range'_1]; omega)]
+  have hmcx := mcx_den E (k := n) (b := rb n) ci' co' (3 * n - 1) n (by omega) hE.hdim hE.hφ hE.hD
+    hE.hD2 (fun i => by simp only [ci']; split_ifs <;> omega)
+    (fun i => by simp only [co']; split_ifs <;> omega) (by omega) (by omega) σ
+    (fun i hi => by simp only [ci', if_pos hi]; exact hσ _ (by omega)) (hσ _ (by omega)) (hσ _ (by omega))
+  unfold eval mcxNet at hmcx
+  rw [hmcx, initN_val E h0 hp n (n + 1) σ fun i hi => hσ _ (by omega)]
+  have e1 : (∀ i < n, σ (co' i) = σ (ci' i)) ↔ ∀ i < n, σ i = σ (2 * n - 1 + i) :=
+    forall₂_congr fun i hi => by simp only [ci', co', if_pos hi]
+  have e2 : (∀ i < n, σ (ci' i) = 1) ↔ ∀ i < n, σ (2 * n - 1 + i) = 1 :=
+    forall₂_congr fun i hi => by simp only [ci', if_pos hi]
+  have e3 : ((∀ i < n, σ (co' i) = σ (ci' i)) ∧
+      σ n = if ∀ i < n, σ (ci' i) = 1 then 1 - σ (3 * n - 1) else σ (3 * n - 1)) ↔
+      ((∀ i < n, σ i = σ (2 * n - 1 + i)) ∧
+      σ n = if ∀ i < n, σ (2 * n - 1 + i) = 1 then 1 - σ (3 * n - 1) else σ (3 * n - 1)) := by
+    rw [e1]
+    constructor <;> rintro ⟨a, b⟩ <;> refine ⟨a, ?_⟩ <;> rw [b] <;> simp only [e2]
+  simp only [e3]
+  unfold Out
+  by_cases hA : ∀ i < n - 2, σ (n + 1 + i) = 0
+  · by_cases hB : (∀ i < n, σ i = σ (2 * n - 1 + i)) ∧
+        σ n = if ∀ i < n, σ (2 * n - 1 + i) = 1 then 1 - σ (3 * n - 1) else σ (3 * n - 1)
+    · rw [if_pos hA, if_pos hB, if_pos ⟨hA, hB⟩]
+    · rw [if_pos hA, if_neg hB, if_neg fun h => hB h.2]
+  · rw [if_neg hA, zero_mul, if_neg fun h => hA h.1, mul_zero]
+
+open Classical in
+/-- The mct V-chain equals its spec for every `n ≥ 3`. -/
+theorem mct_every {n : ℕ} (hn : 3 ≤ n) (E : Env) (hE : EOk E n) :
+    Equal E (8 ^ (2 * n - 3)) (engL n) 1 (engR n) := by
+  refine ⟨List.Perm.refl _, fun σ hσ => ?_⟩
+  have hσ' : ∀ l < 3 * n, σ l < 2 := fun l hl => by
+    have := hσ l (List.mem_range.2 hl)
+    rwa [hE.hL l (by simp only [rb, ub, lb, cb]; omega)] at this
+  rw [engL_val hn E hE σ hσ', engR_val hn E hE σ hσ', one_mul, ← mul_assoc, ← mul_assoc,
+    mul_comm ((8 : ℂ) ^ (2 * n - 3)), mul_assoc _ ((8 : ℂ) ^ (2 * n - 3)), ← mul_pow]
+  norm_num
+
 
 end McxEvery
 
