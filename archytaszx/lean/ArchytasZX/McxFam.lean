@@ -538,6 +538,25 @@ theorem mcx_den (E : Env) {k b : ℕ} (ci co : ℕ → ℕ) (ti tt : ℕ) (hk : 
     interval_cases h0 : σ ti <;> interval_cases h1 : σ tt <;> simp [h4, div_pow] <;> ring_nf <;> simp only [hs4] <;> norm_num <;>
       split_ifs <;> (try norm_num) <;> simp_all
 
+/-! ## Glue semantics -/
+
+/-- `N` with `cp` attached through the labels `cut`, which become summed. -/
+def glue (cut : List ℕ) (cp N : Net) : Net :=
+  ⟨cp.nodes ++ N.nodes, cp.int ++ cut ++ N.int, N.bnd.filter (· ∉ cut) ++ cp.bnd.filter (· ∉ cut)⟩
+
+/-- The glued entry: the sum over `cp`'s summed labels and the cut of `cp`'s nodes times `N`. -/
+theorem eval_glue (E : Env) (cut : List ℕ) (cp N : Net)
+    (hoff : ∀ x ∈ labelsOf cp.nodes, x ∉ N.int) (σ : ℕ → ℕ) :
+    eval E (glue cut cp N) σ =
+      sumOver (labDim E) (cp.int ++ cut) (fun τ => prodVal E cp.nodes τ * eval E N τ) σ := by
+  unfold eval glue
+  simp only
+  rw [sumOver_append]
+  refine sumOver_congr _ _ _ _ _ fun τ _ _ => ?_
+  have : prodVal E (cp.nodes ++ N.nodes) = fun ρ => prodVal E cp.nodes ρ * prodVal E N.nodes ρ :=
+    funext fun ρ => prodVal_append E _ _ ρ
+  rw [this, sumOver_const_mul _ _ _ _ _ (prodVal_reads E cp.nodes) hoff]
+
 end McxFam
 
 end ArchytasZX
