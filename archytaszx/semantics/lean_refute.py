@@ -2258,10 +2258,13 @@ class _Refuter:
         return acc
 
     def share_node_res(self, other: _Refuter) -> None:
-        """Takes ``other``'s :meth:`node_res` values when both evaluate every node alike."""
+        """Takes ``other``'s :meth:`node_res` values when both evaluate every node alike, and its
+        :meth:`res_sum` values when also ``p`` and the label table agree."""
         names = ("M", "ptab", "tabs", "polys", "sparse", "ctab", "qtab", "dimv_tab", "ks")
         if all(getattr(self, k, None) == getattr(other, k, None) for k in names):
             self.__dict__["_node_res"] = other.__dict__.setdefault("_node_res", {})
+            if self.p == other.p and self.out.labs == other.out.labs:
+                self.__dict__["_rsum"] = other.__dict__.setdefault("_rsum", {})
 
     def hinted(self, bnd: Sequence[int]) -> list[tuple[int, ...]]:
         """The engine's witness index as a value per boundary label, when it fits: a bundled
@@ -3266,16 +3269,21 @@ class _Refuter:
         full = [*dims, self.labdim(l)]
         dt: Any = np.int64 if self.p < 2**31 else object
         acc = np.ones([1] * len(axes), dtype=dt)
+        arrs: dict[int, Any] = self.__dict__.setdefault("_rarr", {})
         for fs, tab in ins:
             fd = [self.labdim(x) for x in fs]
-            arr = np.asarray(tab, dtype=dt).reshape(fd, order="F")
+            got = arrs.get(id(tab))
+            if got is None or got[0] is not tab or got[1].dtype != dt:
+                got = arrs[id(tab)] = (tab, np.asarray(tab, dtype=dt))
+            arr = got[1].reshape(fd, order="F")
             have = [x for x in axes if x in fs]
             if fs:
                 arr = arr.transpose([list(fs).index(x) for x in have])
             arr = arr.reshape([full[i] if x in fs else 1 for i, x in enumerate(axes)])
             acc = acc * arr % self.p
         acc = np.broadcast_to(acc, full).sum(axis=-1) % self.p
-        return [int(v) for v in np.asarray(acc).reshape(-1, order="F")]
+        out = np.asarray(acc).reshape(-1, order="F")
+        return out.tolist() if dt is not object else [int(v) for v in out]
 
     MAX_TABLE = MAX_TERMS
 
@@ -3393,7 +3401,7 @@ class _Refuter:
                 scope = dict.fromkeys(x for i in hit for x in facd[i][0] if x != l)
                 return (0, math.prod(self.labdim(x) for x in scope))
             t = table(l)
-            return (1, 0) if t is None else (0, sum(1 for v in t[1] if v))
+            return (1, 0) if t is None else (0, len(t[1]) - t[1].count(0))
 
         steps = []
         untrim: dict[int, tuple[Any, Any]] = self.__dict__.setdefault("_untrim", {})
