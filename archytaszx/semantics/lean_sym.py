@@ -8049,6 +8049,7 @@ def export_symbolic(
     from archytaszx.semantics.decide import dimension_floors
 
     floors = floors if floors is not None else dimension_floors(left, right)
+    _clear_caches(memos=True)
     try:
         return _export_symbolic(left, right, name, describe, floors, shift, original, fixed)
     except NetUnsupported:
@@ -8113,11 +8114,39 @@ def _export_symbolic(
         _BS_ON = saved
 
 
-def _clear_caches() -> None:
-    """Empties every ``lru_cache`` of this module and runs the garbage collector."""
+def _clear_caches(memos: bool = False) -> None:
+    """Empties every ``lru_cache`` of this module, with ``memos`` also the result memos of
+    validate, scalar, graph and contract_symbolic, and runs the garbage collector."""
     for f in list(globals().values()):
         if callable(getattr(f, "cache_clear", None)) and hasattr(f, "cache_info"):
             f.cache_clear()
+    if memos:
+        from archytaszx.algebra import scalar
+        from archytaszx.diagram import graph, validate
+        from archytaszx.semantics import contract_symbolic
+
+        for mod, names in (
+            (
+                validate,
+                ("_FREE_SYMBOLS", "_NODE_SYMBOLS", "_NODE_CONSTRAINTS", "_NODE_ISSUES", "_REPORTS"),
+            ),
+            (
+                scalar,
+                (
+                    "_NORMALIZED",
+                    "_SIMPLIFIED",
+                    "_TERMS",
+                    "_FLAT",
+                    "_SYMBOLIC_DELTAS",
+                    "_RADIX",
+                    "_REDUCED",
+                ),
+            ),
+            (contract_symbolic, ("_BILINEAR",)),
+        ):
+            for nm in names:
+                getattr(mod, nm).clear()
+        graph.WIRE_KEYS.clear()
     gc.collect()
 
 
