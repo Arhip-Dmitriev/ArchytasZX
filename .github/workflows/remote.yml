@@ -1,0 +1,85 @@
+name: Remote job
+
+on:
+  push:
+    branches: [remote-jobs]
+    paths: [job.env]
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: queue
+      - name: read job
+        id: job
+        run: |
+          f=queue/job.env
+          for k in TAG REF LEAN TIMEOUT; do
+            v=$(grep -m1 "^$k=" "$f" | cut -d= -f2-)
+            echo "$k=$v" >> "$GITHUB_OUTPUT"
+          done
+          grep -m1 "^CMD=" "$f" | cut -d= -f2- > cmd.sh
+          cat cmd.sh
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.job.outputs.REF }}
+          path: code
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e code[dev]
+      - name: install elan
+        if: steps.job.outputs.LEAN == '1'
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: cache key
+        if: steps.job.outputs.LEAN == '1'
+        id: keys
+        run: |
+          deps=${{ hashFiles('code/archytaszx/lean/lean-toolchain', 'code/archytaszx/lean/lake-manifest.json', 'code/archytaszx/lean/lakefile.toml') }}
+          src=${{ hashFiles('code/archytaszx/lean/ArchytasZX.lean', 'code/archytaszx/lean/ArchytasZX/**') }}
+          echo "prefix=rlake-$deps-" >> "$GITHUB_OUTPUT"
+          echo "key=rlake-$deps-$src" >> "$GITHUB_OUTPUT"
+      - name: restore .lake
+        if: steps.job.outputs.LEAN == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: code/archytaszx/lean/.lake
+          key: ${{ steps.keys.outputs.key }}
+          restore-keys: ${{ steps.keys.outputs.prefix }}
+      - name: lake build ArchytasZX
+        if: steps.job.outputs.LEAN == '1'
+        working-directory: code/archytaszx/lean
+        run: |
+          lake exe cache get
+          lake build ArchytasZX
+      - name: save .lake
+        if: steps.job.outputs.LEAN == '1'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: code/archytaszx/lean/.lake
+          key: ${{ steps.keys.outputs.key }}
+      - name: run
+        working-directory: code
+        env:
+          LIMIT: ${{ steps.job.outputs.TIMEOUT }}
+        run: |
+          mkdir -p out
+          echo "machine: $(nproc) cores, $(free -g | awk '/Mem:/{print $2}') GB, ref $(git rev-parse --short HEAD)" | tee out/remote.log
+          set +e
+          /usr/bin/time -v -o out/time.txt timeout "${LIMIT}m" bash ../cmd.sh 2>&1 | tee -a out/remote.log
+          rc=${PIPESTATUS[0]}
+          echo "rc=$rc" | tee -a out/remote.log
+          grep -E "Elapsed|Maximum resident" out/time.txt | tee -a out/remote.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remote-${{ steps.job.outputs.TAG }}
+          path: code/out/
+          retention-days: 14
