@@ -54,6 +54,8 @@ from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef, 
 from archytaszx.rewrite.match import (
     IdentityMatch,
     _all_passed,
+    _anchored_nodes,
+    _anchored_wires,
     _claimed_at_most_once,
     _claimed_exactly_once_by_a_wire,
     _exhausts_a_node_scope_box,
@@ -147,7 +149,7 @@ def find_w_fusion_matches(
     nodes = diagram.nodes
     claims, boundary = _port_claims(diagram)
     matches: list[WFusionMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for out_ref, in_ref in ((wire.a, wire.b), (wire.b, wire.a)):
@@ -243,7 +245,7 @@ def find_w_identity_matches(
     by_port = _wire_by_port(diagram)
     neighbours = _neighbour_ids(diagram) if anchors is not None else None
     matches: list[IdentityMatch] = []
-    for node_id in sorted(diagram.nodes):
+    for node_id in _anchored_nodes(diagram, anchors, neighbours, 1):
         node = diagram.nodes[node_id]
         if not _is(node, W_NODE) or (node.num_inputs, node.num_outputs) != (1, 1):
             continue
@@ -393,7 +395,7 @@ def find_fed_state_matches(
     conditions = TRIANGLE_STATE_SIDE_CONDITIONS if triangle else W_COPY_SIDE_CONDITIONS
     claims, boundary = _port_claims(diagram)
     matches: list[FedStateMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for state_ref, target_ref in ((wire.a, wire.b), (wire.b, wire.a)):
@@ -503,7 +505,7 @@ def find_triangle_effect_matches(
     nodes = diagram.nodes
     claims, boundary = _port_claims(diagram)
     matches: list[TriangleEffectMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for out_ref, in_ref in ((wire.a, wire.b), (wire.b, wire.a)):
@@ -727,7 +729,7 @@ def find_connective_inverse_matches(
     neighbours = _neighbour_ids(diagram) if anchors is not None else None
     head = DIM_BINDER if bind_first else DIM_SPLITTER
     matches: list[ConnectiveInverseMatch] = []
-    for node_id in sorted(diagram.nodes):
+    for node_id in _anchored_nodes(diagram, anchors, neighbours, 1):
         first = diagram.nodes[node_id]
         if not _is(first, head) or not _seed_meets_anchors(anchors, neighbours, (node_id,), 1):
             continue
@@ -836,7 +838,7 @@ def find_connective_states_matches(
     by_port = _wire_by_port(diagram)
     neighbours = _neighbour_ids(diagram) if anchors is not None else None
     matches: list[ConnectiveStatesMatch] = []
-    for node_id in sorted(diagram.nodes):
+    for node_id in _anchored_nodes(diagram, anchors, neighbours, 1):
         node = diagram.nodes[node_id]
         effects = _is(node, DIM_SPLITTER)
         if not effects and not _is(node, DIM_BINDER):
@@ -959,7 +961,7 @@ def find_wz_bialgebra_matches(
     """Every phaseless Z_{n->1}, n >= 2, wired into a W_{1->m}, m >= 2, by (Z, W) id."""
     claims, boundary = _port_claims(diagram)
     matches: list[WZBialgebraMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for out_ref, in_ref in ((wire.a, wire.b), (wire.b, wire.a)):
@@ -1087,7 +1089,7 @@ def find_w_effect_matches(
     least_outputs = 1 if zero else 2
     claims, boundary = _port_claims(diagram)
     matches: list[WEffectMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for out_ref, in_ref in ((wire.a, wire.b), (wire.b, wire.a)):

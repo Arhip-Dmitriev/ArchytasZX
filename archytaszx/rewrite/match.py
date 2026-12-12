@@ -71,7 +71,7 @@ hash-independent key.
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import cast
@@ -91,7 +91,17 @@ from archytaszx.diagram.generators import (
     X_SPIDER,
     Z_SPIDER,
 )
-from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, Node, NodeId, PortRef, Wire
+from archytaszx.diagram.graph import (
+    WIRE_KEYS,
+    BangBoxId,
+    Diagram,
+    Direction,
+    Node,
+    NodeId,
+    PortRef,
+    Wire,
+    incident_wires,
+)
 from archytaszx.rewrite.rule import (
     ConstraintOutcome,
     ConstraintSource,
@@ -1350,12 +1360,49 @@ def _seed_meets_anchors(
         return True
     if hops == 0 or neighbours is None:
         return not anchors.isdisjoint(seeds)
+    return not _anchor_closure(anchors, neighbours, hops).isdisjoint(seeds)
+
+
+def _anchor_closure(
+    anchors: frozenset[NodeId], neighbours: Mapping[NodeId, set[NodeId]], hops: int
+) -> frozenset[NodeId]:
+    """The ``hops``-hop closure of ``anchors``, computed once per neighbour map."""
     held = _ANCHOR_CLOSURE.get((id(neighbours), hops))
     if held is None or held[0] is not neighbours or held[1] is not anchors:
         held = (neighbours, anchors, frozenset(_within_hops(neighbours, anchors, hops)))
         _ANCHOR_CLOSURE.clear()
         _ANCHOR_CLOSURE[(id(neighbours), hops)] = held
-    return not held[2].isdisjoint(seeds)
+    return held[2]
+
+
+def _anchored_wires(
+    diagram: Diagram, anchors: frozenset[NodeId] | None, hops: int = 0
+) -> Sequence[Wire]:
+    """The wires in sorted order with an end within ``hops`` hops of ``anchors``; every wire
+    when ``anchors`` is None."""
+    if anchors is None:
+        return diagram.sorted_wires()
+    near = anchors if hops == 0 else _anchor_closure(anchors, _neighbour_ids(diagram), hops)
+    incident = incident_wires(diagram)
+    found = {id(w): w for node_id in near for w in incident.get(node_id, ())}
+    return sorted(found.values(), key=WIRE_KEYS.__getitem__)
+
+
+def _anchored_nodes(
+    diagram: Diagram,
+    anchors: frozenset[NodeId] | None,
+    neighbours: Mapping[NodeId, set[NodeId]] | None,
+    hops: int,
+) -> list[NodeId]:
+    """The node ids in ascending order within ``hops`` hops of ``anchors``; every node id when
+    ``anchors`` is None."""
+    if anchors is None:
+        return sorted(diagram.nodes)
+    near = (
+        anchors if hops == 0 or neighbours is None else _anchor_closure(anchors, neighbours, hops)
+    )
+    nodes = diagram.nodes
+    return sorted(n for n in near if n in nodes)
 
 
 _ANCHOR_CLOSURE: dict[
@@ -1384,7 +1431,7 @@ def find_matches(
     # Sorted, not the raw frozenset: Wire's hash folds in Direction's member-name hash, which
     # is PYTHONHASHSEED-dependent, and the pass below raises on the first offending wire.
     # Snapshotted once, since Diagram.wires rebuilds on every access.
-    wires = tuple(diagram.sorted_wires())
+    wires = tuple(_anchored_wires(diagram, anchors))
 
     for wire in wires:
         _validate_wire_endpoint(diagram, wire, wire.a)
@@ -1770,7 +1817,7 @@ def find_cap_matches(
     boundary = set(diagram.boundary_inputs) | set(diagram.boundary_outputs)
 
     matches: list[CapMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for state_ref, effect_ref in ((wire.a, wire.b), (wire.b, wire.a)):
@@ -2131,7 +2178,7 @@ def find_identity_matches(
     by_port = _wire_by_port(diagram)
     neighbours = _neighbour_ids(diagram) if anchors is not None else None
     matches: list[IdentityMatch] = []
-    for node_id in sorted(diagram.nodes):
+    for node_id in _anchored_nodes(diagram, anchors, neighbours, 1):
         node = diagram.nodes[node_id]
         if not _is_spider(node) or not _is_phaseless(node):
             continue
@@ -2301,7 +2348,7 @@ def find_triangle_matches(
     by_port = _wire_by_port(diagram)
     neighbours = _neighbour_ids(diagram) if anchors is not None else None
     matches: list[TriangleMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors, 1):
         if not _seed_meets_anchors(anchors, neighbours, (wire.a.node_id, wire.b.node_id), 1):
             continue
         for out_ref, in_ref in ((wire.a, wire.b), (wire.b, wire.a)):
@@ -2472,7 +2519,7 @@ def find_state_copy_matches(
     conditions = STATE_COPY_SWAPPED_SIDE_CONDITIONS if swapped else STATE_COPY_SIDE_CONDITIONS
     claims, boundary = _port_claims(diagram)
     matches: list[StateCopyMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for state_ref, spider_ref in ((wire.a, wire.b), (wire.b, wire.a)):
@@ -2666,7 +2713,7 @@ def find_hopf_matches(
     by_port = _wire_by_port(diagram)
     neighbours = _neighbour_ids(diagram) if anchors is not None else None
     matches: list[HopfMatch] = []
-    for z_id in sorted(diagram.nodes):
+    for z_id in _anchored_nodes(diagram, anchors, neighbours, 3):
         z_node = diagram.nodes[z_id]
         if not REGISTRY.is_registered(z_node.generator_type):
             continue
@@ -2828,7 +2875,7 @@ def find_bialgebra_matches(
     conditions = BIALGEBRA_SWAPPED_SIDE_CONDITIONS if swapped else BIALGEBRA_SIDE_CONDITIONS
     claims, boundary = _port_claims(diagram)
     matches: list[BialgebraMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for x_ref, z_ref in ((wire.a, wire.b), (wire.b, wire.a)):
@@ -2959,7 +3006,7 @@ def find_fourier_state_matches(
     conditions = FOURIER_STATE_SWAPPED_SIDE_CONDITIONS if swapped else FOURIER_STATE_SIDE_CONDITIONS
     claims, boundary = _port_claims(diagram)
     matches: list[FourierStateMatch] = []
-    for wire in diagram.sorted_wires():
+    for wire in _anchored_wires(diagram, anchors):
         if not _seed_meets_anchors(anchors, None, (wire.a.node_id, wire.b.node_id), 0):
             continue
         for spider_ref, fourier_ref in ((wire.a, wire.b), (wire.b, wire.a)):
