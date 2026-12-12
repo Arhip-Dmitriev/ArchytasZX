@@ -80,6 +80,8 @@ ELIM_CHUNK = 2_000
 # Most `elimC` chunks at `ELIM_CHUNK`; past it chunks of at most `ELIM_CHUNK_BIG` entry sums.
 ELIM_MANY = 1_000
 ELIM_CHUNK_BIG = 200_000
+# Entry sums above which an elimination of a fallback (shift step) plan is chunked, not a descent.
+XA_DESC_MAX = 10_000
 # Most entries of an `elimDC` chunk.
 ELIM_DCHUNK = 4_096
 MAX_RES_ENTRIES = 2_000_000
@@ -3189,9 +3191,14 @@ class _Refuter:
         p = self.p
         head = f"elimR {p} {dim} {l} {fs} {new} = true"
         combo = ins is not None and any(id(f) in self.__dict__.get("_combo_fac", ()) for f in ins)
+        xa_big = (
+            self.__dict__.get("_xa_plan", False)
+            and self.labdim(l) * math.prod(self.labdim(x) for x in scope) > XA_DESC_MAX
+        )
         if (
             ELIM_DESCENT
             and not combo
+            and not xa_big
             and (ins is None or self.desc_cost(scope, ins, l) is not None)
         ):
             text = (

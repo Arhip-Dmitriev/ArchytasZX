@@ -461,6 +461,7 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     residue table is too large, again with an X step for every phase-free X node whose dense
     table is above `MAX_TABLE`; when its residue eliminations take more than `XA_WORK_MIN` entry
     sums, the plan with a shift step on every shift X node instead if that takes fewer."""
+    refuter.__dict__.pop("_xa_plan", None)
     before = dict(refuter.__dict__)
     xbig = False
     try:
@@ -481,6 +482,7 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     except NetUnsupported:
         alt = None
     if alt is not None and _work(refuter, alt) < work:
+        refuter.__dict__["_xa_plan"] = True
         return alt
     refuter.__dict__.clear()
     refuter.__dict__.update(after)
