@@ -970,6 +970,11 @@ def _finish(
     plan = refuter.res_sorted(*refuter.res_eliminate(leaves, free))
     if combos:
         refuter.__dict__["_combo_fac"] = {id(plan[0][gi]) for gi in combos}
+        refuter.__dict__["_combo_lin"] = {
+            id(plan[0][gi]): (tuple(plan[0][gi][0]), text(ce), ce, dn, tab)
+            for gi, (ce, dn, tab) in combos.items()
+            if ce[0] != "pair"
+        }
     value = refuter.res_final(plan[2], sigma)
     return Plan(states, frees, steps, plan[0], groups, scopes, cscopes, plan, value, net, combos)
 

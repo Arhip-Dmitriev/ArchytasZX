@@ -80,6 +80,8 @@ ELIM_CHUNK = 2_000
 # Most `elimC` chunks at `ELIM_CHUNK`; past it chunks of at most `ELIM_CHUNK_BIG` entry sums.
 ELIM_MANY = 1_000
 ELIM_CHUNK_BIG = 200_000
+# Most entries of an `elimDC` chunk.
+ELIM_DCHUNK = 4_096
 MAX_RES_ENTRIES = 2_000_000
 RES_PRIME_FLOOR = 1 << 20
 LEAF_X_MIN = 1 << 14
@@ -3197,6 +3199,9 @@ class _Refuter:
                 f"  elimT_ok {p} {dim} {l} {fs} {new} (by decide +kernel)"
             )
             return [text]
+        delta = self.delta_decls(name, head, l, fs, new, scope, dim, ins) if combo else None
+        if delta is not None:
+            return delta
         d = [self.labdim(x) for x in scope]
         k = 0
         while k < len(scope) and math.prod(d[k:]) * self.labdim(l) > ELIM_CHUNK:
@@ -3227,6 +3232,65 @@ class _Refuter:
             f"Bool.true_and, {chunks}])"
         )
         return out
+
+    def delta_decls(
+        self,
+        name: str,
+        head: str,
+        l: int,
+        fs: str,
+        new: str,
+        scope: Sequence[int],
+        dim: str,
+        ins: Sequence[Any] | None,
+    ) -> list[str] | None:
+        """The theorem ``name`` through `elimR_dchunks` when a factor of ``ins`` is a delta
+        `linRT` table with ``l``'s coefficient a unit mod its dimension, one `elimDC` theorem
+        per value list of the shortest prefix of ``scope`` whose chunks hold at most
+        `ELIM_DCHUNK` entries; else None."""
+        info = self.__dict__.get("_combo_lin", {})
+        for i, f in enumerate(ins or ()):
+            if id(f) not in info:
+                continue
+            sc, etext, ce, dn, tab = info[id(f)]
+            c = _lin_coef(ce, l)
+            if (
+                c is None
+                or l not in sc
+                or any(self.labdim(y) != dn for y in sc)
+                or any(tab[1:])
+                or math.gcd(c, dn) != 1
+                or dn < 2
+            ):
+                continue
+            ci = pow(c, -1, dn)
+            d = [self.labdim(x) for x in scope]
+            k = 0
+            while k < len(scope) and math.prod(d[k:]) > ELIM_DCHUNK:
+                k += 1
+            pre, rest = list(scope[:k]), list(scope[k:])
+            vss: list[list[int]] = [[]]
+            for x in reversed(pre):
+                vss = [[j, *vs] for vs in vss for j in range(self.labdim(x))]
+            pt, rt = _ints_nat(pre), _ints_nat(rest)
+            p = self.p
+            tail = f"{etext} {dn} {ci} {pt} {rt}"
+            out = [
+                f"set_option maxHeartbeats 0 in\ntheorem {name}c{j} : elimDC {p} {dim} {l} {fs} "
+                f"{new} {tail} {_ints_nat(vs)} = true := by decide +kernel"
+                for j, vs in enumerate(vss)
+            ]
+            lst = "[" + ", ".join(_ints_nat(vs) for vs in vss) + "]"
+            chunks = ", ".join(f"{name}c{j}" for j in range(len(vss)))
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {name} : {head} :=\n"
+                f"  elimR_dchunks {p} {dim} {l} {fs} {new} {_ints_nat(sc)} {etext} {dn} {c} {ci} "
+                f"{_ints_nat(tab)} {i} rfl (by decide +kernel) {pt} {rt} rfl (by decide +kernel) "
+                f"{lst} (by decide +kernel)\n    (by simp only [List.all_cons, List.all_nil, "
+                f"Bool.and_true, Bool.true_and, {chunks}])"
+            )
+            return out
+        return None
 
     def res_count(self, size: int) -> None:
         """Counts ``size`` residue entries against `MAX_TERMS` and `MAX_RES_ENTRIES`."""
@@ -3922,6 +3986,22 @@ def _anon(parts: str) -> str:
 def _nat_lit(v: int) -> str:
     """A natural number as a Lean literal: decimal up to 12000 bits, else hexadecimal."""
     return str(v) if v.bit_length() <= 12000 else f"0x{v:x}"
+
+
+def _lin_coef(e: Any, l: int) -> int | None:
+    """Mirror of `LX.ulin`."""
+    h = e[0]
+    if h == "v":
+        return 1 if e[1] == l else 0
+    if h == "c":
+        return 0
+    if h == "add":
+        a, b = _lin_coef(e[1], l), _lin_coef(e[2], l)
+        return None if a is None or b is None else a + b
+    if h == "mul":
+        a = _lin_coef(e[2], l)
+        return None if a is None else e[1] * a
+    return None
 
 
 def _ints_nat(xs: Sequence[int]) -> str:

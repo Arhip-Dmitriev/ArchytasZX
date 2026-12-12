@@ -2305,6 +2305,171 @@ theorem linRT_get (sc : List ℕ) (e : LX) (d : ℕ) (tab : List ℕ) (τ : ℕ 
   simp only [RFac.at, linRT]
   rw [fnRT_get d _ sc _ τ hτ, LX.eval_congr _ τ e fun y hy => by simp [hv y hy]]
 
+/-! ## Eliminations through a delta factor -/
+
+/-- The coefficient of `l` in an expression of labels, constants, sums and multiples. -/
+def LX.ulin (l : ℕ) : LX → Option ℕ
+  | .v x => some (if x = l then 1 else 0)
+  | .c _ => some 0
+  | .add a b => (a.ulin l).bind fun x => (b.ulin l).map (x + ·)
+  | .mul k a => (a.ulin l).map (k * ·)
+  | _ => none
+
+theorem LX.eval_ulin (l : ℕ) (τ : ℕ → ℕ) (j : ℕ) : ∀ (e : LX) (c : ℕ), e.ulin l = some c →
+    e.eval (Function.update τ l j) = c * j + e.eval (Function.update τ l 0) := by
+  intro e
+  induction e with
+  | v x =>
+    intro c h
+    simp only [LX.ulin, Option.some.injEq] at h
+    subst h
+    by_cases hx : x = l
+    · subst hx; simp [LX.eval]
+    · simp [LX.eval, hx, Function.update_apply]
+  | c k => intro c h; simp only [LX.ulin, Option.some.injEq] at h; subst h; simp [LX.eval]
+  | add a b iha ihb =>
+    intro c h
+    cases ha : a.ulin l <;> cases hb : b.ulin l <;> simp [LX.ulin, ha, hb] at h
+    subst h
+    simp only [LX.eval, iha _ ha, ihb _ hb]
+    ring
+  | mul k a iha =>
+    intro c h
+    cases ha : a.ulin l <;> simp [LX.ulin, ha] at h
+    subst h
+    simp only [LX.eval, iha _ ha]
+    ring
+  | div a k _ => intro c h; simp [LX.ulin] at h
+  | mod a k _ => intro c h; simp [LX.ulin] at h
+  | neg a n _ => intro c h; simp [LX.ulin] at h
+
+theorem delta_root (d c c' E j : ℕ) (hinv : c * c' % d = 1) (hj : j < d)
+    (h : (c * j + E) % d = 0) : j = negN d (E * c') := by
+  have hd1 : d ≠ 1 := by intro h1; rw [h1, Nat.mod_one] at hinv; exact absurd hinv (by decide)
+  have hd : 1 < d := by omega
+  have hc : c * c' ≡ 1 [MOD d] := by
+    unfold Nat.ModEq; rw [hinv, Nat.mod_eq_of_lt hd]
+  have h0 : c * j + E ≡ 0 [MOD d] := by unfold Nat.ModEq; rw [h, Nat.zero_mod]
+  have h1 : c * c' * j ≡ 1 * j [MOD d] := Nat.ModEq.mul_right j hc
+  have h2 : c' * (c * j + E) ≡ c' * 0 [MOD d] := Nat.ModEq.mul_left c' h0
+  have h3 : j + E * c' ≡ 0 [MOD d] :=
+    calc j + E * c' ≡ c * c' * j + E * c' [MOD d] := Nat.ModEq.add_right _ (by simpa using h1.symm)
+      _ = c' * (c * j + E) := by ring
+      _ ≡ 0 [MOD d] := by simpa using h2
+  exact eq_negN d _ j hj (by simpa [Nat.ModEq] using h3)
+
+theorem rfold_zero (p : ℕ) (σ : ℕ → ℕ) (F : RFac) (h0 : F.at σ = 0) :
+    ∀ Fs : List RFac, F ∈ Fs → rfold p Fs σ = 0 := by
+  intro Fs
+  induction Fs with
+  | nil => intro h; simp at h
+  | cons G Gs ih =>
+    intro h
+    simp only [rfold, List.foldr_cons]
+    rcases List.mem_cons.1 h with rfl | h
+    · simp [h0]
+    · have := ih h
+      simp only [rfold] at this
+      simp [this]
+
+theorem sum_range_single (f : ℕ → ℕ) (j0 : ℕ) : ∀ d, j0 < d → (∀ j < d, j ≠ j0 → f j = 0) →
+    ((List.range d).map f).sum = f j0 := by
+  intro d
+  induction d with
+  | zero => intro h; omega
+  | succ n ih =>
+    intro h hz
+    rw [List.range_succ, List.map_append, List.sum_append]
+    by_cases hn : j0 = n
+    · subst hn
+      have : ((List.range j0).map f).sum = 0 :=
+        List.sum_eq_zero fun x hx => by
+          obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hx
+          exact hz j (by simp at hj; omega) (by simp at hj; omega)
+      simp [this]
+    · rw [ih (by omega) fun j hj hne => hz j (by omega) hne]
+      simp [hz n (by omega) (Ne.symm hn)]
+
+theorem getD_tail_zero (tab : List ℕ) (h : ∀ x ∈ tab.drop 1, x = 0) (k : ℕ)
+    (hk : k ≠ 0) : tab.getD k 0 = 0 := by
+  cases tab with
+  | nil => simp
+  | cons a t =>
+    obtain ⟨k, rfl⟩ := Nat.exists_eq_succ_of_ne_zero hk
+    simp only [List.drop_succ_cons, List.drop_zero] at h
+    simp only [List.getD_cons_succ]
+    rw [List.getD_eq_getElem?_getD]
+    cases ht : t[k]? with
+    | none => rfl
+    | some v => exact h v (List.mem_of_getElem? ht)
+
+/-- `l` and the labels of `e` lie in `sc`, all of dimension `d`, `e` linear in `l` with
+coefficient `c` inverse to `c'` mod `d`, and `tab` zero past its first entry. -/
+def deltaOK (D : ℕ → ℕ) (l : ℕ) (sc : List ℕ) (e : LX) (d c c' : ℕ) (tab : List ℕ) : Bool :=
+  decide (0 < d) && sc.contains l && sc.all (fun y => D y == d) && e.vars.all sc.contains &&
+    e.ulin l == some c && c * c' % d == 1 && (tab.drop 1).all (· == 0)
+
+/-- The entry condition of `elimR` at `τ` with `l` read at the root of the delta factor. -/
+def elimVD (p : ℕ) (l : ℕ) (Fs : List RFac) (new : RFac) (e : LX) (d c' : ℕ) (τ : ℕ → ℕ) :
+    Bool :=
+  new.at τ == rfold p (Fs.filter fun F => F.scope.contains l)
+    (Function.update τ l (negN d (e.eval (Function.update τ l 0) * c'))) % p
+
+theorem elimV_delta (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac) (sc : List ℕ)
+    (e : LX) (d c c' : ℕ) (tab : List ℕ) (hF : RFac.mk sc (linRT sc e d tab) ∈ Fs)
+    (hok : deltaOK D l sc e d c c' tab = true) (hS : elimS l Fs new = true) (τ : ℕ → ℕ)
+    (hτ : τ ∈ assigns D new.scope) (h : elimVD p l Fs new e d c' τ = true) :
+    elimV p D l Fs new τ = true := by
+  simp only [deltaOK, Bool.and_eq_true, List.contains_iff_mem, List.all_eq_true, beq_iff_eq,
+    decide_eq_true_eq]
+    at hok
+  obtain ⟨⟨⟨⟨⟨⟨hd, hl⟩, hD⟩, hv⟩, hlin⟩, hinv⟩, htab⟩ := hok
+  simp only [elimS, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, beq_iff_eq,
+    List.contains_iff_mem, List.mem_filter] at hS
+  have hFi : RFac.mk sc (linRT sc e d tab) ∈ Fs.filter fun F => F.scope.contains l := by
+    simp [hF, hl]
+  have hsc : ∀ y ∈ sc, y = l ∨ y ∈ new.scope := fun y hy => hS.2 _ ⟨hF, by simpa using hl⟩ y hy
+  have hDl : D l = d := hD l hl
+  have hlt := assigns_lt D new.scope τ hτ
+  have hat : ∀ j < d, (RFac.mk sc (linRT sc e d tab)).at (Function.update τ l j) =
+      tab.getD ((c * j + e.eval (Function.update τ l 0)) % d) 0 := by
+    intro j hj
+    rw [linRT_get sc e d tab _ hv, LX.eval_ulin l τ j e c hlin]
+    intro y hy
+    by_cases hyl : y = l
+    · subst hyl; simpa using hj
+    · rw [Function.update_of_ne hyl]
+      rcases hsc y hy with h' | h'
+      · exact absurd h' hyl
+      · rw [← hD y hy]; exact hlt y h'
+  unfold elimV
+  rw [hDl, sum_range_single _ (negN d (e.eval (Function.update τ l 0) * c')) d
+    (negN_lt _ _ hd) fun j hj hne => rfold_zero p _ _ (by
+      rw [hat j hj]
+      exact getD_tail_zero tab htab _ fun h0 => hne (delta_root d c c' _ j hinv hj h0)) _ hFi]
+  exact h
+
+/-- The delta entry conditions at the assignments of `rest` with `pre` set to `vs`. -/
+def elimDC (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac) (e : LX) (d c' : ℕ)
+    (pre rest vs : List ℕ) : Bool :=
+  (assigns D rest).all fun τ => elimVD p l Fs new e d c' (setL pre vs τ)
+
+theorem elimR_dchunks (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac) (sc : List ℕ)
+    (e : LX) (d c c' : ℕ) (tab : List ℕ) (i : ℕ)
+    (hF : Fs[i]? = some (RFac.mk sc (linRT sc e d tab)))
+    (hok : deltaOK D l sc e d c c' tab = true) (pre rest : List ℕ) (hs : new.scope = pre ++ rest)
+    (h0 : elimS l Fs new = true) (vss : List (List ℕ)) (hv : combos D pre = vss)
+    (h : vss.all (fun vs => elimDC p D l Fs new e d c' pre rest vs) = true) :
+    elimR p D l Fs new = true := by
+  rw [elimR_split, h0, Bool.true_and, List.all_eq_true]
+  intro τ' hτ'
+  have hm := hτ'
+  rw [hs] at hτ'
+  obtain ⟨vs, hvs, τ, hτ, rfl⟩ := assigns_append_mem D rest pre τ' hτ'
+  rw [hv] at hvs
+  exact elimV_delta p D l Fs new sc e d c c' tab (List.mem_of_getElem? hF) hok h0 _ hm
+    ((List.all_eq_true.1 ((List.all_eq_true.1 h) vs hvs)) τ hτ)
+
 /-- A formal sum's coefficients and exponents mod `M` at `ζ ↦ w` mod `p`. -/
 def tmNg (p w M : ℕ) (u : List (ℤ × ℕ)) : ℕ :=
   u.foldr (fun q acc => ((q.1 % (p : ℤ)).toNat * pm p M w (q.2 % M) + acc) % p) 0
