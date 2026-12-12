@@ -3916,6 +3916,25 @@ def ex_mul_ok(a: Sequence[STm], b: Sequence[STm]) -> bool:
     return all(mul_ok(s, t) for s in a for t in b)
 
 
+def _first_met(
+    nodes: Sequence[tuple[str, Sequence[int], Sequence[int], int, int]],
+    internal: Sequence[int],
+    pre: Sequence[int] = (),
+) -> dict[int, list[int]]:
+    """Node index to the labels of ``internal``, in order, first met at that node after
+    ``pre``."""
+    seen: dict[int, int] = dict.fromkeys(pre, -1)
+    for k, node in enumerate(nodes):
+        for lab in (*node[1], *node[2]):
+            seen.setdefault(lab, k)
+    opens: dict[int, list[int]] = {}
+    for lab in internal:
+        k0 = seen.get(lab, -1)
+        if k0 >= 0:
+            opens.setdefault(k0, []).append(lab)
+    return opens
+
+
 def tr_nodes(
     fl: Sequence[int],
     dt: Callable[[int], DMon],
@@ -3929,18 +3948,8 @@ def tr_nodes(
 ) -> list[STm] | None:
     """``trNodesB``, iterated from the last node; :class:`NetUnsupported` once the terms
     normalised exceed ``budget[0]``."""
-    seen: dict[int, int] = dict.fromkeys(pre, -1)
-    steps: list[list[STm] | None] = []
-    for k, node in enumerate(nodes):
-        _kind, os, is_, _dim, _ph = node
-        for lab in (*os, *is_):
-            seen.setdefault(lab, k)
-        steps.append(tr_node(dt, pt, OFF + i + k, *node))
-    opens: dict[int, list[int]] = {}
-    for lab in internal:
-        k0 = seen.get(lab, -1)
-        if k0 >= 0:
-            opens.setdefault(k0, []).append(lab)
+    steps = [tr_node(dt, pt, OFF + i + k, *node) for k, node in enumerate(nodes)]
+    opens = _first_met(nodes, internal, pre)
     b: list[STm] | None = [(of_q(1), (), (), ())]
     for k in range(len(steps) - 1, -1, -1):
         a = steps[k]
@@ -3996,21 +4005,14 @@ def tr_net_id(
 ) -> list[STm] | None:
     """``trNetG`` with the identity normaliser: each node's terms times the tail's, the labels
     first met at the node summed there."""
-    pres: list[tuple[int, ...]] = []
-    pre: tuple[int, ...] = ()
-    for node in nodes:
-        pres.append(pre)
-        pre = pre + (*node[1], *node[2])
+    opens = _first_met(nodes, internal)
     b: list[STm] = [(of_q(1), (), (), ())]
     for k in range(len(nodes) - 1, -1, -1):
         node = nodes[k]
         a = tr_node(dt, pt, OFF + k, *node)
         if a is None or not ex_mul_ok(a, b):
             return None
-        legs = (*node[1], *node[2])
-        first = tuple(
-            (lab, lab_dm(dt, labs, lab)) for lab in internal if lab in legs and lab not in pres[k]
-        )
+        first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
         b = [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, b)]
     used = {lab for n in nodes for lab in (*n[1], *n[2])}
     sums = tuple((lab, lab_dm(dt, labs, lab)) for lab in internal if lab not in used)
@@ -4299,11 +4301,7 @@ def tr_steps(
 ) -> list[list[STm]] | None:
     """``trNodesB`` on every suffix of ``nodes``: entry ``k`` the expression of ``nodes[k:]``
     after the labels of ``nodes[:k]``."""
-    pres: list[tuple[int, ...]] = []
-    pre: tuple[int, ...] = ()
-    for node in nodes:
-        pres.append(pre)
-        pre = pre + (*node[1], *node[2])
+    opens = _first_met(nodes, internal)
     b: list[STm] = [(of_q(1), (), (), ())]
     out = [b]
     for k in range(len(nodes) - 1, -1, -1):
@@ -4311,10 +4309,7 @@ def tr_steps(
         a = tr_node(dt, pt, OFF + k, *node)
         if a is None or not ex_mul_ok(a, b):
             return None
-        legs = (*node[1], *node[2])
-        first = tuple(
-            (lab, lab_dm(dt, labs, lab)) for lab in internal if lab in legs and lab not in pres[k]
-        )
+        first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
         b = list(nf_ex(fl, [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, b)]))
         out.append(b)
     out.reverse()
@@ -4612,19 +4607,12 @@ def tr_hints(
     steps: Sequence[Sequence[STm]],
 ) -> list[list[THint]]:
     """For node ``k``, the hints of each term of its product with ``steps[k + 1]``."""
-    pres: list[tuple[int, ...]] = []
-    pre: tuple[int, ...] = ()
-    for node in nodes:
-        pres.append(pre)
-        pre = pre + (*node[1], *node[2])
+    opens = _first_met(nodes, internal)
     out = []
     for k, node in enumerate(nodes):
         a = tr_node(dt, pt, OFF + k, *node)
         assert a is not None
-        legs = (*node[1], *node[2])
-        first = tuple(
-            (lab, lab_dm(dt, labs, lab)) for lab in internal if lab in legs and lab not in pres[k]
-        )
+        first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
         prods = [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, steps[k + 1])]
         out.append([term_hint(fl, t) for t in prods])
     return out
@@ -7630,29 +7618,21 @@ class _SymExport:
         m = len(nodes)
         b: list[STm] = [(of_q(1), (), (), ())]
         suffix: dict[int, list[STm]] = {m: b}
-        pres: list[tuple[int, ...]] = []
-        pre: tuple[int, ...] = ()
-        for node in nodes:
-            pres.append(pre)
-            pre = pre + (*node[1], *node[2])
+        marks = sorted({*range(0, m, block), m})
+        opens = _first_met(nodes, internal)
         for k in range(m - 1, -1, -1):
             node = nodes[k]
             a = tr_node(dt, pt, OFF + k, *node)
             assert a is not None
-            legs = (*node[1], *node[2])
-            first = tuple(
-                (lab, lab_dm(dt, labs, lab))
-                for lab in internal
-                if lab in legs and lab not in pres[k]
-            )
+            first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
             b = [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, b)]
-            suffix[k] = b
+            if k in marks:
+                suffix[k] = b
         args = "(fun _ e => e) DT PT RL labs"
         out = [f"def {tag}n{k} : Node := {n.lean()}" for k, n in enumerate(lnet.nodes)]
         out.append(f"def {tag}D{m} : List Node := []")
         for k in range(m - 1, -1, -1):
             out.append(f"def {tag}D{k} : List Node := {tag}n{k} :: {tag}D{k + 1}")
-        marks = sorted({*range(0, m, block), m})
         pm = 0
         for k in range(m + 1):
             if k in marks:
