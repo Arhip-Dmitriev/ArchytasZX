@@ -4245,10 +4245,7 @@ def elim_choice(
     names = [y for y, _ in t[1]]
     counts = Counter(names)
     ds, ps = t[2], t[3]
-    pm: dict[int, list[DMon]] = {}
-    for g in ps:
-        for v in ip_varset(g[1]):
-            pm.setdefault(v, []).append(g[0])
+    pm: dict[int, list[DMon]] | None = None
     for i, (x, d) in enumerate(t[1]):
         if counts[x] > 1:
             continue
@@ -4259,6 +4256,11 @@ def elim_choice(
         if e is None:
             mods = [ds[k][0] for k in js]
             if x in pp:
+                if pm is None:
+                    pm = {}
+                    for g in ps:
+                        for v in ip_varset(g[1]):
+                            pm.setdefault(v, []).append(g[0])
                 mods += pm.get(x, [])
             for j in js:
                 fm = ds[j][0]
