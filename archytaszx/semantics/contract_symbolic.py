@@ -2854,7 +2854,8 @@ def _sum_out(
             _expr, symbols = live.pop(i)
             for other in symbols - {symbol}:
                 where[other].discard(i)
-        add(_parity_pair(closed))
+        for factor in sp.Mul.make_args(_parity_pair(closed)):
+            add(factor)
         for other in touched - {symbol}:
             widths[other] = width(other)
     return Scalar(head * sp.Mul(*(expr for expr, _symbols in live.values()))).simplify(
