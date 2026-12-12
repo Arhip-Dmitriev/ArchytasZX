@@ -74,13 +74,17 @@ def test_unequal_digit_networks_are_refused() -> None:
 
 def test_a_digit_contraction_exports_at_the_diagram_level() -> None:
     from archytaszx.repl.commands import Session, run
-    from archytaszx.semantics import kernel
+    from archytaszx.semantics import decide, kernel
 
     s = Session()
     s.names.update(l=parse_dsl(DRAPER[0]), r=parse_dsl(DRAPER[1]))
-    run(s, "load @l")
-    run(s, "decide against @r")
-    run(s, "certificate kernel")
+    token = decide._PHASE_TABLES.set(False)
+    try:
+        run(s, "load @l")
+        run(s, "decide against @r")
+        run(s, "certificate kernel")
+    finally:
+        decide._PHASE_TABLES.reset(token)
     assert isinstance(s.certificate, kernel.Theorem)
     assert s.certificate.inference.kind == "contraction"
     source = L.export(s.certificate)
