@@ -31,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import heapq
 import itertools
 import math
 import operator
@@ -644,12 +645,142 @@ def elim_step(t: STm) -> STm | None:
 
 
 def elim_all(n: int, t: STm) -> STm:
-    for _ in range(n):
-        t2 = elim_step(t)
-        if t2 is None:
+    """``n`` rounds of :func:`elim_step` from ``t``, up to the first that fails: rules 0 to 3 by
+    :class:`_ElimIx`, rule 4 by :func:`_split_choice` on the term it gives back."""
+    while n > 0:
+        ix = _ElimIx(t)
+        n = ix.run(n)
+        t = ix.term()
+        if n == 0:
             return t
-        t = t2
+        got = _split_choice(t)
+        if got is None:
+            return t
+        t = got[0]
+        n -= 1
     return t
+
+
+class _ElimIx:
+    """A term with the factors reading each variable indexed, for rules 0 to 3 of
+    :func:`elim_choice`: each round takes the first sum variable whose rules succeed, a
+    variable whose rules failed tried again only after a factor reading it changes."""
+
+    def __init__(self, t: STm) -> None:
+        self.coef = t[0]
+        self.sums = list(t[1])
+        self.alive = [True] * len(self.sums)
+        counts = Counter(x for x, _ in self.sums)
+        self.pos = {x: i for i, (x, _) in enumerate(self.sums) if counts[x] == 1}
+        self.dfac: dict[int, Fac] = {}
+        self.pfac: dict[int, Fac] = {}
+        self.dvar: dict[int, set[int]] = {}
+        self.pvar: dict[int, set[int]] = {}
+        self.uid = 0
+        self.heap = sorted(self.pos.values())
+        self.queued = set(self.heap)
+        for f in t[2]:
+            self.add(self.dfac, self.dvar, f)
+        for f in t[3]:
+            self.add(self.pfac, self.pvar, f)
+
+    def touch(self, v: int) -> None:
+        i = self.pos.get(v)
+        if i is not None and self.alive[i] and i not in self.queued:
+            self.queued.add(i)
+            heapq.heappush(self.heap, i)
+
+    def add(self, fac: dict[int, Fac], var: dict[int, set[int]], f: Fac) -> None:
+        u = self.uid
+        self.uid += 1
+        fac[u] = f
+        for v in ip_varset(f[1]):
+            var.setdefault(v, set()).add(u)
+            self.touch(v)
+
+    def drop(self, fac: dict[int, Fac], var: dict[int, set[int]], u: int) -> None:
+        for v in ip_varset(fac.pop(u)[1]):
+            var[v].discard(u)
+            self.touch(v)
+
+    def put(self, fac: dict[int, Fac], var: dict[int, set[int]], u: int, f: Fac) -> None:
+        old = fac[u]
+        if f is old:
+            return
+        for v in ip_varset(old[1]):
+            var[v].discard(u)
+            self.touch(v)
+        fac[u] = f
+        for v in ip_varset(f[1]):
+            var.setdefault(v, set()).add(u)
+            self.touch(v)
+
+    def rules(self, x: int, d: DMon) -> CMon | None:
+        """Rules 0 to 3 of :func:`elim_choice` at ``x``, applied when one succeeds."""
+        js = sorted(self.dvar.get(x, ()))
+        xps = sorted(self.pvar.get(x, ()))
+        if not js and not xps and d[0] != 0:
+            return rt_d(d, 2)
+        mods = [self.dfac[u][0] for u in js] + [self.pfac[u][0] for u in xps]
+        for u in js:
+            f = self.dfac[u]
+            if not all(dm_dvd(m, f[0]) for m in mods):
+                continue
+            lin = ip_lin(x, f[1])
+            if lin is None:
+                continue
+            s = ip_const(lin[0])
+            if s in (1, -1) and d[0] != 0 and dm_dvd(f[0], d):
+                v = pin_val(s, lin[1])
+                self.drop(self.dfac, self.dvar, u)
+                for w in js:
+                    if w != u:
+                        self.put(self.dfac, self.dvar, w, fac_sub(x, v, self.dfac[w]))
+                for w in xps:
+                    self.put(self.pfac, self.pvar, w, fac_sub(x, v, self.pfac[w]))
+                return rt_d(dm_div(d, f[0]), 2)
+        if not js and d[0] != 0:
+            cd = char_data(x, d, tuple(self.pfac[u] for u in xps))
+            if cd is not None:
+                self.add(self.dfac, self.dvar, (d, cd[0]))
+                for w in xps:
+                    self.drop(self.pfac, self.pvar, w)
+                self.add(self.pfac, self.pvar, (d, cd[1]))
+                return rt_d(d, 2)
+        if len(js) == 1 and not xps:
+            f = self.dfac[js[0]]
+            if f[0] == d and d[0] != 0:
+                lin = ip_lin(x, f[1])
+                alpha = None if lin is None else ip_const(lin[0])
+                if lin is not None and alpha is not None and ip_divby(alpha, lin[1]):
+                    self.drop(self.dfac, self.dvar, js[0])
+                    return gcd_a(alpha, d)
+        return None
+
+    def run(self, n: int) -> int:
+        """Up to ``n`` rounds of rules 0 to 3; the rounds left when one fails, else 0."""
+        while n > 0:
+            while self.heap:
+                i = heapq.heappop(self.heap)
+                self.queued.discard(i)
+                if not self.alive[i]:
+                    continue
+                x, d = self.sums[i]
+                c = self.rules(x, d)
+                if c is not None:
+                    self.coef = cm_mul(self.coef, c)
+                    self.alive[i] = False
+                    break
+            else:
+                return n
+            n -= 1
+        return 0
+
+    def term(self) -> STm:
+        sums = tuple(s for s, a in zip(self.sums, self.alive, strict=True) if a)
+        ds = tuple(self.dfac[u] for u in sorted(self.dfac))
+        ps = tuple(self.pfac[u] for u in sorted(self.pfac))
+        return (self.coef, sums, ds, ps)
 
 
 # canonical forms
