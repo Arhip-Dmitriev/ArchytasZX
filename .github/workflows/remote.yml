@@ -69,6 +69,7 @@ jobs:
         working-directory: code
         env:
           LIMIT: ${{ steps.job.outputs.TIMEOUT }}
+          PYTHONPATH: ${{ github.workspace }}/code
         run: |
           mkdir -p out
           echo "machine: $(nproc) cores, $(free -g | awk '/Mem:/{print $2}') GB, ref $(git rev-parse --short HEAD)" | tee out/remote.log
