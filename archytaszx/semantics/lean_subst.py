@@ -462,6 +462,7 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     table is above `MAX_TABLE`; when its residue eliminations take more than `XA_WORK_MIN` entry
     sums, the plan with a shift step on every shift X node instead if that takes fewer."""
     refuter.__dict__.pop("_xa_plan", None)
+    refuter.__dict__.pop("_xa_same", None)
     before = dict(refuter.__dict__)
     xbig = False
     try:
@@ -471,8 +472,9 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
             raise
         xbig = True
         plan = _sym_plan(refuter, net, sigma, True)
+    same = refuter.__dict__.pop("_xa_same", False)
     work = _work(refuter, plan)
-    if work <= XA_WORK_MIN:
+    if work <= XA_WORK_MIN or same:
         return plan
     after = dict(refuter.__dict__)
     refuter.__dict__.clear()
@@ -513,7 +515,9 @@ def _sym_plan(
 ) -> Plan:
     """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`; X steps
     on every phase-free X node whose dimension squared is above `MAX_TABLE`; shift steps on the
-    shift X nodes whose dimension squared is above `MAX_TABLE`, with ``xa`` on all of them."""
+    shift X nodes whose dimension squared is above `MAX_TABLE`, with ``xa`` on all of them; sets
+    ``_xa_same`` on ``refuter`` when the ``xa`` plan would be the same plan."""
+    refuter.__dict__.pop("_xa_same", None)
     d = refuter.labdim
     dimv = refuter.dimv
     p, m = refuter.p, refuter.M
@@ -527,6 +531,7 @@ def _sym_plan(
     pinned = bool(getattr(refuter, "sparse_all", False))
     pu: set[int] = bset if pinned else set()
     psig: Mapping[int, int] = sigma if pinned else {}
+    same = not xa
     for i in list(st.ns):
         n = net.nodes[i]
         dn = dimv(n.dim)
@@ -535,6 +540,8 @@ def _sym_plan(
         sq = dn * dn > refuter.MAX_TABLE
         big = (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or sq
         a = _xshift(refuter, n, dn) if (sq or xa) and n.ph else 0
+        if not (xa or sq or a) and n.ph and _xshift(refuter, n, dn):
+            same = False
         if a:
             rest = [j for j in st.ns if j != i]
             e = ("add", _xexpr(st, n, dn), ("c", a))
@@ -763,6 +770,7 @@ def _sym_plan(
         if step is None and xa:
             step = geomn(st)
         if step is None:
+            same = same and geomn(st) is None
             break
         l = step[1]
         if step[0] == "XF":
@@ -801,6 +809,8 @@ def _sym_plan(
         steps.append(step)
         states.append(st)
         frees.append(list(free))
+    if same:
+        refuter.__dict__["_xa_same"] = True
     zsts = _zsteps(refuter, net, sigma, st, free, bset) if xbig else []
     if zsts:
         for zstep, zst in zsts:
