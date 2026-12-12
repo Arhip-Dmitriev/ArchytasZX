@@ -137,7 +137,7 @@ _TOKEN = object()
 class Inference:
     """The rule that built a theorem: ``kind`` is refl, rule, iso, algebraic, contraction,
     path_sum, peel, repeel, identity_slide, align_merge, power_split, box_split, chain_split,
-    leg_move, regroup, w_fusion, congr, symm, trans, instance, periodic, induction,
+    leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic, induction,
     induction_offset, induction_param, induction_offset_param, phase_instance, subst or
     shift."""
 
@@ -892,6 +892,36 @@ def w_fusion(d: Diagram) -> Theorem:
     except _INDUCTION_ERRORS as exc:
         raise KernelError(f"w_fusion raised {type(exc).__name__}: {exc}") from exc
     return Theorem(_TOKEN, d, after, Inference("w_fusion"))
+
+
+@_trace.traced("kernel.phase_table")
+def phase_table(d: Diagram, step: RewriteStep) -> Theorem:
+    """``d = d'`` by re-applying the bilinear phase-table rewrite ``step`` of
+    :mod:`archytaszx.rewrite.phase_table` at its match, one of the tables of ``d``."""
+    from archytaszx.rewrite.phase_table import PhaseTableMatch, find_phase_tables, rewrite_one
+
+    match = step.match
+    if not isinstance(match, PhaseTableMatch) or match not in find_phase_tables(d):
+        raise KernelError("phase_table: the match is no bilinear phase table of the diagram")
+    after, again = rewrite_one(d, match)
+    if again != step:
+        raise KernelError("phase_table: the step differs from its replay")
+    nodes = ", ".join(f"n{int(n)}" for n in step.consumed_node_ids)
+    inference = Inference("phase_table", rule=step.rule_name, detail=nodes, data={"step": step})
+    return Theorem(_TOKEN, d, after, inference)
+
+
+def phase_tables(d: Diagram) -> Theorem:
+    """``d = d'`` for ``d'`` the result of
+    :func:`~archytaszx.rewrite.phase_table.rewrite_phase_tables` of ``d``, one table at a
+    time."""
+    from archytaszx.rewrite.phase_table import phase_table_steps
+
+    out = refl(d)
+    for _, step in phase_table_steps(d):
+        nxt = phase_table(out.rhs, step)
+        out = nxt if out.inference.kind == "refl" else trans(out, nxt)
+    return out
 
 
 def _plugged(d: Diagram, region: frozenset[NodeId], hypothesis: Diagram) -> tuple[Diagram, object]:
@@ -2241,9 +2271,12 @@ class _Lean:
             "leg_move",
             "power_split",
             "w_fusion",
+            "phase_table",
         ):
             note = {
                 "w_fusion": "copies of a W node fed by one W output leg fused into it",
+                "phase_table": "a bilinear phase table between a binder and a splitter as a "
+                "copy, a pair phase and a merge",
                 "repeel": "two joint peels of one box family",
                 "peel": "a joint peel of one box family",
                 "identity_slide": "a boxed identity spider moved onto another wire",

@@ -1645,19 +1645,64 @@ def _decide_equal(
     if _PHASE_TABLES.get():
         from archytaszx.rewrite.phase_table import rewrite_phase_tables
 
-        left, notes_l = rewrite_phase_tables(left)
-        right, notes_r = rewrite_phase_tables(right)
+        left_rw, notes_l = rewrite_phase_tables(left)
+        right_rw, notes_r = rewrite_phase_tables(right)
         rewritten = (*(f"left {n}" for n in notes_l), *(f"right {n}" for n in notes_r))
-    decision = _decide_rewritten(
-        left, right, restrict, family_first, describe, prove_equal, options
-    )
     if not rewritten:
-        return decision
-    return replace(
-        decision,
-        stops=(("rewrite", "phase_table:pair"), *decision.stops),
-        reason=f"{decision.reason}; phase tables rewritten exactly: {'; '.join(rewritten)}",
+        return _decide_rewritten(
+            left, right, restrict, family_first, describe, prove_equal, options
+        )
+    raw = _decide_rewritten(
+        left_rw, right_rw, restrict, family_first, describe, prove_equal, options, certify=False
     )
+    lifted = _lift_tables(raw, left, right, left_rw, right_rw, describe, prove_equal)
+    if lifted is None:
+        return _decide_rewritten(
+            left, right, restrict, family_first, describe, prove_equal, options
+        )
+    return replace(
+        lifted,
+        stops=(("rewrite", "phase_table:pair"), *lifted.stops),
+        reason=f"{lifted.reason}; phase tables rewritten exactly: {'; '.join(rewritten)}",
+    )
+
+
+def _lift_tables(
+    raw: Decision,
+    left: Diagram,
+    right: Diagram,
+    left_rw: Diagram,
+    right_rw: Diagram,
+    describe: Callable[[Diagram], str] | None,
+    prove_equal: bool,
+) -> Decision | None:
+    """The uncertified decision ``raw`` of the phase-table rewrites ``left_rw = right_rw``
+    certified for ``left = right``: an EQUAL proof joined to both sides' table steps, an
+    UNEQUAL refutation built on the original pair; None for a restricted, doubled or
+    undecided ``raw`` and when either certificate fails."""
+    from archytaszx.semantics import kernel
+
+    if raw.restriction is not None or raw.doubled is not None:
+        return None
+    if raw.verdict is EqualityVerdict.UNEQUAL:
+        done = _certify(raw, left, right, describe, prove_equal)
+        return done if done.verdict is EqualityVerdict.UNEQUAL else None
+    if raw.verdict is not EqualityVerdict.EQUAL:
+        return None
+    if _NESTED.get() or not prove_equal:
+        return raw
+    done = _certify(raw, left_rw, right_rw, describe, prove_equal)
+    if done.verdict is not EqualityVerdict.EQUAL or done.proof is None:
+        return None
+    try:
+        middle = kernel.check(done.proof)
+        joined = kernel.trans(
+            kernel.phase_tables(left),
+            kernel.trans(middle, kernel.symm(kernel.phase_tables(right))),
+        )
+    except kernel.KernelError:
+        return None
+    return replace(done, proof=joined)
 
 
 def _decide_rewritten(
@@ -1668,8 +1713,10 @@ def _decide_rewritten(
     describe: Callable[[Diagram], str] | None,
     prove_equal: bool,
     options: dict[str, object],
+    certify: bool = True,
 ) -> Decision:
-    """The restricted or plain decision of ``left`` and ``right``, certified."""
+    """The restricted or plain decision of ``left`` and ``right``, certified when
+    ``certify``."""
     if restrict is not None:
         from archytaszx.semantics.restrict import parse_restriction, validate
 
@@ -1678,9 +1725,9 @@ def _decide_rewritten(
             decision = decide_restricted(
                 left, right, restriction, family_first=family_first, **options
             )
-            return _certify(decision, left, right, describe, prove_equal)
+            return _certify(decision, left, right, describe, prove_equal) if certify else decision
     decision = _decide(left, right, floors=None, **options)  # type: ignore[arg-type]
-    return _certify(decision, left, right, describe, prove_equal)
+    return _certify(decision, left, right, describe, prove_equal) if certify else decision
 
 
 def lean_refutation(

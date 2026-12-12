@@ -1804,7 +1804,7 @@ class _Export:
             return self.iso(t.lhs, t.rhs)
         if inf.kind == "algebraic":
             return self.algebraic(t.lhs, t.rhs)
-        if inf.kind == "rule":
+        if inf.kind in ("rule", "phase_table"):
             return self.rule(t)
         if inf.kind == "induction" and self.family and str(inf.data.get("index")) in self.linked:
             return self.linked_induction(t)
@@ -2128,9 +2128,13 @@ class _Export:
                         fresh[wire] = self.label(self.dim(_port_dim(after, ref)))
                     row.append(fresh[wire])
                 legs.append(tuple(row))
-            dim, aux = self.node_dims(after, nid)
-            kind, ph = self.kind_ph(_KINDS[node.generator_type.name], node.phase, aux)
-            plain = LNode(kind, legs[0], legs[1], dim, ph)
+            if node.generator_type.name == "Zp":
+                zp_kind, dim = self.zp_kind(node)
+                plain = LNode(zp_kind, legs[0], legs[1], dim, 0)
+            else:
+                dim, aux = self.node_dims(after, nid)
+                kind, ph = self.kind_ph(_KINDS[node.generator_type.name], node.phase, aux)
+                plain = LNode(kind, legs[0], legs[1], dim, ph)
             new_nodes[nid] = _bundle_node(plain, self.leg_tails(plain))
         deltas = [
             LNode("I", (a.port[old],), (a.port[new],), self.labs[a.port[new]], 0)
@@ -5747,6 +5751,58 @@ def _qf_mw(c: _Ctx) -> _Spec:
     )
 
 
+_PACKED = re.compile(r"^fun k => \(\(\((.*) : ℤ\) : ℝ\) / (\d+)\)$")
+
+
+def _phase_table_pair(c: _Ctx) -> _Spec:
+    """A bilinear phase table between a binder and a splitter as a copy, a pair phase and a
+    merge, by ``phaseTablePair``."""
+    m = c.match
+    bn, zn, sn = c.node(m.binder), c.node(m.table), c.node(m.splitter)
+    _need(bn.kind == "B" and zn.kind == "Z" and sn.kind == "S", "phase table kinds")
+    _need(len(bn.outs) == 1 and len(bn.ins) == 2 and zn.ins == bn.outs, "binder wiring")
+    _need(len(zn.outs) == 1 and sn.ins == zn.outs and len(sn.outs) == 2, "splitter wiring")
+    copy_id, merge_id, pair_id = c.step.new_node_ids
+    cp, mg, pr = c.new_nodes[copy_id], c.new_nodes[merge_id], c.new_nodes[pair_id]
+    _need(cp.kind == "Z" and mg.kind == "Z", "gadget spiders")
+    _need(isinstance(pr.kind, tuple) and pr.kind[0] == "ZP", "gadget pair phase")
+    k, k2 = bn.outs[0], zn.outs[0]
+    a1, b1 = bn.ins
+    a2, b2 = sn.outs
+    _need(len(cp.outs) == 2 and cp.outs[0] == a2 and cp.ins == (a1,), "copy wiring")
+    u = cp.outs[1]
+    _need(pr.ins == (u,) and len(pr.outs) == 1, "pair wiring")
+    v = pr.outs[0]
+    _need(mg.outs == (b2,) and mg.ins == (b1, v), "merge wiring")
+    _need(len({k, k2, a1, b1, a2, b2}) == 6 and len({u, v, a1, b1, a2, b2}) == 6, "labels")
+    ds, dt, dk, dm = bn.dim, bn.ph, zn.dim, pr.dim
+    _need(sn.dim == ds and sn.ph == dt and cp.dim == ds and mg.dim == dt, "digit dimensions")
+    values = [c.ex.dim_exprs[i] for i in (ds, dt, dm)]
+    _need(all(sp.sympify(x).is_Integer for x in values), "concrete dimensions")
+    sv, tv, mv = (int(x) for x in values)
+    found = _PACKED.match(c.ex.phases[zn.ph])
+    if found is not None:
+        body, den = found.group(1), int(found.group(2))
+        phi = "(by intro j _; rfl)"
+    else:
+        pv = c.before.nodes[m.table].phase
+        assert pv is not None
+        turns = [sp.Rational(pv.get(j).to_sympy_turns()) for j in range(sv * tv)]
+        den = int(sp.ilcm(*[x.q for x in turns])) if turns else 1
+        nums = [int(x * den) for x in turns]
+        body = f"([{', '.join(map(str, nums))}] : List ℤ).getD k 0"
+        phi = f"(by intro j hj; interval_cases j <;> norm_num [{c.ex.unfold}, Φ])"
+    coef = pr.kind[3]
+    lemma = (
+        f"phaseTablePair {c.env} {ds} {dt} {dk} {dm} {zn.ph} {cp.ph} {mg.ph} ({coef}) {sv} {tv} "
+        f"{mv} {den} (fun k => {body}) {k} {k2} {a1} {b1} {a2} {b2} {u} {v} IFACE "
+        f"{_chks(4)} (by norm_num) (by norm_num) {phi} (by decide +kernel) "
+        f"{_phaseless(c, cp)} {_phaseless(c, mg)} {_chks(10)}"
+    )
+    r = [(copy_id, cp), (pair_id, pr), (merge_id, mg)]
+    return _Spec((m.binder, m.table, m.splitter), r, lemma, ONE, (k, k2), (u, v))
+
+
 def _bind_def(c: _Ctx) -> _Spec:
     nodes = dict(c.match.nodes)
     bn = c.node(nodes["b"])
@@ -8276,6 +8332,7 @@ _RULES: dict[str, _RuleBuilder] = {
     "zxw_p1_multiplier": _hh_mult,
     "qf_mw": _qf_mw,
     "binder_definition": _bind_def,
+    "phase_table_pair": _phase_table_pair,
     "qf_e": _shape(_qf_e),
     "qf_k0": _shape(_qf_k0),
     "qf_dd": _shape(_qf_dd),
