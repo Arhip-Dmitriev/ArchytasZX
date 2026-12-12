@@ -31,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import gc
 import heapq
 import itertools
 import math
@@ -8104,11 +8105,20 @@ def _export_symbolic(
             if memo is not None and key is not None:
                 memo[key] = why
             raise NetUnsupported(why)
+        _clear_caches()
         return ex.source(name)
     except ScalarUnsupported as exc:
         raise NetUnsupported(str(exc)) from exc
     finally:
         _BS_ON = saved
+
+
+def _clear_caches() -> None:
+    """Empties every ``lru_cache`` of this module and runs the garbage collector."""
+    for f in list(globals().values()):
+        if callable(getattr(f, "cache_clear", None)) and hasattr(f, "cache_info"):
+            f.cache_clear()
+    gc.collect()
 
 
 def _bs_small(ex: _SymExport) -> bool:
