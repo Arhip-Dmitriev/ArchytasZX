@@ -44,6 +44,7 @@ import contextlib
 import contextvars
 import functools
 import itertools
+import math
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -253,8 +254,16 @@ def kj_index(phase: PhaseVector | None, dim: Dim) -> sp.Expr | None:
         j = first * r
         if not j.is_Integer:
             return None
-        built = k_vector(j, dim)
-        return sp.Integer(int(j) % r) if built == phase else None
+        jr = int(j) % r
+        if jr == 0 or phase.dim != dim:
+            return None
+        entries = phase.entries()
+        if len(entries) != r - math.gcd(jr, r):
+            return None
+        for k, entry in entries.items():
+            if entry.to_sympy_turns() != sp.Rational(jr * k % r, r):
+                return None
+        return sp.Integer(jr)
     if phase.entries() or phase.rule is None:
         return None
     turns = phase.rule.to_sympy_turns()
