@@ -3929,23 +3929,28 @@ def tr_nodes(
 ) -> list[STm] | None:
     """``trNodesB``, iterated from the last node; :class:`NetUnsupported` once the terms
     normalised exceed ``budget[0]``."""
-    steps: list[tuple[list[STm] | None, tuple[int, ...], tuple[int, ...]]] = []
+    seen: dict[int, int] = dict.fromkeys(pre, -1)
+    steps: list[list[STm] | None] = []
     for k, node in enumerate(nodes):
         _kind, os, is_, _dim, _ph = node
-        legs = (*os, *is_)
-        steps.append((tr_node(dt, pt, OFF + i + k, *node), legs, pre))
-        pre = pre + tuple(legs)
+        for lab in (*os, *is_):
+            seen.setdefault(lab, k)
+        steps.append(tr_node(dt, pt, OFF + i + k, *node))
+    opens: dict[int, list[int]] = {}
+    for lab in internal:
+        k0 = seen.get(lab, -1)
+        if k0 >= 0:
+            opens.setdefault(k0, []).append(lab)
     b: list[STm] | None = [(of_q(1), (), (), ())]
-    for a, legs, before in reversed(steps):
+    for k in range(len(steps) - 1, -1, -1):
+        a = steps[k]
         if a is None or b is None or not ex_mul_ok(a, b):
             return None
         if budget is not None:
             budget[0] -= len(a) * len(b)
             if budget[0] < 0:
                 raise NetUnsupported(f"the normaliser's expansion exceeds {NORM_TERMS} terms")
-        first = tuple(
-            (lab, lab_dm(dt, labs, lab)) for lab in internal if lab in legs and lab not in before
-        )
+        first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
         b = list(nf_ex(fl, [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, b)]))
     return b
 
