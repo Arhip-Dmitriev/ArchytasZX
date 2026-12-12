@@ -21,7 +21,11 @@ jobs:
             v=$(grep -m1 "^$k=" "$f" | cut -d= -f2-)
             echo "$k=$v" >> "$GITHUB_OUTPUT"
           done
-          grep -m1 "^CMD=" "$f" | cut -d= -f2- > cmd.sh
+          if grep -q "^CMD_B64=" "$f"; then
+            grep -m1 "^CMD_B64=" "$f" | cut -d= -f2- | base64 -d > cmd.sh
+          else
+            grep -m1 "^CMD=" "$f" | cut -d= -f2- > cmd.sh
+          fi
           cat cmd.sh
       - uses: actions/checkout@v7
         with:
@@ -78,6 +82,7 @@ jobs:
           rc=${PIPESTATUS[0]}
           echo "rc=$rc" | tee -a out/remote.log
           grep -E "Elapsed|Maximum resident" out/time.txt | tee -a out/remote.log
+          exit "$rc"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
