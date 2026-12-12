@@ -62,6 +62,7 @@ import contextvars
 import enum
 import itertools
 import math
+import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -281,6 +282,12 @@ DECIDE_SATURATION_LIMITS = SaturationLimits(
 )
 _MAX_GRID_PRODUCT = 4096
 _NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("decide_nested", default=False)
+_PHASE_TABLES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "decide_phase_tables", default=os.environ.get("ARCHYTASZX_PHASE_TABLES") == "1"
+)
+"""Whether :func:`decide_equal` rewrites bilinear phase tables first
+(:func:`~archytaszx.rewrite.phase_table.rewrite_phase_tables`); off unless the environment sets
+``ARCHYTASZX_PHASE_TABLES=1``."""
 _POINT_FAMILY: contextvars.ContextVar[
     tuple[Diagram, Diagram, Mapping[str, int], Diagram, Diagram] | None
 ] = contextvars.ContextVar("decide_point_family", default=None)
@@ -1634,6 +1641,35 @@ def _decide_equal(
     }
     if _extended(left) or _extended(right):
         left, right = expand_concrete_boxes(left), expand_concrete_boxes(right)
+    rewritten: tuple[str, ...] = ()
+    if _PHASE_TABLES.get():
+        from archytaszx.rewrite.phase_table import rewrite_phase_tables
+
+        left, notes_l = rewrite_phase_tables(left)
+        right, notes_r = rewrite_phase_tables(right)
+        rewritten = (*(f"left {n}" for n in notes_l), *(f"right {n}" for n in notes_r))
+    decision = _decide_rewritten(
+        left, right, restrict, family_first, describe, prove_equal, options
+    )
+    if not rewritten:
+        return decision
+    return replace(
+        decision,
+        stops=(("rewrite", "phase_table:pair"), *decision.stops),
+        reason=f"{decision.reason}; phase tables rewritten exactly: {'; '.join(rewritten)}",
+    )
+
+
+def _decide_rewritten(
+    left: Diagram,
+    right: Diagram,
+    restrict: Restriction | str | Mapping[str, str] | None,
+    family_first: bool,
+    describe: Callable[[Diagram], str] | None,
+    prove_equal: bool,
+    options: dict[str, object],
+) -> Decision:
+    """The restricted or plain decision of ``left`` and ``right``, certified."""
     if restrict is not None:
         from archytaszx.semantics.restrict import parse_restriction, validate
 
