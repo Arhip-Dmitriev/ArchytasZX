@@ -36,6 +36,8 @@ MAX_SYM_STEPS = 4000
 MAX_XSTEP = 4096
 # Dense table size above which an X node with all labels of its dimension is a combination leaf.
 X_COMBO_MIN = 50_000
+# Residue elimination entry sums above which a plan with shift steps on every shift X node is tried.
+XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
 ERASE_CHAIN = 32
 """Erasures written against an earlier node or label list before a list is written in full."""
@@ -457,13 +459,39 @@ def _fleg(st: State, net: LNet, i: int, l: int) -> Ex | None:
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """The substitution contraction of ``net`` at the boundary assignment ``sigma``; when a
     residue table is too large, again with an X step for every phase-free X node whose dense
-    table is above `MAX_TABLE`."""
+    table is above `MAX_TABLE`; when its residue eliminations take more than `XA_WORK_MIN` entry
+    sums, the plan with a shift step on every shift X node instead if that takes fewer."""
+    before = dict(refuter.__dict__)
+    xbig = False
     try:
-        return _sym_plan(refuter, net, sigma, False)
+        plan = _sym_plan(refuter, net, sigma, False)
     except NetUnsupported as exc:
         if "too large after substitution" not in str(exc):
             raise
-        return _sym_plan(refuter, net, sigma, True)
+        xbig = True
+        plan = _sym_plan(refuter, net, sigma, True)
+    work = _work(refuter, plan)
+    if work <= XA_WORK_MIN:
+        return plan
+    after = dict(refuter.__dict__)
+    refuter.__dict__.clear()
+    refuter.__dict__.update(before)
+    try:
+        alt = _sym_plan(refuter, net, sigma, xbig, True)
+    except NetUnsupported:
+        alt = None
+    if alt is not None and _work(refuter, alt) < work:
+        return alt
+    refuter.__dict__.clear()
+    refuter.__dict__.update(after)
+    return plan
+
+
+def _work(refuter: Any, plan: Plan) -> int:
+    """The entry sums of ``plan``'s residue eliminations: per step its new table's size times
+    the summed label's dimension."""
+    d = refuter.labdim
+    return sum(math.prod(d(x) for x in new[0]) * d(l) for l, _ins, new in plan.final[1])
 
 
 def _xshift(refuter: Any, n: Any, dn: int) -> int:
@@ -478,9 +506,12 @@ def _xshift(refuter: Any, n: Any, dn: int) -> int:
     return 0
 
 
-def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> Plan:
+def _sym_plan(
+    refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool, xa: bool = False
+) -> Plan:
     """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`; X steps
-    on every phase-free X node whose dimension squared is above `MAX_TABLE`."""
+    on every phase-free X node whose dimension squared is above `MAX_TABLE`; shift steps on the
+    shift X nodes whose dimension squared is above `MAX_TABLE`, with ``xa`` on all of them."""
     d = refuter.labdim
     dimv = refuter.dimv
     p, m = refuter.p, refuter.M
@@ -501,7 +532,7 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
             continue
         sq = dn * dn > refuter.MAX_TABLE
         big = (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or sq
-        a = _xshift(refuter, n, dn) if sq and n.ph else 0
+        a = _xshift(refuter, n, dn) if (sq or xa) and n.ph else 0
         if a:
             rest = [j for j in st.ns if j != i]
             e = ("add", _xexpr(st, n, dn), ("c", a))
@@ -683,10 +714,52 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
                 return ("XF", l, ix, i_f, [i for i in s.ns if i not in ms], x)
         return None
 
+    def geomn(s: State) -> tuple[Any, ...] | None:
+        mens: dict[int, list[int]] = {}
+        for i in s.ns:
+            for v in dict.fromkeys(v for x in _legs(net, i) for v in vars_(s.texpr(x))):
+                mens.setdefault(v, []).append(i)
+        cvars = {v for q in s.cs for v in vars_(q[1])}
+        for l in free:
+            ms = mens.get(l, [])
+            if s.bound(l) or not ms or l in cvars:
+                continue
+            n = d(l)
+            if n <= 0 or m % n:
+                continue
+            fs: list[int] = []
+            xs: list[Ex] = []
+            zs: list[int] = []
+            for i in ms:
+                node = net.nodes[i]
+                if dimv(node.dim) != n:
+                    break
+                x = _fleg(s, net, i, l)
+                if x is not None:
+                    fs.append(i)
+                    xs.append(x)
+                    continue
+                legs = _legs(net, i)
+                if (
+                    node.kind == "Z"
+                    and legs
+                    and all(s.texpr(y) == ("v", l) for y in legs)
+                    and all(refuter.P(node.ph, k)[0] == 0 for k in range(n))
+                ):
+                    zs.append(i)
+                    continue
+                break
+            else:
+                if fs:
+                    return ("GN", l, fs, zs, [i for i in s.ns if i not in ms], xs)
+        return None
+
     while free and len(steps) < MAX_SYM_STEPS:
         step = (
             delta(st, True) or delta(st, False, True) or geom(st) or xfold(st) or delta(st, False)
         )
+        if step is None and xa:
+            step = geomn(st)
         if step is None:
             break
         l = step[1]
@@ -713,6 +786,11 @@ def _sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool) -> 
                 [(nq, lnorm(subst(v, l, e), pu, psig)) for nq, v in st.cs],
                 st.c,
             )
+        elif step[0] == "GN":
+            fsum: Ex = ("c", 0)
+            for x in reversed(step[5]):
+                fsum = ("add", x, fsum)
+            st = State(list(st.bs), list(step[4]), [*st.cs, (d(l), fsum)], st.c * d(l) % p)
         else:
             _, _, _, _, rest, x, z = step
             st = State(list(st.bs), list(rest), [*st.cs, (d(l), ("add", x, z))], st.c * d(l) % p)
@@ -998,7 +1076,7 @@ def _reduce(
     return tuple(scope), tab
 
 
-ONE_SEG = ("G", "XF", "Z", "DM", "XA")
+ONE_SEG = ("G", "GN", "XF", "Z", "DM", "XA")
 """Step kinds that are a segment of their own."""
 
 
@@ -1211,7 +1289,7 @@ def sym_decls(
                 f"{tag}k{i} {rest_text(k, rest)} σ0 {tag}hU (by decide +kernel) (by decide +kernel)"
             )
             links.append(f"{tag}t{k}")
-        elif pinned and step[0] not in ("G", "XF"):
+        elif pinned and step[0] not in ("G", "GN", "XF"):
             run = ", ".join(_sstep_text(tag, st) for st in plan.steps[k:b])
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
@@ -1248,6 +1326,19 @@ def sym_decls(
                 f"  {lemma} {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} "
                 f"{tag}s{k} {tag}s{k + 1} {tag}k{i} {rest_text(k, rest)} σ0 (by decide +kernel) "
                 f"{zero}(by decide +kernel)"
+            )
+            links.append(f"({tag}t{k} hw)")
+        elif step[0] == "GN":
+            _, l, fs, zs, rest, xs = step
+            fl = "[" + ", ".join(f"{tag}k{i}" for i in fs) + "]"
+            zl = "[" + ", ".join(f"{tag}k{i}" for i in zs) + "]" if zs else "([] : List Node)"
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
+                f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
+                f"  sym_gstepn {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} {tag}R{k + 1} "
+                f"{tag}s{k} {tag}s{k + 1} {l} {fl} {zl} {rest_text(k, rest)} "
+                f"[{', '.join(text(x) for x in xs)}] σ0 (by decide +kernel) (by decide +kernel) "
+                "(by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
         elif step[0] == "XF":

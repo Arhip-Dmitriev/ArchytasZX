@@ -2607,6 +2607,139 @@ theorem valZ0_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
     rw [ite_eq_right_iff.2 (fun h' => absurd h'.1 h), ite_eq_right_iff.2 (fun h' => absurd h' h)]
     simp [tmv]
 
+/-! ## Geometric steps over several Fourier boxes -/
+
+/-- A Z spider of dimension `D l` whose legs all read exactly `l` and whose phase is zero below
+`D l`. -/
+def ztriv (S : Shape) (P : ℕ → ℕ → ℕ × List ℤ) (D : ℕ → ℕ) (bs : List (ℕ × LX)) (l : ℕ)
+    (n : Node) : Bool :=
+  n.kind == .Z && S.dimv n.dim == D l && !(nlegs n).isEmpty &&
+    (nlegs n).all (fun x => texpr bs x == .v l) && (List.range (D l)).all fun k => (P n.ph k).1 == 0
+
+theorem ztriv_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (D : ℕ → ℕ) (bs : List (ℕ × LX)) (l : ℕ) (n : Node) (h : ztriv S P D bs l n = true)
+    (τ : ℕ → ℕ) (j : ℕ) (hj : j < D l) :
+    tmv p w (valW S M P C (tval bs (Function.update τ l j)) n) = 1 := by
+  obtain ⟨kind, outs, ins, dim, ph⟩ := n
+  simp only [ztriv, nlegs, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.isEmpty_eq_false_iff,
+    List.all_eq_true, List.mem_range, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨hk, hd⟩, hne⟩, hl⟩, hP⟩ := h
+  subst hk
+  have hv : ∀ x ∈ outs ++ ins, tval bs (Function.update τ l j) x = j := by
+    intro x hx
+    simp [tval, hl x hx, LX.eval]
+  obtain ⟨x, xs, hL⟩ := List.exists_cons_of_ne_nil hne
+  have hx : x ∈ outs ++ ins := by rw [hL]; simp
+  rw [valZ0_eq S M P C p w _ outs ins dim ph x xs hL (by rw [hv x hx, hd]; exact hj)
+    (by rw [hv x hx]; exact hP j hj)]
+  apply List.prod_eq_one
+  intro a ha
+  obtain ⟨y, hy, rfl⟩ := List.mem_map.1 ha
+  have hy' : y ∈ outs ++ ins := by rw [hL]; simp [hy]
+  simp [hv y hy', hv x hx]
+
+/-- The sum of a list of expressions. -/
+def fsum : List LX → LX
+  | [] => .c 0
+  | X :: Xs => .add X (fsum Xs)
+
+theorem fprod_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (D : ℕ → ℕ) (bs : List (ℕ × LX)) (l : ℕ) (τ : ℕ → ℕ) (j : ℕ) :
+    ∀ (fs : List Node) (Xs : List LX), fs.map (fleg bs l) = Xs.map some →
+      (∀ n ∈ fs, S.dimv n.dim = D l) →
+      (fs.map fun n => tmv p w (valW S M P C (tval bs (Function.update τ l j)) n)).prod =
+        ((w : ZMod p) ^ (M / D l)) ^ (j * (fsum Xs).eval τ) := by
+  intro fs
+  induction fs with
+  | nil =>
+    intro Xs h _
+    cases Xs with
+    | nil => simp [fsum, LX.eval]
+    | cons _ _ => simp at h
+  | cons n fs ih =>
+    intro Xs h hd
+    cases Xs with
+    | nil => simp at h
+    | cons X Xs =>
+      simp only [List.map_cons, List.cons.injEq] at h
+      rw [List.map_cons, List.prod_cons, fleg_val S M P C p w bs l n X h.1 τ j,
+        hd n List.mem_cons_self, ih Xs h.2 fun m hm => hd m (List.mem_cons_of_mem _ hm)]
+      simp only [fsum, LX.eval, mul_add, pow_add]
+
+/-- A geometric step on `l` over the Fourier boxes `fs` with other legs `Xs`, dropping the Z
+spiders `zs`, the others `ns'`. -/
+def gOKn (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (D : ℕ → ℕ) (R : List ℕ) (st : SSt)
+    (l : ℕ) (fs zs ns' : List Node) (Xs : List LX) : Bool :=
+  R.contains l && blook st.bs l == none && fs.map (fleg st.bs l) == Xs.map some &&
+    fs.all (fun n => S.dimv n.dim == D l) && decide (0 < D l) && M % D l == 0 &&
+    st.ns.isPerm (fs ++ zs ++ ns') && zs.all (ztriv S P D st.bs l) &&
+    ns'.all (fun n => !nmen st.bs l n) && st.cs.all (fun q => !q.2.vars.contains l)
+
+/-- The state after a geometric step over several Fourier boxes. -/
+def gapplyn (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (ns' : List Node) (Xs : List LX) (st : SSt) : SSt :=
+  ⟨st.bs, ns', st.cs ++ [(D l, fsum Xs)], st.c * D l % p⟩
+
+theorem gstepn_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M) (D : ℕ → ℕ)
+    (R : List ℕ) (st : SSt) (l : ℕ) (fs zs ns' : List Node) (Xs : List LX)
+    (h : gOKn S M P D R st l fs zs ns' Xs = true) (τ : ℕ → ℕ) :
+    ∑ j ∈ range (D l), sval S M P C p w st (Function.update τ l j) =
+      sval S M P C p w (gapplyn p D l ns' Xs st) τ := by
+  simp only [gOKn, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.isPerm_iff,
+    List.all_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, hf⟩, hd⟩, hN⟩, hMN⟩, hperm⟩, hz⟩, hns⟩, hcs⟩ := h
+  obtain ⟨r, hr⟩ := Nat.dvd_of_mod_eq_zero hMN
+  have hu : IsPrimitiveRoot ((w : ZMod p) ^ (M / D l)) (D l) := by
+    have hMr : M / D l = r := by rw [hr, Nat.mul_div_cancel_left _ hN]
+    rw [hMr]
+    exact hw.pow hM (by rw [hr, mul_comm])
+  have hA : ∀ j, (ns'.map fun n => tmv p w (valW S M P C (tval st.bs (Function.update τ l j)) n)).prod
+      = (ns'.map fun n => tmv p w (valW S M P C (tval st.bs τ) n)).prod := by
+    intro j
+    congr 1
+    apply List.map_congr_left
+    intro n hn
+    rw [node_frame S M P C st.bs l j n (hns n hn) τ]
+  have hB : ∀ j, (st.cs.map fun q => cval p q (Function.update τ l j)).prod =
+      (st.cs.map fun q => cval p q τ).prod := by
+    intro j
+    congr 1
+    apply List.map_congr_left
+    intro q hq
+    exact cons_frame p q l j (hcs q hq) τ
+  have hval : ∀ j ∈ range (D l), sval S M P C p w st (Function.update τ l j) =
+      (st.c : ZMod p) * (ns'.map fun n => tmv p w (valW S M P C (tval st.bs τ) n)).prod *
+        (st.cs.map fun q => cval p q τ).prod *
+        ((w : ZMod p) ^ (M / D l)) ^ (j * (fsum Xs).eval τ) := by
+    intro j hj
+    have hZ : (zs.map fun n => tmv p w (valW S M P C (tval st.bs (Function.update τ l j)) n)).prod
+        = 1 :=
+      List.prod_eq_one fun a ha => by
+        obtain ⟨n, hn, rfl⟩ := List.mem_map.1 ha
+        exact ztriv_val S M P C p w D st.bs l n (hz n hn) τ j (Finset.mem_range.1 hj)
+    unfold sval
+    rw [(hperm.map _).prod_eq, List.map_append, List.map_append, List.prod_append,
+      List.prod_append, fprod_val S M P C p w D st.bs l τ j fs Xs hf hd, hZ, hA, hB]
+    ring
+  rw [Finset.sum_congr rfl hval]
+  simp only [← Finset.mul_sum, geom_root p (D l) _ _ hu hN]
+  unfold sval gapplyn
+  simp only [List.map_append, List.map_cons, List.map_nil, List.prod_append, List.prod_cons,
+    List.prod_nil, cval, ZMod.natCast_mod, Nat.cast_mul]
+  by_cases hdv : D l ∣ (fsum Xs).eval τ <;>
+    simp only [hdv, ite_true, ite_false, mul_one, mul_zero] <;> ring
+
+/-- A geometric step over several Fourier boxes, over sums. -/
+theorem sym_gstepn (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (R R' : List ℕ) (st st' : SSt) (l : ℕ) (fs zs ns' : List Node) (Xs : List LX)
+    (σ : ℕ → ℕ) (hR : R.Perm (R' ++ [l])) (h : gOKn S M P S.dim R st l fs zs ns' Xs = true)
+    (hst : gapplyn p S.dim l ns' Xs st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ := by
+  subst hst
+  exact sumR_step S.dim p _ _ R R' l σ hR fun τ _ _ =>
+    gstepn_pt S M P C p w hw hM S.dim R st l fs zs ns' Xs h τ
+
 theorem zstep_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) (U R : List ℕ) (st : SSt) (n : Node) (ns' : List Node)
     (h : zOK S P U R st n ns' = true) (τ : ℕ → ℕ)
