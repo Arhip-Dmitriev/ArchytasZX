@@ -281,6 +281,11 @@ DECIDE_SATURATION_LIMITS = SaturationLimits(
 )
 _MAX_GRID_PRODUCT = 4096
 _NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("decide_nested", default=False)
+_POINT_FAMILY: contextvars.ContextVar[
+    tuple[Diagram, Diagram, Mapping[str, int], Diagram, Diagram] | None
+] = contextvars.ContextVar("decide_point_family", default=None)
+"""The unrestricted pair, the integer point values and the restricted pair of the point claim
+being decided."""
 _USE_PATH_SUM: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "decide_use_path_sum", default=True
 )
@@ -1888,8 +1893,13 @@ def decide_restricted(
         grid = sample_grid(_family(pair[0]), _family(pair[1]), restriction.floors)
         inside = tuple(p for p in grid if in_domain(restriction, to_original(restriction, p)))
         options = {**options, "samples": inside}
-    with _trace.span("decide.restriction.pair"):
-        inner = _decide(*pair, floors=restriction.floors, **options)  # type: ignore[arg-type]
+    point_values = _point_values(restriction)
+    token = _POINT_FAMILY.set(None if point_values is None else (left, right, point_values, *pair))
+    try:
+        with _trace.span("decide.restriction.pair"):
+            inner = _decide(*pair, floors=restriction.floors, **options)  # type: ignore[arg-type]
+    finally:
+        _POINT_FAMILY.reset(token)
     if (
         inner.verdict is EqualityVerdict.UNKNOWN
         and restriction.ranged
@@ -2019,6 +2029,109 @@ def _expanded_nodes(diagram: Diagram, values: Mapping[str, Any]) -> int | None:
             return None
         total += max(int(count), 0)
     return total
+
+
+def _point_values(restriction: Restriction) -> Mapping[str, int] | None:
+    """The integer values of a point claim fixing only dimensions and multiplicities; else
+    None."""
+    from archytaszx.semantics.restrict import DIMENSION, MULTIPLICITY
+
+    if not restriction.instance or any(
+        c.kind not in (MULTIPLICITY, DIMENSION) for c in restriction.clauses
+    ):
+        return None
+    if not all(isinstance(c.c, int) and not isinstance(c.c, bool) for c in restriction.clauses):
+        return None
+    return MappingProxyType({c.symbol: c.c for c in restriction.clauses})
+
+
+def _boundary_extents(diagram: Diagram) -> tuple[int, ...] | None:
+    """The concrete boundary dimensions of ``diagram``, sorted; None when one is not
+    concrete."""
+    out: list[int] = []
+    try:
+        for ref in (*diagram.boundary_outputs, *diagram.boundary_inputs):
+            legs = diagram.nodes[ref.node_id].legs(ref.direction)
+            dim = diagram.resolve_dim(legs[ref.index].dim)
+            if not dim.is_concrete:
+                return None
+            out.append(dim.to_int())
+    except (KeyError, IndexError, DimensionError):
+        return None
+    return tuple(sorted(out))
+
+
+def _plain_entry(entry: Scalar, values: Mapping[str, int]) -> bool:
+    """Whether ``entry`` has no sum, delta, gcd or residue atom and no denominator other than
+    a rational times powers of the symbols of ``values``."""
+    from archytaszx.algebra.scalar import ModDelta, ModGcd, ModResidue
+
+    expr = entry.to_sympy()
+    if expr.atoms(sp.Sum, ModDelta, ModGcd, ModResidue):
+        return False
+    point = {symbol for symbol in expr.free_symbols if str(symbol.name) in values}
+    for term in sp.Add.make_args(sp.expand(expr)):
+        _numerator, denominator = sp.fraction(sp.together(term))
+        for factor in sp.Mul.make_args(denominator):
+            base = factor.base if isinstance(factor, sp.Pow) else factor
+            if not (base.is_Rational or base in point):
+                return False
+    return True
+
+
+def _point_witness(
+    left: Diagram, right: Diagram, tolerance: float
+) -> tuple[EntryWitness, Scalar, Scalar] | None:
+    """An entry where the point claim's pair ``left``, ``right`` differs, with the family's two
+    entries there with the symbols free: the unrestricted
+    pair of :data:`_POINT_FAMILY` contracted symbolically, its entries at the all-zeros and
+    all-ones boundary indices evaluated with the symbols free, kept only when
+    :func:`_plain_entry`, then at the point values, exactly; None when the family is unset or
+    not for this pair, its boundary does not match the pair's, or no such entry differs by
+    more than ``tolerance`` times the larger modulus (at least 1)."""
+    point = _POINT_FAMILY.get()
+    if point is None or left is not point[3] or right is not point[4]:
+        return None
+    family_l, family_r, values = _family(point[0]), _family(point[1]), point[2]
+    if _symbolic_interface_reason(family_l, family_r) is not None:
+        return None
+    try:
+        with _trace.span("decide.point_witness"):
+            tensor_l = contract_symbolic(family_l)
+            tensor_r = contract_symbolic(family_r)
+            if tensor_l.is_variable_rank or tensor_r.is_variable_rank:
+                return None
+            names = tuple(axis.index for axis in tensor_l.axes)
+            if tuple(axis.index for axis in tensor_r.axes) != names:
+                return None
+            dims = tensor_l.substitute(values).dims()
+            if tensor_r.substitute(values).dims() != dims or not all(
+                dim.is_concrete for dim in dims
+            ):
+                return None
+            extents = tuple(dim.to_int() for dim in dims)
+            scalar_values: dict[Any, Any] = dict(values)
+            if not _boundary_extents(left) == _boundary_extents(right) == tuple(sorted(extents)):
+                return None
+            for index in dict.fromkeys((tuple(0 for _ in extents), tuple(1 % e for e in extents))):
+                free_l = tensor_l.value_at(index)
+                free_r = tensor_r.value_at(index)
+                if not (_plain_entry(free_l, values) and _plain_entry(free_r, values)):
+                    continue
+                at_l = free_l.substitute(scalar_values).simplify()
+                at_r = free_r.substitute(scalar_values).simplify()
+                if at_l.free_symbols or at_r.free_symbols:
+                    continue
+                if (at_l - at_r).simplify().is_zero:
+                    continue
+                value_l, value_r = at_l.to_complex(), at_r.to_complex()
+                scale = max(1.0, abs(value_l), abs(value_r))
+                if abs(value_l - value_r) > tolerance * scale:
+                    witness = EntryWitness(MappingProxyType({}), index, value_l, value_r)
+                    return witness, free_l, free_r
+    except _SYMBOLIC_ERRORS:
+        return None
+    return None
 
 
 def _point_refuted(
@@ -2168,22 +2281,38 @@ def _decide(
                 samples_checked=checked,
                 stops=withheld_stops,
             )
-        inner = _decide(
-            *doubled,
-            mixed=False,
-            floors=floors,
-            rules=rules,
-            guard=guard,
-            samples=samples,
-            max_samples=max_samples,
-            use_symbolic=use_symbolic,
-            use_induction=use_induction,
-            max_depth=max_depth,
-            tolerance=tolerance,
-            max_elements=max_elements,
-            use_saturation=use_saturation,
-            saturation_limits=saturation_limits,
+        point_family = _POINT_FAMILY.get()
+        token = _POINT_FAMILY.set(
+            None
+            if point_family is None
+            else (
+                double(point_family[0]),
+                double(point_family[1]),
+                point_family[2],
+                *doubled,
+            )
+            if left is point_family[3] and right is point_family[4]
+            else None
         )
+        try:
+            inner = _decide(
+                *doubled,
+                mixed=False,
+                floors=floors,
+                rules=rules,
+                guard=guard,
+                samples=samples,
+                max_samples=max_samples,
+                use_symbolic=use_symbolic,
+                use_induction=use_induction,
+                max_depth=max_depth,
+                tolerance=tolerance,
+                max_elements=max_elements,
+                use_saturation=use_saturation,
+                saturation_limits=saturation_limits,
+            )
+        finally:
+            _POINT_FAMILY.reset(token)
         return replace(
             inner,
             method=DecisionMethod.DOUBLED,
@@ -2361,6 +2490,28 @@ def _decide(
     else:
         notes.append("saturation disabled")
     if use_symbolic:
+        found_point = _point_witness(left, right, tolerance)
+        if found_point is not None:
+            point_witness, family_entry_l, family_entry_r = found_point
+            stops.append(("symbolic", "point_witness:family"))
+            return finish(
+                EqualityVerdict.UNEQUAL,
+                DecisionMethod.SYMBOLIC_WITNESS,
+                f"symbolic contractions differ at boundary index {point_witness.index}: "
+                f"{point_witness.left} vs {point_witness.right} (point_witness:family: the "
+                f"unrestricted contractions' entries {family_entry_l} vs {family_entry_r} "
+                "at the point values)",
+                assumptions=(),
+                counterexample=point_witness.assignment,
+                comparison=ComparisonResult(
+                    EqualityMode.EXACT,
+                    False,
+                    f"entry {point_witness.index} differs by {point_witness.deviation}",
+                    point_witness.deviation,
+                ),
+                samples_checked=checked,
+                witness=point_witness,
+            )
         symbolic = _symbolic_match(family_l, family_r, floors)
         stops.append(("symbolic", _symbolic_stop(symbolic.reason, symbolic.matched)))
         if symbolic.matched:
