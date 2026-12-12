@@ -283,11 +283,11 @@ DECIDE_SATURATION_LIMITS = SaturationLimits(
 _MAX_GRID_PRODUCT = 4096
 _NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("decide_nested", default=False)
 _PHASE_TABLES: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "decide_phase_tables", default=os.environ.get("ARCHYTASZX_PHASE_TABLES") == "1"
+    "decide_phase_tables", default=os.environ.get("ARCHYTASZX_PHASE_TABLES") != "0"
 )
 """Whether :func:`decide_equal` rewrites bilinear phase tables first
-(:func:`~archytaszx.rewrite.phase_table.rewrite_phase_tables`); off unless the environment sets
-``ARCHYTASZX_PHASE_TABLES=1``."""
+(:func:`~archytaszx.rewrite.phase_table.rewrite_phase_tables`); on unless the environment sets
+``ARCHYTASZX_PHASE_TABLES=0``."""
 _POINT_FAMILY: contextvars.ContextVar[
     tuple[Diagram, Diagram, Mapping[str, int], Diagram, Diagram] | None
 ] = contextvars.ContextVar("decide_point_family", default=None)
