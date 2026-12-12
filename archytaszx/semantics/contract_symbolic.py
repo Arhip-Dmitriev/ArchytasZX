@@ -2668,7 +2668,8 @@ def _close_partial(
 ) -> sp.Expr:
     """``Sum(product, (symbol, 0, top))`` simplified: the factors of :func:`_split_on` free of
     ``symbol`` stay outside the sum and the product of both is simplified again, when the inner
-    sum closes to one term and that product to a sum-free expression; else the whole sum."""
+    sum closes to one term and that product to a sum-free expression; else the whole sum. A
+    sum-free ``product`` that :func:`_delta_pin` pins is simplified at the pinned value."""
 
     def simplified(expr: sp.Expr) -> sp.Expr:
         return cast(
@@ -2678,6 +2679,10 @@ def _close_partial(
             .to_sympy(),
         )
 
+    if not product.has(sp.Sum):
+        pinned = _delta_pin(product, symbol, sp.expand(top + 1))
+        if pinned is not None:
+            return simplified(pinned)
     inner, outer = _split_on(product, symbol)
     if outer != 1 and not product.has(sp.Sum):
         summed = simplified(sp.Sum(inner, (symbol, 0, top)))
@@ -2686,6 +2691,46 @@ def _close_partial(
             if not closed.has(sp.Sum):
                 return closed
     return simplified(sp.Sum(product, (symbol, 0, top)))
+
+
+def _integer_slope(expr: sp.Expr, symbol: sp.Symbol) -> sp.Expr | None:
+    """The slope of ``expr`` in ``symbol`` when ``expr`` is linear in it with an integer-valued
+    slope, else None."""
+    slope = sp.diff(expr, symbol)
+    if symbol in slope.free_symbols or slope.is_integer is not True:
+        return None
+    return cast(sp.Expr, slope)
+
+
+def _delta_pin(product: sp.Expr, symbol: sp.Symbol, size: sp.Expr) -> sp.Expr | None:
+    """``product`` without its first ``ModDelta(±symbol + r, size)`` factor (``r`` integer-valued)
+    and with ``symbol`` at ``∓r``, when every factor in ``symbol`` is a ModDelta modulo ``size`` or
+    an exponential ``exp(2πi e / size)`` with ``e`` linear in ``symbol`` of integer slope; else
+    None. This is ``Sum(product, (symbol, 0, size - 1))``."""
+    factors = sp.Mul.make_args(product)
+    pin: tuple[int, sp.Expr] | None = None
+    for i, f in enumerate(factors):
+        if symbol not in f.free_symbols:
+            continue
+        if isinstance(f, ModDelta) and f.args[1] == size:
+            c = _integer_slope(f.args[0], symbol)
+            if c is None:
+                return None
+            if pin is None and c in (1, -1):
+                rest = sp.expand(f.args[0] - c * symbol)
+                if rest.is_integer is True:
+                    pin = (i, -c * rest)
+            continue
+        if isinstance(f, sp.exp):
+            if _integer_slope(f.args[0] * size / (2 * sp.pi * sp.I), symbol) is None:
+                return None
+            continue
+        return None
+    if pin is None:
+        return None
+    i, value = pin
+    rest_product = sp.Mul(*(f for j, f in enumerate(factors) if j != i))
+    return cast(sp.Expr, rest_product.xreplace({symbol: value}))
 
 
 def _split_on(product: sp.Expr, symbol: sp.Symbol) -> tuple[sp.Expr, sp.Expr]:
