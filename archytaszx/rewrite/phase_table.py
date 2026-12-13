@@ -121,7 +121,8 @@ def _wire_map(diagram: Diagram) -> dict[PortRef, PortRef]:
 
 
 def find_phase_tables(diagram: Diagram) -> list[PhaseTableMatch]:
-    """Every bilinear phase table of ``diagram`` outside the bang boxes, by table node id."""
+    """Every bilinear phase table of ``diagram`` outside the bang boxes with more than one
+    nonzero entry, by table node id."""
     boxed: set[NodeId] = set()
     for box in diagram.bang_boxes.values():
         boxed.update(box.node_scope)
@@ -156,7 +157,7 @@ def find_phase_tables(diagram: Diagram) -> list[PhaseTableMatch]:
         if diagram.resolve_dim(node.inputs[0].dim).to_int() != s * t:
             continue
         c = bilinear_coefficient(node.phase, s, t)
-        if c is not None:
+        if c is not None and sum(1 for v in node.phase.entries().values() if _turns(v)) > 1:
             found.append(PhaseTableMatch(source.node_id, node_id, target.node_id, s, t, c))
     return found
 
