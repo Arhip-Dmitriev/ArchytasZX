@@ -87,6 +87,10 @@ NORM_TERMS = 1 << 14
 """The most terms :func:`sym_check` multiplies out in the unnormalised translation."""
 
 
+MCT_POWER_THRESHOLD = 256
+"""Lean's default ``exponentiation.threshold``: ``norm_num`` evaluates no larger power."""
+
+
 def _emod(a: int, b: int) -> int:
     """Lean's ``Int`` remainder: nonnegative, ``a`` itself for ``b = 0``."""
     return a if b == 0 else a % abs(b)
@@ -6187,6 +6191,12 @@ class _SymExport:
         self.cp_closed()
         out, env, A, B = self.out, self.env_at(), self.a.name, self.b.name
         s0, s1 = self.stated_s(0), self.stated_s(1)
+        exponent = 2 * n - 3
+        power = (
+            f"set_option exponentiation.threshold {exponent} in\n  "
+            if exponent > MCT_POWER_THRESHOLD
+            else ""
+        )
         decls = [
             f"theorem h{A} : {A} = McxEng.engL {n} := by decide +kernel",
             f"theorem h{B} : {B} = McxEng.engR {n} := by decide +kernel",
@@ -6217,7 +6227,7 @@ class _SymExport:
                 "/-- The diagrams are equal for every value of their dimensions and "
                 f"phases. -/\ntheorem {name}  :\n    Equal {env} {s0} {A} {s1} {B} := by\n"
                 f"  rw [h{A}, h{B}]\n  refine McxEvery.mct_scaled (by norm_num) {env} hE _ _ ?_\n"
-                "  first | (norm_num; done) | (norm_num; ring)"
+                f"  {power}first | (norm_num; done) | (norm_num; ring)"
             ),
         ]
         out.decls += decls
