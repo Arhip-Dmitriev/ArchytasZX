@@ -298,10 +298,13 @@ def test_gate_edit_amount_in_n_or_d_is_equal_where_trivial() -> None:
         vars(differs)["_edited_gate"] = saved
 
 
-def test_single_entry_table_above_the_loader_bound_is_unsupported() -> None:
-    """quantum_hamming_family/encoding single_entry: n = 6 (63 outputs, 2^63) is unsupported,
-    unsupported.phase_table_bound; n = 3 builds."""
-    from benchmarks import breaks, outcomes, subject, translate
+def test_single_entry_table_above_the_loader_bound_is_counted() -> None:
+    """quantum_hamming_family/encoding single_entry at n = 6 (63 outputs, 2^63) translates with
+    a counter wire of dimension 64 and no numeral above the loader bound."""
+    import re
+
+    from archytaszx.repl.parser import _MAX_NUMERAL_DIGITS
+    from benchmarks import breaks, subject
 
     recs = [
         {
@@ -316,9 +319,9 @@ def test_single_entry_table_above_the_loader_bound_is_unsupported() -> None:
     ]
     inst = breaks.false_instance(recs[0], _insts())
     assert subject.circuit_at(inst, 3, 2) is not None
-    with pytest.raises(translate.Unsupported) as exc:
-        subject.circuit_at(inst, 6, 2)
-    assert outcomes.unsupported_code(str(exc.value)) == "phase_table_bound"
+    text = subject.script(inst, 6, 2).text
+    assert "literal 64" in text
+    assert max(len(t) for t in re.findall(r"[0-9]+", text)) <= _MAX_NUMERAL_DIGITS
 
 
 def test_single_entry_at_a_symbolic_probe() -> None:

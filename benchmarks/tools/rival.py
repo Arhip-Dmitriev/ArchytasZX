@@ -168,6 +168,24 @@ def qiskit_circuit(
                 qc.append(
                     base.control(len(g.cs), ctrl_state=state), [*(idx[q] for q in g.cs), idx[g.t]]
                 )
+        elif isinstance(g, ir.PhaseFn) and _above_table_bound(g):
+            from qiskit.circuit.library import PhaseGate
+
+            ws = [idx[q] for q in g.qs]
+            for x in sorted(set(g.support or ())):
+                t = Fraction(sp.Rational(g.f(tuple(x)))) % 1
+                if not t:
+                    continue
+                gate = PhaseGate(2 * math.pi * float(t))
+                if len(ws) > 1:
+                    state = "".join(str(int(v) % 2) for v in reversed(x[:-1]))
+                    gate = gate.control(len(ws) - 1, ctrl_state=state)
+                flip = not x[-1] % 2
+                if flip:
+                    qc.x(ws[-1])
+                qc.append(gate, [*ws[:-1], ws[-1]])
+                if flip:
+                    qc.x(ws[-1])
         elif isinstance(g, ir.PhaseFn):
             ws = [idx[q] for q in g.qs]
             const, parities = _parity_terms(g)
@@ -206,6 +224,14 @@ def _turns_mod(c: Fraction) -> Fraction:
     """``c`` mod 1 in (-1/2, 1/2]."""
     c -= math.floor(c)
     return c - 1 if c > Fraction(1, 2) else c
+
+
+def _above_table_bound(g: Any) -> bool:
+    """Whether the supported qubit :class:`ir.PhaseFn` ``g`` has 2^m with more digits than
+    the engine loader reads."""
+    from archytaszx.repl.parser import _MAX_NUMERAL_DIGITS
+
+    return g.support is not None and len(str(2 ** len(g.qs))) > _MAX_NUMERAL_DIGITS
 
 
 def _parity_terms(g: Any) -> tuple[Fraction, dict[int, Fraction]]:

@@ -1067,9 +1067,63 @@ class Translation:
     counts: tuple[str, ...]
 
 
+def _tally(v: int, size: int, sign: int) -> Callable[[tuple[int, ...]], Fraction]:
+    """The phase sign * j / size on (q, j) where q = v, else 0."""
+
+    def f(y: tuple[int, ...]) -> Fraction:
+        return Fraction(sign * y[1], size) if y[0] == v else Fraction(0)
+
+    return f
+
+
+def _counted_tables(c: ir.Circuit, ctx: Context) -> ir.Circuit:
+    """``c`` with each supported :class:`ir.PhaseFn` on single wires whose joint dimension has
+    more digits than the loader reads replaced, per support point x of phase t, by a counter
+    wire of dimension m + 1 (m wires): |0>, F, the phase [q_i = x_i] j/(m + 1) on each (q_i, j),
+    F^3, phase t at count m, the inverse count, <0|."""
+    from archytaszx.repl.parser import _MAX_NUMERAL_DIGITS
+
+    gates: list[ir.Gate] = []
+    wires = list(c.wires)
+    dims = dict(c.dims)
+    for g in c.gates:
+        ds = [ctx.concrete(c.dim(q)) for q in g.qs] if isinstance(g, ir.PhaseFn) else []
+        if (
+            not isinstance(g, ir.PhaseFn)
+            or g.support is None
+            or any(v is None for v in ds)
+            or any(q in c.registers for q in g.qs)
+            or len(str(math.prod(int(v) for v in ds if v is not None))) <= _MAX_NUMERAL_DIGITS
+        ):
+            gates.append(g)
+            continue
+        dl = [int(v) for v in ds if v is not None]
+        m = len(g.qs)
+        for x in sorted(set(g.support)):
+            t = _turns(g.f(tuple(x))) if _inside(x, dl) else Fraction(0)
+            if t is None:
+                raise Unsupported("a phase table entry is not a rational number of turns")
+            if not t:
+                continue
+            acc = f"_cnt{len(wires)}"
+            wires.append(acc)
+            dims[acc] = m + 1
+            count = [ir.PhaseFn((q, acc), _tally(v, m + 1, 1)) for q, v in zip(g.qs, x)]
+            uncount = [ir.PhaseFn((q, acc), _tally(v, m + 1, -1)) for q, v in zip(g.qs, x)]
+            gates += [ir.Init(acc, 0), ir.F(acc, 1), *count, ir.F(acc, 3)]
+            gates.append(ir.ZPhase(acc, entries={m: t}))
+            gates += [ir.F(acc, 1), *uncount, ir.F(acc, 3), ir.Post(acc, 0)]
+    if len(wires) == len(c.wires):
+        return c
+    from dataclasses import replace
+
+    return replace(c, wires=tuple(wires), gates=tuple(gates), dims=dims)
+
+
 def translate(c: ir.Circuit, ctx: Context) -> Translation:
     """The naive DSL body of ``c`` under ``ctx`` (see the module docstring)."""
     _check_layout(c)
+    c = _counted_tables(c, ctx)
     b = _Builder(c, ctx)
     for g in c.gates:
         _gate(b, g)
