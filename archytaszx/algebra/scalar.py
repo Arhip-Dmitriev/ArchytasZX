@@ -1528,6 +1528,32 @@ def _sub_monomials(whole: sp.Expr) -> list[sp.Expr]:
     return [value for _deg, _name, value in sorted(found, key=lambda item: item[:2])]
 
 
+def _window_delta(delta: ModDelta, ranges: Mapping[sp.Symbol, sp.Expr]) -> sp.Expr | None:
+    """``[L == 0 mod m]`` (concrete ``m``, ``L`` integer-linear over indices of ``ranges`` with
+    concrete bounds spanning fewer than ``m`` values) as 0 when no multiple of ``m`` lies in
+    the bounds, as the corner product of :func:`_extreme` when the only one is the greatest or
+    least value, else None."""
+    frequency, modulus = delta.args
+    if (
+        not modulus.is_Integer
+        or not frequency.free_symbols
+        or not frequency.free_symbols <= set(ranges)
+    ):
+        return None
+    bounds = _bounds(frequency, ranges)
+    if bounds is None or not (bounds[0].is_Integer and bounds[1].is_Integer):
+        return None
+    least, greatest, m = int(bounds[0]), int(bounds[1]), int(modulus)
+    if greatest - least >= m:
+        return None
+    hit = least + (-least) % m
+    if hit > greatest:
+        return sp.Integer(0)
+    if hit not in (least, greatest):
+        return None
+    return _extreme(frequency, ranges, hit == greatest)
+
+
 def _radix_split(delta: ModDelta, ranges: Mapping[sp.Symbol, sp.Expr]) -> sp.Expr | None:
     """``[t*A + B == 0 mod P*t]`` (``t`` from :func:`_radix_moduli`, a symbolic factor or a
     concrete low digit) as ``[B == 0 mod t] * [A == 0 mod P]`` when ``ranges`` keep ``|B| < t``;
@@ -1759,7 +1785,9 @@ def _split_radix_deltas(
         if key not in _RADIX:
             if len(_RADIX) >= _MEMO_CAP:
                 _RADIX.clear()
-            found = _radix_split(expr, ranges)
+            found = _window_delta(expr, ranges)
+            if found is None:
+                found = _radix_split(expr, ranges)
             if found is None and key[2]:
                 found = _carry_split(expr, ranges)
             _RADIX[key] = found or expr
