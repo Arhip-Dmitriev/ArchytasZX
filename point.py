@@ -8,6 +8,9 @@ from pathlib import Path
 
 sys.set_int_max_str_digits(0)
 from benchmarks import breaks, stages, subject  # noqa: E402
+import archytaszx  # noqa: E402
+
+print("imports", Path(archytaszx.__file__).parent, Path(subject.__file__).parent, flush=True)
 
 eq = sys.argv[1]
 n = None if sys.argv[2] == "-" else int(sys.argv[2])
