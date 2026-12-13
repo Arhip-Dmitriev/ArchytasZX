@@ -161,18 +161,14 @@ def find_phase_tables(diagram: Diagram) -> list[PhaseTableMatch]:
     return found
 
 
-def rewrite_one(diagram: Diagram, match: PhaseTableMatch) -> tuple[Diagram, RewriteStep]:
-    """``diagram`` with the phase table ``match`` replaced by its gadget, and the step."""
-    wires = _wire_map(diagram)
+def _apply(
+    out: Diagram, wires: dict[PortRef, PortRef], match: PhaseTableMatch
+) -> tuple[dict[PortRef, PortRef], tuple[NodeId, NodeId, NodeId]]:
+    """Replaces the phase table ``match`` of ``out`` by its gadget in place, ``wires`` (the
+    port-to-port map of ``out``) kept in step; the port mapping and the new node ids."""
     binder_id, table_id, splitter_id = match.binder, match.table, match.splitter
-    out = diagram.copy()
     binder = out.nodes[binder_id]
     dim_s, dim_t = binder.inputs[0].dim, binder.inputs[1].dim
-    consumed = tuple(
-        w
-        for w in diagram.wires
-        if {w.a.node_id, w.b.node_id} in ({binder_id, table_id}, {table_id, splitter_id})
-    )
     ends = {
         _in(binder_id, 0): _neighbour(wires, _in(binder_id, 0)),
         _in(binder_id, 1): _neighbour(wires, _in(binder_id, 1)),
@@ -181,7 +177,12 @@ def rewrite_one(diagram: Diagram, match: PhaseTableMatch) -> tuple[Diagram, Rewr
     }
     inputs = list(out.boundary_inputs)
     outputs = list(out.boundary_outputs)
-    for nid in (binder_id, table_id, splitter_id):
+    gone = (binder_id, table_id, splitter_id)
+    for port in [p for p in wires if p.node_id in gone]:
+        other = wires.pop(port, None)
+        if other is not None and wires.get(other) == port:
+            del wires[other]
+    for nid in gone:
         out.remove_node(nid)
     copy = out.add_node(Z_SPIDER, [dim_s], [dim_s, dim_s], phase=PhaseVector(dim_s))
     merge = out.add_node(Z_SPIDER, [dim_t, dim_t], [dim_t], phase=PhaseVector(dim_t))
@@ -194,8 +195,13 @@ def rewrite_one(diagram: Diagram, match: PhaseTableMatch) -> tuple[Diagram, Rewr
             dim_t, dim_s, Phase(sp.Rational(c.numerator, c.denominator) * INDEX * INDEX2)
         ),
     )
-    out.add_wire(_out(copy, 1), _in(pair))
-    out.add_wire(_out(pair), _in(merge, 1))
+
+    def wire(x: PortRef, y: PortRef) -> None:
+        out.add_wire(x, y)
+        wires[x], wires[y] = y, x
+
+    wire(_out(copy, 1), _in(pair))
+    wire(_out(pair), _in(merge, 1))
     replace = {
         _in(binder_id, 0): _in(copy, 0),
         _in(binder_id, 1): _in(merge, 0),
@@ -207,10 +213,23 @@ def rewrite_one(diagram: Diagram, match: PhaseTableMatch) -> tuple[Diagram, Rewr
         if other is not None and replace[old] not in joined:
             other = replace.get(other, other)
             if other.node_id in out.nodes:
-                out.add_wire(other, replace[old])
+                wire(other, replace[old])
                 joined.update((other, replace[old]))
     out.set_boundary_inputs([replace.get(p, p) for p in inputs])
     out.set_boundary_outputs([replace.get(p, p) for p in outputs])
+    return replace, (copy, merge, pair)
+
+
+def rewrite_one(diagram: Diagram, match: PhaseTableMatch) -> tuple[Diagram, RewriteStep]:
+    """``diagram`` with the phase table ``match`` replaced by its gadget, and the step."""
+    binder_id, table_id, splitter_id = match.binder, match.table, match.splitter
+    consumed = tuple(
+        w
+        for w in diagram.wires
+        if {w.a.node_id, w.b.node_id} in ({binder_id, table_id}, {table_id, splitter_id})
+    )
+    out = diagram.copy()
+    replace, new = _apply(out, _wire_map(diagram), match)
     step = RewriteStep(
         rule_name="phase_table_pair",
         match=match,
@@ -220,7 +239,7 @@ def rewrite_one(diagram: Diagram, match: PhaseTableMatch) -> tuple[Diagram, Rewr
         dimension_constraints=(),
         scalar_introduced=Scalar.one(),
         port_mapping=MappingProxyType(replace),
-        new_node_ids=(copy, merge, pair),
+        new_node_ids=new,
     )
     return out, step
 
@@ -239,13 +258,16 @@ def phase_table_steps(diagram: Diagram) -> list[tuple[Diagram, RewriteStep]]:
 def rewrite_phase_tables(diagram: Diagram) -> tuple[Diagram, tuple[str, ...]]:
     """``diagram`` with every bilinear phase table outside the bang boxes rewritten (see the
     module docstring), and one note per rewrite; ``diagram`` itself when there is none."""
-    steps = phase_table_steps(diagram)
-    if not steps:
+    matches = find_phase_tables(diagram)
+    if not matches:
         return diagram, ()
+    out = diagram.copy()
+    wires = _wire_map(diagram)
+    for match in matches:
+        _apply(out, wires, match)
     notes = tuple(
         f"B({m.s}, {m.t}) -> Z({m.s * m.t}) phase table -> S({m.s}, {m.t}) as Zp phase{{y, x: "
         f"{m.c} y x}} (nodes {int(m.binder)}, {int(m.table)}, {int(m.splitter)})"
-        for m in (step.match for _, step in steps)
-        if isinstance(m, PhaseTableMatch)
+        for m in matches
     )
-    return steps[-1][0], notes
+    return out, notes
