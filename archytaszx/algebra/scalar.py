@@ -1529,15 +1529,16 @@ def _sub_monomials(whole: sp.Expr) -> list[sp.Expr]:
 
 
 def _window_delta(delta: ModDelta, ranges: Mapping[sp.Symbol, sp.Expr]) -> sp.Expr | None:
-    """``[L == 0 mod m]`` (concrete ``m``, ``L`` integer-linear over indices of ``ranges`` with
-    concrete bounds spanning fewer than ``m`` values) as 0 when no multiple of ``m`` lies in
-    the bounds, as the corner product of :func:`_extreme` when the only one is the greatest or
-    least value, else None."""
+    """``[L == 0 mod m]`` (concrete ``m``, ``L`` integer-linear over two or more indices of
+    ``ranges`` with concrete bounds spanning fewer than ``m`` values) as 0 when no multiple of
+    ``m`` lies in the bounds, as the corner product of :func:`_extreme` when the only one is the
+    greatest or least value, else None."""
     frequency, modulus = delta.args
     if (
         not modulus.is_Integer
         or not frequency.free_symbols
         or not frequency.free_symbols <= set(ranges)
+        or len(frequency.free_symbols) < 2
     ):
         return None
     bounds = _bounds(frequency, ranges)
