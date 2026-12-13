@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from archytaszx.semantics.lean_net import LNet, LNode, NetUnsupported, _head
+from archytaszx.semantics.lean_net import LNet, LNode, NetUnsupported, WorkCap, _head
 
 Ex = tuple[Any, ...]
 
@@ -460,7 +460,8 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """The substitution contraction of ``net`` at the boundary assignment ``sigma``; when a
     residue table is too large, again with an X step for every phase-free X node whose dense
     table is above `MAX_TABLE`; when its residue eliminations take more than `XA_WORK_MIN` entry
-    sums, the plan with a shift step on every shift X node instead if that takes fewer."""
+    sums, the plan with a shift step on every shift X node instead if that takes fewer, built only
+    when its dense residue leaf entries are at most the first plan's."""
     refuter.__dict__.pop("_xa_plan", None)
     refuter.__dict__.pop("_xa_same", None)
     before = dict(refuter.__dict__)
@@ -473,16 +474,20 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         xbig = True
         plan = _sym_plan(refuter, net, sigma, True)
     same = refuter.__dict__.pop("_xa_same", False)
+    dense = refuter.__dict__.pop("_dense", None)
     work = _work(refuter, plan)
     if work <= XA_WORK_MIN or same:
         return plan
     after = dict(refuter.__dict__)
     refuter.__dict__.clear()
     refuter.__dict__.update(before)
+    refuter.__dict__["_dense_cap"] = dense
     try:
         alt = _sym_plan(refuter, net, sigma, xbig, True)
-    except NetUnsupported:
+    except (NetUnsupported, WorkCap):
         alt = None
+    refuter.__dict__.pop("_dense_cap", None)
+    refuter.__dict__.pop("_dense", None)
     if alt is not None and _work(refuter, alt) < work:
         refuter.__dict__["_xa_plan"] = True
         return alt
@@ -516,7 +521,9 @@ def _sym_plan(
     """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`; X steps
     on every phase-free X node whose dimension squared is above `MAX_TABLE`; shift steps on the
     shift X nodes whose dimension squared is above `MAX_TABLE`, with ``xa`` on all of them; sets
-    ``_xa_same`` on ``refuter`` when the ``xa`` plan would be the same plan."""
+    ``_xa_same`` on ``refuter`` when the ``xa`` plan would be the same plan; `WorkCap` when its
+    dense residue leaf entries exceed ``refuter._dense_cap`` (a size comparison with the plan it
+    is the fallback for); records them as ``refuter._dense``."""
     refuter.__dict__.pop("_xa_same", None)
     d = refuter.labdim
     dimv = refuter.dimv
@@ -962,6 +969,12 @@ def _finish(
         by_scope[frozenset([i])] = (sc, [i])
     groups = [g for _, g in by_scope.values()]
     scopes = [sc for sc, _ in by_scope.values()]
+    dense = sum(math.prod(d(x) for x in sc) for sc in scopes)
+    dense += sum(math.prod(d(x) for x in scope_of([e])) for _nq, e in st.cs)
+    cap = refuter.__dict__.get("_dense_cap")
+    if cap is not None and dense > cap:
+        raise WorkCap
+    refuter.__dict__["_dense"] = dense
     cscopes: list[tuple[int, ...]] = []
     leaves = []
     combos: dict[int, tuple[Ex, int, list[int]]] = {}

@@ -79,6 +79,10 @@ class NetUnsupported(Exception):
     """A theorem or diagram outside the tensor-network export."""
 
 
+class WorkCap(Exception):
+    """A substitution plan whose dense residue leaf entries reached its cap."""
+
+
 ONE = sp.Integer(1)
 H_OFFSET = 1 << 16
 _POSITIVE = (
