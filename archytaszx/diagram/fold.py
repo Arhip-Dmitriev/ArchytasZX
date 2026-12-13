@@ -34,6 +34,10 @@ __all__ = ["Fold", "FoldResult", "fold_repeats", "isomorphic"]
 
 Slot = tuple[Direction, int]
 
+MAX_STRIDE = 6
+"""The most members of one label per copy tried: anchors are every ``s``-th member in
+topological order, ``s`` = 1 .. MAX_STRIDE, at every offset."""
+
 
 @dataclass(frozen=True)
 class Fold:
@@ -266,12 +270,18 @@ def fold_repeats(diagram: Diagram, min_copies: int = 3) -> FoldResult:
     for members in sorted(classes.values(), key=lambda ms: (-len(ms), min(ms))):
         if len(members) < min_copies:
             break
-        anchors = sorted(members, key=rank.__getitem__)
-        found = _run(diagram, adj, anchors, set(), min_copies)
-        if found is not None and (
-            best is None or found[0].k * len(found[0].pos[0]) > best[0].k * len(best[0].pos[0])
-        ):
-            best = found
+        ordered = sorted(members, key=rank.__getitem__)
+        for stride in range(1, MAX_STRIDE + 1):
+            for offset in range(stride):
+                anchors = ordered[offset::stride]
+                if len(anchors) < min_copies:
+                    continue
+                found = _run(diagram, adj, anchors, set(), min_copies)
+                if found is not None and (
+                    best is None
+                    or found[0].k * len(found[0].pos[0]) > best[0].k * len(best[0].pos[0])
+                ):
+                    best = found
     if best is None:
         return none
     names = _existing_symbol_names(diagram)
@@ -349,9 +359,9 @@ def _sigma(
 
 
 def _pattern(refs: Sequence[PortRef], g: _Growth) -> tuple[Token, ...]:
-    """The original slot order as runs ``("copies", position, direction, index, a, b)`` (copies
-    a .. b - 1, each end an offset from 0 or from k) and ``("out", rank)``: the same tuple at
-    every k for one family."""
+    """The original slot order as runs ``("copies", position, direction, index, first, last,
+    step)`` (copies first, first + step, .. last; each end an offset from 0 or from k; step
+    1, -1 or 0 for one copy) and ``("out", rank)``: the same tuple at every k for one family."""
     k = g.k
     runs: list[list[object]] = []
     rank = 0
@@ -363,17 +373,20 @@ def _pattern(refs: Sequence[PortRef], g: _Growth) -> tuple[Token, ...]:
         _c, i, d, x, m = t
         assert isinstance(m, int)
         last = runs[-1] if runs else None
-        if last is not None and last[0] == "copies" and last[1:4] == [i, d, x] and last[5] == m:
-            last[5] = m + 1
-            continue
-        runs.append(["copies", i, d, x, m, m + 1])
+        if last is not None and last[0] == "copies" and last[1:4] == [i, d, x]:
+            step, prev = last[6], last[5]
+            assert isinstance(prev, int)
+            if m - prev in (1, -1) and step in (0, m - prev):
+                last[5], last[6] = m, m - prev
+                continue
+        runs.append(["copies", i, d, x, m, m, 0])
 
     def end(v: object) -> tuple[str, int]:
         assert isinstance(v, int)
-        return ("k", v - k) if v > k // 2 else ("0", v)
+        return ("k", v - k) if 2 * v >= k else ("0", v)
 
     return tuple(
-        (r[0], r[1]) if r[0] == "out" else ("copies", r[1], r[2], r[3], end(r[4]), end(r[5]))
+        (r[0], r[1]) if r[0] == "out" else ("copies", r[1], r[2], r[3], end(r[4]), end(r[5]), r[6])
         for r in runs
     )
 
