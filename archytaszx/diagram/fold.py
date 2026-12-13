@@ -26,7 +26,11 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
+from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.diagram.bangbox import Mult, _existing_symbol_names, expand_concrete_boxes
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
 
@@ -61,14 +65,72 @@ class FoldResult:
     folds: tuple[Fold, ...]
 
 
-def _label(diagram: Diagram, node_id: NodeId) -> Hashable:
+def _label(diagram: Diagram, node_id: NodeId, phase: bool = True) -> Hashable:
     node = diagram.nodes[node_id]
     return (
         node.generator_type,
         tuple(p.dim for p in node.inputs),
         tuple(p.dim for p in node.outputs),
-        node.phase,
+        node.phase if phase else None,
     )
+
+
+Fit = dict[int, tuple[sp.Rational, sp.Rational, sp.Rational]]
+
+
+def _centered(x: sp.Rational) -> sp.Rational:
+    r = sp.Rational(x.p % x.q, x.q)
+    return r - 1 if r > sp.Rational(1, 2) else r
+
+
+def _fit_seq(ts: Sequence[sp.Rational]) -> tuple[sp.Rational, sp.Rational, sp.Rational] | None:
+    """``(a, b, c)`` with ``ts[m] = a + b c^m`` mod 1 (c = 1: ``a + b m``), from the centred
+    differences of the first copies (c != 1 needs four copies), checked at every m; None when
+    neither form holds."""
+    ds = [_centered(y - x) for x, y in pairwise(ts)]
+    if all(d == ds[0] for d in ds):
+        a, b, c = ts[0], ds[0], sp.Integer(1)
+    elif len(ds) > 2 and ds[0] != 0 and ds[1] != 0 and ds[1] != ds[0]:
+        c = ds[1] / ds[0]
+        b = ds[0] / (c - 1)
+        a = ts[0] - b
+    else:
+        return None
+    for m, t in enumerate(ts):
+        v = a + b * m if c == 1 else a + b * c**m
+        if (v - t).q != 1:
+            return None
+    return a, b, c
+
+
+def _fit(phases: Sequence[PhaseVector | None]) -> Fit | None:
+    """Per phase-vector index the :func:`_fit_seq` of the copies' entries; {} when all phases
+    are equal; None when a copy's phase is not a concrete, unweighted, rule-free vector or an
+    index fits neither form."""
+    if all(p == phases[0] for p in phases):
+        return {}
+    vecs = [p for p in phases if p is not None]
+    if (
+        len(vecs) != len(phases)
+        or len({v.dim for v in vecs}) != 1
+        or any(not v.is_concrete or v.stored_rule is not None or v.is_weighted for v in vecs)
+    ):
+        return None
+    fit: Fit = {}
+    for j in sorted({j for v in vecs for j in v.entries()}):
+        ts = [sp.Rational(v.get(j).to_sympy_turns()) for v in vecs]
+        found = _fit_seq(ts)
+        if found is None:
+            return None
+        fit[j] = found
+    return fit
+
+
+def _fitted(dim_of: PhaseVector, fit: Fit, index: str) -> PhaseVector:
+    """The phase vector whose entry j is ``a + b c^index`` (``a + b index`` when c = 1)."""
+    r = Phase.symbol(index).to_sympy_turns()
+    entries = {j: Phase(a + b * r if c == 1 else a + b * c**r) for j, (a, b, c) in fit.items()}
+    return PhaseVector(dim_of.dim, entries)
 
 
 def _adjacency(diagram: Diagram) -> dict[PortRef, PortRef]:
@@ -126,12 +188,18 @@ class _Growth:
         adj: Mapping[PortRef, PortRef],
         anchors: Sequence[NodeId],
         taken: set[NodeId],
+        phase: bool = True,
     ) -> None:
         self.diagram, self.adj = diagram, adj
         self.k = len(anchors)
         self.pos: list[list[NodeId]] = [[a] for a in anchors]
         self.owner: dict[NodeId, tuple[int, int]] = {a: (m, 0) for m, a in enumerate(anchors)}
-        queue = [0]
+        self.fits: dict[int, Fit] = {}
+        anchor_fit = {} if phase else _fit([diagram.nodes[a].phase for a in anchors])
+        self.ok = anchor_fit is not None
+        queue = [0] if anchor_fit is not None else []
+        if anchor_fit:
+            self.fits[0] = anchor_fit
         while queue:
             i = queue.pop(0)
             for slot in _slots(diagram, self.pos[0][i]):
@@ -144,10 +212,15 @@ class _Growth:
                     continue
                 if any((f.direction, f.index) != (ends[0].direction, ends[0].index) for f in ends):
                     continue
-                lab = _label(diagram, nodes[0])
-                if any(_label(diagram, n) != lab for n in nodes):
+                lab = _label(diagram, nodes[0], phase)
+                if any(_label(diagram, n, phase) != lab for n in nodes):
+                    continue
+                fit = {} if phase else _fit([diagram.nodes[n].phase for n in nodes])
+                if fit is None:
                     continue
                 j = len(self.pos[0])
+                if fit:
+                    self.fits[j] = fit
                 for m, n in enumerate(nodes):
                     self.pos[m].append(n)
                     self.owner[n] = (m, j)
@@ -205,6 +278,7 @@ def _run(
     anchors: Sequence[NodeId],
     taken: set[NodeId],
     min_copies: int,
+    phase: bool = True,
 ) -> tuple[_Growth, list[tuple[PortRef, PortRef]]] | None:
     """The longest consistent run of ``anchors`` (contiguous in order) and its links."""
     best: tuple[_Growth, list[tuple[PortRef, PortRef]]] | None = None
@@ -213,7 +287,9 @@ def _run(
         for e in range(n, s + min_copies - 1, -1):
             if best is not None and e - s <= best[0].k:
                 break
-            g = _Growth(diagram, adj, anchors[s:e], taken)
+            g = _Growth(diagram, adj, anchors[s:e], taken, phase)
+            if not g.ok:
+                continue
             links, ok = _classify(g)
             if ok and links:
                 best = (g, links)
@@ -238,6 +314,11 @@ def _apply(
         far = adj.get(p)
         if far is not None:
             folded.remove_wire(p, far)
+    for i, fit in g.fits.items():
+        rep = g.pos[0][i]
+        vec = folded.nodes[rep].phase
+        assert vec is not None
+        folded.set_phase(rep, _fitted(vec, fit, index))
     gone = {n for m in range(1, k) for n in g.pos[m]}
     ins = [moved.get(r, r) for r in folded.boundary_inputs]
     outs = [moved.get(r, r) for r in folded.boundary_outputs]
@@ -263,25 +344,26 @@ def fold_repeats(diagram: Diagram, min_copies: int = 3) -> FoldResult:
         return none
     adj = _adjacency(diagram)
     rank = _topo_rank(diagram, adj)
-    classes: dict[Hashable, list[NodeId]] = defaultdict(list)
-    for n in diagram.nodes:
-        classes[_label(diagram, n)].append(n)
     best: tuple[_Growth, list[tuple[PortRef, PortRef]]] | None = None
-    for members in sorted(classes.values(), key=lambda ms: (-len(ms), min(ms))):
-        if len(members) < min_copies:
-            break
-        ordered = sorted(members, key=rank.__getitem__)
-        for stride in range(1, MAX_STRIDE + 1):
-            for offset in range(stride):
-                anchors = ordered[offset::stride]
-                if len(anchors) < min_copies:
-                    continue
-                found = _run(diagram, adj, anchors, set(), min_copies)
-                if found is not None and (
-                    best is None
-                    or found[0].k * len(found[0].pos[0]) > best[0].k * len(best[0].pos[0])
-                ):
-                    best = found
+    for phase in (True, False):
+        classes: dict[Hashable, list[NodeId]] = defaultdict(list)
+        for n in diagram.nodes:
+            classes[_label(diagram, n, phase)].append(n)
+        for members in sorted(classes.values(), key=lambda ms: (-len(ms), min(ms))):
+            if len(members) < min_copies:
+                break
+            ordered = sorted(members, key=rank.__getitem__)
+            for stride in range(1, MAX_STRIDE + 1):
+                for offset in range(stride):
+                    anchors = ordered[offset::stride]
+                    if len(anchors) < min_copies:
+                        continue
+                    found = _run(diagram, adj, anchors, set(), min_copies, phase)
+                    if found is not None and (
+                        best is None
+                        or found[0].k * len(found[0].pos[0]) > best[0].k * len(best[0].pos[0])
+                    ):
+                        best = found
     if best is None:
         return none
     names = _existing_symbol_names(diagram)
