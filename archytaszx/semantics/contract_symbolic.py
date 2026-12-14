@@ -2769,6 +2769,28 @@ def _parity_pair(expr: sp.Expr) -> sp.Expr:
     return cast(sp.Expr, 2 * first * ModDelta(turns, 2))
 
 
+def _symbol_groups(factors: Sequence[sp.Expr]) -> list[list[sp.Expr]]:
+    """``factors`` split into the classes of the relation "share a free symbol" (closed under
+    chains), each class in the order of ``factors``; symbol-free factors join the first class."""
+    groups: list[tuple[set[sp.Symbol], list[sp.Expr]]] = []
+    loose: list[sp.Expr] = []
+    for f in factors:
+        syms = set(f.free_symbols)
+        if not syms:
+            loose.append(f)
+            continue
+        hit = [g for g in groups if g[0] & syms]
+        merged_syms, merged = set(syms), []
+        for g in hit:
+            merged_syms |= g[0]
+            merged += g[1]
+            groups.remove(g)
+        groups.append((merged_syms, [*merged, f]))
+    out = [g[1] for g in groups] or [[]]
+    out[0] = [*loose, *out[0]]
+    return out
+
+
 def _sum_out(
     head: sp.Expr,
     parts: Sequence[sp.Expr],
@@ -2854,8 +2876,8 @@ def _sum_out(
             _expr, symbols = live.pop(i)
             for other in symbols - {symbol}:
                 where[other].discard(i)
-        for factor in sp.Mul.make_args(_parity_pair(closed)):
-            add(factor)
+        for group in _symbol_groups(sp.Mul.make_args(_parity_pair(closed))):
+            add(sp.Mul(*group))
         for other in touched - {symbol}:
             widths[other] = width(other)
     return Scalar(head * sp.Mul(*(expr for expr, _symbols in live.values()))).simplify(
