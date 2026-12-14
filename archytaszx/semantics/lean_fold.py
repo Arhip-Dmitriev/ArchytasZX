@@ -279,6 +279,80 @@ def match(
     return ren_id, orders[0], orders[1]
 
 
+def _link_wires(F: FamFold, k: int, cp: Mapping[tuple[int, int], int]) -> list[tuple[LPort, LPort]]:
+    """The wires ``linkWires`` adds for ``F``'s links at ``k`` copies (``cp``: (template id,
+    copy) -> id)."""
+
+    def at(j: int, q: LPort) -> LPort:
+        return (cp[(q[0], j)], q[1], q[2])
+
+    out: list[tuple[LPort, LPort]] = []
+    for l1, l2, e1, e2 in F.links:
+        out.append((e2, at(0, l2)))
+        out += [(at(j, l1), at(j + 1, l2)) for j in range(k - 1)]
+        out.append((at(k - 1, l1), e1))
+    return out
+
+
+@dataclass(frozen=True)
+class DeqData:
+    """The data of ``fold_deq`` for ``permB po pi (F.famExpand k)`` against ``O``: the label
+    table, the two wire-label offsets, the wire-label renaming and the node order."""
+
+    labs: tuple[tuple[int, int], ...]
+    o1: int
+    o2: int
+    ren: tuple[tuple[int, int], ...]
+    order: tuple[int, ...]
+
+
+def deq_data(
+    F: FamFold,
+    O: LDiag,
+    X: LDiag,
+    org: Mapping[int, tuple[int, int]],
+    k: int,
+    ren_id: Mapping[int, int],
+    po: Sequence[int],
+    pin: Sequence[int],
+) -> DeqData | str:
+    """The :class:`DeqData` with ``X`` the plain expansion read by :func:`expansion_probe`, or
+    a message saying what fails."""
+    cp = {v: n for n, v in org.items()}
+    wires = list(X.wires) + _link_wires(F, k, cp)
+    nb = len(O.outs) + len(O.ins)
+    o1, o2 = nb, nb + len(wires)
+    if len(wires) != len(O.wires):
+        return f"wires {len(wires)} vs {len(O.wires)}"
+    o_at: dict[frozenset[LPort], int] = {frozenset(w): i for i, w in enumerate(O.wires)}
+    ren: list[tuple[int, int]] = []
+    for j, (p, q) in enumerate(wires):
+        key = frozenset({(ren_id[p[0]], p[1], p[2]), (ren_id[q[0]], q[1], q[2])})
+        if key not in o_at:
+            return f"wire {j} has no image"
+        ren.append((o1 + j, o2 + o_at[key]))
+    ren += [(b, a) for a, b in ren]
+    dim_x = {n[0]: n for n in X.nodes}
+    dim_o = {n[0]: n for n in O.nodes}
+
+    def pdim(nodes: Mapping[int, LNode], p: LPort) -> int:
+        n = nodes[p[0]]
+        return (n[4] if p[1] else n[5])[p[2]]
+
+    outs = [X.outs[t] for t in po]
+    ins = [X.ins[t] for t in pin]
+    labs = [(i, pdim(dim_x, p)) for i, p in enumerate(outs + ins)]
+    labs += [(o1 + j, pdim(dim_x, w[0])) for j, w in enumerate(wires)]
+    labs += [(o2 + i, pdim(dim_o, w[0])) for i, w in enumerate(O.wires)]
+    x_pos = {ren_id[n[0]]: t for t, n in enumerate(X.nodes)}
+    order = tuple(x_pos[n[0]] for n in O.nodes)
+    return DeqData(tuple(labs), o1, o2, tuple(ren), order)
+
+
+def _lpairs(xs: Sequence[tuple[int, int]]) -> str:
+    return "[" + ", ".join(f"({a}, {b})" for a, b in xs) + "]"
+
+
 def theorem_file(
     ns: str,
     F: FamFold,
@@ -287,23 +361,38 @@ def theorem_file(
     ren_id: Mapping[int, int],
     po: Sequence[int],
     pin: Sequence[int],
+    deq: DeqData,
 ) -> str:
-    """The Lean file stating ``main : isoOK (F.famExpand k) O π po pi = true``."""
+    """The Lean file stating ``main : isoOK (F.famExpand k) O π po pi = true`` and ``deq``:
+    ``permB po pi (F.famExpand k)`` and ``O`` are ``DEqual`` at every environment with label
+    table ``L``, by ``fold_deq``."""
     pairs = ", ".join(f"({a}, {b})" for a, b in sorted(ren_id.items()) if a != b)
+    X = f"(Diagram.permB {_ln(po)} {_ln(pin)} (F.famExpand {k}))"
     return _header(ns, F, O) + (
         "/-- The renaming of the expansion's node ids onto `O`'s. -/\n"
         f"def π : List (ℕ × ℕ) := [{pairs}]\n\n"
         f"/-- `F` expanded at {k} copies is `O` up to node ids and boundary order. -/\n"
         f"theorem main : Diagram.isoOK (F.famExpand {k}) O π {_ln(po)} {_ln(pin)} = true := by\n"
         "  decide +kernel\n\n"
+        "/-- The label table: boundary slots, the expansion's wires, `O`'s wires. -/\n"
+        f"def L : List (ℕ × ℕ) := {_lpairs(deq.labs)}\n\n"
+        "/-- The wire-label renaming between the two networks. -/\n"
+        f"def πN : List (ℕ × ℕ) := {_lpairs(deq.ren)}\n\n"
+        "set_option maxHeartbeats 0 in\n"
+        f"/-- `F` expanded at {k} copies, boundary read at `po`, `pi`, is `O` as a tensor. -/\n"
+        f"theorem deq (E : Env) (hL : E.labs = L) (s : ℂ) : DEqual E s {X} s O :=\n"
+        f"  fold_deq (o₁ := {deq.o1}) (o₂ := {deq.o2}) (πN := πN) (p := {_ln(deq.order)}) s hL\n"
+        "    (by decide +kernel) (by decide +kernel) (by decide +kernel)\n\n"
         f"end {ns}\n\nend ArchytasZX\n"
     )
 
 
 __all__ = [
+    "DeqData",
     "FamFold",
     "FoldExportError",
     "LDiag",
+    "deq_data",
     "expansion_probe",
     "fold_sides",
     "lean_diagram",
