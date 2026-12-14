@@ -25,12 +25,16 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from archytaszx.semantics.lean_net import LNet, LNode, NetUnsupported, WorkCap, _head
 
 Ex = tuple[Any, ...]
+
+FRESH_COUNTS: ContextVar[bool] = ContextVar("fresh_counts", default=False)
+"""Whether :func:`sym_plan` counts its residue entries from 0 instead of after the caller's."""
 
 MAX_SYM_STEPS = 4000
 MAX_XSTEP = 4096
@@ -458,14 +462,15 @@ def _fleg(st: State, net: LNet, i: int, l: int) -> Ex | None:
 
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """The substitution contraction of ``net`` at the boundary assignment ``sigma``, its residue
-    entries counted from 0; when a residue table is too large, again with an X step for every
-    phase-free X node whose dense table is above `MAX_TABLE`; when its residue eliminations take
-    more than `XA_WORK_MIN` entry sums, the plan with a shift step on every shift X node instead
-    if that takes fewer, built only when its dense residue leaf entries are at most the first
-    plan's."""
+    entries counted from 0 under `FRESH_COUNTS`; when a residue table is too large, again with an
+    X step for every phase-free X node whose dense table is above `MAX_TABLE`; when its residue
+    eliminations take more than `XA_WORK_MIN` entry sums, the plan with a shift step on every
+    shift X node instead if that takes fewer, built only when its dense residue leaf entries are
+    at most the first plan's."""
     refuter.__dict__.pop("_xa_plan", None)
     refuter.__dict__.pop("_xa_same", None)
-    refuter.__dict__["_res_entries"] = 0
+    if FRESH_COUNTS.get():
+        refuter.__dict__["_res_entries"] = 0
     before = dict(refuter.__dict__)
     xbig = False
     try:
@@ -474,7 +479,8 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         if "too large after substitution" not in str(exc):
             raise
         xbig = True
-        refuter.__dict__["_res_entries"] = 0
+        if FRESH_COUNTS.get():
+            refuter.__dict__["_res_entries"] = 0
         plan = _sym_plan(refuter, net, sigma, True)
     same = refuter.__dict__.pop("_xa_same", False)
     dense = refuter.__dict__.pop("_dense", None)
