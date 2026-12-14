@@ -221,15 +221,17 @@ def _header(ns: str, F: FamFold, O: LDiag) -> str:
 
 
 def expansion_probe(ns: str, F: FamFold, O: LDiag, k: int) -> str:
-    """A Lean file printing each node of ``F.famExpand k`` with its (template id, copy),
-    then the expansion as nodes, wires, outputs and inputs."""
+    """A Lean file printing each node of the plain expansion ``F.X k`` (the node ids and
+    boundary of ``F.famExpand k`` without pair boxes) with its (template id, copy), then that
+    expansion as nodes, wires, outputs and inputs."""
     return _header(ns, F, O) + (
-        f"def E : Diagram := F.famExpand {k}\n\n"
-        f"#eval E.nodes.map fun n => (n.id, F.orgOf {k} n.id)\n\n"
-        "#eval (E.nodes.map fun n => (n.id, toString (repr n.kind), n.dim, n.ph, n.outs, n.ins),\n"
+        f"def E : Diagram := F.X {k}\n\n"
+        f"#eval IO.println (reprStr ((E.nodes.zip (F.org {k})).map fun p => (p.1.id, p.2)))\n\n"
+        "#eval IO.println (reprStr\n"
+        "  (E.nodes.map fun n => (n.id, toString (repr n.kind), n.dim, n.ph, n.outs, n.ins),\n"
         "  E.wires.map fun w => ((w.1.node, w.1.out, w.1.pos), (w.2.node, w.2.out, w.2.pos)),\n"
         "  E.outs.map fun p => (p.node, p.out, p.pos),\n"
-        "  E.ins.map fun p => (p.node, p.out, p.pos))\n\n"
+        "  E.ins.map fun p => (p.node, p.out, p.pos)))\n\n"
         f"end {ns}\n\nend ArchytasZX\n"
     )
 

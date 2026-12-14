@@ -147,6 +147,9 @@ import ArchytasZX.FamFcaSpecNet
 import ArchytasZX.FamFcaFam
 import ArchytasZX.FamDraperExpand
 import ArchytasZX.FoldIso
+import ArchytasZX.FoldIceberg
+import ArchytasZX.FoldMct
+import ArchytasZX.FoldCuccaro
 import ArchytasZX.FamDraperNet
 import ArchytasZX.FamDraperWire
 import ArchytasZX.FamDraperEq
