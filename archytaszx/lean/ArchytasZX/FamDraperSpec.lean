@@ -101,7 +101,7 @@ def E1n (n : ℕ) : Diagram :=
 
 theorem cpId_b1 (j x : ℕ) : D1.base.cpId b1 j x = 10 + 2 * j + [1, 5].idxOf x := by
   simp only [Diagram.cpId, show D1.base.fresh = 10 by decide, show b1.nodes.length = 2 from rfl,
-    show b1.nodes.mergeSort (· ≤ ·) = [1, 5] from List.mergeSort_eq_self (r := (· ≤ ·)) (by decide)]
+    show b1.nodes.insertionSort (· ≤ ·) = [1, 5] from by decide]
   omega
 
 theorem crossP_b1 (p : Port) : D1.base.crossP b1 p = false := by
@@ -177,7 +177,7 @@ theorem fresh_E1 (n : ℕ) : (E1n n).fresh = 2 * n + 10 := by
 
 theorem cpId_c1 (n j x : ℕ) : (E1n n).cpId c1 j x = 2 * n + 10 + 2 * j + [2, 6].idxOf x := by
   simp only [Diagram.cpId, fresh_E1, show c1.nodes.length = 2 from rfl,
-    show c1.nodes.mergeSort (· ≤ ·) = [2, 6] from List.mergeSort_eq_self (r := (· ≤ ·)) (by decide)]
+    show c1.nodes.insertionSort (· ≤ ·) = [2, 6] from by decide]
   omega
 
 theorem stage2 (n : ℕ) : (E1n n).copyNodes c1 n = E2n n := by

@@ -57,8 +57,8 @@ theorem expand0 (n : ℕ) : D0.base.expand (fun _ => n) = D0.base.copyNodes b0 n
 
 theorem fresh0 : D0.base.fresh = 10 := by decide
 
-theorem sort0 : b0.nodes.mergeSort (· ≤ ·) = [0, 1, 2, 4, 5, 6, 7, 8, 9] :=
-  List.mergeSort_eq_self (r := (· ≤ ·)) (by decide)
+theorem sort0 : b0.nodes.insertionSort (· ≤ ·) = [0, 1, 2, 4, 5, 6, 7, 8, 9] :=
+  by decide
 
 theorem cpId0 (j x : ℕ) : D0.base.cpId b0 j x = cp0 j x := by
   simp only [Diagram.cpId, fresh0, sort0, cp0, rk, show b0.nodes.length = 9 from rfl]

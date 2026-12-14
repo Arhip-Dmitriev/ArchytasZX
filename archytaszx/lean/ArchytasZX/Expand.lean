@@ -79,7 +79,7 @@ def growImg (g : Port → Bool) (k : ℕ) (p : Port) : List Port :=
 
 /-- Copy `j` of the node `x` of the node box `b`: fresh ids, copy by copy, scope in id order. -/
 def cpId (D : Diagram) (b : DBox) (j x : ℕ) : ℕ :=
-  D.fresh + j * b.nodes.length + (b.nodes.mergeSort (· ≤ ·)).idxOf x
+  D.fresh + j * b.nodes.length + (b.nodes.insertionSort (· ≤ ·)).idxOf x
 
 /-- A port on a node of the node box `b`. -/
 def inS (b : DBox) (p : Port) : Bool := decide (p.node ∈ b.nodes)
@@ -106,7 +106,7 @@ def spliceN (D : Diagram) (b : DBox) (k : ℕ) (refs : List Port) : List Port :=
 /-- The nodes of the node box `b` and the wires inside it copied `k` times, a wire crossing in
 fanned out over the outside leg grown to `k` legs. -/
 def copyNodes (D : Diagram) (b : DBox) (k : ℕ) : Diagram :=
-  let copies := (List.range k).flatMap fun j => (b.nodes.mergeSort (· ≤ ·)).map (D.cpId b j)
+  let copies := (List.range k).flatMap fun j => (b.nodes.insertionSort (· ≤ ·)).map (D.cpId b j)
   { nodes := D.nodes.flatMap fun n =>
       if n.id ∈ b.nodes then (List.range k).map fun j => { n with id := D.cpId b j n.id }
       else [{ n with outs := growSide (D.crossP b) k n.id true n.outs,

@@ -33,10 +33,10 @@ theorem fresh_le_cpId (D : Diagram) (b : DBox) (j x : ℕ) : D.fresh ≤ D.cpId 
 theorem cpId_inj (D : Diagram) (b : DBox) {j j' x x' : ℕ} (hx : x ∈ b.nodes) (hx' : x' ∈ b.nodes)
     (h : D.cpId b j x = D.cpId b j' x') : j = j' ∧ x = x' := by
   unfold cpId at h
-  set s := b.nodes.mergeSort (· ≤ ·)
-  have hs : s.length = b.nodes.length := List.length_mergeSort _
-  have m1 : x ∈ s := (List.mergeSort_perm _ _).mem_iff.2 hx
-  have m2 : x' ∈ s := (List.mergeSort_perm _ _).mem_iff.2 hx'
+  set s := b.nodes.insertionSort (· ≤ ·)
+  have hs : s.length = b.nodes.length := (List.perm_insertionSort _ _).length_eq
+  have m1 : x ∈ s := (List.perm_insertionSort _ _).mem_iff.2 hx
+  have m2 : x' ∈ s := (List.perm_insertionSort _ _).mem_iff.2 hx'
   have i1 := List.idxOf_lt_length_of_mem m1
   have i2 := List.idxOf_lt_length_of_mem m2
   rw [hs] at i1 i2
@@ -474,7 +474,7 @@ theorem cn_bnd_perm (D : Diagram) (b : DBox) (k : ℕ) :
 
 /-- The copies of the node box `b`'s nodes. -/
 def copies (D : Diagram) (b : DBox) (k : ℕ) : List ℕ :=
-  (List.range k).flatMap fun j => (b.nodes.mergeSort (· ≤ ·)).map (D.cpId b j)
+  (List.range k).flatMap fun j => (b.nodes.insertionSort (· ≤ ·)).map (D.cpId b j)
 
 /-- A box after copying the node box `b`: its nodes in `b` replaced by every copy. -/
 def nbox (D : Diagram) (b : DBox) (k : ℕ) (y : DBox) : DBox :=
@@ -499,7 +499,7 @@ theorem cn_mem_boxes (D : Diagram) (b : DBox) (k : ℕ) (y' : DBox) : y' ∈ (D.
 theorem mem_copies (D : Diagram) (b : DBox) (k c : ℕ) :
     c ∈ D.copies b k ↔ ∃ j < k, ∃ x ∈ b.nodes, c = D.cpId b j x := by
   simp only [copies, List.mem_flatMap, List.mem_range, List.mem_map,
-    (List.mergeSort_perm _ _).mem_iff]
+    (List.perm_insertionSort _ _).mem_iff]
   constructor
   · rintro ⟨j, hj, x, hx, rfl⟩; exact ⟨j, hj, x, hx, rfl⟩
   · rintro ⟨j, hj, x, hx, rfl⟩; exact ⟨j, hj, x, hx, rfl⟩

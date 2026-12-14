@@ -83,7 +83,7 @@ theorem crossP_nil (D : Diagram) (hw : D.wires = []) (b : DBox) (p : Port) : D.c
 
 theorem cpId_b1 (j x : ℕ) : D1.base.cpId b1 j x = 5 + j + [1].idxOf x := by
   simp only [Diagram.cpId, show D1.base.fresh = 5 by decide, show b1.nodes.length = 1 from rfl,
-    show b1.nodes.mergeSort (· ≤ ·) = [1] from List.mergeSort_eq_self (r := (· ≤ ·)) (by decide)]
+    show b1.nodes.insertionSort (· ≤ ·) = [1] from by decide]
   omega
 
 theorem shiftPos_false (k : ℕ) (p : Port) : Diagram.shiftPos (fun _ => false) k p = p.pos := by
@@ -155,7 +155,7 @@ theorem fresh_E1 (n : ℕ) : (E1n n).fresh = n + 5 := by
 
 theorem cpId_c1 (n j x : ℕ) : (E1n n).cpId c1 j x = n + 5 + j + [3].idxOf x := by
   simp only [Diagram.cpId, fresh_E1, show c1.nodes.length = 1 from rfl,
-    show c1.nodes.mergeSort (· ≤ ·) = [3] from List.mergeSort_eq_self (r := (· ≤ ·)) (by decide)]
+    show c1.nodes.insertionSort (· ≤ ·) = [3] from by decide]
   omega
 
 theorem stage2 (n : ℕ) : (E1n n).copyNodes c1 n = E2n n := by

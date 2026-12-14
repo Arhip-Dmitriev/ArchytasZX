@@ -92,7 +92,7 @@ side's at its label raised `k` levels, the rest at its label. -/
 def chLabK (k : ℕ) (p : Port) : ℕ :=
   if D.fresh ≤ p.node then
     sh W ((p.node - D.fresh) / c.box.nodes.length)
-      (D.chLabT c W ⟨(c.box.nodes.mergeSort (· ≤ ·)).getD ((p.node - D.fresh) % c.box.nodes.length) 0,
+      (D.chLabT c W ⟨(c.box.nodes.insertionSort (· ≤ ·)).getD ((p.node - D.fresh) % c.box.nodes.length) 0,
         p.out, p.pos⟩)
   else if D.chHd c p.node then sh W k (D.chLab0 c W p) else D.chLab0 c W p
 
@@ -182,9 +182,9 @@ theorem ChainFamOK.link (h : ChainFamOK D c W) (t : ℕ) (ht : t < c.links.lengt
 theorem ChainFamOK.labK_cp (h : ChainFamOK D c W) (k j : ℕ) (q : Port) (hq : q.node ∈ c.box.nodes) :
     D.chLabK c W k (D.cpPort c.box j q) = sh W j (D.chLabT c W q) := by
   set nb := c.box.nodes.length
-  set srt := c.box.nodes.mergeSort (· ≤ ·)
-  have hlen : srt.length = nb := (List.mergeSort_perm _ _).length_eq
-  have hm : q.node ∈ srt := (List.mergeSort_perm _ _).mem_iff.2 hq
+  set srt := c.box.nodes.insertionSort (· ≤ ·)
+  have hlen : srt.length = nb := (List.perm_insertionSort _ _).length_eq
+  have hm : q.node ∈ srt := (List.perm_insertionSort _ _).mem_iff.2 hq
   have hix : srt.idxOf q.node < nb := hlen ▸ List.idxOf_lt_length_of_mem hm
   have hid : D.cpPort c.box j q = ⟨D.fresh + j * nb + srt.idxOf q.node, q.out, q.pos⟩ := rfl
   rw [hid]
