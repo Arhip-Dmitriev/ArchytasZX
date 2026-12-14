@@ -85,6 +85,7 @@ XA_DESC_MAX = 10_000
 # Most entries of an `elimDC` chunk.
 ELIM_DCHUNK = 4_096
 MAX_RES_ENTRIES = 2_000_000
+MAX_FRESH_ENTRIES = 4_000_000
 RES_PRIME_FLOOR = 1 << 20
 LEAF_X_MIN = 1 << 14
 ELIM_DESCENT = True
@@ -3311,9 +3312,13 @@ class _Refuter:
         return None
 
     def res_count(self, size: int) -> None:
-        """Counts ``size`` residue entries against `MAX_TERMS` and `MAX_RES_ENTRIES`."""
+        """Counts ``size`` residue entries against `MAX_TERMS` and `MAX_RES_ENTRIES`, or
+        `MAX_FRESH_ENTRIES` under :data:`~archytaszx.semantics.lean_subst.FRESH_COUNTS`."""
+        from archytaszx.semantics.lean_subst import FRESH_COUNTS
+
         total = self.__dict__.get("_res_entries", 0) + size
-        if size > MAX_TERMS or total > MAX_RES_ENTRIES:
+        cap = MAX_FRESH_ENTRIES if FRESH_COUNTS.get() else MAX_RES_ENTRIES
+        if size > MAX_TERMS or total > cap:
             raise NetUnsupported("a residue table is too large at the counterexample")
         self.__dict__["_res_entries"] = total
 
