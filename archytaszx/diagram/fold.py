@@ -34,7 +34,7 @@ from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.diagram.bangbox import Mult, _existing_symbol_names, expand_concrete_boxes
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
 
-__all__ = ["Fold", "FoldResult", "fold_repeats", "isomorphic"]
+__all__ = ["Fold", "FoldResult", "fold_repeats", "iso_map", "isomorphic"]
 
 Slot = tuple[Direction, int]
 
@@ -46,8 +46,9 @@ topological order, ``s`` = 1 .. MAX_STRIDE, at every offset."""
 @dataclass(frozen=True)
 class Fold:
     """One fold: its box; per copy the original node at each representative position; the
-    boundary permutations ``s`` with ``original[i] = expanded[s[i]]``; and the original slot
-    order as copy runs whose ends are offsets from 0 or from k."""
+    boundary permutations ``s`` with ``original[i] = expanded[s[i]]``; the original slot order
+    as copy runs whose ends are offsets from 0 or from k; and the checked node map from the
+    expansion permuted by sigma onto the original."""
 
     box: BangBoxId
     blocks: tuple[tuple[NodeId, ...], ...]
@@ -55,14 +56,17 @@ class Fold:
     sigma_outputs: tuple[int, ...]
     pattern_inputs: tuple[tuple[object, ...], ...]
     pattern_outputs: tuple[tuple[object, ...], ...]
+    iso: Mapping[NodeId, NodeId]
 
 
 @dataclass(frozen=True)
 class FoldResult:
-    """The folded diagram and its folds (at most one per call)."""
+    """The folded diagram, its folds (at most one per call) and, for a fold found but
+    rejected, the reason."""
 
     folded: Diagram
     folds: tuple[Fold, ...]
+    reason: str | None = None
 
 
 def _label(diagram: Diagram, node_id: NodeId, phase: bool = True) -> Hashable:
@@ -374,12 +378,13 @@ def fold_repeats(diagram: Diagram, min_copies: int = 3) -> FoldResult:
     sig_in = _sigma(diagram.boundary_inputs, folded.boundary_inputs, g, links)
     sig_out = _sigma(diagram.boundary_outputs, folded.boundary_outputs, g, links)
     if sig_in is None or sig_out is None:
-        return none
+        return FoldResult(diagram.copy(), (), "no sigma")
     expanded = expand_concrete_boxes(folded)
     expanded.set_boundary_inputs([expanded.boundary_inputs[j] for j in sig_in])
     expanded.set_boundary_outputs([expanded.boundary_outputs[j] for j in sig_out])
-    if not isomorphic(expanded, diagram):
-        return none
+    iso, why = iso_map(expanded, diagram)
+    if iso is None:
+        return FoldResult(diagram.copy(), (), why)
     fold = Fold(
         box,
         tuple(tuple(p) for p in g.pos),
@@ -387,6 +392,7 @@ def fold_repeats(diagram: Diagram, min_copies: int = 3) -> FoldResult:
         sig_out,
         _pattern(diagram.boundary_inputs, g),
         _pattern(diagram.boundary_outputs, g),
+        iso,
     )
     return FoldResult(folded, (fold,))
 
@@ -474,56 +480,73 @@ def _pattern(refs: Sequence[PortRef], g: _Growth) -> tuple[Token, ...]:
 
 
 def isomorphic(a: Diagram, b: Diagram) -> bool:
-    """Whether ``a`` and ``b`` (box-free) are equal up to node ids: labels, wires, boundary
-    order and scalar, by propagation from the boundary slots and then over the rest."""
-    if a.bang_boxes or b.bang_boxes or len(a.nodes) != len(b.nodes):
-        return False
-    if len(a.wires) != len(b.wires) or a.scalar != b.scalar:
-        return False
-    if len(a.boundary_inputs) != len(b.boundary_inputs):
-        return False
-    if len(a.boundary_outputs) != len(b.boundary_outputs):
-        return False
+    """Whether :func:`iso_map` finds a node map from ``a`` onto ``b``."""
+    return iso_map(a, b)[0] is not None
+
+
+def iso_map(a: Diagram, b: Diagram) -> tuple[dict[NodeId, NodeId] | None, str | None]:
+    """A node map from ``a`` onto ``b`` (box-free) preserving labels, wires, boundary order and
+    scalar, by propagation from the boundary slots and then over the rest, or None and the
+    first reason found."""
+    if a.bang_boxes or b.bang_boxes:
+        return None, "bang boxes"
+    for what, x, y in (
+        ("nodes", len(a.nodes), len(b.nodes)),
+        ("wires", len(a.wires), len(b.wires)),
+        ("boundary inputs", len(a.boundary_inputs), len(b.boundary_inputs)),
+        ("boundary outputs", len(a.boundary_outputs), len(b.boundary_outputs)),
+    ):
+        if x != y:
+            return None, f"{what} {x} vs {y}"
+    if a.scalar != b.scalar:
+        return None, f"scalar {a.scalar} vs {b.scalar}"
     adj_a, adj_b = _adjacency(a), _adjacency(b)
     fwd: dict[NodeId, NodeId] = {}
     back: dict[NodeId, NodeId] = {}
 
-    def bind(x: NodeId, y: NodeId, todo: list[NodeId]) -> bool:
+    def bind(x: NodeId, y: NodeId, todo: list[NodeId]) -> str | None:
         if x in fwd or y in back:
-            return fwd.get(x) == y and back.get(y) == x
+            if fwd.get(x) == y and back.get(y) == x:
+                return None
+            return f"node {x} met node {y} with another partner"
         if _label(a, x) != _label(b, y):
-            return False
+            return f"node {x} vs node {y}: label"
         fwd[x], back[y] = y, x
         todo.append(x)
-        return True
+        return None
 
-    def spread(todo: list[NodeId]) -> bool:
+    def spread(todo: list[NodeId]) -> str | None:
         while todo:
             x = todo.pop()
             y = fwd[x]
             for slot in _slots(a, x):
                 fa, fb = adj_a.get(PortRef(x, *slot)), adj_b.get(PortRef(y, *slot))
+                where = f"node {x} {slot[0].value} {slot[1]}"
                 if (fa is None) != (fb is None):
-                    return False
+                    return f"{where}: wired on one side only"
                 if fa is None or fb is None:
                     continue
                 if (fa.direction, fa.index) != (fb.direction, fb.index):
-                    return False
-                if not bind(fa.node_id, fb.node_id, todo):
-                    return False
-        return True
+                    return f"{where}: far port differs"
+                why = bind(fa.node_id, fb.node_id, todo)
+                if why is not None:
+                    return why
+        return None
 
     todo: list[NodeId] = []
-    for ra, rb in (
-        *zip(a.boundary_inputs, b.boundary_inputs, strict=True),
-        *zip(a.boundary_outputs, b.boundary_outputs, strict=True),
+    for side, pairs in (
+        ("input", zip(a.boundary_inputs, b.boundary_inputs, strict=True)),
+        ("output", zip(a.boundary_outputs, b.boundary_outputs, strict=True)),
     ):
-        if (ra.direction, ra.index) != (rb.direction, rb.index):
-            return False
-        if not bind(ra.node_id, rb.node_id, todo):
-            return False
-    if not spread(todo):
-        return False
+        for i, (ra, rb) in enumerate(pairs):
+            if (ra.direction, ra.index) != (rb.direction, rb.index):
+                return None, f"boundary {side} {i}: port differs"
+            why = bind(ra.node_id, rb.node_id, todo)
+            if why is not None:
+                return None, f"boundary {side} {i}: {why}"
+    why = spread(todo)
+    if why is not None:
+        return None, why
     rest_b = sorted(n for n in b.nodes if n not in back)
     for x in sorted(n for n in a.nodes if n not in fwd):
         if x in fwd:
@@ -533,12 +556,12 @@ def isomorphic(a: Diagram, b: Diagram) -> bool:
                 continue
             saved = (dict(fwd), dict(back))
             todo = []
-            if bind(x, y, todo) and spread(todo):
+            if bind(x, y, todo) is None and spread(todo) is None:
                 break
             fwd.clear()
             back.clear()
             fwd.update(saved[0])
             back.update(saved[1])
         else:
-            return False
-    return len(fwd) == len(a.nodes)
+            return None, f"node {x}: no partner in the unmatched rest"
+    return dict(fwd), None

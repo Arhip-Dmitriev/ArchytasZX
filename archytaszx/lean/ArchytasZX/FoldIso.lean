@@ -1,0 +1,45 @@
+/-
+Copyright 2026 Arkhip A. Dmitriev
+Licensed under the Apache License, Version 2.0.
+-/
+import ArchytasZX.FamDiagram
+
+/-!
+# Diagrams equal up to node ids and boundary order
+
+`isoOK X O π po pi`: `X` with its node ids renamed by `π` has `O`'s nodes and wires up to order
+(each wire's two ports ordered by `keyLe`), and `X`'s outputs read at `po` and inputs at `pi` are
+`O`'s, `po` and `pi` permutations.
+-/
+
+namespace ArchytasZX
+
+namespace Diagram
+
+/-- The node id `x` renamed by the pairs `π` (unchanged off its keys). -/
+def renId (π : List (ℕ × ℕ)) (x : ℕ) : ℕ := (π.lookup x).getD x
+
+/-- The port `p` with its node renamed by `π`. -/
+def renPort (π : List (ℕ × ℕ)) (p : Port) : Port := ⟨renId π p.node, p.out, p.pos⟩
+
+/-- The wire `w` renamed by `π`, its two ports in `keyLe` order. -/
+def renWire (π : List (ℕ × ℕ)) (w : Port × Port) : Port × Port :=
+  let a := renPort π w.1
+  let b := renPort π w.2
+  if keyLe a b then (a, b) else (b, a)
+
+/-- The wire `w` with its two ports in `keyLe` order. -/
+def normWire (w : Port × Port) : Port × Port := renWire [] w
+
+/-- `X` renamed by `π` is `O` up to node and wire order, with `X`'s outputs at `po` and inputs
+at `pi` in `O`'s boundary order. -/
+def isoOK (X O : Diagram) (π : List (ℕ × ℕ)) (po pi : List ℕ) : Bool :=
+  (X.nodes.map fun n => { n with id := renId π n.id }).isPerm O.nodes &&
+    (X.wires.map (renWire π)).isPerm (O.wires.map normWire) &&
+    po.isPerm (List.range X.outs.length) && pi.isPerm (List.range X.ins.length) &&
+    po.map (fun j => renPort π (X.outs.getD j Port.dflt)) == O.outs &&
+    pi.map (fun j => renPort π (X.ins.getD j Port.dflt)) == O.ins
+
+end Diagram
+
+end ArchytasZX
