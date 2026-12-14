@@ -2770,15 +2770,15 @@ def _parity_pair(expr: sp.Expr) -> sp.Expr:
 
 
 def _symbol_groups(factors: Sequence[sp.Expr]) -> list[list[sp.Expr]]:
-    """``factors`` split into the classes of the relation "share a free symbol" (closed under
-    chains), each class in the order of ``factors``; symbol-free factors join the first class."""
+    """``factors`` split into groups: each ModDelta factor with every factor sharing a free
+    symbol with it (deltas sharing a symbol in one group), every other factor alone;
+    symbol-free factors join the first group."""
     groups: list[tuple[set[sp.Symbol], list[sp.Expr]]] = []
+    alone: list[list[sp.Expr]] = []
     loose: list[sp.Expr] = []
-    for f in factors:
+    deltas = [f for f in factors if f.has(ModDelta)]
+    for f in deltas:
         syms = set(f.free_symbols)
-        if not syms:
-            loose.append(f)
-            continue
         hit = [g for g in groups if g[0] & syms]
         merged_syms, merged = set(syms), []
         for g in hit:
@@ -2786,7 +2786,23 @@ def _symbol_groups(factors: Sequence[sp.Expr]) -> list[list[sp.Expr]]:
             merged += g[1]
             groups.remove(g)
         groups.append((merged_syms, [*merged, f]))
-    out = [g[1] for g in groups] or [[]]
+    for f in factors:
+        if f.has(ModDelta):
+            continue
+        syms = set(f.free_symbols)
+        if not syms:
+            loose.append(f)
+            continue
+        hit = [g for g in groups if g[0] & syms]
+        if not hit:
+            alone.append([f])
+            continue
+        hit[0][1].append(f)
+        for g in hit[1:]:
+            hit[0][0].update(g[0])
+            hit[0][1].extend(g[1])
+            groups.remove(g)
+    out = [g[1] for g in groups] + alone or [[]]
     out[0] = [*loose, *out[0]]
     return out
 
