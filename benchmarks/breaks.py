@@ -28,6 +28,7 @@ import math
 import os
 import random
 import signal
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -1185,6 +1186,13 @@ def generate(cfg: dict[str, Any], path: Path, jobs: int) -> list[dict[str, Any]]
     found = load(cfg, path)
     if found is not None:
         return found
+    old = stored_fingerprint(path)
+    if old is not None and old != key:
+        print(
+            f"benchmarks: false set {path} has fingerprint {old}, config needs {key}; regenerating",
+            file=sys.stderr,
+            flush=True,
+        )
     eqs = [i.id for i in subject.instances(_selected(cfg))]
     work = [(k, e, cfg) for k, e in enumerate(eqs)]
     with ProcessPoolExecutor(max(1, jobs)) as pool:
@@ -1200,13 +1208,29 @@ def generate(cfg: dict[str, Any], path: Path, jobs: int) -> list[dict[str, Any]]
     return records
 
 
-def load(cfg: dict[str, Any], path: Path) -> list[dict[str, Any]] | None:
-    """The F records of ``path`` when it holds a readable false set, else None."""
+def _read(path: Path) -> dict[str, Any] | None:
+    """The JSON object of ``path``, or None when it is missing, unreadable or not an object."""
     if not path.exists():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def stored_fingerprint(path: Path) -> str | None:
+    """The fingerprint ``path`` was written under, or None."""
+    data = _read(path)
+    key = data.get("fingerprint") if data is not None else None
+    return key if isinstance(key, str) else None
+
+
+def load(cfg: dict[str, Any], path: Path) -> list[dict[str, Any]] | None:
+    """The F records of ``path`` when it holds a readable false set written under this config's
+    :func:`fingerprint`, else None."""
+    data = _read(path)
+    if data is None or data.get("fingerprint") != fingerprint(cfg):
         return None
     records = data.get("records")
     return records if isinstance(records, list) else None
