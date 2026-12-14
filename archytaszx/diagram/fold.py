@@ -62,7 +62,7 @@ class Fold:
 @dataclass(frozen=True)
 class FoldResult:
     """The folded diagram, its folds (at most one per call) and, for a fold found but
-    rejected, the reason."""
+    rejected, the rejection message."""
 
     folded: Diagram
     folds: tuple[Fold, ...]

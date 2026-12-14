@@ -258,7 +258,7 @@ def match(
     """The renaming of ``X``'s node ids (``org``: id -> (template id, copy)) onto ``O``'s, copy
     ``j`` of the representative at position ``i`` onto ``blocks[j][i]``, and the boundary orders
     with ``O.outs[t]`` the renamed ``X.outs[po[t]]`` and ``O.ins[t]`` the renamed
-    ``X.ins[pi[t]]``; or the reason there is none."""
+    ``X.ins[pi[t]]``; or a message saying what fails."""
     rep = {int(n): i for i, n in enumerate(blocks[0])}
     ren_id: dict[int, int] = {}
     for n in X.nodes:
