@@ -46,7 +46,7 @@ from typing import Any
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram
-from archytaszx.semantics.lean_net import NetUnsupported, _Export, _join, _paren
+from archytaszx.semantics.lean_net import NetUnsupported, _Export, _join, _paren, _split_list
 from archytaszx.semantics.lean_scalar import II, NC, Ex, Inv, Om, Rt, ScalarUnsupported
 
 DMon = tuple[int, tuple[int, ...]]
@@ -5915,10 +5915,14 @@ class _SymExport:
         for tag, lb, (rev, h, sizes) in zip("01", nets, sides, strict=True):
             n = lb.name
             revs.append("true" if rev else "false")
+            hdefs, hterm = _split_list(
+                f"H{tag}", "(List ℕ)", ["[" + ", ".join(map(str, x)) + "]" for x in h]
+            )
+            decls += hdefs
             decls += [
                 (
                     f"/-- Each node's labels summed after it. -/\ndef H{tag} : List (List ℕ) := "
-                    f"{Q.lean_hints(h)}"
+                    f"{hterm}"
                 ),
                 (
                     f"/-- The steps. -/\ndef R{tag} : List (Node × List ℕ) := "
@@ -5986,7 +5990,13 @@ class _SymExport:
             bits = max([1, *(Q.pkey(width, *p).bit_length() for p in ends)])
             wb = Q.pack_w(width, bits, wires)
             args = f"{width} {bits} {off} {top} WB{nm[1:]} {dname} {nm}"
-            del out.decls[start + 1 :]
+            head = f"def {dname} : Diagram"
+            at = next(
+                i
+                for i in range(start, len(out.decls))
+                if out.decls[i].startswith(head) or f"\n{head}" in out.decls[i]
+            )
+            del out.decls[at + 1 :]
             out.checked.add(dname)
             out.decls += [
                 f"/-- {dname}'s wires, packed. -/\ndef WB{nm[1:]} : ℕ := 0x{wb:x}",
