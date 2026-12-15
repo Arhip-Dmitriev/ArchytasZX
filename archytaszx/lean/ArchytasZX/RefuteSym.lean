@@ -2257,6 +2257,13 @@ def RT.gen (g : ℕ → RT) : ℕ → ℕ → RT
   | 0, _ => .nil
   | n + 1, j => .cons (g j) (RT.gen g n (j + 1))
 
+/-- The table over levels of the dimensions `ds` whose entries, `b` bits each, sit in `n`
+with the first subtable lowest; a level of equal leaves is that leaf. -/
+def RT.unpk (b : ℕ) : List ℕ → ℕ → RT
+  | [], n => .leaf (n % 2 ^ b)
+  | d :: ds, n =>
+    RT.pack (RT.gen (fun j => RT.unpk b ds (n >>> (j * (b * ds.prod)) % 2 ^ (b * ds.prod))) d 0)
+
 theorem RT.gen_child (g : ℕ → RT) :
     ∀ (n j k : ℕ), k < n → (RT.gen g n j).child k = g (j + k) := by
   intro n

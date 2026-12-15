@@ -89,6 +89,8 @@ MAX_FRESH_ENTRIES = 4_000_000
 RES_PRIME_FLOOR = 1 << 20
 LEAF_X_MIN = 1 << 14
 ELIM_DESCENT = True
+RT_PACK_MIN = 20_000
+"""Entries from which a packed residue factor is written as `RT.unpk`."""
 DESC_MAX = 300_000
 # Steps per `schedR` check between written factor lists of a residue chain.
 SCHED_CHUNK = 16
@@ -2486,6 +2488,9 @@ class _Refuter:
                 sc = _ints_nat(list(f[0]))
                 out.append(f"noncomputable def {name} : RFac := ⟨{sc}, {table}⟩")
                 return name
+            if (packed or ELIM_DESCENT) and len(f[1]) >= RT_PACK_MIN:
+                out.append(f"def {name} : RFac := {_rfac_unpk(f, self.labdim, p)}")
+                return name
             out.append(f"def {name} : RFac := {_rfac(f, self.labdim, packed or ELIM_DESCENT)}")
             return name
 
@@ -3982,6 +3987,26 @@ def _rfac(f: Any, dim: Callable[[int], int], packed: bool = False) -> str:
         return "RT.node [" + ", ".join(k[0] for k in kids) + "]", None
 
     return f"⟨{_ints_nat(list(scope))}, {nest(list(scope), 0, 1)[0]}⟩"
+
+
+def _rfac_unpk(f: Any, dim: Callable[[int], int], p: int) -> str:
+    """A residue factor as a Lean `RFac` whose table is `RT.unpk` of its entries packed in one
+    number, `b` bits each, the entry at label values `v` at position
+    `sum v[i] * prod(dims[i+1:])`."""
+    scope, tab = f
+    dims = [dim(x) for x in scope]
+    b = max(1, (p - 1).bit_length())
+    pos = [0]
+    for i in range(len(dims)):
+        inner = math.prod(dims[i + 1 :])
+        pos = [q + v * inner for v in range(dims[i]) for q in pos]
+    vals = [0] * len(pos)
+    for t, q in enumerate(pos):
+        vals[q] = tab[t]
+    n = 0
+    for v in reversed(vals):
+        n = (n << b) | v
+    return f"⟨{_ints_nat(list(scope))}, RT.unpk {b} {_ints_nat(dims)} {_nat_lit(n)}⟩"
 
 
 def _ptree(f: Any, dim: Callable[[int], int]) -> Any:
