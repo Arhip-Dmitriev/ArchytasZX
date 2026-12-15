@@ -171,7 +171,7 @@ def test_lean_checks_a_qubit_pair(name: str, tmp_path: Path) -> None:
 @needs_lean
 def test_lean_rejects_a_tampered_scalar(tmp_path: Path) -> None:
     source = S.export_symbolic(*_pair("z_fusion"))
-    head, tail = source.split("theorem qc : qCheckT N0 N1 H0 H1 T0 T1 (", 1)
-    bad = head + "theorem qc : qCheckT N0 N1 H0 H1 T0 T1 (3 * " + tail
+    head, tail = source.split("theorem qc : qCheck N0 N1 H0 H1 q0_fin q1_fin (", 1)
+    bad = head + "theorem qc : qCheck N0 N1 H0 H1 q0_fin q1_fin (3 * " + tail
     passed, _ = L.check(bad, str(tmp_path / "bad.lean"))
     assert not passed

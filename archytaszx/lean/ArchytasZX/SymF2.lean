@@ -1227,18 +1227,5 @@ theorem equal_q (E : Env) (hdim : E.dimv 0 = 2) (hph : ∀ ph j, E.phase ph j = 
     exact cmpQ_ok a0 b0 K0 a1 b1 K1 t0 t1 h _
   · simp at h
 
-/-- `qCheck` on given final terms. -/
-def qCheckT (N0 N1 : Net) (H0 H1 : List (List ℕ)) (t0 t1 : Option QTm) (a0 : ℤ) (b0 : ℕ)
-    (K0 : ℤ) (a1 : ℤ) (b1 : ℕ) (K1 : ℤ) : Bool :=
-  N0.bnd.isPerm N1.bnd && netQ N0 H0 && netQ N1 H1 && cmpQ a0 b0 K0 a1 b1 K1 t0 t1
-
-theorem qCheck_of_T (N0 N1 : Net) (H0 H1 : List (List ℕ)) (s0 s1 : St) (t0 t1 : Option QTm)
-    (a0 : ℤ) (b0 : ℕ) (K0 : ℤ) (a1 : ℤ) (b1 : ℕ) (K1 : ℤ) (hf0 : finQ N0 s0 = some t0)
-    (hf1 : finQ N1 s1 = some t1) (h : qCheckT N0 N1 H0 H1 t0 t1 a0 b0 K0 a1 b1 K1 = true) :
-    qCheck N0 N1 H0 H1 s0 s1 a0 b0 K0 a1 b1 K1 = true := by
-  unfold qCheck
-  rw [hf0, hf1]
-  exact h
-
 end SymF2
 end ArchytasZX
