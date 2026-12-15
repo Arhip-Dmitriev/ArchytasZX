@@ -128,6 +128,103 @@ theorem LX.eval_le_ub (D : ℕ → ℕ) (τ : ℕ → ℕ) (e : LX) (h : ∀ x �
     · subst hn; simp
     · have := Nat.mod_lt (n - a.eval τ % n) hn; omega
 
+/-- `e / k` (`q`) or `e % k`, read off when `e` is below `k` or is `k * a + b` with `b` below
+`k`. -/
+def LX.dmd (D : ℕ → ℕ) (q : Bool) (e : LX) (k : ℕ) : LX :=
+  if 0 < k ∧ e.ub D < k then (if q then .c 0 else e)
+  else match e with
+    | .add (.mul t a) b =>
+      if t = k ∧ 0 < k ∧ b.ub D < k then (if q then a else b)
+      else if q then .div e k else .mod e k
+    | _ => if q then .div e k else .mod e k
+
+/-- Each division and remainder of `e`, inner ones first, through `LX.dmd`. -/
+def LX.sdm (D : ℕ → ℕ) : LX → LX
+  | .v x => .v x
+  | .c k => .c k
+  | .add a b => .add (a.sdm D) (b.sdm D)
+  | .mul k a => .mul k (a.sdm D)
+  | .div a k => LX.dmd D true (a.sdm D) k
+  | .mod a k => LX.dmd D false (a.sdm D) k
+  | .neg a n => .neg (a.sdm D) n
+
+theorem LX.dmd_vars (D : ℕ → ℕ) (q : Bool) (e : LX) (k x : ℕ)
+    (hx : x ∈ (LX.dmd D q e k).vars) : x ∈ e.vars := by
+  unfold LX.dmd at hx
+  by_cases h1 : 0 < k ∧ e.ub D < k
+  · rw [if_pos h1] at hx; cases q <;> simp_all [LX.vars]
+  · rw [if_neg h1] at hx
+    split at hx
+    · rename_i t a b
+      by_cases h2 : t = k ∧ 0 < k ∧ b.ub D < k
+      · rw [if_pos h2] at hx; cases q <;> simp_all [LX.vars]
+      · rw [if_neg h2] at hx; cases q <;> simp_all [LX.vars]
+    · cases q <;> simp_all [LX.vars]
+
+theorem LX.sdm_vars (D : ℕ → ℕ) (x : ℕ) : ∀ e : LX, x ∈ (e.sdm D).vars → x ∈ e.vars
+  | .v _, h => h
+  | .c _, h => h
+  | .add a b, h => by
+    simp only [LX.sdm, LX.vars, List.mem_append] at h ⊢
+    exact h.imp (LX.sdm_vars D x a) (LX.sdm_vars D x b)
+  | .mul _ a, h => by simp only [LX.sdm, LX.vars] at h ⊢; exact LX.sdm_vars D x a h
+  | .div a _, h => by
+    simp only [LX.sdm, LX.vars] at h ⊢; exact LX.sdm_vars D x a (LX.dmd_vars D _ _ _ x h)
+  | .mod a _, h => by
+    simp only [LX.sdm, LX.vars] at h ⊢; exact LX.sdm_vars D x a (LX.dmd_vars D _ _ _ x h)
+  | .neg a _, h => by simp only [LX.sdm, LX.vars] at h ⊢; exact LX.sdm_vars D x a h
+
+theorem LX.dmd_eval (D : ℕ → ℕ) (τ : ℕ → ℕ) (q : Bool) (e : LX) (k : ℕ)
+    (h : ∀ x ∈ e.vars, τ x < D x) :
+    (LX.dmd D q e k).eval τ = if q then e.eval τ / k else e.eval τ % k := by
+  have hle := LX.eval_le_ub D τ e h
+  unfold LX.dmd
+  by_cases h1 : 0 < k ∧ e.ub D < k
+  · rw [if_pos h1]
+    obtain ⟨_, hu⟩ := h1
+    have hl : e.eval τ < k := by omega
+    cases q <;> simp [LX.eval, Nat.div_eq_of_lt hl, Nat.mod_eq_of_lt hl]
+  · rw [if_neg h1]
+    split
+    · rename_i t a b
+      by_cases h2 : t = k ∧ 0 < k ∧ b.ub D < k
+      · rw [if_pos h2]
+        obtain ⟨rfl, hk, hb⟩ := h2
+        have hbl : b.eval τ < t := lt_of_le_of_lt
+          (LX.eval_le_ub D τ b fun x hx => h x (by simp [LX.vars, hx])) hb
+        cases q
+        · simp only [LX.eval, Bool.false_eq_true, if_false]
+          rw [Nat.add_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hbl]
+        · simp only [LX.eval, if_true]
+          rw [Nat.mul_add_div hk, Nat.div_eq_of_lt hbl, Nat.add_zero]
+      · rw [if_neg h2]; cases q <;> rfl
+    · cases q <;> rfl
+
+theorem LX.sdm_eval (D : ℕ → ℕ) (τ : ℕ → ℕ) :
+    ∀ e : LX, (∀ x ∈ e.vars, τ x < D x) → (e.sdm D).eval τ = e.eval τ
+  | .v _, _ => rfl
+  | .c _, _ => rfl
+  | .add a b, h => by
+    simp only [LX.sdm, LX.eval]
+    rw [LX.sdm_eval D τ a fun x hx => h x (by simp [LX.vars, hx]),
+      LX.sdm_eval D τ b fun x hx => h x (by simp [LX.vars, hx])]
+  | .mul _ a, h => by
+    simp only [LX.sdm, LX.eval]
+    rw [LX.sdm_eval D τ a fun x hx => h x (by simpa [LX.vars] using hx)]
+  | .div a k, h => by
+    have ha : ∀ x ∈ a.vars, τ x < D x := fun x hx => h x (by simpa [LX.vars] using hx)
+    simp only [LX.sdm, LX.eval]
+    rw [LX.dmd_eval D τ true _ k fun x hx => ha x (LX.sdm_vars D x a hx), LX.sdm_eval D τ a ha]
+    rfl
+  | .mod a k, h => by
+    have ha : ∀ x ∈ a.vars, τ x < D x := fun x hx => h x (by simpa [LX.vars] using hx)
+    simp only [LX.sdm, LX.eval]
+    rw [LX.dmd_eval D τ false _ k fun x hx => ha x (LX.sdm_vars D x a hx), LX.sdm_eval D τ a ha]
+    rfl
+  | .neg a _, h => by
+    simp only [LX.sdm, LX.eval]
+    rw [LX.sdm_eval D τ a fun x hx => h x (by simpa [LX.vars] using hx)]
+
 theorem negN_lt (n a : ℕ) (hn : 0 < n) : negN n a < n := Nat.mod_lt _ hn
 
 theorem add_negN (n a : ℕ) (hn : 0 < n) : (a + negN n a) % n = 0 := by
@@ -461,6 +558,32 @@ def solve (S : Shape) (D : ℕ → ℕ) (bs : List (ℕ × LX)) (l : ℕ) : Src 
   | .cn (N, e) => gsolve D l N e
   | .zz n x y => solveP D l (spair S bs (.zz n x y))
   | .bs n pos => solveP D l (spair S bs (.bs n pos))
+
+/-- `solve` with a split or bundle source's value through `LX.sdm`, when it reads only labels of
+`V` other than `l`. -/
+def solveD (S : Shape) (D : ℕ → ℕ) (V : List ℕ) (bs : List (ℕ × LX)) (l : ℕ) (src : Src) :
+    Option LX :=
+  match src, solve S D bs l src with
+  | .bs _ _, some e =>
+    if e.vars.all (fun x => V.contains x) && !e.vars.contains l then some (e.sdm D) else none
+  | _, r => r
+
+theorem solveD_eq (S : Shape) (D : ℕ → ℕ) (V : List ℕ) (bs : List (ℕ × LX)) (l : ℕ)
+    (src : Src) (e : LX) (h : solveD S D V bs l src = some e) :
+    ∃ e₀, solve S D bs l src = some e₀ ∧
+      ((∀ x ∈ e₀.vars, x ∈ V ∧ x ≠ l) ∧ e = e₀.sdm D ∨ e = e₀) := by
+  unfold solveD at h
+  split at h
+  · rename_i e₀ h₀
+    refine ⟨e₀, h₀, ?_⟩
+    split_ifs at h with hc
+    simp only [Option.some.injEq] at h
+    obtain ⟨hA, hB⟩ := Bool.and_eq_true_iff.1 hc
+    have hV : ∀ x ∈ e₀.vars, x ∈ V := by simpa using hA
+    have hl : l ∉ e₀.vars := by simpa using hB
+    exact Or.inl ⟨fun x hx => ⟨hV x hx, fun hxl => hl (hxl ▸ hx)⟩, h.symm⟩
+  · rename_i r _
+    exact ⟨e, h, Or.inr rfl⟩
 
 /-- A source's factor in a state's value. -/
 def sfac (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
@@ -828,7 +951,8 @@ def dapply (l : ℕ) (e : LX) (st : SSt) : SSt :=
 labels. -/
 def dOK (S : Shape) (D : ℕ → ℕ) (U R : List ℕ) (st : SSt) (l : ℕ) (src : Src) (e : LX) :
     Bool :=
-  R.contains l && blook st.bs l == none && sin st src && solve S D st.bs l src == some e &&
+  R.contains l && blook st.bs l == none && sin st src &&
+    solveD S D (R ++ U) st.bs l src == some e &&
     !e.vars.contains l && e.vars.all (fun x => R.contains x || U.contains x) &&
     decide (e.ub D < D l)
 
@@ -854,9 +978,17 @@ theorem dstep_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
   · intro j hj hne
     apply sval_zero S M P C p w st src hin
     by_contra hv
-    have := solve_sound S M P C p w D st.bs l src e hsolve (Function.update τ l j)
+    obtain ⟨e₀, h₀, he⟩ := solveD_eq S D (R ++ U) st.bs l src e hsolve
+    have := solve_sound S M P C p w D st.bs l src e₀ h₀ (Function.update τ l j)
       (by simpa using Finset.mem_range.1 hj) hv
-    rw [Function.update_self, LX.eval_update τ l j e hnl'] at this
+    have he' : e₀.eval (Function.update τ l j) = e.eval (Function.update τ l j) := by
+      rcases he with ⟨hv₀, rfl⟩ | rfl
+      · refine (LX.sdm_eval D _ e₀ fun x hx => ?_).symm
+        obtain ⟨hxV, hxl⟩ := hv₀ x hx
+        rw [Function.update_of_ne hxl]
+        exact hτ x (List.mem_append.1 hxV) hxl
+      · rfl
+    rw [he', Function.update_self, LX.eval_update τ l j e hnl'] at this
     exact hne this
   · intro h; exact absurd (Finset.mem_range.2 hj0lt) h
 

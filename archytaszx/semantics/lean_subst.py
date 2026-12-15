@@ -451,6 +451,29 @@ def _solve(
     return _solvep(_spair(st, net, dimv, src, mult), l, d)
 
 
+def _dmd(q: bool, e: Ex, k: int, d: Callable[[int], int]) -> Ex:
+    """Mirror of `LX.dmd`."""
+    if 0 < k and ub(e, d) < k:
+        return ("c", 0) if q else e
+    if e[0] == "add" and e[1][0] == "mul" and e[1][1] == k and 0 < k and ub(e[2], d) < k:
+        return e[1][2] if q else e[2]
+    return ("div", e, k) if q else ("mod", e, k)
+
+
+def _sdm(e: Ex, d: Callable[[int], int]) -> Ex:
+    """Mirror of `LX.sdm`."""
+    h = e[0]
+    if h == "add":
+        return ("add", _sdm(e[1], d), _sdm(e[2], d))
+    if h == "mul":
+        return ("mul", e[1], _sdm(e[2], d))
+    if h in ("div", "mod"):
+        return _dmd(h == "div", _sdm(e[1], d), int(e[2]), d)
+    if h == "neg":
+        return ("neg", _sdm(e[1], d), e[2])
+    return e
+
+
 def _fleg(st: State, net: LNet, i: int, l: int) -> Ex | None:
     """Mirror of `fleg`."""
     n = net.nodes[i]
@@ -621,6 +644,10 @@ def _sym_plan(
         e = _solve(s, net, dimv, d, l, src, bare, refuter.mult)
         if e is None or l in vars_(e):
             return None
+        if src[0] == "bs":
+            if any(x not in fset and x not in bset for x in vars_(e)):
+                return None
+            e = _sdm(e, d)
         if any(x not in fset and x not in bset for x in vars_(e)):
             return None
         if ub(e, d) >= d(l):
