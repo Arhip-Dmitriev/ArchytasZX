@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, TypeAlias, cast
@@ -2815,8 +2815,9 @@ def _sum_out(
     boundary: Mapping[str, Dim] | None = None,
 ) -> Scalar:
     """``head`` times the product of ``parts`` summed over ``summed``, simplified: at concrete
-    dimensions one index at a time over only the parts it occurs in, the index whose parts
-    carry the fewest other summed indices first, each partial sum simplified with the
+    dimensions one index at a time over only the parts it occurs in (with their
+    :func:`_symbol_groups` group when one holds a ModDelta), the index whose groups carry the
+    fewest other summed indices first, each partial sum simplified with the
     ``boundary`` indices and the summed indices still open sized; otherwise one nested sum
     simplified once, or index by index as at concrete dimensions over more than
     :data:`_NESTED_INDICES` indices; raises SymbolicContractionUnsupportedError at concrete
@@ -2830,8 +2831,10 @@ def _sum_out(
     live: dict[int, tuple[sp.Expr, frozenset[sp.Symbol]]] = {}
     where: dict[sp.Symbol, set[int]] = {symbol: set() for symbol in dims}
     serial = 0
+    clan_of: dict[int, int] = {}
+    clans: dict[int, set[int]] = {}
 
-    def add(expr: sp.Expr) -> None:
+    def add(expr: sp.Expr, clan: int | None = None) -> None:
         nonlocal serial, head
         free, expr = _peel(expr, frozenset(where))
         head = head * free
@@ -2839,13 +2842,18 @@ def _sum_out(
         live[serial] = (expr, symbols)
         for symbol in symbols:
             where[symbol].add(serial)
+        clan_of[serial] = serial if clan is None else clan
+        clans.setdefault(clan_of[serial], set()).add(serial)
         serial += 1
 
     for part in parts:
         add(part)
 
+    def kin(parts: Iterable[int]) -> set[int]:
+        return {j for i in parts for j in clans[clan_of[i]]}
+
     def width(symbol: sp.Symbol) -> int:
-        return len(frozenset().union(*(live[i][1] for i in where[symbol])))
+        return len(frozenset().union(*(live[j][1] for j in kin(where[symbol]))))
 
     widths = {symbol: width(symbol) for symbol in dims}
     deferred: set[sp.Symbol] = set()
@@ -2859,6 +2867,8 @@ def _sum_out(
         symbol = min(ready, key=lambda s: (widths[s], str(s.name)))
         final = symbol in deferred
         bucket = sorted(where[symbol])
+        if any(live[i][0].has(ModDelta) for i in bucket):
+            bucket = sorted(kin(bucket))
         touched: frozenset[sp.Symbol] = frozenset().union(*(live[i][1] for i in bucket))
         top = dims[symbol].to_sympy() - 1
         if not bucket:
@@ -2890,10 +2900,13 @@ def _sum_out(
         deferred -= touched
         for i in bucket:
             _expr, symbols = live.pop(i)
+            clans[clan_of[i]].discard(i)
             for other in symbols - {symbol}:
                 where[other].discard(i)
         for group in _symbol_groups(sp.Mul.make_args(_parity_pair(closed))):
-            add(sp.Mul(*group))
+            clan = serial
+            for factor in group:
+                add(factor, clan)
         for other in touched - {symbol}:
             widths[other] = width(other)
     return Scalar(head * sp.Mul(*(expr for expr, _symbols in live.values()))).simplify(
