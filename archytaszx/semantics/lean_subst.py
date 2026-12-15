@@ -456,7 +456,7 @@ def _dmd(q: bool, e: Ex, k: int, d: Callable[[int], int]) -> Ex:
     if 0 < k and ub(e, d) < k:
         return ("c", 0) if q else e
     if e[0] == "add" and e[1][0] == "mul" and e[1][1] == k and 0 < k and ub(e[2], d) < k:
-        return e[1][2] if q else e[2]
+        return tuple(e[1][2]) if q else tuple(e[2])
     return ("div", e, k) if q else ("mod", e, k)
 
 
