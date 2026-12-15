@@ -43,6 +43,8 @@ X_COMBO_MIN = 50_000
 # Residue elimination entry sums above which a plan with shift steps on every shift X node is tried.
 XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
+FRESH_RUN_STEPS = 16
+"""`RUN_STEPS` under `FRESH_COUNTS`."""
 ERASE_CHAIN = 32
 """Erasures written against an earlier node or label list before a list is written in full."""
 LEAF_WALK_MIN = 1 << 18
@@ -1116,13 +1118,14 @@ ONE_SEG = ("G", "GN", "XF", "Z", "DM", "XA")
 
 def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int, int]]:
     """The steps as ranges ``(a, b)``: with ``pinned`` the runs of at most `RUN_STEPS` delta and
-    X steps between geometric steps, else one step each."""
+    X steps between geometric steps (`FRESH_RUN_STEPS` under `FRESH_COUNTS`), else one step each."""
     out: list[tuple[int, int]] = []
+    cap = FRESH_RUN_STEPS if FRESH_COUNTS.get() else RUN_STEPS
     k = 0
     while k < len(steps):
         b = k + 1
         if pinned and steps[k][0] not in ONE_SEG:
-            while b < len(steps) and steps[b][0] not in ONE_SEG and b - k < RUN_STEPS:
+            while b < len(steps) and steps[b][0] not in ONE_SEG and b - k < cap:
                 b += 1
         out.append((k, b))
         k = b
