@@ -47,8 +47,8 @@ RUN_STEPS = 64
 ERASE_CHAIN = 32
 """Erasures written against an earlier node or label list before a list is written in full."""
 BS_SET_STATES = 512
-"""States of a plan from which delta steps are written by `sym_dstepE` and state definitions
-as `noncomputable def`."""
+"""States of a plan from which delta steps are written by `sym_dstepE` with the state equation
+by `rfl`, and state definitions as `noncomputable def`."""
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
@@ -1361,7 +1361,7 @@ def sym_decls(
                 f"  {'sym_dstepE' if erased else 'sym_dstep'} {shape} {M} Pt Ct {p} {w} "
                 f"{unbnd} {tag}R{k} {tag}R{k + 1} "
                 f"{tag}s{k} {tag}s{k + 1} {l} {stext} {text(e)} σ0 {tag}hU "
-                f"(by decide +kernel) (by decide +kernel) (by decide +kernel)"
+                f"(by decide +kernel) (by decide +kernel) {'rfl' if big else '(by decide +kernel)'}"
             )
             links.append(f"{tag}t{k}")
         elif step[0] in ("X", "XB"):
