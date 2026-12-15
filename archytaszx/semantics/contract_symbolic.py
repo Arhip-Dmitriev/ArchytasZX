@@ -2769,6 +2769,11 @@ def _parity_pair(expr: sp.Expr) -> sp.Expr:
     return cast(sp.Expr, 2 * first * ModDelta(turns, 2))
 
 
+def _summed_partner(factor: sp.Expr, dims: Mapping[sp.Symbol, Dim]) -> bool:
+    """True when ``factor`` is not a ModDelta and holds a symbol of ``dims``."""
+    return not isinstance(factor, ModDelta) and any(s in dims for s in factor.free_symbols)
+
+
 def _symbol_groups(factors: Sequence[sp.Expr]) -> list[list[sp.Expr]]:
     """``factors`` split into groups: each ModDelta factor with every factor sharing a free
     symbol with it (deltas sharing a symbol in one group), every other factor alone;
@@ -2816,8 +2821,9 @@ def _sum_out(
 ) -> Scalar:
     """``head`` times the product of ``parts`` summed over ``summed``, simplified: at concrete
     dimensions one index at a time over only the parts it occurs in (with their
-    :func:`_symbol_groups` group when one holds a ModDelta), the index whose groups carry the
-    fewest other summed indices first, each partial sum simplified with the
+    :func:`_symbol_groups` group when one holds a ModDelta and the group holds a non-ModDelta
+    factor in a summed index), the index whose groups carry the fewest other summed indices
+    first, each partial sum simplified with the
     ``boundary`` indices and the summed indices still open sized; otherwise one nested sum
     simplified once, or index by index as at concrete dimensions over more than
     :data:`_NESTED_INDICES` indices; raises SymbolicContractionUnsupportedError at concrete
@@ -2904,7 +2910,7 @@ def _sum_out(
             for other in symbols - {symbol}:
                 where[other].discard(i)
         for group in _symbol_groups(sp.Mul.make_args(_parity_pair(closed))):
-            clan = serial
+            clan = serial if any(_summed_partner(f, dims) for f in group) else None
             for factor in group:
                 add(factor, clan)
         for other in touched - {symbol}:
