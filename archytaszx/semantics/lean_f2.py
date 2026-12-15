@@ -195,9 +195,8 @@ def red_r(rows: Sequence[int], m: int) -> int:
     return m
 
 
-def canon_q(t: QTm) -> QTm | None:
-    """``canonQ``: reduced echelon deltas, sorted; phases reduced, cleaned and sorted."""
-    q, k, dels, phs = t
+def ech_r(dels: Sequence[int]) -> list[int] | None:
+    """``echR``: the rows in reduced echelon form, in its order; None when inconsistent."""
     rows: list[int] = []
     for a in reversed(dels):
         a2 = red_r(rows, a)
@@ -207,6 +206,22 @@ def canon_q(t: QTm) -> QTm | None:
             return None
         p = piv(a2)
         rows = [a2, *(r ^ a2 if tb(r, p) else r for r in rows)]
+    return rows
+
+
+def piv_rows(t: QTm | None) -> list[tuple[int, int]]:
+    """The hint ``P`` of ``canonQ``: each row of ``echR`` with its pivot; empty for no rows."""
+    rows = None if t is None else ech_r(t[2])
+    return [] if rows is None else [(piv(r), r) for r in rows]
+
+
+def canon_q(t: QTm) -> QTm | None:
+    """``canonQ``: reduced echelon deltas, sorted; phases reduced, cleaned and sorted."""
+    q, k, dels, phs = t
+    got = ech_r(dels)
+    if got is None:
+        return None
+    rows = got
     neg = 0
     kept: list[tuple[int, int]] = []
     for u, w in reversed(phs):

@@ -959,8 +959,13 @@ theorem eval_q (E : Env) (hdim : E.dimv 0 = 2) (hph : ∀ ph j, E.phase ph j = 0
 
 /-! ## Canonical forms -/
 
-/-- A row's pivot: its top bit. -/
-def piv (r : ℕ) : ℕ := Nat.log2 r
+/-- The largest `a + j`, `j < 2 ^ k`, with `r >>> (a + j) ≠ 0`, by halving steps; `a` when none. -/
+def pivGo (r : ℕ) : ℕ → ℕ → ℕ
+  | 0, a => a
+  | k + 1, a => withNat (if r >>> (a + 2 ^ k) = 0 then a else a + 2 ^ k) (pivGo r k)
+
+/-- A row's pivot: its top bit; the 20 halving steps are exact for rows under `2 ^ 2 ^ 20`. -/
+def piv (r : ℕ) : ℕ := pivGo r 20 0
 
 /-- `m` with each row of `R` added where `m` holds its pivot. -/
 def redR : List ℕ → ℕ → ℕ
@@ -1051,10 +1056,25 @@ theorem echR_ok (ν : ℕ → ZMod 2) : ∀ ds : List ℕ, dval ν ds = odv ν (
     | none => rw [h] at ih; rw [ih]; simp
     | some R => rw [h] at ih; rw [ih, odv_some, Option.bind_some]; exact insR_ok ν R a
 
-/-- A phase with its forms reduced by the rows `R` and ordered. -/
-def redP (R : List ℕ) (p : ℕ × ℕ) : ℕ × ℕ :=
-  let u := redR R p.1
-  let w := redR R p.2
+/-- `m` with each row `q.2` of `R` added where `m` holds the bit `q.1`. -/
+def redRP : List (ℕ × ℕ) → ℕ → ℕ
+  | [], m => m
+  | q :: R, m => withNat (if m.testBit q.1 then m ^^^ q.2 else m) (redRP R)
+
+theorem redRP_par (ν : ℕ → ZMod 2) : ∀ (R : List (ℕ × ℕ)) (m : ℕ), (∀ q ∈ R, par ν q.2 = 0) →
+    par ν (redRP R m) = par ν m
+  | [], _, _ => rfl
+  | q :: R, m, h => by
+    rw [redRP, withNat_eq]
+    rw [redRP_par ν R _ (fun q' hq' => h q' (List.mem_cons_of_mem _ hq'))]
+    split_ifs
+    · rw [par_xor, h q List.mem_cons_self, add_zero]
+    · rfl
+
+/-- A phase with its forms reduced by the pivoted rows `R` and ordered. -/
+def redP (R : List (ℕ × ℕ)) (p : ℕ × ℕ) : ℕ × ℕ :=
+  let u := redRP R p.1
+  let w := redRP R p.2
   if u ≤ w then (u, w) else (w, u)
 
 /-- The reduced phases without those of value `1`, and the number of value `-1`. -/
@@ -1080,24 +1100,37 @@ theorem cleanP_ok (ν : ℕ → ZMod 2) : ∀ ps : List (ℕ × ℕ),
 /-- Lexicographic order on pairs. -/
 def pLe (a b : ℕ × ℕ) : Bool := a.1 < b.1 || (a.1 == b.1 && a.2 ≤ b.2)
 
-/-- The canonical term: deltas in reduced echelon form sorted, phases reduced by them,
-cleaned and sorted. -/
-def canonQ (t : QTm) : Option QTm :=
+/-- The rows `R` with their pivots: `P` when its rows are `R`, else computed; the pivots of `P`
+are not checked, and `canonQ_ok` holds for every `P`. -/
+def pivRows (P : List (ℕ × ℕ)) (R : List ℕ) : List (ℕ × ℕ) :=
+  if R = P.map Prod.snd then P else R.map fun r => (piv r, r)
+
+theorem pivRows_snd (P : List (ℕ × ℕ)) (R : List ℕ) : (pivRows P R).map Prod.snd = R := by
+  unfold pivRows
+  split_ifs with h
+  · exact h.symm
+  · rw [List.map_map]; exact List.map_id' _
+
+/-- The canonical term, the pivoted rows `P` a hint: deltas in reduced echelon form sorted,
+phases reduced by them, cleaned and sorted. -/
+def canonQ (P : List (ℕ × ℕ)) (t : QTm) : Option QTm :=
   (echR t.dels).map fun R =>
-    let c := cleanP (t.phs.map (redP R))
-    ⟨if c.1 % 2 = 0 then t.q else -t.q, t.k, R.insertionSort (· ≥ ·),
+    let RP := pivRows P R
+    let c := cleanP (t.phs.map (redP RP))
+    ⟨if c.1 % 2 = 0 then t.q else -t.q, t.k, (RP.map Prod.snd).insertionSort (· ≥ ·),
       c.2.insertionSort fun a b => pLe a b = true⟩
 
-theorem redP_val (ν : ℕ → ZMod 2) (R : List ℕ) (hR : ∀ r ∈ R, par ν r = 0) (p : ℕ × ℕ) :
-    par ν (redP R p).1 * par ν (redP R p).2 = par ν p.1 * par ν p.2 := by
+theorem redP_val (ν : ℕ → ZMod 2) (R : List (ℕ × ℕ)) (hR : ∀ q ∈ R, par ν q.2 = 0)
+    (p : ℕ × ℕ) : par ν (redP R p).1 * par ν (redP R p).2 = par ν p.1 * par ν p.2 := by
   unfold redP
   simp only
   split_ifs
-  · simp [redR_par ν R _ hR]
-  · simp only [redR_par ν R _ hR]; ring
+  · simp [redRP_par ν R _ hR]
+  · simp only [redRP_par ν R _ hR]; ring
 
 
-theorem canonQ_ok (ν : ℕ → ZMod 2) (t : QTm) : t.val ν = oval (canonQ t) ν := by
+theorem canonQ_ok (ν : ℕ → ZMod 2) (P : List (ℕ × ℕ)) (t : QTm) :
+    t.val ν = oval (canonQ P t) ν := by
   unfold canonQ
   have he := echR_ok ν t.dels
   cases h : echR t.dels with
@@ -1106,15 +1139,19 @@ theorem canonQ_ok (ν : ℕ → ZMod 2) (t : QTm) : t.val ν = oval (canonQ t) �
     rw [h, odv_some] at he
     rw [Option.map_some, oval_some]
     simp only [QTm.val]
-    rw [dval_perm ν (List.perm_insertionSort _ R), pval_perm ν (List.perm_insertionSort _ _), he]
+    rw [dval_perm ν (List.perm_insertionSort _ _), pval_perm ν (List.perm_insertionSort _ _),
+      pivRows_snd, he]
     by_cases hR : ∀ r ∈ R, par ν r = 0
-    · have hp : pval ν t.phs = pval ν (t.phs.map (redP R)) := by
+    · have hR' : ∀ q ∈ pivRows P R, par ν q.2 = 0 := fun q hq =>
+        hR q.2 (pivRows_snd P R ▸ List.mem_map_of_mem hq)
+      have hp : pval ν t.phs = pval ν (t.phs.map (redP (pivRows P R))) := by
         unfold pval
         rw [List.map_map]
         congr 1
-        exact List.map_congr_left fun p _ => by simp only [Function.comp_def, redP_val ν R hR p]
-      rw [hp, cleanP_ok ν (t.phs.map (redP R))]
-      rcases Nat.even_or_odd (cleanP (t.phs.map (redP R))).1 with he' | he'
+        exact List.map_congr_left fun p _ => by
+          simp only [Function.comp_def, redP_val ν _ hR' p]
+      rw [hp, cleanP_ok ν (t.phs.map (redP (pivRows P R)))]
+      rcases Nat.even_or_odd (cleanP (t.phs.map (redP (pivRows P R)))).1 with he' | he'
       · rw [he'.neg_one_pow, if_pos (Nat.even_iff.1 he')]; ring
       · rw [he'.neg_one_pow, if_neg (by have := Nat.odd_iff.1 he'; omega)]; push_cast; ring
     · have h0 : dval ν R = 0 := by rw [dval_eq, if_neg hR]
@@ -1147,25 +1184,27 @@ theorem scalEq_ok (A0 A1 e : ℤ) (h : scalEq A0 A1 e = true) : (A0 : ℂ) * rt 
     field_simp
 
 /-- The two final terms are equal after their scalars `a / b √2^K`: both zero, or the same
-canonical factors and equal coefficients. -/
-def cmpQ (a0 : ℤ) (b0 : ℕ) (K0 : ℤ) (a1 : ℤ) (b1 : ℕ) (K1 : ℤ) (t0 t1 : Option QTm) : Bool :=
+canonical factors and equal coefficients; `P0`, `P1` the pivoted-row hints. -/
+def cmpQ (a0 : ℤ) (b0 : ℕ) (K0 : ℤ) (a1 : ℤ) (b1 : ℕ) (K1 : ℤ) (P0 P1 : List (ℕ × ℕ))
+    (t0 t1 : Option QTm) : Bool :=
   b0 != 0 && b1 != 0 &&
-  match t0.bind canonQ, t1.bind canonQ with
+  match t0.bind (canonQ P0), t1.bind (canonQ P1) with
   | none, none => true
   | some u0, some u1 =>
     u0.dels == u1.dels && u0.phs == u1.phs &&
       scalEq (a0 * u0.q * b1) (a1 * u1.q * b0) ((K0 + u0.k) - (K1 + u1.k))
   | _, _ => false
 
-theorem oval_bind_canon (t : Option QTm) (ν : ℕ → ZMod 2) : oval (t.bind canonQ) ν = oval t ν := by
+theorem oval_bind_canon (P : List (ℕ × ℕ)) (t : Option QTm) (ν : ℕ → ZMod 2) :
+    oval (t.bind (canonQ P)) ν = oval t ν := by
   cases t with
   | none => rfl
-  | some t => rw [Option.bind_some, oval_some]; exact (canonQ_ok ν t).symm
+  | some t => rw [Option.bind_some, oval_some]; exact (canonQ_ok ν P t).symm
 
-theorem cmpQ_ok (a0 : ℤ) (b0 : ℕ) (K0 : ℤ) (a1 : ℤ) (b1 : ℕ) (K1 : ℤ) (t0 t1 : Option QTm)
-    (h : cmpQ a0 b0 K0 a1 b1 K1 t0 t1 = true) (ν : ℕ → ZMod 2) :
+theorem cmpQ_ok (a0 : ℤ) (b0 : ℕ) (K0 : ℤ) (a1 : ℤ) (b1 : ℕ) (K1 : ℤ) (P0 P1 : List (ℕ × ℕ))
+    (t0 t1 : Option QTm) (h : cmpQ a0 b0 K0 a1 b1 K1 P0 P1 t0 t1 = true) (ν : ℕ → ZMod 2) :
     (a0 : ℂ) / b0 * rt 2 ^ K0 * oval t0 ν = (a1 : ℂ) / b1 * rt 2 ^ K1 * oval t1 ν := by
-  rw [← oval_bind_canon t0, ← oval_bind_canon t1]
+  rw [← oval_bind_canon P0 t0, ← oval_bind_canon P1 t1]
   unfold cmpQ at h
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
   obtain ⟨⟨hb0, hb1⟩, h⟩ := h
@@ -1199,10 +1238,10 @@ theorem cmpQ_ok (a0 : ℤ) (b0 : ℕ) (K0 : ℤ) (a1 : ℤ) (b1 : ℕ) (K1 : ℤ
 
 /-- The check `equal_q` reads: both networks run to their final terms, equal after the scalars. -/
 def qCheck (N0 N1 : Net) (H0 H1 : List (List ℕ)) (s0 s1 : St) (a0 : ℤ) (b0 : ℕ) (K0 : ℤ)
-    (a1 : ℤ) (b1 : ℕ) (K1 : ℤ) : Bool :=
+    (a1 : ℤ) (b1 : ℕ) (K1 : ℤ) (P0 P1 : List (ℕ × ℕ)) : Bool :=
   N0.bnd.isPerm N1.bnd && netQ N0 H0 && netQ N1 H1 &&
     match finQ N0 s0, finQ N1 s1 with
-    | some t0, some t1 => cmpQ a0 b0 K0 a1 b1 K1 t0 t1
+    | some t0, some t1 => cmpQ a0 b0 K0 a1 b1 K1 P0 P1 t0 t1
     | _, _ => false
 
 /-- The empty sum. -/
@@ -1211,9 +1250,10 @@ def st0 : St := (0, some ⟨1, 0, [], []⟩)
 theorem equal_q (E : Env) (hdim : E.dimv 0 = 2) (hph : ∀ ph j, E.phase ph j = 0)
     (hL : E.labs.all (fun p => p.2 == 0) = true) (N0 N1 : Net) (v0 v1 : Bool)
     (H0 H1 : List (List ℕ)) (s0 s1 : St) (a0 : ℤ) (b0 : ℕ) (K0 : ℤ) (a1 : ℤ) (b1 : ℕ) (K1 : ℤ)
+    (P0 P1 : List (ℕ × ℕ))
     (hr0 : runQ (maskL N0.int) ((ordQ v0 N0).zip H0) st0 = some s0)
     (hr1 : runQ (maskL N1.int) ((ordQ v1 N1).zip H1) st0 = some s1)
-    (h : qCheck N0 N1 H0 H1 s0 s1 a0 b0 K0 a1 b1 K1 = true) :
+    (h : qCheck N0 N1 H0 H1 s0 s1 a0 b0 K0 a1 b1 K1 P0 P1 = true) :
     Equal E ((a0 : ℂ) / b0 * rt 2 ^ K0) N0 ((a1 : ℂ) / b1 * rt 2 ^ K1) N1 := by
   unfold qCheck at h
   simp only [Bool.and_eq_true] at h
@@ -1224,7 +1264,7 @@ theorem equal_q (E : Env) (hdim : E.dimv 0 = 2) (hph : ∀ ph j, E.phase ph j = 
     have hσ1 : InRange E N1.bnd σ := hσ.perm (List.isPerm_iff.1 hp)
     rw [eval_q E hdim hph hL N0 v0 H0 s0 t0 hc0 hr0 hf0 σ hσ,
       eval_q E hdim hph hL N1 v1 H1 s1 t1 hc1 hr1 hf1 σ hσ1]
-    exact cmpQ_ok a0 b0 K0 a1 b1 K1 t0 t1 h _
+    exact cmpQ_ok a0 b0 K0 a1 b1 K1 P0 P1 t0 t1 h _
   · simp at h
 
 end SymF2
