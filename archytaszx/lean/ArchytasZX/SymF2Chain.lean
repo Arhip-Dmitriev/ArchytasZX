@@ -17,6 +17,10 @@ composes the blocks into `n : runQ IM R st0 = some n_fin`.
 namespace ArchytasZX
 namespace SymF2
 
+theorem runQ_app (IM : ℕ) (a b : List (Node × List ℕ)) (s s' : St)
+    (h : runQ IM a s = some s') : runQ IM (a ++ b) s = runQ IM b s' := by
+  rw [runQ_append, h]; rfl
+
 section Chain
 
 open Lean Meta Elab Command
@@ -46,8 +50,27 @@ def qStE (s : St) : Expr :=
           (qListE nat (t.dels.map mkRawNatLit)) (qListE pairT (t.phs.map pair)))
   mkApp4 (mkConst ``Prod.mk [Level.zero, Level.zero]) nat oT (mkRawNatLit s.1) t
 
-/-- The states after each block of `runQ IM` over `R` from `st0`, the blocks' sizes `ks`. -/
-unsafe def qStatesImpl (IM : ℕ) (ks : List ℕ) (R : Expr) : MetaM (Array St) := do
+/-- A literal of kind `Z`, `X` or `F`. -/
+def qKindE : Kind → Option Expr
+  | .Z => some (mkConst ``Kind.Z)
+  | .X => some (mkConst ``Kind.X)
+  | .F => some (mkConst ``Kind.F)
+  | _ => none
+
+/-- A step literal of raw numerals. -/
+def qStepE (p : Node × List ℕ) : Option Expr := do
+  let nat := mkConst ``Nat
+  let nats := fun (xs : List ℕ) => qListE nat (xs.map mkRawNatLit)
+  let n := p.1
+  let nE := mkAppN (mkConst ``Node.mk) #[← qKindE n.kind, nats n.outs, nats n.ins,
+    mkRawNatLit n.dim, mkRawNatLit n.ph]
+  return mkApp4 (mkConst ``Prod.mk [Level.zero, Level.zero]) (mkConst ``Node)
+    (mkApp (mkConst ``List [Level.zero]) nat) nE (nats p.2)
+
+/-- The states after each block of `runQ IM` over `R` from `st0`, the blocks' sizes `ks`, with
+each block's steps. -/
+unsafe def qStatesImpl (IM : ℕ) (ks : List ℕ) (R : Expr) :
+    MetaM (Array (St × List (Node × List ℕ))) := do
   let stepT := mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Node)
     (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat))
   let l ← evalExpr (List (Node × List ℕ)) (mkApp (mkConst ``List [Level.zero]) stepT) R
@@ -58,13 +81,14 @@ unsafe def qStatesImpl (IM : ℕ) (ks : List ℕ) (R : Expr) : MetaM (Array St) 
     match runQ IM (rest.take k) cur with
     | some s => cur := s
     | none => throwError "qchain: a block of steps fails"
-    out := out.push cur
+    out := out.push (cur, rest.take k)
     rest := rest.drop k
   unless rest.isEmpty do throwError "qchain: the blocks do not cover the steps"
   return out
 
 @[implemented_by qStatesImpl]
-def qStates (_IM : ℕ) (_ks : List ℕ) (_R : Expr) : MetaM (Array St) := pure #[]
+def qStates (_IM : ℕ) (_ks : List ℕ) (_R : Expr) :
+    MetaM (Array (St × List (Node × List ℕ))) := pure #[]
 
 /-- A number's value. -/
 unsafe def qNatImpl (e : Expr) : MetaM ℕ := evalExpr ℕ (mkConst ``Nat) e
@@ -84,8 +108,9 @@ def qAddThm (n : Name) (type value : Expr) : MetaM Unit :=
   withOptions (fun o => o.setBool `Elab.async false) do
     addDecl (.thmDecl { name := n, levelParams := [], type, value })
 
-/-- `n : runQ IM R st0 = some n_fin`, through a literal state `n_s<i+1>` after block `i` of
-steps, the blocks' sizes the list `ks`, block `i` a theorem `n_h<i>` proved by `decide`. -/
+/-- `n : runQ IM R st0 = some n_fin`, through the literal steps `n_b<i>` of block `i`, with
+`n_r : R = n_b0 ++ (n_b1 ++ ...)`, and a literal state `n_s<i+1>` after block `i`, the blocks'
+sizes the list `ks`, block `i` a theorem `n_h<i>` proved by `decide`. -/
 elab "qchain " n:ident im:ident r:ident ks:ident : command =>
   liftTermElabM do
     let imE := mkConst (← resolveGlobalConstNoOverload im)
@@ -100,27 +125,32 @@ elab "qchain " n:ident im:ident r:ident ks:ident : command =>
     let runE := fun R s => mkApp3 (mkConst ``runQ) imE R s
     let stepT := mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Node)
       (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat))
-    let dropE := fun (i : ℕ) => mkApp3 (mkConst ``List.drop [Level.zero]) stepT (mkNatLit i) rE
-    let takeE := fun (i : ℕ) (R : Expr) => mkApp3 (mkConst ``List.take [Level.zero]) stepT (mkNatLit i) R
-    let mut prev := mkConst ``st0
-    let mut pf ← mkEqRefl (runE rE prev)
-    let mut i := 0
+    let lT := mkApp (mkConst ``List [Level.zero]) stepT
+    let appE := fun a b => mkApp3 (mkConst ``List.append [Level.zero]) stepT a b
+    let mut bs : Array Expr := #[]
     for j in [0:vals.size] do
-      let k := sizes.getD j 0
+      let bn := name s!"_b{j}"
+      let some steps := vals[j]!.2.mapM qStepE | throwError "qchain: a node of kind not Z, X or F"
+      addDecl (.defnDecl (mkDefinitionValEx bn [] lT (qListE stepT steps) .abbrev .safe [bn]))
+      bs := bs.push (mkConst bn)
+    let rests := bs.foldr (fun b acc => appE b acc.head! :: acc)
+      [mkApp (mkConst ``List.nil [Level.zero]) stepT]
+    let rn := name "_r"
+    let rT ← mkEq rE rests.head!
+    qAddThm rn rT (← mkDecideProof rT)
+    let mut pf ← mkCongrArg (.lam `R lT (runE (.bvar 0) (mkConst ``st0)) .default) (mkConst rn)
+    let mut prev := mkConst ``st0
+    for j in [0:vals.size] do
       let sn := name s!"_s{j + 1}"
-      addDecl (.defnDecl (mkDefinitionValEx sn [] stT (qStE vals[j]!) .abbrev .safe [sn]))
+      addDecl (.defnDecl (mkDefinitionValEx sn [] stT (qStE vals[j]!.1) .abbrev .safe [sn]))
       let cur := mkConst sn
-      let hT ← mkEq (runE (takeE k (dropE i)) prev) (someE cur)
+      let hT ← mkEq (runE bs[j]! prev) (someE cur)
       let hn := name s!"_h{j}"
       qAddThm hn hT (← mkDecideProof hT)
-      let seg := mkAppN (mkConst ``runQ_seg) #[imE, rE, mkNatLit i, mkNatLit k, mkNatLit (i + k),
-        prev, cur, ← mkEqRefl (mkNatLit (i + k)), mkConst hn]
+      let seg := mkAppN (mkConst ``runQ_app) #[imE, bs[j]!, rests[j + 1]!, prev, cur, mkConst hn]
       pf ← mkEqTrans pf seg
       prev := cur
-      i := i + k
-    let lenT ← mkAppM ``LE.le #[← mkAppM ``List.length #[rE], mkNatLit i]
-    let endP := mkAppN (mkConst ``runQ_end) #[imE, rE, mkNatLit i, prev, ← mkDecideProof lenT]
-    pf ← mkEqTrans pf endP
+    pf ← mkEqTrans pf (← mkEqRefl (someE prev))
     let fin := name "_fin"
     addDecl (.defnDecl (mkDefinitionValEx fin [] stT prev .abbrev .safe [fin]))
     qAddThm base (← mkEq (runE rE (mkConst ``st0)) (someE (mkConst fin))) pf
