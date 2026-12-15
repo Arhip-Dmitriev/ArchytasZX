@@ -971,26 +971,46 @@ def _pin_residues(term: sp.Expr, ranges: Mapping[sp.Symbol, sp.Expr]) -> sp.Expr
     if not atoms:
         return term
     deltas = [d for d in map(_delta_base, sp.Mul.make_args(term)) if d is not None]
+    forms = []
+    for d in deltas:
+        form = _linear_form(d.args[0])
+        constant = None if form is None else _affine_constant(d.args[0], form)
+        forms.append((d.args[0], d.args[1], form, constant))
+    sizes: dict[tuple[sp.Symbol, sp.Expr], bool] = {}
     mapping: dict[sp.Expr, sp.Expr] = {}
     for atom in atoms:
         x, m = atom.args
         concrete = m.is_Integer
         modulus = int(m) if concrete else 0
-        for d in deltas:
-            frequency, big = d.args
+        xform = _affine_form(x) if concrete else None
+        for frequency, big, form, constant in forms:
             if concrete and (not big.is_Integer or int(big) % modulus):
                 continue
             if not concrete and big != m:
                 continue
-            form = _linear_form(frequency)
             if form is None:
                 continue
             for var, coefficient in sorted(form.items(), key=lambda item: str(item[0].name)):
                 size = ranges.get(var)
-                if var in bound or size is None or sp.expand(size - m) != 0:
+                if var in bound or size is None:
+                    continue
+                if (var, m) not in sizes:
+                    sizes[var, m] = sp.expand(size - m) == 0
+                if not sizes[var, m]:
                     continue
                 sign = _unit_sign(sp.Integer(coefficient), m)
                 if sign is None:
+                    continue
+                if xform is not None and constant is not None:
+                    xs, xc = xform
+                    gaps = {v: -sign * c for v, c in form.items() if v != var}
+                    for v, c in xs.items():
+                        gaps[v] = gaps.get(v, 0) - c
+                    if (-sign * constant - xc) % modulus == 0 and all(
+                        c % modulus == 0 for c in gaps.values()
+                    ):
+                        mapping[atom] = var
+                        break
                     continue
                 rest = sp.expand(frequency - coefficient * var)
                 gap = sp.expand(-sign * rest - x)
@@ -1000,6 +1020,23 @@ def _pin_residues(term: sp.Expr, ranges: Mapping[sp.Symbol, sp.Expr]) -> sp.Expr
             if atom in mapping:
                 break
     return cast(sp.Expr, term.xreplace(mapping)) if mapping else term
+
+
+def _affine_constant(expr: sp.Expr, form: Mapping[sp.Symbol, int]) -> int | None:
+    """``k`` with ``expr == sum(form[v]*v) + k`` for the :func:`_linear_form` ``form`` of
+    ``expr``, when ``k`` is an integer, else None."""
+    constant = sp.sympify(expr.xreplace({v: sp.Integer(0) for v in form}))
+    return int(constant) if constant.is_Integer else None
+
+
+def _affine_form(expr: sp.Expr) -> tuple[dict[sp.Symbol, int], int] | None:
+    """``(form, k)`` with ``expr == sum(form[v]*v) + k``, integer coefficients over integer
+    symbols, or None."""
+    form = _linear_form(expr)
+    if form is None:
+        return None
+    constant = _affine_constant(expr, form)
+    return None if constant is None else (form, constant)
 
 
 def _rename_indices(expr: sp.Expr) -> sp.Expr:
