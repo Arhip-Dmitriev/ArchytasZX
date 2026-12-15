@@ -46,6 +46,7 @@ XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
 ERASE_CHAIN = 32
 """Erasures written against an earlier node or label list before a list is written in full."""
+_GP = __import__("os").environ.get("AZX_GP") == "1"
 BS_SET_STATES = 512
 """States of a plan from which delta steps are written by `sym_dstepE` with the state equation
 by `rfl`, and state definitions as `noncomputable def`."""
@@ -487,6 +488,35 @@ def _fleg(st: State, net: LNet, i: int, l: int) -> Ex | None:
     return None
 
 
+def _lread(n: int, l: int, e: Ex) -> bool | None:
+    """Mirror of `lread`."""
+    if e[0] == "v":
+        return False if e[1] == l else None
+    if e[0] == "mod" and e[2] == n:
+        return _lread(n, l, e[1])
+    if e[0] == "neg" and e[2] == n:
+        r = _lread(n, l, e[1])
+        return None if r is None else not r
+    return None
+
+
+def _ctaut(q: tuple[int, Ex]) -> bool:
+    """Mirror of `ctaut`."""
+    e = q[1]
+    if e[0] != "add":
+        return False
+    a, b = (e[1], e[2]) if e[1][0] == "neg" else (e[2], e[1])
+    return a[0] == "neg" and a[2] > 0 and q[0] > 0 and a[2] % q[0] == 0 and a[1] == b
+
+
+def _fside(n: int, l: int, a: Ex, b: Ex) -> Ex | None:
+    """Mirror of `fside`."""
+    r = _lread(n, l, a)
+    if r is None or l in vars_(b):
+        return None
+    return ("neg", b, n) if r else b
+
+
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """The substitution contraction of ``net`` at the boundary assignment ``sigma``, its residue
     entries counted from 0 under `FRESH_COUNTS`; when a residue table is too large, again with an
@@ -810,10 +840,158 @@ def _sym_plan(
                     return ("GN", l, fs, zs, [i for i in s.ns if i not in ms], xs)
         return None
 
+    def gphase(s: State) -> tuple[Any, ...] | None:
+        mens: dict[int, list[int]] = {}
+        for i in s.ns:
+            for v in dict.fromkeys(v for x in _legs(net, i) for v in vars_(s.texpr(x))):
+                mens.setdefault(v, []).append(i)
+        cvars = {v for q in s.cs if not _ctaut(q) for v in vars_(q[1])}
+        fr = set(free)
+        for l in free:
+            ms = mens.get(l, [])
+            if s.bound(l) or len(ms) < 3 or l in cvars:
+                continue
+            n = d(l)
+            if n <= 0 or m % n:
+                continue
+
+            def inb(e: Ex, l: int = l) -> bool:
+                return all(v != l and (v in bset or v in fr) for v in vars_(e))
+
+            fs: list[int] = []
+            fx: list[Ex] = []
+            zs1: list[int] = []
+            grp: dict[Ex, list[Any]] = {}
+            ok = True
+            for i in ms:
+                node = net.nodes[i]
+                h = _head(node.kind)
+                legs = _legs(net, i)
+                if h == "F" and len(node.outs) == 1 and len(node.ins) == 1:
+                    eo, ei = s.texpr(node.outs[0]), s.texpr(node.ins[0])
+                    x = _fside(n, l, eo, ei)
+                    x = x if x is not None else _fside(n, l, ei, eo)
+                    if x is None or dimv(node.dim) != n:
+                        ok = False
+                        break
+                    fs.append(i)
+                    fx.append(x)
+                elif (
+                    h == "Z"
+                    and len(node.outs) == 1
+                    and len(node.ins) == 1
+                    and dimv(node.dim) == n
+                    and _lread(n, l, s.texpr(node.outs[0])) is False
+                    and _lread(n, l, s.texpr(node.ins[0])) is False
+                ):
+                    tz = [refuter.P(node.ph, k)[0] % m for k in range(n)]
+                    a_ = next(
+                        (
+                            a
+                            for a in range(n)
+                            if all(t == m // n * (k * a) % m for k, t in enumerate(tz))
+                        ),
+                        None,
+                    )
+                    if a_ is None:
+                        ok = False
+                        break
+                    fs.append(i)
+                    fx.append(("c", a_))
+                elif h == "Z" and len(legs) == 1:
+                    e = s.texpr(legs[0])
+                    dz = dimv(node.dim)
+                    if not (
+                        all(v in bset or v in fr for v in vars_(e))
+                        and ub(e, d) < dz
+                        and all(refuter.P(node.ph, k)[0] == 0 for k in range(dz))
+                    ):
+                        ok = False
+                        break
+                    zs1.append(i)
+                elif h in ("B", "Z", "S") and len(legs) == 3 - (h == "Z"):
+                    key = s.texpr(node.outs[0] if h != "S" else node.ins[0])
+                    g = grp.setdefault(key, [None, None, None])
+                    j = "BZS".index(h)
+                    if g[j] is not None:
+                        ok = False
+                        break
+                    g[j] = i
+                else:
+                    ok = False
+                    break
+            if not ok or not grp:
+                continue
+            gs: list[tuple[int, int, int, bool]] = []
+            for key, (ib, iz, is_) in grp.items():
+                if ib is None or iz is None or is_ is None:
+                    ok = False
+                    break
+                nb, nz, ns_ = net.nodes[ib], net.nodes[iz], net.nodes[is_]
+                if len(nb.outs) != 1 or len(nb.ins) != 2 or len(nz.outs) != 1:
+                    ok = False
+                    break
+                if len(ns_.outs) != 2 or len(ns_.ins) != 1:
+                    ok = False
+                    break
+                c, r = s.texpr(nb.ins[0]), s.texpr(nb.ins[1])
+                o, r2 = s.texpr(ns_.outs[0]), s.texpr(ns_.outs[1])
+                dz = dimv(nz.dim)
+                tab = [refuter.P(nz.ph, k)[0] % m for k in range(dz)] if dz == 2 * n else []
+                sg = next(
+                    (
+                        g
+                        for g in (False, True)
+                        if tab
+                        and all(
+                            t == m // n * (k % n * (k // n if g else (n - (k // n) % n) % n)) % m
+                            for k, t in enumerate(tab)
+                        )
+                    ),
+                    None,
+                )
+                if (
+                    sg is None
+                    or (dimv(nb.dim), dimv(nb.ph), dimv(ns_.dim), dimv(ns_.ph)) != (2, n, 2, n)
+                    or key != ("add", ("mul", n, c), r)
+                    or s.texpr(nz.ins[0]) != key
+                    or _lread(n, l, r2) is not False
+                    or _lread(n, l, r) is not False
+                    or not (inb(c) and inb(o) and ub(c, d) <= 1 and ub(o, d) <= 1)
+                ):
+                    ok = False
+                    break
+                gs.append((ib, iz, is_, sg))
+            if not ok:
+                continue
+            xs = fx + [
+                s.texpr(net.nodes[ib].ins[0])
+                if sg
+                else ("neg", s.texpr(net.nodes[ib].ins[0]), n)
+                for ib, _, _, sg in gs
+            ]
+            tot: Ex = ("c", 0)
+            for x in reversed(xs):
+                tot = ("add", x, tot)
+            cs_new = [
+                (
+                    2,
+                    (
+                        "add",
+                        s.texpr(net.nodes[b].ins[0]),
+                        ("neg", s.texpr(net.nodes[c].outs[0]), 2),
+                    ),
+                )
+                for b, _, c, _ in gs
+            ]
+            cs_new.append((n, tot))
+            return ("GP", l, ms, [i for i in s.ns if i not in ms], cs_new, fs, zs1, gs, fx)
+        return None
+
     while free and len(steps) < MAX_SYM_STEPS:
         step = (
             delta(st, True) or delta(st, False, True) or geom(st) or xfold(st) or delta(st, False)
-        )
+        ) or (gphase(st) if _GP else None)
         if step is None and xa:
             step = geomn(st)
         if step is None:
@@ -843,6 +1021,8 @@ def _sym_plan(
                 [(nq, lnorm(subst(v, l, e), pu, psig)) for nq, v in st.cs],
                 st.c,
             )
+        elif step[0] == "GP":
+            st = State(list(st.bs), list(step[3]), [*st.cs, *step[4]], st.c * d(l) % p)
         elif step[0] == "GN":
             fsum: Ex = ("c", 0)
             for x in reversed(step[5]):
@@ -1141,7 +1321,7 @@ def _reduce(
     return tuple(scope), tab
 
 
-ONE_SEG = ("G", "GN", "XF", "Z", "DM", "XA")
+ONE_SEG = ("G", "GN", "GP", "XF", "Z", "DM", "XA")
 """Step kinds that are a segment of their own."""
 
 
@@ -1363,7 +1543,7 @@ def sym_decls(
                 f"{tag}k{i} {rest_text(k, rest)} σ0 {tag}hU (by decide +kernel) (by decide +kernel)"
             )
             links.append(f"{tag}t{k}")
-        elif pinned and step[0] not in ("G", "GN", "XF"):
+        elif pinned and step[0] not in ("G", "GN", "GP", "XF"):
             run = ", ".join(_sstep_text(tag, st) for st in plan.steps[k:b])
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
@@ -1403,6 +1583,24 @@ def sym_decls(
                 f"  {lemma} {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} "
                 f"{tag}s{k} {tag}s{k + 1} {tag}k{i} {rest_text(k, rest)} σ0 (by decide +kernel) "
                 f"{zero}(by decide +kernel)"
+            )
+            links.append(f"({tag}t{k} hw)")
+        elif step[0] == "GP":
+            _, l, _, rest, _, fs, zs, gs, xs = step
+            fl = "[" + ", ".join(f"{tag}k{i}" for i in fs) + "]" if fs else "([] : List Node)"
+            zl = "[" + ", ".join(f"{tag}k{i}" for i in zs) + "]" if zs else "([] : List Node)"
+            gl = ", ".join(
+                f"⟨{tag}k{b}, {tag}k{z}, {tag}k{c}, {'true' if sg else 'false'}⟩"
+                for b, z, c, sg in gs
+            )
+            xl = f"[{', '.join(text(x) for x in xs)}]" if xs else "([] : List LX)"
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
+                f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
+                f"  sym_gstepp {shape} {M} Pt Ct {p} {w} hw (by norm_num) {unbnd} {tag}R{k} "
+                f"{tag}R{k + 1} {tag}s{k} {tag}s{k + 1} {l} {fl} {zl} [{gl}] "
+                f"{rest_text(k, rest)} {xl} σ0 {tag}hU (by decide +kernel) (by decide +kernel) "
+                "(by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
         elif step[0] == "GN":

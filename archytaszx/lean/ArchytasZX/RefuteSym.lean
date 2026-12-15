@@ -3301,4 +3301,554 @@ theorem sym_xstepA (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
   subst hst
   exact sumR_congr S.dim R _ _ σ fun τ _ _ => xstepA_pt S M P C p w hw hM st n ns' a h τ
 
+/-! ## Geometric steps over a register under controlled phases -/
+
+/-- `some false` when the expression reads `l` as `j`, `some true` when as `negN n j`, for
+`j < n`. -/
+def lread (n l : ℕ) : LX → Option Bool
+  | .v x => if x = l then some false else none
+  | .mod a k => if k = n then lread n l a else none
+  | .neg a k => if k = n then (lread n l a).map (!·) else none
+  | _ => none
+
+theorem lread_eval (n l : ℕ) (hn : 0 < n) (τ : ℕ → ℕ) (j : ℕ) (hj : j < n) (a : LX) :
+    ∀ b : Bool, lread n l a = some b →
+      a.eval (Function.update τ l j) = if b then negN n j else j := by
+  induction a with
+  | v x =>
+    intro b h
+    simp only [lread] at h
+    split_ifs at h with hx
+    subst hx
+    simp only [Option.some.injEq] at h
+    subst h
+    simp [LX.eval]
+  | mod a k ih =>
+    intro b h
+    simp only [lread] at h
+    split_ifs at h with hk
+    simp only [LX.eval]
+    rw [ih b h, hk]
+    cases b
+    · simpa using Nat.mod_eq_of_lt hj
+    · simpa using Nat.mod_eq_of_lt (negN_lt n j hn)
+  | neg a k ih =>
+    intro b h
+    simp only [lread] at h
+    split_ifs at h with hk
+    obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.1 h
+    simp only [LX.eval]
+    rw [ih b' hb', hk]
+    cases b' <;> simp [negN_negN n j hj]
+  | c _ => intro b h; simp [lread] at h
+  | add _ _ _ _ => intro b h; simp [lread] at h
+  | mul _ _ _ => intro b h; simp [lread] at h
+  | div _ _ _ => intro b h; simp [lread] at h
+
+theorem negN_cast (n a : ℕ) (hn : 0 < n) : ((negN n a : ℕ) : ZMod n) = -(a : ZMod n) := by
+  unfold negN
+  rw [ZMod.natCast_mod, Nat.cast_sub (Nat.mod_lt _ hn).le, ZMod.natCast_self, ZMod.natCast_mod]
+  ring
+
+theorem pow_modN {G : Type*} [Monoid G] (u : G) (n a : ℕ) (h : u ^ n = 1) :
+    u ^ a = u ^ (a % n) := by
+  conv_lhs => rw [← Nat.div_add_mod a n]
+  rw [pow_add, pow_mul, h, one_pow, one_mul]
+
+theorem pow_negN {G : Type*} [Monoid G] (u : G) (n j x : ℕ) (hn : 0 < n) (h : u ^ n = 1) :
+    u ^ (negN n j * x) = u ^ (j * negN n x) := by
+  rw [pow_modN u n _ h, pow_modN u n (j * negN n x) h]
+  congr 1
+  rw [← ZMod.natCast_eq_natCast_iff']
+  push_cast
+  rw [negN_cast n j hn, negN_cast n x hn]
+  ring
+
+/-- The other leg of a Fourier box leg pair `a`, `b` with `a` reading `l`, negated when `a` reads
+it negated. -/
+def fside (n l : ℕ) (a b : LX) : Option LX :=
+  match lread n l a with
+  | some s => if b.vars.contains l then none else some (if s then .neg b n else b)
+  | none => none
+
+theorem fside_val {G : Type*} [Monoid G] (u : G) (n l : ℕ) (hn : 0 < n) (hu : u ^ n = 1)
+    (a b X : LX) (h : fside n l a b = some X) (τ : ℕ → ℕ) (j : ℕ) (hj : j < n) :
+    u ^ (a.eval (Function.update τ l j) * b.eval (Function.update τ l j)) =
+      u ^ (j * X.eval τ) := by
+  unfold fside at h
+  split at h
+  · rename_i s hs
+    by_cases hv : b.vars.contains l = true
+    · rw [if_pos hv] at h
+      simp at h
+    · rw [if_neg hv] at h
+      simp only [Option.some.injEq] at h
+      subst h
+      rw [lread_eval n l hn τ j hj a s hs, LX.eval_update τ l j b (by simpa using hv)]
+      cases s
+      · simp
+      · simp only [ite_true, LX.eval]
+        exact pow_negN u n j _ hn hu
+  · simp at h
+
+/-- The other leg expression of a Fourier box with one leg reading `l` as `j` or `negN n j`,
+negated in the second case. -/
+def flegS (bs : List (ℕ × LX)) (n l : ℕ) (nd : Node) : Option LX :=
+  match nd.kind, nd.outs, nd.ins with
+  | .F, [o], [i] =>
+    (fside n l (texpr bs o) (texpr bs i)).orElse fun _ => fside n l (texpr bs i) (texpr bs o)
+  | _, _, _ => none
+
+theorem flegS_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (bs : List (ℕ × LX)) (n l : ℕ) (hn : 0 < n) (hu : ((w : ZMod p) ^ (M / n)) ^ n = 1)
+    (nd : Node) (X : LX) (h : flegS bs n l nd = some X) (hd : S.dimv nd.dim = n)
+    (τ : ℕ → ℕ) (j : ℕ) (hj : j < n) :
+    tmv p w (valW S M P C (tval bs (Function.update τ l j)) nd) =
+      ((w : ZMod p) ^ (M / n)) ^ (j * X.eval τ) := by
+  obtain ⟨kind, outs, ins, dim, ph⟩ := nd
+  cases kind <;> try (simp [flegS] at h; done)
+  rcases outs with _ | ⟨o, _ | ⟨_, _⟩⟩ <;> rcases ins with _ | ⟨i, _ | ⟨_, _⟩⟩ <;>
+    try (simp [flegS] at h; done)
+  simp only at hd
+  rw [valF_eq, hd, pow_mul]
+  simp only [flegS] at h
+  cases h1 : fside n l (texpr bs o) (texpr bs i) with
+  | some Y =>
+    rw [h1] at h
+    simp only [Option.orElse, Option.some.injEq] at h
+    subst h
+    exact fside_val _ n l hn hu _ _ _ h1 τ j hj
+  | none =>
+    rw [h1] at h
+    simp only [Option.orElse] at h
+    rw [mul_comm (tval bs _ o)]
+    exact fside_val _ n l hn hu _ _ _ h τ j hj
+
+theorem valZ11_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (τ : ℕ → ℕ) (a b dim ph : ℕ) :
+    tmv p w (valW S M P C τ ⟨.Z, [a], [b], dim, ph⟩) =
+      if τ b = τ a ∧ τ a < S.dimv dim then (w : ZMod p) ^ (P ph (τ a)).1 else 0 := by
+  have hb : isBS ⟨.Z, [a], [b], dim, ph⟩ = false := rfl
+  simp only [valW, hb, Bool.false_eq_true, ite_false, tensorW, tensorT, List.map_cons,
+    List.map_nil, List.cons_append, List.nil_append]
+  rw [← tZQ_eq]
+  simp only [tZQ, List.all_cons, List.all_nil, Bool.and_true, beq_iff_eq, Bool.and_eq_true,
+    decide_eq_true_eq]
+  split_ifs <;> simp [tmv]
+
+/-- The constant `a` of a two-leg Z spider of dimension `n` with both legs reading `l` and phase
+`k * a` in units of `M / n`. -/
+def zlinA (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (bs : List (ℕ × LX)) (n l : ℕ)
+    (nd : Node) : Option LX :=
+  match nd.kind, nd.outs, nd.ins with
+  | .Z, [x], [y] =>
+    if S.dimv nd.dim = n ∧ lread n l (texpr bs x) = some false ∧
+        lread n l (texpr bs y) = some false then
+      ((List.range n).find? fun a =>
+        (List.range n).all fun k => (P nd.ph k).1 % M == M / n * (k * a) % M).map LX.c
+    else none
+  | _, _, _ => none
+
+/-- The term of a Fourier box or a linear-phase Z spider on `l`. -/
+def fterm (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (bs : List (ℕ × LX)) (n l : ℕ)
+    (nd : Node) : Option LX :=
+  (flegS bs n l nd).orElse fun _ => zlinA S M P bs n l nd
+
+theorem zlinA_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (hw1 : (w : ZMod p) ^ M = 1) (bs : List (ℕ × LX)) (n l : ℕ) (hn : 0 < n) (nd : Node)
+    (X : LX) (h : zlinA S M P bs n l nd = some X) (τ : ℕ → ℕ) (j : ℕ) (hj : j < n) :
+    tmv p w (valW S M P C (tval bs (Function.update τ l j)) nd) =
+      ((w : ZMod p) ^ (M / n)) ^ (j * X.eval τ) := by
+  obtain ⟨kind, outs, ins, dim, ph⟩ := nd
+  cases kind <;> try (simp [zlinA] at h; done)
+  rcases outs with _ | ⟨x, _ | ⟨_, _⟩⟩ <;> rcases ins with _ | ⟨y, _ | ⟨_, _⟩⟩ <;>
+    try (simp [zlinA] at h; done)
+  simp only [zlinA] at h
+  split_ifs at h with hc
+  obtain ⟨hd, hx, hy⟩ := hc
+  obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.1 h
+  have hall := List.find?_some ha
+  simp only [List.all_eq_true, List.mem_range, beq_iff_eq] at hall
+  have hxj : tval bs (Function.update τ l j) x = j := by
+    show (texpr bs x).eval _ = j
+    simpa using lread_eval n l hn τ j hj _ false hx
+  have hyj : tval bs (Function.update τ l j) y = j := by
+    show (texpr bs y).eval _ = j
+    simpa using lread_eval n l hn τ j hj _ false hy
+  have hd' : S.dimv dim = n := hd
+  show _ = ((w : ZMod p) ^ (M / n)) ^ (j * a)
+  rw [valZ11_eq, hxj, hyj, hd', if_pos ⟨rfl, hj⟩, pow_modN _ M _ hw1, hall j hj,
+    ← pow_modN _ M _ hw1, ← pow_mul]
+
+theorem fterm_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (hw1 : (w : ZMod p) ^ M = 1) (bs : List (ℕ × LX)) (n l : ℕ) (hn : 0 < n)
+    (hu : ((w : ZMod p) ^ (M / n)) ^ n = 1) (nd : Node) (X : LX)
+    (h : fterm S M P bs n l nd = some X) (hd : nd.kind = .F → S.dimv nd.dim = n)
+    (τ : ℕ → ℕ) (j : ℕ) (hj : j < n) :
+    tmv p w (valW S M P C (tval bs (Function.update τ l j)) nd) =
+      ((w : ZMod p) ^ (M / n)) ^ (j * X.eval τ) := by
+  unfold fterm at h
+  cases h1 : flegS bs n l nd with
+  | some Y =>
+    rw [h1] at h
+    simp only [Option.orElse, Option.some.injEq] at h
+    subst h
+    have hF : nd.kind = .F := by
+      obtain ⟨kind, outs, ins, dim, ph⟩ := nd
+      cases kind <;> simp_all [flegS]
+    exact flegS_val S M P C p w bs n l hn hu nd Y h1 (hd hF) τ j hj
+  | none =>
+    rw [h1] at h
+    simp only [Option.orElse] at h
+    exact zlinA_val S M P C p w hw1 bs n l hn nd X h τ j hj
+
+theorem fprodS_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (hw1 : (w : ZMod p) ^ M = 1) (bs : List (ℕ × LX)) (n l : ℕ) (hn : 0 < n)
+    (hu : ((w : ZMod p) ^ (M / n)) ^ n = 1) (τ : ℕ → ℕ) (j : ℕ) (hj : j < n) :
+    ∀ (fs : List Node) (Xs : List LX), fs.map (fterm S M P bs n l) = Xs.map some →
+      (∀ nd ∈ fs, nd.kind = .F → S.dimv nd.dim = n) →
+      (fs.map fun nd => tmv p w (valW S M P C (tval bs (Function.update τ l j)) nd)).prod =
+        ((w : ZMod p) ^ (M / n)) ^ (j * (fsum Xs).eval τ) := by
+  intro fs
+  induction fs with
+  | nil =>
+    intro Xs h _
+    cases Xs with
+    | nil => simp [fsum, LX.eval]
+    | cons _ _ => simp at h
+  | cons nd fs ih =>
+    intro Xs h hd
+    cases Xs with
+    | nil => simp at h
+    | cons X Xs =>
+      simp only [List.map_cons, List.cons.injEq] at h
+      rw [List.map_cons, List.prod_cons,
+        fterm_val S M P C p w hw1 bs n l hn hu nd X h.1 (hd nd List.mem_cons_self) τ j hj,
+        ih Xs h.2 fun m hm => hd m (List.mem_cons_of_mem _ hm)]
+      simp only [fsum, LX.eval, mul_add, pow_add]
+
+/-- A Z spider with one leg whose expression is below its dimension by `ub` over labels in `U`
+or `R`, and zero phase below its dimension. -/
+def zone (S : Shape) (P : ℕ → ℕ → ℕ × List ℤ) (U R : List ℕ) (bs : List (ℕ × LX))
+    (nd : Node) : Bool :=
+  nd.kind == .Z &&
+    (match nlegs nd with
+     | [x] => (texpr bs x).vars.all (fun y => U.contains y || R.contains y) &&
+        decide ((texpr bs x).ub S.dim < S.dimv nd.dim)
+     | _ => false) &&
+    (List.range (S.dimv nd.dim)).all fun k => (P nd.ph k).1 == 0
+
+theorem zone_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U R : List ℕ) (bs : List (ℕ × LX)) (nd : Node) (h : zone S P U R bs nd = true)
+    (τ : ℕ → ℕ) (hb : ∀ y, y ∈ U ∨ y ∈ R → τ y < S.dim y) :
+    tmv p w (valW S M P C (tval bs τ) nd) = 1 := by
+  obtain ⟨kind, outs, ins, dim, ph⟩ := nd
+  simp only [zone, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
+    decide_eq_true_eq] at h
+  obtain ⟨⟨hk, hx⟩, hP⟩ := h
+  subst hk
+  simp only [nlegs] at hx
+  rcases hL : outs ++ ins with _ | ⟨x, _ | ⟨y, ys⟩⟩ <;> rw [hL] at hx <;> simp at hx
+  obtain ⟨hv, hub⟩ := hx
+  have hlt : tval bs τ x < S.dimv dim :=
+    lt_of_le_of_lt (LX.eval_le_ub S.dim τ _ fun z hz => hb z (by simpa using hv z hz)) hub
+  rw [valZ0_eq S M P C p w _ outs ins dim ph x [] hL hlt (hP _ hlt)]
+  rfl
+
+/-- A binder, a Z spider and a splitter of one controlled phase on a register, with the sign
+of the Z phase. -/
+structure GPg where
+  b : Node
+  z : Node
+  s : Node
+  sg : Bool
+  deriving DecidableEq, Repr
+
+/-- The group's control expression: the binder's first input. -/
+def gpC (bs : List (ℕ × LX)) (g : GPg) : LX :=
+  match g.b.ins with
+  | [c, _] => texpr bs c
+  | _ => .c 0
+
+/-- The group's output expression: the splitter's first output. -/
+def gpO (bs : List (ℕ × LX)) (g : GPg) : LX :=
+  match g.s.outs with
+  | [o, _] => texpr bs o
+  | _ => .c 0
+
+/-- The group's term of the geometric sum. -/
+def gpX (bs : List (ℕ × LX)) (n : ℕ) (g : GPg) : LX :=
+  if g.sg then gpC bs g else .neg (gpC bs g) n
+
+/-- The group's constraint: control equals output mod 2. -/
+def gpcs (bs : List (ℕ × LX)) (g : GPg) : ℕ × LX := (2, .add (gpC bs g) (.neg (gpO bs g) 2))
+
+/-- A group on `l` of dimension `n`: binder `[n c + r] ← [c, r]`, Z spider of dimension `2 n`
+on `n c + r` with phase `k % n * ±(k / n)` in units of `M / n`, splitter `[o, r] ← [n c + r]`,
+both `r` legs reading `l`, `c` and `o` below 2 over labels in `U` or `R` other than `l`. -/
+def gpg (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (U R : List ℕ) (bs : List (ℕ × LX))
+    (n l : ℕ) (g : GPg) : Bool :=
+  match g.b, g.z, g.s with
+  | ⟨.B, [kb], [cb, rb], db, pb⟩, ⟨.Z, [z1], [z2], dz, pz⟩, ⟨.S, [so, sr], [sk], ds, ps⟩ =>
+    S.dimv db == 2 && S.dimv pb == n && S.dimv ds == 2 && S.dimv ps == n &&
+      S.dimv dz == 2 * n && texpr bs kb == .add (.mul n (texpr bs cb)) (texpr bs rb) &&
+      texpr bs z1 == texpr bs kb && texpr bs z2 == texpr bs kb && texpr bs sk == texpr bs kb &&
+      lread n l (texpr bs sr) == some false && lread n l (texpr bs rb) == some false &&
+      ((texpr bs cb).vars ++ (texpr bs so).vars).all
+        (fun y => y != l && (U.contains y || R.contains y)) &&
+      decide ((texpr bs cb).ub S.dim ≤ 1) && decide ((texpr bs so).ub S.dim ≤ 1) &&
+      (List.range (2 * n)).all fun k =>
+        (P pz k).1 % M == M / n * (k % n * (if g.sg then k / n else negN n (k / n))) % M
+  | _, _, _ => false
+
+theorem gpg_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (hw1 : (w : ZMod p) ^ M = 1) (U R : List ℕ) (bs : List (ℕ × LX)) (n l : ℕ) (hn : 0 < n)
+    (g : GPg) (h : gpg S M P U R bs n l g = true) (τ : ℕ → ℕ)
+    (hb : ∀ y, y ≠ l → y ∈ U ∨ y ∈ R → τ y < S.dim y) (j : ℕ) (hj : j < n) :
+    tmv p w (valW S M P C (tval bs (Function.update τ l j)) g.b) *
+        tmv p w (valW S M P C (tval bs (Function.update τ l j)) g.z) *
+        tmv p w (valW S M P C (tval bs (Function.update τ l j)) g.s) =
+      cval p (gpcs bs g) τ * ((w : ZMod p) ^ (M / n)) ^ (j * (gpX bs n g).eval τ) := by
+  obtain ⟨⟨kb', obs, ibs, db, pb⟩, ⟨kz', ozs, izs, dz, pz⟩, ⟨ks', oss, iss, ds, ps⟩, sg⟩ := g
+  cases kb' <;> try (simp [gpg] at h; done)
+  cases kz' <;> try (simp [gpg] at h; done)
+  cases ks' <;> try (simp [gpg] at h; done)
+  rcases obs with _ | ⟨kb, _ | ⟨_, _⟩⟩ <;> try (simp [gpg] at h; done)
+  rcases ibs with _ | ⟨cb, _ | ⟨rb, _ | ⟨_, _⟩⟩⟩ <;> try (simp [gpg] at h; done)
+  rcases ozs with _ | ⟨z1, _ | ⟨_, _⟩⟩ <;> try (simp [gpg] at h; done)
+  rcases izs with _ | ⟨z2, _ | ⟨_, _⟩⟩ <;> try (simp [gpg] at h; done)
+  rcases oss with _ | ⟨so, _ | ⟨sr, _ | ⟨_, _⟩⟩⟩ <;> try (simp [gpg] at h; done)
+  rcases iss with _ | ⟨sk, _ | ⟨_, _⟩⟩ <;> try (simp [gpg] at h; done)
+  simp only [gpg, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+    List.mem_range, List.mem_append, bne_iff_ne, ne_eq, Bool.or_eq_true,
+    List.contains_iff_mem] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hdb, hpb⟩, hds⟩, hps⟩, hdz⟩, hkb⟩, hz1⟩, hz2⟩, hsk⟩, hsr⟩, hr⟩, hv⟩,
+    hcu⟩, hou⟩, hP⟩ := h
+  set τ' := Function.update τ l j with hτ'
+  have hvb : ∀ y ∈ (texpr bs cb).vars ++ (texpr bs so).vars, y ≠ l ∧ τ y < S.dim y := by
+    intro y hy
+    have := hv y (List.mem_append.1 hy)
+    exact ⟨this.1, hb y this.1 this.2⟩
+  have hcl : l ∉ (texpr bs cb).vars := fun hm => (hvb l (List.mem_append_left _ hm)).1 rfl
+  have hol : l ∉ (texpr bs so).vars := fun hm => (hvb l (List.mem_append_right _ hm)).1 rfl
+  have hc : tval bs τ' cb = (texpr bs cb).eval τ := LX.eval_update τ l j _ hcl
+  have ho : tval bs τ' so = (texpr bs so).eval τ := LX.eval_update τ l j _ hol
+  have hc1 : (texpr bs cb).eval τ ≤ 1 :=
+    (LX.eval_le_ub S.dim τ _ fun y hy => (hvb y (List.mem_append_left _ hy)).2).trans hcu
+  have ho1 : (texpr bs so).eval τ ≤ 1 :=
+    (LX.eval_le_ub S.dim τ _ fun y hy => (hvb y (List.mem_append_right _ hy)).2).trans hou
+  have hrj : tval bs τ' rb = j := by
+    show (texpr bs rb).eval τ' = j
+    simpa using lread_eval n l hn τ j hj _ false hr
+  have hsj : tval bs τ' sr = j := by
+    show (texpr bs sr).eval τ' = j
+    simpa using lread_eval n l hn τ j hj _ false hsr
+  set c := (texpr bs cb).eval τ
+  set o := (texpr bs so).eval τ
+  have hk : tval bs τ' kb = n * c + j := by
+    rw [tval, hkb]
+    simp only [LX.eval]
+    rw [show (texpr bs cb).eval τ' = c from hc, show (texpr bs rb).eval τ' = j from hrj]
+  have hk1 : tval bs τ' z1 = n * c + j := by rw [tval, hz1]; exact hk
+  have hk2 : tval bs τ' z2 = n * c + j := by rw [tval, hz2]; exact hk
+  have hks : tval bs τ' sk = n * c + j := by rw [tval, hsk]; exact hk
+  have hB : tmv p w (valW S M P C (tval bs τ') ⟨.B, [kb], [cb, rb], db, pb⟩) = 1 := by
+    simp only [valW, show isBS ⟨.B, [kb], [cb, rb], db, pb⟩ = true from rfl, ite_true, valBS,
+      List.map_cons, List.map_nil, hk, hc, hrj, hdb, hpb]
+    split_ifs with hh
+    · simp [tmv_tc]
+    · exact absurd ⟨by omega, hj, by ring⟩ hh
+  have hlt : n * c + j < 2 * n := by
+    interval_cases c <;> omega
+  have hZ : tmv p w (valW S M P C (tval bs τ') ⟨.Z, [z1], [z2], dz, pz⟩) =
+      (w : ZMod p) ^ (P pz (n * c + j)).1 := by
+    rw [valZ11_eq, hk1, hk2, hdz, if_pos ⟨rfl, hlt⟩]
+  have hS : tmv p w (valW S M P C (tval bs τ') ⟨.S, [so, sr], [sk], ds, ps⟩) =
+      if c = o then 1 else 0 := by
+    simp only [valW, show isBS ⟨.S, [so, sr], [sk], ds, ps⟩ = true from rfl, ite_true, valBS,
+      List.map_cons, List.map_nil, hks, ho, hsj, hds, hps]
+    by_cases hco : c = o
+    · rw [if_pos hco, if_pos ⟨by omega, hj, by rw [hco, mul_comm]⟩]
+      simp [tmv_tc]
+    · rw [if_neg hco, if_neg]
+      · simp [tmv_tc]
+      · rintro ⟨_, _, he⟩
+        exact hco (Nat.eq_of_mul_eq_mul_left hn (Nat.add_right_cancel (by rw [he, mul_comm])))
+  have hPc := hP (n * c + j) hlt
+  have hdiv : (n * c + j) / n = c := by
+    rw [Nat.add_comm, Nat.add_mul_div_left _ _ hn, Nat.div_eq_of_lt hj, zero_add]
+  have hmod : (n * c + j) % n = j := by
+    rw [Nat.add_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hj]
+  rw [hdiv, hmod] at hPc
+  have hph : (w : ZMod p) ^ (P pz (n * c + j)).1 =
+      ((w : ZMod p) ^ (M / n)) ^ (j * (gpX bs n ⟨⟨.B, [kb], [cb, rb], db, pb⟩,
+        ⟨.Z, [z1], [z2], dz, pz⟩, ⟨.S, [so, sr], [sk], ds, ps⟩, sg⟩).eval τ) := by
+    rw [← pow_mul, pow_modN _ M _ hw1, hPc, ← pow_modN _ M _ hw1]
+    cases sg <;> simp [gpX, gpC, LX.eval, c]
+  rw [hB, hZ, hS, hph]
+  simp only [cval, gpcs, gpC, gpO, LX.eval]
+  have hiff : c = o ↔ 2 ∣ c + negN 2 o := by
+    simp only [negN, Nat.dvd_iff_mod_eq_zero]
+    interval_cases c <;> interval_cases o <;> simp
+  by_cases hco : c = o
+  · rw [if_pos hco, if_pos (hiff.1 hco)]; ring
+  · rw [if_neg hco, if_neg (mt hiff.2 hco)]; ring
+
+/-- The nodes of a list of groups. -/
+def gnodes (gs : List GPg) : List Node := gs.flatMap fun g => [g.b, g.z, g.s]
+
+theorem fsum_append (τ : ℕ → ℕ) : ∀ (a b : List LX),
+    (fsum (a ++ b)).eval τ = (fsum a).eval τ + (fsum b).eval τ
+  | [], b => by simp [fsum, LX.eval]
+  | x :: a, b => by simp only [List.cons_append, fsum, LX.eval, fsum_append τ a b]; ring
+
+theorem gprod_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (hw1 : (w : ZMod p) ^ M = 1) (U R : List ℕ) (bs : List (ℕ × LX)) (n l : ℕ) (hn : 0 < n)
+    (τ : ℕ → ℕ) (hb : ∀ y, y ≠ l → y ∈ U ∨ y ∈ R → τ y < S.dim y) (j : ℕ) (hj : j < n) :
+    ∀ gs : List GPg, gs.all (gpg S M P U R bs n l) = true →
+      ((gnodes gs).map fun nd => tmv p w (valW S M P C (tval bs (Function.update τ l j)) nd)).prod
+        = (gs.map fun g => cval p (gpcs bs g) τ).prod *
+          ((w : ZMod p) ^ (M / n)) ^ (j * (fsum (gs.map (gpX bs n))).eval τ)
+  | [], _ => by simp [gnodes, fsum, LX.eval]
+  | g :: gs, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    have ih := gprod_val S M P C p w hw1 U R bs n l hn τ hb j hj gs h.2
+    simp only [gnodes, List.flatMap_cons, List.map_append, List.prod_append] at ih ⊢
+    rw [ih]
+    simp only [List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, mul_one]
+    rw [← mul_assoc, ← mul_assoc, gpg_val S M P C p w hw1 U R bs n l hn g h.1 τ hb j hj]
+    simp only [fsum, LX.eval, mul_add, pow_add]
+    ring
+
+/-- `negN k y + y` or `y + negN k y` with `N ∣ k` and `0 < k`. -/
+def ctautE (N : ℕ) : LX → Bool
+  | .add (.neg y k) y' => decide (0 < k) && decide (N ∣ k) && y == y'
+  | .add y' (.neg y k) => decide (0 < k) && decide (N ∣ k) && y == y'
+  | _ => false
+
+/-- A constraint that holds at every assignment by `ctautE`. -/
+def ctaut (q : ℕ × LX) : Bool := ctautE q.1 q.2
+
+theorem ctautE_dvd (N : ℕ) (e : LX) (h : ctautE N e = true) (τ : ℕ → ℕ) : N ∣ e.eval τ := by
+  unfold ctautE at h
+  split at h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+    obtain ⟨⟨hk, hN⟩, he⟩ := h
+    simp only [LX.eval]
+    rw [he]
+    exact hN.trans (Nat.dvd_of_mod_eq_zero (by rw [Nat.add_comm]; exact add_negN _ _ hk))
+  · simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+    obtain ⟨⟨hk, hN⟩, he⟩ := h
+    simp only [LX.eval]
+    rw [he]
+    exact hN.trans (Nat.dvd_of_mod_eq_zero (add_negN _ _ hk))
+  · simp at h
+
+theorem ctaut_val (p : ℕ) (q : ℕ × LX) (h : ctaut q = true) (τ : ℕ → ℕ) : cval p q τ = 1 := by
+  unfold cval
+  rw [if_pos (ctautE_dvd q.1 q.2 h τ)]
+
+/-- A geometric step on `l` over Fourier boxes and linear-phase Z spiders `fs` with terms `Xs`,
+one-leg Z spiders `zs` and controlled-phase groups `gs`, the others `ns'`. -/
+def gOKp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (U R : List ℕ) (st : SSt) (l : ℕ)
+    (fs zs : List Node) (gs : List GPg) (ns' : List Node) (Xs : List LX) : Bool :=
+  R.contains l && blook st.bs l == none && fs.map (fterm S M P st.bs (S.dim l) l) == Xs.map some &&
+    fs.all (fun n => n.kind != .F || S.dimv n.dim == S.dim l) && decide (0 < S.dim l) && M % S.dim l == 0 &&
+    st.ns.isPerm (fs ++ zs ++ gnodes gs ++ ns') && zs.all (zone S P U R st.bs) &&
+    gs.all (gpg S M P U R st.bs (S.dim l) l) &&
+    ns'.all (fun n => !nmen st.bs l n) &&
+    st.cs.all (fun q => !q.2.vars.contains l || ctaut q)
+
+/-- The state after a geometric step over a register under controlled phases. -/
+def gapplyp (p n : ℕ) (gs : List GPg) (ns' : List Node) (Xs : List LX) (st : SSt) : SSt :=
+  ⟨st.bs, ns', st.cs ++ gs.map (gpcs st.bs) ++ [(n, fsum (Xs ++ gs.map (gpX st.bs n)))],
+    st.c * n % p⟩
+
+theorem gstepp_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (U R : List ℕ) (st : SSt) (l : ℕ) (fs zs : List Node) (gs : List GPg) (ns' : List Node)
+    (Xs : List LX) (h : gOKp S M P U R st l fs zs gs ns' Xs = true) (τ : ℕ → ℕ)
+    (hb : ∀ y, y ≠ l → y ∈ U ∨ y ∈ R → τ y < S.dim y) :
+    ∑ j ∈ range (S.dim l), sval S M P C p w st (Function.update τ l j) =
+      sval S M P C p w (gapplyp p (S.dim l) gs ns' Xs st) τ := by
+  simp only [gOKp, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.isPerm_iff,
+    List.all_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, hf⟩, hd⟩, hN⟩, hMN⟩, hperm⟩, hz⟩, hg⟩, hns⟩, hcs⟩ := h
+  obtain ⟨r, hr⟩ := Nat.dvd_of_mod_eq_zero hMN
+  have hu : IsPrimitiveRoot ((w : ZMod p) ^ (M / S.dim l)) (S.dim l) := by
+    have hMr : M / S.dim l = r := by rw [hr, Nat.mul_div_cancel_left _ hN]
+    rw [hMr]
+    exact hw.pow hM (by rw [hr, mul_comm])
+  have hA : ∀ j, (ns'.map fun n => tmv p w (valW S M P C (tval st.bs (Function.update τ l j)) n)).prod
+      = (ns'.map fun n => tmv p w (valW S M P C (tval st.bs τ) n)).prod := by
+    intro j
+    congr 1
+    apply List.map_congr_left
+    intro n hn
+    rw [node_frame S M P C st.bs l j n (hns n hn) τ]
+  have hB : ∀ j, (st.cs.map fun q => cval p q (Function.update τ l j)).prod =
+      (st.cs.map fun q => cval p q τ).prod := by
+    intro j
+    congr 1
+    apply List.map_congr_left
+    intro q hq
+    rcases Bool.or_eq_true_iff.1 (hcs q hq) with hq' | hq'
+    · exact cons_frame p q l j (by simpa using hq') τ
+    · rw [ctaut_val p q hq', ctaut_val p q hq']
+  have hval : ∀ j ∈ range (S.dim l), sval S M P C p w st (Function.update τ l j) =
+      (st.c : ZMod p) * (ns'.map fun n => tmv p w (valW S M P C (tval st.bs τ) n)).prod *
+        (st.cs.map fun q => cval p q τ).prod * (gs.map fun g => cval p (gpcs st.bs g) τ).prod *
+        ((w : ZMod p) ^ (M / S.dim l)) ^ (j * (fsum (Xs ++ gs.map (gpX st.bs (S.dim l)))).eval τ)
+        := by
+    intro j hj
+    have hj' := Finset.mem_range.1 hj
+    have hb' : ∀ y, y ∈ U ∨ y ∈ R → Function.update τ l j y < S.dim y := by
+      intro y hy
+      by_cases hyl : y = l
+      · subst hyl; simpa using hj'
+      · rw [Function.update_of_ne hyl]; exact hb y hyl hy
+    have hZ : (zs.map fun n => tmv p w (valW S M P C (tval st.bs (Function.update τ l j)) n)).prod
+        = 1 :=
+      List.prod_eq_one fun a ha => by
+        obtain ⟨n, hn, rfl⟩ := List.mem_map.1 ha
+        exact zone_val S M P C p w U R st.bs n (hz n hn) _ hb'
+    unfold sval
+    rw [(hperm.map _).prod_eq, List.map_append, List.map_append, List.map_append,
+      List.prod_append, List.prod_append, List.prod_append,
+      fprodS_val S M P C p w hw.pow_eq_one st.bs (S.dim l) l hN hu.pow_eq_one τ j hj' fs Xs hf
+        (fun nd hnd hF => by simpa [hF] using hd nd hnd), hZ,
+      gprod_val S M P C p w (hw.pow_eq_one) U R st.bs (S.dim l) l hN τ hb j hj' gs
+        (List.all_eq_true.2 hg), hA, hB,
+      fsum_append, mul_add, pow_add]
+    ring
+  rw [Finset.sum_congr rfl hval]
+  simp only [← Finset.mul_sum, geom_root p (S.dim l) _ _ hu hN]
+  unfold sval gapplyp
+  simp only [List.map_append, List.map_cons, List.map_nil, List.prod_append, List.prod_cons,
+    List.prod_nil, cval, ZMod.natCast_mod, Nat.cast_mul, List.map_map, Function.comp_def]
+  by_cases hdv : S.dim l ∣ (fsum (Xs ++ gs.map (gpX st.bs (S.dim l)))).eval τ <;>
+    simp only [hdv, ite_true, ite_false, mul_one, mul_zero] <;> ring
+
+/-- A geometric step over a register under controlled phases, over sums. -/
+theorem sym_gstepp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (U R R' : List ℕ) (st st' : SSt) (l : ℕ) (fs zs : List Node) (gs : List GPg)
+    (ns' : List Node) (Xs : List LX) (σ : ℕ → ℕ) (hU : ∀ x ∈ U, σ x < S.dim x)
+    (hR : R.Perm (R' ++ [l])) (h : gOKp S M P U R st l fs zs gs ns' Xs = true)
+    (hst : gapplyp p (S.dim l) gs ns' Xs st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ := by
+  subst hst
+  apply sumR_step S.dim p _ _ R R' l σ hR
+  intro τ hτ hr
+  apply gstepp_pt S M P C p w hw hM U R st l fs zs gs ns' Xs h τ
+  intro y hyl hy
+  by_cases hy' : y ∈ R'
+  · exact hr y hy'
+  · rw [hτ y hy']
+    rcases hy with hy | hy
+    · exact hU y hy
+    · have := hR.subset hy
+      simp only [List.mem_append, List.mem_singleton] at this
+      exact absurd (this.resolve_left hy') hyl
+
 end ArchytasZX
