@@ -987,9 +987,7 @@ def _sym_plan(
             if not ok:
                 continue
             xs = fx + [
-                s.texpr(net.nodes[ib].ins[0])
-                if sg
-                else ("neg", s.texpr(net.nodes[ib].ins[0]), n)
+                s.texpr(net.nodes[ib].ins[0]) if sg else ("neg", s.texpr(net.nodes[ib].ins[0]), n)
                 for ib, _, _, sg in gs
             ]
             tot: Ex = ("c", 0)
