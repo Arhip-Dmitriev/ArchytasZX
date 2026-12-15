@@ -53,30 +53,51 @@ def bilinear_coefficient(phase: PhaseVector, s: int, t: int) -> Fraction | None:
     """The ``c`` in [0, 1) with ``phase`` exactly ``c a b`` turns mod 1 at every index
     ``a t + b`` (``a < s``, ``b < t``), an index without a stored entry reading 0 turns; None
     when there is none or ``c`` is 0."""
+    return _scan(phase, s, t)[0]
+
+
+_SCANS: dict[tuple[PhaseVector, int, int], tuple[Fraction | None, int]] = {}
+
+
+def _scan(phase: PhaseVector, s: int, t: int) -> tuple[Fraction | None, int]:
+    """:func:`bilinear_coefficient` of ``phase`` and its number of nonzero entries (0 when
+    the coefficient is None), memoised per ``(phase, s, t)``."""
+    key = (phase, s, t)
+    hit = _SCANS.get(key)
+    if hit is None:
+        if len(_SCANS) >= 4096:
+            _SCANS.clear()
+        hit = _SCANS[key] = _scan_uncached(phase, s, t)
+    return hit
+
+
+def _scan_uncached(phase: PhaseVector, s: int, t: int) -> tuple[Fraction | None, int]:
+    """:func:`_scan` without the memo: entries compared as integers over the denominator of
+    the entry at index ``t + 1``."""
     if phase.rule is not None or s < 2 or t < 2:
-        return None
-    entries: dict[int, Fraction] = {}
-    for index, value in phase.entries().items():
-        if not 0 <= index < s * t:
-            return None
-        turns = _turns(value)
-        if turns is None:
-            return None
-        if turns:
-            entries[index] = turns
-    c = entries.get(t + 1, Fraction(0))
+        return None, 0
+    entries = phase.entries()
+    first = entries.get(t + 1)
+    c = _turns(first) if first is not None else Fraction(0)
     if not c:
-        return None
-    for index, turns in entries.items():
+        return None, 0
+    p, q = c.numerator, c.denominator
+    nonzero = 0
+    for index, value in entries.items():
+        if not 0 <= index < s * t:
+            return None, 0
+        turns = sp.sympify(value.to_sympy_turns())
+        if not turns.is_Rational:
+            return None, 0
+        vp, vq = int(turns.p), int(turns.q)
         a, b = divmod(index, t)
-        expected = c * a * b
-        if turns != expected - math.floor(expected):
-            return None
-    q = c.denominator
-    nonzero = sum(t - math.ceil(t / (q // math.gcd(q, a))) for a in range(s))
-    if nonzero != len(entries):
-        return None
-    return c
+        if (vp % vq) * q != ((p * a * b) % q) * vq:
+            return None, 0
+        nonzero += vp % vq != 0
+    expected = sum(t - math.ceil(t / (q // math.gcd(q, a))) for a in range(s))
+    if expected != nonzero:
+        return None, 0
+    return c, nonzero
 
 
 def _neighbour(wires: dict[PortRef, PortRef], port: PortRef) -> PortRef | None:
@@ -156,8 +177,8 @@ def find_phase_tables(diagram: Diagram) -> list[PhaseTableMatch]:
         s, t = (d.to_int() for d in dims)
         if diagram.resolve_dim(node.inputs[0].dim).to_int() != s * t:
             continue
-        c = bilinear_coefficient(node.phase, s, t)
-        if c is not None and sum(1 for v in node.phase.entries().values() if _turns(v)) > 1:
+        c, nonzero = _scan(node.phase, s, t)
+        if c is not None and nonzero > 1:
             found.append(PhaseTableMatch(source.node_id, node_id, target.node_id, s, t, c))
     return found
 
