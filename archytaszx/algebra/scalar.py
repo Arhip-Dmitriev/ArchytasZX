@@ -1443,6 +1443,19 @@ def _bounds(expr: sp.Expr, ranges: Mapping[sp.Symbol, sp.Expr]) -> tuple[sp.Expr
     if not expr.free_symbols & set(ranges) and expr.is_integer is True:
         return sp.expand(expr), sp.expand(expr)
     form: Mapping[sp.Symbol, sp.Expr] | None = _linear_form(expr)
+    if form is not None:
+        sizes = [ranges.get(var) for var in form]
+        if all(size is not None and size.is_Integer for size in sizes):
+            constant = _affine_constant(expr, cast(Mapping[sp.Symbol, int], form))
+            if constant is not None:
+                low = high = constant
+                for coefficient, size in zip(form.values(), sizes, strict=True):
+                    step = int(coefficient) * (int(cast(sp.Expr, size)) - 1)
+                    if coefficient >= 0:
+                        high += step
+                    else:
+                        low += step
+                return sp.Integer(low), sp.Integer(high)
     if form is None:
         form = _linear_over(expr, ranges)
     if form is None:
