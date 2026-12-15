@@ -5300,7 +5300,7 @@ class _SymExport:
             return False
         if not Q.cmp_q(s0, s1, plans[0][2][0], plans[1][2][0]):
             return False
-        self.q = ([(p[0], p[1], p[2][1]) for p in plans], (s0, s1))
+        self.q = ([(p[0], p[1], p[2][1], p[2][0]) for p in plans], (s0, s1))
         return True
 
     def compact_rules(self) -> bool:
@@ -5912,7 +5912,7 @@ class _SymExport:
         top = max([*labels, *out.labs, 0]) + 1
         decls = ["open ArchytasZX.SymF2"]
         revs = []
-        for tag, lb, (rev, h, sizes) in zip("01", nets, sides, strict=True):
+        for tag, lb, (rev, h, sizes, fin) in zip("01", nets, sides, strict=True):
             n = lb.name
             revs.append("true" if rev else "false")
             hdefs, hterm = _split_list(
@@ -5936,6 +5936,22 @@ class _SymExport:
                 f"/-- The blocks' sizes. -/\ndef KS{tag} : List ℕ := {_lean_ints(sizes)}",
                 f"set_option maxHeartbeats 0 in\nqchain q{tag} IM{tag} R{tag} KS{tag}",
             ]
+            if fin is None:
+                tterm = "none"
+            else:
+                ddefs, dterm = _split_list(f"T{tag}d", "ℕ", [f"0x{d:x}" for d in fin[2]])
+                pdefs, pterm = _split_list(
+                    f"T{tag}p", "(ℕ × ℕ)", [f"(0x{u:x}, 0x{w:x})" for u, w in fin[3]]
+                )
+                decls += ddefs + pdefs
+                tterm = f"some ⟨{fin[0]}, {fin[1]}, {dterm}, {pterm}⟩"
+            decls += [
+                f"/-- The final term. -/\ndef T{tag} : Option QTm := {tterm}",
+                (
+                    f"set_option maxHeartbeats 0 in\ntheorem hf{tag} : finQ {n} q{tag}_fin = "
+                    f"some T{tag} := by decide +kernel"
+                ),
+            ]
         nr = len(out.phases)
         cases = " | ".join(["_"] * (nr + 1))
         (a0, b0, k0), (a1, b1, k1) = scal
@@ -5951,7 +5967,7 @@ class _SymExport:
             ),
             (
                 "set_option maxHeartbeats 0 in\n/-- The final terms agree. -/\n"
-                f"theorem qc : qCheck N0 N1 H0 H1 q0_fin q1_fin {sc} = true := by decide +kernel"
+                f"theorem qc : qCheckT N0 N1 H0 H1 T0 T1 {sc} = true := by decide +kernel"
             ),
         ]
         A, B = self.a.name, self.b.name
@@ -5961,7 +5977,8 @@ class _SymExport:
             "/-- The diagrams are equal. -/\n"
             f"theorem {name} :\n    Equal E {stated[0]} {A} {stated[1]} {B} :=\n"
             f"  Equal.congr_s (equal_q E rfl hph hL {A} {B} {revs[0]} {revs[1]} H0 H1\n"
-            f"    q0_fin q1_fin {sc} (by rw [IM0_eq]; exact q0) (by rw [IM1_eq]; exact q1) qc)\n"
+            f"    q0_fin q1_fin {sc} (by rw [IM0_eq]; exact q0) (by rw [IM1_eq]; exact q1)\n"
+            f"    (qCheck_of_T {A} {B} H0 H1 q0_fin q1_fin T0 T1 {sc} hf0 hf1 qc))\n"
             f"    (show {form[0]} = {stated[0]} by qscal) (show {form[1]} = {stated[1]} by qscal)"
         )
         out.decls += [*decls, theorem]
