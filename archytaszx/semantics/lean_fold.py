@@ -35,7 +35,21 @@ LPort = tuple[int, bool, int]
 LNode = tuple[int, str, int, int, tuple[int, ...], tuple[int, ...]]
 """A Lean ``DNode``: id, kind, dimension index, phase index, output and input leg dims."""
 
-_KINDS = {"Z": "Z", "X": "X", "F": "F", "T": "T", "Ti": "Ti", "W": "W", "B": "B", "S": "S"}
+_KINDS = {
+    "Z": "Z",
+    "X": "X",
+    "F": "F",
+    "T": "T",
+    "Ti": "Ti",
+    "W": "W",
+    "B": "B",
+    "S": "S",
+    "G": "G",
+}
+
+
+_DISCARD = object()
+"""The ``phases`` key of the discard's coefficient index."""
 
 
 class FoldExportError(Exception):
@@ -58,7 +72,8 @@ def _lport(ref: PortRef) -> LPort:
 
 def lean_diagram(d: Diagram, dims: dict[object, int], phases: dict[object, int]) -> LDiag:
     """``d`` (box-free view) with dimension and phase indices from ``dims`` and ``phases``,
-    which grow by first use (phase index 0: no phase)."""
+    which grow by first use (phase index 0: no phase); every discard ``G`` takes one index of
+    its own, used by no other generator, so its coefficient vector is a free reading."""
     nodes: list[LNode] = []
     for nid in sorted(d.nodes):
         node = d.nodes[nid]
@@ -70,11 +85,12 @@ def lean_diagram(d: Diagram, dims: dict[object, int], phases: dict[object, int])
             return dims.setdefault(x, len(dims))
 
         legs = [*node.outputs, *node.inputs]
-        ph = (
-            0
-            if node.phase is None or node.phase.is_zero
-            else phases.setdefault(node.phase, len(phases) + 1)
-        )
+        if kind == "G":
+            ph = phases.setdefault(_DISCARD, len(phases) + 1)
+        elif node.phase is None or node.phase.is_zero:
+            ph = 0
+        else:
+            ph = phases.setdefault(node.phase, len(phases) + 1)
         nodes.append(
             (
                 int(nid),

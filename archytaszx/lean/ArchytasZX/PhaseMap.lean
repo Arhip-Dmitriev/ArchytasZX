@@ -43,6 +43,7 @@ theorem tensor_mapPh (E E' : Env) (g : ℕ → ℕ) (hm : E'.mult = E.mult) (b :
   | X => simp only [tensor, hp]
   | ZW => simp only [tensor, hc]
   | XW => simp only [tensor, hc]
+  | G => rcases os with _ | ⟨_, _⟩ <;> rcases is with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> simp only [tensor, hc]
   | _ => rcases os with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> rcases is with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> rfl
 
 theorem val_mapPh (E E' : Env) (g : ℕ → ℕ) (hd : E'.dimv = E.dimv) (hm : E'.mult = E.mult)

@@ -140,6 +140,9 @@ theorem tensor_envAt (E E' : Env) (hd : E'.dimv = E.dimv) (hc : E'.coef = E.coef
   | X => intro d os is; simp only [tensor, hp]
   | ZW => intro d os is; simp only [tensor, hc]
   | XW => intro d os is; simp only [tensor, hc]
+  | G =>
+    intro d os is
+    rcases os with _ | ⟨_, _⟩ <;> rcases is with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> simp only [tensor, hc]
   | _ =>
     intro d os is
     rcases os with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> rcases is with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> rfl

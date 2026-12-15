@@ -150,6 +150,7 @@ import ArchytasZX.FoldIso
 import ArchytasZX.FoldIceberg
 import ArchytasZX.FoldMct
 import ArchytasZX.FoldCuccaro
+import ArchytasZX.FoldSwapTest
 import ArchytasZX.FamDraperNet
 import ArchytasZX.FamDraperWire
 import ArchytasZX.FamDraperEq

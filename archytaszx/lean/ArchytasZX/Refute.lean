@@ -316,6 +316,7 @@ def sqc (E : Shape) : Kind → ℕ → ℕ → ℕ → ℕ
 def Kind.noZW : Kind → Bool
   | .ZW => false
   | .XW => false
+  | .G => false
   | .Bun _ b => b.noZW
   | _ => true
 
@@ -365,6 +366,7 @@ theorem tensor_cyc (E : Env) (M : ℕ) (xs : List ℂ) (hx : ∀ x ∈ xs, x ≠
   | S => simp [tensor, tensorT, tv]
   | ZW => simp [Kind.noZW] at hk
   | XW => simp [Kind.noZW] at hk
+  | G => simp [Kind.noZW] at hk
   | ZP _ _ c =>
     simp only [tensor, tensorT, sqc, pow_zero, one_mul]
     exact tP_cyc M d c xs hM hdM (os ++ is)

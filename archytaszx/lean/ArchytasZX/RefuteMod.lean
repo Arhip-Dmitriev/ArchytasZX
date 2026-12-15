@@ -54,6 +54,8 @@ def tensorW (E : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ
   | .XB co ci, d, ph, os, is => tensorT E M P (.XB co ci) d ph os is
   | .WB cs, d, ph, os, is => tensorT E M P (.WB cs) d ph os is
   | .ZP dx dy c, d, ph, os, is => tensorT E M P (.ZP dx dy c) d ph os is
+  | .G, d, ph, [], [i] => if i < d then C ph i else []
+  | .G, _, _, _, _ => []
 
 /-- The number of `(√d)⁻¹` factors of a generator with `no` outputs and `ni` inputs. -/
 def sqcW (E : Shape) : Kind → ℕ → ℕ → ℕ → ℕ
@@ -65,6 +67,7 @@ def sqcW (E : Shape) : Kind → ℕ → ℕ → ℕ → ℕ
 def qcW (E : Shape) : Kind → ℕ
   | .ZW => 1
   | .XW => 1
+  | .G => 1
   | .Bun m b => E.mult m * qcW E b
   | _ => 0
 
@@ -76,12 +79,14 @@ def Kind.phased : Kind → Bool
   | .XB _ _ => true
   | .ZW => true
   | .XW => true
+  | .G => true
   | .Bun _ b => b.phased
   | _ => false
 
 theorem Kind.phased_of_noZW : ∀ k : Kind, k.noZW = false → k.phased = true
   | .ZW, _ => rfl
   | .XW, _ => rfl
+  | .G, _ => rfl
   | .Bun _ b, h => Kind.phased_of_noZW b h
   | .Z, h | .X, h | .F, h | .T, h | .Ti, h | .W, h | .B, h | .S, h | .I, h | .ZB _, h
   | .XB _ _, h | .WB _, h | .ZP _ _ _, h => by simp [Kind.noZW] at h
@@ -156,6 +161,15 @@ theorem tensorW_cyc (E : Env) (M : ℕ) (xs : List ℂ) (hx : ∀ x ∈ xs, x �
       tv (om M) xs (tXWT M (C ph) d os is)
     rw [pow_one]
     exact tXw_cyc M d hM hdM xs (C ph) _ _ hq hc os is
+  | G =>
+    obtain ⟨hq, hc⟩ := hC rfl
+    rcases os with _ | ⟨_, _⟩ <;> rcases is with _ | ⟨i, _ | ⟨_, _⟩⟩ <;>
+      simp only [tensor, tensorW, sqcW, sqc, qcW, pow_zero, pow_one, one_mul]
+    all_goals first
+      | simp [tv]; done
+      | split_ifs with hi
+        · rw [← hc _ hi, ← mul_assoc, inv_mul_cancel₀ hq, one_mul]
+        · simp [tv]
   | Bun m b ih =>
     simp only [tensor, tensorW, sqcW, qcW, tv_foldr_tmul _ _ hx, List.map_map, copyOuts,
       copyIns, Env.shape]

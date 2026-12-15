@@ -69,6 +69,7 @@ inductive Kind
   | Bun (m : ℕ) (base : Kind)
   | XW
   | ZP (dx dy : ℕ) (c : ℤ)
+  | G
   deriving DecidableEq, Repr
 
 /-- One generator instance: output and input leg labels, dimension index, phase index. -/
@@ -206,6 +207,8 @@ noncomputable def tensor (E : Env) : Kind → ℕ → ℕ → List ℕ → List 
   | .XB co ci, d, ph, os, is => tX d (E.phase ph) (bundled E.mult d os co) (bundled E.mult d is ci)
   | .WB cs, d, _, os, [w] => tW d (bundled E.mult d os cs) w
   | .ZP _ _ c, d, _, os, is => tP d c (os ++ is)
+  -- The discard `.G` reads its entries from the coefficient vector `ph`.
+  | .G, d, ph, [], [i] => if i < d then E.coef ph i else 0
   -- Plain `.B`, `.S` and `Bun m .B`, `Bun m .S` are outside this model and give `0`:
   -- `val` gives the binder and splitter entries, and no exported net bundles them.
   | .Bun m b, d, ph, os, is => ((List.range (E.mult m)).map fun i =>
@@ -234,6 +237,7 @@ noncomputable def val (E : Env) (σ : ℕ → ℕ) (n : Node) : ℂ :=
   | .WB cs, os, [w] => tW d (bundled E.mult d os cs) w
   | .Bun m b, os, is => tensor E (.Bun m b) d n.ph os is
   | .ZP _ _ c, os, is => tP d c (os ++ is)
+  | .G, [], [i] => if i < d then E.coef n.ph i else 0
   | _, _, _ => 0
 
 /-- A label's dimension. -/
@@ -428,7 +432,8 @@ def Node.rename (f : ℕ → ℕ) (n : Node) : Node := { n with outs := n.outs.m
 
 theorem val_rename (E : Env) (f : ℕ → ℕ) (σ : ℕ → ℕ) (n : Node) :
     val E σ (n.rename f) = val E (σ ∘ f) n := by
-  simp [val, Node.rename, List.map_map]
+  simp only [val, Node.rename, List.map_map]
+  rfl
 
 theorem prodVal_rename (E : Env) (f : ℕ → ℕ) (σ : ℕ → ℕ) (ns : List Node) :
     prodVal E (ns.map (Node.rename f)) σ = prodVal E ns (σ ∘ f) := by
