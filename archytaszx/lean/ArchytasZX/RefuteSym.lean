@@ -2271,6 +2271,11 @@ def RT.gen (g : ℕ → RT) : ℕ → ℕ → RT
   | 0, _ => .nil
   | n + 1, j => .cons (g j) (RT.gen g n (j + 1))
 
+/-- The number whose `w`-bit chunks, lowest first, are `cs`. -/
+def natChunks (w : ℕ) : List ℕ → ℕ
+  | [] => 0
+  | c :: cs => c + natChunks w cs <<< w
+
 /-- The table over levels of the dimensions `ds` whose entries, `b` bits each, sit in `n`
 with the first subtable lowest; a level of equal leaves is that leaf. -/
 def RT.unpk (b : ℕ) : List ℕ → ℕ → RT

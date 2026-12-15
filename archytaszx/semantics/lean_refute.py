@@ -91,6 +91,8 @@ LEAF_X_MIN = 1 << 14
 ELIM_DESCENT = True
 RT_PACK_MIN = 20_000
 """Entries from which a packed residue factor is written as `RT.unpk`."""
+UNPK_CHUNK_BITS = 16384
+"""Bits per chunk of the packed number of an `RT.unpk` table."""
 DESC_MAX = 300_000
 # Steps per `schedR` check between written factor lists of a residue chain.
 SCHED_CHUNK = 16
@@ -4006,7 +4008,17 @@ def _rfac_unpk(f: Any, dim: Callable[[int], int], p: int) -> str:
     n = 0
     for v in reversed(vals):
         n = (n << b) | v
-    return f"⟨{_ints_nat(list(scope))}, RT.unpk {b} {_ints_nat(dims)} {_nat_lit(n)}⟩"
+    return f"⟨{_ints_nat(list(scope))}, RT.unpk {b} {_ints_nat(dims)} {_nat_chunks(n)}⟩"
+
+
+def _nat_chunks(n: int) -> str:
+    """A natural number as `natChunks UNPK_CHUNK_BITS` of its chunks, lowest first."""
+    mask = (1 << UNPK_CHUNK_BITS) - 1
+    chunks = []
+    while n:
+        chunks.append(f"0x{n & mask:x}")
+        n >>= UNPK_CHUNK_BITS
+    return f"(natChunks {UNPK_CHUNK_BITS} [{', '.join(chunks)}])"
 
 
 def _ptree(f: Any, dim: Callable[[int], int]) -> Any:
