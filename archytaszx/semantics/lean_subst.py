@@ -46,7 +46,7 @@ XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
 ERASE_CHAIN = 32
 """Erasures written against an earlier node or label list before a list is written in full."""
-_GP = __import__("os").environ.get("AZX_GP") == "1"
+_GP = __import__("os").environ.get("AZX_GP") != "0"
 BS_SET_STATES = 512
 """States of a plan from which delta steps are written by `sym_dstepE` with the state equation
 by `rfl`, and state definitions as `noncomputable def`."""
