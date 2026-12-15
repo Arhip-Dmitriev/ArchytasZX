@@ -24,6 +24,7 @@ boundary labels from the assignment. :func:`sym_plan` builds the plan at one bou
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -45,6 +46,9 @@ XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
 ERASE_CHAIN = 32
 """Erasures written against an earlier node or label list before a list is written in full."""
+BS_SET_STATES = 512
+"""States of a plan from which delta steps are written by `sym_dstepE` and state definitions
+as `noncomputable def`."""
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
@@ -1175,6 +1179,14 @@ class _ListChain:
         return name
 
 
+def _erase(xs: Sequence[int], x: int) -> list[int]:
+    """Mirror of `List.erase`."""
+    out = list(xs)
+    if x in out:
+        out.remove(x)
+    return out
+
+
 def _sstep_text(tag: str, step: tuple[Any, ...]) -> str:
     """A delta or X step as a Lean `SStep`."""
     if step[0] == "X":
@@ -1226,6 +1238,7 @@ def sym_decls(
     def nat_list(xs: Sequence[int]) -> str:
         return "[" + ", ".join(str(x) for x in xs) + "]" if xs else "([] : List ℕ)"
 
+    big = len(plan.states) >= BS_SET_STATES
     segs = _segments(plan.steps, pinned)
     last = len(plan.steps)
     keep = {0, last} | {a for a, _ in segs} | {b for _, b in segs}
@@ -1341,9 +1354,12 @@ def sym_decls(
                 stext = f"(Src.bs {tag}k{src[1]} {src[2]})"
             else:
                 stext = f"(Src.cn ({src[1][0]}, {text(src[1][1])}))"
+            fr = list(plan.frees[k])
+            erased = big and l in fr and list(plan.frees[k + 1]) == _erase(fr, l)
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} : {head} :=\n"
-                f"  sym_dstep {shape} {M} Pt Ct {p} {w} {unbnd} {tag}R{k} {tag}R{k + 1} "
+                f"  {'sym_dstepE' if erased else 'sym_dstep'} {shape} {M} Pt Ct {p} {w} "
+                f"{unbnd} {tag}R{k} {tag}R{k + 1} "
                 f"{tag}s{k} {tag}s{k + 1} {l} {stext} {text(e)} σ0 {tag}hU "
                 f"(by decide +kernel) (by decide +kernel) (by decide +kernel)"
             )
@@ -1553,6 +1569,9 @@ def sym_decls(
         f"(by decide +kernel) (by decide +kernel) (by decide +kernel) {tag}hU"
     )
     links.append(f"({tag}fin hw1)")
+    if big:
+        state = re.compile(rf"^def {re.escape(tag)}[bcnsR]\d+ ")
+        out = [f"noncomputable {d}" if state.match(d) else d for d in out]
     return out, " |>.trans ".join(links)
 
 

@@ -1011,6 +1011,20 @@ theorem sym_dstep (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
       · exact absurd h' hxl
     · exact hU x hx
 
+/-- `sym_dstep` with `R'` the erasure of `l` from `R`, `l ∈ R` read from the `R.contains l`
+conjunct of `dOK`. -/
+theorem sym_dstepE (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U R R' : List ℕ) (st st' : SSt) (l : ℕ) (src : Src) (e : LX) (σ : ℕ → ℕ)
+    (hU : ∀ x ∈ U, σ x < S.dim x) (hR : R.erase l = R')
+    (h : dOK S S.dim U R st l src e = true) (hst : dapply l e st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ := by
+  subst hR
+  have hl : l ∈ R := by
+    simp only [dOK, Bool.and_eq_true, List.contains_iff_mem] at h
+    exact h.1.1.1.1.1.1
+  exact sym_dstep S M P C p w U R (R.erase l) st st' l src e σ hU
+    ((List.perm_cons_erase hl).trans (List.perm_append_singleton _ _).symm) h hst
+
 /-- A geometric step over sums. -/
 theorem sym_gstep (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
