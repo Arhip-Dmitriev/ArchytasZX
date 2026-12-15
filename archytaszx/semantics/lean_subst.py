@@ -523,7 +523,8 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     X step for every phase-free X node whose dense table is above `MAX_TABLE`; when its residue
     eliminations take more than `XA_WORK_MIN` entry sums, the plan with a shift step on every
     shift X node instead if that takes fewer, built only when its dense residue leaf entries are
-    at most the first plan's."""
+    at most the first plan's; the shift plan is compared without its states and built again
+    with them when it wins."""
     refuter.__dict__.pop("_xa_plan", None)
     refuter.__dict__.pop("_xa_same", None)
     if FRESH_COUNTS.get():
@@ -549,14 +550,22 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     refuter.__dict__.update(before)
     refuter.__dict__["_dense_cap"] = dense
     try:
-        alt = _sym_plan(refuter, net, sigma, xbig, True)
+        alt = _sym_plan(refuter, net, sigma, xbig, True, False)
     except (NetUnsupported, WorkCap):
         alt = None
-    refuter.__dict__.pop("_dense_cap", None)
-    refuter.__dict__.pop("_dense", None)
     if alt is not None and _work(refuter, alt) < work:
+        del plan
+        alt = None
+        refuter.__dict__.clear()
+        refuter.__dict__.update(before)
+        refuter.__dict__["_dense_cap"] = dense
+        alt = _sym_plan(refuter, net, sigma, xbig, True)
+        refuter.__dict__.pop("_dense_cap", None)
+        refuter.__dict__.pop("_dense", None)
         refuter.__dict__["_xa_plan"] = True
         return alt
+    refuter.__dict__.pop("_dense_cap", None)
+    refuter.__dict__.pop("_dense", None)
     refuter.__dict__.clear()
     refuter.__dict__.update(after)
     return plan
@@ -581,15 +590,28 @@ def _xshift(refuter: Any, n: Any, dn: int) -> int:
     return 0
 
 
+class _Last(list):  # type: ignore[type-arg]
+    """A list that keeps only its last appended element."""
+
+    def append(self, x: Any) -> None:
+        self[:] = [x]
+
+
 def _sym_plan(
-    refuter: Any, net: LNet, sigma: Mapping[int, int], xbig: bool, xa: bool = False
+    refuter: Any,
+    net: LNet,
+    sigma: Mapping[int, int],
+    xbig: bool,
+    xa: bool = False,
+    keep: bool = True,
 ) -> Plan:
     """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`; X steps
     on every phase-free X node whose dimension squared is above `MAX_TABLE`; shift steps on the
     shift X nodes whose dimension squared is above `MAX_TABLE`, with ``xa`` on all of them; sets
     ``_xa_same`` on ``refuter`` when the ``xa`` plan would be the same plan; `WorkCap` when its
     dense residue leaf entries exceed ``refuter._dense_cap`` (a size comparison with the plan it
-    is the fallback for); records them as ``refuter._dense``."""
+    is the fallback for); records them as ``refuter._dense``; with ``keep`` False its states and
+    free lists hold only the last."""
     refuter.__dict__.pop("_xa_same", None)
     d = refuter.labdim
     dimv = refuter.dimv
@@ -598,8 +620,8 @@ def _sym_plan(
     st = State(ns=list(range(len(net.nodes))))
     free = list(dict.fromkeys(net.summed))
     fset, bset = set(free), set(bnd)
-    states: list[State] = [st]
-    frees: list[list[int]] = [list(free)]
+    states: list[State] = [st] if keep else _Last([st])
+    frees: list[list[int]] = [list(free)] if keep else _Last([list(free)])
     steps: list[tuple[Any, ...]] = []
     pinned = bool(getattr(refuter, "sparse_all", False))
     pu: set[int] = bset if pinned else set()
