@@ -25,10 +25,10 @@ from collections.abc import Sequence
 from fractions import Fraction
 from typing import Any
 
-CHAIN = 40
+CHAIN = 8
 """Steps per ``qchain`` block at most."""
 
-BLOCK_WORK = 6000
+BLOCK_WORK = 1200
 """Forms visited per ``qchain`` block at most, past its first step."""
 
 QTm = tuple[int, int, list[int], list[tuple[int, int]]]
