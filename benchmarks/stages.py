@@ -308,6 +308,34 @@ def lean_check_stage(path: Path, limit: float | None, memory_fraction: float) ->
     return res
 
 
+def _lean_child(conn: Any, path: str, limit: float | None, memory_fraction: float) -> None:
+    """Sends :func:`timed` of :func:`lean_check_stage` through ``conn``."""
+    try:
+        conn.send(timed(lambda: lean_check_stage(Path(path), limit, memory_fraction), None))
+    finally:
+        conn.close()
+
+
+def lean_check_fresh(path: Path, limit: float | None, memory_fraction: float) -> dict[str, Any]:
+    """:func:`timed` of :func:`lean_check_stage` in a spawned process (the caller's limits, a fresh
+    address space); an error record when it ends without a result."""
+    import multiprocessing as mp
+
+    ctx = mp.get_context("spawn")
+    recv, send = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_lean_child, args=(send, str(path), limit, memory_fraction))
+    proc.start()
+    send.close()
+    try:
+        out = recv.recv()
+    except EOFError:
+        out = None
+    proc.join()
+    if out is None:
+        return {"status": "error", "detail": f"lean_check process exit {proc.exitcode}"}
+    return dict(out)
+
+
 def not_run(reason: str) -> dict[str, Any]:
     """The record of a stage that could not run."""
     return {"status": "not_run", "detail": reason}

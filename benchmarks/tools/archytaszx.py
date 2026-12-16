@@ -105,9 +105,7 @@ def run(inst: Any, job: dict[str, Any]) -> dict[str, Any]:
             if reason is None:
                 mark("lean_check")
                 frac = float(st["memory_fraction"])
-                out["stages"]["lean_check"] = stages.timed(
-                    lambda: stages.lean_check_stage(path, limit, frac), None
-                )
+                out["stages"]["lean_check"] = stages.lean_check_fresh(path, limit, frac)
             else:
                 out["stages"]["lean_check"] = stages.not_run(reason)
     return out
