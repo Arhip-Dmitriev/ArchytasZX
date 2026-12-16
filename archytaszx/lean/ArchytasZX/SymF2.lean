@@ -967,95 +967,6 @@ def pivGo (r : ℕ) : ℕ → ℕ → ℕ
 /-- A row's pivot: its top bit; the 20 halving steps are exact for rows under `2 ^ 2 ^ 20`. -/
 def piv (r : ℕ) : ℕ := pivGo r 20 0
 
-/-- `m` with each row of `R` added where `m` holds its pivot. -/
-def redR : List ℕ → ℕ → ℕ
-  | [], m => m
-  | r :: R, m => withNat (if m.testBit (piv r) then m ^^^ r else m) (redR R)
-
-theorem redR_par (ν : ℕ → ZMod 2) : ∀ (R : List ℕ) (m : ℕ), (∀ r ∈ R, par ν r = 0) →
-    par ν (redR R m) = par ν m
-  | [], _, _ => rfl
-  | r :: R, m, h => by
-    rw [redR, withNat_eq]
-    rw [redR_par ν R _ (fun r' hr' => h r' (List.mem_cons_of_mem _ hr'))]
-    split_ifs
-    · rw [par_xor, h r List.mem_cons_self, add_zero]
-    · rfl
-
-/-- The rows with the row `a` of pivot `p` added where they hold `p`. -/
-def rowsX (a p : ℕ) : List ℕ → List ℕ
-  | [] => []
-  | r :: R => scons (if r.testBit p then r ^^^ a else r) (rowsX a p R)
-
-theorem rowsX_eq (a p : ℕ) (R : List ℕ) :
-    rowsX a p R = R.map fun r => if r.testBit p then r ^^^ a else r := by
-  induction R with
-  | nil => rfl
-  | cons r R ih => rw [rowsX, scons_eq, ih, List.map_cons]
-
-/-- The rows `R` with the row `a` added, reduced; none when it reads `1 = 0`. -/
-def insR (R : List ℕ) (a : ℕ) : Option (List ℕ) :=
-  withNat (redR R a) fun a' =>
-    if a' = 0 then some R
-    else if a' = 1 then none
-    else withNat (piv a') fun p => some (a' :: rowsX a' p R)
-
-/-- The deltas in reduced echelon form; none when inconsistent. -/
-def echR : List ℕ → Option (List ℕ)
-  | [] => some []
-  | a :: ds => (echR ds).bind fun R => insR R a
-
-theorem insR_ok (ν : ℕ → ZMod 2) (R : List ℕ) (a : ℕ) :
-    dval ν R * dlt (par ν a) = odv ν (insR R a) := by
-  unfold insR
-  simp only [withNat_eq, rowsX_eq]
-  by_cases hz : ∀ r ∈ R, par ν r = 0
-  · have hred := redR_par ν R a hz
-    have h1 : dval ν R = 1 := by rw [dval_eq, if_pos hz]
-    rw [h1, one_mul, ← hred]
-    split_ifs with h0 h1'
-    · rw [odv_some, h1, h0, par_zero]; simp [dlt]
-    · rw [odv_none, h1', par_one]; simp [dlt]
-    · rw [odv_some, dval_cons]
-      have hm : dval ν (R.map fun r => if r.testBit (piv (redR R a)) then r ^^^ redR R a else r) =
-          1 ∨ par ν (redR R a) ≠ 0 := by
-        by_cases hp : par ν (redR R a) = 0
-        · left
-          rw [dval_eq, if_pos]
-          intro d hd
-          obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hd
-          split_ifs
-          · rw [par_xor, hz r hr, hp, add_zero]
-          · exact hz r hr
-        · exact Or.inr hp
-      rcases hm with hm | hm
-      · rw [hm]; ring
-      · simp [dlt, hm]
-  · have h0 : dval ν R = 0 := by rw [dval_eq, if_neg hz]
-    rw [h0, zero_mul]
-    split_ifs with ha0 ha1
-    · rw [odv_some, h0]
-    · rw [odv_none]
-    · rw [odv_some, dval_eq, if_neg]
-      intro hall
-      apply hz
-      intro r hr
-      have hr' := hall _ (List.mem_cons_of_mem _ (List.mem_map_of_mem hr))
-      have ha := hall _ List.mem_cons_self
-      split_ifs at hr'
-      · rw [par_xor, ha, add_zero] at hr'; exact hr'
-      · exact hr'
-
-theorem echR_ok (ν : ℕ → ZMod 2) : ∀ ds : List ℕ, dval ν ds = odv ν (echR ds)
-  | [] => rfl
-  | a :: ds => by
-    have ih := echR_ok ν ds
-    rw [dval_cons, mul_comm]
-    show _ = odv ν ((echR ds).bind fun R => insR R a)
-    cases h : echR ds with
-    | none => rw [h] at ih; rw [ih]; simp
-    | some R => rw [h] at ih; rw [ih, odv_some, Option.bind_some]; exact insR_ok ν R a
-
 /-- `m` with each row `q.2` of `R` added where `m` holds the bit `q.1`. -/
 def redRP : List (ℕ × ℕ) → ℕ → ℕ
   | [], m => m
@@ -1070,6 +981,88 @@ theorem redRP_par (ν : ℕ → ZMod 2) : ∀ (R : List (ℕ × ℕ)) (m : ℕ),
     split_ifs
     · rw [par_xor, h q List.mem_cons_self, add_zero]
     · rfl
+
+/-- The pivoted rows with the row `a` of pivot `p` added where they hold `p`, the pivot of each
+changed row recomputed. -/
+def rowsXP (a p : ℕ) : List (ℕ × ℕ) → List (ℕ × ℕ)
+  | [] => []
+  | q :: R => if q.2.testBit p then
+      withNat (q.2 ^^^ a) fun r => withNat (piv r) fun s => (s, r) :: rowsXP a p R
+    else q :: rowsXP a p R
+
+theorem rowsXP_snd (a p : ℕ) (R : List (ℕ × ℕ)) : (rowsXP a p R).map Prod.snd =
+    (R.map Prod.snd).map fun r => if r.testBit p then r ^^^ a else r := by
+  induction R with
+  | nil => rfl
+  | cons q R ih =>
+    unfold rowsXP
+    split_ifs with h <;> simp [withNat_eq, ih, h]
+
+/-- The pivoted rows `R` with the row `a` added, reduced; none when it reads `1 = 0`. -/
+def insP (R : List (ℕ × ℕ)) (a : ℕ) : Option (List (ℕ × ℕ)) :=
+  withNat (redRP R a) fun a' =>
+    if a' = 0 then some R
+    else if a' = 1 then none
+    else withNat (piv a') fun p => some ((p, a') :: rowsXP a' p R)
+
+/-- The deltas in reduced echelon form as pivoted rows; none when inconsistent. -/
+def echP : List ℕ → Option (List (ℕ × ℕ))
+  | [] => some []
+  | a :: ds => (echP ds).bind fun R => insP R a
+
+theorem insP_ok (ν : ℕ → ZMod 2) (R : List (ℕ × ℕ)) (a : ℕ) :
+    dval ν (R.map Prod.snd) * dlt (par ν a) = odv ν ((insP R a).map (List.map Prod.snd)) := by
+  unfold insP
+  simp only [withNat_eq]
+  by_cases hz : ∀ r ∈ R.map Prod.snd, par ν r = 0
+  · have hq : ∀ q ∈ R, par ν q.2 = 0 := fun q hq => hz _ (List.mem_map_of_mem hq)
+    have hred := redRP_par ν R a hq
+    have h1 : dval ν (R.map Prod.snd) = 1 := by rw [dval_eq, if_pos hz]
+    rw [h1, one_mul, ← hred]
+    split_ifs with h0 h1'
+    · rw [Option.map_some, odv_some, h1, h0, par_zero]; simp [dlt]
+    · rw [Option.map_none, odv_none, h1', par_one]; simp [dlt]
+    · rw [Option.map_some, odv_some, List.map_cons, rowsXP_snd, dval_cons]
+      have hm : dval ν ((R.map Prod.snd).map fun r =>
+          if r.testBit (piv (redRP R a)) then r ^^^ redRP R a else r) = 1 ∨
+          par ν (redRP R a) ≠ 0 := by
+        by_cases hp : par ν (redRP R a) = 0
+        · left
+          rw [dval_eq, if_pos]
+          intro d hd
+          obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hd
+          split_ifs
+          · rw [par_xor, hz r hr, hp, add_zero]
+          · exact hz r hr
+        · exact Or.inr hp
+      rcases hm with hm | hm
+      · rw [hm]; ring
+      · simp [dlt, hm]
+  · have h0 : dval ν (R.map Prod.snd) = 0 := by rw [dval_eq, if_neg hz]
+    rw [h0, zero_mul]
+    split_ifs with ha0 ha1
+    · rw [Option.map_some, odv_some, h0]
+    · rw [Option.map_none, odv_none]
+    · rw [Option.map_some, odv_some, List.map_cons, rowsXP_snd, dval_eq, if_neg]
+      intro hall
+      apply hz
+      intro r hr
+      have hr' := hall _ (List.mem_cons_of_mem _ (List.mem_map_of_mem hr))
+      have ha := hall _ List.mem_cons_self
+      split_ifs at hr'
+      · rw [par_xor, ha, add_zero] at hr'; exact hr'
+      · exact hr'
+
+theorem echP_ok (ν : ℕ → ZMod 2) : ∀ ds : List ℕ,
+    dval ν ds = odv ν ((echP ds).map (List.map Prod.snd))
+  | [] => rfl
+  | a :: ds => by
+    have ih := echP_ok ν ds
+    rw [dval_cons, mul_comm]
+    show _ = odv ν (((echP ds).bind fun R => insP R a).map (List.map Prod.snd))
+    cases h : echP ds with
+    | none => rw [h] at ih; rw [ih]; simp
+    | some R => rw [h] at ih; rw [ih, Option.map_some, odv_some, Option.bind_some]; exact insP_ok ν R a
 
 /-- A phase with its forms reduced by the pivoted rows `R` and ordered. -/
 def redP (R : List (ℕ × ℕ)) (p : ℕ × ℕ) : ℕ × ℕ :=
@@ -1114,8 +1107,8 @@ theorem pivRows_snd (P : List (ℕ × ℕ)) (R : List ℕ) : (pivRows P R).map P
 /-- The canonical term, the pivoted rows `P` a hint: deltas in reduced echelon form sorted,
 phases reduced by them, cleaned and sorted. -/
 def canonQ (P : List (ℕ × ℕ)) (t : QTm) : Option QTm :=
-  (echR t.dels).map fun R =>
-    let RP := pivRows P R
+  (echP t.dels).map fun RQ =>
+    let RP := pivRows P (RQ.map Prod.snd)
     let c := cleanP (t.phs.map (redP RP))
     ⟨if c.1 % 2 = 0 then t.q else -t.q, t.k, (RP.map Prod.snd).insertionSort (· ≥ ·),
       c.2.insertionSort fun a b => pLe a b = true⟩
@@ -1132,12 +1125,13 @@ theorem redP_val (ν : ℕ → ZMod 2) (R : List (ℕ × ℕ)) (hR : ∀ q ∈ R
 theorem canonQ_ok (ν : ℕ → ZMod 2) (P : List (ℕ × ℕ)) (t : QTm) :
     t.val ν = oval (canonQ P t) ν := by
   unfold canonQ
-  have he := echR_ok ν t.dels
-  cases h : echR t.dels with
-  | none => rw [h, odv_none] at he; simp [QTm.val, he]
-  | some R =>
-    rw [h, odv_some] at he
+  have he := echP_ok ν t.dels
+  cases h : echP t.dels with
+  | none => rw [h, Option.map_none, odv_none] at he; simp [QTm.val, he]
+  | some RQ =>
+    rw [h, Option.map_some, odv_some] at he
     rw [Option.map_some, oval_some]
+    generalize RQ.map Prod.snd = R at he ⊢
     simp only [QTm.val]
     rw [dval_perm ν (List.perm_insertionSort _ _), pval_perm ν (List.perm_insertionSort _ _),
       pivRows_snd, he]
