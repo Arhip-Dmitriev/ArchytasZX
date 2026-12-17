@@ -819,24 +819,9 @@ theorem nodupM_ok : ∀ (ls : List ℕ) (m : ℕ), nodupM ls m = true →
       · have := h2 l' hl'
         rw [Nat.testBit_lor] at this; simp only [Bool.or_eq_false_iff] at this; exact this.1
 
-/-- No label twice, none of the mask `m`; each mask reduced before its next use. -/
-def nodupS : List ℕ → ℕ → Bool
-  | [], _ => true
-  | l :: ls, m => !m.testBit l && match m ||| 2 ^ l with
-    | 0 => nodupS ls 0
-    | m' + 1 => nodupS ls (m' + 1)
-
-theorem nodupS_eq : ∀ (ls : List ℕ) (m : ℕ), nodupS ls m = nodupM ls m
-  | [], _ => rfl
-  | l :: ls, m => by
-    simp only [nodupS, nodupM]
-    congr 1
-    generalize m ||| 2 ^ l = m'
-    cases m' <;> exact nodupS_eq ls _
-
 /-- `netQ` with the masks `IM` and `BM` of the summed and boundary labels. -/
 def netQM (N : Net) (H : List (List ℕ)) (IM BM : ℕ) : Bool :=
-  H.length == N.nodes.length && nodupS N.int 0 &&
+  H.length == N.nodes.length && nodupM N.int 0 &&
     N.nodes.all fun n => n.dim == 0 && (n.outs ++ n.ins).all fun l => IM.testBit l || BM.testBit l
 
 /-- `f n`, `n` reduced to a numeral first. -/
@@ -899,7 +884,6 @@ theorem eval_q (E : Env) (hdim : E.dimv 0 = 2) (hph : ∀ ph j, E.phase ph j = 0
     eval E N σ = oval t (bits (trunc σ)) := by
   simp only [netQ, withNat_eq, netQM, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true] at hc
   obtain ⟨⟨hlen, hnd⟩, hnodes⟩ := hc
-  rw [nodupS_eq] at hnd
   obtain ⟨hnd, -⟩ := nodupM_ok N.int 0 hnd
   have hld := labDim_two E hdim hL
   have hIM : ∀ l, (maskL N.int).testBit l = true → labDim E l = 2 := fun l _ => hld l
