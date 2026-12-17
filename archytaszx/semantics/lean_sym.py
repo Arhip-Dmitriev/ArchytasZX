@@ -5949,10 +5949,7 @@ class _SymExport:
             cdefs, cterm = _split_list(f"C{tag}", "ℕ", [f"0x{c:x}" for c in combs[-1]])
             cdecls += [
                 *cdefs,
-                (
-                    f"/-- Each final row's deltas, as a mask. -/\n"
-                    f"def C{tag} : List ℕ := {cterm}"
-                ),
+                (f"/-- Each final row's deltas, as a mask. -/\ndef C{tag} : List ℕ := {cterm}"),
             ]
         span = any(combs)
         if span:
