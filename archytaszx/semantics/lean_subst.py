@@ -1380,9 +1380,15 @@ class _ListChain:
     `ERASE_CHAIN` erasures."""
 
     def __init__(
-        self, prefix: str, ty: str, item: Callable[[Any], str], full: Callable[[Any], str]
+        self,
+        prefix: str,
+        ty: str,
+        item: Callable[[Any], str],
+        full: Callable[[Any], str],
+        erase: str | None = None,
     ) -> None:
         self.prefix, self.ty, self.item, self.full = prefix, ty, item, full
+        self.erase = erase
         self.last: tuple[list[Any], str] | None = None
         self.depth = 0
 
@@ -1410,7 +1416,11 @@ class _ListChain:
             ):
                 body = self.last[1]
                 for x in lost:
-                    body = f"({body}.erase {self.item(x)})"
+                    body = (
+                        f"({self.erase} {body} {self.item(x)})"
+                        if self.erase
+                        else f"({body}.erase {self.item(x)})"
+                    )
                 body = "".join(f"{self.item(x)} :: " for x in xs[:new]) + body
                 self.depth += len(lost)
         if body is None:
@@ -1483,7 +1493,7 @@ def sym_decls(
     segs = _segments(plan.steps, pinned)
     last = len(plan.steps)
     keep = {0, last} | {a for a, _ in segs} | {b for _, b in segs}
-    ns_list = _ListChain(f"{tag}n", "List Node", lambda i: f"{tag}k{i}", ns_text)
+    ns_list = _ListChain(f"{tag}n", "List Node", lambda i: f"{tag}k{i}", ns_text, "eraseN")
     r_list = _ListChain(f"{tag}R", "List ℕ", str, nat_list)
     bs_prev: tuple[list[tuple[int, Ex]], str] | None = None
     bs_depth = 0
@@ -1566,7 +1576,7 @@ def sym_decls(
         ):
             body = f"{tag}s{k}.ns"
             for x in lost:
-                body = f"({body}.erase {tag}k{x})"
+                body = f"(eraseN {body} {tag}k{x})"
             return body
         return ns_text(rest)
 

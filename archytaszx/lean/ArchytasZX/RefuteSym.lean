@@ -3811,6 +3811,11 @@ theorem nbeq_iff (a b : Node) : nbeq a b = true ↔ a = b := by
   simp only [nbeq, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Node.mk.injEq]
   tauto
 
+/-- `l` without its first node equal to `b` by `nbeq`. -/
+def eraseN : List Node → Node → List Node
+  | [], _ => []
+  | a :: l, b => if nbeq a b then l else a :: eraseN l b
+
 /-- List equality by `nbeq`. -/
 def lbeq : List Node → List Node → Bool
   | [], [] => true
