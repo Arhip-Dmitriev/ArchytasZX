@@ -116,10 +116,13 @@ def subst(e: Ex, l: int, r: Ex) -> Ex:
     if h == "c":
         return e
     if h == "add":
-        return ("add", subst(e[1], l, r), subst(e[2], l, r))
+        a, b = subst(e[1], l, r), subst(e[2], l, r)
+        return e if a is e[1] and b is e[2] else ("add", a, b)
     if h == "mul":
-        return ("mul", e[1], subst(e[2], l, r))
-    return (h, subst(e[1], l, r), e[2])
+        a = subst(e[2], l, r)
+        return e if a is e[2] else ("mul", e[1], a)
+    a = subst(e[1], l, r)
+    return e if a is e[1] else (h, a, e[2])
 
 
 def ub(e: Ex, d: Callable[[int], int]) -> int:
@@ -189,24 +192,30 @@ def _sdiv(a: Ex, k: int) -> Ex:
 
 
 def lnorm(e: Ex, u: Sequence[int] | set[int], sigma: Mapping[int, int]) -> Ex:
-    """Mirror of `LX.norm`."""
+    """Mirror of `LX.norm`; shares every unchanged subterm of ``e``."""
     h = e[0]
     if h == "v":
         return ("c", sigma.get(e[1], 0)) if e[1] in u else e
     if h == "c":
         return e
     if h == "add":
-        return _sadd(lnorm(e[1], u, sigma), lnorm(e[2], u, sigma))
+        a, b = lnorm(e[1], u, sigma), lnorm(e[2], u, sigma)
+        r = _sadd(a, b)
+        return e if r[0] == "add" and r[1] is e[1] and r[2] is e[2] else r
     if h == "mul":
         a = lnorm(e[2], u, sigma)
-        return ("c", e[1] * a[1]) if a[0] == "c" else ("mul", e[1], a)
+        if a[0] == "c":
+            return ("c", e[1] * a[1])
+        return e if a is e[2] else ("mul", e[1], a)
     a = lnorm(e[1], u, sigma)
     if h == "div":
-        return _sdiv(a, e[2])
-    if h == "mod":
-        return _smod(a, e[2])
-    n = e[2]
-    return ("c", (n - a[1] % n) % n if n else 0) if a[0] == "c" else ("neg", a, n)
+        r = _sdiv(a, e[2])
+    elif h == "mod":
+        r = _smod(a, e[2])
+    else:
+        n = e[2]
+        r = ("c", (n - a[1] % n) % n if n else 0) if a[0] == "c" else ("neg", a, n)
+    return e if r[0] == h and len(r) == 3 and r[1] is e[1] and r[2] == e[2] else r
 
 
 def bt_text(bs: Sequence[tuple[int, Ex]]) -> str:
