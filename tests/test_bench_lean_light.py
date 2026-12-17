@@ -87,8 +87,13 @@ def _fake(results: dict[str, dict[str, Any]], seen: list[str]) -> Any:
             "full",
             ["light", "full"],
         ),
-        ({"lean_status": "oom", "axioms": None, "lean_kill": "budget"}, "full", ["light", "full"]),
-        ({"lean_status": "timeout", "axioms": None}, "full", ["light", "full"]),
+        (
+            {"lean_status": "rejected", "axioms": None, "lean_detail": "simp made no progress"},
+            "full",
+            ["light", "full"],
+        ),
+        ({"lean_status": "oom", "axioms": None, "lean_kill": "budget"}, "light", ["light"]),
+        ({"lean_status": "timeout", "axioms": None}, "light", ["light"]),
         ({"lean_status": "accepted", "axioms": None}, "full", ["light", "full"]),
     ],
 )
@@ -110,7 +115,9 @@ def test_check_attempts(
     assert [a["import"] for a in out["lean_attempts"]] == runs
     final = light if used == "light" else full
     assert out["lean_status"] == final["lean_status"]
-    assert out["axiom_class"] == ("clean" if used == "light" else "rejected")
+    assert out["axiom_class"] == (
+        "clean" if final["lean_status"] == "accepted" else final["lean_status"]
+    )
     assert out["lean_attempts"][0]["lean_status"] == light["lean_status"]
 
 

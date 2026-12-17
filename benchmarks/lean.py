@@ -29,10 +29,10 @@ opaque: no ``import ArchytasZX`` or opaque diagrams; other: any other axiom; els
 ``statement_level`` (source, diagram, network, opaque).
 
 A file whose header imports ArchytasZX is first checked with that line replaced by
-``import ArchytasZX.Light``; when that attempt is rejected with an unknown name or a missing
-import (:func:`light_miss`), or accepted without the final theorem's axioms printed, the file
-as written is checked and gives the result; a light attempt that times out or runs out of
-memory is the result. ``lean_attempts`` lists each
+``import ArchytasZX.Light``; when that attempt is rejected or crashes (:func:`light_miss`), or
+is accepted without the final theorem's axioms printed, the file as written is checked and
+gives the result; a light attempt that times out or runs out of memory is the result.
+``lean_attempts`` lists each
 attempt (import, lean_status, CPU, wall, ``lean_slot_wait`` (seconds waited for a slot, outside
 the wall), peak memory, lean_kill, lean_detail) and
 ``lean_import`` names the one reported (light or full). An attempt that is not accepted also
@@ -867,25 +867,16 @@ INTERRUPTED_HIDDEN = ("lean_status", "lean_kill", "lean_detail")
 """The fields of an interrupted attempt kept in ``lean_attempts`` only."""
 
 
-_LIGHT_MISS = re.compile(
-    r"[Uu]nknown (identifier|constant|namespace|module)|object file .* does not exist"
-)
-"""Lean errors of a name or module the light import does not provide."""
-
-
 def light_miss(res: dict[str, Any]) -> bool:
-    """Whether a light attempt was rejected with an unknown name or a missing import."""
-    if res["lean_status"] not in ("rejected", "crash"):
-        return False
-    text = f"{res.get('lean_detail') or ''}\n{res.get('lean_stderr_tail') or ''}"
-    return _LIGHT_MISS.search(text) is not None
+    """Whether a light attempt was rejected or crashed (not a timeout or oom)."""
+    return res["lean_status"] in ("rejected", "crash")
 
 
 def check(
     path: Path, *, timeout: float | None = None, memory_fraction: float = 0.85
 ) -> dict[str, Any]:
     """Runs Lean on ``path`` with the light import first, when its header imports ArchytasZX,
-    and on the file as written when that attempt misses a name or import (:func:`light_miss`) or
+    and on the file as written when that attempt is rejected or crashes (:func:`light_miss`) or
     prints no axioms of an accepted final theorem;
     returns the runner's fields of the final attempt (see the module docstring). An exception
     raised in the harness carries (:func:`carry`) the file fields, ``lean_attempts`` with the
