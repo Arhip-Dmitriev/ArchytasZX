@@ -93,6 +93,12 @@ RT_PACK_MIN = 20_000
 """Entries from which a packed residue factor is written as `RT.unpk`."""
 UNPK_CHUNK_BITS = 16384
 """Bits per chunk of the packed number of an `RT.unpk` table."""
+ROW_CHUNK = 16
+"""Rows per theorem of a generated table's equality with its literal."""
+GEN_LITERAL = True
+"""Generated leaf tables also as `RT.unpk` literals, the eliminations run on the literals."""
+GEN_LIT_MIN = 4096
+"""Entries from which a generated leaf table gets a literal."""
 DESC_MAX = 300_000
 # Steps per `schedR` check between written factor lists of a residue chain.
 SCHED_CHUNK = 16
@@ -2484,11 +2490,22 @@ class _Refuter:
         scopes: dict[str, tuple[int, ...]] = {}
         gen = gen or {}
 
+        lits: dict[str, str] = {}
+
         def fac(name: str, f: Any, table: str | None = None) -> str:
             scopes[name] = tuple(f[0])
             if table is not None:
                 sc = _ints_nat(list(f[0]))
                 out.append(f"noncomputable def {name} : RFac := ⟨{sc}, {table}⟩")
+                if (
+                    GEN_LITERAL
+                    and len(f[0]) >= 2
+                    and len(f[1]) >= GEN_LIT_MIN
+                    and len(set(f[1])) > 1
+                ):
+                    lits[name] = f"{name}P"
+                    out.append(f"def {name}P : RFac := {_rfac_unpk(f, self.labdim, p)}")
+                    out.extend(_rows_eq(name, f"{name}P", self.labdim(f[0][0])))
                 return name
             if (packed or ELIM_DESCENT) and len(f[1]) >= RT_PACK_MIN:
                 out.append(f"def {name} : RFac := {_rfac_unpk(f, self.labdim, p)}")
@@ -2542,7 +2559,20 @@ class _Refuter:
             l, new = news[k]
             out.append(f"{kw(inss[k])} {tag}I{k} : List RFac := {names(inss[k])}")
             ins = steps[k][1]
-            out += self.elim_decls(f"{tag}E{k}", l, f"{tag}I{k}", new, scopes[new], dim, ins)
+            hit = [x for x in inss[k] if x in lits]
+            if hit:
+                lit = names([lits.get(x, x) for x in inss[k]])
+                out.append(f"def {tag}I{k}P : List RFac := {lit}")
+                out += self.elim_decls(f"{tag}E{k}P", l, f"{tag}I{k}P", new, scopes[new], dim, ins)
+                eqs = ", ".join(f"{x}E" for x in dict.fromkeys(hit))
+                out.append(
+                    f"theorem {tag}E{k} : elimR {p} {dim} {l} {tag}I{k} {new} = true := by\n"
+                    f"  rw [show {tag}I{k} = {tag}I{k}P by\n"
+                    f"    show {names(inss[k])} = {lit}\n"
+                    f"    rw [{eqs}]]\n  exact {tag}E{k}P"
+                )
+            else:
+                out += self.elim_decls(f"{tag}E{k}", l, f"{tag}I{k}", new, scopes[new], dim, ins)
             if kw(inss[k]) != "def":
                 late = kw(inss[k])
             out.append(f"{late} {tag}S{k} : {ty} := ({l}, {new}, {tag}I{k}) :: {tag}S{k + 1}")
@@ -3989,6 +4019,26 @@ def _rfac(f: Any, dim: Callable[[int], int], packed: bool = False) -> str:
         return "RT.node [" + ", ".join(k[0] for k in kids) + "]", None
 
     return f"⟨{_ints_nat(list(scope))}, {nest(list(scope), 0, 1)[0]}⟩"
+
+
+def _rows_eq(a: str, b: str, n: int) -> list[str]:
+    """The theorem `{a}E : a = b` by `RFac.ext_rows`, its `n` rows decided `ROW_CHUNK` at a
+    time in theorems `{a}R{j}`."""
+    cuts = list(range(0, n, ROW_CHUNK))
+    out = [
+        f"set_option maxHeartbeats 0 in\ntheorem {a}R{j} : RT.rowsEq {a}.table {b}.table {c} "
+        f"{min(ROW_CHUNK, n - c)} = true := by decide +kernel"
+        for j, c in enumerate(cuts)
+    ]
+    proof = f"{a}R{len(cuts) - 1}"
+    for j in range(len(cuts) - 2, -1, -1):
+        c = cuts[j]
+        proof = f"(RT.rowsEq_add _ _ {c} {ROW_CHUNK} {n - c - ROW_CHUNK} {a}R{j}\n    {proof})"
+    out.append(
+        f"set_option maxHeartbeats 0 in\ntheorem {a}E : {a} = {b} :=\n  RFac.ext_rows _ _ {n} rfl "
+        f"(by decide +kernel) (by decide +kernel)\n    {proof}"
+    )
+    return out
 
 
 def _rfac_unpk(f: Any, dim: Callable[[int], int], p: int) -> str:

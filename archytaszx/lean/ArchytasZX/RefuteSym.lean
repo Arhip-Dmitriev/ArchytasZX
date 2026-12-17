@@ -3851,4 +3851,49 @@ theorem sym_gstepp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
       simp only [List.mem_append, List.mem_singleton] at this
       exact absurd (this.resolve_left hy') hyl
 
+/-! ## Tables equal by rows -/
+
+/-- The table is a level of `n` subtables. -/
+def RT.spine : RT → ℕ → Bool
+  | .nil, 0 => true
+  | .cons _ t, n + 1 => RT.spine t n
+  | _, _ => false
+
+theorem RT.ext_child : ∀ (n : ℕ) (T U : RT), T.spine n = true → U.spine n = true →
+    (∀ k < n, T.child k = U.child k) → T = U
+  | 0, .nil, .nil, _, _, _ => rfl
+  | n + 1, .cons a t, .cons b u, ht, hu, h => by
+    have h0 : a = b := h 0 (Nat.succ_pos n)
+    rw [h0, RT.ext_child n t u ht hu fun k hk => h (k + 1) (by omega)]
+  | 0, .leaf _, _, ht, _, _ => by simp [RT.spine] at ht
+  | 0, .cons _ _, _, ht, _, _ => by simp [RT.spine] at ht
+  | 0, .nil, .leaf _, _, hu, _ => by simp [RT.spine] at hu
+  | 0, .nil, .cons _ _, _, hu, _ => by simp [RT.spine] at hu
+  | _ + 1, .leaf _, _, ht, _, _ => by simp [RT.spine] at ht
+  | _ + 1, .nil, _, ht, _, _ => by simp [RT.spine] at ht
+  | _ + 1, .cons _ _, .leaf _, _, hu, _ => by simp [RT.spine] at hu
+  | _ + 1, .cons _ _, .nil, _, hu, _ => by simp [RT.spine] at hu
+
+/-- The subtables `a, …, a + m - 1` of `T` and `U` are equal. -/
+def RT.rowsEq (T U : RT) (a m : ℕ) : Bool := (List.range' a m).all fun k => T.child k == U.child k
+
+theorem RT.rowsEq_add (T U : RT) (a m k : ℕ) (h1 : RT.rowsEq T U a m = true)
+    (h2 : RT.rowsEq T U (a + m) k = true) : RT.rowsEq T U a (m + k) = true := by
+  simp only [RT.rowsEq, List.all_eq_true, List.mem_range'_1] at h1 h2 ⊢
+  intro x hx
+  by_cases hm : x < a + m
+  · exact h1 x ⟨hx.1, hm⟩
+  · exact h2 x ⟨by omega, by omega⟩
+
+theorem RFac.ext_rows (F G : RFac) (n : ℕ) (hs : F.scope = G.scope)
+    (hF : F.table.spine n = true) (hG : G.table.spine n = true)
+    (h : RT.rowsEq F.table G.table 0 n = true) : F = G := by
+  have ht : F.table = G.table := by
+    refine RT.ext_child n _ _ hF hG fun k hk => ?_
+    simp only [RT.rowsEq, List.all_eq_true, List.mem_range'_1, beq_iff_eq] at h
+    exact h k ⟨Nat.zero_le k, by omega⟩
+  cases F
+  cases G
+  simp_all
+
 end ArchytasZX
