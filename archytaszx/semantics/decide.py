@@ -2646,7 +2646,7 @@ def _decide(
                 DecisionMethod.SYMBOLIC_WITNESS,
                 "symbolic contractions differ at "
                 + (f"{dict(witness.assignment)!r}, " if witness.assignment else "")
-                + f"boundary index {witness.index}: {witness.left} vs {witness.right}",
+                + f"boundary index {witness.index}: {witness.shown}",
                 assumptions=(),
                 counterexample=witness.assignment,
                 comparison=ComparisonResult(

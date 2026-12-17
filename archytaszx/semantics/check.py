@@ -761,6 +761,13 @@ class EntryWitness:
     index: tuple[int, ...]
     left: complex
     right: complex
+    left_text: str = ""
+    right_text: str = ""
+
+    @property
+    def shown(self) -> str:
+        """`left vs right`, the exact entries to 6 digits where the floats are equal."""
+        return f"{self.left_text or self.left} vs {self.right_text or self.right}"
 
     @property
     def deviation(self) -> float:
@@ -1786,8 +1793,21 @@ def find_entry_witness(
                 continue
             scale = max(1.0, abs(value_l), abs(value_r))
             if abs(value_l - value_r) > tolerance * scale or _exactly_nonzero(exact_l - exact_r):
-                return EntryWitness(MappingProxyType(dict(assignment)), point, value_l, value_r)
+                texts = ("", "")
+                if value_l == value_r:
+                    texts = (_evalf_text(exact_l), _evalf_text(exact_r))
+                return EntryWitness(
+                    MappingProxyType(dict(assignment)), point, value_l, value_r, *texts
+                )
     return None
+
+
+def _evalf_text(value: Scalar) -> str:
+    """A concrete scalar to 6 significant digits by arbitrary-precision evaluation."""
+    try:
+        return str(sp.N(value.to_sympy(), 6))
+    except (TypeError, ValueError, ZeroDivisionError):
+        return ""
 
 
 def _exactly_nonzero(value: Scalar) -> bool:
