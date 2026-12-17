@@ -88,6 +88,9 @@ MAX_RES_ENTRIES = 2_000_000
 MAX_FRESH_ENTRIES = 4_000_000
 RES_PRIME_FLOOR = 1 << 20
 LEAF_X_MIN = 1 << 14
+SHARE_ROWS = True
+"""Residue factor tables as `noncomputable def`s, each `RT.node` subtree met at least twice in a
+residue one shared `RT` definition."""
 CHUNK_DESCENT = True
 """Each `elimC` chunk through `elimCD_ok`, its entry sums read by descent, when every factor's
 scope is read off by the chunk's labels then the eliminated one."""
@@ -2494,6 +2497,13 @@ class _Refuter:
         gen = gen or {}
 
         lits: dict[str, str] = {}
+        counts: dict[str, list[int]] = {}
+        shared: list[int] = []
+
+        def share(text: str) -> str:
+            hit = counts.setdefault(text, [len(counts), 0])
+            hit[1] += 1
+            return f"\x00{hit[0]}\x01"
 
         def fac(name: str, f: Any, table: str | None = None) -> str:
             scopes[name] = tuple(f[0])
@@ -2513,13 +2523,18 @@ class _Refuter:
             if (packed or ELIM_DESCENT) and len(f[1]) >= RT_PACK_MIN:
                 out.append(f"def {name} : RFac := {_rfac_unpk(f, self.labdim, p)}")
                 return name
+            if SHARE_ROWS:
+                body = _rfac(f, self.labdim, packed or ELIM_DESCENT, share)
+                out.append(f"noncomputable def {name} : RFac := {body}")
+                shared.append(len(out) - 1)
+                return name
             out.append(f"def {name} : RFac := {_rfac(f, self.labdim, packed or ELIM_DESCENT)}")
             return name
 
         state = [fac(f"{tag}a{i}", f, gen.get(i)) for i, f in enumerate(leaves)]
         if indexed:
             self.res_idx(tag, steps, dim, full, state, scopes, fac, out)
-            return out
+            return _share_rows(tag, out, shared, counts)
         first = state
         marks = [state]
         news = []
@@ -2615,7 +2630,7 @@ class _Refuter:
             f"theorem CH{tag} : chainR {p} {full} L{tag} ST{tag} FN{tag} = true :=\n  {chain}"
         )
         self.__dict__.setdefault("_res_ms", {})[tag] = sum(1 << x for x in {lab for lab, _ in news})
-        return out
+        return _share_rows(tag, out, shared, counts)
 
     def res_idx(
         self,
@@ -4024,9 +4039,15 @@ def _fac(f: Any, dim: Callable[[int], int]) -> str:
     return f"⟨{_ints_nat(list(scope))}, {nest(list(scope), 0, 1)}⟩"
 
 
-def _rfac(f: Any, dim: Callable[[int], int], packed: bool = False) -> str:
+def _rfac(
+    f: Any,
+    dim: Callable[[int], int],
+    packed: bool = False,
+    share: Callable[[str], str] | None = None,
+) -> str:
     """A residue factor as a Lean `RFac`, nested as `_fac` nests; `packed` writes a subtable of
-    equal entries as one leaf."""
+    equal entries as one leaf; `share` maps the text of each proper `RT.node` subtree to the
+    text written in its place."""
     scope, tab = f
 
     def nest(rest: Sequence[int], base: int, stride: int) -> tuple[str, int | None]:
@@ -4037,9 +4058,36 @@ def _rfac(f: Any, dim: Callable[[int], int], packed: bool = False) -> str:
         vals = {k[1] for k in kids}
         if packed and len(vals) == 1 and None not in vals:
             return kids[0]
-        return "RT.node [" + ", ".join(k[0] for k in kids) + "]", None
+        text = "RT.node [" + ", ".join(k[0] for k in kids) + "]"
+        if share is not None and len(rest) < len(scope):
+            text = share(text)
+        return text, None
 
     return f"⟨{_ints_nat(list(scope))}, {nest(list(scope), 0, 1)[0]}⟩"
+
+
+def _share_rows(
+    tag: str, out: list[str], shared: Sequence[int], counts: Mapping[str, Sequence[int]]
+) -> list[str]:
+    """``out`` with the subtree marks of the lines ``shared`` resolved: a subtree met at least
+    twice as `{tag}R{k}`, defined before the first of those lines, any other written inline;
+    every `def` of ``out`` a `noncomputable def`."""
+    if not shared:
+        return out
+    texts = {i: t for t, (i, _c) in counts.items()}
+    many = {i for t, (i, c) in counts.items() if c >= 2}
+    names = {i: f"{tag}R{k}" for k, i in enumerate(sorted(many))}
+    mark = re.compile("\x00([0-9]+)\x01")
+
+    def put(m: re.Match[str]) -> str:
+        i = int(m.group(1))
+        return names[i] if i in names else mark.sub(put, texts[i])
+
+    for j in shared:
+        out[j] = mark.sub(put, out[j])
+    out = [re.sub(r"(?m)^def ", "noncomputable def ", d) for d in out]
+    defs = [f"noncomputable def {names[i]} : RT := {mark.sub(put, texts[i])}" for i in sorted(many)]
+    return out[: shared[0]] + defs + out[shared[0] :]
 
 
 def _rows_eq(a: str, b: str, n: int) -> list[str]:
