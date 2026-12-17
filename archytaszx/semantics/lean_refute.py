@@ -3065,7 +3065,11 @@ class _Refuter:
         )
         out.decls += [*decls, theorem]
         self.diagram_negation(name)
-        return out.source(lead=f"  refutation at {self.point_note()}, ζ = om {M}, mod {p}")
+        return out.source(
+            lead=f"  refutation at {self.point_note()}, ζ = om {M}, mod {p}",
+            imports=REFUTE_IMPORTS,
+            drain=True,
+        )
 
     def diagram_negation(self, name: str) -> None:
         """The refutation ``name`` restated as ``¬ DEqual`` over the engine's diagrams."""

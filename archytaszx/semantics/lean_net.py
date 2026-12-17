@@ -42,6 +42,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
@@ -3524,8 +3525,15 @@ class _Export:
         assert isinstance(theorem, Theorem)
         return self.source(theorem.assumptions)
 
-    def source(self, assumptions: Sequence[object] = (), lead: str = "") -> str:
-        """The file: header with ``lead`` and notes, tables and declarations."""
+    def source(
+        self,
+        assumptions: Sequence[object] = (),
+        lead: str = "",
+        imports: str = "import ArchytasZX",
+        drain: bool = False,
+    ) -> str:
+        """The file: header with ``lead``, notes and ``imports``, tables and declarations;
+        ``drain`` writes the declarations through a temporary file, emptying :attr:`decls`."""
         if self.original is not None:
             self.decls.append(self.original_block())
             self.original = None
@@ -3641,7 +3649,7 @@ class _Export:
             *notes,
             "-/",
             "",
-            "import ArchytasZX",
+            imports,
             "",
             "namespace ArchytasZX.Export",
             "",
@@ -3660,9 +3668,22 @@ class _Export:
                 else "",
             ),
         ]
-        return "\n".join(
-            [*header, "", "\n\n".join([*tables, *self.decls]), "", "end ArchytasZX.Export", ""]
-        )
+        if not drain:
+            return "\n".join(
+                [*header, "", "\n\n".join([*tables, *self.decls]), "", "end ArchytasZX.Export", ""]
+            )
+        decls, self.decls = self.decls, []
+        decls.reverse()
+        with tempfile.TemporaryFile("w+", encoding="utf-8", newline="") as fh:
+            fh.write("\n".join([*header, "", "\n\n".join(tables)]))
+            sep = "\n\n" if tables else ""
+            while decls:
+                fh.write(sep)
+                fh.write(decls.pop())
+                sep = "\n\n"
+            fh.write("\n\nend ArchytasZX.Export\n")
+            fh.seek(0)
+            return fh.read()
 
 
 _THETA_HYPS = "(hθ : pev θp θ = 0) (hθlo : θlo < θ) (hθhi : θ < θhi)"
