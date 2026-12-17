@@ -3791,21 +3791,74 @@ theorem ctaut_val (p : ℕ) (q : ℕ × LX) (h : ctaut q = true) (τ : ℕ → �
   unfold cval
   rw [if_pos (ctautE_dvd q.1 q.2 h τ)]
 
+/-- Node equality by legs, dimension and phase first, then kind. -/
+def nbeq (a b : Node) : Bool :=
+  a.outs == b.outs && a.ins == b.ins && a.dim == b.dim && a.ph == b.ph && decide (a.kind = b.kind)
+
+theorem nbeq_iff (a b : Node) : nbeq a b = true ↔ a = b := by
+  obtain ⟨k, o, i, d, p⟩ := a
+  obtain ⟨k', o', i', d', p'⟩ := b
+  simp only [nbeq, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Node.mk.injEq]
+  tauto
+
+/-- List equality by `nbeq`. -/
+def lbeq : List Node → List Node → Bool
+  | [], [] => true
+  | a :: as, b :: bs => nbeq a b && lbeq as bs
+  | _, _ => false
+
+theorem lbeq_iff : ∀ as bs : List Node, lbeq as bs = true → as = bs
+  | [], [], _ => rfl
+  | a :: as, b :: bs, h => by
+    simp only [lbeq, Bool.and_eq_true] at h
+    rw [(nbeq_iff a b).1 h.1, lbeq_iff as bs h.2]
+  | [], _ :: _, h => by simp [lbeq] at h
+  | _ :: _, [], h => by simp [lbeq] at h
+
+/-- The nodes of `l` in `rm` are a permutation of `rm`, and `ns'` is the rest of `l` in order. -/
+def permRm (l rm ns' : List Node) : Bool :=
+  (l.filter fun a => rm.any (nbeq a)).isPerm rm && lbeq ns' (l.filter fun a => !rm.any (nbeq a))
+
+theorem permRm_perm (l rm ns' : List Node) (h : permRm l rm ns' = true) : l.Perm (rm ++ ns') := by
+  simp only [permRm, Bool.and_eq_true, List.isPerm_iff] at h
+  obtain ⟨hp, he⟩ := h
+  rw [lbeq_iff _ _ he]
+  have h1 := List.filter_append_perm (fun a => rm.any (nbeq a)) l
+  exact (h1.symm.trans (List.Perm.append_right _ hp))
+
 /-- A geometric step on `l` over Fourier boxes and linear-phase Z spiders `fs` with terms `Xs`,
 one-leg Z spiders `zs` and controlled-phase groups `gs`, the others `ns'`. -/
 def gOKp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (U R : List ℕ) (st : SSt) (l : ℕ)
     (fs zs : List Node) (gs : List GPg) (ns' : List Node) (Xs : List LX) : Bool :=
   R.contains l && blook st.bs l == none && fs.map (fterm S M P st.bs (S.dim l) l) == Xs.map some &&
     fs.all (fun n => n.kind != .F || S.dimv n.dim == S.dim l) && decide (0 < S.dim l) && M % S.dim l == 0 &&
-    st.ns.isPerm (fs ++ zs ++ gnodes gs ++ ns') && zs.all (zone S P U R st.bs) &&
+    permRm st.ns (fs ++ zs ++ gnodes gs) ns' && zs.all (zone S P U R st.bs) &&
     gs.all (gpg S M P U R st.bs (S.dim l) l) &&
     nfree st.bs l ns' &&
     st.cs.all (fun q => !q.2.vars.contains l || ctaut q)
 
 /-- The state after a geometric step over a register under controlled phases. -/
-def gapplyp (p n : ℕ) (gs : List GPg) (ns' : List Node) (Xs : List LX) (st : SSt) : SSt :=
-  ⟨st.bs, ns', st.cs ++ gs.map (gpcs st.bs) ++ [(n, fsum (Xs ++ gs.map (gpX st.bs n)))],
+def gapplyp (p n l : ℕ) (gs : List GPg) (ns' : List Node) (Xs : List LX) (st : SSt) : SSt :=
+  ⟨st.bs, ns', st.cs.filter (fun q => !q.2.vars.contains l) ++ gs.map (gpcs st.bs) ++
+    [(n, fsum (Xs ++ gs.map (gpX st.bs n)))],
     st.c * n % p⟩
+
+theorem prod_filter_ctaut (p l : ℕ) (τ : ℕ → ℕ) : ∀ cs : List (ℕ × LX),
+    (∀ q ∈ cs, (!q.2.vars.contains l || ctaut q) = true) →
+    (cs.map fun q => cval p q τ).prod =
+      ((cs.filter fun q => !q.2.vars.contains l).map fun q => cval p q τ).prod
+  | [], _ => rfl
+  | q :: t, h => by
+    have ht := prod_filter_ctaut p l τ t (fun q' hq' => h q' (List.mem_cons_of_mem _ hq'))
+    by_cases hq : q.2.vars.contains l = true
+    · have hc : ctaut q = true := by
+        rcases Bool.or_eq_true_iff.1 (h q (List.mem_cons_self ..)) with h1 | h1
+        · simp at h1
+          exact absurd (by simpa using hq) h1
+        · exact h1
+      simp only [List.filter_cons, hq, Bool.not_true, Bool.false_eq_true, ite_false,
+        List.map_cons, List.prod_cons, ctaut_val p q hc τ, one_mul, ht]
+    · simp only [List.filter_cons, hq, Bool.not_false, ite_true, List.map_cons, List.prod_cons, ht]
 
 theorem gstepp_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
@@ -3813,10 +3866,11 @@ theorem gstepp_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     (Xs : List LX) (h : gOKp S M P U R st l fs zs gs ns' Xs = true) (τ : ℕ → ℕ)
     (hb : ∀ y, y ≠ l → y ∈ U ∨ y ∈ R → τ y < S.dim y) :
     ∑ j ∈ range (S.dim l), sval S M P C p w st (Function.update τ l j) =
-      sval S M P C p w (gapplyp p (S.dim l) gs ns' Xs st) τ := by
+      sval S M P C p w (gapplyp p (S.dim l) l gs ns' Xs st) τ := by
   simp only [gOKp, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.isPerm_iff,
     List.all_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, hf⟩, hd⟩, hN⟩, hMN⟩, hperm⟩, hz⟩, hg⟩, hns⟩, hcs⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, hf⟩, hd⟩, hN⟩, hMN⟩, hperm'⟩, hz⟩, hg⟩, hns⟩, hcs⟩ := h
+  have hperm := permRm_perm _ _ _ hperm'
   obtain ⟨r, hr⟩ := Nat.dvd_of_mod_eq_zero hMN
   have hu : IsPrimitiveRoot ((w : ZMod p) ^ (M / S.dim l)) (S.dim l) := by
     have hMr : M / S.dim l = r := by rw [hr, Nat.mul_div_cancel_left _ hN]
@@ -3864,7 +3918,7 @@ theorem gstepp_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
         (List.all_eq_true.2 hg), hA, hB,
       fsum_append, mul_add, pow_add]
     ring
-  rw [Finset.sum_congr rfl hval]
+  rw [Finset.sum_congr rfl hval, prod_filter_ctaut p l τ st.cs hcs]
   simp only [← Finset.mul_sum, geom_root p (S.dim l) _ _ hu hN]
   unfold sval gapplyp
   simp only [List.map_append, List.map_cons, List.map_nil, List.prod_append, List.prod_cons,
@@ -3878,7 +3932,7 @@ theorem sym_gstepp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
     (U R R' : List ℕ) (st st' : SSt) (l : ℕ) (fs zs : List Node) (gs : List GPg)
     (ns' : List Node) (Xs : List LX) (σ : ℕ → ℕ) (hU : ∀ x ∈ U, σ x < S.dim x)
     (hR : R.Perm (R' ++ [l])) (h : gOKp S M P U R st l fs zs gs ns' Xs = true)
-    (hst : gapplyp p (S.dim l) gs ns' Xs st = st') :
+    (hst : gapplyp p (S.dim l) l gs ns' Xs st = st') :
     sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ := by
   subst hst
   apply sumR_step S.dim p _ _ R R' l σ hR

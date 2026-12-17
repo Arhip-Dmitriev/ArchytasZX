@@ -1046,7 +1046,8 @@ def _sym_plan(
                 st.c,
             )
         elif step[0] == "GP":
-            st = State(list(st.bs), list(step[3]), [*st.cs, *step[4]], st.c * d(l) % p)
+            kept = [q for q in st.cs if l not in vars_(q[1])]
+            st = State(list(st.bs), list(step[3]), [*kept, *step[4]], st.c * d(l) % p)
         elif step[0] == "GN":
             fsum: Ex = ("c", 0)
             for x in reversed(step[5]):
