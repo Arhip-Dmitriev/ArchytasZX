@@ -34,7 +34,7 @@ def bridgeQ (P K off M WB : ℕ) (D : Diagram) (N : Net) : Bool :=
     D.nodes.all (fun n => (n.outs ++ n.ins).all (· == 0) && decide (n.outs.length ≤ P) &&
       decide (n.ins.length ≤ P)) &&
     (ends D).all (fun p => decide (p.pos < P) && decide (pkey P p < 2 ^ K)) &&
-    nodupS ((ends D).map (pkey P)) 0 && packW P K D.wires == WB &&
+    nodupM ((ends D).map (pkey P)) 0 && packW P K D.wires == WB &&
     N.int == (List.range D.wires.length).map (off + ·) && N.bnd == List.range D.bnd.length &&
     N.nodes.length == D.nodes.length &&
     (D.nodes.zip N.nodes).all fun q => nodeOKQ P K off WB D q.1 q.2
@@ -75,7 +75,6 @@ theorem bridge_ok (P K off M WB : ℕ) (D : Diagram) (N : Net)
   unfold bridgeQ at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hoff, hM⟩, hdims⟩, hpos⟩, hnd⟩, hW⟩, hint⟩, hbnd⟩, hlen⟩, hnodes⟩ := h
-  rw [nodupS_eq] at hnd
   have hnd' : (ends D).Nodup := List.Nodup.of_map (pkey P) (nodupM_ok _ 0 hnd).1
   have hpos' : ∀ p ∈ ends D, p.pos < P ∧ pkey P p < 2 ^ K := fun p hp => hpos p hp
   have hz : ∀ n ∈ D.nodes, ∀ x ∈ n.outs ++ n.ins, x = 0 := fun n hn x hx => by
