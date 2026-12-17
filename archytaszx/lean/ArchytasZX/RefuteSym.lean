@@ -470,6 +470,49 @@ theorem node_frame (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
     have := h x (by simpa [nlegs] using hx); simpa using this
   exact LX.eval_update τ l j _ this
 
+/-- `l` and every label bound to an expression reading `l`. -/
+def kmen (bs : List (ℕ × LX)) (l : ℕ) : List ℕ :=
+  l :: (bs.filter fun b => b.2.vars.contains l).map Prod.fst
+
+/-- No leg of a node of `ns` is in `kmen bs l`. -/
+def nfree (bs : List (ℕ × LX)) (l : ℕ) (ns : List Node) : Bool :=
+  ns.all fun n => (nlegs n).all fun x => !(kmen bs l).contains x
+
+theorem texpr_kmen (l x : ℕ) : ∀ bs : List (ℕ × LX), x ∉ kmen bs l → l ∉ (texpr bs x).vars
+  | [], h => by
+    have hx : x ≠ l := fun e => h (by simp [kmen, e])
+    simp only [texpr, blook, Option.getD_none, LX.vars, List.mem_singleton]
+    exact fun e => hx e.symm
+  | (a, e) :: t, h => by
+    have ht : x ∉ kmen t l := by
+      intro hx
+      apply h
+      simp only [kmen, List.mem_cons, List.mem_map, List.mem_filter] at hx ⊢
+      rcases hx with hx | ⟨b, ⟨hb, hv⟩, hbx⟩
+      · exact Or.inl hx
+      · exact Or.inr ⟨b, ⟨Or.inr hb, hv⟩, hbx⟩
+    by_cases hax : a = x
+    · subst hax
+      have hb : texpr ((a, e) :: t) a = e := by simp [texpr, blook]
+      rw [hb]
+      intro hl
+      apply h
+      simp only [kmen, List.mem_cons, List.mem_map, List.mem_filter]
+      exact Or.inr ⟨(a, e), ⟨by simp, by simpa using hl⟩, rfl⟩
+    · have hb : texpr ((a, e) :: t) x = texpr t x := by simp [texpr, blook, hax]
+      rw [hb]
+      exact texpr_kmen l x t ht
+
+theorem nfree_nmen (bs : List (ℕ × LX)) (l : ℕ) (ns : List Node) (h : nfree bs l ns = true) :
+    ∀ n ∈ ns, nmen bs l n = false := by
+  intro n hn
+  have h1 := List.all_eq_true.1 h n hn
+  simp only [nmen, List.any_eq_false]
+  intro x hx
+  have h2 := List.all_eq_true.1 h1 x hx
+  have hk : x ∉ kmen bs l := by simpa using h2
+  simpa using texpr_kmen l x bs hk
+
 theorem cons_frame (p : ℕ) (q : ℕ × LX) (l j : ℕ) (h : q.2.vars.contains l = false)
     (τ : ℕ → ℕ) : cval p q (Function.update τ l j) = cval p q τ := by
   unfold cval
@@ -1054,7 +1097,7 @@ def gOK (S : Shape) (M : ℕ) (D : ℕ → ℕ) (R : List ℕ) (st : SSt) (l : �
   R.contains l && blook st.bs l == none && fleg st.bs l n₁ == some X &&
     fleg st.bs l n₂ == some Z && S.dimv n₁.dim == D l && S.dimv n₂.dim == D l &&
     decide (0 < D l) && M % D l == 0 && st.ns.isPerm (n₁ :: n₂ :: ns') &&
-    ns'.all (fun n => !nmen st.bs l n) && st.cs.all (fun q => !q.2.vars.contains l)
+    nfree st.bs l ns' && st.cs.all (fun q => !q.2.vars.contains l)
 
 /-- The state after a geometric step. -/
 def gapply (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (ns' : List Node) (X Z : LX) (st : SSt) : SSt :=
@@ -1084,7 +1127,7 @@ theorem gstep_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
     congr 1
     apply List.map_congr_left
     intro n hn
-    rw [node_frame S M P C st.bs l j n (hns n hn) τ]
+    rw [node_frame S M P C st.bs l j n (nfree_nmen _ _ _ hns n hn) τ]
   have hB : ∀ j, (st.cs.map fun q => cval p q (Function.update τ l j)).prod =
       (st.cs.map fun q => cval p q τ).prod := by
     intro j
@@ -1244,7 +1287,7 @@ def xfOK (S : Shape) (M : ℕ) (D : ℕ → ℕ) (st : SSt) (l : ℕ) (n₁ n₂
   n₁.kind == .X && n₁.ins == [] && n₁.outs.map (texpr st.bs) == [.v l] &&
     fleg st.bs l n₂ == some X && S.dimv n₁.dim == D l && S.dimv n₂.dim == D l &&
     decide (0 < D l) && M % D l == 0 && st.ns.isPerm (n₁ :: n₂ :: ns') &&
-    ns'.all (fun n => !nmen st.bs l n) && st.cs.all (fun q => !q.2.vars.contains l)
+    nfree st.bs l ns' && st.cs.all (fun q => !q.2.vars.contains l)
 
 /-- The state after an X-Fourier step: a Z box on `n₁`'s leg and the constraint
 `D l ∣ l + X`. -/
@@ -1285,7 +1328,7 @@ theorem xfstep_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     congr 1
     apply List.map_congr_left
     intro n hn
-    rw [node_frame S M P C st.bs l j n (hns n hn) τ]
+    rw [node_frame S M P C st.bs l j n (nfree_nmen _ _ _ hns n hn) τ]
   have hB : ∀ j, (st.cs.map fun q => cval p q (Function.update τ l j)).prod =
       (st.cs.map fun q => cval p q τ).prod := by
     intro j
@@ -2831,7 +2874,7 @@ def gOKn (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (D : ℕ �
   R.contains l && blook st.bs l == none && fs.map (fleg st.bs l) == Xs.map some &&
     fs.all (fun n => S.dimv n.dim == D l) && decide (0 < D l) && M % D l == 0 &&
     st.ns.isPerm (fs ++ zs ++ ns') && zs.all (ztriv S P D st.bs l) &&
-    ns'.all (fun n => !nmen st.bs l n) && st.cs.all (fun q => !q.2.vars.contains l)
+    nfree st.bs l ns' && st.cs.all (fun q => !q.2.vars.contains l)
 
 /-- The state after a geometric step over several Fourier boxes. -/
 def gapplyn (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (ns' : List Node) (Xs : List LX) (st : SSt) : SSt :=
@@ -2857,7 +2900,7 @@ theorem gstepn_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     congr 1
     apply List.map_congr_left
     intro n hn
-    rw [node_frame S M P C st.bs l j n (hns n hn) τ]
+    rw [node_frame S M P C st.bs l j n (nfree_nmen _ _ _ hns n hn) τ]
   have hB : ∀ j, (st.cs.map fun q => cval p q (Function.update τ l j)).prod =
       (st.cs.map fun q => cval p q τ).prod := by
     intro j
@@ -3756,7 +3799,7 @@ def gOKp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (U R : List
     fs.all (fun n => n.kind != .F || S.dimv n.dim == S.dim l) && decide (0 < S.dim l) && M % S.dim l == 0 &&
     st.ns.isPerm (fs ++ zs ++ gnodes gs ++ ns') && zs.all (zone S P U R st.bs) &&
     gs.all (gpg S M P U R st.bs (S.dim l) l) &&
-    ns'.all (fun n => !nmen st.bs l n) &&
+    nfree st.bs l ns' &&
     st.cs.all (fun q => !q.2.vars.contains l || ctaut q)
 
 /-- The state after a geometric step over a register under controlled phases. -/
@@ -3785,7 +3828,7 @@ theorem gstepp_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     congr 1
     apply List.map_congr_left
     intro n hn
-    rw [node_frame S M P C st.bs l j n (hns n hn) τ]
+    rw [node_frame S M P C st.bs l j n (nfree_nmen _ _ _ hns n hn) τ]
   have hB : ∀ j, (st.cs.map fun q => cval p q (Function.update τ l j)).prod =
       (st.cs.map fun q => cval p q τ).prod := by
     intro j
