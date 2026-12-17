@@ -320,16 +320,33 @@ def scons (e : ℕ) (l : List ℕ) : List ℕ :=
 
 theorem scons_eq (e : ℕ) (l : List ℕ) : scons e l = e :: l := by cases e <;> rfl
 
-/-- The phases with `x` replaced through `w`. -/
+/-- The phases with `x` replaced through `w`, those not reading `x` kept as they are. -/
 def subPhs (x w : ℕ) : List (ℕ × ℕ) → List (ℕ × ℕ)
   | [] => []
-  | p :: ps => pcons (subW x w p.1) (subW x w p.2) (subPhs x w ps)
+  | p :: ps =>
+    match bitOf (p.1 ||| p.2) (x + 1) with
+    | 0 => p :: subPhs x w ps
+    | _ + 1 => pcons (subW x w p.1) (subW x w p.2) (subPhs x w ps)
+
+theorem bitOf_or_zero (a b i : ℕ) (h : bitOf (a ||| b) i = 0) :
+    a.testBit i = false ∧ b.testBit i = false := by
+  rw [bitOf_eq, Nat.testBit_or] at h
+  cases ha : a.testBit i <;> cases hb : b.testBit i <;> simp_all
+
+theorem sub_not (x v m : ℕ) (h : m.testBit (x + 1) = false) : sub x v m = m := by
+  simp [sub, h]
 
 theorem subPhs_eq (x v : ℕ) (ps : List (ℕ × ℕ)) :
     subPhs x (vb x ^^^ v) ps = ps.map fun p => (sub x v p.1, sub x v p.2) := by
   induction ps with
   | nil => rfl
-  | cons p ps ih => rw [subPhs, pcons_eq, ih, List.map_cons, subW_eq, subW_eq]
+  | cons p ps ih =>
+    rw [subPhs, List.map_cons]
+    split
+    · next h =>
+      obtain ⟨h1, h2⟩ := bitOf_or_zero _ _ _ h
+      rw [ih, sub_not _ _ _ h1, sub_not _ _ _ h2]
+    · rw [pcons_eq, ih, subW_eq, subW_eq]
 
 theorem subPhs_ok (ν : ℕ → ZMod 2) (x v : ℕ) (ps : List (ℕ × ℕ)) :
     pval (Function.update ν x (par ν v)) ps = pval ν (subPhs x (vb x ^^^ v) ps) := by
@@ -347,15 +364,94 @@ def cA (x : ℕ) (p : ℕ × ℕ) : ℕ :=
   let b := p.2.testBit (x + 1)
   (if a && b then 1 else 0) ^^^ (if a then clr x p.2 else 0) ^^^ (if b then clr x p.1 else 0)
 
+/-- `clr` by a match on the bit. -/
+def clrW (x m : ℕ) : ℕ :=
+  match bitOf m (x + 1) with
+  | 0 => m
+  | _ + 1 => m ^^^ vb x
+
+theorem clrW_eq (x m : ℕ) : clrW x m = clr x m := by
+  unfold clrW clr
+  rw [bitOf_eq]
+  split_ifs <;> rfl
+
+/-- The pair `(u, w)` onto `l`, `l` alone when either is `0`. -/
+def pkeep (u w : ℕ) (l : List (ℕ × ℕ)) : List (ℕ × ℕ) :=
+  match u, w with
+  | 0, _ => l
+  | _ + 1, 0 => l
+  | a + 1, b + 1 => (a + 1, b + 1) :: l
+
+theorem pkeep_eq (u w : ℕ) (l : List (ℕ × ℕ)) :
+    pkeep u w l = if u = 0 ∨ w = 0 then l else (u, w) :: l := by
+  cases u <;> cases w <;> simp [pkeep]
+
 /-- The phases without `x`, those with a zero form dropped. -/
 def clrPhs (x : ℕ) : List (ℕ × ℕ) → List (ℕ × ℕ)
   | [] => []
   | p :: ps =>
-    if clr x p.1 = 0 ∨ clr x p.2 = 0 then clrPhs x ps else pcons (clr x p.1) (clr x p.2) (clrPhs x ps)
+    match bitOf (p.1 ||| p.2) (x + 1) with
+    | 0 => pkeep p.1 p.2 (clrPhs x ps)
+    | _ + 1 => pkeep (clrW x p.1) (clrW x p.2) (clrPhs x ps)
+
+theorem clr_of_not (x m : ℕ) (h : m.testBit (x + 1) = false) : clr x m = m := by
+  simp [clr, h]
+
+theorem clrPhs_cons (x : ℕ) (p : ℕ × ℕ) (ps : List (ℕ × ℕ)) :
+    clrPhs x (p :: ps) = if clr x p.1 = 0 ∨ clr x p.2 = 0 then clrPhs x ps
+      else (clr x p.1, clr x p.2) :: clrPhs x ps := by
+  rw [clrPhs]
+  split
+  · next h =>
+    obtain ⟨h1, h2⟩ := bitOf_or_zero _ _ _ h
+    rw [pkeep_eq, clr_of_not _ _ h1, clr_of_not _ _ h2]
+  · rw [pkeep_eq, clrW_eq, clrW_eq]
+
+/-- `cA` by a match on the two bits. -/
+def cAW (x : ℕ) (p : ℕ × ℕ) : ℕ :=
+  match bitOf p.1 (x + 1), bitOf p.2 (x + 1) with
+  | 0, 0 => 0
+  | 0, _ + 1 => p.1
+  | _ + 1, 0 => p.2
+  | _ + 1, _ + 1 => 1 ^^^ (p.2 ^^^ vb x) ^^^ (p.1 ^^^ vb x)
+
+theorem cAW_eq (x : ℕ) (p : ℕ × ℕ) : cAW x p = cA x p := by
+  unfold cAW cA clr
+  rw [bitOf_eq, bitOf_eq]
+  cases h1 : p.1.testBit (x + 1) <;> cases h2 : p.2.testBit (x + 1) <;> simp
+
+/-- `a` xor the phases' `cA`, those not reading `x` skipped. -/
+def foldA (x : ℕ) : List (ℕ × ℕ) → ℕ → ℕ
+  | [], a => a
+  | p :: ps, a =>
+    match bitOf (p.1 ||| p.2) (x + 1) with
+    | 0 => foldA x ps a
+    | _ + 1 =>
+      match a ^^^ cAW x p with
+      | 0 => foldA x ps 0
+      | b + 1 => foldA x ps (b + 1)
+
+theorem foldA_eq (x : ℕ) : ∀ (ps : List (ℕ × ℕ)) (a : ℕ),
+    foldA x ps a = a ^^^ ps.foldr (fun p acc => acc ^^^ cA x p) 0
+  | [], a => by simp [foldA]
+  | p :: ps, a => by
+    rw [foldA, List.foldr_cons]
+    split
+    · next h =>
+      obtain ⟨h1, h2⟩ := bitOf_or_zero _ _ _ h
+      have : cA x p = 0 := by simp [cA, h1, h2]
+      rw [foldA_eq x ps a, this, Nat.xor_zero]
+    · have e : ∀ c, c = a ^^^ cAW x p → foldA x ps c =
+          a ^^^ ((ps.foldr (fun p acc => acc ^^^ cA x p) 0) ^^^ cA x p) := by
+        intro c hc
+        rw [foldA_eq x ps c, hc, cAW_eq, Nat.xor_assoc, Nat.xor_comm (cA x p)]
+      split
+      · next h => exact e 0 h.symm
+      · next b h => exact e (b + 1) h.symm
 
 /-- The character sum over `x`, read by no delta: `2 [A = 0]`. -/
 def charX (x : ℕ) (t : QTm) : Option QTm :=
-  match t.phs.foldr (fun p acc => acc ^^^ cA x p) 0 with
+  match foldA x t.phs 0 with
   | 0 => some ⟨t.q, t.k + 2, t.dels, clrPhs x t.phs⟩
   | 1 => none
   | a + 2 => some ⟨t.q, t.k + 2, (a + 2) :: t.dels, clrPhs x t.phs⟩
@@ -418,11 +514,11 @@ theorem clrPhs_ok (ν : ℕ → ZMod 2) (x : ℕ) (ps : List (ℕ × ℕ)) :
   induction ps with
   | nil => simp [sgn, pval, clrPhs]
   | cons p ps ih =>
-    rw [List.map_cons, List.sum_cons, sgn_add, ih, clrPhs]
+    rw [List.map_cons, List.sum_cons, sgn_add, ih, clrPhs_cons]
     by_cases h : clr x p.1 = 0 ∨ clr x p.2 = 0
     · rw [if_pos h]
       rcases h with h | h <;> simp [h, par_zero, sgn]
-    · rw [if_neg h, pcons_eq, pval_cons]
+    · rw [if_neg h, pval_cons]
 
 theorem fold_cA (ν : ℕ → ZMod 2) (x : ℕ) (ps : List (ℕ × ℕ)) :
     par ν (ps.foldr (fun p acc => acc ^^^ cA x p) 0) = (ps.map fun p => par ν (cA x p)).sum := by
@@ -456,7 +552,7 @@ theorem charX_ok (ν : ℕ → ZMod 2) (x : ℕ) (t : QTm)
       | 0 => some ⟨t.q, t.k + 2, t.dels, clrPhs x t.phs⟩
       | 1 => none
       | a + 2 => some ⟨t.q, t.k + 2, (a + 2) :: t.dels, clrPhs x t.phs⟩ := by
-    unfold charX; rw [hA]
+    unfold charX; rw [foldA_eq, Nat.zero_xor, hA]
   rw [hc]
   rcases A with _ | _ | a <;> dsimp only
   · rw [oval_some, par_zero]
