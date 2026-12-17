@@ -5912,6 +5912,8 @@ class _SymExport:
         top = max([*labels, *out.labs, 0]) + 1
         decls = ["open ArchytasZX.SymF2"]
         revs = []
+        combs: list[list[int]] = []
+        cdecls: list[str] = []
         for tag, lb, (rev, h, sizes, fin) in zip("01", nets, sides, strict=True):
             n = lb.name
             revs.append("true" if rev else "false")
@@ -5943,6 +5945,19 @@ class _SymExport:
             decls.append(
                 f"/-- The final rows with their pivots. -/\ndef P{tag} : List (ℕ × ℕ) := {pterm}"
             )
+            combs.append(Q.comb_rows(fin) if fin and len(fin[2]) >= Q.SPAN_MIN else [])
+            cdefs, cterm = _split_list(f"C{tag}", "ℕ", [f"0x{c:x}" for c in combs[-1]])
+            cdecls += [
+                *cdefs,
+                (
+                    f"/-- Each final row's deltas, as a mask. -/\n"
+                    f"def C{tag} : List ℕ := {cterm}"
+                ),
+            ]
+        span = any(combs)
+        if span:
+            decls += cdecls
+        qck, eqq, cs = ("qCheckC", "equal_qC", " C0 C1") if span else ("qCheck", "equal_q", "")
         nr = len(out.phases)
         cases = " | ".join(["_"] * (nr + 1))
         (a0, b0, k0), (a1, b1, k1) = scal
@@ -5958,7 +5973,7 @@ class _SymExport:
             ),
             (
                 "set_option maxHeartbeats 0 in\n/-- The final terms agree. -/\n"
-                f"theorem qc : qCheck N0 N1 H0 H1 q0_fin q1_fin {sc} P0 P1 = true := "
+                f"theorem qc : {qck} N0 N1 H0 H1 q0_fin q1_fin {sc} P0 P1{cs} = true := "
                 "by decide +kernel"
             ),
         ]
@@ -5968,8 +5983,8 @@ class _SymExport:
         theorem = (
             "/-- The diagrams are equal. -/\n"
             f"theorem {name} :\n    Equal E {stated[0]} {A} {stated[1]} {B} :=\n"
-            f"  Equal.congr_s (equal_q E rfl hph hL {A} {B} {revs[0]} {revs[1]} H0 H1\n"
-            f"    q0_fin q1_fin {sc} P0 P1 (by rw [IM0_eq]; exact q0)\n"
+            f"  Equal.congr_s ({eqq} E rfl hph hL {A} {B} {revs[0]} {revs[1]} H0 H1\n"
+            f"    q0_fin q1_fin {sc} P0 P1{cs} (by rw [IM0_eq]; exact q0)\n"
             f"    (by rw [IM1_eq]; exact q1) qc)\n"
             f"    (show {form[0]} = {stated[0]} by qscal) (show {form[1]} = {stated[1]} by qscal)"
         )

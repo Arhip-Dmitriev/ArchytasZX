@@ -215,6 +215,39 @@ def piv_rows(t: QTm | None) -> list[tuple[int, int]]:
     return [] if rows is None else [(piv(r), r) for r in rows]
 
 
+SPAN_MIN = 140
+"""Deltas of a final term from which its rows are checked against combinations, not computed."""
+
+
+def comb_rows(t: QTm | None) -> list[int]:
+    """The hint ``C`` of ``canonQ``: for each row of ``piv_rows(t)``, the mask of the deltas whose
+    xor it is (bit ``i`` for delta ``i``); empty when a row is not met."""
+    rows = piv_rows(t)
+    if t is None or not rows:
+        return []
+    got: dict[int, tuple[int, int]] = {}
+    for i, d in enumerate(t[2]):
+        m, c = d, 1 << i
+        for p in sorted(got, reverse=True):
+            if tb(m, p):
+                m ^= got[p][0]
+                c ^= got[p][1]
+        if m == 0:
+            continue
+        p = piv(m)
+        for q, (r, rc) in list(got.items()):
+            if tb(r, p):
+                got[q] = (r ^ m, rc ^ c)
+        got[p] = (m, c)
+    out = []
+    for _, r in rows:
+        e = got.get(piv(r))
+        if e is None or e[0] != r:
+            return []
+        out.append(e[1])
+    return out
+
+
 def canon_q(t: QTm) -> QTm | None:
     """``canonQ``: reduced echelon deltas, sorted; phases reduced, cleaned and sorted."""
     q, k, dels, phs = t
