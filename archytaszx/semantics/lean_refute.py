@@ -88,6 +88,9 @@ MAX_RES_ENTRIES = 2_000_000
 MAX_FRESH_ENTRIES = 4_000_000
 RES_PRIME_FLOOR = 1 << 20
 LEAF_X_MIN = 1 << 14
+CHUNK_DESCENT = True
+"""Each `elimC` chunk through `elimCD_ok`, its entry sums read by descent, when every factor's
+scope is read off by the chunk's labels then the eliminated one."""
 ELIM_DESCENT = True
 RT_PACK_MIN = 20_000
 """Entries from which a packed residue factor is written as `RT.unpk`."""
@@ -3277,11 +3280,25 @@ class _Refuter:
         for x in reversed(pre):
             vss = [[j, *vs] for vs in vss for j in range(self.labdim(x))]
         pt, rt = _ints_nat(pre), _ints_nat(rest)
+        desc = CHUNK_DESCENT and ins is not None and l not in scope
+        for f in ins or ():
+            left = list(f[0])
+            for x in [*scope, l]:
+                if left and left[0] == x:
+                    left.pop(0)
+            desc = desc and not left
         out = []
         for i, vs in enumerate(vss):
+            head_c = f"elimC {p} {dim} {l} {fs} {new} {pt} {rt} {_ints_nat(vs)} = true"
+            if desc:
+                out.append(
+                    f"set_option maxHeartbeats 0 in\ntheorem {name}c{i} : {head_c} :=\n"
+                    f"  elimCD_ok {p} {dim} {l} {fs} {new} {pt} {rt} {_ints_nat(vs)} "
+                    "(by decide +kernel)"
+                )
+                continue
             out.append(
-                f"set_option maxHeartbeats 0 in\ntheorem {name}c{i} : elimC {p} {dim} {l} {fs} "
-                f"{new} {pt} {rt} {_ints_nat(vs)} = true := by decide +kernel"
+                f"set_option maxHeartbeats 0 in\ntheorem {name}c{i} : {head_c} := by decide +kernel"
             )
         lst = "[" + ", ".join(_ints_nat(vs) for vs in vss) + "]"
         chunks = ", ".join(f"{name}c{i}" for i in range(len(vss)))

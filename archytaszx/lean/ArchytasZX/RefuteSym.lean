@@ -3939,4 +3939,51 @@ theorem RFac.ext_rows (F G : RFac) (n : ℕ) (hs : F.scope = G.scope)
   cases G
   simp_all
 
+/-! ## Chunks by descent -/
+
+/-- `elimC` with each entry sum read by descending through the factors with `l`: `l` off
+`new.scope`, every such factor's scope read off by `new.scope` then `l`, and at each
+assignment `new`'s entry the descent's sum. -/
+def elimCD (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac) (pre rest vs : List ℕ) :
+    Bool :=
+  let ins := Fs.filter fun F => F.scope.contains l
+  let cs := ins.map fun F => (F.scope, F.table)
+  !new.scope.contains l && (advSAll (new.scope ++ [l]) (ins.map RFac.scope)).all (· == []) &&
+    (assigns D rest).all fun τ =>
+      new.at (setL pre vs τ) == botS p l (D l) (advAll (setL pre vs τ) new.scope cs)
+
+theorem elimCD_ok (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac)
+    (pre rest vs : List ℕ) (h : elimCD p D l Fs new pre rest vs = true) :
+    elimC p D l Fs new pre rest vs = true := by
+  simp only [elimCD, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨hl, hE⟩, hT⟩ := h
+  have hl : l ∉ new.scope := by simpa using hl
+  simp only [elimC, List.all_eq_true]
+  intro τ0 hτ0
+  set τ := setL pre vs τ0
+  simp only [elimV, beq_iff_eq]
+  rw [hT τ0 hτ0, botS_eq]
+  congr 2
+  refine List.map_congr_left fun j _ => ?_
+  set ins := Fs.filter fun F => F.scope.contains l
+  set σ := Function.update τ l j
+  have hc : advAll τ new.scope (ins.map fun F => (F.scope, F.table)) =
+      advAll σ new.scope (ins.map fun F => (F.scope, F.table)) :=
+    advAll_congr τ σ _ _ fun x hx =>
+      (Function.update_of_ne (show x ≠ l from fun e => hl (by rw [← e]; exact hx)) _ _).symm
+  have hfin : (advAll σ new.scope (ins.map fun F => (F.scope, F.table))).map (adv1 l j) =
+      advAll σ (new.scope ++ [l]) (ins.map fun F => (F.scope, F.table)) := by
+    rw [advAll_append]
+    simp [advAll, σ]
+  rw [hc, hfin, rfold_eq_foldr]
+  have hnil : ∀ c ∈ advAll σ (new.scope ++ [l]) (ins.map fun F => (F.scope, F.table)),
+      c.1 = [] := by
+    intro c hc'
+    have hm : c.1 ∈ (advAll σ (new.scope ++ [l]) (ins.map fun F => (F.scope, F.table))).map
+        Prod.fst := List.mem_map_of_mem hc'
+    rw [advAll_fst, List.map_map] at hm
+    exact hE _ hm
+  rw [rfoldL_eq p σ _ hnil, advAll_get, List.map_map]
+  rfl
+
 end ArchytasZX
