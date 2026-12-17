@@ -23,6 +23,7 @@ boundary labels from the assignment. :func:`sym_plan` builds the plan at one bou
 
 from __future__ import annotations
 
+import difflib
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -47,6 +48,9 @@ RUN_STEPS = 64
 ERASE_CHAIN = 32
 """Erasures written against an earlier node or label list before a list is written in full."""
 _GP = __import__("os").environ.get("AZX_GP") != "0"
+_BSD = __import__("os").environ.get("AZX_BSD") == "1"
+BSD_CHAIN = 32
+"""Binding lists written as slices of the previous one before one is written in full."""
 BS_SET_STATES = 512
 """States of a plan from which delta steps are written by `sym_dstepE` with the state equation
 by `rfl`, and state definitions as `noncomputable def`."""
@@ -1472,6 +1476,21 @@ def sym_decls(
     ns_list = _ListChain(f"{tag}n", "List Node", lambda i: f"{tag}k{i}", ns_text)
     r_list = _ListChain(f"{tag}R", "List ℕ", str, nat_list)
     bs_prev: tuple[list[tuple[int, Ex]], str] | None = None
+    bs_depth = 0
+
+    def bs_slices(old: list[tuple[int, Ex]], new: list[tuple[int, Ex]], ref: str) -> str | None:
+        ops = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+        if sum(j2 - j1 for t, _, _, j1, j2 in ops if t != "equal") > 8:
+            return None
+        parts = []
+        for t, i1, i2, j1, j2 in ops:
+            if t == "equal":
+                body = ref if i1 == 0 else f"{ref}.drop {i1}"
+                parts.append(f"({body})" if i2 == len(old) else f"(({body}).take {i2 - i1})")
+            elif j2 > j1:
+                parts.append(bs_text(new[j1:j2]))
+        return " ++ ".join(parts) if parts else None
+
     cs_prev: tuple[list[tuple[int, Ex]], str, int] | None = None
     for k, (s, fr) in enumerate(zip(plan.states, plan.frees, strict=True)):
         if k not in keep:
@@ -1481,12 +1500,23 @@ def sym_decls(
         else:
             if bs_prev is None or s.bs != bs_prev[0]:
                 bs_body = bs_text(s.bs)
-                if bs_prev is not None and len(s.bs) > len(bs_prev[0]):
+                sl = None
+                if _BSD and bs_prev is not None and bs_depth < BSD_CHAIN:
+                    new_n = len(s.bs) - len(bs_prev[0])
+                    if not (new_n > 0 and s.bs[new_n:] == bs_prev[0]):
+                        sl = bs_slices(bs_prev[0], list(s.bs), bs_prev[1])
+                if sl is not None:
+                    bs_body, bs_depth = sl, bs_depth + 1
+                elif bs_prev is not None and len(s.bs) > len(bs_prev[0]):
                     new = len(s.bs) - len(bs_prev[0])
                     if s.bs[new:] == bs_prev[0]:
                         bs_body = (
                             "".join(f"({a}, {text(e)}) :: " for a, e in s.bs[:new]) + bs_prev[1]
                         )
+                    else:
+                        bs_depth = 0
+                else:
+                    bs_depth = 0
                 out.append(f"def {tag}b{k} : List (ℕ × LX) := {bs_body}")
                 bs_prev = (list(s.bs), f"{tag}b{k}")
             if cs_prev is None or s.cs != cs_prev[0]:
