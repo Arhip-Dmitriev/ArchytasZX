@@ -1654,11 +1654,12 @@ def sym_decls(
                 for b, z, c, sg in gs
             )
             xl = f"[{', '.join(text(x) for x in xs)}]" if xs else "([] : List LX)"
+            kl = [l] + [a for a, e in plan.states[k].bs if l in vars_(e)]
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
                 f"  sym_gstepp {shape} {M} Pt Ct {p} {w} hw (by norm_num) {unbnd} {tag}R{k} "
-                f"{tag}R{k + 1} {tag}s{k} {tag}s{k + 1} {l} {fl} {zl} [{gl}] "
+                f"{tag}R{k + 1} {tag}s{k} {tag}s{k + 1} {l} {nat_list(kl)} {fl} {zl} [{gl}] "
                 f"{rest_text(k, rest)} {xl} σ0 {tag}hU (by decide +kernel) (by decide +kernel) "
                 "(by decide +kernel)"
             )

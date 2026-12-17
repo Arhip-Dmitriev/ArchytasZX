@@ -513,6 +513,16 @@ theorem nfree_nmen (bs : List (ℕ × LX)) (l : ℕ) (ns : List Node) (h : nfree
   have hk : x ∉ kmen bs l := by simpa using h2
   simpa using texpr_kmen l x bs hk
 
+/-- `K` is `kmen bs l` and no leg of a node of `ns` is in `K`. -/
+def nfreeK (bs : List (ℕ × LX)) (l : ℕ) (K : List ℕ) (ns : List Node) : Bool :=
+  kmen bs l == K && ns.all fun n => (nlegs n).all fun x => !K.contains x
+
+theorem nfreeK_nmen (bs : List (ℕ × LX)) (l : ℕ) (K : List ℕ) (ns : List Node)
+    (h : nfreeK bs l K ns = true) : ∀ n ∈ ns, nmen bs l n = false := by
+  simp only [nfreeK, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨rfl, h⟩ := h
+  exact nfree_nmen bs l ns h
+
 theorem cons_frame (p : ℕ) (q : ℕ × LX) (l j : ℕ) (h : q.2.vars.contains l = false)
     (τ : ℕ → ℕ) : cval p q (Function.update τ l j) = cval p q τ := by
   unfold cval
@@ -3815,26 +3825,53 @@ theorem lbeq_iff : ∀ as bs : List Node, lbeq as bs = true → as = bs
   | [], _ :: _, h => by simp [lbeq] at h
   | _ :: _, [], h => by simp [lbeq] at h
 
-/-- The nodes of `l` in `rm` are a permutation of `rm`, and `ns'` is the rest of `l` in order. -/
+/-- `l` split into the nodes kept in order as `ns` and the rest, or `none`. -/
+def takeOut : List Node → List Node → Option (List Node)
+  | [], [] => some []
+  | [], _ :: _ => none
+  | a :: l, [] => (takeOut l []).map (a :: ·)
+  | a :: l, b :: ns => if nbeq a b then takeOut l ns else (takeOut l (b :: ns)).map (a :: ·)
+
+theorem takeOut_perm : ∀ (l ns t : List Node), takeOut l ns = some t → l.Perm (t ++ ns)
+  | [], [], t, h => by
+    simp only [takeOut, Option.some.injEq] at h
+    subst h
+    simp
+  | [], _ :: _, t, h => by simp [takeOut] at h
+  | a :: l, [], t, h => by
+    simp only [takeOut] at h
+    obtain ⟨t', ht', rfl⟩ := Option.map_eq_some_iff.1 h
+    simpa using (takeOut_perm l [] t' ht').cons a
+  | a :: l, b :: ns, t, h => by
+    simp only [takeOut] at h
+    split_ifs at h with hab
+    · rw [(nbeq_iff a b).1 hab]
+      exact ((takeOut_perm l ns t h).cons b).trans List.perm_middle.symm
+    · obtain ⟨t', ht', rfl⟩ := Option.map_eq_some_iff.1 h
+      exact (takeOut_perm l (b :: ns) t' ht').cons a
+
+/-- `l` is `ns'` in order with the nodes of `rm` taken out. -/
 def permRm (l rm ns' : List Node) : Bool :=
-  (l.filter fun a => rm.any (nbeq a)).isPerm rm && lbeq ns' (l.filter fun a => !rm.any (nbeq a))
+  match takeOut l ns' with
+  | some t => t.isPerm rm
+  | none => false
 
 theorem permRm_perm (l rm ns' : List Node) (h : permRm l rm ns' = true) : l.Perm (rm ++ ns') := by
-  simp only [permRm, Bool.and_eq_true, List.isPerm_iff] at h
-  obtain ⟨hp, he⟩ := h
-  rw [lbeq_iff _ _ he]
-  have h1 := List.filter_append_perm (fun a => rm.any (nbeq a)) l
-  exact (h1.symm.trans (List.Perm.append_right _ hp))
+  unfold permRm at h
+  split at h
+  · rename_i t ht
+    exact (takeOut_perm l ns' t ht).trans (List.Perm.append_right _ (List.isPerm_iff.1 h))
+  · exact absurd h Bool.false_ne_true
 
 /-- A geometric step on `l` over Fourier boxes and linear-phase Z spiders `fs` with terms `Xs`,
 one-leg Z spiders `zs` and controlled-phase groups `gs`, the others `ns'`. -/
-def gOKp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (U R : List ℕ) (st : SSt) (l : ℕ)
+def gOKp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (U R : List ℕ) (st : SSt) (l : ℕ) (K : List ℕ)
     (fs zs : List Node) (gs : List GPg) (ns' : List Node) (Xs : List LX) : Bool :=
   R.contains l && blook st.bs l == none && fs.map (fterm S M P st.bs (S.dim l) l) == Xs.map some &&
     fs.all (fun n => n.kind != .F || S.dimv n.dim == S.dim l) && decide (0 < S.dim l) && M % S.dim l == 0 &&
     permRm st.ns (fs ++ zs ++ gnodes gs) ns' && zs.all (zone S P U R st.bs) &&
     gs.all (gpg S M P U R st.bs (S.dim l) l) &&
-    nfree st.bs l ns' &&
+    nfreeK st.bs l K ns' &&
     st.cs.all (fun q => !q.2.vars.contains l || ctaut q)
 
 /-- The state after a geometric step over a register under controlled phases. -/
@@ -3862,8 +3899,8 @@ theorem prod_filter_ctaut (p l : ℕ) (τ : ℕ → ℕ) : ∀ cs : List (ℕ ×
 
 theorem gstepp_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
-    (U R : List ℕ) (st : SSt) (l : ℕ) (fs zs : List Node) (gs : List GPg) (ns' : List Node)
-    (Xs : List LX) (h : gOKp S M P U R st l fs zs gs ns' Xs = true) (τ : ℕ → ℕ)
+    (U R : List ℕ) (st : SSt) (l : ℕ) (K : List ℕ) (fs zs : List Node) (gs : List GPg) (ns' : List Node)
+    (Xs : List LX) (h : gOKp S M P U R st l K fs zs gs ns' Xs = true) (τ : ℕ → ℕ)
     (hb : ∀ y, y ≠ l → y ∈ U ∨ y ∈ R → τ y < S.dim y) :
     ∑ j ∈ range (S.dim l), sval S M P C p w st (Function.update τ l j) =
       sval S M P C p w (gapplyp p (S.dim l) l gs ns' Xs st) τ := by
@@ -3882,7 +3919,7 @@ theorem gstepp_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     congr 1
     apply List.map_congr_left
     intro n hn
-    rw [node_frame S M P C st.bs l j n (nfree_nmen _ _ _ hns n hn) τ]
+    rw [node_frame S M P C st.bs l j n (nfreeK_nmen _ _ _ _ hns n hn) τ]
   have hB : ∀ j, (st.cs.map fun q => cval p q (Function.update τ l j)).prod =
       (st.cs.map fun q => cval p q τ).prod := by
     intro j
@@ -3929,15 +3966,15 @@ theorem gstepp_pt (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
 /-- A geometric step over a register under controlled phases, over sums. -/
 theorem sym_gstepp (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
-    (U R R' : List ℕ) (st st' : SSt) (l : ℕ) (fs zs : List Node) (gs : List GPg)
+    (U R R' : List ℕ) (st st' : SSt) (l : ℕ) (K : List ℕ) (fs zs : List Node) (gs : List GPg)
     (ns' : List Node) (Xs : List LX) (σ : ℕ → ℕ) (hU : ∀ x ∈ U, σ x < S.dim x)
-    (hR : R.Perm (R' ++ [l])) (h : gOKp S M P U R st l fs zs gs ns' Xs = true)
+    (hR : R.Perm (R' ++ [l])) (h : gOKp S M P U R st l K fs zs gs ns' Xs = true)
     (hst : gapplyp p (S.dim l) l gs ns' Xs st = st') :
     sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ := by
   subst hst
   apply sumR_step S.dim p _ _ R R' l σ hR
   intro τ hτ hr
-  apply gstepp_pt S M P C p w hw hM U R st l fs zs gs ns' Xs h τ
+  apply gstepp_pt S M P C p w hw hM U R st l K fs zs gs ns' Xs h τ
   intro y hyl hy
   by_cases hy' : y ∈ R'
   · exact hr y hy'
