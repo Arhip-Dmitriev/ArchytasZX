@@ -2986,9 +2986,16 @@ class _Refuter:
                         f"{rtag}LB FN{rtag} {K} CV{rtag} {self.dis_proof(rtag)} {K}"
                     )
                 continue
+            ckl = self.net_ckeys(lnet) if self.root and not self.uses_atom(lnet) else self.ckeys
+            bl, cbl = _blocks(self.keys), _blocks(ckl)
+            hok = (
+                K
+                if bl is None or cbl is None
+                else f"(allOKWB _ _ _ _ {_list_pairs(bl)} {_list_pairs(cbl)} _ _ {K} {K} {K})"
+            )
             body.append(
                 f"  have e{i} := eval_W {env} {M} [] Pt Ct Qt {keys} {ck} {fsl} {tag} σ0 "
-                f"(by norm_num) {K} hP {hc} hF"
+                f"(by norm_num) {hok} hP {hc} hF"
             )
             if route == "res":
                 gs = self.x_tables(lnet, plan[0])
@@ -4012,6 +4019,19 @@ def _unsupported(a: sp.Expr) -> int:
 
 def _list_pairs(ps: Sequence[tuple[int, int]]) -> str:
     return "[" + ", ".join(f"({a}, {b})" for a, b in ps) + "]"
+
+
+def _blocks(ps: Sequence[tuple[int, int]]) -> list[tuple[int, int]] | None:
+    """Blocks ``(i, d)`` whose `kgen` is ``ps``, or None."""
+    bl: list[tuple[int, int]] = []
+    for a, b in ps:
+        if bl and bl[-1][0] == a and bl[-1][1] == b:
+            bl[-1] = (a, b + 1)
+        elif b == 0:
+            bl.append((a, 1))
+        else:
+            return None
+    return bl
 
 
 def _terms(v: Vec) -> str:

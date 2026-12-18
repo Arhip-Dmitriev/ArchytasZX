@@ -284,6 +284,45 @@ def nodeOKW (E : Shape) (M : ℕ) (keys ckeys : List (ℕ × ℕ)) (fs : List �
     (List.range (E.dimv n.dim)).all fun j =>
       if n.kind.noZW then keys.contains (n.ph, j) else ckeys.contains (n.ph, j)))
 
+/-- The pairs `(i, j)` with `j < d` for each block `(i, d)`. -/
+def kgen (bl : List (ℕ × ℕ)) : List (ℕ × ℕ) :=
+  bl.flatMap fun b => (List.range b.2).map fun j => (b.1, j)
+
+/-- Some block `(i, d')` of `bl` has `i = ph` and `d ≤ d'`. -/
+def blOK (bl : List (ℕ × ℕ)) (ph d : ℕ) : Bool := bl.any fun b => b.1 == ph && decide (d ≤ b.2)
+
+/-- `nodeOKW` with the key lists given by blocks. -/
+def nodeOKWB (E : Shape) (M : ℕ) (bl cbl : List (ℕ × ℕ)) (fs : List ℕ) (n : Node) : Bool :=
+  isBS n || (M % E.dimv n.dim == 0 && (!n.kind.phased || (n.kind.noZW && fs.contains n.ph) ||
+    if n.kind.noZW then blOK bl n.ph (E.dimv n.dim) else blOK cbl n.ph (E.dimv n.dim)))
+
+theorem blOK_range (bl : List (ℕ × ℕ)) (ph d : ℕ) (h : blOK bl ph d = true) :
+    (List.range d).all (fun j => (kgen bl).contains (ph, j)) = true := by
+  simp only [blOK, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨b, hb, rfl, hd⟩ := h
+  simp only [List.all_eq_true, List.mem_range, List.contains_iff_mem, kgen, List.mem_flatMap,
+    List.mem_map]
+  exact fun j hj => ⟨b, hb, j, by omega, rfl⟩
+
+theorem nodeOKWB_ok (E : Shape) (M : ℕ) (bl cbl : List (ℕ × ℕ)) (fs : List ℕ) (n : Node)
+    (h : nodeOKWB E M bl cbl fs n = true) : nodeOKW E M (kgen bl) (kgen cbl) fs n = true := by
+  unfold nodeOKWB at h
+  unfold nodeOKW
+  by_cases hz : n.kind.noZW = true
+  · have k := blOK_range bl n.ph (E.dimv n.dim)
+    simp only [hz, if_true, Bool.true_and, Bool.or_eq_true, Bool.and_eq_true] at h k ⊢
+    tauto
+  · have k := blOK_range cbl n.ph (E.dimv n.dim)
+    simp only [hz, Bool.false_and, Bool.or_false, Bool.or_eq_true, Bool.and_eq_true] at h k ⊢
+    tauto
+
+theorem allOKWB (E : Shape) (M : ℕ) (keys ckeys bl cbl : List (ℕ × ℕ)) (fs : List ℕ)
+    (ns : List Node) (h : ns.all (nodeOKWB E M bl cbl fs) = true) (hk : kgen bl = keys)
+    (hc : kgen cbl = ckeys) : ns.all (nodeOKW E M keys ckeys fs) = true := by
+  subst hk hc
+  simp only [List.all_eq_true] at h ⊢
+  exact fun n hn => nodeOKWB_ok E M bl cbl fs n (h n hn)
+
 /-- Each listed coefficient entry is `(Q ph)⁻¹` times its formal sum. -/
 def CoefOK (E : Env) (M : ℕ) (xs : List ℂ) (C : ℕ → ℕ → Terms) (Q : ℕ → ℕ) :
     List (ℕ × ℕ) → Prop
