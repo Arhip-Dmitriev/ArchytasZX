@@ -1210,6 +1210,56 @@ theorem sym_dstepE (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
   exact sym_dstep S M P C p w U R (R.erase l) st st' l src e σ hU
     ((List.perm_cons_erase hl).trans (List.perm_append_singleton _ _).symm) h hst
 
+theorem LX.subst_free (l : ℕ) (r : LX) (e : LX) (h : l ∉ e.vars) : e.subst l r = e := by
+  induction e with
+  | v x =>
+    have : x ≠ l := fun hx => h (by simp [LX.vars, hx])
+    simp [LX.subst, this]
+  | c k => rfl
+  | add a b iha ihb =>
+    simp only [LX.vars, List.mem_append, not_or] at h
+    simp [LX.subst, iha h.1, ihb h.2]
+  | mul k a ih => simp [LX.subst, ih (by simpa [LX.vars] using h)]
+  | div a k ih => simp [LX.subst, ih (by simpa [LX.vars] using h)]
+  | mod a k ih => simp [LX.subst, ih (by simpa [LX.vars] using h)]
+  | neg a n ih => simp [LX.subst, ih (by simpa [LX.vars] using h)]
+
+/-- `sym_dstepE` with the new state's bindings `(l, e.nz) :: st.bs`, no binding reading `l`. -/
+theorem sym_dstepF (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) (U R R' : List ℕ) (st st' : SSt) (l : ℕ) (src : Src) (e : LX) (σ : ℕ → ℕ)
+    (hU : ∀ x ∈ U, σ x < S.dim x) (hR : R.erase l = R')
+    (h : dOK S S.dim U R st l src e = true)
+    (hfree : st.bs.all (fun b => !b.2.vars.contains l) = true)
+    (hst : (⟨(l, e.nz) :: st.bs, st.ns, st.cs.map fun q => (q.1, (q.2.subst l e).nz), st.c⟩ :
+      SSt) = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ := by
+  have hb : bsubst l e st.bs = st.bs := by
+    simp only [List.all_eq_true] at hfree
+    unfold bsubst
+    conv_rhs => rw [← List.map_id st.bs]
+    apply List.map_congr_left
+    intro b hb
+    have hn : l ∉ b.2.vars := by
+      intro hm
+      have h1 := hfree b hb
+      rw [List.contains_iff_mem.2 hm] at h1
+      exact Bool.noConfusion h1
+    rw [LX.subst_free l e b.2 hn]
+    rfl
+  have hf : sval S M P C p w (dapply l e st) = sval S M P C p w st' := by
+    funext τ
+    subst hst
+    have ht : tval (bnz ((l, e) :: bsubst l e st.bs)) τ = tval ((l, e.nz) :: st.bs) τ := by
+      rw [hb]
+      funext x
+      simp only [tval, texpr, blook_bnz, blook]
+      split_ifs
+      · simp [LX.nz_eval]
+      · cases blook st.bs x <;> simp [LX.nz_eval]
+    simp only [sval, dapply, ht]
+  rw [← hf]
+  exact sym_dstepE S M P C p w U R R' st _ l src e σ hU hR h rfl
+
 /-- A geometric step over sums. -/
 theorem sym_gstep (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)

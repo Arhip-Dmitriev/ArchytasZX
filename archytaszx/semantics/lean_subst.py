@@ -1496,6 +1496,8 @@ def sym_decls(
     ns_list = _ListChain(f"{tag}n", "List Node", lambda i: f"{tag}k{i}", ns_text, "eraseN")
     r_list = _ListChain(f"{tag}R", "List ℕ", str, nat_list)
     r_defs: dict[int, str] = {}
+    b_cons: dict[int, tuple[int, str]] = {}
+    b_ref: dict[int, str] = {}
     bs_prev: tuple[list[tuple[int, Ex]], str] | None = None
     bs_depth = 0
 
@@ -1534,6 +1536,8 @@ def sym_decls(
                         bs_body = (
                             "".join(f"({a}, {text(e)}) :: " for a, e in s.bs[:new]) + bs_prev[1]
                         )
+                        if new == 1:
+                            b_cons[k] = (s.bs[0][0], bs_prev[1])
                     else:
                         bs_depth = 0
                 else:
@@ -1562,6 +1566,8 @@ def sym_decls(
         out.append(f"def {tag}s{k} : SSt := {body}")
         r_list.ref(k, fr, out, named=True)
         r_defs[k] = out[-1]
+        if bs_prev is not None:
+            b_ref[k] = bs_prev[1]
     out.append(f"theorem {tag}hU : ∀ x ∈ ({unbnd} : List ℕ), σ0 x < {dim} x := by decide +kernel")
     links = [f"(sym_start {shape} {M} Pt Ct {p} {w} {tag} σ0)"]
 
@@ -1636,13 +1642,20 @@ def sym_decls(
             fr = list(plan.frees[k])
             erased = big and l in fr and list(plan.frees[k + 1]) == _erase(fr, l)
             rer, kd = f"def {tag}R{k + 1} : List ℕ := ({tag}R{k}.erase {l})", "(by decide +kernel)"
+            fstep = (
+                erased
+                and k in b_ref
+                and b_cons.get(k + 1) == (l, b_ref[k])
+                and all(l not in vars_(x) for _, x in plan.states[k].bs)
+            )
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} : {head} :=\n"
-                f"  {'sym_dstepE' if erased else 'sym_dstep'} {shape} {M} Pt Ct {p} {w} "
+                f"  {'sym_dstepF' if fstep else 'sym_dstepE' if erased else 'sym_dstep'} "
+                f"{shape} {M} Pt Ct {p} {w} "
                 f"{unbnd} {tag}R{k} {tag}R{k + 1} "
                 f"{tag}s{k} {tag}s{k + 1} {l} {stext} {text(e)} σ0 {tag}hU "
                 f"{'rfl' if erased and r_defs.get(k + 1) == rer else kd} "
-                f"(dOKN_dOK _ _ _ _ _ _ _ _ {kd}) {'rfl' if big else kd}"
+                f"(dOKN_dOK _ _ _ _ _ _ _ _ {kd}) {kd + ' rfl' if fstep else 'rfl' if big else kd}"
             )
             links.append(f"{tag}t{k}")
         elif step[0] in ("X", "XB"):
