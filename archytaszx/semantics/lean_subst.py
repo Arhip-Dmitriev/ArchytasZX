@@ -1862,7 +1862,8 @@ def sym_decls(
         f"{unbnd} {tag}R{last} σ0 {st_last} {gss} {scs} {ln} {lq} (by decide +kernel) "
         f"(by decide +kernel) (by decide +kernel) ({zs1}) {sqs} (by decide +kernel) "
         f"(by decide +kernel) ({zs2}) ST{xt} FN{xt} (by decide +kernel) CH{xt} "
-        f"(by decide +kernel) (by decide +kernel) (by decide +kernel) {tag}hU"
+        f"(scopesR_of_P _ _ _ (by decide +kernel)) (by decide +kernel) (by decide +kernel) "
+        f"{tag}hU"
     )
     links.append(f"({tag}fin hw1)")
     if big:

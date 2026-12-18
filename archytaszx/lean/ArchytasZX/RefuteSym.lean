@@ -1817,6 +1817,54 @@ theorem prod_leavesQ (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (σ : ℕ → �
 /-- The constant's residue factor. -/
 def kleaf (p c : ℕ) : RFac := ⟨[], RT.leaf (c % p)⟩
 
+/-- Each step's new factor reads only `U` and labels summed later. -/
+def newsOK (U : List ℕ) : List (ℕ × RFac) → Bool
+  | [] => true
+  | (_, new) :: st =>
+    new.scope.all (fun x => U.contains x || (st.map Prod.fst).contains x) && newsOK U st
+
+/-- `scopesR` by the leaves read once against all summed labels and each new factor against
+the labels summed after it. -/
+def scopesP (U : List ℕ) (Fs : List RFac) (st : List (ℕ × RFac)) : Bool :=
+  Fs.all (fun F => F.scope.all fun x => U.contains x || (st.map Prod.fst).contains x) &&
+    newsOK U st
+
+theorem trim_scope (F : RFac) (x : ℕ) (h : x ∈ F.trim.scope) : x ∈ F.scope := by
+  unfold RFac.trim at h
+  split at h
+  · simp at h
+  · exact h
+
+theorem scopesR_of_P (U : List ℕ) :
+    ∀ (st : List (ℕ × RFac)) (Fs : List RFac), scopesP U Fs st = true → scopesR U Fs st = true
+  | [], Fs, h => by
+    simp only [scopesP, List.map_nil, List.contains_nil, Bool.or_false, newsOK,
+      Bool.and_true] at h
+    simpa only [scopesR] using h
+  | (l, new) :: st, Fs, h => by
+    simp only [scopesP, newsOK, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
+      List.contains_iff_mem, List.map_cons, List.mem_cons] at h
+    obtain ⟨hF, hn, hst⟩ := h
+    simp only [scopesR, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
+      List.contains_iff_mem, beq_iff_eq]
+    refine ⟨fun F hF' x hx => ?_, scopesR_of_P U st _ ?_⟩
+    · rcases hF F hF' x hx with h | h | h
+      · exact Or.inl (Or.inl h)
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr h
+    · simp only [scopesP, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
+        List.contains_iff_mem, elimStepR, List.mem_append, List.mem_filter, List.mem_singleton,
+        Bool.not_eq_true']
+      refine ⟨fun F hF' x hx => ?_, hst⟩
+      rcases hF' with ⟨hF', hl⟩ | rfl
+      · rcases hF F hF' x hx with h | h | h
+        · exact Or.inl h
+        · rw [h] at hx
+          rw [List.contains_iff_mem.2 hx] at hl
+          exact Bool.noConfusion hl
+        · exact Or.inr h
+      · exact hn x (trim_scope new x hx)
+
 /-- The remaining sums of a state by a checked contraction of its residue factors. -/
 theorem sym_final (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) (hp : p ≠ 0) (hw : (w : ZMod p) ^ M = 1) (hM0 : 0 < M) (hMb : M ≤ 2 ^ 64)
