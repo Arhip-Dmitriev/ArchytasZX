@@ -3859,6 +3859,38 @@ theorem nbeq_iff (a b : Node) : nbeq a b = true ↔ a = b := by
   simp only [nbeq, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Node.mk.injEq]
   tauto
 
+/-- `sin` with node membership by `nbeq`. -/
+def sinN (st : SSt) : Src → Bool
+  | .zz n _ _ => st.ns.any (nbeq n)
+  | .bs n _ => st.ns.any (nbeq n)
+  | .cn q => st.cs.contains q
+
+theorem sinN_sin (st : SSt) (src : Src) (h : sinN st src = true) : sin st src = true := by
+  have key : ∀ n : Node, st.ns.any (nbeq n) = true → st.ns.contains n = true := by
+    intro n hn
+    obtain ⟨m, hm, he⟩ := List.any_eq_true.1 hn
+    rw [(nbeq_iff n m).1 he]
+    exact List.contains_iff_mem.2 hm
+  cases src with
+  | zz n _ _ => exact key n h
+  | bs n _ => exact key n h
+  | cn q => exact h
+
+/-- `dOK` with `sinN`. -/
+def dOKN (S : Shape) (D : ℕ → ℕ) (U R : List ℕ) (st : SSt) (l : ℕ) (src : Src) (e : LX) :
+    Bool :=
+  R.contains l && blook st.bs l == none && sinN st src &&
+    solveD S D (R ++ U) st.bs l src == some e &&
+    !e.vars.contains l && e.vars.all (fun x => R.contains x || U.contains x) &&
+    decide (e.ub D < D l)
+
+theorem dOKN_dOK (S : Shape) (D : ℕ → ℕ) (U R : List ℕ) (st : SSt) (l : ℕ) (src : Src)
+    (e : LX) (h : dOKN S D U R st l src e = true) : dOK S D U R st l src e = true := by
+  simp only [dOKN, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
+  simp only [dOK, Bool.and_eq_true]
+  exact ⟨⟨⟨⟨⟨⟨h1, h2⟩, sinN_sin st src h3⟩, h4⟩, h5⟩, h6⟩, h7⟩
+
 /-- `l` without its first node equal to `b` by `nbeq`. -/
 def eraseN : List Node → Node → List Node
   | [], _ => []
