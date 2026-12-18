@@ -9,7 +9,7 @@ import ArchytasZX.SymF2
 
 `qchain n IM R ks` runs `runQ IM` over the steps `R` with compiled code, states the value after
 each block of steps (the blocks' sizes the list `ks`) as a literal definition of raw numerals,
-`n_s<i+1>` after block `i`, proves block `i` by `decide` in its own declaration `n_h<i>`, and
+`n_s<i+1>` after block `i`, proves block `i` by `Eq.refl` in its own declaration `n_h<i>`, and
 composes the blocks into `n : runQ IM R st0 = some n_fin`.
 `qscal` proves a scalar `a / b * √2^K` equal to its stated form.
 -/
@@ -110,7 +110,7 @@ def qAddThm (n : Name) (type value : Expr) : MetaM Unit :=
 
 /-- `n : runQ IM R st0 = some n_fin`, through the literal steps `n_b<i>` of block `i`, with
 `n_r : R = n_b0 ++ (n_b1 ++ ...)`, and a literal state `n_s<i+1>` after block `i`, the blocks'
-sizes the list `ks`, block `i` a theorem `n_h<i>` proved by `decide`. -/
+sizes the list `ks`, block `i` a theorem `n_h<i>` proved by `Eq.refl`. -/
 elab "qchain " n:ident im:ident r:ident ks:ident : command =>
   liftTermElabM do
     let imE := mkConst (← resolveGlobalConstNoOverload im)
@@ -146,7 +146,7 @@ elab "qchain " n:ident im:ident r:ident ks:ident : command =>
       let cur := mkConst sn
       let hT ← mkEq (runE bs[j]! prev) (someE cur)
       let hn := name s!"_h{j}"
-      qAddThm hn hT (← mkDecideProof hT)
+      qAddThm hn hT (← mkEqRefl (someE cur))
       let seg := mkAppN (mkConst ``runQ_app) #[imE, bs[j]!, rests[j + 1]!, prev, cur, mkConst hn]
       pf ← mkEqTrans pf seg
       prev := cur
