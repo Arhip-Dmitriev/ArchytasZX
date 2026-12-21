@@ -35,6 +35,9 @@ def main() -> None:
     ap.add_argument("--set", dest="sets", action="append", default=[])
     ap.add_argument("--shard", default="0/1")
     ap.add_argument("--only", action="append", default=None, help="unit id globs (EQUATION|TOOL)")
+    ap.add_argument(
+        "--points-from", default=None, help="run log (jsonl) whose points each unit reruns"
+    )
     args = ap.parse_args()
     from pathlib import Path
 
@@ -45,7 +48,7 @@ def main() -> None:
         from benchmarks import runner
 
         i, n = (int(v) for v in args.shard.split("/"))
-        runner.run(cfg, (i, n), args.only)
+        runner.run(cfg, (i, n), args.only, Path(args.points_from) if args.points_from else None)
     elif args.action == "false":
         from benchmarks import breaks
 

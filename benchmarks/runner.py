@@ -108,6 +108,7 @@ class Context:
     lean_slots: int = 1
     lean_budget_mb: int = 0
     memcap: str = ""
+    points_from: dict[tuple[str, str], list[tuple[Any, str]]] | None = None
 
     def writer(self) -> log.Writer:
         tid = threading.get_ident()
@@ -690,6 +691,33 @@ class UnitRun:
                 },
             )
             return
+        given = None if self.ctx.points_from is None else self.ctx.points_from.get((self.eq, tool))
+        if given is not None:
+            for p, phase in given:
+                used.add(p)
+                rec = self.run(p, 0, trace, phase)
+                row = _row(p, rec, _PHASE_ROW.get(phase))
+                if _success(rec):
+                    succ += 1
+                    succeeded.append(row)
+                    self.repeats(p, rec, phase)
+                elif outcomes.counted(rec):
+                    fails.append(row)
+                else:
+                    skipped.append(row)
+            self._finish(
+                unit_key,
+                {
+                    "successes": succ,
+                    "failures": fails,
+                    "skipped": skipped,
+                    "succeeded": succeeded,
+                    **extra,
+                    "region_exhausted": False,
+                    "points_from": True,
+                },
+            )
+            return
         if dims and equal_on_d_range(self.unit.false, ax):
             self._finish(
                 unit_key,
@@ -956,10 +984,38 @@ def false_set(
         waited += FALSE_SET_POLL
 
 
+_PHASE_ROW = {"ladder": 1, "random": 2}
+"""The row phase number of a run phase."""
+
+
+def points_of(path: Path) -> dict[tuple[str, str], list[tuple[Any, str]]]:
+    """The concrete points of each (equation, tool) of the run log ``path`` (first repeats of
+    phases all, ladder and random), in start order, with their phases."""
+    recs: list[dict[str, Any]] = []
+    with path.open() as fh:
+        for line in fh:
+            if line.strip():
+                rec = json.loads(line)
+                if rec.get("phase") in ("all", "ladder", "random") and not rec.get("repeat"):
+                    recs.append(rec)
+    recs.sort(key=lambda r: r.get("started") or 0.0)
+    out: dict[tuple[str, str], list[tuple[Any, str]]] = {}
+    for rec in recs:
+        key = (str(rec["equation"]), str(rec["tool"]))
+        p = (rec.get("n"), rec.get("d"))
+        if all(p != q for q, _phase in out.get(key, [])):
+            out.setdefault(key, []).append((p, str(rec["phase"])))
+    return out
+
+
 def run(
-    cfg: dict[str, Any], shard: tuple[int, int] = (0, 1), only: list[str] | None = None
+    cfg: dict[str, Any],
+    shard: tuple[int, int] = (0, 1),
+    only: list[str] | None = None,
+    points_from: Path | None = None,
 ) -> None:
-    """Runs every unit of ``cfg`` (this shard's), resuming from the logs."""
+    """Runs every unit of ``cfg`` (this shard's), resuming from the logs; with
+    ``points_from``, each unit listed there runs exactly that log's points."""
     import fnmatch
 
     results = config.path(cfg, "results")
@@ -998,6 +1054,8 @@ def run(
         {"commit": env["git_commit"], "dirty": env["git_dirty"]},
     )
     ctx.lean_slots, ctx.lean_budget_mb = lean.slots(jobs), lean.budget_mb(jobs)
+    if points_from is not None:
+        ctx.points_from = points_of(points_from)
     ctx.stale = stale_units(ctx.done, false_records)
     units = units_of(cfg, false_records)
     i, total = shard
