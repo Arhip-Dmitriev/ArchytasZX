@@ -269,7 +269,6 @@ def ip_has(x: int, p: IPoly) -> bool:
     return x in ip_varset(p)
 
 
-@functools.lru_cache(maxsize=1 << 18)
 def ip_lin(x: int, p: IPoly) -> tuple[IPoly, IPoly] | None:
     if not all(m.count(x) <= 1 for m, _ in p):
         return None
@@ -807,7 +806,6 @@ def _pick(p: IPoly, ok: Callable[[int], bool]) -> tuple[int, int, IPoly] | None:
     return acc
 
 
-@functools.lru_cache(maxsize=1 << 16)
 def pivot_of(p: IPoly) -> tuple[int, int, IPoly] | None:
     return _pick(p, lambda c: c in (1, -1))
 
@@ -1140,7 +1138,6 @@ def tm_add(t: STm, lst: tuple[STm, ...]) -> tuple[STm, ...]:
     return tuple(out + ([t] if t[0][0] != 0 else []))
 
 
-@functools.lru_cache(maxsize=1 << 16)
 def _norm_cached(fl: tuple[int, ...], t: STm) -> STm | None:
     return norm_tm(fl, ROUNDS, t)
 
