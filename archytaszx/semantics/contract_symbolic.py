@@ -54,6 +54,8 @@ from archytaszx.algebra.scalar import (
     ScalarBudgetError,
     ScalarSubstituteValue,
     ScalarSymbolKey,
+    _canonical_deltas,
+    _index_symbol,
 )
 from archytaszx.diagram.bangbox import (
     BangBox,
@@ -2723,9 +2725,10 @@ def _linear_close(
     """``Sum(product, (symbol, 0, size - 1))`` at a symbol ``size`` for ``product`` a product of
     ``ModDelta(j, size)`` (``j`` integer-linear) and ``exp(2 pi i q / size)`` (``q`` an integer
     polynomial of degree two) over indices of range ``size``, by integer forms: the first delta
-    with a ``±1`` coefficient in ``symbol`` pins it, else one exponential ``q = A symbol`` sums
-    to ``size [A == 0 mod size]``; None for any other product or a result with two deltas or
-    two exponentials."""
+    with a ``±1`` coefficient in ``symbol`` pins it (remaining deltas put in echelon form by
+    :func:`_canonical_deltas`), else exponentials with ``q = A symbol`` sum to
+    ``size [A == 0 mod size]``; None for any other product or a result with two
+    exponentials."""
     if not size.is_Symbol:
         return None
     unit = 2 * sp.pi * sp.I / size
@@ -2753,10 +2756,10 @@ def _linear_close(
         return None
     pin = next((f for f in deltas if f.get(symbol) in (1, -1)), None)
     if pin is None:
-        if deltas or len(phases) != 1:
+        if deltas or not phases:
             return None
         rate = sp.Integer(0)
-        for term, coeff in phases[0].items():
+        for term, coeff in (item for form in phases for item in form.items()):
             rest = term / symbol
             if symbol not in term.free_symbols or symbol in rest.free_symbols:
                 return None
@@ -2774,9 +2777,13 @@ def _linear_close(
         q = sp.expand(_form_expr(form).xreplace(sub))
         if q != 0:
             out.append(sp.exp(sp.expand(unit * q)))
-    if sum(isinstance(f, sp.exp) for f in out) > 1 or sum(isinstance(f, ModDelta) for f in out) > 1:
+    if sum(isinstance(f, sp.exp) for f in out) > 1:
         return None
-    return cast(sp.Expr, sp.Mul(*out))
+    result = cast(sp.Expr, sp.Mul(*out))
+    if sum(isinstance(f, ModDelta) for f in sp.Mul.make_args(result)) > 1:
+        known = {_index_symbol(name): dim.to_sympy() for name, dim in ranges.items()}
+        result = _canonical_deltas(result, known)
+    return result
 
 
 def _integer_slope(expr: sp.Expr, symbol: sp.Symbol) -> sp.Expr | None:
