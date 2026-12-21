@@ -684,10 +684,12 @@ class _ElimIx:
         self.uid = 0
         self.heap = sorted(self.pos.values())
         self.queued = set(self.heap)
-        for f in t[2]:
-            self.add(self.dfac, self.dvar, f)
-        for f in t[3]:
-            self.add(self.pfac, self.pvar, f)
+        for fac, var, fs in ((self.dfac, self.dvar, t[2]), (self.pfac, self.pvar, t[3])):
+            for f in fs:
+                fac[self.uid] = f
+                for v in ip_varset(f[1]):
+                    var.setdefault(v, set()).add(self.uid)
+                self.uid += 1
 
     def touch(self, v: int) -> None:
         i = self.pos.get(v)
@@ -1034,6 +1036,7 @@ def ren_one(t: STm, x: int, y: int) -> STm | None:
     return None
 
 
+@functools.lru_cache(maxsize=1 << 16)
 def _normal(p: IPoly) -> bool:
     """Whether ``p`` has sorted monomials, strictly increasing, with nonzero coefficients."""
     return _strict(p) and all(c and all(map(operator.le, m, m[1:])) for m, c in p)
@@ -1103,10 +1106,13 @@ def canon_tm(fl: Sequence[int], t: STm) -> STm | None:
 
 
 def norm_tm(fl: Sequence[int], r: int, t: STm) -> STm | None:
+    """``r`` rounds of :func:`elim_all` then :func:`canon_tm`, stopping at a fixed point."""
     for _ in range(r):
         t2 = canon_tm(fl, elim_all(len(t[1]) + 1, t))
         if t2 is None:
             return None
+        if t2 == t:
+            return t
         t = t2
     return t
 
