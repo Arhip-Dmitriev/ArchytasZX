@@ -4212,4 +4212,73 @@ theorem elimCD_ok (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : 
   rw [rfoldL_eq p σ _ hnil, advAll_get, List.map_map]
   rfl
 
+/-- `len` fields of `w` bits of `n`, lowest first. -/
+def unpkL (w : ℕ) : ℕ → ℕ → List ℕ
+  | 0, _ => []
+  | k + 1, n => n % 2 ^ w :: unpkL w k (n >>> w)
+
+/-- `len` fields of `w` bits read from chunks holding `per` fields each. -/
+def unpkC (w per : ℕ) : ℕ → List ℕ → List ℕ
+  | _, [] => []
+  | len, c :: cs => unpkL w (min per len) c ++ unpkC w per (len - per) cs
+
+open Lean Elab Command in
+/-- One postfix token `t x` applied to a stack of `LX` expressions: push `v x` or `c x` (`t` 0,
+1), or combine the top by `add`, `mul x`, `div · x`, `mod · x`, `neg · x` (`t` 2 to 6). -/
+def lxStkE (t x : ℕ) (st : List Expr) : List Expr :=
+  let n := mkRawNatLit x
+  match t, st with
+  | 0, st => mkApp (mkConst ``LX.v) n :: st
+  | 1, st => mkApp (mkConst ``LX.c) n :: st
+  | 2, b :: a :: st => mkApp2 (mkConst ``LX.add) a b :: st
+  | 3, b :: st => mkApp2 (mkConst ``LX.mul) n b :: st
+  | 4, b :: st => mkApp2 (mkConst ``LX.div) b n :: st
+  | 5, b :: st => mkApp2 (mkConst ``LX.mod) b n :: st
+  | 6, b :: st => mkApp2 (mkConst ``LX.neg) b n :: st
+  | _, st => st
+
+open Lean Elab Command in
+/-- The binding expressions of a postfix token list, newest last in `acc`: token `7 a` pops
+`e` and emits `(a, e)`. -/
+def lxRpnE : List ℕ → List Expr → Array Expr → Array Expr
+  | 7 :: x :: ts, e :: st, acc =>
+    lxRpnE ts st (acc.push (mkApp4 (mkConst ``Prod.mk [levelZero, levelZero]) (mkConst ``Nat)
+      (mkConst ``LX) (mkRawNatLit x) e))
+  | t :: x :: ts, st, acc => lxRpnE ts (lxStkE t x st) acc
+  | _, _, acc => acc
+
+open Lean Elab Command in
+/-- The list expression of `xs` over the type `ty`. -/
+def listE (ty : Expr) (xs : Array Expr) : Expr :=
+  xs.foldr (fun x acc => mkApp3 (mkConst ``List.cons [levelZero]) ty x acc)
+    (mkApp (mkConst ``List.nil [levelZero]) ty)
+
+open Lean Elab Command in
+/-- Adds the noncomputable definition `n : ty := v` in the current namespace. -/
+def addPk (n : Name) (ty v : Expr) : CommandElabM Unit := do
+  let name := (← getCurrNamespace) ++ n
+  liftCoreM <| addDecl <| .defnDecl
+    { name, levelParams := [], type := ty, value := v, hints := .regular 1, safety := .safe }
+  modifyEnv (addNoncomputable · name)
+
+/-- `pk_ns n w per len [cs]` defines `n : List ℕ` as the `len` fields of `w` bits of the
+chunks `cs`, `per` fields each, written out as a list literal. -/
+syntax "pk_ns " ident num num num "[" num,* "]" : command
+
+/-- `pk_bs n w per len [cs]` defines `n : List (ℕ × LX)` as the bindings of the postfix
+tokens packed as in `pk_ns`. -/
+syntax "pk_bs " ident num num num "[" num,* "]" : command
+
+open Lean Elab Command in
+elab_rules : command
+  | `(pk_ns $n $w $per $len [$cs,*]) => do
+    let xs := unpkC w.getNat per.getNat len.getNat (cs.getElems.toList.map (·.getNat))
+    let nat := mkConst ``Nat
+    addPk n.getId (mkApp (mkConst ``List [levelZero]) nat)
+      (listE nat (xs.toArray.map mkRawNatLit))
+  | `(pk_bs $n $w $per $len [$cs,*]) => do
+    let ts := unpkC w.getNat per.getNat len.getNat (cs.getElems.toList.map (·.getNat))
+    let pt := mkApp2 (mkConst ``Prod [levelZero, levelZero]) (mkConst ``Nat) (mkConst ``LX)
+    addPk n.getId (mkApp (mkConst ``List [levelZero]) pt) (listE pt (lxRpnE ts [] #[]))
+
 end ArchytasZX

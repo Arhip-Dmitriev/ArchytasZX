@@ -51,6 +51,10 @@ _GP = __import__("os").environ.get("AZX_GP") != "0"
 _BSD = __import__("os").environ.get("AZX_BSD") == "1"
 BSD_CHAIN = 32
 """Binding lists written as slices of the previous one before one is written in full."""
+PACK_MIN = 64
+"""Entries from which a state list is written packed (`unpkC`, `unpkB`)."""
+PACK_CHUNK_BITS = 16384
+"""Bits per chunk literal of a packed state list."""
 BS_SET_STATES = 512
 """States of a plan from which delta steps are written by `sym_dstepE` with the state equation
 by `rfl`, and state definitions as `noncomputable def`."""
@@ -252,6 +256,52 @@ def text(e: Ex) -> str:
     if h == "mul":
         return f"(LX.mul {e[1]} {text(e[2])})"
     return f"(LX.{h} {text(e[1])} {e[2]})"
+
+
+def _pack_chunks(xs: Sequence[int]) -> tuple[int, int, str]:
+    """Field width, fields per chunk and the chunk literals of ``xs``, lowest field first."""
+    w = max(1, max(xs).bit_length())
+    per = max(1, PACK_CHUNK_BITS // w)
+    chunks = []
+    for i in range(0, len(xs), per):
+        n = 0
+        for j, x in enumerate(xs[i : i + per]):
+            n |= x << (w * j)
+        chunks.append(hex(n))
+    return w, per, "[" + ", ".join(chunks) + "]"
+
+
+def pack_nats(name: str, xs: Sequence[int]) -> str:
+    """The Lean command `pk_ns` defining ``name`` as the list ``xs``."""
+    w, per, cs = _pack_chunks(xs)
+    return f"pk_ns {name} {w} {per} {len(xs)} {cs}"
+
+
+def _lx_tokens(e: Ex, out: list[int]) -> None:
+    """Appends the postfix tokens of ``e`` read by `lxStk`."""
+    h = e[0]
+    if h in ("v", "c"):
+        out += (0 if h == "v" else 1, e[1])
+    elif h == "add":
+        _lx_tokens(e[1], out)
+        _lx_tokens(e[2], out)
+        out += (2, 0)
+    elif h == "mul":
+        _lx_tokens(e[2], out)
+        out += (3, e[1])
+    else:
+        _lx_tokens(e[1], out)
+        out += ({"div": 4, "mod": 5, "neg": 6}[h], e[2])
+
+
+def pack_bs(name: str, bs: Sequence[tuple[int, Ex]]) -> str:
+    """The Lean command `pk_bs` defining ``name`` as the bindings ``bs``."""
+    toks: list[int] = []
+    for a, e in bs:
+        _lx_tokens(e, toks)
+        toks += (7, a)
+    w, per, cs = _pack_chunks(toks)
+    return f"pk_bs {name} {w} {per} {len(toks)} {cs}"
 
 
 @dataclass
@@ -1377,7 +1427,7 @@ def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int,
 class _ListChain:
     """Lean definitions ``{prefix}{k}`` of a list that loses elements step by step: a repeat of
     the last one, its `List.erase` by the lost elements, or written in full every
-    `ERASE_CHAIN` erasures."""
+    `ERASE_CHAIN` erasures (by the command ``pack`` from `PACK_MIN` elements)."""
 
     def __init__(
         self,
@@ -1386,9 +1436,10 @@ class _ListChain:
         item: Callable[[Any], str],
         full: Callable[[Any], str],
         erase: str | None = None,
+        pack: Callable[[str, Sequence[Any]], str] | None = None,
     ) -> None:
         self.prefix, self.ty, self.item, self.full = prefix, ty, item, full
-        self.erase = erase
+        self.erase, self.pack = erase, pack
         self.last: tuple[list[Any], str] | None = None
         self.depth = 0
 
@@ -1425,6 +1476,10 @@ class _ListChain:
                 self.depth += len(lost)
         if body is None:
             body, self.depth = self.full(xs), 0
+            if self.pack is not None and len(xs) >= PACK_MIN:
+                out.append(self.pack(name, xs))
+                self.last = (xs, name)
+                return name
         out.append(f"def {name} : {self.ty} := {body}")
         self.last = (xs, name)
         return name
@@ -1481,10 +1536,7 @@ def sym_decls(
             return "([] : List (ℕ × LX))"
         return "[" + ", ".join(f"({a}, {text(e)})" for a, e in bs) + "]"
 
-    def cs_text(cs: Sequence[tuple[int, Ex]]) -> str:
-        if not cs:
-            return "([] : List (ℕ × LX))"
-        return "[" + ", ".join(f"({a}, {text(e)})" for a, e in cs) + "]"
+    cs_text = bs_text
 
     def nat_list(xs: Sequence[int]) -> str:
         return "[" + ", ".join(str(x) for x in xs) + "]" if xs else "([] : List ℕ)"
@@ -1494,7 +1546,15 @@ def sym_decls(
     last = len(plan.steps)
     keep = {0, last} | {a for a, _ in segs} | {b for _, b in segs}
     ns_list = _ListChain(f"{tag}n", "List Node", lambda i: f"{tag}k{i}", ns_text, "eraseN")
-    r_list = _ListChain(f"{tag}R", "List ℕ", str, nat_list)
+    pk = big
+    r_list = _ListChain(f"{tag}R", "List ℕ", str, nat_list, pack=pack_nats if pk else None)
+
+    def bs_def(name: str, bs: Sequence[tuple[int, Ex]], body: str) -> None:
+        if pk and len(bs) >= PACK_MIN and body == bs_text(bs):
+            out.append(pack_bs(name, bs))
+        else:
+            out.append(f"def {name} : List (ℕ × LX) := {body}")
+
     r_defs: dict[int, str] = {}
     b_cons: dict[int, tuple[int, str]] = {}
     b_ref: dict[int, str] = {}
@@ -1519,7 +1579,14 @@ def sym_decls(
         if k not in keep:
             continue
         if k in (0, last):
-            body = f"⟨{bs_text(s.bs)}, {ns_text(s.ns)}, {cs_text(s.cs)}, {s.c}⟩"
+            bt, ct = bs_text(s.bs), cs_text(s.cs)
+            if pk and len(s.bs) >= PACK_MIN:
+                bs_def(f"{tag}b{k}", s.bs, bt)
+                bt = f"{tag}b{k}"
+            if pk and len(s.cs) >= PACK_MIN:
+                bs_def(f"{tag}c{k}", s.cs, ct)
+                ct = f"{tag}c{k}"
+            body = f"⟨{bt}, {ns_text(s.ns)}, {ct}, {s.c}⟩"
         else:
             if bs_prev is None or s.bs != bs_prev[0]:
                 bs_body = bs_text(s.bs)
@@ -1542,7 +1609,7 @@ def sym_decls(
                         bs_depth = 0
                 else:
                     bs_depth = 0
-                out.append(f"def {tag}b{k} : List (ℕ × LX) := {bs_body}")
+                bs_def(f"{tag}b{k}", s.bs, bs_body)
                 bs_prev = (list(s.bs), f"{tag}b{k}")
             if cs_prev is None or s.cs != cs_prev[0]:
                 cs_body = cs_text(s.cs)
@@ -1559,7 +1626,7 @@ def sym_decls(
                         )
                         cs_depth = cs_prev[2] + 1
                 if len(s.cs) > 1 or cs_prev is not None:
-                    out.append(f"def {tag}c{k} : List (ℕ × LX) := {cs_body}")
+                    bs_def(f"{tag}c{k}", s.cs, cs_body)
                     cs_prev = (list(s.cs), f"{tag}c{k}", cs_depth)
             cs_ref = cs_prev[1] if cs_prev is not None else cs_text(s.cs)
             body = f"⟨{bs_prev[1]}, {ns_list.ref(k, s.ns, out)}, {cs_ref}, {s.c}⟩"
