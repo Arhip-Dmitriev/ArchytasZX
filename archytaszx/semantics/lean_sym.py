@@ -8098,11 +8098,14 @@ def export_symbolic(
     floors = floors if floors is not None else dimension_floors(left, right)
     _clear_caches(memos=True)
     try:
-        return _export_symbolic(left, right, name, describe, floors, shift, original, fixed)
-    except NetUnsupported:
-        if not any(isinstance(x, sp.exp) for d in (left, right) for x in _scalar_parts(d)):
-            raise
-    return _export_symbolic(left, right, name, describe, floors, shift, original, fixed, True)
+        try:
+            return _export_symbolic(left, right, name, describe, floors, shift, original, fixed)
+        except NetUnsupported:
+            if not any(isinstance(x, sp.exp) for d in (left, right) for x in _scalar_parts(d)):
+                raise
+        return _export_symbolic(left, right, name, describe, floors, shift, original, fixed, True)
+    finally:
+        _clear_caches(memos=True)
 
 
 def _scalar_parts(d: Diagram) -> Iterable[sp.Expr]:
