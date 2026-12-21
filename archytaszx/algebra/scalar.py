@@ -743,6 +743,27 @@ def _substitute_terms(terms: _Terms, var: sp.Symbol, value: _Terms) -> _Terms:
     return out
 
 
+def _symbol_linear(j: sp.Expr, m: sp.Symbol) -> bool:
+    """Whether ``j`` is a sum of an integer and integer multiples of symbols other than ``m``,
+    with at least one symbol."""
+    seen = False
+    for term in sp.Add.make_args(j):
+        if term.is_Integer:
+            continue
+        coeff, atom = term.as_coeff_Mul()
+        if not (coeff.is_Integer and atom.is_Symbol and atom != m):
+            return False
+        seen = True
+    return seen
+
+
+def _canonical_linear(j: sp.Expr) -> sp.Expr:
+    """:func:`_canonical_residue` of a :func:`_symbol_linear` ``j`` at a symbolic modulus."""
+    candidates = [j, cast(sp.Expr, -j)]
+    preferred = [c for c in candidates if not c.could_extract_minus_sign()] or candidates
+    return cast(sp.Expr, min(preferred, key=sp.default_sort_key))
+
+
 _SYMBOLIC_DELTAS: dict[tuple[sp.Expr, sp.Expr], sp.Expr | None] = {}
 """Results of :meth:`ModDelta.eval` at a symbolic modulus, keyed by its arguments."""
 
@@ -776,6 +797,9 @@ class ModDelta(sp.Function):  # type: ignore[misc]  # sympy is untyped
             terms = _integer_terms(j)
             if terms is not None:
                 return _delta_of_terms(terms, m)
+        if m.is_Symbol and _symbol_linear(j, m):
+            canonical = _canonical_linear(j)
+            return cast(sp.Expr, cls(canonical, m)) if canonical != j else None
         args_j = j
         j = sp.expand(j)
         if j == 0 or m == 1:

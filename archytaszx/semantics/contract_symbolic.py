@@ -2680,6 +2680,9 @@ def _close_partial(
         )
 
     if not product.has(sp.Sum):
+        fast = _linear_close(product, symbol, sp.expand(top + 1), ranges)
+        if fast is not None:
+            return fast
         pinned = _delta_pin(product, symbol, sp.expand(top + 1))
         if pinned is not None:
             return simplified(pinned)
@@ -2691,6 +2694,89 @@ def _close_partial(
             if not closed.has(sp.Sum):
                 return closed
     return simplified(sp.Sum(product, (symbol, 0, top)))
+
+
+def _integer_terms_of(expr: sp.Expr, degree: int) -> dict[sp.Expr, int] | None:
+    """``expr`` as monomial -> integer coefficient, each monomial a product of at most ``degree``
+    integer symbols, else None."""
+    out: dict[sp.Expr, int] = {}
+    for term, coeff in sp.expand(expr).as_coefficients_dict().items():
+        if not coeff.is_Integer:
+            return None
+        powers = term.as_powers_dict() if term != 1 else {}
+        if sum(powers.values()) > degree or any(
+            not (b.is_Symbol and b.is_integer and e.is_Integer and e > 0) for b, e in powers.items()
+        ):
+            return None
+        out[term] = out.get(term, 0) + int(coeff)
+    return {t: c for t, c in out.items() if c}
+
+
+def _form_expr(form: Mapping[sp.Expr, int]) -> sp.Expr:
+    """The sum of ``form``'s monomials times their coefficients."""
+    return cast(sp.Expr, sp.Add(*(c * t for t, c in form.items())))
+
+
+def _linear_close(
+    product: sp.Expr, symbol: sp.Symbol, size: sp.Expr, ranges: Mapping[str, Dim]
+) -> sp.Expr | None:
+    """``Sum(product, (symbol, 0, size - 1))`` at a symbol ``size`` for ``product`` a product of
+    ``ModDelta(j, size)`` (``j`` integer-linear) and ``exp(2 pi i q / size)`` (``q`` an integer
+    polynomial of degree two) over indices of range ``size``, by integer forms: the first delta
+    with a ``±1`` coefficient in ``symbol`` pins it, else one exponential ``q = A symbol`` sums
+    to ``size [A == 0 mod size]``; None for any other product or a result with two deltas or
+    two exponentials."""
+    if not size.is_Symbol:
+        return None
+    unit = 2 * sp.pi * sp.I / size
+    deltas: list[dict[sp.Expr, int]] = []
+    phases: list[dict[sp.Expr, int]] = []
+    for factor in sp.Mul.make_args(product):
+        if isinstance(factor, ModDelta) and factor.args[1] == size:
+            form = _integer_terms_of(factor.args[0], 1)
+            if form is None:
+                return None
+            deltas.append(form)
+        elif isinstance(factor, sp.exp):
+            form = _integer_terms_of(factor.args[0] / unit, 2)
+            if form is None:
+                return None
+            phases.append(form)
+        else:
+            return None
+    names = {s for form in (*deltas, *phases) for t in form for s in t.free_symbols}
+    if size in names or any(
+        str(s.name) in ranges and sp.expand(ranges[str(s.name)].to_sympy() - size) != 0
+        for s in names
+        if s != symbol
+    ):
+        return None
+    pin = next((f for f in deltas if f.get(symbol) in (1, -1)), None)
+    if pin is None:
+        if deltas or len(phases) != 1:
+            return None
+        rate = sp.Integer(0)
+        for term, coeff in phases[0].items():
+            rest = term / symbol
+            if symbol not in term.free_symbols or symbol in rest.free_symbols:
+                return None
+            rate += coeff * rest
+        if rate == 0:
+            return None
+        return cast(sp.Expr, size * ModDelta(rate, size))
+    value = -pin[symbol] * _form_expr({t: c for t, c in pin.items() if t != symbol})
+    sub = {symbol: value}
+    out: list[sp.Expr] = []
+    for form in deltas:
+        if form is not pin:
+            out.append(ModDelta(sp.expand(_form_expr(form).xreplace(sub)), size))
+    for form in phases:
+        q = sp.expand(_form_expr(form).xreplace(sub))
+        if q != 0:
+            out.append(sp.exp(sp.expand(unit * q)))
+    if sum(isinstance(f, sp.exp) for f in out) > 1 or sum(isinstance(f, ModDelta) for f in out) > 1:
+        return None
+    return cast(sp.Expr, sp.Mul(*out))
 
 
 def _integer_slope(expr: sp.Expr, symbol: sp.Symbol) -> sp.Expr | None:
