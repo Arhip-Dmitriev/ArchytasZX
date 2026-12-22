@@ -73,6 +73,8 @@ MAX_CYCLOTOMIC_DEGREE = 512
 EXP_THRESHOLD = 256
 """Lean's default `exponentiation.threshold`."""
 MAX_SPARSE = 64
+SPARSE_DIM = 1024
+"""Least dimension of a sparse phase vector outside a `sparse_all` run."""
 MAX_PRIMES = 4
 MAX_PINNED = 16
 SYM_FIRST = 10_000
@@ -1474,7 +1476,11 @@ class _Refuter:
                 needs.add(d)
                 if not _phased(n.kind):
                     continue
-                if self.sparse_all and not _weighted(n.kind) and not self.zero_vector(n.ph):
+                if (
+                    (self.sparse_all or d >= SPARSE_DIM)
+                    and not _weighted(n.kind)
+                    and not self.zero_vector(n.ph)
+                ):
                     sv = self.sparse.get(n.ph) or self.sparse_of(n.ph)
                     if sv is not None:
                         self.sparse[n.ph] = sv
