@@ -4028,7 +4028,8 @@ def tr_nodes(
     memo: StepMemo | None = None,
 ) -> list[STm] | None:
     """``trNodesB``, iterated from the last node; :class:`NetUnsupported` once the terms
-    normalised exceed ``budget[0]``; each step through :func:`_tr_step` with ``memo``."""
+    normalised, less one a step, exceed ``budget[0]``; each step through :func:`_tr_step`
+    with ``memo``."""
     steps = [tr_node(dt, pt, OFF + i + k, *node) for k, node in enumerate(nodes)]
     opens = _first_met(nodes, internal, pre)
     b = _ONE_EX
@@ -4037,7 +4038,7 @@ def tr_nodes(
         if a is None:
             return None
         if budget is not None:
-            budget[0] -= len(a) * len(b)
+            budget[0] -= max(len(a) * len(b) - 1, 0)
             if budget[0] < 0:
                 raise NetUnsupported(f"the normaliser's expansion exceeds {NORM_TERMS} terms")
         first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
