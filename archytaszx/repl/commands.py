@@ -145,6 +145,7 @@ from archytaszx.semantics.interop import (
     check_round_trip,
     check_sheet_step,
 )
+from archytaszx.semantics.lean_imports import named_imports
 from archytaszx.semantics.prove import (
     InductionProof,
     ProofCertificate,
@@ -1685,7 +1686,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
     blocks.append(Text(f"  {_count(theorem.size(), 'inference')}{extra}; rules: {names}"))
     blocks += [Text(f"  assumes {a}") for a in theorem.assumptions]
     if action == "lean":
-        source = kernel.lean(theorem, describe=lambda d: _math(d, True))
+        source = named_imports(kernel.lean(theorem, describe=lambda d: _math(d, True)))
         if "verified normaliser" in _head(source):
             blocks.append(
                 Text("lean: tensor-network semantics, the normal form computed by the Lean kernel")
@@ -1759,20 +1760,21 @@ def _kernel_symbolic(sym: kernel.Symbolic, action: str, path: str, blocks: list[
     if condition:
         blocks.append(Text(f"  assumes {condition}"))
     if action == "lean":
-        blocks.append(Text(f"lean: tensor-network semantics, {_symbolic_how(sym.source)[0]}"))
-        if not kernel.diagram_level(sym.source):
+        source = named_imports(sym.source)
+        blocks.append(Text(f"lean: tensor-network semantics, {_symbolic_how(source)[0]}"))
+        if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
-        if kernel.UNLINKED in _head(sym.source):
+        if kernel.UNLINKED in _head(source):
             blocks.append(Text(_UNLINKED_LINE))
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as handle:
-                    _write(handle, sym.source)
+                    _write(handle, source)
             except OSError as exc:
                 raise CommandDomainError(f"cannot write {path}: {exc}") from exc
             blocks.append(Text(f"lean: wrote {path}"))
         else:
-            blocks.append(Text(sym.source.rstrip("\n")))
+            blocks.append(Text(source.rstrip("\n")))
     return _ok("certificate", blocks, sym)
 
 
@@ -1785,7 +1787,7 @@ def _kernel_refutation(
     blocks.append(Text(f"kernel: refutation of {left} = {right}, differing at {point}"))
     if action == "lean":
         try:
-            source = kernel.lean(ref, describe=lambda d: _math(d, True))
+            source = named_imports(kernel.lean(ref, describe=lambda d: _math(d, True)))
         except kernel.KernelError as exc:
             text = f"lean: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
