@@ -66,8 +66,8 @@ roots = ["ArchytasZX", "ArchytasZX.Light"]
   \code|.lake/packages|, \code|lakeDir| = \code|.lake|, \code|fixedToolchain| = \code|false|. It pins
   the packages of \cref{tab:lean-core-manifest}; only Mathlib is a direct requirement
   (\code|inherited| = \code|false|), the others come in through Mathlib.
-\item[\file{ArchytasZX.lean}] The root module. It consists of 169 \lean|import| lines and nothing
-  else; the imported modules and their transitive imports make up 173 of the 174 modules in
+\item[\file{ArchytasZX.lean}] The root module. It consists of 174 \lean|import| lines and nothing
+  else; the imported modules and their transitive imports make up 179 of the 180 modules in
   \file{archytaszx/lean/ArchytasZX/}, all but \texttt{Light}, the library's second root.
 \end{description}
 
@@ -170,8 +170,8 @@ direct imports, its line count, its number of top-level theorems and of top-leve
 (\lean|def|, \lean|abbrev|, \lean|structure|, \lean|inductive|, \lean|instance|; \lean|partial| and
 \lean|unsafe| definitions not counted), and the chapter that specifies it.
 Imports from Mathlib are counted, not named, except in \texttt{Net}, which carries all 43
-Mathlib imports of the foundation. The library has 98{,}415 lines, 5{,}168 top-level theorems and
-3{,}053 top-level definitions. \texttt{Light} has no declarations: it imports 98 of the 110 modules outside the import cone of \texttt{Cyclo} and \texttt{NumField} (the cone counting those two modules), all but \texttt{NetRelabel}, \texttt{PhaseTable}, \texttt{McxFam}, \texttt{AdderCarry}, \texttt{ChainEnds}, \texttt{ChainEval}, \texttt{ChainFan}, \texttt{FoldIso} and its four instances; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
+Mathlib imports of the foundation. The library has 103{,}109 lines, 5{,}360 top-level theorems and
+3{,}207 top-level definitions. \texttt{Light} has no declarations: it imports 98 of the 112 modules outside the import cone of \texttt{Cyclo} and \texttt{NumField} (the cone counting those two modules), all but \texttt{NetRelabel}, \texttt{PhaseTable}, \texttt{McxFam}, \texttt{AdderCarry}, \texttt{ChainEnds}, \texttt{ChainEval}, \texttt{ChainFan}, \texttt{FoldIso} and its four instances, \texttt{BridgeRuns}, and \texttt{Batch}; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
 of this chapter.
 
 {\small
@@ -198,10 +198,12 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{AdderFamFcaEng} & AdderFamFca & 1304 & 91 & 53 & B \\
 \texttt{Assume} & Bundle & 96 & 4 & 4 & C \\
 \texttt{Ball} & Cyclo, 2 Mathlib & 280 & 36 & 4 & C \\
+\texttt{Batch} & Lean's \texttt{Lean} & 24 & 0 & 0 & C \\
 \texttt{Bialgebra} & ZXRules & 189 & 4 & 0 & C \\
 \texttt{BoxedBridge} & FamK, DiagramBridge & 624 & 26 & 18 & B \\
 \texttt{BoxFree} & Induct & 154 & 7 & 0 & B \\
 \texttt{Bridge} & Expand & 133 & 0 & 16 & B \\
+\texttt{BridgeRuns} & DiagramBridge & 167 & 10 & 3 & B \\
 \texttt{Bundle} & WZ & 1873 & 108 & 46 & B \\
 \texttt{CellEval} & PathSumSem & 37 & 2 & 0 & P \\
 \texttt{ChainBox} & Bridge & 85 & 2 & 7 & B \\
@@ -283,6 +285,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{LinkedSlide} & BoxFree, LinkedPeel, Weights & 576 & 45 & 6 & S \\
 \texttt{LinkedSplice} & LinkedGhost, LinkedPeel & 1267 & 58 & 24 & S \\
 \texttt{LinkedSplit} & LinkedPeel, Iso & 1812 & 86 & 15 & S \\
+\texttt{LinTab} & SymLin, RefuteSym & 196 & 2 & 10 & S \\
 \texttt{McxEng} & McxFam, McxTof2, McxTofR2, ChainInduct & 108 & 4 & 17 & B \\
 \texttt{McxEvery} & McxEng, McxTof, McxTofR, Weights & 1354 & 105 & 26 & B \\
 \texttt{McxFam} & Weights & 606 & 17 & 17 & B \\
@@ -334,12 +337,14 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{PortBox} & Relabel, ExpandFacts & 934 & 63 & 7 & B \\
 \texttt{Positional} & BoxFree, Bundle & 141 & 12 & 3 & C \\
 \texttt{Refute} & Cyclo & 549 & 26 & 33 & C \\
+\texttt{RefuteBatch} & RefuteSym, SumSolve & 832 & 26 & 32 & C \\
 \texttt{RefuteMod} & Contract & 2682 & 145 & 88 & C \\
 \texttt{RefuteRoot} & RefuteMod & 558 & 34 & 9 & C \\
-\texttt{RefuteSym} & RefuteMod, 1 Mathlib & 4409 & 191 & 143 & C \\
+\texttt{RefuteSym} & RefuteMod, 1 Mathlib & 6569 & 283 & 206 & C \\
 \texttt{Relabel} & Digits & 135 & 4 & 4 & C \\
 \texttt{Rules} & Iso, 1 Mathlib & 324 & 19 & 0 & C \\
 \texttt{Split} & Gather & 195 & 6 & 2 & C \\
+\texttt{SumSolve} & RefuteMod & 104 & 3 & 1 & C \\
 \texttt{Sym} & Closed & 1037 & 78 & 73 & S \\
 \texttt{SymCanon} & SymNorm & 890 & 37 & 47 & S \\
 \texttt{SymCarry} & SymRange & 728 & 29 & 17 & S \\
@@ -351,6 +356,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{SymFold} & SymCarry & 1156 & 35 & 26 & S \\
 \texttt{SymFourier} & SymHint, PathSumSem & 864 & 42 & 34 & S \\
 \texttt{SymHint} & SymChunk & 795 & 30 & 28 & S \\
+\texttt{SymLin} & DiagramBridge, SymCarry, SymNorm, Weights & 1211 & 59 & 45 & S \\
 \texttt{SymNet} & SymCanon & 1624 & 75 & 56 & S \\
 \texttt{SymNorm} & Sym, Bundle & 925 & 39 & 24 & S \\
 \texttt{SymRange} & SymFourier & 1210 & 46 & 41 & S \\
@@ -444,6 +450,11 @@ Further imports are listed in \cref{tab:lean-core-imports}.}\label{fig:lean-core
 \end{tikzpicture}
 \caption{Import structure of the diagram and \bbox{} expansion modules of this chapter (\texttt{Elim} also imports \texttt{WZ}; \texttt{WFuse} also imports \texttt{WAssoc}, \texttt{FuseB} and \texttt{Weights}; \texttt{Positional} also imports \texttt{Bundle}); bracketed modules belong to \cref{ch:lean-boxes}.}\label{fig:lean-core-spine}
 \end{figure}
+
+\paragraph{Runs of declarations (\texttt{Batch}).} \file{Batch.lean} defines one command,
+\lean|seq_cmds ... end_seq|, which elaborates the commands between the two words in order as one
+top-level command and stores no editor information (info trees) for them. The kernel checks each
+declaration as it would outside. The exporters use it for long files (\cref{sec:lean-export-net-file}).
 
 \subsection{Relation to the Python engine}\label{sec:lean-core-python}
 
@@ -2121,9 +2132,22 @@ Large tables are terms, not nested literals.
 \item \lean|leafS_ofV| and \lean|leafQ_ofV| prove \lean|leafS| and \lean|leafQ| for a \lean|vdesc| table of closed forms (\lean|svGen|, \lean|leafSVc|, \lean|leafQVc|).
 \item \lean|RFac.ext_rows| proves two factors equal from the equality of their subtables, compared a run at a time (\lean|RT.spine|, \lean|rowsEq|).
 \item \lean|leafRM_renL| checks a list of leaves against templates: each leaf must be its template with labels renamed (\lean|renOK|), and \lean|leafRM| is invariant under the renaming (\lean|leafRM_ren|).
+\item \lean|elimR_renL| does the same for elimination steps over one constant dimension: when every template step passes \lean|elimR| and its label is in the scope of every factor it sums, a list of steps passes \lean|elimR| if each step is its template with the scopes and the label renamed by position (\lean|renE|, \lean|renEL|, \lean|elimR_ren|; \lean|RFac.ren| renames a factor's scope, \lean|renF| compares a factor with a renamed one).
 \end{itemize}
 Two more ways to check an elimination accompany them: \lean|elimCD| (with \lean|elimCD_ok|, implying \lean|elimC|) sums each entry of a chunk by descending through the factors at once, and \lean|elimDC| (joined by \lean|elimR_dchunks|) reads the sum over $l$ off the one value of $l$ at which a delta factor is nonzero (\lean|deltaOK|).
 \end{definition}
+
+\begin{definition}[Tree runs]\label{def:lean-core-treerun}
+\lean|PT| is a binary search tree on labels (\lean|nil|, \lean|leaf|, \lean|node p l r| with the keys up to $p$ in $l$), with lookup, insertion and removal (\lean|look|, \lean|set|, \lean|del|), its entries in order (\lean|items|), the order invariant \lean|Ord|, and an empty balanced tree \lean|skel f a| on the $2^f$ keys from $a$. A step of a run is an \lean|RSt|: a delta step on $l$ read from a Z spider (\lean|zz|), a binder or splitter (\lean|bs|), or a constraint (\lean|cn|), a geometric step (\lean|g|), or a fold of an X spider into a Fourier box (\lean|xf|); nodes are named by slots and constraints by keys. \lean|prun| runs a list of steps on trees that hold the bindings, the bindings listed under each label they read, the nodes at each leg, the nodes by slot, the constraints by key, and the available labels. A step therefore visits only the bindings and nodes that hold its label.
+\end{definition}
+
+\begin{theorem}[Tree runs]\label{thm:lean-core-treerun}
+\lean|prun_sound|: a run that succeeds keeps the sum of \lean|sval| over the summed labels. \lean|sym_prun|: from the state with nodes $ns$, no bindings, no constraints and constant $1$, a list of steps that \lean|prun| accepts and whose last trees are the state $st'$ (\lean|finS|) gives $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{sumR}(R',\mathrm{sval}(st'),\sigma)$, for $\sigma$ in range on $U$.
+\end{theorem}
+
+\begin{theorem}[Final contraction by templates]\label{thm:lean-core-sym-finalT}
+A node template \lean|LTm| is a node with label expressions, the dimensions of its scope, and a table; a constraint template \lean|QTm| a modulus and an expression with the same. \lean|finT| checks that each template's table holds its residues (\lean|tmOK|, \lean|qmOK|), \lean|finL| that the eliminated labels are $R$ up to order, avoid $U$, and include every scope label, and \lean|finV| that each leaf of the state is its template with position $i$ read as the $i$-th label of the leaf's scope (\lean|lf1|, \lean|qf1|, \lean|scOK|; \lean|LX.ren| renames an expression). \lean|sym_finalT|: with these three checks and \lean|ChainV| from the leaves to \lean|final|, $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{rfold}(p,\mathit{final},\sigma)$ for $\sigma$ in range on $U$.
+\end{theorem}
 
 \begin{theorem}[Lucas's primality test]\label{thm:lean-core-prime-lucas}
 \begin{lstlisting}[style=lean]
@@ -2133,6 +2157,30 @@ theorem prime_lucas (p g : ℕ) (hp : 1 < p) (hpb : p < 2 ^ 64) (ps : List (ℕ 
     p.Prime
 \end{lstlisting}
 \lean|prime_lucasB| is the same with $b$ rounds in place of $64$. The proof applies Mathlib's \lean|lucas_primality|~\cite{lucas1878theorie}.
+\end{theorem}
+
+\subsection{\texttt{SumSolve}, \texttt{RefuteBatch}: many substitutions at once}\label{sec:lean-core-refutebatch}
+
+\file{SumSolve.lean} (imports \file{RefuteMod}) sums out a list of labels in one step.
+
+\begin{theorem}[Sums over solved labels]\label{thm:lean-core-sumR-solve}
+\lean|sumR_solve|: let $R$ be a permutation of $R_1\mathbin{+\!\!+}L$, $L$ without repetition, and let each label $l\in L$ have a value $v_l(\tau)<D(l)$ that depends on no label of $L$. If $f(\tau)\ne0$ implies $\tau(l)=v_l(\tau)$ for every $l\in L$, then
+\[
+\mathrm{sumR}(R,f,\sigma)=\mathrm{sumR}\bigl(R_1,\ \tau\mapsto f(\tau[l\mapsto v_l(\tau)\mid l\in L]),\ \sigma\bigr)
+\]
+(\lean|solveAt| is the assignment on the right). It follows from \lean|sumR_single|: a sum whose summand vanishes away from one assignment is the summand there.
+\end{theorem}
+
+\file{RefuteBatch.lean} (imports \file{RefuteSym} and \file{SumSolve}) applies it to a list of delta steps. \lean|mkB| joins the bindings of the steps with their sources, given as four numbers each; a source \lean|BSrc| names its node or constraint by position in the first state. Step $i$ is checked on its own (\lean|stepB|): its expression must be what the source gives (\lean|readB|) when the node's legs are read under the first state's bindings and the steps before $i$ (\lean|resE|, resolved up to \lean|RES_FUEL| $=4096$ levels).
+
+\begin{theorem}[Batches of delta steps]\label{thm:lean-core-sym-batch}
+\lean|sym_batch|: for states $st$, $st_1$ with the same nodes and constant, $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{sumR}(R_1,\mathrm{sval}(st_1),\sigma)$ when
+\begin{itemize}
+\item the labels of $R$ have distinct positions (\lean|posOK|), and every step checks (\lean|restB|, from the parts \lean|chunkB| by \lean|restB_chunk|);
+\item $R_1$ is $R$ without the steps' labels, and every binding of $st$ has one in $st_1$ (\lean|leftB|);
+\item each step's binding in $st_1$ is below its label's dimension and reads no label a step binds (\lean|lastD|), and the bindings and constraints of $st_1$ are those of $st$ under the steps (\lean|bindD|, \lean|consD|).
+\end{itemize}
+The last checks run over parts of their lists by \lean|all_chunk|. \lean|sym_gsteppC| is \lean|sym_gstepp| with the check of the groups (\lean|gpg|) and that of the other nodes (\lean|nfreeT|) apart from the rest (\lean|gOKq|), so that the groups can be checked in parts too.
 \end{theorem}
 
 \subsection{\texttt{ClusterRef}: a refutation for every size}\label{sec:lean-core-clusterref}
