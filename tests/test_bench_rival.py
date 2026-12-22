@@ -393,3 +393,54 @@ def test_result_encoding_survives_a_memory_error(monkeypatch: pytest.MonkeyPatch
     detail = 'File "json/encoder.py", line 258, in iterencode\nMemoryError'
     out2 = outcomes.classify({**killed, "kill": "exit 1", "detail": detail})
     assert (out2["outcome"], out2["cause"]) == ("oom", "memory.error")
+
+
+def test_pair_phase_is_exact() -> None:
+    """A PairPhase is its diagonal, global phase included, directly and through QASM, and keeps
+    an angle of 2^-70 turns exactly."""
+    pytest.importorskip("qiskit")
+    from qiskit import qasm2
+    from qiskit.quantum_info import Operator
+
+    from benchmarks import ir
+    from benchmarks.tools import rival
+
+    rule = {(x, y): 1 / 5 + x / 7 + 2 * y / 3 - 3 * x * y / 16 for x in (0, 1) for y in (0, 1)}
+    gate = ir.PairPhase("a", "b", "1/5 + x/7 + 2*y/3 - 3*x*y/2^(d+2)")
+    qc = rival.qiskit_circuit(ir.Circuit(("a", "b"), (gate,)))[0]
+    want = np.diag([np.exp(2j * np.pi * rule[x, y]) for y in (0, 1) for x in (0, 1)])
+    assert np.abs(Operator(qc).data - want).max() < 1e-12
+    text, phase = rival.qasm_and_phase(qc)
+    back = qasm2.loads(text)
+    back.global_phase = phase
+    assert np.abs(Operator(back).data - want).max() < 1e-12
+    tiny = ir.Circuit(("a", "b"), (ir.PairPhase("a", "b", "x*y/2^70"),))
+    text = rival.qasm(rival.qiskit_circuit(tiny)[0])
+    assert text.count(f"rz(pi/{2**70})") == 2 and text.count(f"rz(-pi/{2**70})") == 1
+
+
+@pytest.mark.parametrize("key", ["draper_boxed", "fca_boxed"])
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_boxed_adder_operator_is_the_specification(key: str, n: int) -> None:
+    """The Qiskit operator of the boxed adder equals the specification, and of the adder with
+    a global phase of 1/7 turn does not."""
+    pytest.importorskip("qiskit")
+    from qiskit.quantum_info import Operator
+
+    from benchmarks import breaks, subject
+    from benchmarks.tools import rival
+
+    name = f"zz_adder_families/{key}"
+    inst = next(i for i in subject.instances(list(subject.catalogue())) if i.id == name)
+    var = next(iter(breaks.variants("global_phase", inst, {"false_set": {}})))
+    edit = breaks.Edit("global_phase", var.label, var.params)
+    bad = subject.Instance(inst.subject, inst.equation, inst.restriction, edit)
+
+    def gap(i: Any) -> float:
+        c = rival.qubit_ir(i, n)
+        m = len(c.wires)
+        spec = rival._little(rival.spec_tensor(i, n, 2).reshape(2**m, 2**m), m)
+        return float(np.abs(Operator(rival.qiskit_circuit(c)[0]).data - spec).max())
+
+    assert gap(inst) < 1e-10
+    assert gap(bad) > 0.5

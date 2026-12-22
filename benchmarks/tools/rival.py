@@ -168,6 +168,19 @@ def qiskit_circuit(
                 qc.append(
                     base.control(len(g.cs), ctrl_state=state), [*(idx[q] for q in g.cs), idx[g.t]]
                 )
+        elif isinstance(g, ir.PairPhase):
+            a, b = idx[g.a], idx[g.b]
+            const, (ta, tb, tab) = _pair_turns(g)
+            extra += 2 * math.pi * float(const)
+            for q, t in ((a, ta), (b, tb)):
+                if t:
+                    qc.rz(2 * math.pi * float(t), q)
+                    _exact_turns(exact, t)
+                    extra += math.pi * float(t)
+            if tab:
+                qc.cp(2 * math.pi * float(tab), a, b)
+                _exact_turns(exact, tab / 2)
+                _exact_turns(exact, -tab / 2)
         elif isinstance(g, ir.PhaseFn) and _above_table_bound(g):
             from qiskit.circuit.library import PhaseGate
 
@@ -218,6 +231,29 @@ def qiskit_circuit(
         raise Unsupported("a circuit scalar of modulus other than 1")
     qc.global_phase = float(np.angle(val)) + extra
     return qc, inits, posts
+
+
+def _exact_turns(exact: dict[float, Fraction | None], t: Fraction) -> None:
+    """Records ``t`` turns under its angle in radians, None when two values share the angle."""
+    theta = 2 * math.pi * float(t)
+    exact[theta] = t if exact.get(theta, t) == t else None
+
+
+def _pair_turns(g: ir.PairPhase) -> tuple[Fraction, tuple[Fraction, Fraction, Fraction]]:
+    """A qubit PairPhase in exact turns mod 1: the constant, then the phases on a, on b and on
+    a and b both 1."""
+    import sympy as sp
+
+    rule = sp.sympify(g.rule).subs(sp.Symbol("d"), 2)
+    x, y = sp.Symbol("x"), sp.Symbol("y")
+
+    def at(u: int, v: int) -> Fraction:
+        r = sp.Rational(rule.subs({x: u, y: v}))
+        return Fraction(int(r.p), int(r.q))
+
+    f00, f10, f01, f11 = at(0, 0), at(1, 0), at(0, 1), at(1, 1)
+    pair = _turns_mod(f11 - f10 - f01 + f00)
+    return _turns_mod(f00), (_turns_mod(f10 - f00), _turns_mod(f01 - f00), pair)
 
 
 def _turns_mod(c: Fraction) -> Fraction:
@@ -706,11 +742,34 @@ def explicit_reference(inst: Any, n: int | None, d: int) -> ir.Circuit:
     return common.expand(inst.equation.reference(n, d), n or 0)
 
 
+def _cp_lowered(qc: Any) -> Any:
+    """``qc`` with each cp(theta) as rz(theta/2) on both wires and rz(-theta/2) on their parity,
+    global phase theta/4; ``qc`` itself when it has none."""
+    if not any(ins.operation.name == "cp" for ins in qc.data):
+        return qc
+    out = qc.copy_empty_like()
+    for ins in qc.data:
+        if ins.operation.name != "cp":
+            out.append(ins)
+            continue
+        a, b = ins.qubits
+        half = float(ins.operation.params[0]) / 2
+        out.rz(half, a)
+        out.rz(half, b)
+        out.cx(a, b)
+        out.rz(-half, b)
+        out.cx(a, b)
+        out.global_phase += half / 2
+    return out
+
+
 def transpiled(qc: Any, basis: list[str]) -> Any:
-    """``qc`` transpiled to ``basis`` for any input state (no clean ancillas), its metadata
-    kept; unsupported when it cannot be expressed exactly."""
+    """``qc``, its cp gates lowered (:func:`_cp_lowered`), transpiled to ``basis`` for any input
+    state (no clean ancillas), its metadata kept; unsupported when it cannot be expressed
+    exactly."""
     from qiskit import transpile
 
+    qc = _cp_lowered(qc)
     try:
         t = transpile(qc, basis_gates=basis, optimization_level=0, qubits_initially_zero=False)
     except Exception as exc:
