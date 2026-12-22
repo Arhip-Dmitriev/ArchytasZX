@@ -108,6 +108,39 @@ LIST_SPLIT = 4096
 LIST_CHUNK = 2048
 DOC_MAX = 65536
 """Doc comments are cut to this many characters."""
+BRIDGE_MIN = 1024
+"""Diagrams of at least this many nodes have their bridge checked in parts."""
+BRIDGE_RUN = 2048
+"""Nodes per theorem of a bridge checked in parts."""
+BATCH_MIN = 2048
+"""Exports of at least this many declarations are written in runs."""
+BATCH_RUN = 200
+"""Declarations per run."""
+_BATCHED_RE = re.compile(
+    r"(?:/--(?:(?!-/).)*-/\s*)?(?:set_option maxHeartbeats 0 in\s+)?(?:/--(?:(?!-/).)*-/\s*)?"
+    r"(?:def|theorem|noncomputable def) ",
+    re.DOTALL,
+)
+
+
+def batched(source: str) -> str:
+    """``source`` with its definitions and theorems in runs of `BATCH_RUN`, each run one
+    `seq_cmds` command and its definitions noncomputable, when it has `BATCH_MIN` of them."""
+    blocks = source.split("\n\n")
+    fits = [_BATCHED_RE.match(b) is not None for b in blocks]
+    if sum(fits) < BATCH_MIN:
+        return source
+    out: list[str] = []
+    run: list[str] = []
+    for b, fit in zip([*blocks, ""], [*fits, False], strict=True):
+        if run and (not fit or len(run) == BATCH_RUN):
+            out += ["seq_cmds", *run, "end_seq"]
+            run = []
+        if fit:
+            run.append(re.sub(r"^def ", "noncomputable def ", b, flags=re.MULTILINE))
+        else:
+            out.append(b)
+    return "\n\n".join(out[:-1])
 
 
 _PHASE_TABLES: dict[PhaseVector, tuple[list[int], int] | None] = {}
@@ -240,6 +273,87 @@ def _split_list(name: str, ty: str, items: Sequence[str]) -> tuple[list[str], st
         for c, i in enumerate(range(0, len(items), LIST_CHUNK))
     ]
     return defs, " ++ ".join(f"{name}_{c}" for c in range(len(defs)))
+
+
+def _bridge_decls(
+    tag: str,
+    plan: tuple[int, int, int, int, int],
+    dexpr: str,
+    off: int,
+    lname: str,
+    n: int,
+    w: int,
+) -> list[str]:
+    """The theorem `D{tag}_bd` that `D{tag}` of ``n`` nodes and ``w`` wires passes
+    `DBridge.bridgeD`, from `BRIDGE_MIN` nodes on by its parts, the nodes and the wires' packing by
+    chunk definitions where there are, else the nodes in runs of `BRIDGE_RUN`."""
+    width, bits, packed, b, _table = plan
+    d, net, wb, lt = f"D{tag}", f"N{tag}", f"WB{tag}", f"LT{tag}"
+    args = f"{width} {bits} {b} {off} {wb} {lt} {dexpr} {net} {lname}"
+    if n < BRIDGE_MIN:
+        return [f"theorem {d}_bd : DBridge.bridgeD {args} = true := by decide +kernel"]
+    parts = {
+        "h": f"DBridge.bridgeH {width} {off} {dexpr} {net}",
+        "k": f"(DBridge.ends {dexpr}).all (fun p => decide (p.pos < {width}) && "
+        f"decide (DBridge.pkey {width} p < 2 ^ {bits}))",
+        "w": f"(DBridge.packW {width} {bits} {dexpr}.wires == {wb})",
+        "c": f"(({dexpr}.nodes.map fun n => n.outs.length + n.ins.length).sum == "
+        f"(DBridge.ends {dexpr}).length)",
+        "l": f"DBridge.labsOK {b} {lt} {dexpr}.bnd.length {off} {dexpr}.wires.length {lname}",
+        "i": f"({net}.int == (List.range {dexpr}.wires.length).map ({off} + ·))",
+    }
+    zipped = f"({dexpr}.nodes.zip {net}.nodes)"
+    fn = f"(fun q => DBridge.nodeOKD {width} {bits} {b} {off} {wb} {lt} {dexpr} q.1 q.2)"
+    out = [
+        f"theorem {d}_b{k} : {s} = true := by decide +kernel"
+        for k, s in parts.items()
+        if k != "w" or w <= LIST_SPLIT or dexpr != d
+    ]
+    names = " ".join(f"{d}_b{k}" for k in parts)
+    bd = f"theorem {d}_bd : DBridge.bridgeD {args} = true :=\n  DBridge.bridgeR_ok {args} {names} "
+    if w > LIST_SPLIT and dexpr == d:
+        for c, i in enumerate(range(0, w, LIST_CHUNK)):
+            k = min(LIST_CHUNK, w - i)
+            part = (packed >> (2 * bits * i)) % (1 << (2 * bits * k))
+            out += [
+                f"/-- Chunk {c} of {wb}. -/\ndef {wb}_{c} : ℕ := 0x{part:x}",
+                (
+                    f"theorem {d}_bw{c} : DBridge.PackOK {width} {bits} {k} {wb}_{c} {d}w_{c} :=\n"
+                    "  ⟨by decide +kernel, by decide +kernel⟩"
+                ),
+            ]
+        count = len(range(0, w, LIST_CHUNK))
+        chain = f"{d}_bw0" + "".join(f").cat {d}_bw{c}" for c in range(1, count))
+        out.append(
+            f"theorem {d}_bw : {parts['w']} = true :=\n"
+            f"  DBridge.PackOK.eq ({'(' * (count - 1)}{chain}) (by decide +kernel)"
+        )
+    if n > LIST_SPLIT and dexpr == d:
+        count = len(range(0, n, LIST_CHUNK))
+        out += [
+            f"theorem {d}_bn{c} : DBridge.RunOK {fn} {d}n_{c} {net}n_{c} :=\n"
+            "  ⟨by decide +kernel, by decide +kernel⟩"
+            for c in range(count)
+        ]
+        chain = f"{d}_bn0" + "".join(f").cat {d}_bn{c}" for c in range(1, count))
+        out.append(f"{bd}({'(' * (count - 1)}{chain}).2")
+        return out
+    starts = list(range(0, n, BRIDGE_RUN))
+    out += [
+        f"theorem {d}_bn{a} : (({zipped}.drop {a}).take {BRIDGE_RUN}).all {fn} = true := "
+        "by decide +kernel"
+        for a in starts
+    ]
+    end = starts[-1] + BRIDGE_RUN
+    out.append(f"theorem {d}_br{end} : ({zipped}.drop {end}).all {fn} = true := by decide +kernel")
+    out += [
+        f"theorem {d}_br{a} : ({zipped}.drop {a}).all {fn} = true :=\n"
+        f"  DBridge.all_run {fn} {zipped} {a} {BRIDGE_RUN} {a + BRIDGE_RUN} rfl {d}_bn{a} "
+        f"{d}_br{a + BRIDGE_RUN}"
+        for a in reversed(starts)
+    ]
+    out.append(f"{bd}(DBridge.all_drop {fn} {zipped} {d}_br0)")
+    return out
 
 
 def _diagram_def(
@@ -1127,7 +1241,7 @@ class _Export:
                 f"/-- {dname}'s dimension index at each label, {b} bits each. -/\n"
                 f"def LT{tag} : ℕ := 0x{table:x}"
             ),
-            f"theorem {dname}_bd : DBridge.bridgeD {args} = true := by decide +kernel",
+            *_bridge_decls(tag, plan, dexpr, off, lname, len(net.nodes), len(wires)),
             (
                 f"theorem {dname}_net : {dexpr}.toNet {off} = {name} := "
                 f"(DBridge.bridgeD_ok {args} {dname}_bd).2"

@@ -46,7 +46,14 @@ from typing import Any
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram
-from archytaszx.semantics.lean_net import NetUnsupported, _Export, _join, _paren, _split_list
+from archytaszx.semantics.lean_net import (
+    NetUnsupported,
+    _Export,
+    _join,
+    _paren,
+    _split_list,
+    batched,
+)
 from archytaszx.semantics.lean_scalar import II, NC, Ex, Inv, Om, Rt, ScalarUnsupported
 
 DMon = tuple[int, tuple[int, ...]]
@@ -8203,7 +8210,7 @@ def _export_symbolic(
                 memo[key] = why
             raise NetUnsupported(why)
         _clear_caches()
-        return ex.source(name)
+        return batched(ex.source(name))
     except ScalarUnsupported as exc:
         raise NetUnsupported(str(exc)) from exc
     finally:
