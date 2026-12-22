@@ -1782,20 +1782,25 @@ def sym_decls(
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
-                f"  sym_xfstep {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} {rl} "
+                f"  sym_xfstep{'E' if l in fr_k else ''} {shape} {M} Pt Ct {p} {w} hw "
+                f"(by norm_num) {tag}R{k} {rl} "
                 f"{tag}s{k} {tag}s{k + 1} {l} {tag}k{ix} {tag}k{i_f} {rest_text(k, rest)} "
-                f"{text(x)} "
-                "σ0 (by decide +kernel) (by decide +kernel) (by decide +kernel)"
+                f"{text(x)} σ0 {'rfl ' if l in fr_k else ''}"
+                "(by decide +kernel) (by decide +kernel) (by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
         else:
             _, l, i1, i2, rest, x, z = step
+            fr_k = list(plan.frees[k])
+            ge = l in fr_k and list(plan.frees[k + 1]) == _erase(fr_k, l)
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
-                f"  sym_gstep {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tag}R{k} {tag}R{k + 1} "
+                f"  sym_gstep{'E' if ge else ''} {shape} {M} Pt Ct {p} {w} hw (by norm_num) "
+                f"{tag}R{k} {tag}R{k + 1} "
                 f"{tag}s{k} {tag}s{k + 1} {l} {tag}k{i1} {tag}k{i2} {rest_text(k, rest)} {text(x)} "
-                f"{text(z)} σ0 (by decide +kernel) (by decide +kernel) (by decide +kernel)"
+                f"{text(z)} σ0 {'rfl ' if ge else ''}(by decide +kernel) (by decide +kernel) "
+                "(by decide +kernel)"
             )
             links.append(f"({tag}t{k} hw)")
     xt = f"{tag}x"

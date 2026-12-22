@@ -4242,7 +4242,7 @@ open Lean Elab Command in
 `e` and emits `(a, e)`. -/
 def lxRpnE : List ℕ → List Expr → Array Expr → Array Expr
   | 7 :: x :: ts, e :: st, acc =>
-    lxRpnE ts st (acc.push (mkApp4 (mkConst ``Prod.mk [levelZero, levelZero]) (mkConst ``Nat)
+    lxRpnE ts st (acc.push (mkApp4 (mkConst ``Prod.mk [Level.zero, Level.zero]) (mkConst ``Nat)
       (mkConst ``LX) (mkRawNatLit x) e))
   | t :: x :: ts, st, acc => lxRpnE ts (lxStkE t x st) acc
   | _, _, acc => acc
@@ -4250,8 +4250,8 @@ def lxRpnE : List ℕ → List Expr → Array Expr → Array Expr
 open Lean Elab Command in
 /-- The list expression of `xs` over the type `ty`. -/
 def listE (ty : Expr) (xs : Array Expr) : Expr :=
-  xs.foldr (fun x acc => mkApp3 (mkConst ``List.cons [levelZero]) ty x acc)
-    (mkApp (mkConst ``List.nil [levelZero]) ty)
+  xs.foldr (fun x acc => mkApp3 (mkConst ``List.cons [Level.zero]) ty x acc)
+    (mkApp (mkConst ``List.nil [Level.zero]) ty)
 
 open Lean Elab Command in
 /-- Adds the noncomputable definition `n : ty := v` in the current namespace. -/
@@ -4274,12 +4274,51 @@ elab_rules : command
   | `(pk_ns $n $w $per $len [$cs,*]) => do
     let xs := unpkC w.getNat per.getNat len.getNat (cs.getElems.toList.map (·.getNat))
     let nat := mkConst ``Nat
-    addPk n.getId (mkApp (mkConst ``List [levelZero]) nat)
+    addPk n.getId (mkApp (mkConst ``List [Level.zero]) nat)
       (listE nat (xs.toArray.map mkRawNatLit))
   | `(pk_bs $n $w $per $len [$cs,*]) => do
     let ts := unpkC w.getNat per.getNat len.getNat (cs.getElems.toList.map (·.getNat))
-    let pt := mkApp2 (mkConst ``Prod [levelZero, levelZero]) (mkConst ``Nat) (mkConst ``LX)
-    addPk n.getId (mkApp (mkConst ``List [levelZero]) pt) (listE pt (lxRpnE ts [] #[]))
+    let pt := mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Nat) (mkConst ``LX)
+    addPk n.getId (mkApp (mkConst ``List [Level.zero]) pt) (listE pt (lxRpnE ts [] #[]))
+
+/-- Whether `l` is in `R`, by `Nat.beq`. -/
+def memB (l : ℕ) : List ℕ → Bool
+  | [] => false
+  | x :: xs => Nat.beq x l || memB l xs
+
+theorem memB_mem (l : ℕ) : ∀ R : List ℕ, memB l R = true → l ∈ R
+  | [], h => by simp [memB] at h
+  | x :: xs, h => by
+    simp only [memB, Bool.or_eq_true] at h
+    rcases h with h | h
+    · rw [Nat.beq_eq] at h
+      exact h ▸ List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (memB_mem l xs h)
+
+theorem perm_of_eraseB {R R' : List ℕ} {l : ℕ} (hR : R.erase l = R') (hl : memB l R = true) :
+    R.Perm (R' ++ [l]) := by
+  subst hR
+  exact (List.perm_cons_erase (memB_mem l R hl)).trans (List.perm_append_singleton _ _).symm
+
+/-- `sym_gstep` with `R'` as `R.erase l`. -/
+theorem sym_gstepE (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (R R' : List ℕ) (st st' : SSt) (l : ℕ) (n₁ n₂ : Node) (ns' : List Node) (X Z : LX)
+    (σ : ℕ → ℕ) (hR : R.erase l = R') (hl : memB l R = true)
+    (h : gOK S M S.dim R st l n₁ n₂ ns' X Z = true)
+    (hst : gapply p S.dim l ns' X Z st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R' (sval S M P C p w st') σ :=
+  sym_gstep S M P C p w hw hM R R' st st' l n₁ n₂ ns' X Z σ (perm_of_eraseB hR hl) h hst
+
+/-- `sym_xfstep` with `R'` as `R.erase l`. -/
+theorem sym_xfstepE (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (R R' : List ℕ) (st st' : SSt) (l : ℕ) (n₁ n₂ : Node) (ns' : List Node) (X : LX)
+    (σ : ℕ → ℕ) (hR : R.erase l = R') (hl : memB l R = true)
+    (h : xfOK S M S.dim st l n₁ n₂ ns' X = true)
+    (hst : xfapply p S.dim l n₁ ns' X st = st') :
+    sumR S.dim R (sval S M P C p w st) σ = sumR S.dim R (sval S M P C p w st') σ :=
+  sym_xfstep S M P C p w hw hM R R' st st' l n₁ n₂ ns' X σ (perm_of_eraseB hR hl) h hst
 
 /-! ## Leaf checks by relabelling -/
 
