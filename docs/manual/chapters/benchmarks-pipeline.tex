@@ -101,6 +101,8 @@ TARGET & Optional positional argument; the output directory of \code{anc}, ignor
 --set KEY=VALUE & One override (\cref{alg:bench-override}); repeatable, applied in order.\\
 --shard I/N & The shard of the units this process runs (default \code{0/1}); \code{run} only.\\
 --only GLOB & A unit-id glob (\code{EQUATION|TOOL}); repeatable; \code{run} only.\\
+--points-from PATH & A run log (JSON lines); each unit with points in it runs exactly those points
+  (\cref{alg:bench-execute}); \code{run} only.\\
 \end{xltabular}
 
 Two further entry points exist: \code{python -m benchmarks.worker JOB_JSON_FILE}
@@ -288,8 +290,13 @@ Chain(count, body, carries=(), index=None, reverse=False, through=()) &
   A loop over \code{count} copies (\cref{sec:bench-ir-loops}).\\
 Tree(count, body, parent, children, level=None, position=None) & A tree of depth
   \code{count} (\cref{sec:bench-ir-loops}).\\
-Pairs(over, body, index="j", pair\_index="m") & For every pair of copies $j<k$ of register
-  \code{over}, \code{body} on wires \code{"left"} (copy $j$) and \code{"right"} (copy $k$).\\
+PairPhase(a, b, rule) & $\ket{x,y}\mapsto e^{2\pi i\,r(x,y)}\ket{x,y}$ on wires \code{a} ($x$) and
+  \code{b} ($y$), \code{rule} the expression $r$ in \code{x}, \code{y}, in turns.\\
+Pairs(over, body, index="j", pair\_index="m", between=(), left\_first=False, right\_over=None) &
+  For every pair of copies $j<k$ of register \code{over}, \code{body} on wires \code{"left"}
+  (copy $j$) and \code{"right"} (copy $k$ of \code{right_over}, or of \code{over} when it is
+  \code{None}). On each copy's wire come its right anchor, the gates \code{between}, and its left
+  anchor; with \code{left_first} the left anchor, \code{between}, and the right anchor.\\
 LowerMCX(over, controls=(), values=(), reverse=False) & For each copy $k$ of register
   \code{over} (dimension 2), from the last copy down (up with \code{reverse}), the flip of copy
   $k$ controlled on every copy $j<k$ at 1 and on the single wires \code{controls} at
@@ -339,10 +346,11 @@ The constructor function
 when \code{outputs} is not a permutation of \code{wires}.
 
 \py!gate_wires(g)! returns the wires a gate names, in argument order: $(c,t)$ for \py!CX!,
-\py!CZ!; $(a,b)$ for \py!Swap!; \code{qs} for \py!PhaseFn!, \py!Perm!, \py!Unitary!,
+\py!CZ!; $(a,b)$ for \py!Swap!, \py!PairPhase!; \code{qs} for \py!PhaseFn!, \py!Perm!, \py!Unitary!,
 \py!Prepare!; $(\mathit{cs},t)$ for \py!MCX!, \py!MCZ!; $(\mathit{xs},y)$ for \py!Oracle!; for
 \py!Chain! the body's wires, then every carry pair's wires, then \code{through}, deduplicated in
-first-seen order; \code{(over,)} for \py!Pairs! and \py!Neighbours!; \code{(parent,)} for
+first-seen order; \code{over}, \code{right_over}, and the wires of \code{between}, deduplicated,
+for \py!Pairs!; \code{(over,)} for \py!Neighbours!; \code{(parent,)} for
 \py!Tree!; $(\mathit{controls}, \mathit{over})$ for \py!LowerMCX!; $(\mathit{over},
 \mathit{cells}, t)$ for \py!IndexedMCX!; \code{(q,)} otherwise.
 
@@ -368,7 +376,9 @@ gate     ::= Init(name, int) | Post(name, int) | Discard(name) | Measure(name)
            | Unitary(name+, matrix) | Prepare(name+, vector)
            | Chain(count, gate+, (name, name)*, index, bool, name*)
            | Tree(count, gate+, name, name+, level, position)
-           | Pairs(name, gate+, index, index) | LowerMCX(name, name*, int*, bool)
+           | PairPhase(name, name, rule)
+           | Pairs(name, gate+, index, index, gate*, bool, name | None)
+           | LowerMCX(name, name*, int*, bool)
            | IndexedMCX(name, name, name) | Neighbours(name, +1|-1)
 \end{lstlisting}
 
@@ -449,6 +459,11 @@ refuse wires of different dimensions. \py!Init! on a wire that has already start
 \py!ValueError("Init on wire q after it started")!; using a wire after \py!Post! or \py!Discard!
 raises \py!ValueError("wire q is used after it ended")!.
 
+A \py!PhaseFn! on two wires in no \bbox, at least one of symbolic dimension, whose $f$ is $c\,xy$
+with $c$ a nonzero expression in $d$ alone, is one two-variable phase box: a copy
+\azx!Z(1 -> 2, D)! on the first wire, \azx!Zp(1 -> 1, D) phase{x, y: c*x*y}!, and a merge
+\azx!Z(2 -> 1, D)! on the second, with no scalar. Every other \py!PhaseFn! is a phase table.
+
 \begin{algorithm}[Phase table of \texttt{PhaseFn}]\label{alg:bench-phasefn}
 Input: wires $q_1,\dots,q_m$, a function $f$ in turns, an optional support.
 \begin{enumerate}
@@ -472,6 +487,14 @@ Input: wires $q_1,\dots,q_m$, a function $f$ in turns, an optional support.
   the last \code{out0} becomes $q_1$.
 \end{enumerate}
 \end{algorithm}
+
+\paragraph{Counted phase tables.} The engine's loader reads numerals of at most 18 digits. A
+\py!PhaseFn! with a support, on $m$ single wires whose product dimension $T$ has more digits, is
+translated point by point instead. For each support point $x$ with phase $t\ne0$, a fresh counter
+wire of dimension $m+1$ starts at $\ket0$; $F$, the phase $[q_i = x_i]\,j/(m+1)$ on each pair of a
+wire $q_i$ and the counter (value $j$), and $F^3$ add to the counter the number of wires that agree
+with $x$; a \py!ZPhase! puts phase $t$ on count $m$; the inverse count returns the counter to
+$\ket0$, and \py!Post! ends it.
 
 \begin{algorithm}[Fresh-port encoding of \texttt{Perm}]\label{alg:bench-perm}
 Refused on a register (\code{a permutation on a register}) and for symbolic dimensions.
@@ -541,11 +564,16 @@ $F$ ($s=1$) or three ($s=-1$) feeding its \code{in1}; the line \code{chain NAME:
 tail \azx!Z(1 -> 0, D)! lie in the parent \bbox{}; the scalar receives $D^{1/2}$ per copy and
 $D^{-1/2}$ once.
 
-\paragraph{Pairs.} Allowed only outside chains with exactly one \py!CZ! body between
-\code{left} and \code{right}. The register's \bbox{} (which takes \code{index}) receives
+\paragraph{Pairs.} Allowed only outside chains with exactly one \py!CZ! or \py!PairPhase! body
+between \code{left} and \code{right}. The register's \bbox{} (which takes \code{index}) receives
 \azx!Z(2 -> 1, D)! (its \code{in1} the right port) and then \azx!Z(1 -> 2, D)! (its \code{out1}
 the left port); one or three $F$ nodes, outside any \bbox{}, join them. The lines are
 \code{pairs P<i> of NAME index PAIR_INDEX: f...}, \code{left P<i>: PORT}, \code{right P<i>: PORT}, and \texttt{copy scalar P<i>: D\^{}(1/2)}.
+A \py!PairPhase! body is one \azx!Zp(1 -> 1, D)! with \texttt{phase\{x, y: ...\}} in place of the
+$F$ nodes, wired from the left port to the right port, without a copy scalar. The gates
+\code{between} are translated between the two anchors, and \code{left_first} places the left
+anchor first. With \code{right_over} the right anchor sits on that register's wire; its count must
+equal that of \code{over}, and \code{between} must be empty.
 
 \paragraph{LowerMCX ($D=2$).} Per copy $k$ in the register's \bbox{} (index \code{j}): a fan
 \azx!Z(1 -> 2, literal 2)! (before the target; after it with \code{reverse}), the target
@@ -675,8 +703,7 @@ $n$ enters the circuit:
 
 A subject's \code{category} is one of \code{algorithm}, \code{code}, \code{protocol},
 \code{circuit} (else \py!ValueError!); \code{source} is a bibliography key of the algorithm's
-paper (the three GHZ subjects carry \code{greenberger1989ghz}, a key no bibliography of the
-repository defines, a known bug; the catalogue below cites the paper as \code{ghz1989beyond}); \code{size_parameter} names what $n$ counts, or \code{None}; \code{dimension} is
+paper; \code{size_parameter} names what $n$ counts, or \code{None}; \code{dimension} is
 \code{"general"} or a fixed integer; \code{restricted} lists clause tuples, each a restricted
 claim; \code{clifford} marks a Clifford subject. When \code{size_parameter} is \code{None} and
 the domain's $n_{\min}\neq n_{\max}$, the constructor replaces the domain's $n$ range by
@@ -984,8 +1011,8 @@ hexagon. \py!Cubic(L)!: $3L^3$ edge qubits, \py!edge(p, d)! $= 3((xL+y)L+z)+d$, 
 
 \section{The subject catalogue}\label{sec:bench-catalogue}
 
-The catalogue holds 207 subjects: 47 algorithms, 47 codes, 42 protocols, and 71 circuits, with
-231 equations and 234 $S$ instances (three restricted claims). \Cref{tab:bench-catalogue} lists every subject with its equations, its domain in
+The catalogue holds 208 subjects: 47 algorithms, 47 codes, 42 protocols, and 72 circuits, with
+233 equations and 236 $S$ instances (three restricted claims). \Cref{tab:bench-catalogue} lists every subject with its equations, its domain in
 $n$ (what $n$ counts in parentheses) and $d$, and the paper of the algorithm, code, or protocol.
 An equation's marks give its form (\code{b} boxed, \code{u} unrolled, \code{f} fixed), \code{L}
 for a literal equation, and \code{R} for an equation with a reference circuit; $\dagger$ marks a
@@ -1045,7 +1072,7 @@ Subject & Name & Equations & $n$ & $d$ & Source\\
 \texttt{iterative\_\allowbreak{}phase\_\allowbreak{}estimation} & Iterative phase estimation & \texttt{main}\,[f] & -- & $2$ & \cite{kitaev1995quantum}\\
 \texttt{lcu\_\allowbreak{}shift\_\allowbreak{}average} & Linear combination of unitaries, shift average & \texttt{main}\,[f] & -- & $d\ge 1$ & \cite{childs2012hamiltonian}\\
 \texttt{legendre\_\allowbreak{}hidden\_\allowbreak{}shift} & Shifted Legendre symbol (van Dam-Hallgren-Ip) & \texttt{main}\,[f] & -- & $2$ & \cite{vandam2006quantum}\\
-\texttt{period\_\allowbreak{}finding} & Period finding & \texttt{main}\,[fL] & -- & $d\ge 2$ & \cite{shor1997polynomial}\\
+\texttt{period\_\allowbreak{}finding} & Period finding & \texttt{main}\,[f] & -- & $d\ge 2$ & \cite{shor1997polynomial}\\
 \texttt{phase\_\allowbreak{}estimation} & Quantum phase estimation & \texttt{main}\,[uL] & $n\ge 1$ (clock qudits) & $d\ge 2$ & \cite{kitaev1995quantum}\\
 \texttt{phase\_\allowbreak{}estimation\_\allowbreak{}digit} & Phase estimation, one digit & \texttt{main}\,[fR] & -- & $d\ge 1$ & \cite{kitaev1995quantum}\\
 \texttt{qaoa\_\allowbreak{}maxcut} & QAOA MaxCut on a cycle & \texttt{main}\,[b] & $n\ge 1$ (qubits after the first two) & $2$ & \cite{farhi2014quantum}\\
@@ -1159,7 +1186,7 @@ Subject & Name & Equations & $n$ & $d$ & Source\\
 \texttt{wiesner\_\allowbreak{}money} & Wiesner quantum money & \texttt{main}\,[b] & $n\ge 0$ (qubits) & $2$ & \cite{wiesner1983conjugate}\\
 \texttt{y\_\allowbreak{}state\_\allowbreak{}injection} & Y-state injection & \texttt{main}\,[f] & -- & $2$ & \cite{aliferis2006quantum}\\
 \midrule
-\multicolumn{6}{@{}l}{\textbf{Category circuit} (71 subjects)}\\
+\multicolumn{6}{@{}l}{\textbf{Category circuit} (72 subjects)}\\
 \midrule
 \texttt{amm\_\allowbreak{}barenco\_\allowbreak{}tof\_\allowbreak{}3} & 3-controlled Toffoli, dirty ancillas (Amy-Maslov-Mosca benchmark barenco\_tof\_3) & \texttt{main}\,[f] & -- & $2$ & \cite{amy2014polynomial}\\
 \texttt{amm\_\allowbreak{}barenco\_\allowbreak{}tof\_\allowbreak{}4} & 4-controlled Toffoli, dirty ancillas (Amy-Maslov-Mosca benchmark barenco\_tof\_4) & \texttt{main}\,[f] & -- & $2$ & \cite{amy2014polynomial}\\
@@ -1232,6 +1259,7 @@ Subject & Name & Equations & $n$ & $d$ & Source\\
 \texttt{toffoli\_\allowbreak{}temporary\_\allowbreak{}and} & Toffoli via temporary AND & \texttt{main}\,[f] & -- & $2$ & \cite{jones2013low}\\
 \texttt{w\_\allowbreak{}state} & W state preparation & \texttt{main}\,[b] & $0\le n\le 3$ (tree levels (2\^{}m qubits)) & $2$ & \cite{dur2000three}\\
 \texttt{weyl\_\allowbreak{}commutation} & Weyl commutation relation & \texttt{main}\,[f] & -- & $d\ge 1$ & \cite{weyl1927quantenmechanik}\\
+\texttt{zz\_\allowbreak{}adder\_\allowbreak{}families} & Boxed QFT adders & \texttt{draper\_\allowbreak{}boxed}\,[b], \texttt{fca\_\allowbreak{}boxed}\,[b] & $n\ge 1$ (digits per register) & $d\ge 2$ & \cite{draper2000addition}\\
 \midrule
 \end{xltabular}
 }
@@ -1303,9 +1331,7 @@ box\_boundary & Boxed only: multiplies the scalar by $1 + 0^{(n - n_0)}$, $n_0$ 
 state\_not\_map & Prepends $Z$ on each unmeasured input; equal-where \texttt{\{input\_zero: q\}}.\\
 single\_entry & When every output is a single wire: appends a \py!PhaseFn! over the unmeasured
   single outputs with phase $1/2$ where every output is 1 (support that point only); parameter
-  \code{d_min = 2}; equal-where \texttt{\{outputs\_not\_all: 1\}}. A product dimension above 18 decimal digits (the engine loader's numeral
-  bound) raises \py!TableUnsupported!, a subclass of both \py!NotApplicable! and
-  \py!Unsupported!.\\
+  \code{d_min = 2}; equal-where \texttt{\{outputs\_not\_all: 1\}}.\\
 wrong\_phase & Per top-level gate $X$, $Z$, \py!ZPhase!, \py!XPhase!, CX, CZ: $a\mapsto a+1$;
   rule $\mapsto$ rule $+k/(3d)$; the least entry key (1 when none) $\mapsto$ entry $+1/3$;
   $s\mapsto -s$.\\
@@ -1413,19 +1439,19 @@ An $F$ record (\py!FalseEquation.to_dict!) has the keys \code{equation} (the $S$
 \code{kind}, \code{label}, \code{params}, \code{witness}, \code{equal_where}, and after
 annotation \code{differs_at} and \code{skipped}.
 
-\py!generate(cfg, path, jobs)! returns the records of \code{path} when the file holds a readable
-false set; otherwise it generates every record in a process pool of \code{jobs} processes (chunk
+\py!generate(cfg, path, jobs)! returns the records of \code{path} when \py!load! accepts the
+file; otherwise it prints a line to standard error when the file was written under another
+fingerprint, generates every record in a process pool of \code{jobs} processes (chunk
 size 1), writes \texttt{\{"fingerprint", "records"\}} (JSON, indent 1) to the temporary file
 \code{false_set.<task>.<pid>.tmp} (task from \code{SLURM_ARRAY_TASK_ID}, else \code{local}), and
-renames it over \code{path}. \py!load(cfg, path)! returns the records whenever the file exists,
-parses, and holds a list under \code{records}; it does not compare fingerprints, so a false set
-is regenerated by removing \code{path}.
+renames it over \code{path}. \py!load(cfg, path)! returns the records when the file parses, holds
+a list under \code{records}, and has the fingerprint of \code{cfg}, else \code{None}.
 
 \begin{definition}[False-set fingerprint]
 The first 16 hexadecimal digits of SHA-256 over: the JSON (sorted keys) of the \code{subjects}
 and \code{false_set} sections; then, for every \file{*.py} of the catalogue directory (sorted,
 helpers included), its name and bytes; then the bytes of \file{ir.py}, \file{translate.py},
-\file{breaks.py}, \file{subject.py}. It is written into the file for reference only.
+\file{breaks.py}, \file{subject.py}. A stored false set is used only under its own fingerprint.
 \end{definition}
 
 \subsection{The differs table}
@@ -1433,7 +1459,7 @@ helpers included), its name and bytes; then the bytes of \file{ir.py}, \file{tra
 \py!table_grid(inst)! lists the domain points with $d\le 4$ (only the fixed $d$ for a fixed
 subject) and $n\le4$ ($n\le12$ at a fixed $d$), $d$ outer. \py!differs_table(broken, seconds)!
 returns rows \code{[n, d, differs]} at the grid points the dense check settles, each within
-\code{seconds}; the line of a $d$ stops at its first unsettled $n$. \py!annotate(rec, insts, seconds)! adds \code{differs_at}. When the counterexample is not a doubling interface mismatch
+\code{seconds}; the line of a $d$ stops at its first unsettled $n$. \py!annotate(rec, insts, seconds)! adds \code{differs_at}. When the counterexample is not pure-against-doubled
 (\cref{def:bench-doubling}), its own point is appended as differing when absent; when it is one,
 the counterexample is replaced by a dense \py!differing_entry! at the first differing table
 point (kept when none succeeds). \py!tabled(records, seconds, jobs)! annotates, in a process
@@ -1459,11 +1485,14 @@ avoids such points and the classifier marks runs at them.
 
 \begin{definition}[Doubling mismatch]\label{def:bench-doubling}
 An interface text \code{left [lo]->[li], right [ro]->[ri]} is a doubling mismatch when the
-multiset of one side's dimensions is the other's taken twice, on both outputs and inputs.
+multiset of one side's dimensions is the other's taken twice, on both outputs and inputs. A
+counterexample of method \code{entry} is \term{pure-against-doubled} when its interface is a
+doubling mismatch and exactly one side of the $F$ pair is mixed at its point (also when the pair
+does not load there).
 \end{definition}
 
 \begin{algorithm}[\texttt{equal\_at(false, n, d)}]\label{alg:bench-equal-at}
-Returns \code{True} (equal), \code{False} (differs), or \code{None} (only a doubling
+Returns \code{True} (equal), \code{False} (differs), or \code{None} (only a pure-against-doubled
 counterexample speaks).
 \begin{enumerate}
 \item No record (an $S$ equation): \code{False}. A record with a kind and no \code{differs_at}
@@ -1483,7 +1512,7 @@ counterexample speaks).
   \code{None} when the edited gate differs between the unrolled probe $n$ and the next 3 domain
   $n$, or when a dropped \py!ZPhase!/\py!XPhase! with a rule has more than 4096 levels; \code{True} when the gate is trivial at the point (\cref{alg:bench-gate-trivial}).
 \item \code{off_by_one_n}: \code{False}.
-\item A doubling counterexample of method \code{entry}: \code{None}. Otherwise \code{False}.
+\item A pure-against-doubled counterexample: \code{None}. Otherwise \code{False}.
 \end{enumerate}
 \end{algorithm}
 
@@ -1587,8 +1616,9 @@ and records \py!process_time! and \py!perf_counter!. On expiry the handler store
 (when tracing is on), marks expiry, re-arms the timer at 0.5\,s, and raises
 \py!StageTimeout!, so code that swallows one exception is interrupted again. The result is
 \code{fn}'s fields plus \code{status}: \code{ok}, \code{timeout}, \code{oom} (\py!MemoryError!,
-\code{detail = "MemoryError"}), or \code{error} (\code{detail} the last line of the exception,
-at most 500 characters). A stage that expired is \code{timeout} whatever it returned. It adds
+\code{detail = "MemoryError"}; also an engine error that wraps a \py!MemoryError! or numpy's
+\code{Unable to allocate}), or \code{error} (\code{detail} the last line of the exception,
+at most 500 characters). Fields an exception carries (those of an unfinished Lean check) are kept. A stage that expired is \code{timeout} whatever it returned. It adds
 \code{cpu}, \code{wall}, and \code{peak_mb} (the process's peak resident memory in MiB, one
 decimal); with tracing on, \code{spans} (the span tree), and on a timeout
 \code{spans_at_timeout} and \code{open_span} (the open span path joined by \code{/}).
@@ -1600,7 +1630,8 @@ optional \code{label}, and optional \code{children}; a snapshot marks unfinished
 \code{name[label]}.
 
 \paragraph{Sessions.} \py!new_run(base="")! creates a fresh shell session with concrete axioms on
-(as the shell starts) and an empty outcome list; \py!execute(run, text)! runs one command line;
+(as the shell starts) and an empty outcome list; \py!execute(run, text)! runs one command line with the parser bounds
+lifted (\py!lifted_bounds!, \cref{ch:language});
 \py!logical_lines(script)! splits a script into the shell's logical lines, dropping lines that are
 empty or comment only. \py!diagrams(script)! executes the lines before the first \code{decide} or
 \code{prove} and returns the current diagram and the name \code{rhs} (a failing line raises
@@ -1622,12 +1653,17 @@ empty or comment only. \py!diagrams(script)! executes the lines before the first
   class name. \py!certificate_bytes(run)! is the UTF-8 length of \code{certificate show}.
 \item \py!lean_export_stage(run, path)!: \code{certificate lean PATH}; returns
   \code{lean_semantics} (the first \code{lean: } line not starting \code{lean: wrote}, at most
-  200 characters), \code{lean_bytes}, \code{lean_lines}, and \code{lean_encoding_only}
-  (whether the output holds the encoding-level line of \code{certificate lean}); a failure
+  200 characters), \code{lean_bytes}, \code{lean_lines}, \code{lean_encoding_only}
+  (whether the output holds the encoding-level line of \code{certificate lean}), and
+  \code{lean_point} (the point a pinned refutation names, else \code{None}); a failure
   or missing file raises.
 \item \py!lean_check_stage(path, limit, memory_fraction)!: the Lean runner
-  (\cref{sec:bench-lean}); a Lean timeout raises \py!StageTimeout!; a status other than
-  \code{accepted} sets \code{status} to \code{oom} or \code{error} and \code{detail}.
+  (\cref{sec:bench-lean}); a Lean timeout raises \py!StageTimeout! with the runner's fields; a
+  status other than \code{accepted} sets \code{status} to \code{oom} or \code{error} and
+  \code{detail}.
+\item \py!lean_check_fresh(path, limit, memory_fraction)!: \py!timed! of \py!lean_check_stage! in a
+  spawned process; an end without a result is \code{error} with detail
+  \code{lean_check process exit CODE}.
 \item \py!not_run(reason)!: \texttt{\{status: "not\_run", detail: reason\}}.
 \end{itemize}
 
@@ -1641,7 +1677,7 @@ since each step depends on the outcomes before it.
 
 \subsection{Start-up}
 
-\begin{algorithm}[\texttt{run(cfg, shard, only)}]\label{alg:bench-run}
+\begin{algorithm}[\texttt{run(cfg, shard, only, points\_from)}]\label{alg:bench-run}
 \begin{enumerate}
 \item Create the results directory; write the configuration to
   \file{configs/<hash>.json} (indent 1).
@@ -1656,12 +1692,16 @@ since each step depends on the outcomes before it.
 \item Build the context: the log index of this configuration hash, the machine record, the
   calibration median and tag, the per-worker memory cap, the cgroup flag (whether
   \py!memcap.mechanism()! is \code{systemd}), the git
-  commit and dirty flag, the Lean slots and budget, and the stale units
-  (\cref{alg:bench-stale}).
+  commit and dirty flag, the Lean slots and budget, the stale units
+  (\cref{alg:bench-stale}), and with \code{--points-from} the points of that log: per equation and
+  tool, the distinct points of the first repeats of phases \code{all}, \code{ladder}, and
+  \code{random}, in start order, with their phases.
 \item Build the units (\cref{alg:bench-units}); keep those whose id hashes into this shard
   ($\text{SHA-256}(\mathit{id})$ as an integer $\bmod N = I$); with \code{--only}, keep those
   matching a glob.
-\item Print \code{benchmarks: U units, config H, J workers, M MiB each, S Lean slots of B MiB, R runs already logged}.
+\item Print \code{benchmarks: U units, config H, J workers, M MiB each, S Lean slots of LIMIT, R runs already logged},
+  \code{LIMIT} the memory limit of one check (\py!lean.limit_text!): \py!cap_mb! and the anonymous
+  budget, or under \code{srun} the step cap alone.
 \item Install \code{SIGINT} and \code{SIGTERM} handlers that set the stop flag and terminate
   every live worker. Run the units in the pool; after each, print \code{[k/U] UNIT}; an exception
   prints \code{unit UNIT: TYPE: MESSAGE} and moves on.
@@ -1743,6 +1783,17 @@ worker, builds the run record (\cref{tab:bench-run-record}), classifies it
   reason \code{qubits only (d = 2)} (dimensions \code{(2,)}) or \code{dimensions [...] only}.
 \item When the domain has fewer than $K$ points, run every one (phase \code{all}), repeats after
   successes, and write the unit with \code{domain} and \code{region_exhausted = False}.
+\item When \code{--points-from} lists points for the unit, run exactly those, each with its logged
+  phase and with repeats after successes, and write the unit with \code{points_from} true and
+  \code{region_exhausted = False}.
+\item With adapter dimensions, when the $F$ pair differs at no domain point in those dimensions
+  (\py!equal_on_d_range!), write the unit without runs, with \code{region_exhausted} true and
+  \code{region_note} \code{the F pair differs only outside the tool's dimensions}. The test holds
+  for at most 64 domain $d$, when no \code{differs_at} row of any of them differs and, at an
+  untabled $n$ of each, the pair is equal by the rule of its kind (\code{beyond_oracle},
+  \code{prime_only}, \code{coincident_dims}, \code{scalar_small_one}, \code{box_boundary},
+  \code{qubit_only}), or, for a gate kind, \cref{alg:bench-gate-trivial} does not report the edited
+  gate as nontrivial; the parameter or gate read must be free of $n$.
 \item Phase 1: for each ladder point run it (phase \code{ladder}); an uncounted failure is
   skipped; a counted failure is recorded and ends the ladder; a success runs its repeats.
 \item Phase 2, while successes are below $K$: draw the next point (phase \code{random}); none
@@ -1809,7 +1860,8 @@ A unit record has \code{key}, \code{config}, \code{unit: true}, \code{equation},
 \code{successes}, \code{failures}, \code{skipped}, \code{succeeded} (lists of rows
 \texttt{\{point, outcome, stage, cause, cause\_message, key[, point\_invalid][, phase]\}}, phase 1
 or 2 for ladder and fill rows), \code{symbolic} (the symbolic row), \code{region_exhausted},
-\code{domain} (small domains), \code{unsupported} and \code{unsupported_code}, and for check-once
+\code{domain} (small domains), \code{points_from} and \code{region_note}
+(\cref{alg:bench-execute}), \code{unsupported} and \code{unsupported_code}, and for check-once
 units \code{K: 1} and, when the check ran, \code{check_phase}.
 
 \subsection{Worker launch and memory caps}\label{sec:bench-launch}
@@ -1848,17 +1900,22 @@ allocation.
   \code{srun} cap when the exit is nonzero and standard error matches a memory-kill message
   (\py!Cap.oom!); the cgroup and the \code{srun} stats file are removed.
 \item Read standard output line by line: \code{@@STAGE NAME} sets the current stage,
-  \code{@@RESULT JSON} the result, \code{@@OOMKILL K} the scope's oom-kill rise, \code{@@SPANS JSON} the spans (source \code{sigterm}).
+  \code{@@CPULIMIT S} the CPU budget of that stage, \code{@@RESULT JSON} the result,
+  \code{@@OOMKILL K} the scope's oom-kill rise, \code{@@SPANS JSON} the spans (source \code{sigterm}).
 \item Without a result or spans, read the spans from the side file (source \code{snapshot});
   remove the job file and side files.
 \item When stopping and no result arrived, raise \py!InterruptedError!. A result receives
   \code{process_wall} and \code{memcap} (the mechanism) and is returned.
-\item Otherwise classify the kill: \code{timeout} by the stage timer; \code{oom} by exit code
+\item Otherwise classify the kill: \code{timeout} by the stage timer or by \code{SIGXCPU} (the
+  stage's \code{RLIMIT_CPU}, \cref{sec:bench-worker}); \code{oom} by exit code
   $-9$ or 137 (\code{SIGKILL}); \code{oom} by a positive oom-kill rise reported by the worker or
   by the \code{cgroup_v2} or \code{srun} cap (\code{cgroup oom_kill});
   else \code{error} (\code{exit CODE}). An error with exit 143 or $-15$ under cgroups becomes
   \code{oom} when the user journal shows an oom-kill failure of scope \code{run-p<pid>-*} since
-  the start (polled every 0.5\,s for up to 3\,s). Return \texttt{\{outcome, killed\_in, exit, kill, detail (the last 400 characters of standard error), process\_wall, memcap[, spans, spans\_source, open\_span]\}}.
+  the start (polled every 0.5\,s for up to 3\,s). Return \texttt{\{outcome, killed\_in, exit, kill, detail (the last 400 characters of standard error), process\_wall, memcap[, spans, spans\_source, open\_span]\}}. After a \code{SIGXCPU} the
+  record also has, in a rival's preparation, \code{limit: prepare_cpu}, else \code{stages} with the
+  running ArchytasZX stage, or the rival's \code{check}, as \code{timeout} with
+  \code{limit: stage_cpu} and \code{cpu} the announced budget.
 \end{enumerate}
 \end{algorithm}
 
@@ -1877,7 +1934,12 @@ resolved \code{config}.
 \item Set \code{ARCHYTASZX_TRACE} to 1 or 0 from the job. For a traced ArchytasZX run with
   \code{BENCH_SPAN_FILE}, start a daemon thread that writes \texttt{\{"spans": ...\}} to the side
   file every 30 seconds (atomically through \file{.tmp}).
-\item With \code{BENCH_MEMORY_MB}, set the soft \code{RLIMIT_AS} to that many MiB.
+\item With \code{BENCH_MEMORY_MB}, set the soft \code{RLIMIT_AS} to that many MiB. Set the soft
+  \code{RLIMIT_CORE} to 0. From here every announced stage, and a rival's preparation when it
+  starts and when it resumes, gets a soft \code{RLIMIT_CPU} of the process's CPU time so far plus
+  the stage's limit plus 60\,s; the worker prints that budget (limit plus 60\,s) as
+  \code{@@CPULIMIT S}. A stage that stays in one C call past its limit, where no signal handler
+  runs, is ended by the kernel with \code{SIGXCPU}.
 \item Rebuild the instance from the configuration and the job (the $F$ instance when
   \code{false} is set). For a rival, print \code{@@STAGE prepare} and arm a CPU timer of
   \code{stages.prepare_timeout_seconds} (default \code{timeout_seconds}) over its preparation;
@@ -1984,6 +2046,8 @@ limit.load\_size & The engine's parser refused a load line by a size bound (a po
   too large, a port count above the bound).\\
 engine.exception & An exception in an ArchytasZX stage.\\
 lean.rejected & Lean did not accept the exported file.\\
+lean.crash & Lean died of \code{SIGABRT} before a verdict on the exported file.\\
+lean.off\_point & A point claim's Lean refutation is not pinned at the claimed point.\\
 harness.prepare & An exception while preparing a rival's input.\\
 harness.spec\_bound & The engine's loader refused a rival's specification script.\\
 harness.driver & An exception in the harness's own driver code.\\
@@ -2168,13 +2232,18 @@ The allocation-failure texts are \code{out of memory}, \code{Heap exhausted}, \c
 \begin{algorithm}[ArchytasZX causes]\label{alg:bench-engine-cause}
 A verdict outcome has stage \code{decide}: \code{unknown} has cause \code{unknown.} plus the last
 rung code (\code{none} when there is none) and the reason as message; the others
-\code{verdict.<verdict>} with the method as message. Otherwise take the first engine stage whose
+\code{verdict.<verdict>} with the method as message. The exception is an \code{unequal} verdict on
+a point claim whose \code{lean_point} is \code{None} or names another $n$ or $d$ than the run's: the
+outcome is \code{uncertified} (from \code{ok}) or \code{wrong (uncertified)}, the stage
+\code{lean_export}, the cause \code{lean.off_point}. Otherwise take the first engine stage whose
 status is neither \code{ok} nor \code{not_run} (none: \code{error}, \code{engine.exception}). A
 timeout gives \code{limit.generate_cpu} in generation outside input spans, else
 \code{limit.stage_cpu}. An oom in generation outside input spans gives (\code{unsupported},
 \code{unsupported.input_size}); another oom gives \code{memory.lean} in lean\_check, else
 \code{memory.error}. A generation error gives (\code{harness_error}, \code{harness.generate}); a
-lean\_check error gives \code{lean.rejected}. A detail matching \code{RuntimeError: ... error: MemoryError} or \code{... Unable to allocate}, or the text \code{error return without exception set} with a peak at least 0.9 of the memory cap (3481 MiB when unrecorded), gives (\code{oom},
+lean\_check error gives \code{lean.crash} when Lean's status is \code{crash}, else
+\code{lean.rejected}. A detail matching \code{RuntimeError: ... error: MemoryError} or \code{... Unable to allocate}, or the text \code{error return without exception set} or
+\code{returned NULL without setting an exception} with a peak at least 0.9 of the memory cap (3481 MiB when unrecorded), gives (\code{oom},
 \code{memory.error}). A decide detail \code{RuntimeError: ...(load|@NAME =): error:} gives
 (\code{oom}, \code{limit.load_size}) when it contains \texttt{error: power (...)\^{}(...) is too large}, \code{error: product is too large}, or \code{error: ... leg count above the bound of },
 else (\code{error}, \code{engine.load_refused}); otherwise \code{engine.exception}.
@@ -2411,7 +2480,7 @@ counting raises are skipped. \py!b3! returns the naive (circuit) counts, the sma
 
 \module{benchmarks.lean} checks an exported Lean file with \code{lake env lean FILE} in
 \file{archytaszx/lean} (\cref{ch:lean-export}), at most a fixed number of checks at a time per job,
-each killed when its anonymous memory passes a budget.
+each under a memory cap and, outside a Slurm step, killed when its anonymous memory passes a budget.
 
 \subsection{Memory plan}
 
@@ -2439,11 +2508,14 @@ temporary directory), the scope \code{<SLURM_JOB_ID>-<SLURM_ARRAY_TASK_ID>} unde
 
 \py!cap_mb(fraction, budget)! is $\min(\lfloor \mathit{fraction}\cdot T\rfloor, \lfloor 5120 +
 \mathit{budget}\rfloor)$ MiB. Every attempt builds a \py!memcap.Cap! of that size (tag
-\code{lean}, swap allowed) and runs its command through the cap's \py!command! and \py!preexec!
-(\cref{sec:bench-memcap}); it never calls the cap's \py!watch!, so under the \code{watchdog}
-mechanism the cap is not enforced and only the budget watcher limits the check (a known bug).
+\code{lean}, swap allowed) and runs its command through the cap's \py!command!, \py!preexec!, and
+\py!watch! (\cref{sec:bench-memcap}). Under \code{srun} the cap, over anonymous and file pages, is
+the only memory limit of a check.
 \py!cgroups()! is \py!memcap.systemd_ok()!; \py!scoped(cmd, fraction, budget)! wraps a command
 in a systemd scope of \py!cap_mb! when systemd is usable (the check itself uses the cap).
+
+\py!threads(jobs)! is the number of CPUs (\code{SLURM_CPUS_PER_TASK}, else the process's affinity)
+divided by the slots, at least 1; \code{BENCH_LEAN_THREADS} overrides it.
 
 \subsection{The check}
 
@@ -2453,34 +2525,41 @@ in a systemd scope of \py!cap_mb! when systemd is usable (the check itself uses 
   last \code{theorem}/\code{lemma} name, qualified by the enclosing \code{namespace}s),
   \code{statement_level}, and \code{unproved_declared} (lines starting \code{axiom unproved_}).
 \item When a header line (up to and including the last \code{import} line) is exactly \code{import ArchytasZX}, first make the \emph{light} attempt on the source with that line replaced by
-  \code{import ArchytasZX.Light}. When it is not \code{accepted}, or the final theorem's axioms
-  were not printed, make the \emph{full} attempt on the source as written. The result is the last
+  \code{import ArchytasZX.Light}. When it is \code{rejected} or a \code{crash}, or is
+  \code{accepted} without printing the final theorem's axioms, make the \emph{full} attempt on the
+  source as written; a light timeout or \code{oom} is final. Without such a line only the full
+  attempt is made. The result is the last
   attempt's, with \code{lean_import} (\code{light} or \code{full}) and \code{lean_attempts}, one
   entry per attempt with \code{import} and the attempt's \code{lean_status}, \code{lean_cpu},
-  \code{lean_wall}, \code{lean_peak_mb}, \code{lean_peak_anon_mb}, \code{lean_kill},
-  \code{lean_detail} where present.
+  \code{lean_wall}, \code{lean_slot_wait}, \code{lean_peak_mb}, \code{lean_peak_anon_mb},
+  \code{lean_kill}, \code{lean_detail}, \code{lean_stderr_tail}, \code{lean_phase} where present.
 \end{enumerate}
 Each attempt:
 \begin{enumerate}
 \item Write the probe copy \file{<stem>_probe.lean}: after the imports, \code{set_option profiler true} and \code{set_option profiler.threshold 0}; before every declaration (theorem, lemma, def,
   abbrev, instance, example, with its doc comment, attributes, and modifiers),
   \texttt{\#print "@@DECL KIND NAME"} (\code{_} for an anonymous one); at the end \texttt{\#print "@@DECL end \_"} and \texttt{\#print axioms NAME}.
-\item Create the cap; take a slot; start \code{lake env lean PROBE} (wrapped by the cap) in a
-  new session; before exec, join the cap's cgroup (\code{cgroup_v2}), raise the soft
+\item Create the cap; take a slot; start \code{lake env lean -j<T> -DElab.async=false PROBE} ($T$
+  the thread count; wrapped by the cap) in a new session; before exec, join the cap's cgroup (\code{cgroup_v2}), raise the soft
   \code{RLIMIT_AS} to the hard limit, and set \code{RLIMIT_CPU} at
   $\lfloor\mathit{timeout}\rfloor$ (hard $+5$). A watcher polls every 0.25\,s the
   \code{RssAnon} and the CPU ticks (\code{utime}, \code{stime}, \code{cutime}, \code{cstime} of
   \file{/proc/PID/stat}) summed over the process tree, keeps their maxima, and kills the group
-  past the budget; a wall timer at \code{timeout} kills it (both by \py!Cap.kill_group!).
+  past the budget (under \code{srun} it sees only the wrapper, and the step cap limits the check);
+  a wall timer at \code{timeout} kills it (both by \py!Cap.kill_group!).
   Afterwards read the cap's \py!usage()!, close the cap, remove its stats file, release the
   slot, and remove the probe.
 \item Status, in order: over budget, \code{oom} with \code{lean_kill = budget}; a cap kill
   (\py!Cap.oom!), \code{oom} with \code{lean_kill = memcap.<mechanism>}; timer kill or
-  \code{SIGXCPU}, \code{timeout}; \code{SIGKILL}, \code{oom}; exit 0 with no \code{error:} in the
+  \code{SIGXCPU}, \code{timeout}; \code{SIGKILL}, \code{oom}; \code{SIGABRT} (exit $-6$ or 134),
+  \code{crash}; exit 0 with no \code{error:} in the
   output, \code{accepted}; an out-of-memory text (\code{out of memory}, \code{std::bad_alloc},
   \code{Cannot allocate memory}), \code{oom}; else \code{rejected} with the first error line (300
-  characters).
-\item Record \code{lean_budget_mb}, \code{lean_memcap} (the mechanism), \code{lean_cpu} (the
+  characters). An attempt that is not accepted keeps the last 3000 characters of standard error as
+  \code{lean_stderr_tail}.
+\item Record \code{lean_budget_mb}, \code{lean_memcap} (the mechanism), \code{lean_limit_mb} (the
+  cap), \code{lean_anon_budget} (false under \code{srun}), \code{lean_slot_wait} (seconds spent
+  waiting for a slot), \code{lean_cpu} (the
   larger of the rusage user-plus-system time, \code{lean_cpu_rusage}, and the polled tree CPU,
   \code{lean_cpu_tree}), \code{lean_wall}, \code{lean_peak_mb} (rusage), \code{lean_peak_anon_mb}
   (polled), \code{decl_ms}, and \code{axioms} (parsed from \texttt{\#print axioms} when accepted).
@@ -2490,6 +2569,12 @@ Each attempt:
 The result finally receives \code{axiom_class} and \code{unproved} (the count of
 \code{unproved_*} axioms).
 \end{algorithm}
+
+An exception raised in the runner itself (a stage timer, a \py!MemoryError!) kills and reaps the
+running Lean process and carries the fields known then: the file fields, the attempt's budget, CPU,
+wall time, and peaks, \code{lean_phase} (\code{read}, \code{prepare}, \code{lean}, or
+\code{parse}), and \code{lean_attempts}, whose last entry has \code{lean_kill = harness} and the
+exception's type as \code{lean_detail}.
 
 \code{decl_ms} lists, per marker, \texttt{\{kind, name, ms, by\}}: the profiler lines
 \code{CATEGORY took X(ms|s)} after the marker summed in milliseconds, also per category (the text
@@ -2541,8 +2626,8 @@ exit whose output matches \code{oom[-_ ]kill}, \code{Exceeded (step|job) memory 
 \code{out of memory} (case-insensitive); \py!close()! stops the watchdog and removes the cgroup
 (retried for 2\,s). \py!kill_group(pgid)! sends \code{SIGKILL} to the process group; under
 \code{srun} it sends \code{SIGTERM} (which \code{srun} passes to the step) and \code{SIGKILL}
-3\,s later. \py!usage()! is, under \code{srun}, the wrapper's stats read from \code{STATS}
-(\py!None! when absent or not a JSON object); \py!discard()! removes \code{STATS}.
+3\,s later. \py!usage()! is, under \code{srun}, the wrapper's last stats read from \code{STATS}
+(\code{code} is \py!None! while the step runs; \py!None! when absent or not a JSON object); \py!discard()! removes \code{STATS}.
 \py!child_cap(tag)! gives a rival child a cap at \code{BENCH_MEMORY_MB}
 (none when unset); \py!run(cmd, cap, timeout)! runs a command to its end under a cap in a
 session of its own, killing the group on timeout (by \py!kill_group! under a cap), removing
@@ -2551,9 +2636,13 @@ the stats file and re-raising \py!TimeoutExpired!, and returns (the completed pr
 \py!describe()! reports each mechanism's usability and the chosen one.
 
 \paragraph{The in-step wrapper.} \module{benchmarks.memcap_step} uses the standard library only.
-\code{python -I memcap_step.py STATS CMD...} starts \code{CMD} as its child and polls every
+\code{python -I memcap_step.py STATS CMD...} starts \code{CMD} as its child in a session of its own
+and polls every
 0.25\,s the \code{RssAnon} and the CPU ticks (\code{utime}, \code{stime}, \code{cutime},
-\code{cstime}) summed over the child's process tree, keeping their maxima. When the child ends it
+\code{cstime}) summed over the child's process tree, keeping their maxima. Every second it writes the maxima so far to \code{STATS}, with \code{code}
+\code{null}, \code{cpu} the tree's CPU, and \code{maxrss_kb} 0; every write goes to
+\file{STATS.part}, renamed over \code{STATS}. A \code{SIGTERM} to the wrapper is passed on to the
+child's process group. When the child ends it
 writes to \code{STATS} the JSON object \texttt{\{code, cpu, maxrss\_kb, peak\_anon\_mb,
 cpu\_tree\}}, \code{cpu} and \code{maxrss_kb} from the \code{RUSAGE_CHILDREN} of the reaped
 child, and exits with the child's code ($128+N$ for a signal $N$).
