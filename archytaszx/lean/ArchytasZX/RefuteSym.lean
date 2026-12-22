@@ -4406,4 +4406,146 @@ theorem leafRM_renL (S : Shape) (c M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ
       exact leafRM_ren S c M P C p w m σ σ0 _ tG.1 tG.2 q.2
         (List.all_eq_true.1 hT tG hmem) hs (RT.eq_of_beq _ _ ht) hm
 
+/-! ## Elimination checks by relabelling -/
+
+/-- `G` with its scope relabelled by `f`. -/
+def RFac.ren (f : ℕ → ℕ) (G : RFac) : RFac := ⟨G.scope.map f, G.table⟩
+
+theorem RFac.ren_at (f : ℕ → ℕ) (G : RFac) (σ : ℕ → ℕ) : (G.ren f).at σ = G.at (σ ∘ f) := by
+  simp only [RFac.at, RFac.ren, RT.get_map]
+
+/-- `F` is `G` relabelled by `f`. -/
+def renF (f : ℕ → ℕ) (F G : RFac) : Bool := F.scope == G.scope.map f && RT.beq F.table G.table
+
+theorem renF_eq (f : ℕ → ℕ) (F G : RFac) (h : renF f F G = true) : F = G.ren f := by
+  obtain ⟨s, T⟩ := F
+  simp only [renF, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨h1, h2⟩ := h
+  simp only [RFac.ren, h1, RT.eq_of_beq _ _ h2]
+
+/-- `renF` along two lists of equal length. -/
+def renFs (f : ℕ → ℕ) : List RFac → List RFac → Bool
+  | [], [] => true
+  | F :: Fs, G :: Gs => renF f F G && renFs f Fs Gs
+  | _, _ => false
+
+theorem renFs_eq (f : ℕ → ℕ) : ∀ Fs Gs : List RFac, renFs f Fs Gs = true → Fs = Gs.map (RFac.ren f)
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp [renFs] at h
+  | _ :: _, [], h => by simp [renFs] at h
+  | F :: Fs, G :: Gs, h => by
+    simp only [renFs, Bool.and_eq_true] at h
+    rw [renF_eq f F G h.1, renFs_eq f Fs Gs h.2, List.map_cons]
+
+theorem rfold_ren (p : ℕ) (f : ℕ → ℕ) (σ τ : ℕ → ℕ) : ∀ Gs : List RFac,
+    (∀ G ∈ Gs, ∀ x ∈ G.scope, σ (f x) = τ x) →
+      rfold p (Gs.map (RFac.ren f)) σ = rfold p Gs τ
+  | [], _ => rfl
+  | G :: Gs, h => by
+    have ih := rfold_ren p f σ τ Gs fun G' h' => h G' (List.mem_cons_of_mem _ h')
+    have hG : (G.ren f).at σ = G.at τ := by
+      rw [RFac.ren_at]
+      exact RFac.at_congr _ _ _ (h G List.mem_cons_self)
+    simp only [rfold, List.map_cons, List.foldr_cons] at ih ⊢
+    rw [ih, hG]
+
+theorem elimR_ren (p c l : ℕ) (f : ℕ → ℕ) (Gs : List RFac) (H : RFac)
+    (hT : elimR p (fun _ => c) l Gs H = true)
+    (hl : (Gs.all fun G => G.scope.contains l) = true)
+    (hi : (H.scope.all fun x => f x != f l) = true) :
+    elimR p (fun _ => c) (f l) (Gs.map (RFac.ren f)) (H.ren f) = true := by
+  have hl' : ∀ G ∈ Gs, l ∈ G.scope := fun G hG => by
+    simpa using (List.all_eq_true.1 hl) G hG
+  have hi' : ∀ x ∈ H.scope, f x ≠ f l := fun x hx => by
+    simpa using (List.all_eq_true.1 hi) x hx
+  have e1 : (Gs.filter fun F => F.scope.contains l) = Gs :=
+    List.filter_eq_self.2 fun G hG => by simpa using hl' G hG
+  have e2 : ((Gs.map (RFac.ren f)).filter fun F => F.scope.contains (f l)) =
+      Gs.map (RFac.ren f) := by
+    refine List.filter_eq_self.2 fun F hF => ?_
+    obtain ⟨G, hG, rfl⟩ := List.mem_map.1 hF
+    exact List.contains_iff_mem.2 (List.mem_map_of_mem (hl' G hG))
+  rw [elimR_split, Bool.and_eq_true] at hT ⊢
+  obtain ⟨hS, hV⟩ := hT
+  simp only [elimS, e1, e2, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true,
+    List.any_eq_true, Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem] at hS ⊢
+  obtain ⟨⟨_, hA⟩, hB⟩ := hS
+  refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
+  · rw [Bool.eq_false_iff]
+    intro hc
+    obtain ⟨x, hx, hxl⟩ := List.mem_map.1 (List.contains_iff_mem.1 hc)
+    exact hi' x hx hxl
+  · intro y hy
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hy
+    obtain ⟨G, hG, hxG⟩ := hA x hx
+    exact ⟨_, List.mem_map_of_mem hG, List.mem_map_of_mem hxG⟩
+  · intro F hF y hy
+    obtain ⟨G, hG, rfl⟩ := List.mem_map.1 hF
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hy
+    rcases hB G hG x hx with h | h
+    · exact Or.inl (by rw [h])
+    · exact Or.inr (List.mem_map_of_mem h)
+  · intro τ hτ
+    have hlt : ∀ x ∈ H.scope, (τ ∘ f) x < c := fun x hx =>
+      assigns_lt _ (H.ren f).scope τ hτ (f x) (List.mem_map_of_mem hx)
+    obtain ⟨τ', hτ', hag⟩ := assigns_cover (fun _ => c) H.scope (τ ∘ f) hlt
+    have e := (List.all_eq_true.1 hV) τ' hτ'
+    simp only [elimV, e1, e2, beq_iff_eq] at e ⊢
+    have hH : (H.ren f).at τ = H.at τ' := by
+      rw [RFac.ren_at]
+      exact RFac.at_congr _ _ _ fun x hx => (hag x hx).symm
+    rw [hH, e]
+    congr 2
+    refine List.map_congr_left fun j _ => (rfold_ren p f _ _ Gs fun G hG x hx => ?_).symm
+    by_cases hx0 : x = l
+    · subst hx0; simp
+    · have hxH := (hB G hG x hx).resolve_left hx0
+      rw [Function.update_of_ne (hi' x hxH), Function.update_of_ne hx0]
+      exact (hag x hxH).symm
+
+/-- Step `s` is step `i` of `Ts` with the new scope and the label renamed by position, the
+factors read through `g`. -/
+def renE (g : ℕ → RFac) (Ts : List (ℕ × RFac × List ℕ)) (s : ℕ × RFac × List ℕ) (i : ℕ) : Bool :=
+  match Ts[i]? with
+  | none => false
+  | some t =>
+    let f := fun x => (s.2.1.scope ++ [s.1]).getD ((t.2.1.scope ++ [t.1]).idxOf x) 0
+    s.1 == f t.1 && renFs f (s.2.2.map g) (t.2.2.map g) && renF f s.2.1 t.2.1 &&
+      t.2.1.scope.all fun x => f x != f t.1
+
+/-- `renE` along two lists of equal length. -/
+def renEL (g : ℕ → RFac) (Ts : List (ℕ × RFac × List ℕ)) :
+    List (ℕ × RFac × List ℕ) → List ℕ → Bool
+  | [], [] => true
+  | s :: ss, i :: is => renE g Ts s i && renEL g Ts ss is
+  | _, _ => false
+
+theorem elimR_renL (p c : ℕ) (g : ℕ → RFac) (Ts : List (ℕ × RFac × List ℕ))
+    (hT : (Ts.all fun s => elimR p (fun _ => c) s.1 (s.2.2.map g) s.2.1) = true)
+    (hl : (Ts.all fun s => (s.2.2.map g).all fun G => G.scope.contains s.1) = true) :
+    ∀ (ss : List (ℕ × RFac × List ℕ)) (is : List ℕ), renEL g Ts ss is = true →
+      (ss.all fun s => elimR p (fun _ => c) s.1 (s.2.2.map g) s.2.1) = true
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp [renEL] at h
+  | _ :: _, [], h => by simp [renEL] at h
+  | s :: ss, i :: is, h => by
+    simp only [renEL, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    rw [List.all_cons, elimR_renL p c g Ts hT hl ss is h2, Bool.and_true]
+    unfold renE at h1
+    split at h1
+    · exact absurd h1 Bool.false_ne_true
+    · next t ht =>
+      have hmem : t ∈ Ts := List.mem_of_getElem? ht
+      simp only [Bool.and_eq_true, beq_iff_eq] at h1
+      obtain ⟨⟨⟨hs, hF⟩, hn⟩, hi⟩ := h1
+      have key : ∀ f : ℕ → ℕ, s.1 = f t.1 → renFs f (s.2.2.map g) (t.2.2.map g) = true →
+          renF f s.2.1 t.2.1 = true → (t.2.1.scope.all fun x => f x != f t.1) = true →
+          elimR p (fun _ => c) s.1 (s.2.2.map g) s.2.1 = true := by
+        intro f hs hF hn hi
+        rw [renFs_eq f _ _ hF, renF_eq f _ _ hn, hs]
+        exact elimR_ren p c t.1 f _ t.2.1 (List.all_eq_true.1 hT t hmem)
+          (List.all_eq_true.1 hl t hmem) hi
+      exact key _ hs hF hn hi
+
 end ArchytasZX

@@ -113,9 +113,11 @@ LEAF_CHUNK = 16
 # Leaves or steps per chunk of an indexed residue chain.
 IDX_CHUNK = 32
 RENAME_LEAVES = True
+"""`leafRM` leaf chunks by `leafRM_renL` against templates checked once."""
+RENAME_ELIMS = True
+"""Elimination step chunks by `elimR_renL` against templates checked once."""
 REN_RUN = 64
 """Most leaves per `leafRM_renL` theorem."""
-"""`leafRM` leaf chunks by `leafRM_renL` against templates checked once."""
 PT_DENSE_MIN = 16
 
 REFUTE_IMPORTS = (
@@ -2539,7 +2541,7 @@ class _Refuter:
 
         state = [fac(f"{tag}a{i}", f, gen.get(i)) for i, f in enumerate(leaves)]
         if indexed:
-            self.res_idx(tag, steps, dim, full, state, scopes, fac, out)
+            self.res_idx(tag, steps, dim, full, state, scopes, fac, out, frozenset(gen))
             return _share_rows(tag, out, shared, counts)
         first = state
         marks = [state]
@@ -2648,11 +2650,13 @@ class _Refuter:
         scopes: dict[str, tuple[int, ...]],
         fac: Callable[..., str],
         out: list[str],
+        gen: frozenset[int] = frozenset(),
     ) -> None:
         """The indexed chain of ``tag`` onto ``out``: factor `i` leaf `i` below the leaf
         count, else step `i - nL`'s new factor trimmed; `{tag}LC{j}`/`{tag}SC{j}` the leaves
         and steps (label, new factor, indices summed) in chunks of `IDX_CHUNK`, `{tag}G`
-        their `gI`, each step's `elimR` a theorem `{tag}E{k}`, `{tag}A{j}` a chunk's checks,
+        their `gI`, each step's `elimR` a theorem `{tag}E{k}`, `{tag}A{j}` a chunk's checks (by
+        `elimR_renL` from the templates of `elim_templates` when it lists the chunk),
         `{tag}AA` all of them, `FN{tag}` the final factors and `{tag}LB` the step labels."""
         p, B = self.p, IDX_CHUNK
         nl = len(leaves)
@@ -2699,11 +2703,39 @@ class _Refuter:
             f"{nd} {tag}EP (s : ℕ × RFac × List ℕ) : Bool :=\n"
             f"  elimR {p} {dim} s.1 (s.2.2.map {g}) s.2.1"
         )
+        temps, ren = self.elim_templates(rows, scopes, [s[2] for s in steps], gen, nl, dim)
+        kept = set(temps)
         for k, (l, new, idx, ins_f) in enumerate(rows):
+            if k // B in ren and k not in kept:
+                continue
             out += self.elim_decls(
                 f"{tag}E{k}", l, f"({_ints_nat(idx)}.map {g})", new, scopes[new], dim, ins_f
             )
+        if temps:
+            items = [f"({rows[k][0]}, {rows[k][1]}, {_ints_nat(rows[k][2])})" for k in temps]
+            body = "".join(
+                f"\n  allR_cons {tag}EP {t} _ {tag}E{k} ("
+                for t, k in zip(items, temps, strict=True)
+            )
+            out.append(
+                f"/-- The elimination templates of {tag}. -/\n"
+                f"{nd} {tag}T : {sty} := {lst(items, sty)}"
+            )
+            out.append(f"theorem {tag}TA : {tag}T.all {tag}EP = true :={body}rfl{')' * len(temps)}")
+            out.append(
+                f"theorem {tag}TL : ({tag}T.all fun s => (s.2.2.map {g}).all fun G => "
+                f"G.scope.contains s.1) = true := by decide +kernel"
+            )
         for j, rc in enumerate(scs):
+            if j in ren:
+                cst = dim[len("(fun _ => ") : -1]
+                out.append(
+                    f"set_option maxHeartbeats 0 in\n"
+                    f"theorem {tag}A{j} : {tag}SC{j}.all {tag}EP = true :=\n"
+                    f"  elimR_renL {p} ({cst}) {g} {tag}T {tag}TA {tag}TL {tag}SC{j} "
+                    f"{_ints_nat(ren[j])} (by decide +kernel)"
+                )
+                continue
             body = "".join(
                 f"\n  allR_cons {tag}EP ({l}, {new}, {_ints_nat(idx)}) _ {tag}E{j * B + i} ("
                 for i, (l, new, idx, _) in enumerate(rc)
@@ -2725,6 +2757,58 @@ class _Refuter:
         ms = sum(1 << x for x in set(labs))
         self.__dict__.setdefault("_res_ms", {})[tag] = ms
         self.__dict__.setdefault("_res_idx", {})[tag] = (nl, _ints_nat(live), full)
+
+    def elim_templates(
+        self,
+        rows: Sequence[tuple[int, str, Sequence[int], Sequence[Any]]],
+        scopes: Mapping[str, tuple[int, ...]],
+        news: Sequence[Any],
+        gen: frozenset[int],
+        nl: int,
+        dim: str,
+    ) -> tuple[list[int], dict[int, list[int]]]:
+        """The template steps of ``rows`` and, for each chunk of `IDX_CHUNK` steps at least half
+        of which relabel an earlier step, the template index of each of its steps; two steps
+        relabel when their tables and their scopes by position in the new scope and the
+        label agree."""
+        if not (RENAME_ELIMS and dim.startswith("(fun _ => ")):
+            return [], {}
+        first: dict[tuple[Any, ...], int] = {}
+        src: list[int] = []
+        ids: dict[tuple[int, ...], int] = {}
+        tabs: dict[int, tuple[Any, int]] = {}
+
+        def table(f: Any) -> int:
+            hit = tabs.get(id(f))
+            if hit is None:
+                size = math.prod(self.labdim(x) for x in f[0])
+                vals = tuple(int(f[1][i]) for i in range(size))
+                hit = tabs[id(f)] = (f, ids.setdefault(vals, len(ids)))
+            return hit[1]
+
+        untrim = self.__dict__.get("_untrim", {})
+        for k, (l, new, idx, ins_f) in enumerate(rows):
+            at = {x: i for i, x in enumerate([*scopes[new], l])}
+            newf = news[k]
+            hit = untrim.get(id(newf))
+            whole = hit[1] if hit is not None and hit[0] is newf else newf
+            key = (
+                len(scopes[new]),
+                table(whole),
+                tuple(
+                    (tuple(at[x] for x in f[0]), table(f), i < nl and i in gen)
+                    for i, f in zip(idx, ins_f, strict=True)
+                ),
+            )
+            src.append(first.setdefault(key, k) if len(at) == len(scopes[new]) + 1 else k)
+        ren: dict[int, list[int]] = {}
+        for a in range(0, len(rows), IDX_CHUNK):
+            part = src[a : a + IDX_CHUNK]
+            if 2 * sum(s != a + i for i, s in enumerate(part)) >= len(part):
+                ren[a // IDX_CHUNK] = part
+        temps = sorted({s for part in ren.values() for s in part})
+        pos = {k: i for i, k in enumerate(temps)}
+        return temps, {j: [pos[s] for s in part] for j, part in ren.items()}
 
     def chain_decls(self, tag: str, net: str, bnd: Sequence[int]) -> list[str]:
         """`CV{tag}` the `ChainV` of the indexed chain ``tag`` over ``net``'s boundary
