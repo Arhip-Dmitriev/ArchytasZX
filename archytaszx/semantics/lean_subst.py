@@ -1583,9 +1583,6 @@ def sym_decls(
             if pk and len(s.bs) >= PACK_MIN:
                 bs_def(f"{tag}b{k}", s.bs, bt)
                 bt = f"{tag}b{k}"
-            if pk and len(s.cs) >= PACK_MIN:
-                bs_def(f"{tag}c{k}", s.cs, ct)
-                ct = f"{tag}c{k}"
             body = f"⟨{bt}, {ns_text(s.ns)}, {ct}, {s.c}⟩"
         else:
             if bs_prev is None or s.bs != bs_prev[0]:
