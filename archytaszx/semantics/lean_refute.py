@@ -112,6 +112,10 @@ SCHED_CHUNK = 16
 LEAF_CHUNK = 16
 # Leaves or steps per chunk of an indexed residue chain.
 IDX_CHUNK = 32
+RENAME_LEAVES = True
+REN_RUN = 64
+"""Most leaves per `leafRM_renL` theorem."""
+"""`leafRM` leaf chunks by `leafRM_renL` against templates checked once."""
 PT_DENSE_MIN = 16
 
 REFUTE_IMPORTS = (
@@ -2754,6 +2758,8 @@ class _Refuter:
         vleaves: Mapping[int, tuple[str, str, str]] | None = None,
         dimf: str | None = None,
         bnd: Sequence[int] = (),
+        nodes: Sequence[Any] | None = None,
+        facs: Sequence[Any] | None = None,
     ) -> list[str]:
         """`Q{tag}` the leaf check of `eval_res` (`eval_resG` when `tables`, `eval_resA` at the
         root and inverse ``atom``; `leafRM` over the dimension function ``dimf``, the mask of
@@ -2761,7 +2767,9 @@ class _Refuter:
         `H{tag}{k}` its `all` over the leaves from `k` on: with `leafRM` `LEAF_CHUNK` leaves
         per `decide +kernel` theorem through `zipAll_dropN`, otherwise one leaf per theorem
         through `zipAll_drop`, leaf `k` of ``vleaves`` (node text, closed form, scope text) by
-        `leafV_of` with its definition by `rfl`."""
+        `leafV_of` with its definition by `rfl`; with `leafRM`, `RENAME_LEAVES` and ``nodes``
+        and ``facs`` given, a chunk whose leaves all relabel templates `T{tag}` (checked once
+        in `TH{tag}`) by `leafRM_renL`."""
         M, p, w = self.M, self.p, self.w
         net = net or tag
         if tables:
@@ -2786,8 +2794,32 @@ class _Refuter:
         out.append(f"theorem H{tag}{n} : {head(n)} := by decide +kernel")
         vleaves = vleaves or {}
         c = LEAF_CHUNK if chk == "leafRM" else 1
-        for a in reversed(range(0, n, c)):
-            b = min(n, a + c)
+        ren: dict[int, str] = {}
+        cst = dimf[len("(fun _ => ") :] if dimf and dimf.startswith("(fun _ => ") else None
+        if cst and chk == "leafRM" and RENAME_LEAVES and nodes is not None and facs is not None:
+            ren = self.leaf_templates(
+                tag, shape, wt, sum(1 << x for x in set(bnd)), nodes, facs, out
+            )
+        segs = [(a, min(n, a + c)) for a in range(0, n, c)]
+        if ren:
+            segs = []
+            a = 0
+            while a < n:
+                b, cap = a + 1, (REN_RUN if a in ren else c)
+                while b < n and b - a < cap and (b in ren) == (a in ren):
+                    b += 1
+                segs.append((a, b))
+                a = b
+        for a, b in reversed(segs):
+            if c > 1 and ren and all(k in ren for k in range(a, b)):
+                rs = "[" + ", ".join(ren[k] for k in range(a, b)) + "]"
+                out.append(
+                    f"theorem H{tag}{a} : {head(a)} :=\n  zipAll_dropN _ _ _ {a} {b - a} "
+                    f"(leafRM_renL {env}.shape ({cst} {M} Pt Ct {p} {wt} {u} (fun _ => 0) "
+                    f"T{tag} TH{tag} _ "
+                    f"{rs} (by decide +kernel)) H{tag}{b}"
+                )
+                continue
             if c > 1 and not any(k in vleaves for k in range(a, b)):
                 out.append(
                     f"theorem H{tag}{a} : {head(a)} :=\n  zipAll_dropN _ _ _ {a} {b - a} "
@@ -2807,6 +2839,48 @@ class _Refuter:
                     f"theorem H{tag}{k} : {head(k)} :=\n  zipAll_drop _ _ _ {k} {one} H{tag}{k + 1}"
                 )
         return out
+
+    def leaf_templates(
+        self,
+        tag: str,
+        shape: str,
+        wt: str,
+        mask: int,
+        nodes: Sequence[Any],
+        facs: Sequence[Any],
+        out: list[str],
+    ) -> dict[int, str]:
+        """`T{tag}` the distinct leaves with scope labels renamed to their positions and
+        `TH{tag}` their `leafRM` at mask 0 onto ``out``; for each leaf whose labels lie in its
+        scope, no scope label in ``mask``, its `renL` entry (template index, scope)."""
+        keys: dict[tuple[Any, ...], int] = {}
+        items: list[str] = []
+        ren: dict[int, str] = {}
+        for k, (nd, f) in enumerate(zip(nodes, facs, strict=True)):
+            scope = [int(x) for x in f[0]]
+            pos = {x: i for i, x in enumerate(scope)}
+            if len(pos) < len(scope) or any(x not in pos for x in nd.labels()):
+                continue
+            if any(mask >> x & 1 for x in scope):
+                continue
+            size = math.prod(self.labdim(x) for x in scope)
+            t = nd.rename(pos.__getitem__).lean()
+            key = (t, len(scope), tuple(int(f[1][i]) for i in range(size)))
+            if key not in keys:
+                keys[key] = len(items)
+                items.append(f"({t}, ⟨{_ints_nat(list(range(len(scope))))}, {tag}a{k}.table⟩)")
+            ren[k] = f"({keys[key]}, {_ints_nat(scope)})"
+        if not items:
+            return {}
+        out.append(
+            f"/-- The leaf templates of {tag}. -/\n"
+            f"noncomputable def T{tag} : List (Node × RFac) := [{', '.join(items)}]"
+        )
+        out.append(
+            f"set_option maxHeartbeats 0 in\ntheorem TH{tag} : T{tag}.all (fun q => leafRM {shape} "
+            f"{self.M} Pt Ct {self.p} {wt} 0 (fun _ => 0) q.1 q.2) = true := by decide +kernel"
+        )
+        return ren
 
     def source_res(
         self,
@@ -3028,7 +3102,16 @@ class _Refuter:
                     )
                 else:
                     dimf = f"(fun _ => {env}.shape.dimv 0)" if uni else None
-                    decls += self.leaf_decls(tag, env, len(plan[0]), False, dimf=dimf, bnd=lnet.bnd)
+                    decls += self.leaf_decls(
+                        tag,
+                        env,
+                        len(plan[0]),
+                        False,
+                        dimf=dimf,
+                        bnd=lnet.bnd,
+                        nodes=lnet.nodes if uni else None,
+                        facs=plan[0],
+                    )
                     hl = f"H{tag}0"
                     if uni:
                         hl = (

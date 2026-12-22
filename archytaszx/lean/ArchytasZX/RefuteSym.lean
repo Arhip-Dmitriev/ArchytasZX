@@ -4281,4 +4281,90 @@ elab_rules : command
     let pt := mkApp2 (mkConst ``Prod [levelZero, levelZero]) (mkConst ``Nat) (mkConst ``LX)
     addPk n.getId (mkApp (mkConst ``List [levelZero]) pt) (listE pt (lxRpnE ts [] #[]))
 
+/-! ## Leaf checks by relabelling -/
+
+theorem RT.get_map (f : ℕ → ℕ) (σ : ℕ → ℕ) :
+    ∀ (ls : List ℕ) (T : RT), RT.get σ (ls.map f) T = RT.get (σ ∘ f) ls T
+  | [], T => by cases T <;> rfl
+  | l :: ls, T => by simp only [List.map_cons, RT.get, Function.comp]; exact RT.get_map f σ ls _
+
+theorem valW_rename (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (σ f : ℕ → ℕ) (n : Node) : valW S M P C σ (n.rename f) = valW S M P C (σ ∘ f) n := by
+  simp only [valW, valBS, Node.rename, isBS, List.map_map]
+  rfl
+
+/-- Leaf `q` is template `r.1` of `Ts` with label `x` read as `r.2[x]`, no relabelled scope
+label in the mask `m`. -/
+def renOK (Ts : List (Node × RFac)) (m : ℕ) (q : Node × RFac) (r : ℕ × List ℕ) : Bool :=
+  match Ts[r.1]? with
+  | none => false
+  | some tG =>
+    nbeq q.1 (tG.1.rename fun x => r.2.getD x 0) &&
+      q.2.scope == tG.2.scope.map (fun x => r.2.getD x 0) && RT.beq q.2.table tG.2.table &&
+      tG.2.scope.all fun x => !m.testBit (r.2.getD x 0)
+
+/-- `renOK` along two lists of equal length. -/
+def renL (Ts : List (Node × RFac)) (m : ℕ) : List (Node × RFac) → List (ℕ × List ℕ) → Bool
+  | [], [] => true
+  | q :: qs, r :: rs => renOK Ts m q r && renL Ts m qs rs
+  | _, _ => false
+
+theorem leafRM_ren (S : Shape) (c M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w m : ℕ) (σ σ0 f : ℕ → ℕ) (t : Node) (G : RFac) (F : RFac)
+    (hT : leafRM S (fun _ => c) M P C p w 0 σ0 t G = true)
+    (hs : F.scope = G.scope.map f) (ht : F.table = G.table)
+    (hm : G.scope.all (fun x => !m.testBit (f x)) = true) :
+    leafRM S (fun _ => c) M P C p w m σ (t.rename f) F = true := by
+  simp only [leafRM, Bool.and_eq_true, List.all_eq_true, Nat.zero_testBit, Bool.or_false,
+    List.contains_iff_mem, beq_iff_eq] at hT ⊢
+  obtain ⟨hA, hB⟩ := hT
+  simp only [List.all_eq_true, Bool.not_eq_true'] at hm
+  have hsub : ∀ x ∈ t.outs ++ t.ins, x ∈ G.scope := fun x hx => by simpa using hA x hx
+  refine ⟨fun y hy => ?_, fun τ hτ => ?_⟩
+  · simp only [Node.rename, ← List.map_append, List.mem_map] at hy
+    obtain ⟨x, hx, rfl⟩ := hy
+    simp only [Bool.or_eq_true, List.contains_iff_mem]
+    left
+    rw [hs]
+    exact List.mem_map_of_mem (hsub x hx)
+  · have hlt : ∀ l ∈ G.scope, (τ ∘ f) l < c := fun l hl =>
+      assigns_lt _ F.scope τ hτ (f l) (by rw [hs]; exact List.mem_map_of_mem hl)
+    obtain ⟨τ', hτ', hag⟩ := assigns_cover (fun _ => c) G.scope (τ ∘ f) hlt
+    have e := hB τ' hτ'
+    have hp0 : pinM 0 σ0 τ' = τ' := by funext x; simp [pinM]
+    rw [hp0] at e
+    have hF : F.at τ = G.at τ' := by
+      simp only [RFac.at, hs, ht, RT.get_map]
+      exact RT.get_congr _ _ _ _ fun l hl => (hag l hl).symm
+    rw [hF, e, valW_rename]
+    congr 1
+    apply valW_congr
+    intro x hx
+    have hxs := hsub x hx
+    simp only [Function.comp, pinM, hm x hxs, Bool.false_eq_true, ite_false]
+    exact hag x hxs
+
+theorem leafRM_renL (S : Shape) (c M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w m : ℕ) (σ σ0 : ℕ → ℕ) (Ts : List (Node × RFac))
+    (hT : Ts.all (fun q => leafRM S (fun _ => c) M P C p w 0 σ0 q.1 q.2) = true) :
+    ∀ (qs : List (Node × RFac)) (rs : List (ℕ × List ℕ)), renL Ts m qs rs = true →
+      qs.all (fun q => leafRM S (fun _ => c) M P C p w m σ q.1 q.2) = true
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp [renL] at h
+  | _ :: _, [], h => by simp [renL] at h
+  | q :: qs, r :: rs, h => by
+    simp only [renL, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    rw [List.all_cons, leafRM_renL S c M P C p w m σ σ0 Ts hT qs rs h2, Bool.and_true]
+    unfold renOK at h1
+    split at h1
+    · exact absurd h1 Bool.false_ne_true
+    · next tG htG =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at h1
+      obtain ⟨⟨⟨hn, hs⟩, ht⟩, hm⟩ := h1
+      rw [(nbeq_iff _ _).1 hn]
+      have hmem : tG ∈ Ts := List.mem_of_getElem? htG
+      exact leafRM_ren S c M P C p w m σ σ0 _ tG.1 tG.2 q.2
+        (List.all_eq_true.1 hT tG hmem) hs (RT.eq_of_beq _ _ ht) hm
+
 end ArchytasZX
