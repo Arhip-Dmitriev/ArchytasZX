@@ -521,7 +521,7 @@ Field & Type (default) & Meaning \\
 \py!verdict! & \py!EqualityVerdict! & the verdict \\
 \py!method! & \py!DecisionMethod! & the settling rung, or \texttt{NONE} \\
 \py!reason! & \py!str! & a human-readable account (\cref{sec:proofs-reasons}) \\
-\py!left_nf!, \py!right_nf! & \py!NormalForm | None! & the two normal forms when rung~2 ran without error \\
+\py!left_nf!, \py!right_nf! & \py!NormalForm | None! & the two normal forms when rung~2 ran without error, with replayed results (\cref{def:rewriting-replayed}) \\
 \py!certificates! & tuple of \py!Certificate! (empty) & normal-form certificates, or one certificate per saturation edge \\
 \py!counterexample! & mapping or \py!None! & the assignment of an \texttt{UNEQUAL} verdict \\
 \py!comparison! & \py!ComparisonResult | None! & the comparison at the counterexample \\
@@ -736,7 +736,7 @@ A $Z(1\to2)$ spider against a $Z(1\to1)$ spider over the same dimension $d$ retu
 
 \subsection{Rung 2: normal forms}\label{sec:proofs-rung-nf}
 
-The rung runs the normal-form driver (\py!normal_form!, \cref{ch:rewriting}) on $L_f$ and on $R_f$ with \py!rules! and \py!guard!. It certifies each run: \py!certify(nf.source, nf.results, label="left normal form")! and the same with \code!right normal form! (\cref{sec:proofs-certificates}). The assumptions are \py!assumed! of both normal forms' assumed constraints: the \texttt{DEFERRED} and \texttt{BOUND} dimension equations that are not identities, one per equation up to orientation and equal SymPy forms, in first-occurrence order. The two forms agree when \py!same_normal_form! holds: equal canonical keys and isomorphic comparison views. An error of the normal-form set (the domain errors of \cref{alg:proofs-oracle-compare} without the oracle-specific ones, plus \py!CertificateError! and \py!RewriteError!) discards both forms and every certificate, sets the note \code!normal form failed: Error: message!, and counts as disagreement.
+The rung runs the normal-form driver (\py!normal_form!, \cref{ch:rewriting}) on $L_f$ and on $R_f$ with \py!rules!, \py!guard! and \py!replayed=True!. It certifies each run: \py!certify(nf.source, nf.results, label="left normal form")! and the same with \code!right normal form! (\cref{sec:proofs-certificates}). The assumptions are \py!assumed! of both normal forms' assumed constraints: the \texttt{DEFERRED} and \texttt{BOUND} dimension equations that are not identities, one per equation up to orientation and equal SymPy forms, in first-occurrence order. The two forms agree when \py!same_normal_form! holds: equal canonical keys and isomorphic comparison views. An error of the normal-form set (the domain errors of \cref{alg:proofs-oracle-compare} without the oracle-specific ones, plus \py!CertificateError! and \py!RewriteError!) discards both forms and every certificate, sets the note \code!normal form failed: Error: message!, and counts as disagreement.
 
 The normal-form verdict waits for rung~3. When the forms agree and the oracle finds no mismatch, the decision is \texttt{EQUAL}/\allowbreak\texttt{NORMAL\_FORM} with reason \code!normal forms agree; S!, or \code!normal forms agree, conditional on the assumed dimension equation(s) E1, E2; S! when assumptions exist, $S$ the oracle summary.
 

@@ -1895,18 +1895,27 @@ terminating strategy, not a unique representative: the procedure is sound, and t
 the same key are equal, but two equal diagrams can reach different keys.
 
 \begin{definition}[Normal form record]\label{def:rewriting-nfrec}
-\py!NormalForm(source: Diagram, diagram: Diagram, outcome: StrategyOutcome, results: tuple[RewriteResult, ...], key: str)!
+\py!NormalForm(source: Diagram, diagram: Diagram, outcome: StrategyOutcome, results: tuple[RewriteResult, ...] | ReplayedResults, key: str)!
 is a frozen record compared by identity. \py!source! is a copy of the input, \py!diagram! the exact
 strategy output (so the recorded results replay onto it id for id), \py!results! every rewrite
-result in application order, and \py!key! the view key of the comparison view of \py!diagram!.
+result in application order (a tuple, or a \py!ReplayedResults!, below), and \py!key! the view key of the comparison view of \py!diagram!.
 Construction raises \py!RewriteGrammarError! for a field of the wrong type, checked in declaration
 order. \py!reached_fixpoint! is true iff the stop reason is \code!FIXPOINT!;
 \py!assumed_constraints! is \py!assumed! (\cref{sec:rewriting-rule}) over the dimension
 constraints of every step.
 \end{definition}
 
+\begin{definition}[Replayed results]\label{def:rewriting-replayed}
+\py!ReplayedResults(source, rules, steps, last)! (\file{engine.py}) is a read-only sequence of
+the \py!RewriteResult!s of a run that stores only the source, the rules by name, the steps, and the last result. Its
+\py!steps! are read without computation. Any other element is made on demand by applying the steps
+from the source; a step that comes out different raises \py!RewriteDomainError!
+(\code!the replayed step differs from the recorded one!). A long run then keeps one diagram
+in memory instead of one per step.
+\end{definition}
+
 \begin{signature}
-\py!normal_form(diagram, *, rules: Sequence[Rule] | None = None, guard=DEFAULT_GUARD, cache: RewriteCache | None = None) -> NormalForm!
+\py!normal_form(diagram, *, rules: Sequence[Rule] | None = None, guard=DEFAULT_GUARD, cache: RewriteCache | None = None, replayed: bool = False) -> NormalForm!
 \end{signature}
 \begin{algorithm}[Normal-form driver]\label{alg:rewriting-nf}
 \leavevmode
@@ -1919,7 +1928,8 @@ constraints of every step.
 \item Without a cache, create a \py!RewriteCache! whose incremental matcher tracks every keyable
   pattern of the rules (\cref{sec:rewriting-cache}).
 \item Run \py!apply_until_fixpoint! on a copy of the source with the guard and cache, collecting
-  every result.
+  every result; with \py!replayed! and rules of distinct names, collecting the steps and the last
+  result as a \py!ReplayedResults! (the empty tuple when no rule applied).
 \item Key the result by \py!view_key(comparison_view(outcome.diagram))!.
 \end{enumerate}
 \end{algorithm}
@@ -2743,7 +2753,7 @@ Name & Specified in \\
 \multicolumn{2}{@{}l}{\file{match_hypothesis.py}}\\
 \quad\py!HypothesisPattern!, \py!apply_hypothesis! & \Cref{tab:rewriting-modules,tab:rewriting-boxrules} \\
 \multicolumn{2}{@{}l}{\file{engine.py}}\\
-\quad\py!apply!, \py!RewriteStep!, \py!RewriteResult! & \Cref{alg:rewriting-apply,def:rewriting-step} \\
+\quad\py!apply!, \py!RewriteStep!, \py!RewriteResult!, \py!ReplayedResults! & \Cref{alg:rewriting-apply,def:rewriting-step,def:rewriting-replayed} \\
 \quad\py!StopReason!, \py!TerminationGuard!, \py!DEFAULT_GUARD!, \py!TerminationGuardTripped!, \py!StrategyOutcome!, \py!apply_until_fixpoint! & \Cref{alg:rewriting-fixpoint} \\
 \quad\py!NORMAL_FORM_RULE_NAMES!, \py!normal_form_rules!, \py!missing_normal_form_rule_names!, \py!toward_normal_form! & \Cref{sec:rewriting-engine} \\
 \multicolumn{2}{@{}l}{\file{normal_form.py}}\\
