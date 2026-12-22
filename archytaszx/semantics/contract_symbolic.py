@@ -35,6 +35,7 @@ sub-terms by ``srepr``. No set is iterated unsorted and no ``sp.Dummy`` is const
 
 from __future__ import annotations
 
+import heapq
 import itertools
 import math
 from collections.abc import Iterable, Mapping, Sequence
@@ -2955,15 +2956,18 @@ def _sum_out(
         return len(frozenset().union(*(live[j][1] for j in kin(where[symbol]))))
 
     widths = {symbol: width(symbol) for symbol in dims}
+    rank = {s: (str(s.name), i) for i, s in enumerate(dims)}
+    heap = [(w, *rank[s], s) for s, w in widths.items()]
+    heapq.heapify(heap)
     deferred: set[sp.Symbol] = set()
     while widths:
-        ready = [s for s in widths if s not in deferred]
-        if not ready and len(widths) > 1 and all(dims[s].is_concrete for s in widths):
+        while heap and (widths.get(heap[0][3]) != heap[0][0] or heap[0][3] in deferred):
+            heapq.heappop(heap)
+        if not heap and len(widths) > 1 and all(dims[s].is_concrete for s in widths):
             raise SymbolicContractionUnsupportedError(
                 f"indices {sorted(str(s.name) for s in widths)} do not close at concrete dimensions"
             )
-        ready = ready or list(widths)
-        symbol = min(ready, key=lambda s: (widths[s], str(s.name)))
+        symbol = heap[0][3] if heap else min(widths, key=lambda s: (widths[s], *rank[s]))
         final = symbol in deferred
         bucket = sorted(where[symbol])
         if any(live[i][0].has(ModDelta) for i in bucket):
@@ -3008,6 +3012,7 @@ def _sum_out(
                 add(factor, clan)
         for other in touched - {symbol}:
             widths[other] = width(other)
+            heapq.heappush(heap, (widths[other], *rank[other], other))
     return Scalar(head * sp.Mul(*(expr for expr, _symbols in live.values()))).simplify(
         max_steps=max_steps, ranges=boundary
     )

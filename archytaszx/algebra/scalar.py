@@ -759,9 +759,7 @@ def _symbol_linear(j: sp.Expr, m: sp.Symbol) -> bool:
 
 def _canonical_linear(j: sp.Expr) -> sp.Expr:
     """:func:`_canonical_residue` of a :func:`_symbol_linear` ``j`` at a symbolic modulus."""
-    candidates = [j, cast(sp.Expr, -j)]
-    preferred = [c for c in candidates if not c.could_extract_minus_sign()] or candidates
-    return cast(sp.Expr, min(preferred, key=sp.default_sort_key))
+    return cast(sp.Expr, -j) if j.could_extract_minus_sign() else j
 
 
 _SYMBOLIC_DELTAS: dict[tuple[sp.Expr, sp.Expr], sp.Expr | None] = {}
@@ -2617,12 +2615,11 @@ def _canonical_deltas(term: sp.Expr, ranges: Mapping[sp.Symbol, sp.Expr] | None 
     frees = _FreeSymbols()
     summed = bool(_bound_symbols(rest))
     emitted: list[sp.Expr] = []
-    substitutions: list[tuple[sp.Symbol, sp.Expr, sp.Expr, bool, sp.Expr]] = []
+    substitutions: list[tuple[sp.Symbol, sp.Expr, sp.Expr, sp.Expr]] = []
     for modulus in sorted(by_modulus, key=sp.default_sort_key):
         pivots, residual = _echelon(by_modulus[modulus], modulus)
         for var in sorted(pivots, key=lambda symbol: str(symbol.name)):
             value = pivots[var]
-            exact = _exact_pivot(var, value, modulus, ranges)
             factors = sp.Mul.make_args(rest)
             bound = _bound_symbols(rest) if summed else set()
             if (
@@ -2630,19 +2627,20 @@ def _canonical_deltas(term: sp.Expr, ranges: Mapping[sp.Symbol, sp.Expr] | None 
                 and var not in bound
                 and not bound & value.free_symbols
                 and (
-                    exact
-                    or all(var not in frees(f) or _is_periodic_in(f, var, modulus) for f in factors)
+                    all(var not in frees(f) or _is_periodic_in(f, var, modulus) for f in factors)
+                    or _exact_pivot(var, value, modulus, ranges)
                 )
             ):
                 rest = _xreplace_symbol(rest, var, value, frees)
             defining = ModDelta(var - value, modulus)
             emitted.append(defining)
-            substitutions.append((var, value, modulus, exact, defining))
+            substitutions.append((var, value, modulus, defining))
         emitted.extend(ModDelta(row, modulus) for row in residual)
     if len(by_modulus) > 1:
-        for var, value, modulus, exact, defining in substitutions:
+        for var, value, modulus, defining in substitutions:
             if defining not in emitted:
                 continue
+            exact = _exact_pivot(var, value, modulus, ranges)
             emitted = [
                 _xreplace_symbol(delta, var, value, frees)
                 if isinstance(delta, ModDelta)
