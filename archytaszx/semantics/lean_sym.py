@@ -38,7 +38,7 @@ import math
 import operator
 import pickle
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import Any
@@ -456,8 +456,8 @@ def tm_mul(s: STm, t: STm) -> STm:
 
 
 def mul_ok(s: STm, t: STm) -> bool:
-    vt, vs = set(tm_vars(t)), set(tm_vars(s))
-    return all(x not in vt for x in bvs(s)) and all(x not in vs for x in bvs(t))
+    bs, bt = set(bvs(s)), set(bvs(t))
+    return (not bs or bs.isdisjoint(tm_vars(t))) and (not bt or bt.isdisjoint(tm_vars(s)))
 
 
 def fac_has(x: int, f: Fac) -> bool:
@@ -648,12 +648,13 @@ def elim_step(t: STm) -> STm | None:
     return None if got is None else got[0]
 
 
-def elim_all(n: int, t: STm) -> STm:
+def elim_all(n: int, t: STm, hints: list[tuple[int, int, int]] | None = None) -> STm:
     """``n`` rounds of :func:`elim_step` from ``t``, up to the first that fails: rules 0 to 3 by
-    :class:`_ElimIx`, rule 4 by :func:`_split_choice` on the term it gives back."""
-    while n > 0:
+    :class:`_ElimIx`, rule 4 by :func:`_split_choice` on the term it gives back; the choice of
+    each round appended to ``hints``."""
+    while n > 0 and t[1]:
         ix = _ElimIx(t)
-        n = ix.run(n)
+        n = ix.run(n, hints)
         t = ix.term()
         if n == 0:
             return t
@@ -661,12 +662,14 @@ def elim_all(n: int, t: STm) -> STm:
         if got is None:
             return t
         t = got[0]
+        if hints is not None:
+            hints.append(got[1])
         n -= 1
     return t
 
 
 class _ElimIx:
-    """A term with the factors reading each variable indexed, for rules 0 to 3 of
+    """A term with the factors reading each sum variable indexed, for rules 0 to 3 of
     :func:`elim_choice`: each round takes the first sum variable whose rules succeed, a
     variable whose rules failed tried again only after a factor reading it changes."""
 
@@ -681,13 +684,16 @@ class _ElimIx:
         self.dvar: dict[int, set[int]] = {}
         self.pvar: dict[int, set[int]] = {}
         self.uid = 0
+        self.last = (0, 0)
         self.heap = sorted(self.pos.values())
         self.queued = set(self.heap)
         for fac, var, fs in ((self.dfac, self.dvar, t[2]), (self.pfac, self.pvar, t[3])):
             for f in fs:
                 fac[self.uid] = f
-                for v in ip_varset(f[1]):
-                    var.setdefault(v, set()).add(self.uid)
+                vs = ip_varset(f[1])
+                if not vs.isdisjoint(self.pos):
+                    for v in vs & self.pos.keys():
+                        var.setdefault(v, set()).add(self.uid)
                 self.uid += 1
 
     def touch(self, v: int) -> None:
@@ -700,12 +706,12 @@ class _ElimIx:
         u = self.uid
         self.uid += 1
         fac[u] = f
-        for v in ip_varset(f[1]):
+        for v in ip_varset(f[1]) & self.pos.keys():
             var.setdefault(v, set()).add(u)
             self.touch(v)
 
     def drop(self, fac: dict[int, Fac], var: dict[int, set[int]], u: int) -> None:
-        for v in ip_varset(fac.pop(u)[1]):
+        for v in ip_varset(fac.pop(u)[1]) & self.pos.keys():
             var[v].discard(u)
             self.touch(v)
 
@@ -713,19 +719,21 @@ class _ElimIx:
         old = fac[u]
         if f is old:
             return
-        for v in ip_varset(old[1]):
+        for v in ip_varset(old[1]) & self.pos.keys():
             var[v].discard(u)
             self.touch(v)
         fac[u] = f
-        for v in ip_varset(f[1]):
+        for v in ip_varset(f[1]) & self.pos.keys():
             var.setdefault(v, set()).add(u)
             self.touch(v)
 
     def rules(self, x: int, d: DMon) -> CMon | None:
-        """Rules 0 to 3 of :func:`elim_choice` at ``x``, applied when one succeeds."""
+        """Rules 0 to 3 of :func:`elim_choice` at ``x``, applied when one succeeds, its rule and
+        delta index left in ``last``."""
         js = sorted(self.dvar.get(x, ()))
         xps = sorted(self.pvar.get(x, ()))
         if not js and not xps and d[0] != 0:
+            self.last = (0, 0)
             return rt_d(d, 2)
         mods = [self.dfac[u][0] for u in js] + [self.pfac[u][0] for u in xps]
         for u in js:
@@ -738,6 +746,7 @@ class _ElimIx:
             s = ip_const(lin[0])
             if s in (1, -1) and d[0] != 0 and dm_dvd(f[0], d):
                 v = pin_val(s, lin[1])
+                self.last = (1, sum(w < u for w in self.dfac))
                 self.drop(self.dfac, self.dvar, u)
                 for w in js:
                     if w != u:
@@ -748,6 +757,7 @@ class _ElimIx:
         if not js and d[0] != 0:
             cd = char_data(x, d, tuple(self.pfac[u] for u in xps))
             if cd is not None:
+                self.last = (2, 0)
                 self.add(self.dfac, self.dvar, (d, cd[0]))
                 for w in xps:
                     self.drop(self.pfac, self.pvar, w)
@@ -759,12 +769,14 @@ class _ElimIx:
                 lin = ip_lin(x, f[1])
                 alpha = None if lin is None else ip_const(lin[0])
                 if lin is not None and alpha is not None and ip_divby(alpha, lin[1]):
+                    self.last = (3, sum(w < js[0] for w in self.dfac))
                     self.drop(self.dfac, self.dvar, js[0])
                     return gcd_a(alpha, d)
         return None
 
-    def run(self, n: int) -> int:
-        """Up to ``n`` rounds of rules 0 to 3; the rounds left when one fails, else 0."""
+    def run(self, n: int, hints: list[tuple[int, int, int]] | None = None) -> int:
+        """Up to ``n`` rounds of rules 0 to 3, each choice appended to ``hints``; the rounds left
+        when one fails, else 0."""
         while n > 0:
             while self.heap:
                 i = heapq.heappop(self.heap)
@@ -775,6 +787,8 @@ class _ElimIx:
                 c = self.rules(x, d)
                 if c is not None:
                     self.coef = cm_mul(self.coef, c)
+                    if hints is not None:
+                        hints.append((sum(self.alive[:i]), *self.last))
                     self.alive[i] = False
                     break
             else:
@@ -860,40 +874,36 @@ def step_of(f: Fac) -> Callable[[Fac], Fac] | None:
 
 
 def piv_pass(
-    n: int, a: tuple[Fac, ...], b: tuple[Fac, ...], ps: tuple[Fac, ...]
-) -> tuple[tuple[Fac, ...], tuple[Fac, ...]]:
-    """``pivPass``, on lists with each factor's variable set alongside; a pivot rewrites only
-    the factors holding its variable."""
-    la, lb, lp = list(a), list(b), list(ps)
-    va = [ip_varset(g[1]) for g in la]
-    vb = [ip_varset(g[1]) for g in lb]
-    vp = [ip_varset(g[1]) for g in lp]
-
-    def run(st: tuple[Any, ...], fs: list[Fac], vs: list[frozenset[int]], start: int) -> None:
-        for j in range(start, len(fs)):
-            if st[0] and st[2] not in vs[j]:
+    ds: tuple[Fac, ...], ps: tuple[Fac, ...]
+) -> tuple[tuple[Fac, ...], tuple[Fac, ...], int]:
+    """``pivPass`` of every delta of ``ds`` in turn, with the mask of the steps that changed a
+    factor; a pivot visits only the factors indexed at its variable."""
+    nd = len(ds)
+    fs = [*ds, *ps]
+    at: defaultdict[int, list[int]] = defaultdict(list)
+    for j, g in enumerate(fs):
+        for v in ip_varset(g[1]):
+            at[v].append(j)
+    used = 0
+    for i in range(nd):
+        st = _step(fs[i])
+        if st is None:
+            continue
+        hit = False
+        for j in tuple(at[st[2]]) if st[0] else range(len(fs)):
+            old = fs[j]
+            if j == i:
                 continue
-            g = _apply(st, fs[j])
-            if g is not fs[j]:
-                fs[j] = g
-                vs[j] = ip_varset(g[1])
-
-    i = 0
-    while True:
-        if n == 0:
-            return tuple(la) + tuple(lb[i:]), tuple(lp)
-        if i == len(lb):
-            return tuple(la), tuple(lp)
-        n -= 1
-        f, vf = lb[i], vb[i]
-        i += 1
-        st = _step(f)
-        if st is not None:
-            run(st, la, va, 0)
-            run(st, lb, vb, i)
-            run(st, lp, vp, 0)
-        la.append(f)
-        va.append(vf)
+            g = _apply(st, old)
+            if g is old or g == old:
+                continue
+            fs[j] = g
+            hit = True
+            for v in ip_varset(g[1]) - ip_varset(old[1]):
+                at[v].append(j)
+        if hit:
+            used |= 1 << i
+    return tuple(fs[:nd]), tuple(fs[nd:]), used
 
 
 def flv(fl: Sequence[int], i: int) -> int:
@@ -1000,24 +1010,6 @@ def _fkey(f: Fac) -> tuple[Any, ...]:
     return (f[0][0], f[0][1], f[1])
 
 
-def fac_ins(f: Fac, lst: tuple[Fac, ...]) -> tuple[Fac, ...]:
-    out = list(lst)
-    for i, g in enumerate(out):
-        if not _fkey(g) < _fkey(f):
-            return tuple(out[:i] + [f] + out[i:])
-    return tuple(out + [f])
-
-
-def del_ins(f: Fac, lst: tuple[Fac, ...]) -> tuple[Fac, ...]:
-    out = list(lst)
-    for i, g in enumerate(out):
-        if g == f:
-            return tuple(out)
-        if not _fkey(g) < _fkey(f):
-            return tuple(out[:i] + [f] + out[i:])
-    return tuple(out + [f])
-
-
 RBASE = 2000000
 
 
@@ -1052,6 +1044,8 @@ def _ren_poly(p: IPoly, sub: Mapping[int, int]) -> IPoly:
 def ren_list(t: STm, k: int, xs: Sequence[int]) -> STm:
     """:func:`ren_one` by ``RBASE + k``, ``RBASE + k + 1``, ... over ``xs`` in turn; the renames
     decided on the names alone and applied in one pass when every factor is normalised."""
+    if not xs:
+        return t
     if all(_normal(f[1]) for f in (*t[2], *t[3])):
         cnt = Counter(bvs(t))
         fv = set(tm_vars(t))
@@ -1089,18 +1083,19 @@ def ren_list(t: STm, k: int, xs: Sequence[int]) -> STm:
 
 def canon_tm(fl: Sequence[int], t: STm) -> STm | None:
     t = ren_list(t, 0, bvs(t))
-    ds0, ps0 = piv_pass(len(t[2]), (), t[2], t[3])
+    return _canon_rest(fl, t, *piv_pass(t[2], t[3])[:2])
+
+
+def _canon_rest(
+    fl: Sequence[int], t: STm, ds0: tuple[Fac, ...], ps0: tuple[Fac, ...]
+) -> STm | None:
+    """:func:`canon_tm` after its pivot pass, whose deltas and phases are ``ds0`` and ``ps0``."""
     ds = norm_dels(fl, ds0)
     if ds is None:
         return None
     k, ps = norm_phs(ph_merge(ps0))
-    dsort: tuple[Fac, ...] = ()
-    for f in reversed(ds):
-        dsort = del_ins(f, dsort)
-    psort: tuple[Fac, ...] = ()
-    for f in reversed(ps):
-        psort = fac_ins(f, psort)
-    return (cm_mul(t[0], k), t[1], dsort, psort)
+    dsort = tuple(sorted(set(ds), key=_fkey))
+    return (cm_mul(t[0], k), t[1], dsort, tuple(sorted(ps, key=_fkey)))
 
 
 def norm_tm(fl: Sequence[int], r: int, t: STm) -> STm | None:
@@ -1143,11 +1138,15 @@ def _norm_cached(fl: tuple[int, ...], t: STm) -> STm | None:
 
 
 def nf_ex(fl: Sequence[int], e: Sequence[STm]) -> tuple[STm, ...]:
-    """``tm_add`` folded over the normalised terms, by a shape-keyed dict in insertion order."""
+    """``tm_add`` folded over the normalised terms."""
     key = tuple(fl)
+    return _nf_sum(_norm_cached(key, t) for t in e)
+
+
+def _nf_sum(norms: Iterable[STm | None]) -> tuple[STm, ...]:
+    """``tm_add`` folded over normalised terms, by a shape-keyed dict in insertion order."""
     acc: dict[STm, STm] = {}
-    for t in e:
-        n = _norm_cached(key, t)
+    for n in norms:
         if n is None:
             continue
         st = shape(n)
@@ -3943,6 +3942,34 @@ def _first_met(
     return opens
 
 
+StepMemo = dict[Any, tuple[list["STm"], list["STm"], list["STm | None"]]]
+STEP_KEEP = 16
+"""The most products a step may have for its normal forms to be kept."""
+_ONE_EX: list[STm] = [(of_q(1), (), (), ())]
+
+
+def _tr_step(
+    fl: Sequence[int],
+    a: Sequence[STm],
+    first: tuple[tuple[int, DMon], ...],
+    b: list[STm],
+    memo: StepMemo | None,
+) -> tuple[list[STm], list[STm | None]] | None:
+    """The normalised product of a node's terms ``a`` and the tail's ``b`` with the labels
+    ``first`` summed, and the normal form of each of its terms; kept in ``memo`` by the
+    identity of ``b`` up to ``STEP_KEEP`` terms."""
+    key = (tuple(fl), first, tuple(a), id(b))
+    if memo is not None and key in memo:
+        return memo[key][1:]
+    if not ex_mul_ok(a, b):
+        return None
+    norms = [_norm_cached(key[0], (t[0], first + t[1], t[2], t[3])) for t in ex_mul(a, b)]
+    out = list(_nf_sum(norms))
+    if memo is not None and len(norms) <= STEP_KEEP:
+        memo[key] = (b, out, norms)
+    return out, norms
+
+
 def tr_nodes(
     fl: Sequence[int],
     dt: Callable[[int], DMon],
@@ -3953,22 +3980,26 @@ def tr_nodes(
     i: int,
     nodes: Sequence[tuple[str, Sequence[int], Sequence[int], int, int]],
     budget: list[int] | None = None,
+    memo: StepMemo | None = None,
 ) -> list[STm] | None:
     """``trNodesB``, iterated from the last node; :class:`NetUnsupported` once the terms
-    normalised exceed ``budget[0]``."""
+    normalised exceed ``budget[0]``; each step through :func:`_tr_step` with ``memo``."""
     steps = [tr_node(dt, pt, OFF + i + k, *node) for k, node in enumerate(nodes)]
     opens = _first_met(nodes, internal, pre)
-    b: list[STm] | None = [(of_q(1), (), (), ())]
+    b = _ONE_EX
     for k in range(len(steps) - 1, -1, -1):
         a = steps[k]
-        if a is None or b is None or not ex_mul_ok(a, b):
+        if a is None:
             return None
         if budget is not None:
             budget[0] -= len(a) * len(b)
             if budget[0] < 0:
                 raise NetUnsupported(f"the normaliser's expansion exceeds {NORM_TERMS} terms")
         first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
-        b = list(nf_ex(fl, [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, b)]))
+        got = _tr_step(fl, a, first, b, memo)
+        if got is None:
+            return None
+        b = got[0]
     return b
 
 
@@ -4150,8 +4181,9 @@ def tr_net(
     labs: dict[int, int],
     nodes: Sequence[tuple[str, Sequence[int], Sequence[int], int, int]],
     internal: Sequence[int],
+    memo: StepMemo | None = None,
 ) -> list[STm] | None:
-    e = tr_nodes(fl, dt, pt, labs, internal, (), 0, nodes, [NORM_TERMS])
+    e = tr_nodes(fl, dt, pt, labs, internal, (), 0, nodes, [NORM_TERMS], memo)
     if e is None:
         return None
     used = {lab for n in nodes for lab in (*n[1], *n[2])}
@@ -4233,6 +4265,7 @@ def sym_check(
     rg: list[RgCert] | None = None,
     rx: list[RxCert] | None = None,
     dg: list[DgCert] | None = None,
+    memo: StepMemo | None = None,
 ) -> bool:
     """``symCheck``; a network is ``(nodes, internal, boundary)``. With ``fz``, a sum-free
     residual whose characters vanish (:func:`fz_cert`) also passes (``symCheckF``), its
@@ -4241,7 +4274,7 @@ def sym_check(
     appended to ``rg``; with ``rx``, failing that, a residual cancelling under the labels'
     ranges (:func:`rx_cert`), its labels and rounds appended to ``rx``; with ``dg``, failing
     those, a difference the steps of :func:`dg_cert` cancel (``symCheckD``), its certificate
-    appended to ``dg``."""
+    appended to ``dg``. ``memo`` keeps the steps of :func:`tr_net`."""
     if sorted(n0[2]) != sorted(n1[2]):
         return False
     if not (BS_NODES or _BS_ON) and any(n[0] in ("B", "S") for n in (*n0[0], *n1[0])):
@@ -4263,7 +4296,8 @@ def sym_check(
             return False
         rx.append(got_x)
         return True
-    for tr in (tr_net, tr_net_full):
+    tr_b = functools.partial(tr_net, memo=memo)
+    for tr in (tr_b, tr_net_full):
         if tr is tr_net_full and max(_full_terms(dt, pt, n[0]) for n in (n0, n1)) > FULL_TERMS:
             continue
         try:
@@ -4291,7 +4325,7 @@ def sym_check(
             if got_r is not None:
                 rg.append(got_r)
                 return True
-        if dg is not None and tr is tr_net:
+        if dg is not None and tr is tr_b:
             got_d = dg_cert(fl, ex_mul(s0, e0) + ex_mul(neg, e1), dg_ranges(labs, dt, ix, n0[2]))
             if got_d is not None:
                 dg.append(got_d)
@@ -4306,71 +4340,37 @@ def tr_steps(
     labs: dict[int, int],
     nodes: Sequence[tuple[str, Sequence[int], Sequence[int], int, int]],
     internal: Sequence[int],
-) -> list[list[STm]] | None:
+    memo: StepMemo | None = None,
+) -> tuple[list[list[STm]], list[list[STm | None] | None]] | None:
     """``trNodesB`` on every suffix of ``nodes``: entry ``k`` the expression of ``nodes[k:]``
-    after the labels of ``nodes[:k]``."""
+    after the labels of ``nodes[:k]``; and the normal form of each term of step ``k``, None
+    past ``STEP_KEEP`` terms."""
     opens = _first_met(nodes, internal)
-    b: list[STm] = [(of_q(1), (), (), ())]
+    b = _ONE_EX
     out = [b]
+    norms: list[list[STm | None] | None] = []
     for k in range(len(nodes) - 1, -1, -1):
         node = nodes[k]
         a = tr_node(dt, pt, OFF + k, *node)
-        if a is None or not ex_mul_ok(a, b):
+        if a is None:
             return None
         first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
-        b = list(nf_ex(fl, [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, b)]))
+        got = _tr_step(fl, a, first, b, memo)
+        if got is None:
+            return None
+        b = got[0]
         out.append(b)
+        norms.append(got[1] if len(got[1]) <= STEP_KEEP else None)
     out.reverse()
-    return out
-
-
-def piv_pass_b(
-    m: int | None, ds: tuple[Fac, ...], ps: tuple[Fac, ...]
-) -> tuple[tuple[Fac, ...], tuple[Fac, ...], int]:
-    """``pivPassM m ds ps`` (every step when ``m`` is ``None``), with the mask of the steps that
-    changed a factor."""
-    la: list[Fac] = []
-    va: list[frozenset[int]] = []
-    lb, lp = list(ds), list(ps)
-    vb = [ip_varset(g[1]) for g in lb]
-    vp = [ip_varset(g[1]) for g in lp]
-
-    def run(st: tuple[Any, ...], fs: list[Fac], vs: list[frozenset[int]], start: int) -> bool:
-        hit = False
-        for j in range(start, len(fs)):
-            if st[0] and st[2] not in vs[j]:
-                continue
-            g = _apply(st, fs[j])
-            if g != fs[j]:
-                fs[j] = g
-                vs[j] = ip_varset(g[1])
-                hit = True
-        return hit
-
-    used = 0
-    for i in range(len(lb)):
-        f, vf = lb[i], vb[i]
-        st = _step(f) if m is None or (m >> i) & 1 else None
-        if st is not None:
-            hit = run(st, la, va, 0)
-            hit = run(st, lb, vb, i + 1) or hit
-            hit = run(st, lp, vp, 0) or hit
-            if hit:
-                used |= 1 << i
-        la.append(f)
-        va.append(vf)
-    return tuple(la), tuple(lp), used
+    norms.reverse()
+    return out, norms
 
 
 def canon_hint(t: STm) -> int:
-    """The hint ``canonTmH`` takes for ``t``: the mask of the steps of the full pass that change
-    a factor, or every step when that mask does not reproduce it."""
+    """The hint ``canonTmH`` takes for ``t``: the mask of the pivot steps that change a
+    factor."""
     r = ren_list(t, 0, bvs(t))
-    full = piv_pass(len(r[2]), (), r[2], r[3])
-    *_, used = piv_pass_b(None, r[2], r[3])
-    if piv_pass_b(used, r[2], r[3])[:2] == full:
-        return used
-    return (1 << len(r[2])) - 1
+    return piv_pass(r[2], r[3])[2]
 
 
 def elim_choice(
@@ -4527,33 +4527,27 @@ def _occ(t: STm) -> tuple[dict[int, list[int]], set[int]]:
     return dd, pp
 
 
-def elim_hints(n: int, t: STm) -> tuple[STm, list[tuple[int, int, int]]]:
-    """``elim_all`` and the choice of each elimination."""
-    hints = []
-    for _ in range(n):
-        found = elim_choice(t)
-        if found is None:
-            break
-        t, h = found
-        hints.append(h)
-    return t, hints
+Rounds = list[tuple[int, list[tuple[int, int, int]]]]
 
 
-def norm_hints(fl: Sequence[int], t: STm) -> list[tuple[int, list[tuple[int, int, int]]]]:
-    """``norm_tm`` at ``ROUNDS`` with the hints of each round: the pivot hint and the
-    eliminations; the rounds from the first one that keeps the term left out."""
-    hints = []
+def norm_hints(fl: Sequence[int], t: STm) -> tuple[STm | None, Rounds]:
+    """``norm_tm`` at ``ROUNDS`` with the hints of each round: the mask of the pivot steps that
+    change a factor and the eliminations; the rounds from the first one that keeps the term
+    left out."""
+    rounds: Rounds = []
     for _ in range(ROUNDS):
-        t1, es = elim_hints(len(t[1]) + 1, t)
-        assert t1 == elim_all(len(t[1]) + 1, t)
-        t2 = canon_tm(fl, t1)
+        es: list[tuple[int, int, int]] = []
+        t1 = elim_all(len(t[1]) + 1, t, es)
+        t1 = ren_list(t1, 0, bvs(t1))
+        ds, ps, used = piv_pass(t1[2], t1[3])
+        t2 = _canon_rest(fl, t1, ds, ps)
         if t2 == t:
-            break
-        hints.append((canon_hint(t1), es))
+            return t, rounds
+        rounds.append((used, es))
         if t2 is None:
-            break
+            return None, rounds
         t = t2
-    return hints
+    return t, rounds
 
 
 def _mask(labels: Iterable[int]) -> int:
@@ -4582,12 +4576,11 @@ def ilv_mask(a: Sequence[Fac], b: Sequence[Fac], out: Sequence[Fac]) -> int | No
     return m if i == len(a) and j == len(b) else None
 
 
-def term_hint(fl: Sequence[int], t: STm) -> THint:
-    """``normTmK``'s hint for ``t``: the mask of the deltas set aside, those without a summed
-    variable that the full normalisation keeps, the mask interleaving them back, and the
-    rounds of the rest; empty masks when that does not give the full result."""
-    key = tuple(fl)
-    full = _norm_cached(key, t)
+def term_hint(fl: Sequence[int], t: STm, full: STm | None) -> THint:
+    """``normTmK``'s hint for ``t`` of normal form ``full``: the mask of the
+    deltas set aside, those without a summed variable that the full normalisation keeps, the
+    mask interleaving them back, and the rounds of the rest; empty masks when that does not
+    give the full result."""
     if full is not None:
         sv = {x for x, _ in t[1]}
         kept = set(full[2])
@@ -4596,13 +4589,13 @@ def term_hint(fl: Sequence[int], t: STm) -> THint:
             iset = set(idx)
             keep = tuple(t[2][j] for j in idx)
             tw = (t[0], t[1], tuple(g for j, g in enumerate(t[2]) if j not in iset), t[3])
-            r = _norm_cached(key, tw)
+            r, rounds = norm_hints(fl, tw)
             if r is not None and (r[0], r[1], r[3]) == (full[0], full[1], full[3]):
                 rv = {x for x, _ in r[1]}
                 m = ilv_mask(keep, r[2], full[2])
                 if m is not None and not any(ip_varset(g[1]) & rv for g in keep):
-                    return _mask(idx), m, norm_hints(fl, tw)
-    return 0, 0, norm_hints(fl, t)
+                    return _mask(idx), m, rounds
+    return 0, 0, norm_hints(fl, t)[1]
 
 
 def tr_hints(
@@ -4613,8 +4606,10 @@ def tr_hints(
     nodes: Sequence[tuple[str, Sequence[int], Sequence[int], int, int]],
     internal: Sequence[int],
     steps: Sequence[Sequence[STm]],
+    norms: Sequence[Sequence[STm | None] | None],
 ) -> list[list[THint]]:
-    """For node ``k``, the hints of each term of its product with ``steps[k + 1]``."""
+    """For node ``k``, the hints of each term of its product with ``steps[k + 1]``, of normal
+    forms ``norms[k]`` when kept."""
     opens = _first_met(nodes, internal)
     out = []
     for k, node in enumerate(nodes):
@@ -4622,7 +4617,8 @@ def tr_hints(
         assert a is not None
         first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
         prods = [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, steps[k + 1])]
-        out.append([term_hint(fl, t) for t in prods])
+        full = norms[k] or (_norm_cached(tuple(fl), t) for t in prods)
+        out.append([term_hint(fl, t, n) for t, n in zip(prods, full, strict=True)])
     return out
 
 
@@ -5109,6 +5105,7 @@ class _SymExport:
         for m in _family_mults(left, right):
             out.mult_of(m)
         self.mults = [n for n, bare in zip(out.mult_ix, out.mult_bare, strict=True) if bare]
+        self.step_memo: StepMemo = {}
         self.a = out.labelled(left)
         self.b = out.labelled(right)
         out.register(left)
@@ -5498,7 +5495,7 @@ class _SymExport:
                 return True
             self.fz, self.rg, self.dg = [], [], []
             try:
-                if sym_check(*args, self.fz, self.rg, None, self.dg):
+                if sym_check(*args, self.fz, self.rg, None, self.dg, self.step_memo):
                     return True
                 failed: NetUnsupported | None = None
             except NetUnsupported as exc:
@@ -7829,12 +7826,14 @@ class _SymExport:
         if rx_on:
             return self.rx_decls(name, doc, own, (ta, a, na), (tb, b, nb), s0, s1, s0t, s1t)
         steps: dict[str, list[list[STm]]] = {}
+        norms: dict[str, list[list[STm | None] | None]] = {}
         e: dict[str, list[STm]] = {}
         for tag, (_text, lnet) in own.items():
             nodes, internal, _bnd = self.net(lnet)
-            st = tr_steps(self.fl, self.dtf, self.ptf, labs, nodes, internal)
-            if st is None:
+            got = tr_steps(self.fl, self.dtf, self.ptf, labs, nodes, internal, self.step_memo)
+            if got is None:
                 return whole
+            st, norms[tag] = got
             steps[tag] = st
             used = {lab for n in nodes for lab in (*n[1], *n[2])}
             sums = tuple((lab, lab_dm(self.dtf, labs, lab)) for lab in internal if lab not in used)
@@ -7873,7 +7872,7 @@ class _SymExport:
             st = steps[tag]
             nt = _paren(text)
             nodes, internal, bnd = self.net(lnet)
-            hints = tr_hints(self.fl, self.dtf, self.ptf, labs, nodes, internal, st)
+            hints = tr_hints(self.fl, self.dtf, self.ptf, labs, nodes, internal, st, norms[tag])
             table = "[" + ", ".join("[" + ", ".join(map(_lean_th, h)) + "]" for h in hints) + "]"
             out.append(
                 f"def {tag}H (i : ℕ) : List THint := (({table} : List (List THint))).getD i []"
@@ -7954,7 +7953,8 @@ class _SymExport:
                 nets_ok[tag] = f"{name}c{tag}"
         tb2 = tb if tb in own else ta
         e0, e1 = texts_e[ta], texts_e[tb2]
-        zh = [term_hint(self.fl, t) for t in ex_mul(s0, e[ta]) + ex_mul(neg, eb)]
+        fl = tuple(self.fl)
+        zh = [term_hint(fl, t, _norm_cached(fl, t)) for t in dgz]
         out.append(f"def {name}ZH (_ : ℕ) : List THint := [" + ", ".join(map(_lean_th, zh)) + "]")
         fl_ok = self.call("flOK")
         nfz = f"({nfn} FL {name}ZH 0)"
