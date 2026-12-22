@@ -46,6 +46,7 @@ from typing import Any
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram
+from archytaszx.semantics.lean_lin import lin_source
 from archytaszx.semantics.lean_net import (
     NetUnsupported,
     _Export,
@@ -8194,6 +8195,8 @@ def _export_symbolic(
     ex.out.original = original
     if shift is None and fixed is None and (mct := ex.mct_source(name)) is not None:
         return mct
+    if shift is None and (lin := lin_source(ex, name)) is not None:
+        return batched(lin, 1)
     global _BS_ON
     saved = _BS_ON
     _BS_ON = _bs_small(ex)

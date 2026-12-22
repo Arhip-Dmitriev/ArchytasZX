@@ -123,12 +123,13 @@ _BATCHED_RE = re.compile(
 )
 
 
-def batched(source: str) -> str:
+def batched(source: str, least: int | None = None) -> str:
     """``source`` with its definitions and theorems in runs of `BATCH_RUN`, each run one
-    `seq_cmds` command and its definitions noncomputable, when it has `BATCH_MIN` of them."""
+    `seq_cmds` command and its definitions noncomputable, when it has ``least`` (`BATCH_MIN`) of
+    them."""
     blocks = source.split("\n\n")
     fits = [_BATCHED_RE.match(b) is not None for b in blocks]
-    if sum(fits) < BATCH_MIN:
+    if sum(fits) < (BATCH_MIN if least is None else least):
         return source
     out: list[str] = []
     run: list[str] = []
