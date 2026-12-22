@@ -24,10 +24,11 @@ from archytaszx.repl.parser import parse_diagram
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.lean_net import LNet, LNode
 from archytaszx.semantics.lean_numeric import export_numeric_refutation
 from archytaszx.semantics.lean_refute import _Refuter, export_refutation
 from archytaszx.semantics.lean_scalar import Inv, Rt
-from archytaszx.semantics.lean_subst import _gsolve, lin, lnorm, ninv
+from archytaszx.semantics.lean_subst import State, _acoef, _aleg, _gsolve, lin, lnorm, ninv
 
 CASES: dict[str, tuple[str, str]] = {
     "colour": ("a = Z(0 -> 1, d)", "a = X(0 -> 1, d)"),
@@ -487,6 +488,19 @@ def test_an_x_box_folds_into_a_fourier_box() -> None:
 def test_lean_checks_an_x_fourier_fold(tmp_path: Path) -> None:
     passed, message = L.check(_xfold(), str(tmp_path / "xfold.lean"))
     assert passed, message
+
+
+def test_affine_coefficients_of_a_label() -> None:
+    v3, v5 = ("v", 3), ("v", 5)
+    e = ("mod", ("add", ("mul", 4, v3), ("add", v5, ("neg", v3, 12))), 12)
+    assert _acoef(e, 6, 3) is not None
+    assert (_acoef(e, 6, 3) or 0) % 6 == 3
+    assert _acoef(e, 6, 7) == 0
+    assert _acoef(e, 5, 3) is None
+    net = LNet(nodes=(LNode(kind="F", outs=(3,), ins=(5,), dim=0, ph=0),), bnd=(), summed=(3, 5))
+    st = State(ns=[0], bs=[(5, ("add", ("mul", 2, v3), ("v", 7)))])
+    assert _aleg(st, net, 0, 6, 7) == ("mul", 1, v3)
+    assert _aleg(st, net, 0, 6, 3) is None
 
 
 def test_constraints_solve_for_a_unit_coefficient() -> None:

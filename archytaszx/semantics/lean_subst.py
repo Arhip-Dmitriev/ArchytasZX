@@ -29,6 +29,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
 from archytaszx.semantics.lean_net import LNet, LNode, NetUnsupported, WorkCap, _head
@@ -70,6 +71,10 @@ BATCH_LAST = 128
 TREE_STEPS = 512
 """Leading delta, geometric and X-Fourier steps of a plan from which they are one `sym_prun` and
 the last state is checked by `sym_finalT`."""
+TREE_KINDS = ("D", "G", "XF", "X", "XA", "GN", "GA")
+"""Step kinds of a tree run."""
+SHIFT_KINDS = ("XA", "GN", "GA")
+"""Step kinds whose plan runs its leading steps as one `sym_prunA`, however few."""
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
@@ -575,6 +580,64 @@ def _lread(n: int, l: int, e: Ex) -> bool | None:
     return None
 
 
+def _acoef(e: Ex, n: int, l: int) -> int | None:
+    """Mirror of `LX.lcf`."""
+    h = e[0]
+    if h == "v":
+        return 1 if e[1] == l else 0
+    if h == "c":
+        return 0
+    if h == "add":
+        a, b = _acoef(e[1], n, l), _acoef(e[2], n, l)
+        return None if a is None or b is None else a + b
+    if h == "mul":
+        a = _acoef(e[2], n, l)
+        return None if a is None else e[1] * a
+    if h in ("mod", "neg") and e[2] > 0 and e[2] % n == 0:
+        a = _acoef(e[1], n, l)
+        return a if a is None or h == "mod" else (n - 1) * a
+    return None
+
+
+def _aleg(st: State, net: LNet, i: int, n: int, l: int) -> Ex | None:
+    """Mirror of `aleg`."""
+    nd = net.nodes[i]
+    if nd.kind != "F" or len(nd.outs) != 1 or len(nd.ins) != 1:
+        return None
+    eo, ei = st.texpr(nd.outs[0]), st.texpr(nd.ins[0])
+    for a, b in ((eo, ei), (ei, eo)):
+        if l not in vars_(a):
+            q = _acoef(b, n, l)
+            return None if q is None else ("mul", q % n, a)
+    return None
+
+
+def _rebind(
+    bs: Sequence[tuple[int, Ex]], l: int, r: Ex, u: set[int], sigma: Mapping[int, int]
+) -> list[tuple[int, Ex]]:
+    """The pairs of ``bs`` with ``l`` replaced by ``r`` and simplified, unchanged pairs shared."""
+    out = []
+    for b in bs:
+        v = lnorm(subst(b[1], l, r), u, sigma)
+        out.append(b if v is b[1] or v == b[1] else (b[0], v))
+    return out
+
+
+def _zinert(refuter: Any, st: State, net: LNet, i: int, n: int, l: int) -> bool:
+    """Mirror of `zinB`."""
+    nd = net.nodes[i]
+    es = [st.texpr(x) for x in _legs(net, i)]
+    if nd.kind != "Z" or not es or any(refuter.P(nd.ph, k)[0] for k in range(n)):
+        return False
+    if any(
+        not (e == ("v", l) or (e[0] == "c" and e[1] < n) or (e[0] in ("mod", "neg") and e[2] == n))
+        for e in es
+    ):
+        return False
+    qs = [_acoef(e, n, l) for e in es]
+    return all(q is not None and (q - (qs[0] or 0)) % n == 0 for q in qs)
+
+
 def _ctaut(q: tuple[int, Ex]) -> bool:
     """Mirror of `ctaut`."""
     e = q[1]
@@ -599,7 +662,9 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     eliminations take more than `XA_WORK_MIN` entry sums, the plan with a shift step on every
     shift X node instead if that takes fewer, built only when its dense residue leaf entries are
     at most the first plan's; the shift plan is compared without its states and built again
-    with them when it wins."""
+    with them when it wins. A first plan with over `XA_WORK_MIN` dense residue leaf entries
+    stops before its tables, and a shift plan with a ``GA`` step and at most `XA_WORK_MIN` entry
+    sums is taken there."""
     refuter.__dict__.pop("_xa_plan", None)
     refuter.__dict__.pop("_xa_same", None)
     if FRESH_COUNTS.get():
@@ -607,7 +672,38 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     before = dict(refuter.__dict__)
     xbig = False
     try:
-        plan = _sym_plan(refuter, net, sigma, False)
+        refuter.__dict__["_dense_cap"] = XA_WORK_MIN
+        try:
+            plan = _sym_plan(refuter, net, sigma, False)
+            refuter.__dict__.pop("_dense_cap", None)
+        except WorkCap as exc:
+            rest = exc.args[0]
+            del exc
+            refuter.__dict__.pop("_dense_cap", None)
+            if not refuter.__dict__.get("_xa_same", False):
+                after = dict(refuter.__dict__)
+                refuter.__dict__.clear()
+                refuter.__dict__.update(before)
+                refuter.__dict__["_dense_cap"] = after["_dense"]
+                try:
+                    early = _sym_plan(refuter, net, sigma, False, True, False)
+                except (NetUnsupported, WorkCap):
+                    early = None
+                take = (
+                    early is not None
+                    and any(q[0] == "GA" for q in early.steps)
+                    and _work(refuter, early) <= XA_WORK_MIN
+                )
+                refuter.__dict__.clear()
+                if take:
+                    del rest
+                    refuter.__dict__.update(before)
+                    early = _sym_plan(refuter, net, sigma, False, True)
+                    refuter.__dict__.pop("_dense", None)
+                    refuter.__dict__["_xa_plan"] = True
+                    return early
+                refuter.__dict__.update(after)
+            plan = rest()
     except NetUnsupported as exc:
         if "too large after substitution" not in str(exc):
             raise
@@ -684,9 +780,9 @@ def _sym_plan(
     on every phase-free X node whose dimension squared is above `MAX_TABLE`; shift steps on the
     shift X nodes whose dimension squared is above `MAX_TABLE`, with ``xa`` on all of them; sets
     ``_xa_same`` on ``refuter`` when the ``xa`` plan would be the same plan; `WorkCap` when its
-    dense residue leaf entries exceed ``refuter._dense_cap`` (a size comparison with the plan it
-    is the fallback for); records them as ``refuter._dense``; with ``keep`` False its states and
-    free lists hold only the last."""
+    dense residue leaf entries exceed ``refuter._dense_cap``, with the rest of the plan as a
+    call; records them as ``refuter._dense``; with ``keep`` False its states and free lists hold
+    only the last."""
     refuter.__dict__.pop("_xa_same", None)
     d = refuter.labdim
     dimv = refuter.dimv
@@ -937,6 +1033,27 @@ def _sym_plan(
                     return ("GN", l, fs, zs, [i for i in s.ns if i not in ms], xs)
         return None
 
+    def geoma(s: State) -> tuple[Any, ...] | None:
+        mens: dict[int, list[int]] = {}
+        for i in s.ns:
+            for v in dict.fromkeys(v for x in _legs(net, i) for v in vars_(s.texpr(x))):
+                mens.setdefault(v, []).append(i)
+        cvars = {v for nq, e in s.cs for v in vars_(e) if (_acoef(e, nq, v) or 0) % nq}
+        cvars |= {v for nq, e in s.cs for v in vars_(e) if _acoef(e, nq, v) is None}
+        for l in free:
+            ms = mens.get(l, [])
+            n = d(l)
+            if s.bound(l) or not ms or l in cvars or n <= 0 or m % n:
+                continue
+            if any(dimv(net.nodes[i].dim) != n for i in ms):
+                continue
+            zs = [i for i in ms if _zinert(refuter, s, net, i, n, l)]
+            fs = [i for i in ms if i not in zs]
+            xs = [_aleg(s, net, i, n, l) for i in fs]
+            if all(x is not None for x in xs):
+                return ("GA", l, fs, xs, zs)
+        return None
+
     def gphase(s: State) -> tuple[Any, ...] | None:
         mens: dict[int, list[int]] = {}
         for i in s.ns:
@@ -1083,12 +1200,16 @@ def _sym_plan(
             return ("GP", l, ms, [i for i in s.ns if i not in ms], cs_new, fs, zs1, gs, fx)
         return None
 
+    affine = not xbig and not pinned
     while free and len(steps) < MAX_SYM_STEPS:
         step = (
             delta(st, True) or delta(st, False, True) or geom(st) or xfold(st) or delta(st, False)
-        ) or (gphase(st) if _GP else None)
+        ) or (gphase(st) if _GP and not any(q[0] == "GA" for q in steps) else None)
         if step is None and xa:
             step = geomn(st)
+        if step is None and affine and all(q[0] in TREE_KINDS for q in steps):
+            step = geoma(st) if xa else None
+            same = same and (xa or geoma(st) is None)
         if step is None:
             same = same and geomn(st) is None
             break
@@ -1108,21 +1229,31 @@ def _sym_plan(
         if step[0] == "D":
             e = step[3]
             st = State(
-                [
-                    (l, lnorm(e, pu, psig)),
-                    *((a, lnorm(subst(v, l, e), pu, psig)) for a, v in st.bs),
-                ],
+                [(l, lnorm(e, pu, psig)), *_rebind(st.bs, l, e, pu, psig)],
                 list(st.ns),
-                [(nq, lnorm(subst(v, l, e), pu, psig)) for nq, v in st.cs],
+                _rebind(st.cs, l, e, pu, psig),
                 st.c,
             )
         elif step[0] == "GP":
             kept = [q for q in st.cs if l not in vars_(q[1])]
             st = State(list(st.bs), list(step[3]), [*kept, *step[4]], st.c * d(l) % p)
+        elif step[0] == "GA":
+            zero: Ex = ("c", 0)
+            asum: Ex = zero
+            for x in reversed(step[3]):
+                asum = ("add", x, asum)
+            st = State(
+                [(l, zero), *_rebind(st.bs, l, zero, pu, psig)],
+                list(st.ns),
+                [*_rebind(st.cs, l, zero, pu, psig), (d(l), lnorm(asum, pu, psig))],
+                st.c * d(l) % p,
+            )
         elif step[0] == "GN":
             fsum: Ex = ("c", 0)
             for x in reversed(step[5]):
                 fsum = ("add", x, fsum)
+            if any(q[0] == "GA" for q in steps):
+                fsum = lnorm(fsum, pu, psig)
             st = State(list(st.bs), list(step[4]), [*st.cs, (d(l), fsum)], st.c * d(l) % p)
         else:
             _, _, _, _, rest, x, z = step
@@ -1193,7 +1324,10 @@ def _sym_plan(
             steps.append(dstep)
             states.append(st)
             frees.append(list(free))
-    return _finish(refuter, net, sigma, st, states, frees, steps, free, xbig)
+    plan = _finish(refuter, net, sigma, st, states, frees, steps, free, xbig)
+    if plan.combos and any(q[0] == "GA" for q in steps):
+        raise NetUnsupported("an affine geometric step in a plan without a tree run")
+    return plan
 
 
 def _zsteps(
@@ -1288,9 +1422,9 @@ def _finish(
     dense = sum(math.prod(d(x) for x in sc) for sc in scopes)
     dense += sum(math.prod(d(x) for x in scope_of([e])) for _nq, e in st.cs)
     cap = refuter.__dict__.get("_dense_cap")
-    if cap is not None and dense > cap:
-        raise WorkCap
     refuter.__dict__["_dense"] = dense
+    if cap is not None and dense > cap:
+        raise WorkCap(partial(_finish, refuter, net, sigma, st, states, frees, steps, free, xbig))
     cscopes: list[tuple[int, ...]] = []
     leaves = []
     combos: dict[int, tuple[Ex, int, list[int]]] = {}
@@ -1616,19 +1750,32 @@ def _src_text(tag: str, src: tuple[Any, ...]) -> str:
     return f"(Src.cn ({src[1][0]}, {text(src[1][1])}))"
 
 
-def _tree_run(plan: Plan) -> tuple[list[str], list[int], list[int], int, int] | None:
+def _tree_run(
+    plan: Plan,
+) -> tuple[list[str], list[int], list[int], int, int, list[tuple[int, int, int]]] | None:
     """The leading delta, geometric and X-Fourier steps of ``plan`` as a tree run of
-    `sym_prun`: their Lean `RSt` texts, the node slots and constraint keys of the state after
-    them, the first key and the tree depth."""
+    `sym_prun`, in a plan with a step of `SHIFT_KINDS` the leading steps of `TREE_KINDS` as one
+    of `sym_prunA`: their Lean `RSt` texts, the node slots and constraint keys of the state after
+    them, the first key, the tree depth and the phase tables of `shOK`."""
     s0, net = plan.states[0], plan.net
-    stop = next((k for k, s in enumerate(plan.steps) if s[0] not in ("D", "G", "XF")), None)
+    shift = any(s[0] in SHIFT_KINDS for s in plan.steps)
+    kinds = TREE_KINDS if shift else ("D", "G", "XF")
+    stop = next((k for k, s in enumerate(plan.steps) if s[0] not in kinds), None)
     stop = len(plan.steps) if stop is None else stop
-    if net is None or stop < TREE_STEPS or s0.bs or s0.cs or s0.c != 1:
+    if net is None or (stop < TREE_STEPS and not shift) or s0.bs or s0.cs or s0.c != 1:
+        return None
+    end = plan.states[stop]
+    if stop == 0 or (shift and any(lnorm(e, (), {}) != e for _, e in end.cs)):
         return None
     slot = {i: j for j, i in enumerate(s0.ns)}
     labels = {x for i in s0.ns for x in _legs(net, i)} | set(plan.frees[0]) | set(net.bnd)
     first = max(labels) + 1
+    tabs: dict[tuple[int, int, int], None] = {}
     out: list[str] = []
+
+    def slots(ns: Sequence[int]) -> str:
+        return "[" + ", ".join(str(slot[i]) for i in reversed(ns)) + "]"
+
     for k, step in enumerate(plan.steps[:stop]):
         s, t = plan.states[k], plan.states[k + 1]
         if step[0] == "D":
@@ -1644,16 +1791,32 @@ def _tree_run(plan: Plan) -> tuple[list[str], list[int], list[int], int, int] | 
             continue
         if len(t.cs) != len(s.cs) + 1:
             return None
+        new_c = f"{t.cs[-1][0]} {first + len(s.cs)} {t.c}"
+        if step[0] in ("X", "XA"):
+            n, a = net.nodes[step[1]], step[3] if step[0] == "XA" else 0
+            tabs[(n.dim, n.ph, a)] = None
+            out.append(f".xa {slot[step[1]]} {a} {first + len(s.cs)} {t.c}")
+            continue
+        if step[0] == "GN":
+            _, l, fs, zs = step[:4]
+            for i in zs:
+                tabs[(net.nodes[i].dim, net.nodes[i].ph, 0)] = None
+            out.append(f".gn {l} {slots(fs)} {slots(zs)} {new_c}")
+            continue
+        if step[0] == "GA":
+            for i in step[4]:
+                tabs[(net.nodes[i].dim, net.nodes[i].ph, 0)] = None
+            out.append(f".ga {step[1]} {slots(step[2])} {slots(step[4])} {new_c}")
+            continue
         l, i1, i2 = step[1:4]
         kind = "xf" if step[0] == "XF" else "g"
-        out.append(f".{kind} {l} {slot[i1]} {slot[i2]} {t.cs[-1][0]} {first + len(s.cs)} {t.c}")
+        out.append(f".{kind} {l} {slot[i1]} {slot[i2]} {new_c}")
         if kind == "xf":
             (new,) = set(t.ns) - set(s.ns)
             slot[new] = slot[i1]
-    end = plan.states[stop]
     keys = [first + j for j in range(len(end.cs))]
     depth = max(first + len(keys), len(s0.ns)).bit_length()
-    return out, [slot[i] for i in end.ns], keys, first, depth
+    return out, [slot[i] for i in end.ns], keys, first, depth, list(tabs)
 
 
 def _relabel(e: Ex, ix: Mapping[int, int]) -> Ex:
@@ -1747,11 +1910,14 @@ def sym_decls(
     if (
         plan.combos
         or any(len(g) != 1 for g in plan.groups)
-        or any(len(f[1]) >= LEAF_GEN_MIN for f in plan.final[0])
+        or (
+            any(len(f[1]) >= LEAF_GEN_MIN for f in plan.final[0])
+            and not any(s[0] == "GA" for s in plan.steps)
+        )
     ):
         tree = None
     batches: dict[int, list[int]] = {}
-    if last >= BATCH_STATES and not pinned:
+    if (last >= BATCH_STATES or tree is not None) and not pinned:
         merged: list[tuple[int, int]] = [] if tree is None else [(0, len(tree[0]))]
         i0 = 0 if tree is None else len(tree[0])
         while i0 < last:
@@ -1881,14 +2047,19 @@ def sym_decls(
             f"sumR {dim} {tag}R{k} ({sv} {tag}s{k}) σ0 = sumR {dim} {tag}R{b} ({sv} {tag}s{b}) σ0"
         )
         if tree is not None and k == 0:
-            run_, slots, keys, first, depth = tree
+            run_, slots, keys, first, depth, tabs = tree
+            lemma, ta, tb = "sym_prun", "", ""
+            if any(s[0] in SHIFT_KINDS for s in plan.steps):
+                tl = ", ".join(map(str, tabs))
+                lemma, tb = "sym_prunA", "(by decide +kernel) "
+                ta = f"[{tl}] " if tabs else "([] : List (ℕ × ℕ × ℕ)) "
             out.append(f"def {tag}run : List RSt := [{', '.join(run_)}]")
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t0 [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
-                f"  sym_prun {shape} {M} Pt Ct {p} {w} hw (by norm_num) {first} {depth} {unbnd} "
+                f"  {lemma} {shape} {M} Pt Ct {p} {w} hw (by norm_num) {first} {depth} {unbnd} "
                 f"{tag}R0 {tag}s0.ns {tag}run {tag}R{b} {tag}s{b} {nat_list(slots)} "
-                f"{nat_list(keys)} σ0 {tag}hU (by decide +kernel)"
+                f"{nat_list(keys)} {ta}σ0 {tb}{tag}hU (by decide +kernel)"
             )
             links.append(f"({tag}t0 hw)")
         elif k in batches:

@@ -5163,7 +5163,8 @@ def mkS (B : PT LX) (ND : PT Node) (CT : PT (ℕ × ℕ)) (c : ℕ) : SSt :=
 theorem texpr_items (B : PT LX) (hB : B.Ord) (x : ℕ) : texpr B.items x = B.tx x := by
   rw [texpr, PT.blook_items B hB]; rfl
 
-/-- Tree invariants: `L` lists the nodes at each leg, legs are below `K`, constraint keys not. -/
+/-- Tree invariants: `L` lists the nodes at each leg, legs are below `K`, constraint keys not, a
+constraint's key names its expression. -/
 structure Rl (K : ℕ) (L : PT (List ℕ)) (B : PT LX) (O : PT (List ℕ)) (ND : PT Node)
     (CT : PT (ℕ × ℕ)) : Prop where
   ob : B.Ord
@@ -5171,6 +5172,8 @@ structure Rl (K : ℕ) (L : PT (List ℕ)) (B : PT LX) (O : PT (List ℕ)) (ND :
   oc : OcB B O
   leg : ∀ i n x, (i, n) ∈ ND.items → x ∈ nlegs n → x < K ∧ i ∈ L.oc x
   key : ∀ q ∈ CT.items, K ≤ q.2.2 ∧ ∃ a, B.look q.2.2 = some a
+  oq : CT.Ord
+  kq : ∀ q ∈ CT.items, q.1 = q.2.2
 
 /-- `sval` of two states with equal leg values, the same nodes and constraints up to order. -/
 theorem sval_ext (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
@@ -5281,7 +5284,8 @@ theorem dGo_spec {β : Type} (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × L
             | some a =>
               simp only [Option.getD_some]
               exact (LX.eval_update τ l _ a (hfree x a hb)).symm
-        refine ⟨B₁.set l e.nz, O₂, by rw [u1, a1], ⟨PT.ord_set _ _ _ u3, hR.on, ?_, hR.leg, ?_⟩, ?_⟩
+        refine ⟨B₁.set l e.nz, O₂, by rw [u1, a1], ⟨PT.ord_set _ _ _ u3, hR.on, ?_, hR.leg, ?_,
+          hR.oq, hR.kq⟩, ?_⟩
         · intro x a v hx hv
           rw [PT.look_set] at hx
           split_ifs at hx with hxl
@@ -5400,7 +5404,7 @@ theorem addC_spec (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     obtain ⟨_, a, ha⟩ := hR.key r hr
     unfold PT.tx
     rw [PT.look_set, if_neg fun h => by rw [h, hq] at ha; exact (nomatch ha)]
-  refine ⟨⟨hB', hR.on, ?_, hR.leg, ?_⟩, fun c τ => ?_⟩
+  refine ⟨⟨hB', hR.on, ?_, hR.leg, ?_, PT.ord_set _ _ _ hR.oq, fun r hr => ?_⟩, fun c τ => ?_⟩
   · intro x a v hx hv
     rw [PT.look_set] at hx
     split_ifs at hx with hxq
@@ -5415,6 +5419,9 @@ theorem addC_spec (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
       refine ⟨h3, a, ?_⟩
       rw [PT.look_set, if_neg fun h => by rw [h, hq] at ha; exact (nomatch ha)]
       exact ha
+  · rcases PT.key_set q (N, q) r CT hr with rfl | hr
+    · rfl
+    · exact hR.kq r hr
   · apply sval_ext
     · exact List.Perm.refl _
     · intro n hn x hx
@@ -5482,7 +5489,8 @@ theorem gstep_tree (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
   obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ := gChk_spec _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
   subst g3 g6
   have hR2 : Rl K L B O ((ND.del i₁).del i₂) CT := ⟨hR.ob, PT.ord_del _ _ (PT.ord_del _ _ hR.on),
-    hR.oc, fun i n x hi => hR.leg i n x (PT.key_del _ _ _ (PT.key_del _ _ _ hi)), hR.key⟩
+    hR.oc, fun i n x hi => hR.leg i n x (PT.key_del _ _ _ (PT.key_del _ _ _ hi)), hR.key, hR.oq,
+    hR.kq⟩
   obtain ⟨f1, f2⟩ := frK_spec K l L B O _ CT hR2 g11
   obtain ⟨a1, a2⟩ := addC_spec S M P C p w K L B O O' _ CT q (D l) (.add X Z) hR2 g9 g10 g7 o1 o2
   refine ⟨a1, fun τ => ?_⟩
@@ -5532,9 +5540,10 @@ theorem xfstep_tree (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) 
   obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ := gChk_spec _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
   subst g3 g6
   have hR2 : Rl K L B O ((ND.del i₁).del i₂) CT := ⟨hR.ob, PT.ord_del _ _ (PT.ord_del _ _ hR.on),
-    hR.oc, fun i n x hi => hR.leg i n x (PT.key_del _ _ _ (PT.key_del _ _ _ hi)), hR.key⟩
+    hR.oc, fun i n x hi => hR.leg i n x (PT.key_del _ _ _ (PT.key_del _ _ _ hi)), hR.key, hR.oq,
+    hR.kq⟩
   have hR3 : Rl K L B O (((ND.del i₁).del i₂).set i₁ ⟨.Z, [a], [], dim, ph⟩) CT := by
-    refine ⟨hR.ob, PT.ord_set _ _ _ hR2.on, hR.oc, fun i n x hi hx => ?_, hR.key⟩
+    refine ⟨hR.ob, PT.ord_set _ _ _ hR2.on, hR.oc, fun i n x hi hx => ?_, hR.key, hR.oq, hR.kq⟩
     rcases PT.key_set _ _ _ _ hi with h' | hi
     · simp only [Prod.mk.injEq] at h'
       obtain ⟨rfl, rfl⟩ := h'
@@ -5580,15 +5589,771 @@ theorem xfstep_tree (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) 
     · simpa using g4
     · simp [g5]
 
+/-! ### X steps and geometric steps over several boxes on trees -/
+
+/-- Every phase table of `A`, a dimension index, a phase index and `a`, is that of `xOKa`. -/
+def shOK (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (A : List (ℕ × ℕ × ℕ)) : Bool :=
+  A.all fun r => Nat.blt 0 (S.dimv r.1) && Nat.beq (Nat.mod M (S.dimv r.1)) 0 &&
+    (List.range (S.dimv r.1)).all fun k =>
+      Nat.beq (P r.2.1 k).1 (M / S.dimv r.1 * (r.2.2 * k % S.dimv r.1))
+
+/-- Membership in `A`. -/
+def shB (d ph a : ℕ) : List (ℕ × ℕ × ℕ) → Bool
+  | [] => false
+  | r :: A => (Nat.beq r.1 d && Nat.beq r.2.1 ph && Nat.beq r.2.2 a) || shB d ph a A
+
+theorem shB_mem (d ph a : ℕ) : ∀ A : List (ℕ × ℕ × ℕ), shB d ph a A = true → (d, ph, a) ∈ A
+  | [], h => by simp [shB] at h
+  | (d', ph', a') :: A, h => by
+    simp only [shB, Bool.or_eq_true, Bool.and_eq_true, Nat.beq_eq] at h
+    rcases h with ⟨⟨rfl, rfl⟩, rfl⟩ | h
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (shB_mem d ph a A h)
+
+theorem shOK_spec (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (A : List (ℕ × ℕ × ℕ))
+    (h : shOK S M P A = true) (d ph a : ℕ) (hm : shB d ph a A = true) :
+    0 < S.dimv d ∧ M % S.dimv d = 0 ∧
+      ∀ k < S.dimv d, (P ph k).1 = M / S.dimv d * (a * k % S.dimv d) := by
+  simp only [shOK, List.all_eq_true, Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq,
+    List.mem_range] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h _ (shB_mem d ph a A hm)
+  exact ⟨h1, h2, h3⟩
+
+theorem xexpr_locB (B : PT LX) (hB : B.Ord) (d : ℕ) (n : Node) :
+    xexpr (locB B n) d n = xexpr B.items d n := by
+  have h : ∀ x ∈ nlegs n, texpr (locB B n) x = texpr B.items x := fun x hx => by
+    rw [texpr_locB B n x hx, texpr_items B hB]
+  unfold xexpr
+  congr 2
+  · exact List.map_congr_left fun x hx => h x (by simp [nlegs, hx])
+  · exact List.map_congr_left fun x hx => by rw [h x (by simp [nlegs, hx])]
+
+/-- An X step on trees: the node at `i` replaced by its constraint. -/
+theorem xastep_tree (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M)
+    (K : ℕ) (L : PT (List ℕ)) (B : PT LX) (O O' : PT (List ℕ)) (ND : PT Node) (CT : PT (ℕ × ℕ))
+    (A : List (ℕ × ℕ × ℕ)) (hA : shOK S M P A = true) (i a q c c' : ℕ) (n : Node) (E : LX)
+    (hR : Rl K L B O ND CT) (h1 : ND.look i = some n) (hk : n.kind = .X)
+    (hm : shB n.dim n.ph a A = true) (hc : c * S.dimv n.dim % p = c') (hK : K ≤ q)
+    (hq : B.look q = none) (hq' : CT.look q = none)
+    (hE : E = (LX.add (xexpr (locB B n) (S.dimv n.dim) n) (.c a)).nz)
+    (o1 : ∀ v ∈ E.vars, q ∈ O'.oc v) (o2 : ∀ v y, y ∈ O.oc v → y ∈ O'.oc v) :
+    Rl K L (B.set q E) O' (ND.del i) (CT.set q (S.dimv n.dim, q)) ∧ ∀ τ,
+      sval S M P C p w (mkS B ND CT c) τ =
+        sval S M P C p w (mkS (B.set q E) (ND.del i) (CT.set q (S.dimv n.dim, q)) c') τ := by
+  subst hc
+  obtain ⟨g1, g2, g3⟩ := shOK_spec S M P A hA _ _ _ hm
+  have hR2 : Rl K L B O (ND.del i) CT := ⟨hR.ob, PT.ord_del _ _ hR.on, hR.oc,
+    fun j m x hj => hR.leg j m x (PT.key_del _ _ _ hj), hR.key, hR.oq, hR.kq⟩
+  obtain ⟨a1, a2⟩ := addC_spec S M P C p w K L B O O' _ CT q (S.dimv n.dim) E hR2 hq hq' hK o1 o2
+  refine ⟨a1, fun τ => ?_⟩
+  rw [a2, xstepA_pt S M P C p w hw hM (mkS B ND CT c) n ((ND.del i).items.map Prod.snd) a ?_ τ]
+  · apply sval_ext
+    · exact List.Perm.refl _
+    · intro m _ x _; rfl
+    · refine List.Perm.of_eq ?_
+      simp only [xapplyA, mkS, List.map_append, List.map_cons, List.map_nil]
+      congr 2
+      simp only [cval, hE, LX.nz_eval, LX.eval, xexpr_locB B hR.ob]
+      rfl
+    · rfl
+  · simp only [xOKa, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.isPerm_iff,
+      List.all_eq_true, List.mem_range]
+    exact ⟨⟨⟨⟨hk, g1⟩, g2⟩, g3⟩, (PT.items_del i n ND h1).map Prod.snd⟩
+
+/-- The nodes at the slots `is` and the tree without them. -/
+def takeN {β : Type} (z : β) : List ℕ → PT Node → List Node → (List Node → PT Node → β) → β
+  | [], ND, ns, k => k ns ND
+  | i :: is, ND, ns, k =>
+    match ND.look i with
+    | none => z
+    | some n => (ND.del i).seq fun ND' => takeN z is ND' (n :: ns) k
+
+theorem takeN_spec {β : Type} (z : β) (k : List Node → PT Node → β) : ∀ (is : List ℕ)
+    (ND : PT Node) (ns : List Node), takeN z is ND ns k ≠ z → ND.Ord →
+    ∃ ns' ND', takeN z is ND ns k = k ns' ND' ∧ ND'.Ord ∧ (∀ r ∈ ND'.items, r ∈ ND.items) ∧
+      (ns ++ ND.items.map Prod.snd).Perm (ns' ++ ND'.items.map Prod.snd)
+  | [], ND, ns, _, ho => ⟨ns, ND, rfl, ho, fun _ h => h, List.Perm.refl _⟩
+  | i :: is, ND, ns, h, ho => by
+    simp only [takeN] at h ⊢
+    cases hn : ND.look i with
+    | none => rw [hn] at h; exact absurd rfl h
+    | some n =>
+      rw [hn] at h
+      simp only [PT.seq_eq] at h ⊢
+      obtain ⟨ns', ND', e1, e2, e3, e4⟩ := takeN_spec z k is _ (n :: ns) h (PT.ord_del i ND ho)
+      refine ⟨ns', ND', e1, e2, fun r hr => PT.key_del _ _ _ (e3 r hr), List.Perm.trans ?_ e4⟩
+      refine (((PT.items_del i n ND hn).map Prod.snd).append_left ns).trans ?_
+      exact List.perm_middle
+
+/-- The other legs of the Fourier boxes `ns` of dimension `N` on `l`. -/
+def flegsB (S : Shape) (B : PT LX) (l N : ℕ) : List Node → Option (List LX)
+  | [] => some []
+  | n :: ns =>
+    match fleg (locB B n) l n, flegsB S B l N ns with
+    | some X, some Xs => bif Nat.beq (S.dimv n.dim) N then some (X :: Xs) else none
+    | _, _ => none
+
+theorem flegsB_spec (S : Shape) (B : PT LX) (hB : B.Ord) (l N : ℕ) : ∀ (ns : List Node)
+    (Xs : List LX), flegsB S B l N ns = some Xs →
+      ns.map (fleg B.items l) = Xs.map some ∧ ∀ n ∈ ns, S.dimv n.dim = N
+  | [], Xs, h => by simp only [flegsB, Option.some.injEq] at h; subst h; simp
+  | n :: ns, Xs, h => by
+    simp only [flegsB] at h
+    cases h1 : fleg (locB B n) l n with
+    | none => rw [h1] at h; exact (nomatch h)
+    | some X =>
+      cases h2 : flegsB S B l N ns with
+      | none => rw [h1, h2] at h; exact (nomatch h)
+      | some Ys =>
+        rw [h1, h2] at h
+        simp only at h
+        cases h3 : Nat.beq (S.dimv n.dim) N with
+        | false => rw [h3] at h; exact (nomatch h)
+        | true =>
+          rw [h3] at h
+          simp only [Bool.cond_true, Option.some.injEq] at h
+          subst h
+          obtain ⟨i1, i2⟩ := flegsB_spec S B hB l N ns Ys h2
+          rw [fleg_locB B hB] at h1
+          refine ⟨by simp [h1, i1], fun m hm => ?_⟩
+          rcases List.mem_cons.1 hm with rfl | hm
+          · exact Nat.eq_of_beq_eq_true h3
+          · exact i2 m hm
+
+/-- A Z spider of zero phases with every leg read as `l`. -/
+def zdead (S : Shape) (B : PT LX) (A : List (ℕ × ℕ × ℕ)) (l N : ℕ) (n : Node) : Bool :=
+  decide (n.kind = .Z) && Nat.beq (S.dimv n.dim) N && !(nlegs n).isEmpty &&
+    (nlegs n).all (fun x => (B.tx x).eqb (.v l)) && shB n.dim n.ph 0 A
+
+/-- A geometric step over several Fourier boxes on trees. -/
+theorem gnstep_tree (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M) (D : ℕ → ℕ)
+    (K : ℕ) (L : PT (List ℕ)) (B : PT LX) (O O' : PT (List ℕ)) (ND ND' : PT Node)
+    (CT : PT (ℕ × ℕ)) (A : List (ℕ × ℕ × ℕ)) (hA : shOK S M P A = true)
+    (l N q c c' : ℕ) (fs zs : List Node) (Xs : List LX) (E : LX)
+    (hR : Rl K L B O ND CT) (ho : ND'.Ord) (hs : ∀ r ∈ ND'.items, r ∈ ND.items)
+    (hp : (ND.items.map Prod.snd).Perm (fs ++ zs ++ ND'.items.map Prod.snd))
+    (hX : flegsB S B l N fs = some Xs) (hZ : zs.all (zdead S B A l N) = true)
+    (h : gChk M p D K L B O ND' CT l N N N q c c' = true) (hE : E = (fsum Xs).nz)
+    (o1 : ∀ v ∈ E.vars, q ∈ O'.oc v) (o2 : ∀ v y, y ∈ O.oc v → y ∈ O'.oc v) :
+    Rl K L (B.set q E) O' ND' (CT.set q (N, q)) ∧ ∀ τ,
+      ∑ j ∈ range (D l), sval S M P C p w (mkS B ND CT c) (Function.update τ l j) =
+        sval S M P C p w (mkS (B.set q E) ND' (CT.set q (N, q)) c') τ := by
+  obtain ⟨_, _, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ :=
+    gChk_spec _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+  subst g3 g6
+  have hR2 : Rl K L B O ND' CT := ⟨hR.ob, ho, hR.oc, fun i n x hi => hR.leg i n x (hs _ hi), hR.key,
+    hR.oq, hR.kq⟩
+  obtain ⟨f1, f2⟩ := frK_spec K l L B O _ CT hR2 g11
+  obtain ⟨a1, a2⟩ := addC_spec S M P C p w K L B O O' _ CT q (D l) E hR2 g9 g10 g7 o1 o2
+  obtain ⟨x1, x2⟩ := flegsB_spec S B hR.ob l (D l) fs Xs hX
+  refine ⟨a1, fun τ => ?_⟩
+  rw [a2, gstepn_pt S M P C p w hw hM D [l] (mkS B ND CT c) l fs zs (ND'.items.map Prod.snd) Xs
+    ?_ τ]
+  · apply sval_ext
+    · exact List.Perm.refl _
+    · intro m _ x _; rfl
+    · refine List.Perm.of_eq ?_
+      simp only [gapplyn, mkS, List.map_append, List.map_cons, List.map_nil]
+      congr 2
+      simp only [cval, hE, LX.nz_eval]
+    · rfl
+  · have hn : nfree B.items l (ND'.items.map Prod.snd) = true := by
+      refine nfree_items B hR.ob l g8 _ fun n hn x hx => ?_
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hn
+      exact f1 r hr x hx
+    have hc : (mkS B ND CT c).cs.all (fun r => !r.2.vars.contains l) = true := by
+      simp only [mkS, List.all_map, List.all_eq_true]
+      intro r hr
+      simpa using f2 r hr
+    have hb : blook B.items l = none := by rw [PT.blook_items B hR.ob, g8]
+    have hz : zs.all (ztriv S P D (mkS B ND CT c).bs l) = true := by
+      rw [List.all_eq_true] at hZ ⊢
+      intro n hn
+      have hz := hZ n hn
+      simp only [zdead, Bool.and_eq_true, decide_eq_true_eq, Nat.beq_eq, List.all_eq_true] at hz
+      obtain ⟨⟨⟨⟨z1, z2⟩, z3⟩, z4⟩, z5⟩ := hz
+      obtain ⟨_, _, y3⟩ := shOK_spec S M P A hA _ _ _ z5
+      simp only [ztriv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range]
+      refine ⟨⟨⟨⟨z1, z2⟩, z3⟩, fun x hx => ?_⟩, fun k hk => ?_⟩
+      · rw [mkS, texpr_items B hR.ob, LX.eqb_eq _ _ (z4 x hx)]
+      · rw [y3 k (by rw [z2]; exact hk)]; simp
+    simp only [gOKn, Bool.and_eq_true]
+    refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hz⟩, hn⟩, hc⟩
+    · simp
+    · simp [mkS, hb]
+    · simp [mkS, x1]
+    · simpa using x2
+    · simpa using g4
+    · simp [g5]
+    · rw [List.isPerm_iff]; exact hp
+
+/-! ### Affine geometric steps on trees -/
+
+/-- `q` with `e` at `l = j` congruent mod `N` to `e` at `l = 0` plus `q * j`. -/
+def LX.lcf (N l : ℕ) : LX → Option ℕ
+  | .v x => some (bif Nat.beq x l then 1 else 0)
+  | .c _ => some 0
+  | .add a b =>
+    match a.lcf N l, b.lcf N l with
+    | some x, some y => some (x + y)
+    | _, _ => none
+  | .mul k a =>
+    match a.lcf N l with
+    | some x => some (k * x)
+    | none => none
+  | .mod a k => bif Nat.beq (Nat.mod k N) 0 then a.lcf N l else none
+  | .neg a k => bif Nat.beq (Nat.mod k N) 0 && Nat.blt 0 k then
+      match a.lcf N l with
+      | some x => some ((N - 1) * x)
+      | none => none
+    else none
+  | .div _ _ => none
+
+theorem mod_castN (N k a : ℕ) (h : k % N = 0) : ((a % k : ℕ) : ZMod N) = a := by
+  rw [ZMod.natCast_eq_natCast_iff]
+  exact Nat.mod_mod_of_dvd a (Nat.dvd_of_mod_eq_zero h)
+
+theorem negN_castN (N k a : ℕ) (h : k % N = 0) (hk : 0 < k) :
+    ((negN k a : ℕ) : ZMod N) = -(a : ZMod N) := by
+  have h0 : ((k : ℕ) : ZMod N) = 0 := (ZMod.natCast_eq_zero_iff _ _).2 (Nat.dvd_of_mod_eq_zero h)
+  rw [negN, mod_castN N k _ h, Nat.cast_sub (Nat.mod_lt _ hk).le, h0, mod_castN N k _ h, zero_sub]
+
+theorem LX.lcf_eval (N l : ℕ) (hN : 0 < N) (τ : ℕ → ℕ) (j : ℕ) : ∀ (e : LX) (q : ℕ),
+    e.lcf N l = some q → ((e.eval (Function.update τ l j) : ℕ) : ZMod N) =
+      (e.eval (Function.update τ l 0) : ℕ) + (q : ZMod N) * j
+  | .v x, q, h => by
+    simp only [LX.lcf, Option.some.injEq] at h
+    subst h
+    by_cases hx : x = l
+    · subst hx; simp [LX.eval]
+    · have : Nat.beq x l = false := by
+        cases h : Nat.beq x l with
+        | false => rfl
+        | true => exact absurd (Nat.eq_of_beq_eq_true h) hx
+      simp [LX.eval, hx, this]
+  | .c k, q, h => by simp only [LX.lcf, Option.some.injEq] at h; subst h; simp [LX.eval]
+  | .add a b, q, h => by
+    simp only [LX.lcf] at h
+    split at h
+    · rename_i x y ha hb
+      simp only [Option.some.injEq] at h
+      subst h
+      simp only [LX.eval, Nat.cast_add, lcf_eval N l hN τ j a x ha, lcf_eval N l hN τ j b y hb]
+      ring
+    · exact (nomatch h)
+  | .mul k a, q, h => by
+    simp only [LX.lcf] at h
+    split at h
+    · rename_i x ha
+      simp only [Option.some.injEq] at h
+      subst h
+      simp only [LX.eval, Nat.cast_mul, lcf_eval N l hN τ j a x ha]
+      ring
+    · exact (nomatch h)
+  | .mod a k, q, h => by
+    simp only [LX.lcf] at h
+    cases hk : Nat.beq (Nat.mod k N) 0 with
+    | false => rw [hk] at h; exact (nomatch h)
+    | true =>
+      rw [hk] at h
+      have hk' : k % N = 0 := Nat.eq_of_beq_eq_true hk
+      simp only [LX.eval, mod_castN N k _ hk']
+      exact lcf_eval N l hN τ j a q h
+  | .neg a k, q, h => by
+    simp only [LX.lcf] at h
+    cases hk : (Nat.beq (Nat.mod k N) 0 && Nat.blt 0 k) with
+    | false => rw [hk] at h; exact (nomatch h)
+    | true =>
+      rw [hk] at h
+      simp only [Bool.cond_true] at h
+      rw [Bool.and_eq_true] at hk
+      have hk' : k % N = 0 := Nat.eq_of_beq_eq_true hk.1
+      have hk0 : 0 < k := by simpa [Nat.blt_eq] using hk.2
+      split at h
+      · rename_i x ha
+        simp only [Option.some.injEq] at h
+        subst h
+        have hN1 : ((N - 1 : ℕ) : ZMod N) = -1 := by
+          rw [Nat.cast_sub hN, ZMod.natCast_self]; simp
+        simp only [LX.eval, negN_castN N k _ hk' hk0, lcf_eval N l hN τ j a x ha, Nat.cast_mul, hN1]
+        ring
+      · exact (nomatch h)
+  | .div _ _, _, h => by simp [LX.lcf] at h
+
+/-- `X` with the Fourier box `n` at `l = j` its value at `l = 0` times `u ^ (j * X)`: one leg
+free of `l`, the other affine in it mod `N`. -/
+def aleg (bs : List (ℕ × LX)) (N l : ℕ) (n : Node) : Option LX :=
+  match n.kind, n.outs, n.ins with
+  | .F, [o], [i] =>
+    bif !(texpr bs o).rd l then
+      match (texpr bs i).lcf N l with
+      | some q => some (.mul (q % N) (texpr bs o))
+      | none => none
+    else bif !(texpr bs i).rd l then
+      match (texpr bs o).lcf N l with
+      | some q => some (.mul (q % N) (texpr bs i))
+      | none => none
+    else none
+  | _, _, _ => none
+
+theorem pow_castN {p : ℕ} (u : ZMod p) (N a b : ℕ) (hu : u ^ N = 1)
+    (h : ((a : ℕ) : ZMod N) = (b : ℕ)) : u ^ a = u ^ b := by
+  rw [ZMod.natCast_eq_natCast_iff] at h
+  rw [← pow_mod_root u N a hu, ← pow_mod_root u N b hu, h]
+
+theorem aleg_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (bs : List (ℕ × LX)) (N l : ℕ) (hN : 0 < N) (hu : ((w : ZMod p) ^ (M / N)) ^ N = 1) (n : Node)
+    (X : LX) (h : aleg bs N l n = some X) (hd : S.dimv n.dim = N) (τ : ℕ → ℕ) (j : ℕ) :
+    l ∉ X.vars ∧ tmv p w (valW S M P C (tval bs (Function.update τ l j)) n) =
+      tmv p w (valW S M P C (tval bs (Function.update τ l 0)) n) *
+        ((w : ZMod p) ^ (M / N)) ^ (j * X.eval τ) := by
+  obtain ⟨kind, outs, ins, dim, ph⟩ := n
+  simp only at hd
+  cases kind <;> try (simp [aleg] at h; done)
+  rcases outs with _ | ⟨o, _ | ⟨_, _⟩⟩ <;> rcases ins with _ | ⟨i, _ | ⟨_, _⟩⟩ <;>
+    try (simp [aleg] at h; done)
+  unfold aleg at h
+  dsimp only at h
+  have key : ∀ (a b : LX) (q : ℕ), l ∉ a.vars → b.lcf N l = some q →
+      ((w : ZMod p) ^ (M / N)) ^ (a.eval τ * b.eval (Function.update τ l j)) =
+        ((w : ZMod p) ^ (M / N)) ^ (a.eval τ * b.eval (Function.update τ l 0)) *
+          ((w : ZMod p) ^ (M / N)) ^ (j * (LX.mul (q % N) a).eval τ) := by
+    intro a b q _ hb
+    rw [← pow_add]
+    apply pow_castN _ N _ _ hu
+    push_cast
+    rw [LX.lcf_eval N l hN τ j b q hb]
+    simp only [LX.eval, Nat.cast_mul, ZMod.natCast_mod]
+    ring
+  have e : ∀ a b : ℕ, (w : ZMod p) ^ (M / N * (a * b)) = ((w : ZMod p) ^ (M / N)) ^ (a * b) :=
+    fun a b => pow_mul _ _ _
+  rw [valF_eq, valF_eq, hd, e, e]
+  simp only [tval]
+  cases h1 : (!(texpr bs o).rd l) with
+  | true =>
+    rw [h1] at h
+    simp only [Bool.cond_true] at h
+    have h1' := (LX.rd_not _ _).1 h1
+    split at h
+    · rename_i q hq
+      simp only [Option.some.injEq] at h
+      subst h
+      refine ⟨by simpa [LX.vars] using h1', ?_⟩
+      rw [LX.eval_update τ l j _ h1', LX.eval_update τ l 0 _ h1']
+      exact key _ _ q h1' hq
+    · exact (nomatch h)
+  | false =>
+    rw [h1] at h
+    simp only [Bool.cond_false] at h
+    cases h2 : (!(texpr bs i).rd l) with
+    | false => rw [h2] at h; exact (nomatch h)
+    | true =>
+      rw [h2] at h
+      simp only [Bool.cond_true] at h
+      have h2' := (LX.rd_not _ _).1 h2
+      split at h
+      · rename_i q hq
+        simp only [Option.some.injEq] at h
+        subst h
+        refine ⟨by simpa [LX.vars] using h2', ?_⟩
+        rw [LX.eval_update τ l j _ h2', LX.eval_update τ l 0 _ h2', mul_comm _ ((texpr bs i).eval τ),
+          mul_comm _ ((texpr bs i).eval τ)]
+        exact key _ _ q h2' hq
+      · exact (nomatch h)
+
+/-- The expressions of `aleg` of the boxes `ns` of dimension `N`. -/
+def alegsB (S : Shape) (B : PT LX) (l N : ℕ) : List Node → Option (List LX)
+  | [] => some []
+  | n :: ns =>
+    match aleg (locB B n) N l n, alegsB S B l N ns with
+    | some X, some Xs => bif Nat.beq (S.dimv n.dim) N then some (X :: Xs) else none
+    | _, _ => none
+
+theorem alegsB_spec (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (B : PT LX) (hB : B.Ord) (l N : ℕ) (hN : 0 < N) (hu : ((w : ZMod p) ^ (M / N)) ^ N = 1)
+    (τ : ℕ → ℕ) (j : ℕ) : ∀ (ns : List Node) (Xs : List LX), alegsB S B l N ns = some Xs →
+      (ns.map fun n => tmv p w (valW S M P C (tval B.items (Function.update τ l j)) n)).prod =
+        (ns.map fun n => tmv p w (valW S M P C (tval B.items (Function.update τ l 0)) n)).prod *
+          ((w : ZMod p) ^ (M / N)) ^ (j * (fsum Xs).eval τ)
+  | [], Xs, h => by simp only [alegsB, Option.some.injEq] at h; subst h; simp [fsum, LX.eval]
+  | n :: ns, Xs, h => by
+    simp only [alegsB] at h
+    cases h1 : aleg (locB B n) N l n with
+    | none => rw [h1] at h; exact (nomatch h)
+    | some X =>
+      cases h2 : alegsB S B l N ns with
+      | none => rw [h1, h2] at h; exact (nomatch h)
+      | some Ys =>
+        rw [h1, h2] at h
+        simp only at h
+        cases h3 : Nat.beq (S.dimv n.dim) N with
+        | false => rw [h3] at h; exact (nomatch h)
+        | true =>
+          rw [h3] at h
+          simp only [Bool.cond_true, Option.some.injEq] at h
+          subst h
+          have hv : ∀ ρ, valW S M P C (tval (locB B n) ρ) n = valW S M P C (tval B.items ρ) n :=
+            fun ρ => valW_congr S M P C n _ _ fun x hx => by
+              rw [tval, tval, texpr_locB B n x hx, texpr_items B hB]
+          have h4 := (aleg_val S M P C p w _ N l hN hu n X h1 (Nat.eq_of_beq_eq_true h3) τ j).2
+          rw [hv, hv] at h4
+          rw [List.map_cons, List.prod_cons, List.map_cons, List.prod_cons, h4,
+            alegsB_spec S M P C p w B hB l N hN hu τ j ns Ys h2]
+          simp only [fsum, LX.eval, mul_add, pow_add]
+          ring
+
+/-- The constraint at the key `x`, if any, with the expression `a`, does not change with `l`. -/
+def conK (l : ℕ) (CT : PT (ℕ × ℕ)) (x : ℕ) (a : LX) : Bool :=
+  match CT.look x with
+  | none => true
+  | some r =>
+    match a.lcf r.1 l with
+    | none => false
+    | some c => Nat.blt 0 r.1 && Nat.beq (Nat.mod c r.1) 0
+
+/-- `frK` with constraints that read `l` without changing with it. -/
+def frA (K l : ℕ) (L : PT (List ℕ)) (B : PT LX) (ND : PT Node) (CT : PT (ℕ × ℕ))
+    (xs : List ℕ) : Bool :=
+  xs.all fun x =>
+    match B.look x with
+    | none => deadN K L ND x
+    | some a => !a.rd l || deadN K L ND x || (Nat.ble K x && conK l CT x a)
+
+theorem frA_spec (p K l : ℕ) (L : PT (List ℕ)) (B : PT LX) (O : PT (List ℕ)) (ND : PT Node)
+    (CT : PT (ℕ × ℕ)) (hR : Rl K L B O ND CT) (h : frA K l L B ND CT (l :: O.oc l) = true) :
+    (∀ q ∈ ND.items, ∀ x ∈ nlegs q.2, l ∉ (B.tx x).vars) ∧
+      ∀ q ∈ CT.items, ∀ (τ : ℕ → ℕ) (j : ℕ), cval p (q.2.1, B.tx q.2.2) (Function.update τ l j) =
+        cval p (q.2.1, B.tx q.2.2) (Function.update τ l 0) := by
+  have dead : ∀ x, l ∈ (B.tx x).vars → deadN K L ND x = true ∨
+      (K ≤ x ∧ conK l CT x (B.tx x) = true) := by
+    intro x hx
+    unfold PT.tx at hx ⊢
+    cases hb : B.look x with
+    | none =>
+      rw [hb] at hx
+      simp only [Option.getD_none, LX.vars, List.mem_singleton] at hx
+      have := List.all_eq_true.1 h x (by simp [hx])
+      rw [hb] at this
+      exact Or.inl this
+    | some a =>
+      rw [hb] at hx
+      have := List.all_eq_true.1 h x (List.mem_cons_of_mem _ (hR.oc x a l hb hx))
+      rw [hb] at this
+      simp only [(LX.rd_iff l a).2 hx, Bool.not_true, Bool.false_or, Bool.or_eq_true,
+        Bool.and_eq_true, PT.bleE, decide_eq_true_eq] at this
+      exact this
+  constructor
+  · intro q hq x hx hl
+    have hxK := hR.leg q.1 q.2 x hq hx
+    rcases dead x hl with h1 | ⟨h1, _⟩
+    · simp only [deadN, Bool.and_eq_true, List.all_eq_true] at h1
+      have h2 := h1.2 q.1 hxK.2
+      rw [PT.look_of_mem q.1 q.2 ND hR.on hq] at h2
+      exact Bool.noConfusion h2
+    · exact absurd hxK.1 (Nat.not_lt.2 h1)
+  · intro q hq τ j
+    by_cases hl : l ∈ (B.tx q.2.2).vars
+    · rcases dead _ hl with h1 | ⟨_, h1⟩
+      · simp only [deadN, Bool.and_eq_true] at h1
+        have h2 : q.2.2 < K := by simpa [Nat.blt_eq] using h1.1
+        exact absurd h2 (Nat.not_lt.2 (hR.key q hq).1)
+      · have h2 : CT.look q.2.2 = some q.2 := by
+          rw [← hR.kq q hq]; exact PT.look_of_mem q.1 q.2 CT hR.oq hq
+        rw [conK, h2] at h1
+        simp only at h1
+        split at h1
+        · exact Bool.noConfusion h1
+        · rename_i c hc
+          simp only [Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq] at h1
+          have h3 := LX.lcf_eval q.2.1 l h1.1 τ j _ c hc
+          rw [(ZMod.natCast_eq_zero_iff c q.2.1).2 (Nat.dvd_of_mod_eq_zero h1.2), zero_mul,
+            add_zero] at h3
+          have h4 : q.2.1 ∣ (B.tx q.2.2).eval (Function.update τ l j) ↔
+              q.2.1 ∣ (B.tx q.2.2).eval (Function.update τ l 0) := by
+            rw [← ZMod.natCast_eq_zero_iff, ← ZMod.natCast_eq_zero_iff, h3]
+          simp only [cval, h4]
+    · simp only [cval, LX.eval_update τ l _ _ hl]
+
+/-- `gChk` of an affine geometric step. -/
+def gChkA (M p : ℕ) (D : ℕ → ℕ) (K : ℕ) (L : PT (List ℕ)) (B : PT LX) (O : PT (List ℕ))
+    (ND : PT Node) (CT : PT (ℕ × ℕ)) (l N q c c' : ℕ) : Bool :=
+  Nat.beq (D l) N && Nat.blt 0 N && Nat.beq (Nat.mod M N) 0 &&
+    Nat.beq (Nat.mod (Nat.mul c N) p) c' && Nat.ble K q && (B.look l).isNone &&
+    (CT.look q).isNone && frA K l L B ND CT (l :: O.oc l)
+
+theorem gChkA_spec (M p : ℕ) (D : ℕ → ℕ) (K : ℕ) (L : PT (List ℕ)) (B : PT LX) (O : PT (List ℕ))
+    (ND : PT Node) (CT : PT (ℕ × ℕ)) (l N q c c' : ℕ)
+    (h : gChkA M p D K L B O ND CT l N q c c' = true) :
+    D l = N ∧ 0 < D l ∧ M % D l = 0 ∧ c * D l % p = c' ∧ K ≤ q ∧
+      B.look l = none ∧ CT.look q = none ∧ frA K l L B ND CT (l :: O.oc l) = true := by
+  simp only [gChkA, Bool.and_eq_true, PT.beqE, PT.bleE, decide_eq_true_eq, Nat.blt_eq,
+    Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨h3, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h10⟩, h11⟩ := h
+  subst h3
+  exact ⟨rfl, h4, h5, h6, h7, h8, h10, h11⟩
+
+/-- The value of `e` is below `N` at every value of `l` below `N`. -/
+def redB (N l : ℕ) : LX → Bool
+  | .v x => Nat.beq x l
+  | .c k => Nat.blt k N
+  | .mod _ k => Nat.beq k N
+  | .neg _ k => Nat.beq k N
+  | _ => false
+
+theorem redB_lt (N l : ℕ) (hN : 0 < N) (τ : ℕ → ℕ) (j : ℕ) (hj : j < N) : ∀ e : LX,
+    redB N l e = true → e.eval (Function.update τ l j) < N
+  | .v x, h => by
+    have hx : x = l := Nat.eq_of_beq_eq_true h
+    subst hx; simpa [LX.eval] using hj
+  | .c k, h => by simpa [redB, Nat.blt_eq, LX.eval] using h
+  | .mod a k, h => by
+    have hx : k = N := Nat.eq_of_beq_eq_true h
+    subst hx; exact Nat.mod_lt _ hN
+  | .neg a k, h => by
+    have hx : k = N := Nat.eq_of_beq_eq_true h
+    subst hx; exact Nat.mod_lt _ hN
+  | .add _ _, h | .mul _ _, h | .div _ _, h => by simp [redB] at h
+
+/-- A Z spider of zero phases whose legs, all below `N`, move alike with `l`. -/
+def zinB (S : Shape) (B : PT LX) (A : List (ℕ × ℕ × ℕ)) (l N : ℕ) (n : Node) : Bool :=
+  decide (n.kind = .Z) && Nat.beq (S.dimv n.dim) N && shB n.dim n.ph 0 A &&
+    match nlegs n with
+    | [] => false
+    | x :: xs =>
+      match (B.tx x).lcf N l with
+      | none => false
+      | some q => (x :: xs).all fun y => redB N l (B.tx y) &&
+          match (B.tx y).lcf N l with
+          | none => false
+          | some r => Nat.beq (Nat.mod r N) (Nat.mod q N)
+
+theorem zinB_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (B : PT LX) (hB : B.Ord) (A : List (ℕ × ℕ × ℕ)) (hA : shOK S M P A = true) (l N : ℕ)
+    (hN : 0 < N) (n : Node) (h : zinB S B A l N n = true) (τ : ℕ → ℕ) (j : ℕ) (hj : j < N) :
+    tmv p w (valW S M P C (tval B.items (Function.update τ l j)) n) =
+      tmv p w (valW S M P C (tval B.items (Function.update τ l 0)) n) := by
+  obtain ⟨kind, outs, ins, dim, ph⟩ := n
+  simp only [zinB, Bool.and_eq_true, decide_eq_true_eq, Nat.beq_eq, nlegs] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  subst h1
+  obtain ⟨_, _, y3⟩ := shOK_spec S M P A hA _ _ _ h3
+  cases hL : outs ++ ins with
+  | nil => rw [hL] at h4; exact Bool.noConfusion h4
+  | cons x xs =>
+    rw [hL] at h4
+    simp only at h4
+    split at h4
+    · exact Bool.noConfusion h4
+    · rename_i q hq
+      rw [List.all_eq_true] at h4
+      have hv : ∀ i < N, ∀ y ∈ x :: xs, tval B.items (Function.update τ l i) y < N := by
+        intro i hi y hy
+        have := h4 y hy
+        rw [Bool.and_eq_true] at this
+        rw [tval, texpr_items B hB]
+        exact redB_lt N l hN τ i hi _ this.1
+      have hz : ∀ i < N, ∀ y ∈ x :: xs, ((tval B.items (Function.update τ l i) y : ℕ) : ZMod N) =
+          (tval B.items (Function.update τ l 0) y : ℕ) + (q : ZMod N) * i := by
+        intro i _ y hy
+        have := h4 y hy
+        rw [Bool.and_eq_true] at this
+        have h5 := this.2
+        rw [tval, tval, texpr_items B hB]
+        split at h5
+        · exact Bool.noConfusion h5
+        · rename_i r hr
+          rw [LX.lcf_eval N l hN τ i _ r hr]
+          congr 2
+          exact (ZMod.natCast_eq_natCast_iff _ _ _).2 (Nat.eq_of_beq_eq_true h5)
+      have hval : ∀ i < N, tmv p w (valW S M P C (tval B.items (Function.update τ l i))
+          ⟨.Z, outs, ins, dim, ph⟩) = (xs.map fun y => if tval B.items (Function.update τ l i) y =
+            tval B.items (Function.update τ l i) x then (1 : ZMod p) else 0).prod := by
+        intro i hi
+        have hx := hv i hi x List.mem_cons_self
+        rw [← h2] at hx
+        exact valZ0_eq S M P C p w _ outs ins dim ph x xs hL hx (by rw [y3 _ hx]; simp)
+      rw [hval j hj, hval 0 hN]
+      congr 1
+      apply List.map_congr_left
+      intro y hy
+      have hy' : y ∈ x :: xs := List.mem_cons_of_mem _ hy
+      have hiff : tval B.items (Function.update τ l j) y = tval B.items (Function.update τ l j) x ↔
+          tval B.items (Function.update τ l 0) y = tval B.items (Function.update τ l 0) x := by
+        have cast : ∀ i < N, (tval B.items (Function.update τ l i) y =
+            tval B.items (Function.update τ l i) x ↔
+              ((tval B.items (Function.update τ l i) y : ℕ) : ZMod N) =
+                (tval B.items (Function.update τ l i) x : ℕ)) := by
+          intro i hi
+          rw [ZMod.natCast_eq_natCast_iff, Nat.ModEq, Nat.mod_eq_of_lt (hv i hi y hy'),
+            Nat.mod_eq_of_lt (hv i hi x List.mem_cons_self)]
+        rw [cast j hj, cast 0 hN, hz j hj y hy', hz j hj x List.mem_cons_self]
+        exact add_left_inj _
+      simp only [hiff]
+
+/-- A geometric step on `l` with the boxes `fs` affine in it and the Z spiders `zs` moving
+alike with it: `l` set to `0` in every binding and the constraint on the sum of their expressions added. -/
+theorem gastep_tree (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
+    (p w : ℕ) [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M) (D : ℕ → ℕ)
+    (K : ℕ) (L : PT (List ℕ)) (B B' : PT LX) (O O₁ O' : PT (List ℕ)) (ND ND' : PT Node)
+    (CT : PT (ℕ × ℕ)) (A : List (ℕ × ℕ × ℕ)) (hA : shOK S M P A = true)
+    (l N q c c' : ℕ) (fs zs : List Node) (Xs : List LX) (E : LX)
+    (hR : Rl K L B O ND CT) (ho : ND'.Ord) (hs : ∀ r ∈ ND'.items, r ∈ ND.items)
+    (hp : (ND.items.map Prod.snd).Perm (fs ++ zs ++ ND'.items.map Prod.snd))
+    (hZ : zs.all (zinB S B A l N) = true)
+    (hX : alegsB S B l N fs = some Xs)
+    (h : gChkA M p D K L B O ND' CT l N q c c' = true)
+    (hR' : Rl K L B' O₁ ND CT) (hq : B'.look q = none)
+    (hB' : ∀ τ x, (B'.tx x).eval τ = (B.tx x).eval (Function.update τ l 0))
+    (hE : E = (fsum Xs).nz)
+    (o1 : ∀ v ∈ E.vars, q ∈ O'.oc v) (o2 : ∀ v y, y ∈ O₁.oc v → y ∈ O'.oc v) :
+    Rl K L (B'.set q E) O' ND (CT.set q (N, q)) ∧ ∀ τ,
+      ∑ j ∈ range (D l), sval S M P C p w (mkS B ND CT c) (Function.update τ l j) =
+        sval S M P C p w (mkS (B'.set q E) ND (CT.set q (N, q)) c') τ := by
+  obtain ⟨g3, g4, g5, g6, g7, g8, g10, g11⟩ := gChkA_spec _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+  subst g3 g6
+  have hR2 : Rl K L B O ND' CT := ⟨hR.ob, ho, hR.oc, fun i n x hi => hR.leg i n x (hs _ hi), hR.key,
+    hR.oq, hR.kq⟩
+  obtain ⟨f1, f2⟩ := frA_spec p K l L B O _ CT hR2 g11
+  obtain ⟨a1, a2⟩ := addC_spec S M P C p w K L B' O₁ O' ND CT q (D l) E hR' hq g10 g7 o1 o2
+  refine ⟨a1, fun τ => ?_⟩
+  obtain ⟨r, hr⟩ := Nat.dvd_of_mod_eq_zero g5
+  have hu : IsPrimitiveRoot ((w : ZMod p) ^ (M / D l)) (D l) := by
+    have hMr : M / D l = r := by rw [hr, Nat.mul_div_cancel_left _ g4]
+    rw [hMr]
+    exact hw.pow hM (by rw [hr, mul_comm])
+  have hn : nfree B.items l (ND'.items.map Prod.snd) = true := by
+    refine nfree_items B hR.ob l g8 _ fun n hn x hx => ?_
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hn
+    exact f1 r hr x hx
+  have hN' : ∀ j, ((ND'.items.map Prod.snd).map fun n =>
+      tmv p w (valW S M P C (tval B.items (Function.update τ l j)) n)).prod =
+      ((ND'.items.map Prod.snd).map fun n => tmv p w (valW S M P C (tval B.items τ) n)).prod := by
+    intro j
+    congr 1
+    apply List.map_congr_left
+    intro n hn'
+    rw [node_frame S M P C B.items l j n (nfree_nmen _ _ _ hn n hn') τ]
+  have hC : ∀ j, ((mkS B ND CT c).cs.map fun q => cval p q (Function.update τ l j)).prod =
+      ((mkS B ND CT c).cs.map fun q => cval p q (Function.update τ l 0)).prod := by
+    intro j
+    congr 1
+    apply List.map_congr_left
+    intro r hr1
+    obtain ⟨r', hr2, rfl⟩ := List.mem_map.1 hr1
+    exact f2 r' hr2 τ j
+  have hZv : ∀ j < D l, (zs.map fun n =>
+      tmv p w (valW S M P C (tval B.items (Function.update τ l j)) n)).prod =
+      (zs.map fun n => tmv p w (valW S M P C (tval B.items (Function.update τ l 0)) n)).prod := by
+    intro j hj
+    congr 1
+    apply List.map_congr_left
+    intro n hn'
+    exact zinB_val S M P C p w B hR.ob A hA l (D l) g4 n (List.all_eq_true.1 hZ n hn') τ j hj
+  have hval : ∀ j ∈ range (D l), sval S M P C p w (mkS B ND CT c) (Function.update τ l j) =
+      sval S M P C p w (mkS B ND CT c) (Function.update τ l 0) *
+        ((w : ZMod p) ^ (M / D l)) ^ (j * (fsum Xs).eval τ) := by
+    intro j hj
+    unfold sval
+    rw [hC j]
+    simp only [mkS]
+    rw [(hp.map _).prod_eq, (hp.map _).prod_eq, List.map_append, List.map_append, List.map_append,
+      List.map_append, List.prod_append, List.prod_append, List.prod_append, List.prod_append,
+      hN' j, hN' 0, hZv j (Finset.mem_range.1 hj),
+      alegsB_spec S M P C p w B hR.ob l (D l) g4 hu.pow_eq_one τ j fs Xs hX]
+    ring
+  have h0 : sval S M P C p w (mkS B ND CT c) (Function.update τ l 0) =
+      sval S M P C p w (mkS B' ND CT c) τ := by
+    apply sval_ext
+    · exact List.Perm.refl _
+    · intro n _ x _
+      simp only [mkS]
+      rw [texpr_items B hR.ob, texpr_items _ hR'.ob, hB']
+    · simp only [mkS, List.map_map]
+      apply List.Perm.of_eq
+      apply List.map_congr_left
+      intro q _
+      simp only [Function.comp, cval, hB']
+    · rfl
+  rw [Finset.sum_congr rfl hval, ← Finset.mul_sum, geom_root p (D l) _ _ hu g4, h0, a2]
+  unfold sval
+  simp only [mkS, List.map_append, List.map_cons, List.map_nil, List.prod_append, List.prod_cons,
+    List.prod_nil, cval, ZMod.natCast_mod, Nat.cast_mul, hE, LX.nz_eval]
+  by_cases hdv : D l ∣ (fsum Xs).eval τ <;>
+    simp only [hdv, ite_true, ite_false, mul_one, mul_zero] <;> ring
+
+/-- `l` set to `0` in every binding, `l` bound to it. -/
+def zeroB {β : Type} (l : ℕ) (B : PT LX) (O : PT (List ℕ)) (k : PT LX → PT (List ℕ) → β) : β :=
+  updB l (.c 0) (LX.c 0).vars (O.oc l) B O fun B' O' => (B'.set l (.c 0)).seq fun B'' => k B'' O'
+
+theorem zeroB_spec {β : Type} (K l : ℕ) (L : PT (List ℕ)) (B : PT LX) (O : PT (List ℕ))
+    (ND : PT Node) (CT : PT (ℕ × ℕ)) (k : PT LX → PT (List ℕ) → β) (hR : Rl K L B O ND CT)
+    (hl : B.look l = none) :
+    ∃ B' O', zeroB l B O k = k B' O' ∧ Rl K L B' O' ND CT ∧
+      ∀ τ x, (B'.tx x).eval τ = (B.tx x).eval (Function.update τ l 0) := by
+  obtain ⟨B₁, O₁, u1, u2, u3, u4, u5, u6⟩ := updB_spec l (.c 0) (by simp [LX.vars])
+    (fun B' O' => k (B'.set l (.c 0)) O') (O.oc l) B O hR.oc hR.ob
+  have hB₁l : B₁.look l = none := (u4 l).2 hl
+  refine ⟨B₁.set l (.c 0), O₁, by simp only [zeroB, PT.seq_eq]; exact u1,
+    ⟨PT.ord_set _ _ _ u3, hR.on, ?_, hR.leg, ?_, hR.oq, hR.kq⟩, ?_⟩
+  · intro x a v hx hv
+    rw [PT.look_set] at hx
+    split_ifs at hx with hxl
+    · simp only [Option.some.injEq] at hx
+      subst hx
+      simp [LX.vars] at hv
+    · exact u2 x a v hx hv
+  · intro q hq
+    obtain ⟨h7, a, h8⟩ := hR.key q hq
+    refine ⟨h7, ?_⟩
+    rw [PT.look_set]
+    split_ifs
+    · exact ⟨_, rfl⟩
+    · cases hb : B₁.look q.2.2 with
+      | none => rw [(u4 _).1 hb] at h8; exact (nomatch h8)
+      | some b => exact ⟨b, rfl⟩
+  · intro τ x
+    rw [← u5 (Function.update τ l 0) (by simp [LX.eval]) x]
+    unfold PT.tx
+    rw [PT.look_set]
+    split_ifs with hx
+    · subst hx
+      simp [hB₁l, LX.eval]
+    · cases hb : B₁.look x with
+      | none => simp [LX.eval, Function.update_of_ne hx]
+      | some a =>
+        simp only [Option.getD_some]
+        refine (LX.eval_update τ l _ a fun ha => ?_).symm
+        obtain ⟨h7, h8⟩ := u6 x a hb ha
+        exact h7 (hR.oc x a l h8 ha)
+
+theorem cond_split {c a : Bool} (h : (bif c then a else false) = true) : c = true ∧ a = true := by
+  cases c <;> simp_all
+
+/-- `k n` with `n` reduced to a literal or a successor of one first. -/
+def nseq {β : Type} (n : ℕ) (k : ℕ → β) : β :=
+  match n with
+  | 0 => k 0
+  | .succ m => k (.succ m)
+
+theorem nseq_eq {β : Type} (n : ℕ) (k : ℕ → β) : nseq n k = k n := by cases n <;> rfl
+
 /-- A step of a tree run: a delta step on a label read from a Z spider, a splitter or binder, or
 the constraint at a key; a geometric or X-Fourier step on a label between two nodes, with the
-label's dimension, the new constraint's key and the new constant. -/
+label's dimension, the new constraint's key and the new constant; an X step on a node with its
+shift, key and constant; a geometric step on a label over the Fourier boxes at some slots, the Z
+spiders at others dropped; a geometric step on a label over the Fourier boxes at some slots,
+affine in it, the Z spiders at others moving alike with it. -/
 inductive RSt where
   | zz : ℕ → ℕ → ℕ → ℕ → RSt
   | bs : ℕ → ℕ → ℕ → RSt
   | cn : ℕ → ℕ → RSt
   | g : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → RSt
   | xf : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → RSt
+  | xa : ℕ → ℕ → ℕ → ℕ → RSt
+  | gn : ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → RSt
+  | ga : ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → RSt
 
 /-- The labels a run sums out. -/
 def rlabs : List RSt → List ℕ
@@ -5598,6 +6363,9 @@ def rlabs : List RSt → List ℕ
   | .cn l _ :: ss => l :: rlabs ss
   | .g l _ _ _ _ _ :: ss => l :: rlabs ss
   | .xf _ _ _ _ _ _ :: ss => rlabs ss
+  | .xa _ _ _ _ :: ss => rlabs ss
+  | .gn l _ _ _ _ _ :: ss => l :: rlabs ss
+  | .ga l _ _ _ _ _ :: ss => l :: rlabs ss
 
 /-- The leg of an X box with one output and no input. -/
 def xleg (n : Node) : Option ℕ :=
@@ -5614,7 +6382,7 @@ theorem xleg_eq (n : Node) (a : ℕ) (h : xleg n = some a) : n = ⟨.X, [a], [],
   rw [h]
 
 /-- The run of steps on trees, `fin` on the last state. -/
-def prun (S : Shape) (M p : ℕ) (D : ℕ → ℕ) (K : ℕ) (L : PT (List ℕ))
+def prun (S : Shape) (M p : ℕ) (D : ℕ → ℕ) (K : ℕ) (L : PT (List ℕ)) (A : List (ℕ × ℕ × ℕ))
     (fin : PT LX → PT Node → PT (ℕ × ℕ) → ℕ → Bool) :
     List RSt → PT LX → PT (List ℕ) → PT Node → PT (ℕ × ℕ) → PT Bool → ℕ → Bool
   | [], B, _, ND, CT, _, c => fin B ND CT c
@@ -5622,17 +6390,17 @@ def prun (S : Shape) (M p : ℕ) (D : ℕ → ℕ) (K : ℕ) (L : PT (List ℕ))
     match ND.look i with
     | none => false
     | some n => dGo S D B O V (locB B n) l (.zz n x y) false
-        (fun B' O' V' => prun S M p D K L fin ss B' O' ND CT V' c) false
+        (fun B' O' V' => prun S M p D K L A fin ss B' O' ND CT V' c) false
   | .bs l i pos :: ss, B, O, ND, CT, V, c =>
     match ND.look i with
     | none => false
     | some n => dGo S D B O V (locB B n) l (.bs n pos) true
-        (fun B' O' V' => prun S M p D K L fin ss B' O' ND CT V' c) false
+        (fun B' O' V' => prun S M p D K L A fin ss B' O' ND CT V' c) false
   | .cn l q :: ss, B, O, ND, CT, V, c =>
     match CT.look q with
     | none => false
     | some r => dGo S D B O V [] l (.cn (r.1, B.tx r.2)) false
-        (fun B' O' V' => prun S M p D K L fin ss B' O' ND CT V' c) false
+        (fun B' O' V' => prun S M p D K L A fin ss B' O' ND CT V' c) false
   | .g l i₁ i₂ N q c' :: ss, B, O, ND, CT, V, c =>
     match ND.look i₁ with
     | none => false
@@ -5645,7 +6413,7 @@ def prun (S : Shape) (M p : ℕ) (D : ℕ → ℕ) (K : ℕ) (L : PT (List ℕ))
           bif gChk M p D K L B O ND₂ CT l (S.dimv n₁.dim) (S.dimv n₂.dim) N q c c' then
             (LX.add X Z).force fun E => (B.set q E).seq fun B' => addO q E.vars O fun O' =>
               (CT.set q (N, q)).seq fun CT' => (V.del l).seq fun V' =>
-                prun S M p D K L fin ss B' O' ND₂ CT' V' c'
+                prun S M p D K L A fin ss B' O' ND₂ CT' V' c'
           else false
         | _, _ => false
   | .xf l i₁ i₂ N q c' :: ss, B, O, ND, CT, V, c =>
@@ -5661,10 +6429,45 @@ def prun (S : Shape) (M p : ℕ) (D : ℕ → ℕ) (K : ℕ) (L : PT (List ℕ))
             (LX.add (.v l) X).force fun E => (B.set q E).seq fun B' => addO q E.vars O fun O' =>
               (CT.set q (N, q)).seq fun CT' =>
                 (ND₂.set i₁ ⟨.Z, [a], [], n₁.dim, n₁.ph⟩).seq fun ND₃ =>
-                  prun S M p D K L fin ss B' O' ND₃ CT' V c'
+                  prun S M p D K L A fin ss B' O' ND₃ CT' V c'
           else false
         | _, _ => false
     | _, _ => false
+  | .xa i a q c' :: ss, B, O, ND, CT, V, c =>
+    match ND.look i with
+    | none => false
+    | some n => (ND.del i).seq fun ND' =>
+      bif decide (n.kind = .X) && shB n.dim n.ph a A &&
+          Nat.beq (Nat.mod (Nat.mul c (S.dimv n.dim)) p) c' && Nat.ble K q &&
+          (B.look q).isNone && (CT.look q).isNone then
+        (LX.add (xexpr (locB B n) (S.dimv n.dim) n) (.c a)).nz.force fun E =>
+          (B.set q E).seq fun B' => addO q E.vars O fun O' =>
+            nseq (S.dimv n.dim) fun N => (CT.set q (N, q)).seq fun CT' =>
+              prun S M p D K L A fin ss B' O' ND' CT' V c'
+      else false
+  | .gn l is zs N q c' :: ss, B, O, ND, CT, V, c =>
+    takeN false zs ND [] fun ns₂ ND₁ => takeN false is ND₁ [] fun ns₁ ND₂ =>
+      match flegsB S B l N ns₁ with
+      | none => false
+      | some Xs =>
+        bif ns₂.all (zdead S B A l N) && gChk M p D K L B O ND₂ CT l N N N q c c' then
+          (fsum Xs).nz.force fun E => (B.set q E).seq fun B' => addO q E.vars O fun O' =>
+            (CT.set q (N, q)).seq fun CT' => (V.del l).seq fun V' =>
+              prun S M p D K L A fin ss B' O' ND₂ CT' V' c'
+        else false
+  | .ga l is zs N q c' :: ss, B, O, ND, CT, V, c =>
+    takeN false zs ND [] fun ns₂ ND₀ => takeN false is ND₀ [] fun ns ND₁ =>
+      match alegsB S B l N ns with
+      | none => false
+      | some Xs =>
+        bif ns₂.all (zinB S B A l N) && gChkA M p D K L B O ND₁ CT l N q c c' then
+          (fsum Xs).nz.force fun E => zeroB l B O fun B₁ O₁ =>
+            bif (B₁.look q).isNone then
+              (B₁.set q E).seq fun B' => addO q E.vars O₁ fun O' =>
+                (CT.set q (N, q)).seq fun CT' => (V.del l).seq fun V' =>
+                  prun S M p D K L A fin ss B' O' ND CT' V' c'
+            else false
+        else false
 
 /-- `V` holds summed labels of `R`, marked `true`, and boundary labels of `U`. -/
 def VI (V : PT Bool) (R U : List ℕ) : Prop :=
@@ -5714,12 +6517,12 @@ theorem hsrc_node (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
 
 theorem prun_sound (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
     [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M) (D : ℕ → ℕ) (K : ℕ)
-    (L : PT (List ℕ)) (fin : PT LX → PT Node → PT (ℕ × ℕ) → ℕ → Bool) (U RL : List ℕ)
+    (L : PT (List ℕ)) (A : List (ℕ × ℕ × ℕ)) (hA : shOK S M P A = true) (fin : PT LX → PT Node → PT (ℕ × ℕ) → ℕ → Bool) (U RL : List ℕ)
     (σ : ℕ → ℕ) (tl : SSt) (hU : ∀ x ∈ U, σ x < D x)
     (hfin : ∀ B O ND CT c, Rl K L B O ND CT → fin B ND CT c = true → ∀ τ,
       sval S M P C p w (mkS B ND CT c) τ = sval S M P C p w tl τ) :
     ∀ (ss : List RSt) (B : PT LX) (O : PT (List ℕ)) (ND : PT Node) (CT : PT (ℕ × ℕ))
-      (V : PT Bool) (c : ℕ), prun S M p D K L fin ss B O ND CT V c = true → Rl K L B O ND CT →
+      (V : PT Bool) (c : ℕ), prun S M p D K L A fin ss B O ND CT V c = true → Rl K L B O ND CT →
       VI V (RL ++ rlabs ss) U →
       sumR D (RL ++ rlabs ss) (sval S M P C p w (mkS B ND CT c)) σ =
         sumR D RL (sval S M P C p w tl) σ := by
@@ -5735,7 +6538,7 @@ theorem prun_sound (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
     intro B O ND CT V c h hR hV
     have dcase : ∀ (loc : List (ℕ × LX)) (l : ℕ) (src : Src) (sd : Bool),
         dGo S D B O V loc l src sd
-          (fun B' O' V' => prun S M p D K L fin ss B' O' ND CT V' c) false = true →
+          (fun B' O' V' => prun S M p D K L A fin ss B' O' ND CT V' c) false = true →
         (∀ τ, sfac S M P C p w loc τ src = 0 → sval S M P C p w (mkS B ND CT c) τ = 0) →
         VI V (RL ++ l :: rlabs ss) U →
         sumR D (RL ++ l :: rlabs ss) (sval S M P C p w (mkS B ND CT c)) σ =
@@ -5797,7 +6600,7 @@ theorem prun_sound (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
               | true =>
                 rw [hc] at h
                 simp only [Bool.cond_true] at h
-                obtain ⟨O', e1, e2, e3⟩ := addO_spec q (fun O' => prun S M p D K L fin ss
+                obtain ⟨O', e1, e2, e3⟩ := addO_spec q (fun O' => prun S M p D K L A fin ss
                   (B.set q (.add X Z)) O' ((ND.del i₁).del i₂) (CT.set q (N, q)) (V.del l) c')
                   (LX.add X Z).vars O
                 rw [e1] at h
@@ -5830,7 +6633,7 @@ theorem prun_sound (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
                 rw [hc] at h
                 simp only [Bool.cond_true] at h
                 rw [Bool.and_eq_true] at hc
-                obtain ⟨O', e1, e2, e3⟩ := addO_spec q (fun O' => prun S M p D K L fin ss
+                obtain ⟨O', e1, e2, e3⟩ := addO_spec q (fun O' => prun S M p D K L A fin ss
                   (B.set q (.add (.v l) X)) O'
                   (((ND.del i₁).del i₂).set i₁ ⟨.Z, [a], [], n₁.dim, n₁.ph⟩)
                   (CT.set q (N, q)) V c') (LX.add (.v l) X).vars O
@@ -5850,6 +6653,92 @@ theorem prun_sound (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (
                     c')) _ _ _ l σ hp fun τ _ _ => rfl]
                 exact ih _ _ _ _ _ _ h r1 hV
       · exact Bool.noConfusion h
+    | xa i a q c' =>
+      simp only [prun, PT.seq_eq, LX.force_eq, nseq_eq] at h
+      cases h1 : ND.look i with
+      | none => rw [h1] at h; exact Bool.noConfusion h
+      | some n =>
+        rw [h1] at h
+        simp only at h
+        obtain ⟨hc, h⟩ := cond_split h
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.beq_eq, Option.isNone_iff_eq_none,
+          PT.bleE] at hc
+        obtain ⟨⟨⟨⟨⟨c1, c2⟩, c3⟩, c4⟩, c5⟩, c6⟩ := hc
+        obtain ⟨O', e1, e2, e3⟩ := addO_spec q (fun O' => prun S M p D K L A fin ss
+          (B.set q (LX.add (xexpr (locB B n) (S.dimv n.dim) n) (.c a)).nz) O' (ND.del i)
+          (CT.set q (S.dimv n.dim, q)) V c')
+          (LX.add (xexpr (locB B n) (S.dimv n.dim) n) (.c a)).nz.vars O
+        rw [e1] at h
+        obtain ⟨r1, r2⟩ := xastep_tree S M P C p w hw hM K L B O O' ND CT A hA i a q c c' n _ hR h1
+          c1 c2 c3 c4 c5 c6 rfl e2 e3
+        simp only [rlabs] at hV ⊢
+        rw [show sval S M P C p w (mkS B ND CT c) = _ from funext r2]
+        exact ih _ _ _ _ _ _ h r1 hV
+    | gn l is zs N q c' =>
+      simp only [prun, PT.seq_eq, LX.force_eq] at h
+      obtain ⟨ns₂, ND₁, t1, t2, t3, t4⟩ := takeN_spec false _ zs ND []
+        (by rw [h]; exact Bool.noConfusion) hR.on
+      rw [t1] at h
+      obtain ⟨ns₁, ND₂, u1, u2, u3, u4⟩ := takeN_spec false _ is ND₁ []
+        (by rw [h]; exact Bool.noConfusion) t2
+      rw [u1] at h
+      cases hX : flegsB S B l N ns₁ with
+      | none => rw [hX] at h; exact Bool.noConfusion h
+      | some Xs =>
+        rw [hX] at h
+        simp only at h
+        obtain ⟨hc, h⟩ := cond_split h
+        rw [Bool.and_eq_true] at hc
+        obtain ⟨O', e1, e2, e3⟩ := addO_spec q (fun O' => prun S M p D K L A fin ss
+          (B.set q (fsum Xs).nz) O' ND₂ (CT.set q (N, q)) (V.del l) c') (fsum Xs).nz.vars O
+        rw [e1] at h
+        have hp : (ND.items.map Prod.snd).Perm (ns₁ ++ ns₂ ++ ND₂.items.map Prod.snd) := by
+          simp only [List.nil_append] at t4 u4
+          refine (t4.trans (u4.append_left ns₂)).trans ?_
+          rw [← List.append_assoc]
+          exact List.perm_append_comm.append_right _
+        obtain ⟨r1, r2⟩ := gnstep_tree S M P C p w hw hM D K L B O O' ND ND₂ CT A hA l N q c c'
+          ns₁ ns₂ Xs _ hR u2 (fun r hr => t3 r (u3 r hr)) hp hX hc.1 hc.2 rfl e2 e3
+        simp only [rlabs] at hV ⊢
+        rw [dsum D p _ _ V RL (rlabs ss) U l σ hU hV fun τ _ => r2 τ]
+        exact ih _ _ _ _ _ _ h r1 (VI_del V RL _ U l hV)
+    | ga l is zs N q c' =>
+      simp only [prun, PT.seq_eq, LX.force_eq] at h
+      obtain ⟨ns₂, ND₀, t1, t2, t3, t4⟩ := takeN_spec false _ zs ND []
+        (by rw [h]; exact Bool.noConfusion) hR.on
+      rw [t1] at h
+      obtain ⟨ns₁, ND₁, u1, u2, u3, u4⟩ := takeN_spec false _ is ND₀ []
+        (by rw [h]; exact Bool.noConfusion) t2
+      rw [u1] at h
+      cases hX : alegsB S B l N ns₁ with
+      | none => rw [hX] at h; exact Bool.noConfusion h
+      | some Xs =>
+        rw [hX] at h
+        simp only at h
+        obtain ⟨hc', h⟩ := cond_split h
+        rw [Bool.and_eq_true] at hc'
+        obtain ⟨hz, hc⟩ := hc'
+        have hp : (ND.items.map Prod.snd).Perm (ns₁ ++ ns₂ ++ ND₁.items.map Prod.snd) := by
+          simp only [List.nil_append] at t4 u4
+          refine (t4.trans (u4.append_left ns₂)).trans ?_
+          rw [← List.append_assoc]
+          exact List.perm_append_comm.append_right _
+        have hl := (gChkA_spec _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc).2.2.2.2.2.1
+        obtain ⟨B₁, O₁, z1, z2, z3⟩ := zeroB_spec K l L B O ND CT (fun B₁ O₁ =>
+          bif (B₁.look q).isNone then addO q (fsum Xs).nz.vars O₁ fun O' =>
+            prun S M p D K L A fin ss (B₁.set q (fsum Xs).nz) O' ND (CT.set q (N, q)) (V.del l) c'
+          else false) hR hl
+        rw [z1] at h
+        obtain ⟨hq, h⟩ := cond_split h
+        rw [Option.isNone_iff_eq_none] at hq
+        obtain ⟨O', e1, e2, e3⟩ := addO_spec q (fun O' => prun S M p D K L A fin ss
+          (B₁.set q (fsum Xs).nz) O' ND (CT.set q (N, q)) (V.del l) c') (fsum Xs).nz.vars O₁
+        rw [e1] at h
+        obtain ⟨r1, r2⟩ := gastep_tree S M P C p w hw hM D K L B B₁ O O₁ O' ND ND₁ CT A hA l N q
+          c c' ns₁ ns₂ Xs _ hR u2 (fun r hr => t3 r (u3 r hr)) hp hz hX hc z2 hq z3 rfl e2 e3
+        simp only [rlabs] at hV ⊢
+        rw [dsum D p _ _ V RL (rlabs ss) U l σ hU hV fun τ _ => r2 τ]
+        exact ih _ _ _ _ _ _ h r1 (VI_del V RL _ U l hV)
 
 /-! ### The first and last states -/
 
@@ -5974,14 +6863,6 @@ theorem finS_spec (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
   · exact (finC_spec B _ _ _ h4).map _
   · exact h1
 
-/-- `k n` with `n` reduced to a literal or a successor of one first. -/
-def nseq {β : Type} (n : ℕ) (k : ℕ → β) : β :=
-  match n with
-  | 0 => k 0
-  | .succ m => k (.succ m)
-
-theorem nseq_eq {β : Type} (n : ℕ) (k : ℕ → β) : nseq n k = k n := by cases n <;> rfl
-
 /-- The nodes at slots from `i` on, with the slots listed at each leg. -/
 def mkN (K : ℕ) (k : PT Node → PT (List ℕ) → Bool) :
     List Node → ℕ → PT Node → PT (List ℕ) → Bool
@@ -6098,19 +6979,20 @@ theorem permK_perm (f : ℕ) (R RL ls : List ℕ) (h : permK f R RL ls = true) :
 
 /-- The whole run: from the nodes `ns` summed over `R` to the state `tl` summed over `RL`. -/
 def pall (S : Shape) (M p K f : ℕ) (U R : List ℕ) (ns : List Node) (ss : List RSt)
-    (RL : List ℕ) (tl : SSt) (is qs : List ℕ) : Bool :=
+    (RL : List ℕ) (tl : SSt) (is qs : List ℕ) (A : List (ℕ × ℕ × ℕ) := []) : Bool :=
   permK f R RL (rlabs ss) && (PT.skel f 0).seq fun T₀ => labT (fun T =>
     (PT.skel f 0).seq fun N₀ => (PT.skel f 0).seq fun O₀ => mkN K (fun ND L =>
       (PT.skel f 0).seq fun V₀ => setV false (setV true (fun V =>
         (PT.skel f 0).seq fun B₀ => (PT.skel f 0).seq fun C₀ =>
-          prun S M p (fun x => S.dimv ((T.look x).getD 0)) K L (finS K tl is qs) ss
+          prun S M p (fun x => S.dimv ((T.look x).getD 0)) K L A (finS K tl is qs) ss
             B₀ O₀ ND C₀ V 1) R) U V₀)
       ns 0 N₀ O₀) S.labs T₀
 
-theorem sym_prun (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+/-- The run with the phase tables `A` of its X steps and dropped Z spiders. -/
+theorem sym_prunA (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
     [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M) (K f : ℕ) (U R : List ℕ)
-    (ns : List Node) (ss : List RSt) (RL : List ℕ) (tl : SSt) (is qs : List ℕ) (σ : ℕ → ℕ)
-    (hU : ∀ x ∈ U, σ x < S.dim x) (h : pall S M p K f U R ns ss RL tl is qs = true) :
+    (ns : List Node) (ss : List RSt) (RL : List ℕ) (tl : SSt) (is qs : List ℕ) (A : List (ℕ × ℕ × ℕ))
+    (σ : ℕ → ℕ) (hA : shOK S M P A = true) (hU : ∀ x ∈ U, σ x < S.dim x) (h : pall S M p K f U R ns ss RL tl is qs A = true) :
     sumR S.dim R (sval S M P C p w ⟨[], ns, [], 1⟩) σ = sumR S.dim RL (sval S M P C p w tl) σ := by
   rw [pall, Bool.and_eq_true] at h
   simp only [PT.seq_eq] at h
@@ -6134,8 +7016,8 @@ theorem sym_prun (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
       · rw [PT.look_skel] at h6; exact (nomatch h6)
   have hR : Rl K L (.skel f 0) (.skel f 0) ND (.skel f 0) := ⟨PT.ord_skel f 0, n1, by
     intro x a v hx; rw [PT.look_skel] at hx; exact (nomatch hx), n2,
-    by simp [PT.items_skel]⟩
-  rw [sumR_perm S.dim hp, ← prun_sound S M P C p w hw hM S.dim K L _ U RL σ tl hU
+    by simp [PT.items_skel], PT.ord_skel f 0, by simp [PT.items_skel]⟩
+  rw [sumR_perm S.dim hp, ← prun_sound S M P C p w hw hM S.dim K L A hA _ U RL σ tl hU
     (fun B O ND CT c hR h τ => finS_spec S M P C p w K L tl is qs B O ND CT c hR h τ)
     ss _ _ _ _ _ _ h4 hR hV]
   congr 1
@@ -6147,6 +7029,13 @@ theorem sym_prun (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
     simp [mkS, PT.items_skel]
   · simp [mkS, PT.items_skel]
   · rfl
+
+theorem sym_prun (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M) (K f : ℕ) (U R : List ℕ)
+    (ns : List Node) (ss : List RSt) (RL : List ℕ) (tl : SSt) (is qs : List ℕ) (σ : ℕ → ℕ)
+    (hU : ∀ x ∈ U, σ x < S.dim x) (h : pall S M p K f U R ns ss RL tl is qs = true) :
+    sumR S.dim R (sval S M P C p w ⟨[], ns, [], 1⟩) σ = sumR S.dim RL (sval S M P C p w tl) σ :=
+  sym_prunA S M P C p w hw hM K f U R ns ss RL tl is qs [] σ rfl hU h
 
 /-! ### The last state's leaves by templates -/
 
