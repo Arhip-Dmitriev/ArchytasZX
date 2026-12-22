@@ -73,6 +73,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -1650,8 +1651,24 @@ class Symbolic:
         return statement(self.domain, self.variables, self.assumptions)
 
 
+_RESTRICTED_OF: weakref.WeakKeyDictionary[RestrictedProof, Symbolic] = weakref.WeakKeyDictionary()
+"""The :func:`restricted_symbolic` result of each live proof."""
+
+
 def restricted_symbolic(
     proof: RestrictedProof, describe: Callable[[Diagram], str] | None = None
+) -> Symbolic:
+    """:func:`_restricted_symbolic`, kept while ``proof`` lives when ``describe`` is None."""
+    if describe is not None:
+        return _restricted_symbolic(proof, describe)
+    out = _RESTRICTED_OF.get(proof)
+    if out is None:
+        out = _RESTRICTED_OF[proof] = _restricted_symbolic(proof, None)
+    return out
+
+
+def _restricted_symbolic(
+    proof: RestrictedProof, describe: Callable[[Diagram], str] | None
 ) -> Symbolic:
     """The restricted claim of a :class:`RestrictedProof` over a normaliser proof: the family
     proof followed by its corollary at the clauses, or the restricted pair's proof under the
@@ -1663,11 +1680,9 @@ def restricted_symbolic(
         raise KernelError("the restricted proof is not a normaliser proof")
     text = proof.restriction.text()
     if proof.family:
-        source = header(
-            inner.source, f"restricted to {text}: the family theorem, then {_RESTRICTED}"
-        )
+        note = f"restricted to {text}: the family theorem, then {_RESTRICTED}"
         try:
-            source = corollary(source, proof.restriction.clauses, "main", _var)
+            source = corollary(inner.source, proof.restriction.clauses, "main", _var, note)
         except RestrictUnsupported as exc:
             raise KernelError(f"no corollary: {exc}") from exc
         if not diagram_level(source):
@@ -2842,7 +2857,8 @@ def diagram_level(source: str) -> bool:
     starts = [m.start() for m in _FINAL_DECL.finditer(source)]
     if not starts:
         return False
-    stmt = source[starts[-1] :].split(":=", 1)[0]
+    end = source.find(":=", starts[-1])
+    stmt = source[starts[-1] : end if end >= 0 else None]
     return re.search(r"\bDEqual\w*\b", stmt) is not None
 
 

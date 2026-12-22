@@ -155,14 +155,51 @@ def _hypotheses(name: str, expr: str, domain: Domain, tag: str) -> list[_Binder]
     return out
 
 
+JOIN_CHUNK = 1 << 22
+"""The characters of an export copied at a time by :func:`_joined`."""
+
+
+def _joined(source: str, parts: Sequence[str | tuple[int, int]]) -> str:
+    """The texts of ``parts``, a pair ``(i, j)`` standing for ``source[i:j]``, appended in
+    place."""
+    out = ""
+    for part in parts:
+        if isinstance(part, str):
+            out += part
+            continue
+        start, stop = part
+        for i in range(start, stop, JOIN_CHUNK):
+            out += source[i : min(i + JOIN_CHUNK, stop)]
+    return out
+
+
+def _stripped(source: str, stop: int) -> int:
+    """The length of ``source[:stop].rstrip()``."""
+    while stop and source[stop - 1].isspace():
+        stop -= 1
+    return stop
+
+
+def _noted(source: str, note: str | None) -> tuple[list[str | tuple[int, int]], int]:
+    """The parts of :func:`header` before a position of ``source``, and the position."""
+    if note is None:
+        return [], 0
+    if source.startswith("/-"):
+        end = source.index("-/")
+        lines = "".join(f"  {line}\n" for line in note.splitlines())
+        return [(0, _stripped(source, end)), f"\n{lines}"], end
+    return [f"/-\n{note}\n-/\n"], 0
+
+
 def corollary(
     source: str,
     clauses: Sequence[Clause],
     name: str = "main",
     var: Callable[[str], str] = lambda s: s,
+    note: str | None = None,
 ) -> str:
-    """``source`` followed by the final theorem stated at ``clauses`` (see the module
-    docstring)."""
+    """``source``, with ``note`` added by :func:`header`, followed by the final theorem
+    stated at ``clauses`` (see the module docstring)."""
     final, binders, body = _final(source, name)
     values: dict[str, str] = {}
     after: dict[str, list[_Binder]] = {}
@@ -239,18 +276,18 @@ def corollary(
         f"  {final}{' ' + ' '.join(args) if args else ''}\n"
     )
     marker = re.search(r"^end [^\n]*\s*\Z", source, re.MULTILINE)
-    if marker is None:
-        return f"{source.rstrip()}\n\n{decl}"
-    return f"{source[: marker.start()].rstrip()}\n\n{decl}\n{source[marker.start() :]}"
+    parts, start = _noted(source, note)
+    cut = len(source) if marker is None else marker.start()
+    parts += [(start, _stripped(source, cut)), f"\n\n{decl}"]
+    if marker is not None:
+        parts += ["\n", (cut, len(source))]
+    return _joined(source, parts)
 
 
 def header(source: str, note: str) -> str:
     """``source`` with ``note`` added as the last lines of its leading comment."""
-    if source.startswith("/-"):
-        end = source.index("-/")
-        lines = "".join(f"  {line}\n" for line in note.splitlines())
-        return f"{source[:end].rstrip()}\n{lines}{source[end:]}"
-    return f"/-\n{note}\n-/\n{source}"
+    parts, start = _noted(source, note)
+    return _joined(source, [*parts, (start, len(source))])
 
 
 def shift_corollary(source: str, clauses: Clause | Sequence[Clause], name: str = "main") -> str:

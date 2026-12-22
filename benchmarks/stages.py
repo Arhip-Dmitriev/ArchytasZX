@@ -284,13 +284,17 @@ def lean_export_stage(run_: Run, path: Path) -> dict[str, Any]:
     semantics = next((t for t in lines if not t.startswith("lean: wrote")), "")
     if not path.exists():
         raise RuntimeError("no Lean file written")
-    data = path.read_bytes()
+    head, lines_ = b"", 1
+    with path.open("rb") as fh:
+        while chunk := fh.read(1 << 22):
+            head = head or chunk[:4096]
+            lines_ += chunk.count(b"\n")
     return {
         "lean_semantics": semantics.removeprefix("lean: ")[:200],
-        "lean_bytes": len(data),
-        "lean_lines": data.count(b"\n") + 1,
+        "lean_bytes": path.stat().st_size,
+        "lean_lines": lines_,
         "lean_encoding_only": ENCODING_ONLY_LINE in lines,
-        "lean_point": pinned_point(data[:4096].decode("utf-8", "replace")),
+        "lean_point": pinned_point(head.decode("utf-8", "replace")),
     }
 
 

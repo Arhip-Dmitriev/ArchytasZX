@@ -46,7 +46,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TypeAlias
+from typing import TextIO, TypeAlias
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -1545,13 +1545,28 @@ def _cmd_certificate(session: Session, args: str) -> Outcome:
     )
 
 
+WRITE_CHUNK = 1 << 22
+"""The characters of a Lean export written at a time."""
+
+
+def _head(source: str) -> str:
+    """The text of ``source`` before its first ``-/``."""
+    end = source.find("-/")
+    return source if end < 0 else source[:end]
+
+
+def _write(handle: TextIO, text: str) -> None:
+    """Writes ``text`` in ``WRITE_CHUNK`` pieces."""
+    handle.writelines(text[i : i + WRITE_CHUNK] for i in range(0, len(text), WRITE_CHUNK))
+
+
 def _symbolic_condition(evidence: object) -> str:
     """The dimension constraints a normaliser proof takes as hypotheses, or ``""``."""
     if isinstance(evidence, kernel.Symbolic):
         evidence = evidence.source
     if not isinstance(evidence, str):
         return ""
-    for line in evidence.split("-/")[0].splitlines():
+    for line in _head(evidence).splitlines():
         line = line.strip()
         if line.startswith("assumes the dimension constraints "):
             return line.removeprefix("assumes the dimension constraints ").removesuffix(
@@ -1671,7 +1686,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
     blocks += [Text(f"  assumes {a}") for a in theorem.assumptions]
     if action == "lean":
         source = kernel.lean(theorem, describe=lambda d: _math(d, True))
-        if "verified normaliser" in source.split("-/")[0]:
+        if "verified normaliser" in _head(source):
             blocks.append(
                 Text("lean: tensor-network semantics, the normal form computed by the Lean kernel")
             )
@@ -1686,14 +1701,14 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         elif "import ArchytasZX" in source:
             unproved = source.count("\naxiom unproved_")
             note = f"{unproved} unproved step(s)" if unproved else "every step proved"
-            if "scalars are not compared" in source.split("-/")[0]:
+            if "scalars are not compared" in _head(source):
                 note += ", the diagrams' scalars not compared"
             blocks.append(Text(f"lean: tensor-network semantics, {note}"))
         else:
             blocks.append(Text("lean: opaque diagrams, every step an axiom"))
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
-        if kernel.UNLINKED in source.split("-/")[0]:
+        if kernel.UNLINKED in _head(source):
             blocks.append(Text(_UNLINKED_LINE))
         condition = _symbolic_condition(source)
         if condition:
@@ -1701,7 +1716,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as handle:
-                    handle.write(source)
+                    _write(handle, source)
             except OSError as exc:
                 raise CommandDomainError(f"cannot write {path}: {exc}") from exc
             blocks.append(Text(f"lean: wrote {path}"))
@@ -1729,7 +1744,7 @@ def _symbolic_how(source: str) -> tuple[str, str]:
     """The proof kind of a symbolic export, for the lean line and the verify line."""
     if "verified normaliser" in source:
         return "the normal form computed by the Lean kernel", "by the normal form of symbolic sums"
-    if _PATH_SUM_HEAD.search(source.split("-/")[0]):
+    if _PATH_SUM_HEAD.search(_head(source)):
         return "a path-sum proof over the networks", "by a path-sum proof over the networks"
     return "proved over the networks", "over the networks"
 
@@ -1747,12 +1762,12 @@ def _kernel_symbolic(sym: kernel.Symbolic, action: str, path: str, blocks: list[
         blocks.append(Text(f"lean: tensor-network semantics, {_symbolic_how(sym.source)[0]}"))
         if not kernel.diagram_level(sym.source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
-        if kernel.UNLINKED in sym.source.split("-/")[0]:
+        if kernel.UNLINKED in _head(sym.source):
             blocks.append(Text(_UNLINKED_LINE))
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as handle:
-                    handle.write(sym.source)
+                    _write(handle, sym.source)
             except OSError as exc:
                 raise CommandDomainError(f"cannot write {path}: {exc}") from exc
             blocks.append(Text(f"lean: wrote {path}"))
@@ -1774,7 +1789,7 @@ def _kernel_refutation(
         except kernel.KernelError as exc:
             text = f"lean: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
-        head = source.split("-/")[0]
+        head = _head(source)
         how = (
             "the boundaries differ in size"
             if "differ in size" in head
@@ -1790,7 +1805,7 @@ def _kernel_refutation(
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as handle:
-                    handle.write(source)
+                    _write(handle, source)
             except OSError as exc:
                 raise CommandDomainError(f"cannot write {path}: {exc}") from exc
             blocks.append(Text(f"lean: wrote {path}"))
