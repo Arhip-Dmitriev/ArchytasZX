@@ -1029,7 +1029,8 @@ The list is built in this order and then extended:
 \item The chunk declarations of \code!labs! (\py!_split_list!) when it
   has more than \py!LIST_SPLIT! entries (name \code!labs!, type \code!(ℕ × ℕ)!).
 \item \code!/-- Each label's dimension index. -/ def labs : List (ℕ × ℕ) := [(l, i), ...]! sorted
-  by label (or the \code!++! of its chunks).
+  by label (or the \code!++! of its chunks). In an export by linear forms it is
+  \code!DBridge.labs0 !$M$, without chunk declarations.
 \item \leanx!/-- The environment. -/ noncomputable def E binders : Env := { dimv := Δ args, phase := Φ args, labs := labs }!,
   with \leanx!, coef := Ψ args! before the closing brace when weights exist (double spaces
   collapsed to one).
@@ -1624,10 +1625,11 @@ The packed form makes the Lean check linear in the size of the diagram: \lean!br
 that the literal's \lean!toNet! is the network and that its \lean!check!
 holds, reading wires and label dimensions from two natural numbers instead of searching lists.
 
-\begin{algorithm}[\py!_bridge_decls!]\label{alg:lean-export-net-bridge-parts}
 A literal of fewer than \py!BRIDGE_MIN! nodes has the one theorem \code!D!$j$\code!_bd! by
-\code!decide +kernel!. A larger one has it by \lean!DBridge.bridgeR_ok! from these parts, each by
-\code!decide +kernel!:
+\code!decide +kernel!. A larger one has it by \lean!DBridge.bridgeR_ok! from the parts below, each by
+\code!decide +kernel!.
+
+\begin{algorithm}[\py!_bridge_decls!]\label{alg:lean-export-net-bridge-parts}
 \begin{enumerate}
 \item \code!D!$j$\code!_bh!, the node ids in increasing order, the counts and the boundary (\lean!DBridge.bridgeH!);
   \code!D!$j$\code!_bk!, every end's position below \textit{width} and key below
@@ -1644,6 +1646,28 @@ A literal of fewer than \py!BRIDGE_MIN! nodes has the one theorem \code!D!$j$\co
 \end{enumerate}
 The chunk forms are used when the diagram expression is the literal itself; one that reads its
 dimensions through \lean!dimIds! takes the unchunked forms.
+\end{algorithm}
+In an export by linear forms (\cref{alg:lean-export-lin}) the network is read off a certificate
+\code!LC!$j$ and every label has dimension index $0$. The literal is then linked by chunks of
+nodes and wires, whatever its size; one that reads its dimensions through \lean!dimIds! takes the
+forms above.
+
+A chunk has \py!LIST_CHUNK! entries when the list has more than \py!LIST_SPLIT! of them; otherwise
+the list is one chunk. The checks are by \code!decide +kernel!.
+
+\begin{algorithm}[\py!_chunk_bridge!]\label{alg:lean-export-net-chunk-bridge}
+\begin{enumerate}
+\item \emph{Wires}. Chunk $c$ has its packed number \code!WB!$j$\code!_!$c$ and the theorem
+  \code!D!$j$\code!_w!$c$, which appends it to the chunks before it (\lean!DBridge.WC.snoc!). \code!WS!$j$
+  lists the packed numbers, and \code!D!$j$\code!_w! states \lean!DBridge.WC! of all wires.
+\item \emph{Legs}. \code!BK!$j$ is the packed boundary, and \code!D!$j$\code!f! (\lean!DBridge.legL!) tells
+  whether a label is at a port key, reading the boundary slot or the wire in its chunk.
+\item \emph{Nodes}. Chunk $c$ has the theorem \code!D!$j$\code!_n0_!$c$ (\lean!DBridge.NC.mk'!) that its nodes
+  are those of \code!LC!$j$\code!.nd!, with increasing ids and a stated number of legs. The theorems
+  \code!D!$j$\code!_n1_!$c$ join them from the left (\lean!DBridge.NC.cat!) into \code!D!$j$\code!_n!.
+\item \code!D!$j$\code!_bd! follows by \lean!DBridge.bridgeL!, and \code!D!$j$\code!_net! and
+  \code!D!$j$\code!_chk! by \lean!DBridge.bridgeD_ok!.
+\end{enumerate}
 \end{algorithm}
 
 \subsection{The diagram theorem}\label{sec:lean-export-net-diagram-theorem}

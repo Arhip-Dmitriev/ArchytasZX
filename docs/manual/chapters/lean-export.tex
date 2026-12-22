@@ -2428,19 +2428,29 @@ boundary labels, no other free label, and the same form for every boundary label
 Per network \lexlean!N<t>! the source holds the tables \lexlean!LL<t>! (labels: kind, rank, defining node,
 form), \lexlean!LF<t>! (free z-labels: rank, row, second form) and \lexlean!LR<t>! (free x-labels: $t_u$, $R_u$), written as
 packed numbers by the commands \lexlean!lin_labs!, \lexlean!lin_free! and \lexlean!lin_rows!; the nodes
-\lexlean!LN<t>! by \lexlean!lin_nodes!; the certificate \lexlean!LC<t> : Cert! by \lexlean!mkCert!; the theorems
-\lexlean!LC<t>_n!, \lexlean!LC<t>_i! and \lexlean!LC<t>_b! that its nodes, summed labels and boundary are those of the network; and the checks
-\lexlean!LC<t>_node!, \lexlean!_lab!, \lexlean!_bnd!, \lexlean!_cA!, \lexlean!_cB!, \lexlean!_pw!, \lexlean!_qw! and \lexlean!_cU!, each by
-\lexlean!decide +kernel! in runs of \lexpy!LIN_RUN! joined by \lexlean!allR_cat! and \lexlean!nsum_cat!, which
-give \lexlean!LC<t>_ok : LC<t>.OK N<t>!. \lexlean!linC! compares the boundary forms, \lexlean!linL! checks that every
-label has dimension index 0, and the theorem follows by \lexlean!equal_lin! (\cref{sec:lean-sym-lin}),
+\lexlean!LN<t>! by \lexlean!lin_net!; and the certificate \lexlean!LC<t> : Cert! by \lexlean!mkCert!. The
+network is not written as a literal: \lexlean!N<t>! is \lexlean!LC<t>.net!, read off the certificate's tables,
+and the label table \lexlean!labs! is \lexlean!DBridge.labs0 M!, dimension index 0 at every label below the bound
+$M$ of both networks' labels. The checks are
+\begin{itemize}
+\item \lexlean!LC<t>_node : LC<t>.NR 0 m p q r!: the node checks, with the powers $p$ of $\sqrt d$ and $q$ of
+$1/\sqrt d$ and the number $r$ of coefficients read at the Fourier boxes;
+\item \lexlean!LC<t>_lab : LC<t>.LR off W r u!: the checks of the summed labels, with the number $r$ of
+coefficients listed at the free x-labels and the number $u$ of these labels;
+\item \lexlean!LC<t>_bnd!: the checks of the boundary labels.
+\end{itemize}
+Each goes by \lexlean!decide +kernel! in runs of \lexpy!LIN_RUN! nodes or labels, one evaluation per run
+(\lexlean!Cert.runN_ok!, \lexlean!Cert.runL_ok!), joined in pairs by \lexlean!Cert.NR.cat!, \lexlean!Cert.LR.cat! and
+\lexlean!allR_cat!. \lexlean!Cert.ok_net! gives \lexlean!LC<t>_ok : LC<t>.OK N<t>! from the three. \lexlean!linC!
+compares the boundary forms, and the theorem follows by \lexlean!equal_lin! (\cref{sec:lean-sym-lin}),
 whose condition on the scalars is
 \[
 k_0+p_0+2u_0+q_1 = k_1+p_1+2u_1+q_0,
 \]
 with $k_j$ the exponent of the scalar of side $j$, $p_j$ twice its number of X spiders, $q_j$ its number of
 Fourier boxes plus the legs of its X spiders, and $u_j$ its number of free x-labels. The header reads \lexcode!equality over symbolic dimensions by linear forms on the labels (ArchytasZX.SymLin)!,
-and the whole source passes through \lexpy!batched! with \lexpy!least=1!.
+and the whole source passes through \lexpy!batched! with \lexpy!least=1!. The diagrams are linked to these networks by
+chunks (\cref{alg:lean-export-net-chunk-bridge}).
 
 \begin{algorithm}[\texttt{\_SymExport} construction]\label{alg:lean-export-sym-init}
 \lexpy!_SymExport(left, right, describe, floors, roots=False)!.
