@@ -202,7 +202,7 @@ Taylor terms of a numeric refutation & $10$ & \py!TAYLOR!, \file{semantics.lean_
 Decimal digits of a square root in a numeric refutation & $45$ & \py!SQRT_DIGITS!, \file{semantics.lean_numeric} \\
 Normalization rounds of the symbolic-sum export & $3$ & \py!ROUNDS!, \file{semantics.lean_sym} \\
 Terms of the full symbolic-sum translation & $4{,}096$ & \py!FULL_TERMS!, \file{semantics.lean_sym} \\
-Terms multiplied out in the unnormalized translation & $2^{14}$ & \py!NORM_TERMS!, \file{semantics.lean_sym} \\
+Terms multiplied out in the normalized translation, less one per step & $2^{14}$ & \py!NORM_TERMS!, \file{semantics.lean_sym} \\
 Steps of one kind a step certificate takes on one term before \texttt{nf} & $64$ & \py!DG_ROUNDS!, \file{semantics.lean_sym} \\
 Steps between two checkpoints of a path-sum chain & $20$ & \py!CHAIN_BLOCK!, \file{semantics.lean_pathsum} \\
 Steps between two checkpoints of a side's reduction & $4$ & \py!RUN_BLOCK!, \file{semantics.lean_pathsum} \\
@@ -216,6 +216,13 @@ Steps of a step certificate checked by one theorem & $32$ & \py!DG_CHUNK!, \file
 Entries of one phase table a qubit network export writes as a list & $2^{20}$ & \py!DENSE_MAX!, \file{semantics.lean_pathsum} \\
 Terms of a phase polynomial expanded from a phase expression & $2^{16}$ & \py!EXPR_TERMS_MAX!, \file{semantics.lean_pathsum} \\
 Entries from which a list is split into chunks, and the size of a chunk & $4{,}096$; $2{,}048$ & \py!LIST_SPLIT!, \py!LIST_CHUNK!, \file{semantics.lean_net} \\
+Nodes of a diagram from which its link to the network is proved in parts & $1{,}024$ & \py!BRIDGE_MIN!, \file{semantics.lean_net} \\
+Nodes checked by one theorem of such a proof & $2{,}048$ & \py!BRIDGE_RUN!, \file{semantics.lean_net} \\
+Declarations from which a symbolic export is written in runs, and the size of a run & $2{,}048$; $200$ & \py!BATCH_MIN!, \py!BATCH_RUN!, \file{semantics.lean_net} \\
+Nodes of a pair from which the linear-form proof is tried & $2{,}048$ & \py!LIN_MIN!, \file{semantics.lean_lin} \\
+Nodes or labels checked by one theorem of a linear-form proof & $1{,}024$ & \py!LIN_RUN!, \file{semantics.lean_lin} \\
+Terms of a translation step kept for the writing of the source & $16$ & \py!STEP_KEEP!, \file{semantics.lean_sym} \\
+Characters of a Lean source written, joined or read back at a time & $2^{22}$ & \py!WRITE_CHUNK!, \file{repl.commands}; \py!JOIN_CHUNK!, \file{semantics.lean_restrict}; \py!READ_CHUNK!, \file{semantics.lean_net} \\
 Fewest nodes of a pair from which a point claim is tried as a chain induction & $256$ & \py!CHAIN_NODES!, \file{semantics.kernel} \\
 Nodes of a pair exported at its instantiated sides & $8{,}192$ & \py!CONCRETE_NODES!, \file{semantics.kernel} \\
 Nodes of an instance appended to a family export & $256$ & \py!INSTANCE_NODES!, \file{semantics.kernel} \\
@@ -255,12 +262,13 @@ Reduced scalar terms & $2^{12}$ entries & \py!_REDUCED_CAP!, \file{algebra.scala
 \bbox{} tags, zero-phase keys and node colors of structural comparison & $2^{16}$ entries each & \py!_MEMO_LIMIT!, \file{diagram.compare} \\
 Role tables, free symbols, node symbols, roles and node constraints of validation & $2^{17}$ entries each & \py!_CACHE_LIMIT!, \file{diagram.validate} \\
 Per-node validation issues & $2^{17}$ entries & \py!_NODE_ISSUES_LIMIT!, \file{diagram.validate} \\
-Validation reports & $2^{12}$ entries & \py!_REPORTS_LIMIT!, \file{diagram.validate} \\
+Validation reports, each counted as one plus its diagram's nodes and wires & $2^{20}$ & \py!_REPORTS_LIMIT!, \file{diagram.validate} \\
 Entry digests of the rewrite cache & $2^{16}$ entries & \py!_ENTRY_MEMO_LIMIT!, \file{rewrite.cache} \\
 Simplified scalars of the normal-form driver & $4{,}096$ entries & \py!_SIMPLIFIED_CAP!, \file{rewrite.normal_form} \\
 Pattern templates per side & $256$ & \py!_TEMPLATE_MEMO!, \file{rewrite.match_template} \\
 Induction theorems kept, latest last & $16$ & \py!INDUCTED_KEPT!, \file{semantics.kernel} \\
 Residue certificates of the symbolic-sum export & $4$ & \py!RX_MEMO!, \file{semantics.lean_sym} \\
+Argument objects of an identity-keyed table of the symbolic-sum export & $2^{17}$ & \py!ID_CACHE!, \file{semantics.lean_sym} \\
 Scanned phase tables & $4{,}096$ entries & \py!_SCANS!, \file{rewrite.phase_table} \\
 \bottomrule
 \end{xltabular}
