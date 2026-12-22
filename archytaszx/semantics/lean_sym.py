@@ -38,7 +38,7 @@ import math
 import operator
 import pickle
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import Any
@@ -89,6 +89,35 @@ NORM_TERMS = 1 << 14
 
 MCT_POWER_THRESHOLD = 256
 """Lean's default ``exponentiation.threshold``: ``norm_num`` evaluates no larger power."""
+
+
+ID_CACHE = 1 << 17
+"""The most argument objects an :func:`_by_id` table holds."""
+
+
+def _by_id(f: Any) -> Any:
+    """The ``lru_cache`` function ``f`` of one argument with a table keyed by the identity of the
+    argument in front, emptied at ``ID_CACHE`` objects."""
+    table: dict[int, tuple[Any, Any]] = {}
+
+    @functools.wraps(f)
+    def get(x: Any) -> Any:
+        hit = table.get(id(x))
+        if hit is not None:
+            return hit[1]
+        out = f(x)
+        if len(table) >= ID_CACHE:
+            table.clear()
+        table[id(x)] = (x, out)
+        return out
+
+    def clear() -> None:
+        table.clear()
+        f.cache_clear()
+
+    get.cache_clear = clear  # type: ignore[attr-defined]
+    get.cache_info = f.cache_info  # type: ignore[attr-defined]
+    return get
 
 
 def _emod(a: int, b: int) -> int:
@@ -249,6 +278,7 @@ def ip_pow(r: IPoly, k: int) -> IPoly:
     return out
 
 
+@_by_id
 @functools.lru_cache(maxsize=1 << 18)
 def ip_varset(p: IPoly) -> frozenset[int]:
     """The variables of ``p``."""
@@ -443,8 +473,15 @@ def fac_vars(f: Fac) -> list[int]:
     return ip_vars(f[1])
 
 
+def _tm_vars(t: STm) -> Iterator[int]:
+    """The variable occurrences of ``t``'s factors, in order."""
+    flat = itertools.chain.from_iterable
+    first, second = operator.itemgetter(0), operator.itemgetter(1)
+    return flat(map(first, flat(map(second, itertools.chain(t[2], t[3])))))
+
+
 def tm_vars(t: STm) -> list[int]:
-    return [x for f in (*t[2], *t[3]) for x in fac_vars(f)]
+    return list(_tm_vars(t))
 
 
 def bvs(t: STm) -> list[int]:
@@ -457,7 +494,7 @@ def tm_mul(s: STm, t: STm) -> STm:
 
 def mul_ok(s: STm, t: STm) -> bool:
     bs, bt = set(bvs(s)), set(bvs(t))
-    return (not bs or bs.isdisjoint(tm_vars(t))) and (not bt or bt.isdisjoint(tm_vars(s)))
+    return (not bs or bs.isdisjoint(_tm_vars(t))) and (not bt or bt.isdisjoint(_tm_vars(s)))
 
 
 def fac_has(x: int, f: Fac) -> bool:
@@ -729,7 +766,7 @@ class _ElimIx:
 
     def rules(self, x: int, d: DMon) -> CMon | None:
         """Rules 0 to 3 of :func:`elim_choice` at ``x``, applied when one succeeds, its rule and
-        delta index left in ``last``."""
+        delta (its index among the deltas by :meth:`delta_at`) left in ``last``."""
         js = sorted(self.dvar.get(x, ()))
         xps = sorted(self.pvar.get(x, ()))
         if not js and not xps and d[0] != 0:
@@ -746,7 +783,7 @@ class _ElimIx:
             s = ip_const(lin[0])
             if s in (1, -1) and d[0] != 0 and dm_dvd(f[0], d):
                 v = pin_val(s, lin[1])
-                self.last = (1, sum(w < u for w in self.dfac))
+                self.last = (1, u)
                 self.drop(self.dfac, self.dvar, u)
                 for w in js:
                     if w != u:
@@ -769,10 +806,15 @@ class _ElimIx:
                 lin = ip_lin(x, f[1])
                 alpha = None if lin is None else ip_const(lin[0])
                 if lin is not None and alpha is not None and ip_divby(alpha, lin[1]):
-                    self.last = (3, sum(w < js[0] for w in self.dfac))
+                    self.last = (3, js[0])
                     self.drop(self.dfac, self.dvar, js[0])
                     return gcd_a(alpha, d)
         return None
+
+    def delta_at(self) -> tuple[int, int]:
+        """``last`` with its delta, dropped since, as its index among the deltas."""
+        rule, u = self.last
+        return rule, sum(w < u for w in self.dfac)
 
     def run(self, n: int, hints: list[tuple[int, int, int]] | None = None) -> int:
         """Up to ``n`` rounds of rules 0 to 3, each choice appended to ``hints``; the rounds left
@@ -788,7 +830,7 @@ class _ElimIx:
                 if c is not None:
                     self.coef = cm_mul(self.coef, c)
                     if hints is not None:
-                        hints.append((sum(self.alive[:i]), *self.last))
+                        hints.append((sum(self.alive[:i]), *self.delta_at()))
                     self.alive[i] = False
                     break
             else:
@@ -845,6 +887,7 @@ def div_sub(m: DMon, x: int, c: int, b: IPoly, g: Fac) -> Fac:
     return g
 
 
+@_by_id
 @functools.lru_cache(maxsize=1 << 16)
 def _step(f: Fac) -> tuple[Any, ...] | None:
     """``stepOf f`` as data: ``(True, m, x, v)`` for a pivot, ``(False, m, x, c, b)`` for a
@@ -877,12 +920,14 @@ def piv_pass(
     ds: tuple[Fac, ...], ps: tuple[Fac, ...]
 ) -> tuple[tuple[Fac, ...], tuple[Fac, ...], int]:
     """``pivPass`` of every delta of ``ds`` in turn, with the mask of the steps that changed a
-    factor; a pivot visits only the factors indexed at its variable."""
+    factor; a pivot of ``ds`` visits only the factors indexed at its variable, one that the
+    pass brings up every factor."""
     nd = len(ds)
     fs = [*ds, *ps]
-    at: defaultdict[int, list[int]] = defaultdict(list)
+    at: dict[int, list[int]] = {st[2]: [] for st in map(_step, ds) if st is not None and st[0]}
+    keys = at.keys()
     for j, g in enumerate(fs):
-        for v in ip_varset(g[1]):
+        for v in ip_varset(g[1]) & keys:
             at[v].append(j)
     used = 0
     for i in range(nd):
@@ -890,7 +935,7 @@ def piv_pass(
         if st is None:
             continue
         hit = False
-        for j in tuple(at[st[2]]) if st[0] else range(len(fs)):
+        for j in tuple(at[st[2]]) if st[0] and st[2] in at else range(len(fs)):
             old = fs[j]
             if j == i:
                 continue
@@ -899,7 +944,7 @@ def piv_pass(
                 continue
             fs[j] = g
             hit = True
-            for v in ip_varset(g[1]) - ip_varset(old[1]):
+            for v in (ip_varset(g[1]) & keys) - ip_varset(old[1]):
                 at[v].append(j)
         if hit:
             used |= 1 << i
@@ -950,8 +995,7 @@ def norm_del(fl: Sequence[int], f: Fac) -> Any:
             return () if _emod(c, f[0][0]) == 0 else None
         if abs(c) < dm_den(f[0], lambda i: flv(fl, i)):
             return None
-        return (f[0], p)
-    return (f[0], p)
+    return f if p is f[1] else (f[0], p)
 
 
 def norm_dels(fl: Sequence[int], lst: tuple[Fac, ...]) -> tuple[Fac, ...] | None:
@@ -1026,6 +1070,7 @@ def ren_one(t: STm, x: int, y: int) -> STm | None:
     return None
 
 
+@_by_id
 @functools.lru_cache(maxsize=1 << 16)
 def _normal(p: IPoly) -> bool:
     """Whether ``p`` has sorted monomials, strictly increasing, with nonzero coefficients."""
@@ -1094,7 +1139,7 @@ def _canon_rest(
     if ds is None:
         return None
     k, ps = norm_phs(ph_merge(ps0))
-    dsort = tuple(sorted(set(ds), key=_fkey))
+    dsort = tuple(f for f, _ in itertools.groupby(sorted(ds, key=_fkey)))
     return (cm_mul(t[0], k), t[1], dsort, tuple(sorted(ps, key=_fkey)))
 
 
@@ -6290,6 +6335,7 @@ class _SymExport:
                 f"  {proof}"
             )
             out.decls += [*decls, theorem]
+            decls = []
             out.diagram_theorem(
                 name, bh, self.ah, self.stated_s(0), self.a, self.stated_s(1), self.b, env=env
             )
@@ -6376,7 +6422,7 @@ class _SymExport:
                 + ", ".join(self.constraints)
                 + " (hypotheses of the theorem)"
             )
-        return out.source(lead=lead)
+        return out.source(lead=lead, drain=True)
 
     # families
 
@@ -7868,11 +7914,12 @@ class _SymExport:
             out.append(f"def {name}RC : RgCert := {_lean_rg(rgs)}")
         texts_e: dict[str, str] = {}
         nets_ok: dict[str, str] = {}
+        self.step_memo.clear()
         for tag, (text, lnet) in own.items():
-            st = steps[tag]
+            st = steps.pop(tag)
             nt = _paren(text)
             nodes, internal, bnd = self.net(lnet)
-            hints = tr_hints(self.fl, self.dtf, self.ptf, labs, nodes, internal, st, norms[tag])
+            hints = tr_hints(self.fl, self.dtf, self.ptf, labs, nodes, internal, st, norms.pop(tag))
             table = "[" + ", ".join("[" + ", ".join(map(_lean_th, h)) + "]" for h in hints) + "]"
             out.append(
                 f"def {tag}H (i : ℕ) : List THint := (({table} : List (List THint))).getD i []"
@@ -7900,6 +7947,7 @@ class _SymExport:
                 return names[f]
 
             stated = [_lean_ex(st[k], fac_name) for k in marks]
+            del st, hints, table
             out += [f"def {n} : ArchytasZX.Sym.Fac := {_lean_fac(f)}" for f, n in fac_names.items()]
             for k, text in zip(marks, stated, strict=True):
                 out.append(f"def {tag}E{k} : List STm := {text}")

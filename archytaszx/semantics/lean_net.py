@@ -3683,9 +3683,14 @@ class _Export:
                 sep = "\n\n"
             fh.write("\n\nend ArchytasZX.Export\n")
             fh.seek(0)
-            return fh.read()
+            text = ""
+            while chunk := fh.read(READ_CHUNK):
+                text += chunk
+            return text
 
 
+READ_CHUNK = 1 << 22
+"""The characters read at a time from a drained source, appended in place."""
 _THETA_HYPS = "(hθ : pev θp θ = 0) (hθlo : θlo < θ) (hθhi : θ < θhi)"
 """The hypotheses fixing θ."""
 
