@@ -137,9 +137,18 @@ _Z = sp.Symbol("zeta_lean")
 _Y = sp.Symbol("zeta_sub_lean")
 
 
+BATCH_IMPORT = "import ArchytasZX.RefuteBatch\n"
+"""The extra import of a refutation with `sym_batch` steps."""
+
+
 def refutation_imports(source: str) -> str:
-    """``source`` with its header line ``import ArchytasZX`` replaced by `REFUTE_IMPORTS`."""
-    return source.replace("\nimport ArchytasZX\n", "\n" + REFUTE_IMPORTS + "\n", 1)
+    """``source`` with its header line ``import ArchytasZX`` replaced by `REFUTE_IMPORTS`, and
+    `BATCH_IMPORT` when it uses `sym_batch`."""
+    source = source.replace("\nimport ArchytasZX\n", "\n" + REFUTE_IMPORTS + "\n", 1)
+    if "sym_batch" not in source:
+        return source
+    last = "\nimport ArchytasZX.GaussSign\n"
+    return source.replace(last, last + BATCH_IMPORT, 1)
 
 
 def _cyclic_mul(

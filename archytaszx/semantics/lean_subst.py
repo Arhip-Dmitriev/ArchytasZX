@@ -58,6 +58,15 @@ PACK_CHUNK_BITS = 16384
 BS_SET_STATES = 512
 """States of a plan from which delta steps are written by `sym_dstepE` with the state equation
 by `rfl`, and state definitions as `noncomputable def`."""
+BATCH_MIN = 16
+"""Delta steps in a row written as one `sym_batch` in a plan of `BATCH_STATES` states."""
+BATCH_STATES = 256
+BATCH_CHUNK = 64
+"""Steps of a batch per `chunkB` theorem."""
+GROUP_CHUNK = 8
+"""Controlled-phase groups per theorem of a geometric step in a plan with batches."""
+BATCH_LAST = 128
+"""Entries of a batch's last state per theorem."""
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
@@ -1424,6 +1433,98 @@ def _segments(steps: Sequence[tuple[Any, ...]], pinned: bool) -> list[tuple[int,
     return out
 
 
+def _read(e: Ex, f: Callable[[int], Ex]) -> Ex:
+    """Mirror of `LX.bind`: ``e`` with each label ``x`` replaced by ``f(x)``."""
+    h = e[0]
+    if h == "v":
+        return f(e[1])
+    if h == "c":
+        return e
+    if h == "add":
+        return ("add", _read(e[1], f), _read(e[2], f))
+    if h == "mul":
+        return ("mul", e[1], _read(e[2], f))
+    return (h, _read(e[1], f), e[2])
+
+
+def _batch_sources(net: LNet, plan: Plan, a: int, b: int) -> list[int] | None:
+    """The sources of the delta steps ``a`` to ``b`` as `mkB` reads them, or None when
+    `batchS` or `batchE` would not hold."""
+    st, end = plan.states[a], plan.states[b]
+    at = {plan.steps[k][1]: (k, plan.steps[k][3]) for k in range(a, b)}
+    free, bnd = plan.frees[a], set(net.bnd)
+    known = bnd | set(free)
+    if (
+        len(at) != b - a
+        or len(set(free)) != len(free)
+        or not known.issuperset(at)
+        or bnd & set(at)
+        or any(l in st.index() for l in at)
+        or end.ns != st.ns
+        or end.c != st.c
+        or len(end.cs) != len(st.cs)
+        or list(plan.frees[b]) != [x for x in free if x not in at]
+    ):
+        return None
+    last = end.index()
+
+    def done(x: int) -> Ex:
+        return last.get(x, ("v", x)) if x in at else ("v", x)
+
+    def final(e: Ex) -> Ex:
+        return lnorm(_read(e, done), (), {})
+
+    if any(x not in last for x in (*at, *st.index())) or any(
+        final(at[x][1] if x in at else st.texpr(x)) != e for x, e in end.bs
+    ):
+        return None
+    if any(n != m or final(q) != r for (n, q), (m, r) in zip(st.cs, end.cs, strict=True)):
+        return None
+    if any(x in at or x not in known for l in at for x in vars_(last[l])):
+        return None
+    node = {i: p for p, i in reversed(list(enumerate(st.ns)))}
+    out: list[int] = []
+    for k in range(a, b):
+        _, l, src, e = plan.steps[k]
+        now = plan.states[k]
+
+        def upto(x: int, k: int = k) -> Ex:
+            j, r = at.get(x, (k, None))
+            return _read(r, upto) if r is not None and j < k else ("v", x)
+
+        if any(y == l or y not in known or at.get(y, (k, None))[0] < k for y in vars_(e)):
+            return None
+        if src[0] == "cn":
+            if src[1] not in now.cs:
+                return None
+            p = now.cs.index(src[1])
+            if lnorm(_read(st.cs[p][1], upto), (), {}) != src[1][1]:
+                return None
+            out += (2, p, 0, 0)
+            continue
+        if src[1] not in node:
+            return None
+        for x in _legs(net, src[1]):
+            if lnorm(_read(st.texpr(x), upto), (), {}) != now.texpr(x):
+                return None
+        out += (0, node[src[1]], src[2], src[3]) if src[0] == "zz" else (1, node[src[1]], src[2], 0)
+    return out
+
+
+def _chunked(out: list[str], name: str, lemma: str, check: str, size: int, by: int) -> str:
+    """Appends the theorems ``{name}_{i}`` of ``check`` at ``i`` and ``by`` for each chunk of
+    ``size`` entries, and gives the term joining them by ``lemma``."""
+    term = "(by decide +kernel)"
+    for i in reversed(range(0, size, by)):
+        term = f"({lemma} {i} {by} {name}_{i} {term})"
+    out += [
+        f"set_option maxHeartbeats 0 in\ntheorem {name}_{i} : {check.format(i, by)} = true := "
+        "by decide +kernel"
+        for i in range(0, size, by)
+    ]
+    return term
+
+
 class _ListChain:
     """Lean definitions ``{prefix}{k}`` of a list that loses elements step by step: a repeat of
     the last one, its `List.erase` by the lost elements, or written in full every
@@ -1544,6 +1645,23 @@ def sym_decls(
     big = len(plan.states) >= BS_SET_STATES
     segs = _segments(plan.steps, pinned)
     last = len(plan.steps)
+    batches: dict[int, list[int]] = {}
+    if last >= BATCH_STATES and not pinned:
+        merged: list[tuple[int, int]] = []
+        i0 = 0
+        while i0 < last:
+            i1 = i0
+            while i1 < last and plan.steps[i1][0] == "D":
+                i1 += 1
+            srcs = _batch_sources(net, plan, i0, i1) if i1 - i0 >= BATCH_MIN else None
+            if srcs is not None:
+                batches[i0] = srcs
+                merged.append((i0, i1))
+            else:
+                i1 = max(i1, i0 + 1)
+                merged += segs[i0:i1]
+            i0 = i1
+        segs = merged
     keep = {0, last} | {a for a, _ in segs} | {b for _, b in segs}
     ns_list = _ListChain(f"{tag}n", "List Node", lambda i: f"{tag}k{i}", ns_text, "eraseN")
     pk = big
@@ -1657,7 +1775,39 @@ def sym_decls(
         head = (
             f"sumR {dim} {tag}R{k} ({sv} {tag}s{k}) σ0 = sumR {dim} {tag}R{b} ({sv} {tag}s{b}) σ0"
         )
-        if step[0] == "DM":
+        if k in batches:
+            pairs = [(s[1], s[3]) for s in plan.steps[k:b]]
+            out.append(pack_bs(f"{tag}de{k}", pairs))
+            out.append(pack_nats(f"{tag}ds{k}", batches[k]))
+            dl, sb = f"(mkB {tag}de{k} {tag}ds{k})", f"{tag}s{b}"
+            args = f"{shape} {unbnd} {tag}R{k} {tag}s{k} {dl}"
+            zipped = f"({tag}s{k}.cs.zip {sb}.cs)"
+            hyps = [
+                _chunked(
+                    out,
+                    f"{tag}h{k}",
+                    f"restB_chunk {args}",
+                    f"chunkB {args} {{}} {{}}",
+                    b - k,
+                    BATCH_CHUNK,
+                )
+            ]
+            for c, size, pred, xs in (
+                ("l", b - k, f"lastD {shape} {unbnd} {tag}R{k} {sb} {dl}", dl),
+                ("f", len(plan.states[b].bs), f"bindD {tag}s{k} {sb} {dl}", f"{sb}.bs"),
+                ("q", len(plan.states[b].cs), f"consD {sb} {dl}", zipped),
+            ):
+                check = f"((({xs}).drop {{}}).take {{}}).all ({pred})"
+                lemma = f"all_chunk ({pred}) {xs}"
+                hyps.append(_chunked(out, f"{tag}{c}{k}", lemma, check, size, BATCH_LAST))
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} : {head} :=\n"
+                f"  sym_batch {shape} {M} Pt Ct {p} {w} {unbnd} {tag}R{k} {tag}R{b} "
+                f"{tag}s{k} {tag}s{b} (mkB {tag}de{k} {tag}ds{k}) σ0 {tag}hU "
+                f"(by decide +kernel) {hyps[0]} (by decide +kernel) {' '.join(hyps[1:])} rfl rfl"
+            )
+            links.append(f"{tag}t{k}")
+        elif step[0] == "DM":
             _, l, q, e = step
             lemma, hur = ("sym_dstepMU", "(by decide +kernel) ") if pinned else ("sym_dstepM", "")
             out.append(
@@ -1746,6 +1896,27 @@ def sym_decls(
             )
             xl = f"[{', '.join(text(x) for x in xs)}]" if xs else "([] : List LX)"
             kl = [l] + [a for a, e in plan.states[k].bs if l in vars_(e)]
+            if batches and len(gs) > GROUP_CHUNK:
+                out.append(f"def {tag}g{k} : List GPg := [{gl}]")
+                pred = f"gpg {shape} {M} Pt {unbnd} {tag}R{k} {tag}s{k}.bs ({dim} {l}) {l}"
+                hg = _chunked(
+                    out,
+                    f"{tag}gc{k}",
+                    f"all_chunk ({pred}) {tag}g{k}",
+                    f"(({tag}g{k}.drop {{}}).take {{}}).all ({pred})",
+                    len(gs),
+                    GROUP_CHUNK,
+                )
+                out.append(
+                    f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
+                    f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
+                    f"  sym_gsteppC {shape} {M} Pt Ct {p} {w} hw (by norm_num) {unbnd} {tag}R{k} "
+                    f"{tag}R{k + 1} {tag}s{k} {tag}s{k + 1} {l} {nat_list(kl)} {fl} {zl} "
+                    f"{tag}g{k} {rest_text(k, rest)} {xl} σ0 {tag}hU (by decide +kernel) "
+                    f"(by decide +kernel) {hg} (by decide +kernel) (by decide +kernel)"
+                )
+                links.append(f"({tag}t{k} hw)")
+                continue
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
