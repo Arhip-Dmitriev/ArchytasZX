@@ -214,7 +214,9 @@ positions; \textnormal{\texttt{msortN le n l}} is merge sort at most $n$ levels 
 $\textnormal{\texttt{msortN le (\allowbreak{}n+1) (\allowbreak{}a :: b :: l)}} = \textnormal{\texttt{mergeN le (\allowbreak{}|l|+2)}}\,(\textnormal{\texttt{msortN le n}}\,h_1)\,(\textnormal{\texttt{msortN le n}}\,h_2)$
 with $(h_1,h_2)=\textnormal{\texttt{halve (\allowbreak{}a :: b :: l)}}$, lists of length $\le1$ returned unchanged and
 \textnormal{\texttt{msortN le 0 l = l}}. \textnormal{\texttt{sortB le l := msortN le |l| l}}. The bounds make every function
-structurally recursive, so the kernel reduces them under \textnormal{\texttt{decide}}. \textnormal{\texttt{mergeN\_\allowbreak{}perm}},
+structurally recursive, so the kernel reduces them under \textnormal{\texttt{decide}}; compiled code runs
+\lean!mergeN! and \lean!halve! as the tail-recursive \lean!mergeNTR! and \lean!halveTR! (\lean!@[csimp]!
+lemmas \lean!mergeN_eq_mergeNTR!, \lean!halve_eq_halveTR!). \textnormal{\texttt{mergeN\_\allowbreak{}perm}},
 \textnormal{\texttt{halve\_\allowbreak{}perm}}, \textnormal{\texttt{msortN\_\allowbreak{}perm}}, and \textnormal{\texttt{sortB\_\allowbreak{}perm}} state that each output is a
 permutation of its input; no lemma states sortedness.
 \end{definition}
@@ -372,8 +374,12 @@ is strictly ascending and $Q$ is strictly ascending by \lean!mle!; \lean!normalP
 every coefficient lies in $[1,M)$ (strictly ascending monomials, strictly ascending by \lean!mle!).
 \begin{align*}
 \textnormal{\texttt{substNF z B q}} &= \begin{cases} q & z\text{ occurs in no monomial of }q\text{ and }\textnormal{\texttt{normalF q}}\\ \textnormal{\texttt{normF (substF z B q)}} & \text{else,}\end{cases}\\
-\textnormal{\texttt{substNP M z B P}} &= \begin{cases} P & z\notin\textnormal{\texttt{pvars P}}\text{ and }\textnormal{\texttt{normalP M P}}\\ \textnormal{\texttt{normP M (substP M z B P)}} & \text{else.}\end{cases}
+\textnormal{\texttt{substNP M z B P}} &= \begin{cases} P & z\notin\textnormal{\texttt{pvars P}}\text{ and }\textnormal{\texttt{normalP M P}}\\ \textnormal{\texttt{mergeH M (|a|+|b|) a b}} & z\in\textnormal{\texttt{pvars P}}\text{ and }\textnormal{\texttt{normalP M P}}\\ \textnormal{\texttt{normP M (substP M z B P)}} & \text{else,}\end{cases}
 \end{align*}
+where $a = \textnormal{\texttt{normP M (substP M z B P\ensuremath{_z})}}$ for the terms $P_z$ of $P$ with $z$ in their
+monomial and $b$ is the other terms of $P$. \lean!mergeH M n xs ys! merges two phase polynomials by
+\lean!mle! in at most $n$ steps, adding the coefficients of a common monomial mod $M$ and dropping a
+zero sum (\lean!pn_mergeH!: its value is the sum of the two values mod $M$).
 \end{definition}
 
 \begin{proposition}[Substitution lemmas]\label{prop:lean-pathsum-subst}
@@ -1354,11 +1360,18 @@ A \term{digit table} $T$ is a list of pairs (label, its digit variables, low dig
   \textnormal{\texttt{nodupF}} holds of the owner variables and of $labs$.
   \lean!ownOK_tab!: \textnormal{\texttt{ownT own labs T}} gives \textnormal{\texttt{ownOK own labs (fun l => (T.lookup l).getD [])}}
   (from \lean!ownRow_keys!, \lean!mem_ownRow!, \lean!getElem_mem_ownRow!, \lean!lookup_of_mem!).
+\item \lean!DigT! is a binary search tree of digit lists by label (\lean!leaf!, \lean!node l x ds r!), and
+  \lean!DigT.find x t! the digit list of label $x$, \lean![]! when absent. \lean!digAgree T f! checks
+  $f(l) = ds$ for every $(l,ds)\in T$. \lean!ownOK_tabF!: \textnormal{\texttt{ownT own labs T}} and
+  \lean!digAgree T f! give \lean!ownOK own labs f!; \lean!ownOK_tab! is its case
+  $f = \textnormal{\texttt{fun l => (T.lookup l).getD []}}$. With $f$ the \lean!find! of a balanced tree, one lookup
+  takes $O(\log|T|)$ comparisons.
 \item \textnormal{\texttt{dimsM D L T}} checks, in one merged pass, that the keys of $T$ are a subsequence of the
   keys of $L$ in order, each with $D(k)=2^{|ds|}$ for its $L$ value $k$ (\lean!dimsM_sound!).
   \textnormal{\texttt{dimsT E labs T}}: $labs$ is the keys of $T$, \textnormal{\texttt{nodupF}} of the keys of $T$ and of
   \textnormal{\texttt{E.labs}}, and \textnormal{\texttt{dimsM E.dimv E.labs T}}. \lean!dims_tab!: every $l\in labs$ has
-  $\textnormal{\texttt{labDim E l}} = 2^{|(T.\mathrm{lookup}\,l).\mathrm{getD}\,[\,]|}$.
+  $\textnormal{\texttt{labDim E l}} = 2^{|(T.\mathrm{lookup}\,l).\mathrm{getD}\,[\,]|}$; \lean!dims_tabF!: with
+  \lean!digAgree T f!, $\textnormal{\texttt{labDim E l}} = 2^{|f(l)|}$.
 \end{itemize}
 \end{definition}
 
@@ -1387,6 +1400,25 @@ every $\sigma$: $\textnormal{\texttt{sumOver D L (\allowbreak{}fun \ensuremath{\
   $P\mathbin{+\!\!+}\bigcup_{o\in os}\textnormal{\texttt{prodTerms M K (\allowbreak{}dig o) ys}}\mathbin{+\!\!+}\bigcup_{i\in is}\textnormal{\texttt{negP M (\allowbreak{}prodTerms M K (\allowbreak{}dig i) ys)}}$,
   no constraints, and constant $(1/\sqrt2)^{k(|os|+|is|)}$.
 \end{itemize}
+The constants are the lemmas \lean!zFragD_c!, \lean!xFragD_c!, \lean!fFragD_c!, \lean!bFrag_c!,
+\lean!wFrag_c!, and \lean!Frag.scale_c!, and \lean!joinAll_c! gives
+$(\textnormal{\texttt{joinAll fs}}).c = \prod_{f\in fs}f.c$.
+\end{definition}
+
+\begin{definition}[Phase facts]\label{def:lean-pathsum-phok}
+\lean!PhOK M ds P φ!: for every $v<2^{|ds|}$, $\operatorname{ex}(\varphi(v))$ equals
+$\operatorname{ex}(\textnormal{\texttt{pn (setBits ds v 0) P}}/M)$. It has two sources:
+\begin{itemize}
+\item \lean!phOK_of_table!: $\varphi(v) = ts_v/M$ and \lean!tableOK M ds P ts!, a check at each of the
+  $2^{|ds|}$ values.
+\item \lean!phOK_of_expr!: $\varphi(v) = (\textnormal{\texttt{uval R v}}+\textnormal{\texttt{spv S v}})/M$ for repeat-free $ds$,
+  entries below $2^{|ds|}$, and $\textnormal{\texttt{normP M P}} = \textnormal{\texttt{normP M (expandRS M ds R S)}}$, a comparison of
+  polynomials. \lean!UPoly! is an integer polynomial in one variable as pairs (exponent,
+  coefficient), \lean!uval R v! its value, and \lean!spv S v! the sum of the entries $(v,c)$ of $S$.
+  \lean!expandRS! expands both over the digit variables $ds$ with
+  $v=\sum_j2^jx_j$ (\lean!linP!), powers by \lean!powP! and \lean!mulP!, and the indicator of $v=e$ as the
+  product of \lean!bitP! factors $x_j$ or $1-x_j$ (\lean!indP!); \lean!pn_expandRS! states its value.
+\end{itemize}
 \end{definition}
 
 \begin{theorem}[\textnormal{\texttt{ex\_\allowbreak{}prod\_\allowbreak{}digits}}]
@@ -1404,7 +1436,8 @@ $|\mathit{dig}(o)|=|\mathit{dig}(i)|=k$ for F) and the node's dimension value $2
   entries $\varphi_v = ts_v/M$, \textnormal{\texttt{tableOK M (\allowbreak{}anchorD dig as) P ts}}, repeat-free anchor digits,
   and $P$ reading only anchor digits:
   $\textnormal{\texttt{val E \ensuremath{\sigma} n}} = \textnormal{\texttt{fval M (\allowbreak{}zFragD dig as (\allowbreak{}outs ++ ins) P) (\allowbreak{}dbits own \ensuremath{\sigma})}}$
-  (\textnormal{\texttt{tZ\_\allowbreak{}val}}, \textnormal{\texttt{pn\_\allowbreak{}congr}}, \textnormal{\texttt{fz\_\allowbreak{}pair}}).
+  (\textnormal{\texttt{tZ\_\allowbreak{}val}}, \textnormal{\texttt{pn\_\allowbreak{}congr}}, \textnormal{\texttt{fz\_\allowbreak{}pair}}). It is the case \lean!phOK_of_table! of
+  \lean!z_frag_digP!, which takes \lean!PhOK M (anchorD dig as) P (E.phase n.ph)! in place of the table.
 \item \textnormal{\texttt{b\_\allowbreak{}frag}} (B, \textnormal{\texttt{outs = [k]}}, \textnormal{\texttt{ins = [a,\allowbreak{} b]}}) and \textnormal{\texttt{s\_\allowbreak{}frag}} (S,
   \textnormal{\texttt{outs = [a,\allowbreak{} b]}}, \textnormal{\texttt{ins = [k]}}): with dimension values $2^p$ (\textnormal{\texttt{dim}}) and $2^q$
   (\textnormal{\texttt{ph}}), $|\mathit{dig}(k)| = q+p$, $|\mathit{dig}(a)| = p$, $|\mathit{dig}(b)| = q$:
@@ -1416,7 +1449,7 @@ $|\mathit{dig}(o)|=|\mathit{dig}(i)|=k$ for F) and the node's dimension value $2
   $K=2^k$, $M=Kq$, \textnormal{\texttt{tableOK M ys P ts}}, and $P$ reading only $ys$:
   $\textnormal{\texttt{val E \ensuremath{\sigma} n}} = \textnormal{\texttt{fval M (\allowbreak{}xFragD M K k dig P ys outs ins) (\allowbreak{}dbits own \ensuremath{\sigma})}}$. Each term of
   the X sum is a summand of the fragment at \textnormal{\texttt{setBits ys j}} (\textnormal{\texttt{x\_\allowbreak{}term\_\allowbreak{}dig}}; \textnormal{\texttt{ex\_\allowbreak{}conj}},
-  \textnormal{\texttt{ex\_\allowbreak{}neg\_\allowbreak{}of}}).
+  \textnormal{\texttt{ex\_\allowbreak{}neg\_\allowbreak{}of}}). \lean!x_frag_digP! takes \lean!PhOK M ys P (E.phase n.ph)! in place of the table.
 \end{itemize}
 \end{theorem}
 
@@ -1477,6 +1510,16 @@ $\textnormal{\texttt{val E \ensuremath{\sigma} n}} = \textnormal{\texttt{fval M 
 \item \textnormal{\texttt{zeroOK s}} holds when some constraint is \textnormal{\texttt{[[]]}} (the constant $1$, so the
   constraint $1=0$ fails everywhere); \textnormal{\texttt{val\_\allowbreak{}of\_\allowbreak{}zeroOK}}: then $\textnormal{\texttt{val M c s \ensuremath{\sigma}}} = 0$
   (\textnormal{\texttt{bsum\_\allowbreak{}zero}}).
+\end{itemize}
+
+\section{Sums with no path variable: \texorpdfstring{\file{CellEval}}{CellEval}}\label{sec:lean-pathsum-celleval}
+
+\file{CellEval} (imports \file{PathSumSem}) evaluates a path sum $s$ with \lean!s.path = []!.
+\begin{itemize}
+\item \lean!val_final!: $\textnormal{\texttt{val M c s \ensuremath{\tau}}} = c\operatorname{ex}(\textnormal{\texttt{pn \ensuremath{\tau} s.phase}}/M)$ when every
+  constraint and row of $s$ vanishes at $\tau$, else $0$.
+\item \lean!val_final_one!: when moreover $0<M$ and $\textnormal{\texttt{pn \ensuremath{\tau} s.phase}}\equiv0\pmod M$ wherever they
+  vanish, the value there is $c$.
 \end{itemize}
 
 \section{Networks with atoms: \texorpdfstring{\file{PathSumNetAmp}}{PathSumNetAmp}}\label{sec:lean-pathsum-netamp}
@@ -2109,7 +2152,9 @@ theorem consts : ((2 : ℂ)) * (((rt 2))⁻¹ ^ 2) * om 4 ^ 0 =
          + (((-1 : ℂ) * (((rt 2))⁻¹ ^ 2))) * r1
   linear_combination key
 
+set_option maxHeartbeats 0 in
 run_chain runL 4 stepsL sL 4
+set_option maxHeartbeats 0 in
 run_chain runR 4 stepsR sR 4
 
 theorem main (σ : ℕ → ZMod 2) :
@@ -2134,9 +2179,11 @@ here)
 \begin{lstlisting}[style=lean]
 def labsL : List ℕ := [0, 1, 65536]
 def digTL : List (ℕ × List ℕ) := [(0, [0]), (1, [1]), (65536, [2])]
-def digL (l : ℕ) : List ℕ := (digTL.lookup l).getD []
+def digBL : DigT := (.node (.node .leaf 0 [0] .leaf) 1 [1] (.node .leaf 65536 [2] .leaf))
+def digL (l : ℕ) : List ℕ := digBL.find l
+theorem digLOK : digAgree digTL digL = true := by decide +kernel
 theorem ownLOK : ownOK ownL labsL digL = true :=
-  ownOK_tab ownL labsL digTL (by decide +kernel)
+  ownOK_tabF ownL labsL digTL digL (by decide +kernel) digLOK
 def NL : Net := ⟨[⟨.F, [65536], [1], 1, 0⟩, ⟨.F, [0], [65536], 1, 0⟩], [65536], [0, 1]⟩
 noncomputable def qL0 : Node × Frag := (⟨.F, [65536], [1], 1, 0⟩, fFragD 4 2 1 digL 65536 1)
 theorem ndL0 (σ : ℕ → ℕ) (hσ : (∀ l ∈ labsL, σ l < 2 ^ (digL l).length)) :
@@ -2160,7 +2207,7 @@ theorem netL : NetPSD E NL 4 ownL labsL digL psL where
     intro p hp
     exact chL0 p hp
   disj := disjB_pairwise _ (by decide +kernel)
-  dims := dims_tab E labsL digTL (by decide +kernel)
+  dims := dims_tabF E labsL digTL digL (by decide +kernel) digLOK
   cover := cover_of NL (by decide +kernel)
   sub := sub_of NL labsL (by decide +kernel)
 \end{lstlisting}
@@ -2219,7 +2266,11 @@ networks), \textnormal{\texttt{QPIN\_\allowbreak{}OFFSET = 1 << 18}} (first labe
 every other \textnormal{\texttt{run\_\allowbreak{}chain}}, \textnormal{\texttt{aruns\_\allowbreak{}chain}}, and \textnormal{\texttt{qrun\_\allowbreak{}chain}}), \textnormal{\texttt{PROOF\_\allowbreak{}OPTIONS = [set\_\allowbreak{}option maxRecDepth 100000,\allowbreak{} set\_\allowbreak{}option maxHeartbeats 0]}},
 \textnormal{\texttt{NET\_\allowbreak{}OPTIONS}} (\textnormal{\texttt{maxRecDepth 100000}}, \textnormal{\texttt{maxHeartbeats 4000000}},
 \textnormal{\texttt{linter.\allowbreak{}unusedSimpArgs false}}, \textnormal{\texttt{linter.\allowbreak{}unusedTactic false}}), and \textnormal{\texttt{QNET\_\allowbreak{}OPTIONS}}
-(\textnormal{\texttt{NET\_\allowbreak{}OPTIONS}} plus \textnormal{\texttt{linter.\allowbreak{}unreachableTactic false}} and \textnormal{\texttt{linter.\allowbreak{}unusedVariables false}}).
+(\textnormal{\texttt{NET\_\allowbreak{}OPTIONS}} plus \textnormal{\texttt{linter.\allowbreak{}unreachableTactic false}} and \textnormal{\texttt{linter.\allowbreak{}unusedVariables false}}),
+\lean!CHAIN_OPTION! (the line \lean!set_option maxHeartbeats 0 in! before each \textnormal{\texttt{run\_\allowbreak{}chain}},
+\textnormal{\texttt{aruns\_\allowbreak{}chain}}, and \textnormal{\texttt{qrun\_\allowbreak{}chain}} command), \lean!DENSE_MAX! $=2^{20}$ (most entries of a phase table
+written as a list), and \lean!EXPR_TERMS_MAX! $=2^{16}$ (most terms of a phase polynomial expanded
+from an expression).
 The exported names are \textnormal{\texttt{NET\_\allowbreak{}OPTIONS}}, \textnormal{\texttt{QNET\_\allowbreak{}OPTIONS}}, \textnormal{\texttt{NetBody}}, \textnormal{\texttt{export\_\allowbreak{}net}},
 \textnormal{\texttt{export\_\allowbreak{}mixed\_\allowbreak{}net}}, \textnormal{\texttt{export\_\allowbreak{}pair}}, \textnormal{\texttt{export\_\allowbreak{}proof}}, \textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}net}}, \textnormal{\texttt{export\_\allowbreak{}qudit\_\allowbreak{}proof}}, \textnormal{\texttt{export\_\allowbreak{}sums}},
 \textnormal{\texttt{net\_\allowbreak{}body}}, \textnormal{\texttt{net\_\allowbreak{}env}}, and \textnormal{\texttt{qnet\_\allowbreak{}body}}.
@@ -2335,7 +2386,9 @@ theorem consts : (<fL>) * <cL> * om M ^ kL = (<fR>) * <cR> * om M ^ kR := by
   have key : <lhs> = <rhs> :=
     <proof of the scalar renderer>
   linear_combination key
+set_option maxHeartbeats 0 in
 run_chain runL M stepsL sL 4
+set_option maxHeartbeats 0 in
 run_chain runR M stepsR sR 4
 theorem main (σ : ℕ → ZMod 2) :
     PSem.val M <cL> sL σ = PSem.val M <cR> sR σ := by
@@ -2422,7 +2475,9 @@ It dispatches sums with atoms to \textnormal{\texttt{\_\allowbreak{}export\_\all
 \textnormal{\texttt{\_\allowbreak{}export\_\allowbreak{}quarter\_\allowbreak{}net}}; otherwise it builds \textnormal{\texttt{net\_\allowbreak{}body}} and writes a file importing
 \file{ArchytasZX.PathSumNetW} (and \file{ArchytasZX.PathSumSupport} when the body uses
 \textnormal{\texttt{finalS\_\allowbreak{}sound}}), in namespace \textnormal{\texttt{ArchytasZX.\allowbreak{}PathSumNetProof}}, with \textnormal{\texttt{NET\_\allowbreak{}OPTIONS}},
-\textnormal{\texttt{net\_\allowbreak{}env}}, and the body. With \textnormal{\texttt{diagrams}} each of the three exporters also writes
+\textnormal{\texttt{net\_\allowbreak{}env}}, and the body. The file of a \texttt{cuccaro} adder against the two-register adder is
+rewritten by \module{archytaszx.semantics.lean_cucc} to an instance of \lean!CuccInst.inst_main!
+(\cref{sec:boxes-cucc}). With \textnormal{\texttt{diagrams}} each of the three exporters also writes
 \textnormal{\texttt{<name>\_\allowbreak{}diagrams}} (\textnormal{\texttt{DEqual}} over the engine's diagrams).
 
 \begin{algorithm}[\textnormal{\texttt{net\_\allowbreak{}body}}]
@@ -2430,7 +2485,8 @@ Signature \textnormal{\texttt{net\_\allowbreak{}body(\allowbreak{}left,\allowbre
 \begin{enumerate}
 \item Compute both path sums with \textnormal{\texttt{from\_\allowbreak{}diagram(\allowbreak{}\ensuremath{\cdot},\allowbreak{} w\_\allowbreak{}nodes=True)}}; require qubit sums with equal
   boundaries; raise $m_{\min}$ to the lcm with \textnormal{\texttt{\_\allowbreak{}table\_\allowbreak{}modulus}} of both diagrams (the lcm of the
-  denominators of the Z and X phase tables in turns on dimensions $2^k$).
+  denominators of the Z and X phase tables in turns on dimensions $2^k$, or of the phase expression's
+  coefficients and entries when $2^k>$ \lean!DENSE_MAX!).
 \item Run \cref{alg:lean-pathsum-plan} with \textnormal{\texttt{support=True}}; on \textnormal{\texttt{\_LiftRaises}} use \textnormal{\texttt{\_\allowbreak{}parity\_\allowbreak{}plan}}
   (closing with \textnormal{\texttt{finalP\_\allowbreak{}sound}}); when that raises, try
   \textnormal{\texttt{\_\allowbreak{}zero\_\allowbreak{}plan}} (each side zero by its scalar or reducing to a constraint $1=0$) and emit
@@ -2446,14 +2502,14 @@ Signature \textnormal{\texttt{net\_\allowbreak{}body(\allowbreak{}left,\allowbre
   $f_L\,s_L\,w_L\,(1/\sqrt2)^{e_L}\,\omega_M^{k_L} = f_R\,s_R\,w_R\,(1/\sqrt2)^{e_R}\,\omega_M^{k_R}$
   ($s$ the diagram scalars, $w$ the weighted spiders' base coefficients, $e$ the fragments'
   powers of $1/\sqrt2$).
-\item Emit per side (\textnormal{\texttt{\_\allowbreak{}net\_\allowbreak{}lines}}): \textnormal{\texttt{ownL : Own}}, \textnormal{\texttt{labsL}}, \textnormal{\texttt{digTL}}, \textnormal{\texttt{digL}}, the theorem
-  \textnormal{\texttt{ownLOK}} by \textnormal{\texttt{ownOK\_\allowbreak{}tab}} and \textnormal{\texttt{decide +kernel}}, \textnormal{\texttt{NL : Net}}, \textnormal{\texttt{psL : List (\allowbreak{}Node \ensuremath{\times} Frag)}}, the theorem
+\item Emit per side (\textnormal{\texttt{\_\allowbreak{}net\_\allowbreak{}lines}}): \textnormal{\texttt{ownL : Own}}, \textnormal{\texttt{labsL}}, \textnormal{\texttt{digTL}}, \textnormal{\texttt{digBL : DigT}}, \textnormal{\texttt{digL}}, the theorems
+  \textnormal{\texttt{digLOK}} by \textnormal{\texttt{decide +kernel}} and \textnormal{\texttt{ownLOK}} by \lean!ownOK_tabF!, \textnormal{\texttt{NL : Net}}, \textnormal{\texttt{psL : List (\allowbreak{}Node \ensuremath{\times} Frag)}}, the theorem
   \textnormal{\texttt{netL : NetPSD E NL M ownL labsL digL psL}} (fields \textnormal{\texttt{ownok}}, \textnormal{\texttt{nodes := rfl}},
   \textnormal{\texttt{node}} by one fragment theorem \textnormal{\texttt{ndL<i>}} per node, collected in chunks of
   \textnormal{\texttt{NODE\_\allowbreak{}CHUNK}} $=25$ by \textnormal{\texttt{chL<j>}} over \textnormal{\texttt{psLc<j>}}, and \textnormal{\texttt{disj}},
-  \textnormal{\texttt{dims}}, \textnormal{\texttt{cover}}, \textnormal{\texttt{sub}} by \textnormal{\texttt{disjB\_\allowbreak{}pairwise}}, \textnormal{\texttt{dims\_\allowbreak{}tab}},
+  \textnormal{\texttt{dims}}, \textnormal{\texttt{cover}}, \textnormal{\texttt{sub}} by \textnormal{\texttt{disjB\_\allowbreak{}pairwise}}, \lean!dims_tabF!,
   \textnormal{\texttt{cover\_\allowbreak{}of}}, \textnormal{\texttt{sub\_\allowbreak{}of}} with \textnormal{\texttt{decide +kernel}}), and \textnormal{\texttt{cL}} (the joined constant by
-  \textnormal{\texttt{simp only [.\allowbreak{}.\allowbreak{}.\allowbreak{}]}} and \textnormal{\texttt{ring}}); then \textnormal{\texttt{stepsL}}, \textnormal{\texttt{stepsR}}, \textnormal{\texttt{facL}},
+  \lean!joinAll_c!, \textnormal{\texttt{simp only [.\allowbreak{}.\allowbreak{}.\allowbreak{}]}} with the fragments' constant lemmas, and \textnormal{\texttt{ring}}); then \textnormal{\texttt{stepsL}}, \textnormal{\texttt{stepsR}}, \textnormal{\texttt{facL}},
   \textnormal{\texttt{facR}}, \textnormal{\texttt{consts}}, two \textnormal{\texttt{run\_\allowbreak{}chain}} commands on
   \textnormal{\texttt{(\allowbreak{}netDataD digL NL (\allowbreak{}psL.\allowbreak{}map Prod.\allowbreak{}snd))}}, and the theorem \textnormal{\texttt{<name>}} proved by
   \textnormal{\texttt{equal\_\allowbreak{}psd2 \_\allowbreak{} \_\allowbreak{} netL netR rfl}}, \textnormal{\texttt{cL}}, \textnormal{\texttt{cR}}, \textnormal{\texttt{val\_\allowbreak{}smul}}, \textnormal{\texttt{run\_\allowbreak{}sound}},
@@ -2585,13 +2641,14 @@ proved by \textnormal{\texttt{equal\_\allowbreak{}qpsd2 \_\allowbreak{} \_\allow
 
 \subsection{\texorpdfstring{\module{archytaszx.semantics.lean_chain}}{lean\_chain}}
 
-\textnormal{\texttt{export\_\allowbreak{}chain}}, \textnormal{\texttt{export\_\allowbreak{}tree}}, and \textnormal{\texttt{export\_\allowbreak{}tree\_\allowbreak{}theorem}} target \file{ChainInduct},
-\file{ChainMixed}, and \file{TreeInduct} (\cref{ch:lean-export-net}); they prove each base pair and
+\textnormal{\texttt{export\_\allowbreak{}chain}}, \lean!export_ends!, \textnormal{\texttt{export\_\allowbreak{}tree}}, and \textnormal{\texttt{export\_\allowbreak{}tree\_\allowbreak{}theorem}} target
+\file{ChainInduct}, \file{ChainMixed}, \file{ChainEnds}, and \file{TreeInduct} (\cref{ch:lean-export-net}); they prove each base pair and
 each copy pair of a family by the network bodies of this section: \textnormal{\texttt{\_\allowbreak{}bodies}} uses
 \textnormal{\texttt{qnet\_\allowbreak{}body}} on an odd prime and otherwise \textnormal{\texttt{net\_\allowbreak{}body}} over one phase modulus, and, with atoms,
 \textnormal{\texttt{\_\allowbreak{}atom\_\allowbreak{}bodies}} uses \textnormal{\texttt{net\_\allowbreak{}amp\_\allowbreak{}body}} for pairs with amplitude atoms, \textnormal{\texttt{net\_\allowbreak{}quarter\_\allowbreak{}body}} for
 pairs whose reductions take [Quarter] or [Turn] steps or [Average] on a context, and \textnormal{\texttt{net\_\allowbreak{}body}}
-for the rest, over one coefficient vector \textnormal{\texttt{A}}. \module{archytaszx.semantics.lean_chain} uses the
+for the rest, over one coefficient vector \textnormal{\texttt{A}}. A pair outside these classes whose legs carry one
+concrete dimension takes its \textnormal{\texttt{Equal}} theorem from \lean!export_symbolic! (\lean!_sym_bodies!). \module{archytaszx.semantics.lean_chain} uses the
 bodies' \textnormal{\texttt{Equal}} theorems, their network lines (parsed by \textnormal{\texttt{\_\allowbreak{}parse\_\allowbreak{}net}}), label
 tables, head and atom tables, together with \textnormal{\texttt{net\_\allowbreak{}env}}, the option lists, and
 \textnormal{\texttt{\_\allowbreak{}scalars}} of \module{archytaszx.semantics.lean_pathsum}.

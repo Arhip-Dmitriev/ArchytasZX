@@ -20,7 +20,7 @@
 
 This chapter specifies the part of the Lean library \file{archytaszx/lean/ArchytasZX} that gives meaning to symbolic diagrams: diagrams with \bboxes{}~\cite{dixon2009graphical,kissinger2014pattern}, families of networks indexed by multiplicities, chain, tree, and periodic families, and the linear-time bridges that tie the engine's diagram data to the networks the exporters emit. The library is written in \tool{Lean~4}{https://lean-lang.org}~\cite{demoura2021lean4} over \tool{Mathlib}{https://github.com/leanprover-community/mathlib4}~\cite{mathlib2020}. The core definitions it builds on (the generator kinds \lbx!Kind!, the nodes and networks \lbx!Node! and \lbx!Net!, the environment \lbx!Env!, the evaluation \lbx!eval!, the scaled equality \lbx!Equal!, the local equation \lbx!LocalEq!, the rewrite-in-context lemmas \lbx!frame! and \lbx!rewrite!, the engine's diagram data \lbx!Diagram!, and \lbx!DEqual!) are specified in \cref{ch:lean-core}; this chapter recalls them only in the compact form its statements need (\cref{sec:boxes-recall}).
 
-The chapter covers 22 modules. \Cref{tab:boxes-modules} lists them with their direct imports, their subject, and the Python exporter that emits proofs against them. The exporters themselves are specified in \cref{ch:lean-export-net,ch:lean-export}; this chapter states only which definitions and theorems each exporter instantiates and with which arguments.
+\Cref{tab:boxes-modules} lists the modules of \cref{sec:boxes-bundle,sec:boxes-port,sec:boxes-bridge,sec:boxes-portbox,sec:boxes-nodebox,sec:boxes-induct,sec:boxes-boxfree,sec:boxes-nodeval,sec:boxes-nodebridge,sec:boxes-fambridge,sec:boxes-famcheck,sec:boxes-famk,sec:boxes-dbridge,sec:boxes-bbridge,sec:boxes-chain,sec:boxes-tree,sec:boxes-periodic} with their direct imports, their subject, and the Python exporter that emits proofs against them; the later sections name their files where they describe them. The exporters themselves are specified in \cref{ch:lean-export-net,ch:lean-export}; this chapter states only which definitions and theorems each exporter instantiates and with which arguments.
 
 \begin{xltabular}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{2.7cm}X>{\raggedright\arraybackslash}p{2.6cm}@{}}
 \caption{Modules of this chapter, in the order of their sections.}\label{tab:boxes-modules}\\
@@ -51,6 +51,9 @@ Module & Imports & Subject & Exporter\\
 \file{ChainLink} & \file{ChainBox}, \file{ChainInduct} & dropping an identity; the example at $k=2$ & ---\\
 \file{ChainEvery} & \file{ChainLink} & the example at every $k$ & ---\\
 \file{ChainMixed} & \file{ChainInduct} & chain families over mixed wire dimensions & \file{lean_chain.py}\\
+\file{ChainEval} & \file{ChainInduct} & the value of a chain at $k+1$ from its value at $k$ & ---\\
+\file{ChainEnds} & \file{ChainEval}, \file{Bundle}, \file{ChainLink} & chain families joined at both ends \lbx!endsNet! & \file{lean_chain.py}\\
+\file{ChainFan} & \file{ChainInduct}, \file{FuseB} & a chain of binary spiders as one spider & ---\\
 \file{TreeInduct} & \file{ChainInduct} & tree families \lbx!treeNet!, heap order & \file{lean_chain.py}\\
 \file{Periodic} & \file{ChainInduct} & periodic families & ---\\
 \file{PeriodicChain} & \file{Periodic} & closed periodic chain families \lbx!famNet! & \file{lean_periodic.py}\\
@@ -1121,15 +1124,52 @@ theorem chain_equal_lv (E : Env) (W : ℕ) (cut : List ℕ) (bO : Net) (cO : ℕ
 \end{theorem}
 \noindent At each $k$: \lbx!chain_equal_le! with $K=k$, the base and copy equations moved from $K=1$ by \lbx!Equal.lvBase! and \lbx!Equal.lvCopy!.
 
+\subsection{The value of a chain, copy by copy}\label{sec:boxes-chaineval}
+
+\file{ChainEval.lean} reads a chain network as a recurrence. \lbx!sumOver_mul_sep!: the sum over two label lists of a product whose factors each read no label of the other list is the product of the two sums. \lbx!eval_join!: when no node label of $A$ is summed in $B$ and none of $B$ in $A$,
+\[
+\mathit{eval}_E\bigl(\langle A.\mathit{nodes}\mathbin{+\!\!+}B.\mathit{nodes},\ A.\mathit{int}\mathbin{+\!\!+}\mathit{cs}\mathbin{+\!\!+}B.\mathit{int},\ \mathit{bnd}\rangle,\sigma\bigr)=\sum_{\mathit{cs}}\mathit{eval}_E(A,\tau)\,\mathit{eval}_E(B,\tau).
+\]
+\lbx!eval_chain_succ!: under \lbx!baseOK! and \lbx!copyOK! of every copy, the value of $\mathit{chainNet}(k+1)$ is the sum over the cut labels shifted by $kW$ of copy $k$'s value (relabelled by $x\mapsto x+kW$) times the value of $\mathit{chainNet}(k)$.
+
+\subsection{Chains joined at both ends}\label{sec:boxes-chainends}
+
+\file{ChainEnds.lean} treats a chain whose last copy meets the base again, as in a chain box hung between two outside nodes.
+
+\begin{definition}[Two-ended chain]\label{def:boxes-endsNet}
+\lbx!endLinks dz top tl! is the list of identities $\langle\mathrm I,[a],[b],\mathit{dz},0\rangle$ over the pairs $(a,b)$ of \lbx!top! and \lbx!tl!. With $N_k=\mathit{chainNet}(k)$ and $c_k=[x+kW\mid x\in\mathit{cut}]$, \lbx!endsNet W cut tl dz base copy k! is
+\[
+\bigl\langle\mathit{endLinks}(\mathit{dz},c_k,\mathit{tl})\mathbin{+\!\!+}N_k.\mathit{nodes},\ (c_k\mathbin{+\!\!+}\mathit{tl})\mathbin{+\!\!+}N_k.\mathit{int},\ \mathrm{filter}_{\notin c_k\mathbin{+\!\!+}\mathit{tl}}(N_k.\mathit{bnd})\bigr\rangle:
+\]
+the open cut labels at the top are joined to the base's tail labels \lbx!tl!, and both are summed.
+\end{definition}
+\begin{theorem}[Two-ended chain induction]\label{thm:boxes-ends-equal}
+\begin{lstlisting}[style=leanbox]
+theorem ends_equal (E : Env) (W : ℕ) (cut tl : List ℕ) (dz : ℕ) (bO : Net) (cO : ℕ → Net)
+    (bX : Net) (cX : ℕ → Net) (hD : ∀ x y, labDim E x = labDim E y)
+    (hbO : baseOK W cut bO = true) (hcO : ∀ i, copyOK W cut (cO i) = true)
+    (hbX : baseOK W cut bX = true) (hcX : ∀ i, copyOK W cut (cX i) = true)
+    (htO : ∀ x ∈ tl, x < W ∧ x ∉ cut ∧ x ∉ bO.int) (htX : ∀ x ∈ tl, x < W ∧ x ∉ cut ∧ x ∉ bX.int)
+    (s t : ℂ) (a b : ℕ → ℂ) (h0 : Equal E s bO t bX) (h1 : ∀ i, Equal E (a i) (cO i) (b i) (cX i)) :
+    ∀ k, Equal E (s * ∏ i ∈ range k, a i) (endsNet W cut tl dz bO cO k)
+      (t * ∏ i ∈ range k, b i) (endsNet W cut tl dz bX cX k)
+\end{lstlisting}
+\end{theorem}
+\noindent \Cref{thm:boxes-chain-equal} at $k$, joined with the closing identities by \lbx!Equal.join! (two equal networks stay equal when joined with the same nodes over the same summed labels); \lbx!mem_endLinks!, \lbx!chain_int_low! and \lbx!ends_off! give the disjointness. \lbx!Equal.dropLink! removes an identity between two summed labels $a$, $b$ of its dimension and reads $a$ as $b$ in the rest; \lbx!Equal.close! carries an equation along two unit-scalar equations. The exporter uses \lbx!Equal.dropLink! to compare the two-ended network with the instantiated diagram, where the last copy is wired to the base directly.
+
+\subsection{A chain of spiders as one spider}\label{sec:boxes-chainfan}
+
+In \file{ChainFan.lean}, for a kind $\kappa$, \lbx!fanBase! is one spider with outputs $o$ and the cut label $c$, \lbx!fanCopy! the binary spider from $c$ to the leg $W+e$ and the next cut label $c+W$, and \lbx!fanNode! the spider with outputs $o$, the legs $W+e+jW$ for $j<k$, and the open label $c+kW$. \lbx!xfan_chain!: for X spiders of a positive dimension, copies of zero phase, and $e\ne c$, $c\notin o$, $c\notin i$, the chain of $k$ copies on the base equals, with scalars $1$, the single X spider \lbx!fanNode! at every $k$. The side conditions are \lbx!fan_fresh!, \lbx!erase_fan!, and \lbx!fan_succ_outs!.
+
 \subsection{Exporter}\label{sec:boxes-chain-export}
-\module{archytaszx.semantics.lean_chain} writes these proofs for an induction settled through a chain cut region (\py!inference.kind! is \py!"induction"! or \py!"induction_offset"! with \py!data["window"] == "cut"!). Its constants are \py!W = 1 << 20! (the level stride), \py!_FREE = 1 << 19! (the offset of a copy's own boundary labels within its level), \py!_BASE = 1 << 18! (the shift of the base labels over mixed dimensions), and \py!MAX_PERIOD = 64! (the longest copy period searched).
+\module{archytaszx.semantics.lean_chain} writes these proofs for an induction settled through a chain cut region (\py!inference.kind! is \py!"induction"! or \py!"induction_offset"! with \py!data["window"] == "cut"!); \py!export_ends! writes them over \lbx!endsNet! for a pair of two-ended families (\cref{sec:lean-export-chain}). Its constants are \py!W = 1 << 20! (the level stride), \py!_FREE = 1 << 19! (the offset of a copy's own boundary labels within its level), \py!_BASE = 1 << 18! (the shift of the base labels over mixed dimensions), and \py!MAX_PERIOD = 64! (the longest copy period searched).
 
 \begin{algorithm}[\texttt{export\_chain}]\label{alg:boxes-export-chain}
 Signature: \py!export_chain(theorem, values=None, name="main", checks=(2,)) -> str!.
 \begin{enumerate}
 \item Read the exposed successor, the two families $\mathit{own}_k$ and $\mathit{other}_k$, the region and the step symbol from the inference; for an offset induction rebuild both families from the induction hypothesis and shift the other side's copy index by the offset symbol (\texttt{induction\_offset}). Peel the other side's successor (\texttt{\_peel\_step\_index}); fail when it does not peel.
 \item \py!_split! each side: instantiate the exposed successor at $k=0$, separate the copy (the nodes outside the region) from the base, require the copy to meet the base only at its link-in ports (swapping link-in and link-out when the cut matches the latter), take the base with the cut partners as extra boundary and the scalar of the family at $0$; take copy $j$ at $k=j$ with scalar the ratio of the family scalars at $j+1$ and $j$; find the least period $P\le64$ of the copies (comparing structure without scalars, testing $j+1=2h$ for halves that repeat); require the scalars periodic, or geometric with a fixed ratio per period. Fail when the two sides' cut and link positions or their ratios differ.
-\item Prove the base pair and the $\mathrm{lcm}$ period of copy pairs by path sums (\py!_bodies!, through \py!lean_pathsum.net_body! on dimension $2^K$ or \py!qnet_body! on an odd prime; \cref{ch:lean-export}).
+\item Prove the base pair and the $\mathrm{lcm}$ period of copy pairs by path sums (\py!_bodies!, through \py!lean_pathsum.net_body! on dimension $2^K$ or \py!qnet_body! on an odd prime; \cref{ch:lean-export}), or, where path sums do not apply and every leg has one concrete dimension, by the symbolic normalizer.
 \item Relabel each copy onto the chain scheme: link-in position $t$ to $\mathit{cut}_t$, link-out position $t$ to $\mathit{cut}_t+W$, the other copy boundary positions $j$ to $W+\mathtt{\_FREE}+j$, internal labels $x$ to $W+x$ (\py!_relabel! returns a pair list $\pi$ with \lbx!ren π! equal to that map on the labels).
 \item Emit namespace \lbx!ArchytasZX.ChainProof.name! with \lbx!E!, \lbx!hD!, the bodies as \lbx!Base! and \lbx!Copy0!, \ldots, the tables \lbx!cOt!, \lbx!cXt!, \lbx!aOt!, \lbx!aXt!, the periodic readers \lbx!cO i := perIdx cOt ⟨[], [], []⟩ i! and \lbx!aO i := perIdx aOt 1 i! (times \lbx!r ^ (i / P)! for geometric scalars), \lbx!copyEq! by \lbx!interval_cases! on $i\bmod P$, \lbx!hcO!/\lbx!hcX! by \lbx!perIdx_all!, and \lbx!main! by \lbx!chain_equal! (for an offset induction, \lbx!main s k! with level $j$ carrying copy $s+k-1-j$).
 \item Over mixed qubit wire dimensions (\py!_export_mixed!), shift the base labels by \py!_BASE!, collect the copy label table $C$ from the relabelled copies (failing when a chain label gets two dimensions) and the base table $B$, and prove \lbx!main! by \lbx!chain_equal_lv!.
@@ -1669,6 +1709,14 @@ With $\mathrm{digVal}(d,x,0)=0$, $\mathrm{digVal}(d,x,n+1)=d\,\mathrm{digVal}(d,
 \end{itemize}
 \end{proposition}
 
+\file{AdderCarry.lean} (imports \file{AdderFam}) adds two registers. \lbx!digVal_add!: the digit value is additive in the digits. \lbx!carrySum_closed2!: the closed form of \lbx!carrySum_closed! for digits $x_k+1<2d$ and $e_{\mathrm{in}}\le1$. \lbx!carrySum_add!: for $d>0$, $C\ge2$, digits $a_k,b_k,s_k<d$ and $e_{\mathrm{in}}\le1$,
+\[
+\begin{multlined}
+\mathrm{carrySum}(d,C,k\mapsto a_k+b_k,s,n,e_{\mathrm{in}},e_{\mathrm{out}})\\
+=[\mathrm{digVal}(a,n)+\mathrm{digVal}(b,n)+e_{\mathrm{in}}=e_{\mathrm{out}}\,d^n+\mathrm{digVal}(s,n)].
+\end{multlined}
+\]
+
 \subsection{A growing label list}
 
 \file{AdderFamEnv.lean} (imports \file{AdderFam}, \file{ChainMixed}). \lbx!envAt E0 L n! is $E_0$ with the label dimensions \lbx!labs := L n!. \lbx!LabsMono E0 L B! holds when $\mathrm{labDim}(\mathrm{envAt}(E_0,L,n+1),x)=\mathrm{labDim}(\mathrm{envAt}(E_0,L,n),x)$ for every $x<B(n)$. \lbx!netIfaceAtE! is \lbx!netIfaceAt! with the relation at level $n$ taken in $\mathrm{envAt}(E_0,L,n)$ and the \lbx!peel! and \lbx!close! hypotheses in $\mathrm{envAt}(E_0,L,n+1)$; its \lbx!congr! moves the level-$n$ equation up by \lbx!Equal.envAt_succ! (from \lbx!LabsMono! and \lbx!FitsAt!). \lbx!netIfaceAtE_fam! is its family theorem.
@@ -1825,6 +1873,58 @@ With $\mathrm{IndS}(d,\sigma,n)=[\mathrm{topv}(\sigma,n,3,n)\equiv\mathrm{topv}(
 \item \lbx!engFam d hd n : Equal (engE d n) 1 (engL n) 1 (engR n)! for every $n$ (\lbx!engFam0! at $n=0$); \lbx!engFamS d hd n s!: the same with any common scalar $s$ on both sides; \lbx!engFam_8!, \lbx!engFam_2!.
 \end{itemize}
 
+\section{Circuit Families at Every Size}\label{sec:boxes-circuit}
+
+Two circuits of the engine's library are proved against their specs once, for every register size. The exporters recognize their flat exports and instantiate the family theorem in place of a proof of that size.
+
+\subsection{The ripple-carry adder}\label{sec:boxes-cucc}
+
+The circuit \texttt{cuccaro} adds two $n$-bit registers with one carry line: a sweep of majority gates, a copy of the carry, and the reverse sweep. Read across the wires, it is a chain of $n$ equal cells that pass a pair of carry values.
+
+\begin{definition}[Cell and chain]\label{def:boxes-cucc-cell}
+\file{CuccCell.lean} (imports \file{PathSumNetW}, \file{CellEval}) holds one cell as a network \lbx!NL! of qubit nodes over phases in eighths of a turn, with the path-sum proof of its closed value \lbx!cellEval! (\cref{ch:lean-pathsum}). In \file{CuccChain.lean} (imports \file{CuccCell}, \file{ChainEval}, \file{ChainPair}, \file{AdderCarry}), \lbx!g! relabels the cell with the inner carry pair at $0,1$, the outer carry pair at $68,69$, the register bits at $70,\dots,73$ and the summed labels from $74$; \lbx!base! is the identity on the carry pair; and \lbx!ch k! $=$ \lbx!chainNet 68 [0, 1] base copy k!. Cell $j$'s bits are \lbx!ai j! ($a$ in), \lbx!ao j! ($a$ out), \lbx!bi j! ($b$ in), \lbx!bo j! ($b$ out), at $68j+70,\dots,68j+73$. \lbx!E2! is the environment in which every label has dimension $2$.
+\end{definition}
+
+\begin{theorem}[The chain in closed form]\label{thm:boxes-cucc-chain}
+\lbx!ch_closed!: with bits on every boundary label, $z=\sigma(68k)$, $z'=\sigma(68k+1)$ and $K=2^{18}(\sqrt2)^{-52}$ ($=2^{-8}$, \lbx!K_eq!),
+\[
+\mathit{eval}(\mathit{ch}(k),\sigma)=K^k\,[z'=z\wedge\forall j<k:\ a^{\mathrm{out}}_j=a^{\mathrm{in}}_j]\sum_{e<2}\mathrm{carrySum}(2,2,a^{\mathrm{in}}+b^{\mathrm{in}},b^{\mathrm{out}},k,z,e).
+\]
+\end{theorem}
+\noindent By \lbx!eval_chain_succ! and \lbx!copy_eval!, the value of one shifted cell; \lbx!cellBits! rewrites the cell's constraints as bit equations by \lbx!decide +kernel!, and \lbx!bitStep! sums one cell against the inner chain.
+
+\file{CuccSpec.lean} (imports \file{CuccChain}, \file{AdderFamDraper}) defines the engine's two-register adder spec \lbx!spec n! (binder chains of $a$ and $b$, the Z copy of $a$, the X sum, splitter chains, and the clean carry line). \lbx!eval_spec!: under the decidable label conditions \lbx!specOK n! and \lbx!pinsOK n!,
+\[
+\mathit{eval}(\mathit{spec}(n),\sigma)=\sqrt2\,(\sqrt{2^n})^{-1}\,[\sigma_0=0\wedge a^{\mathrm{out}}=a^{\mathrm{in}}\wedge b^{\mathrm{out}}\equiv a^{\mathrm{in}}+b^{\mathrm{in}}\pmod{2^n}].
+\]
+
+\file{CuccInst.lean} (imports \file{CuccSpec}, \file{NetRelabel}) joins them. \lbx!cb n! is \lbx!ch n! with $|0\rangle$ on its carry-in and its identity base contracted, evaluated by \lbx!eval_cb! under the decidable condition \lbx!cbOK n!. \lbx!tabF tbl B! is the relabelling that reads \lbx!tbl! and shifts other labels past \lbx!B! (injective: \lbx!tabF_inj!); \lbx!nrm! is a node with its dimension value and phase table in place of the indices. \lbx!eval_match!: a network whose nodes are another's, relabelled by an injective map and listed in a permuted order, with equal \lbx!nrm!, has the other's value.
+\begin{theorem}[An instance of the adder]\label{thm:boxes-cucc-inst}
+\lbx!inst_main!: for $n\ge2$, let the right network be \lbx!spec n! and the nodes of the left network be, in the order \lbx!idx!, those of \lbx!cb n! relabelled by \lbx!tabF tbl B!. With the finite conditions decided,
+\begin{lstlisting}[style=leanbox]
+Equal E (2 ^ (8 * n - 1) * rt 2) NL (rt (2 ^ (n - 1))) NR
+\end{lstlisting}
+\end{theorem}
+\noindent \module{archytaszx.semantics.lean_cucc} writes this proof (\cref{ch:lean-export}).
+
+\subsection{The multi-controlled X with ancillas}\label{sec:boxes-mcx}
+
+The circuit \texttt{mct} computes an X with $n$ controls through $n-2$ ancillas: a ladder of Clifford+T Toffoli gates, a Toffoli on the target, and the reversed ladder.
+
+\begin{itemize}
+\item \file{McxFam.lean} (imports \file{Weights}): \lbx!mcxNet k b ci co ti tt! is the engine's X with $k$ controls as nodes (binder chain, the phase $\tfrac12$ on the all-ones value, splitter chain, and four $F$ nodes). \lbx!mcx_den!: for $k\ge2$ its value is $1$ when the controls are kept and the target is flipped exactly when all controls are $1$, else $0$. \lbx!tofE! is the Toffoli entry; \lbx!tof_close! contracts a Toffoli, an X through the ancilla, and a Toffoli.
+\item \file{McxTof2.lean}, \file{McxTofR2.lean} (import \file{SymRange}): the symbolic exports of the Clifford+T Toffoli and of its reverse. \file{McxTof.lean} and \file{McxTofR.lean} read them under any injective relabelling \lbx!f!: \lbx!tof_eval!, \lbx!tofR_eval!, the value is $\tfrac18$ of \lbx!tofE! at the six boundary bits.
+\item \file{McxEng.lean} (imports \file{McxFam}, \file{McxTof2}, \file{McxTofR2}, \file{ChainInduct}): \lbx!engL n!, the engine's circuit as a network, built gate by gate (\lbx!gate!, \lbx!cg!, \lbx!tg!, \lbx!rg!), and \lbx!engR n!, its spec. \lbx!engL_lit3!, \lbx!engL_lit4!, \lbx!engR_lit3!, \lbx!engR_lit4! check by \lbx!decide +kernel! that they are the engine's literal networks at $n=3$ and $n=4$.
+\item \file{McxEvery.lean} (imports \file{McxEng}, \file{McxTof}, \file{McxTofR}, \file{Weights}): the family theorem. \lbx!EOk E n! states the environment's dimensions, phases, and label dimensions; \lbx!gext! is a gate's label map, and \lbx!gate_eval!, \lbx!gateR_eval! the values of the gates under it.
+\begin{lstlisting}[style=leanbox]
+theorem mct_every {n : ℕ} (hn : 3 ≤ n) (E : Env) (hE : EOk E n) :
+    Equal E (8 ^ (2 * n - 3)) (engL n) 1 (engR n)
+theorem mct_scaled {n : ℕ} (hn : 3 ≤ n) (E : Env) (hE : EOk E n) (s₁ s₂ : ℂ)
+    (h : s₁ = s₂ * 8 ^ (2 * n - 3)) : Equal E s₁ (engL n) s₂ (engR n)
+\end{lstlisting}
+\end{itemize}
+The symbolic exporter (\cref{sec:lean-export-sym}) instantiates \lbx!mct_scaled!.
+
 \section{Diagram Families with Differing Copies}\label{sec:boxes-famdiagram}
 
 \file{FamDiagram.lean} (imports \file{OrderK}, \file{PairBox}). A \lbx!FamDiagram! is a boxed diagram \lbx!base! at one copy count $n$ with chain links \lbx!links! (\lbx!FLink!: ports $l_1,l_2,e_1,e_2$), pair boxes \lbx!pairs! (\lbx!DPair!), and phase, dimension, and leg-dimension indices \lbx!ph!, \lbx!dim!, \lbx!legs! keyed by template node or leg, each an \lbx!Ix := ℕ → ℕ → ℕ! read at $(n,c)$: $c=j$ on copy $j$ of a boxed node, $c=k-j$ on the node of the pair $(j,k)$, $c=0$ outside the boxes.
@@ -1883,6 +1983,16 @@ Seven modules, namespace \lbx!FamDraper!, prove the Draper pair equal as expande
 \file{FamDraperSpecNet.lean}. \lbx!lab1 n! labels each port by \lbx!engR n!'s label (\lbx!labY!). For $n>0$: \lbx!nodesR!: the nodes under \lbx!lab1! are a permutation of \lbx!engR n!'s; \lbx!wires1!: the wires are the $z$--$x$ wire and the binder and splitter chains (\lbx!WB!, \lbx!WS!); \lbx!intR!: their labels are the roles \lbx!roles n! under \lbx!rl!, a permutation of \lbx!engR n!'s summed labels (\lbx!roles_perm!, \lbx!pofs_perm!); \lbx!hwR!, \lbx!portsR!; \lbx!dimW!: each wire's label has its wire's dimension (\lbx!labDim_rl!); \lbx!evalR0!: the entry of \lbx!D1.famExpand n! over \lbx!engE d n! is that of \lbx!engR n!. \lbx!bdims1!: every boundary leg has dimension index $0$.
 
 \file{FamDraperFam.lean}. \lbx!famDraper!: for every $d>0$ and every $n$, \lbx!DEqual (engE d n) 1 (D0.famExpand n) 1 (D1.famExpand n)! (\lbx!evalL0!, \lbx!DraperEng.engFam!, \lbx!evalR0! for $n>0$; at $n=0$ both entries are $1$, \lbx!fe0_0!, \lbx!fe1_0!). Its axioms are \lean!propext!, \lean!Classical.choice!, \lean!Quot.sound!; its statement unfolds only to \lbx!FamDiagram!, \lbx!Diagram! and tensor definitions, the literals \lbx!D0!, \lbx!D1!, and \lbx!DraperEng.engE! with its tables.
+
+\subsection{A folded diagram against its original}\label{sec:boxes-foldiso}
+
+\module{archytaszx.diagram.fold} replaces a repeated run of blocks in a diagram by one box with chain links (\cref{ch:diagrams}). \file{FoldIso.lean} states that a \lbx!FamDiagram! expands back to the original diagram.
+\begin{itemize}
+\item \lbx!renId!, \lbx!renPort!, \lbx!renWire!: node ids, ports, and wires renamed by a list of pairs $\pi$ (ids off the list unchanged; a wire's ends put in \lbx!keyLe! order); \lbx!normWire! only orders the ends.
+\item \lbx!Diagram.isoOK X O π po pi : Bool!: the nodes and wires of $X$ renamed by $\pi$ are permutations of those of $O$, \lbx!po! and \lbx!pi! are permutations of $X$'s output and input positions, and $X$'s boundary read in that order and renamed is $O$'s. \lbx!Diagram.permB po pi X! is $X$ with its boundary so reordered.
+\item \lbx!fold_deq!: when both diagrams pass \lbx!check! and their networks are isomorphic (\lbx!isoOK! on networks), \lbx!DEqual E s X s O! for every scalar \lbx!s!.
+\end{itemize}
+\file{FoldCuccaro.lean}, \file{FoldIceberg.lean}, \file{FoldMct.lean} and \file{FoldSwapTest.lean} are instances written by \module{archytaszx.semantics.lean_fold}, at $3$, $4$, $3$ and $3$ copies. Each holds the folded diagram \lbx!F!, the original \lbx!O! with identities behind its boundary link ends, \lbx!main! (\lbx!Diagram.isoOK (F.famExpand k) O π po pi = true! by \lbx!decide +kernel!), and \lbx!deq! (\lbx!DEqual E s (Diagram.permB po pi (F.famExpand k)) s O! for every environment with the listed labels).
 
 \section{Auxiliary Lemmas}\label{sec:boxes-aux}
 
