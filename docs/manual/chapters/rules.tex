@@ -1218,12 +1218,12 @@ Every equation of \module{archytaszx.rewrite.rules_axioms} becomes a rule throug
 
 \begin{signature}
 \py!template_rule(axiom: TemplateAxiom) -> Rule! returns
-\py|Rule(name=axiom.name, pattern=TemplatePattern(axiom), builder=template_builder(axiom), side_conditions=axiom.side_conditions, quantifiers=Quantifiers(leg_counts=tuple(q for q in axiom.quantifiers if q != "d"), dimensions=("d",)), scalar_introduced=fixed_template_scalar(axiom) or Scalar.one(), scalar_in_match=lambda match: template_scalar(axiom, match), automatic=axiom.name in PROMOTED_RULE_NAMES)|.
+\py|Rule(name=axiom.name, pattern=TemplatePattern(axiom), builder=template_builder(axiom), side_conditions=axiom.side_conditions, quantifiers=Quantifiers(leg_counts=tuple(q for q in axiom.quantifiers if q != "d" and q not in axiom.dimensions and q not in axiom.parameters), dimensions=axiom.dimensions, parameters=tuple(q for q in axiom.quantifiers if q in axiom.parameters)), scalar_introduced=fixed_template_scalar(axiom) or Scalar.one(), scalar_in_match=lambda match: template_scalar(axiom, match), automatic=axiom.name in PROMOTED_RULE_NAMES)|.
 
 \py!TEMPLATE_RULES: tuple[Rule, ...] = tuple(template_rule(a) for a in (*AXIOMS, *CONVERSES))!: 48 equations of [P1], [P2] and their definitional rules, then 75 converses, 123 rules in all.
 \end{signature}
 
-The scalar a template rule introduces at a match is always \py!template_scalar(axiom, match)!, because \py!scalar_in_match! is set. \py!scalar_introduced! is the fixed scalar when the equation has one and $1$ otherwise; the shell's \azx!rules NAME! command prints it, or \code!per match (docs/manual, The Rule Library)! when \py!fixed_template_scalar! returns \py!None! (\cref{ch:shell}). Every quantifier of the equation other than \code!d! becomes a leg count of the rule, including the dimension quantifiers of the mixed-dimension equations of [P2]; the rule's dimension quantifier is always \code!d!.
+The scalar a template rule introduces at a match is always \py!template_scalar(axiom, match)!, because \py!scalar_in_match! is set. \py!scalar_introduced! is the fixed scalar when the equation has one and $1$ otherwise; the shell's \azx!rules NAME! command prints it, or \code!per match (docs/manual, The Rule Library)! when \py!fixed_template_scalar! returns \py!None! (\cref{ch:shell}). The rule's dimension quantifiers are those the equation declares (\code!d!, or the dimensions of a mixed-dimension equation of [P2]), its parameters are the phase indices, multipliers, output positions and masks, and every other quantifier is a leg count.
 
 \begin{algorithm}[Fixed template scalar]\label{alg:rules-fixed-scalar}
 \py!fixed_template_scalar(axiom) -> Scalar | None!.

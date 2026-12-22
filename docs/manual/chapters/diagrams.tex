@@ -1,6 +1,6 @@
 \chapter{Diagrams}\label{ch:diagrams}
 
-This chapter specifies the diagram data model of ArchytasZX: the open graphs every other layer reads and rewrites. Seven modules of the package \module{archytaszx.diagram} implement it.
+This chapter specifies the diagram data model of ArchytasZX: the open graphs every other layer reads and rewrites. Eight modules of the package \module{archytaszx.diagram} implement it.
 \begin{itemize}
 \item \module{archytaszx.diagram.graph}: ports, wires, nodes, and the mutable \py!Diagram! (\cref{sec:diagrams-graph}).
 \item \module{archytaszx.diagram.generators}: the registry of generator types and their leg, phase, and dimension policies (\cref{sec:diagrams-generators}).
@@ -8,6 +8,7 @@ This chapter specifies the diagram data model of ArchytasZX: the open graphs eve
 \item \module{archytaszx.diagram.scalable}: the scalable sheet notation and its lossless translation to and from \bboxes{} (\cref{sec:diagrams-scalable}).
 \item \module{archytaszx.diagram.validate}: the well-formedness checks and their typed report (\cref{sec:diagrams-validate}).
 \item \module{archytaszx.diagram.compare}: structural comparison, id for id and up to renaming (\cref{sec:diagrams-compare}).
+\item \module{archytaszx.diagram.fold}: a repeated block of a box-free diagram folded into one \bbox{} (\cref{sec:diagrams-fold}).
 \item \module{archytaszx.diagram.mixed}: discard nodes, conjugation, doubling, and purification, specified in \cref{ch:mixed}.
 \end{itemize}
 The diagram layer sits directly above the algebra layer of \cref{ch:algebra}: every port carries a dimension \py!Dim!, every spider an optional phase vector \py!PhaseVector!, and every diagram an exact scalar \py!Scalar!. The layer records shape only. A generator's denotation lives in \module{archytaszx.semantics.denote} (\cref{ch:semantics}), and the rewrite rules that change diagrams live in \cref{ch:rewriting,ch:rules}. The diagrams are those of the ZX calculus~\cite{coecke2011interacting,vandewetering2020working} extended by the W node~\cite{hadzihasanovic2015zw} and the qudit and qufinite generators of the ZXW calculus~\cite{wang2021qufinite,poor2023zxw,wang2023qufinitezxw}; \bboxes{} follow~\cite{dixon2009graphical,kissinger2014pattern,kissinger2015firstorder}, and the scalable notation follows~\cite{carette2019szx,carette2022bangboxes}.
@@ -1447,4 +1448,30 @@ The profile of a diagram under a labeling $\lambda$ of its nodes is the tuple of
 \end{enumerate}
 \py!isomorphic! is \py!isomorphism(...) is not None!. Both run in trace spans named \code!rewrite.isomorphism!.
 \end{algorithm}
+
+\section{Folding Repeats}\label{sec:diagrams-fold}
+
+The module \module{archytaszx.diagram.fold} finds a one-dimensional repeat in a diagram without \bboxes{}: a run of $k$ isomorphic blocks, each wired to the next in the same way. It replaces the run by one node-scoped \bbox{} of multiplicity $k$ whose chain links carry the wires from copy $m$ to copy $m+1$. Folding is the reverse of \py!expand_concrete_boxes! (\cref{sec:diagrams-instantiate}). A program calls it directly; the decision ladder and the shell do not.
+
+\begin{signature}
+\py!fold_repeats(diagram: Diagram, min_copies: int = 3) -> FoldResult!\\
+\py!class FoldResult!: \py!folded: Diagram!, \py!folds: tuple[Fold, ...]!, \py!reason: str | None = None!\\
+\py!class Fold!: \py!box!, \py!blocks!, \py!sigma_inputs!, \py!sigma_outputs!, \py!pattern_inputs!, \py!pattern_outputs!, \py!iso!
+\end{signature}
+
+\begin{algorithm}[Folding]\label{alg:diagrams-fold}
+\py!fold_repeats(D, min_copies)!:
+\begin{enumerate}
+\item A diagram with a \bbox{} is returned as a copy without folds.
+\item Group the nodes by label (generator, port dimensions, phase), and again by label without the phase. Order each group along a topological order of the wires from outputs to inputs, ties by id. As anchors try every $s$-th member of a group of at least \py!min_copies!, for $s=1,\ldots,6$ (\py!MAX_STRIDE!) at every offset, and of those every contiguous run of at least \py!min_copies!, longest first.
+\item Grow the blocks from their anchors in tandem: a port followed in every copy adds the $k$ nodes it reaches when they are distinct, unused, equal in label, and reached at the same port. When labels are compared without phases, the phases of a position must fit, entry by entry and modulo one, $a+bm$ or, with at least four copies, $a+bc^m$ in the copy $m$; the vectors must be concrete, unweighted and without a rule.
+\item Keep a run when every wire of every copy is internal to the copy, a link to the next copy (the same link in all copies), or one of the two ends of the chain, and at least one link exists. Take the run with the most nodes. Without one, return a copy without folds.
+\item Remove copies $1,\ldots,k-1$, put the first copy in a \bbox{} of multiplicity $k$ with the links, and, for fitted phases, write the entries in the copy index of the \bbox{} (the first unused name of \code!r0!, \code!r1!, \ldots).
+\item Compute the permutations of the boundary inputs and outputs from the expansion's order to the order of $D$, expand the folded diagram, permute its boundary, and search a node map onto $D$ (\py!iso_map!). Without the permutations (reason \code!no sigma!) or the map, return a copy of $D$, no fold, and the reason; else the folded diagram and its one \py!Fold!.
+\end{enumerate}
+\end{algorithm}
+
+A \py!Fold! holds the \bbox{} id, for each copy the node of $D$ at each position of the block, the two boundary permutations $\sigma$ (slot $i$ of $D$ is slot $\sigma(i)$ of the expansion), the boundary order of $D$ as runs of copies whose ends are offsets from $0$ or from $k$ (one tuple for all members of a family), and the checked node map.
+
+\py!iso_map(a, b)! returns a node map from $a$ onto $b$ that preserves labels, wires, boundary order and scalar, or \py!None! and the first reason found; both diagrams must have no \bbox{}. It propagates from the boundary slots along the wires and then tries the nodes left over. \py!isomorphic(a, b)! of this module is whether such a map exists; the general test is that of \cref{sec:diagrams-compare}. The Lean export of a folded diagram is specified in \cref{sec:lean-export-fold}.
 \egroup

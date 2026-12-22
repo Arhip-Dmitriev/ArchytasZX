@@ -388,12 +388,13 @@ Three SymPy functions extend the grammar with exact integer-valued atoms. Each h
 \py!ModDelta(j, m)!, written $[j\equiv 0 \bmod m]$, is $1$ when $m$ divides the integer $j$ and $0$ otherwise, for a positive integer modulus $m$. SymPy assumptions: \code!integer!, \code!nonnegative!. Evaluation:
 \begin{enumerate}
 \item If $m$ is an integer other than $1$, $j$ has free symbols, and $j$ is an integer polynomial in symbols (\cref{def:algebra-integer-terms}): return the value or canonical delta of \cref{def:algebra-delta-canon} computed on its terms.
+\item If $m$ is a symbol and $j$ is a sum of an integer and integer multiples of symbols other than $m$, at least one of them (\py!_symbol_linear!): replace $j$ by $j$ or $-j$, whichever does not extract a minus sign, the first in SymPy's sort order when both or neither do (\py!_canonical_linear!).
 \item Otherwise expand $j$. Return $1$ when $j=0$ or $m=1$. When $j$ and $m$ are integers, return $[m\mid j]$.
 \item For a symbolic $m$: return $1$ when \py!cancel(j/m).is_integer! is \py!True!; return $0$ when the \emph{off-factor} test holds: some $g$ with $2\le g\le\min(a,64)$ ($a$ the integer factor of $m$, $64$ the constant \py!_OFF_FACTOR_MAX!) divides $a$ and every non-constant term of $j$ (\py!cancel(rest/g).is_integer!) but not the integer constant of $j$; when $j$ is a sum, drop each term $t$ with $t/m$ provably an integer and rebuild.
 \item When $m=$\,\py!ModGcd(c, M)! with an integer $c$: reduce $j$ modulo $c$ (\py!_reduce_mod!), take the canonical residue; return $1$ when it is $0$, else the unevaluated delta of the residue when it differs from the argument.
 \item Otherwise replace $j$ by its canonical residue (\cref{def:algebra-delta-canon}) when that differs.
 \end{enumerate}
-At a symbolic modulus the outcome is memoized in \py!_SYMBOLIC_DELTAS! by $(j,m)$ (capacity $2^{13}$). The quotients $j/m$ and $t/m$ of steps 3 are SymPy's plain quotient when both are products of rationals, symbols, and integer powers of symbols, and \py!sympy.cancel! of the quotient otherwise (\py!_ratio!).
+At a symbolic modulus the outcome is memoized in \py!_SYMBOLIC_DELTAS! by $(j,m)$ (capacity $2^{13}$). The quotients $j/m$ and $t/m$ of the step for a symbolic $m$ are SymPy's plain quotient when both are products of rationals, symbols, and integer powers of symbols, and \py!sympy.cancel! of the quotient otherwise (\py!_ratio!).
 \end{definition}
 
 \begin{definition}[Integer terms]\label{def:algebra-integer-terms}
@@ -430,7 +431,7 @@ Every \py!Scalar! constructor calls \py!sympify! and then:
 \item Raise \py!ScalarGrammarError! when a \py!Float! occurs anywhere outside the frequency of a flat delta (a \py!ModDelta! with an integer modulus whose frequency is a flat polynomial: integers, symbols, positive integer powers of symbols, products and sums of these).
 \item Replace every $\cos(q\pi)$ and $\sin(q\pi)$ with rational $q$ by $(z+z^{-1})/2$ and $(z-z^{-1})/(2i)$ for $z=e^{iq\pi}$ (\py!cyclotomic_trig!, public).
 \item Expand with \py!sympy.expand! (skipped when the expression is already a sum of products of integers, symbols, flat deltas, and their positive integer powers), distributing products over sums and folding rational and Gaussian-rational arithmetic.
-\item Apply \py!sympy.powsimp(..., force=True)!, which combines $e^ae^b$ into $e^{a+b}$; the identity holds unconditionally because $\exp$ is entire.
+\item Apply \py!sympy.powsimp(..., force=True)! to each term of the sum (\py!_powsimp!, each term memoized), which combines $e^ae^b$ into $e^{a+b}$; the identity holds unconditionally because $\exp$ is entire.
 \item Rename the bound indices (\cref{def:algebra-rename}).
 \item Check the grammar (\cref{def:algebra-scalar-grammar}) and memoize.
 \end{enumerate}
@@ -507,7 +508,7 @@ Input: the expression with indices renamed (\cref{def:algebra-rename}), the budg
 \item Split radix deltas (\cref{sec:algebra-simplify-radix}); note whether this changed the expression.
 \item Close sums bottom-up (\py!_close_all!, \cref{alg:algebra-close-all}); note whether a sum closed.
 \item Reduce integer phases and canonicalize the top-level terms (\cref{sec:algebra-simplify-canon}).
-\item Expand, apply \py!powsimp(force=True)!, and pull constants out of sums (\cref{sec:algebra-simplify-canon}).
+\item Expand, apply \py!powsimp(force=True)! term by term, and pull constants out of sums (\cref{sec:algebra-simplify-canon}).
 \item Stop when neither step 3 nor step 4 changed the expression.
 \end{enumerate}
 Finally split residue cases (\cref{sec:algebra-simplify-cases}). \py!simplify! renames the indices of the result again and builds a \py!Scalar! from it.
@@ -633,7 +634,7 @@ reduce each term of the expanded $g\cdot(\ldots)$ over all limits, and accept th
 
 \subsection{Radix splitting of deltas}\label{sec:algebra-simplify-radix}
 
-\py!_split_radix_deltas! replaces every delta by \py!_radix_split! of it, with each bound index of an enclosing sum sized by its limit; when that fails, a delta outside every sum, with \code!split_carries! on, is replaced by \py!_carry_split! of it (below); otherwise the delta stays. Results are memoized in \py!_RADIX! by the delta, the ranges of its symbols, and whether carry splitting applied. Divisors are enumerated by \py!sympy.divisors!. The splitting rests on
+\py!_split_radix_deltas! first tries \py!_window_delta! on every delta: for a concrete modulus $m$ and an argument linear with integer coefficients over at least two indices whose ranges bound it to fewer than $m$ values, the delta is $0$ when no multiple of $m$ lies within the bounds, and the product of the deltas that put every index at its corner when the only multiple is the least or the greatest value. Otherwise it replaces the delta by \py!_radix_split! of it, with each bound index of an enclosing sum sized by its limit; when that fails, a delta outside every sum, with \code!split_carries! on, is replaced by \py!_carry_split! of it (below); otherwise the delta stays. Results are memoized in \py!_RADIX! by the delta, the ranges of its symbols, and whether carry splitting applied. Divisors are enumerated by \py!sympy.divisors!. The splitting rests on
 \begin{equation}
 [tA+B\equiv 0\bmod Pt]=[B\equiv0\bmod t]\,[A\equiv 0\bmod P]\qquad\text{when }|B|<t.
 \end{equation}
@@ -910,7 +911,7 @@ E(x)=c\,\sqrt2^{\,k}\,\prod_j[C_j(x)=0]\sum_{y\in\Zd{2}^{|\mathit{path}|}}e^{2\p
 \py!is_zero! holds when $c=0$ or a constraint is the constant \py!ONE!. \py!amp_vars()! is the set of variables of the amplitude exponents. \py!copy()! copies the path set, phase, constraints, trace, and atoms.
 \end{definition}
 
-The translation of a diagram into a path sum (\cref{ch:semantics}) produces constraints that read no path variable, and every reduction rule below keeps that invariant: each constraint it adds reads only boundary variables (except [Dyadic] as constraints, whose digit constraints $d_i$ are built from every other monomial of $S$ without a check that those read no path variable, a known bug), and each substitution of a path variable that could reach a constraint is applied to the constraints. The rules read a path variable's occurrences in the phase and in the amplitude exponents; [Pin] is the one rule that reads a path variable inside a constraint.
+The translation of a diagram into a path sum (\cref{ch:semantics}) produces constraints that read no path variable, and every reduction rule below keeps that invariant: each constraint it adds reads only boundary variables, and each substitution of a path variable that could reach a constraint is applied to the constraints. The rules read a path variable's occurrences in the phase and in the amplitude exponents; [Pin] is the one rule that reads a path variable inside a constraint.
 
 \begin{definition}[Step]\label{def:algebra-step}
 A \py!Step! (frozen dataclass) records one rule application: \py!rule: str!; \py!var: int!; \py!pivot: int | None = None!; \py!value: F2Poly | None = None!; \py!group: tuple[int, ...] = ()! and \py!fresh: tuple[int, ...] = ()! (the digit group and fresh variables of [Dyadic]); \py!values: tuple[F2Poly, ...] = ()! (digit polynomials or a context); \py!poly: tuple[tuple[QMono, int], ...] = ()! (the integer polynomial $S$ of [Dyadic], each monomial as sorted $(v,1)$ pairs, or the $\mathbb{F}_p$ polynomial of a qudit step). The Lean path-sum exporter (\cref{ch:lean-pathsum}) replays traces; \cref{tab:algebra-rules} lists the rule names and the fields each sets.
@@ -950,7 +951,7 @@ with $b_j$ the $j$-th binary digit of $S$ as an $\mathbb{F}_2$ polynomial: $b_0=
 \item Otherwise find the least boundary variable $v$ that is a singleton monomial of $b_0$, in no other monomial of $b_0$, no constraint, and no amplitude exponent. When none exists, the low-digit rules do not apply. Otherwise drop the terms of the top digit $Y_{K-1}$ and substitute $v:=b_0+v$ in the phase. When that lift raises: if the lift could exceed $2^{20}$ terms (\py!_lift_bound! over the terms of $v$ without the top digit), restore the phase and do not apply; else the error propagates. On success add the constraint $b_0$, remove the top digit from the path, $k\mathrel{+}=2$, and record \code!hh_constraint! (on the top digit) and \code!bsub! (on $v$).
 \end{enumerate}
 
-\paragraph{[Dyadic] as constraints} (\code!dyadic_columns!, only inside \py!dyadic_columns()!). The group sum equals $2^K[S\equiv0\bmod2^K]$. For the signs $\sigma=+1$ and then $-1$, choose for each $i<K$ the least boundary variable $c_i$, not yet chosen, whose singleton coefficient in $S$ is $\sigma2^i\bmod2^K$ and that occurs in no other monomial of $S$, in no phase term outside the group, in no constraint, and in no amplitude exponent. When all $K$ exist, $S=\sigma C+R$ with $C=\sum_i2^ic_i$; put every other monomial $\mu$ of $S$ (by \py!_mono_key!) into column $j$ for each bit $j$ of $(-\sigma s_\mu)\bmod2^K$, and compute the binary digits $d_i$ of $\sum_i2^i\cdot(\text{column }i\text{ count})$ below $2^K$ (\py!_column_digits!: digit $i$ is the XOR of column $i$, and the elementary symmetric polynomial $e_{2^j}$ over $\mathbb{F}_2$ of column $i$'s items is carried into column $i+j$). Remove the group's terms and digits, add the constraints $d_i+c_i$, $k\mathrel{+}=2K$. Trace: \code!group! the digits, \code!values! the constraints.
+\paragraph{[Dyadic] as constraints} (\code!dyadic_columns!, only inside \py!dyadic_columns()!). The group sum equals $2^K[S\equiv0\bmod2^K]$. For the signs $\sigma=+1$ and then $-1$, choose for each $i<K$ the least boundary variable $c_i$, not yet chosen, whose singleton coefficient in $S$ is $\sigma2^i\bmod2^K$ and that occurs in no other monomial of $S$, in no phase term outside the group, in no constraint, and in no amplitude exponent. When all $K$ exist, $S=\sigma C+R$ with $C=\sum_i2^ic_i$; put every other monomial $\mu$ of $S$ (by \py!_mono_key!) into column $j$ for each bit $j$ of $(-\sigma s_\mu)\bmod2^K$, and compute the binary digits $d_i$ of $\sum_i2^i\cdot(\text{column }i\text{ count})$ below $2^K$ (\py!_column_digits!: digit $i$ is the XOR of column $i$, and the elementary symmetric polynomial $e_{2^j}$ over $\mathbb{F}_2$ of column $i$'s items is carried into column $i+j$). A digit $d_i$ that reads a path variable rejects the sign. Remove the group's terms and digits, add the constraints $d_i+c_i$, $k\mathrel{+}=2K$. Trace: \code!group! the digits, \code!values! the constraints.
 
 \paragraph{[Rem]} (\code!rem!). A path variable $y$ whose quotient is a single nonempty monomial $m$. The sum over $y$ forces $m=0$, so every phase term $t\supseteq m$ with $y\notin t$ vanishes on the support: delete those terms (at least one must exist). Trace \code!value!: $\{m\}$.
 
@@ -1263,6 +1264,7 @@ certificate rounds (numfield) & $60\times6$ & check rounds, bisections per round
 \code!PIVOT_COST! (pathsum) & $2^{12}$ & largest cost of a first-pass [HH] pivot \\
 \code!COLUMN_DIGITS! (pathsum) & $8$ & fewest digits of [Dyadic] as constraints \\
 \code!_SYMBOLIC_DELTAS! (scalar) & $2^{13}$ & memoized deltas at a symbolic modulus \\
+\py!_powsimp_term! cache (scalar) & $2^{16}$ & memoized \py!powsimp! of one term \\
 \py!_phase_repr! cache (phase) & $2^{16}$ & memoized phase \py!repr! \\
 \code!RESIDUAL_ORDERINGS! (pathsum) & $5040$ & most orderings \py!residual_form! compares \\
 \code!PARITY_POINTS! (pathsum) & $4096$ & most points of \py!parity_points! \\

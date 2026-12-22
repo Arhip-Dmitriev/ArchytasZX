@@ -878,7 +878,7 @@ Reads the diagram and makes it both the current and the start diagram; clears th
 \begin{lstlisting}[style=azx]
 show [derivation | start | scalable | certificate | @NAME | SOURCE]
 \end{lstlisting}
-Without an argument, the current diagram. \code!derivation!: the session derivation as a step-sequence certificate labeled \code!session derivation!, after the line \code!derivation: N steps from the start diagram!. \code!start!: the start diagram. \code!scalable!: the scalable form (else \code!no scalable diagram; use translate!). \code!certificate!: the stored certificate (else \code!no certificate; use certificate emit!): for a kernel theorem, refutation, or symbolic proof, its line of \cref{tab:language-artefact-lines}; for any other artifact, its proof text alone (\cref{sec:language-proof-text}), without the line that \code!certificate show! prints (a known bug). Any other argument is a diagram source, shown without loading it.
+Without an argument, the current diagram. \code!derivation!: the session derivation as a step-sequence certificate labeled \code!session derivation!, after the line \code!derivation: N steps from the start diagram!. \code!start!: the start diagram. \code!scalable!: the scalable form (else \code!no scalable diagram; use translate!). \code!certificate!: the stored certificate (else \code!no certificate; use certificate emit!): the blocks that \code!certificate show! prints, that is, its line of \cref{tab:language-artefact-lines}, followed, for a certificate, a proof certificate, or an induction proof, by its proof text (\cref{sec:language-proof-text}). Any other argument is a diagram source, shown without loading it.
 
 \subsection{double and purify}
 
@@ -896,12 +896,12 @@ rules [RULE]
 Without an argument, one line per rule name of \py!RULES!, in library order (\cref{ch:rules}). With a rule name, five lines:
 \begin{lstlisting}[style=grammar]
 rule: NAME
-  quantifiers: leg counts A, B, ...; dimensions D, ...
+  quantifiers: leg counts A, B, ...; dimensions D, ...; parameters P, ...
   side conditions: C1, C2, ...
   dimension guards: KIND VALUE, ...
   scalar: S
 \end{lstlisting}
-where an empty list prints \code!none!, a guard without a value prints its kind alone, and the scalar is the rule's introduced scalar, or \code!per match (docs/manual, The Rule Library)! for a template rule whose scalar varies with the match. \code!rules! and \code!match! also accept a discard rule (\py!MIXED_RULES!). An unknown rule raises \code!CommandDomainError("no rule 'R'; did you mean 'Q'? (rules lists them)")!, the suggestion drawn from both registries. For example, \azx!rules spider_fusion! prints
+where an empty list prints \code!none! (an empty parameter list is left out), a guard without a value prints its kind alone, and the scalar is the rule's introduced scalar, or \code!per match (docs/manual, The Rule Library)! for a template rule whose scalar varies with the match. \code!rules! and \code!match! also accept a discard rule (\py!MIXED_RULES!). An unknown rule raises \code!CommandDomainError("no rule 'R'; did you mean 'Q'? (rules lists them)")!, the suggestion drawn from both registries. For example, \azx!rules spider_fusion! prints
 \begin{lstlisting}[style=grammar]
 rule: spider_fusion
   quantifiers: leg counts m_a, n_a, m_b, n_b; dimensions d
@@ -1147,7 +1147,7 @@ Theorem.
 PROOF BODY
 QED  (checked by METHOD)
 \end{lstlisting}
-with the end mark U+220E (a filled square) in place of \code!QED! under Unicode, and \code!METHOD! the certificate's check method with underscores as spaces (\code!numeric oracle!, \code!induction!) or \code!replay! for other artifacts. The sides are the certificate's initial and final diagrams, or the start and goal, or the restricted or finite proof's sides, or the theorem's sides, each as a Dirac line without the catalog name. The proof body is written only for a certificate, a proof certificate, or an induction proof; for a restricted or finite proof it raises \py!AssertionError!, so \code!show certificate! with such a stored proof prints \code!render: unavailable (AssertionError: )! (a known bug).
+with the end mark U+220E (a filled square) in place of \code!QED! under Unicode, and \code!METHOD! the certificate's check method with underscores as spaces (\code!numeric oracle!, \code!induction!) or \code!replay! for other artifacts. The sides are the certificate's initial and final diagrams, or the start and goal, or the restricted or finite proof's sides, or the theorem's sides, each as a Dirac line without the catalog name. The proof body of a restricted proof is \code!Proof. Under T, by the family proof specialised:!, or \code!by a proof of the restricted pair:! when the proof is of the restricted pair, followed by the body of the proof it holds; when that proof is not a certificate, a proof certificate, or an induction proof, its one-line description stands in parentheses instead. The body of a finite proof is \code!Proof by cases on T.! followed, for each instance, by \code!Case x = v.! and that instance's body, indented.
 \begin{itemize}
 \item A step sequence is \code!Proof.! followed by a chain of equalities, indented two spaces: the first diagram after two spaces, then each next diagram after \code!= !, padded to a common width and followed by four spaces and \code!(by RULE at nA, nB)!. The states come from replaying the recorded steps; a state not reached prints \code![REASON]!. A chain of one diagram reads \code!Proof. Both sides are the same diagram.!.
 \item A proof certificate is its forward chain followed by its backward chain read backwards (each justification gains \code!, read backwards!), joined at a shared diagram or by the justification \code!(the same diagram)!.

@@ -134,6 +134,9 @@ The parent directory is created if it does not exist.
 Variable & Effect \\
 \midrule
 \texttt{ARCHYTASZX\_TRACE} & When exactly \texttt{1} at import time of \module{archytaszx.trace}, timed sections of engine work are recorded (\cref{ch:development}). Any other value, or none, turns tracing off. \\
+\texttt{ARCHYTASZX\_PHASE\_TABLES} & \texttt{0} at import time of \module{archytaszx.semantics.decide} turns off the rewrite of bilinear phase tables before a decision (\cref{ch:proofs}). Any other value, or none, leaves it on. \\
+\texttt{AZX\_GP} & \texttt{0} at import time of \module{archytaszx.semantics.lean\_subst} turns off the elimination step \texttt{GP}, which sums one index over several F and phase nodes at once, in the Lean refutations (\cref{ch:lean-export}). Any other value, or none, leaves them on. \\
+\texttt{AZX\_BSD} & Exactly \texttt{1} at import time of \module{archytaszx.semantics.lean\_subst} writes the binding lists of the Lean refutations' elimination states as slices of the previous list (\cref{ch:lean-export}). Off otherwise. \\
 \texttt{ARCHYTASZX\_IMAGES} & Forces the terminal image protocol: \texttt{kitty}, \texttt{iterm}, \texttt{sixel}, or \texttt{none} (any case). Any other value lets the shell detect the protocol (\cref{ch:pictorial}). \\
 \texttt{ARCHYTASZX\_IMAGE\_THEME} & \texttt{dark} or \texttt{light} (any case) sets the assumed terminal background; otherwise \texttt{COLORFGBG} decides. \\
 \texttt{ARCHYTASZX\_IMAGE\_FG} & The text color of terminal images, ahead of the color the terminal reports and the theme default. \\

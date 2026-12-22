@@ -41,6 +41,7 @@ Module & Content \\
 \file{egraph.py} & The diagram-level e-graph, its scheduler, extraction, and explanations. \\
 \file{tactics.py} & The tactic language and bidirectional proof search. \\
 \file{sheet.py} & Sheet rewrites of scalable diagrams. \\
+\file{phase_table.py} & Bilinear phase tables rewritten into pair phases (\cref{sec:rewriting-phase-table}). \\
 \file{cache.py} & Digests, fingerprints, the LRU cache, the match cache, value memos, incremental rematching. \\
 \file{match_hypothesis.py} & An induction hypothesis $L(k)=R(k)$ as a pattern over boxed diagrams (\py!HypothesisPattern!) and its application (\py!apply_hypothesis!). \\
 \file{rules_library.py}, \file{rules_axioms.py}, \file{rules_discard.py} & Rule definitions (\cref{ch:rules,ch:completeness,ch:mixed}). \\
@@ -198,8 +199,9 @@ Thus $d = 1$ fails both \code!PRIME! and \code!COMPOSITE!. The string forms are
 
 \subsection{Quantifiers}
 
-\py!Quantifiers(leg_counts: tuple[str, ...] = (), dimensions: tuple[str, ...] = ())! names the
-port-count variables and the dimension variables over which a rule's equation is stated. The
+\py!Quantifiers(leg_counts: tuple[str, ...] = (), dimensions: tuple[str, ...] = (), parameters: tuple[str, ...] = ())!
+names the port-count variables, the dimension variables, and the other variables (phase indices,
+multipliers, output positions, masks) over which a rule's equation is stated. The
 rewriting layer stores this metadata and does not consult it.
 
 \subsection{Matches, patterns, and builders}
@@ -835,7 +837,7 @@ evicted first; an unhashable key bypasses the memo; wrapping is idempotent.
 A \py!TemplateAxiom! is the frozen record of an equation $\mathit{left} = \mathit{right}\cdot s$
 applied in one direction:
 \begin{signature}
-\py!TemplateAxiom(name, left: Side, right: Side, scalar=lambda d, b: Scalar.one(), conditions: tuple[Condition, ...] = (), concrete_only: bool = False, description: str = "", quantifiers: tuple[str, ...] = (), free={}, converse_free={}, solve=None, candidates=None)!
+\py!TemplateAxiom(name, left: Side, right: Side, scalar=lambda d, b: Scalar.one(), conditions: tuple[Condition, ...] = (), concrete_only: bool = False, description: str = "", quantifiers: tuple[str, ...] = (), free={}, converse_free={}, solve=None, candidates=None, dimensions: tuple[str, ...] = ("d",), parameters: tuple[str, ...] = (), converse_solve=None, converse_candidates=None)!
 \end{signature}
 \py!scalar(dim, bindings)! is the factor the equation states beyond the sides' own scalars and pink
 normalizations. A \py!Condition(name, description, holds)! is a named predicate
@@ -845,7 +847,10 @@ the matched side does not bind to a default \py!(dim, bindings) -> value!; a use
 (the \azx!apply ... with NAME=VALUE! form of \cref{ch:shell}) replaces the default, and the
 conditions then check it. \py!solve(dim, bindings)! returns the free variables the conditions
 determine from the others, or \py!None!. \py!candidates(dim, bindings)! returns further value
-assignments of the free variables, which exhaustive search enumerates.
+assignments of the free variables, which exhaustive search enumerates; \py!converse_solve! and
+\py!converse_candidates! are the same two functions for the converse. \py!dimensions! names the
+dimension variables of the equation, and \py!parameters! those \py!quantifiers! that are neither
+leg counts nor dimensions.
 \end{definition}
 
 \py!axiom.side_conditions! is \py!TEMPLATE_SIDE_CONDITIONS! followed by one \py!SideCondition!
@@ -856,8 +861,9 @@ per condition. The five template conditions are \code!template_matches!, \code!p
 $s^{-1}$ (a zero scalar raises \py!RewriteDomainError!, \code!a template rule scalar of 0 has no converse!),
 the same conditions, \py!concrete_only!, and quantifiers, the description suffixed with
 \code! Read right to left.!, \py!free! set to the original \py!converse_free!, and \py!converse_free!
-set to the original \py!free!, so the converse of the converse has the original free variables. The
-converse carries no \py!solve! or \py!candidates!.
+set to the original \py!free!. \py!solve! and \py!converse_solve! trade places, and so do
+\py!candidates! and \py!converse_candidates!, so the converse of the converse has the original free
+variables and functions.
 
 \subsection{Parameters}
 
@@ -893,8 +899,9 @@ pairs $(j_r, r)$). At a symbolic $d$ it returns the rule vector with entry $j\cd
 
 \py!kj_index(phase, dim)! inverts $K$: it returns $0$ for \py!None! or a zero vector and
 \py!None! for a weighted vector. At concrete $d=r$ it reads the turns $t_1$ of entry $1$; when
-$t_1$ is rational and $j = r t_1$ is an integer and $K_j$ equals the vector, it returns
-$j \bmod r$. At symbolic $d$ it requires a rule vector with no explicit entries, computes
+$t_1$ is rational and $j = r t_1$ is an integer, it returns $j_r = j \bmod r$ when the vector is
+$K_j$: $j_r\ne0$, exactly $r-\gcd(j_r,r)$ stored entries, and entry $k$ equal to
+$(j_r k\bmod r)/r$ turns for each of them. At symbolic $d$ it requires a rule vector with no explicit entries, computes
 $j = \mathrm{simplify}(t \cdot d / k)$ from the rule's turns $t$, and returns $j$ when $j$ is free of
 the index symbol, integer-valued, and $K_j$ equals the vector.
 
@@ -1392,7 +1399,8 @@ Port-box unfusion & spider in no node-scoped \bbox{}; the box top-level and chil
 Pattern-diagram rules & no matched node in a node scope or with a port in a port scope, and no
 matched node wired to such a node \\
 Induction hypothesis (\py!HypothesisPattern!) & the boxes of $L(k)$ embedded box for box after
-peeling $c$ copies (\code!peel_constant!, \code!embedding!) \\
+peeling $c$ copies, the legs of an unboxed Z or X spider that no box names matched up to a
+permutation per direction (\code!peel_constant!, \code!embedding!) \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -1966,6 +1974,50 @@ permutation.
 The decision procedure of \cref{ch:proofs} uses these comparisons as its first rungs.
 
 %======================================================================
+\section{Bilinear phase tables}\label{sec:rewriting-phase-table}
+
+\module{archytaszx.rewrite.phase_table} rewrites one shape that is not a rule of the library: a
+controlled phase written as a phase table on the joint index of two wires. A binder
+$B(s,t)$, a phased spider $Z(1\to1)$ on dimension $st$, and a splitter $S(s,t)$, wired in that
+order, multiply the state $|a,b\rangle$ by the phase stored at index $at+b$. When the table is
+\term{bilinear}, that is, when the phase at $at+b$ is $c\,ab$ turns modulo one for every $a<s$ and
+$b<t$, the three nodes equal a pair phase between the two wires:
+\begin{equation}
+S(s,t)\circ Z^{(c\,ab)}_{st}\circ B(s,t)
+ \;=\; \sum_{a,b} e^{2\pi i\,c\,ab}\,|a,b\rangle\langle a,b| ,
+\end{equation}
+which a copy $Z(1\to2)$ of the first wire, a node \code!Zp! with phase $c\,y\,x$ turns, and a merge
+$Z(2\to1)$ into the second wire compute with three small nodes in place of a table of $st$ entries.
+The scalar of the rewrite is $1$.
+
+\begin{signature}
+\py!bilinear_coefficient(phase: PhaseVector, s: int, t: int) -> Fraction | None!\\
+\py!find_phase_tables(diagram) -> list[PhaseTableMatch]!\\
+\py!rewrite_one(diagram, match) -> tuple[Diagram, RewriteStep]!\\
+\py!phase_table_steps(diagram) -> list[tuple[Diagram, RewriteStep]]!\\
+\py!rewrite_phase_tables(diagram) -> tuple[Diagram, tuple[str, ...]]!
+\end{signature}
+\begin{itemize}
+\item \py!bilinear_coefficient! returns $c\in(0,1)$, read from the entry at index $t+1$ and checked at
+  every index, an absent entry reading $0$ turns; \py!None! when $s$ or $t$ is below $2$, when the
+  vector carries a rule, an irrational entry, or an index outside $[0,st)$, when the table is not
+  bilinear, or when $c$ would be $0$. The scan is memoized per (vector, $s$, $t$), the memo emptied
+  at $4096$ entries.
+\item \py!find_phase_tables! returns every match in ascending order of the table node: a Z spider
+  $1\to1$ whose input is wired to the output of a binder and whose output is wired to the input of a
+  splitter with the same two dimensions, both concrete, none of the three nodes in the node scope of
+  a \bbox{} and none of the joining ports on the boundary, the table bilinear with more than one
+  nonzero entry. A \py!PhaseTableMatch! holds the ids \py!binder!, \py!table!, \py!splitter!, the
+  dimensions \py!s!, \py!t!, and the coefficient \py!c!.
+\item \py!rewrite_one! rewrites one match on a copy of the diagram and returns the step, with rule
+  name \code!phase_table_pair!, scalar $1$, and new nodes copy, merge and pair in that order.
+  \py!phase_table_steps! chains it over all matches; \py!rewrite_phase_tables! rewrites them all at
+  once and returns one note per table, or the diagram itself and no note when there is none.
+\end{itemize}
+The decision ladder applies the rewrite to both sides before its first rung (\cref{ch:proofs}), the
+kernel replays each step as the inference \code!phase_table! (\cref{ch:kernel}), and the Lean export
+proves it by \lean!phaseTablePair! (\cref{ch:lean-export-net}).
+
 \section{Equality saturation}\label{sec:rewriting-egraph}
 
 The module \module{archytaszx.rewrite.egraph} implements a non-destructive \term{e-graph} over
@@ -2686,6 +2738,8 @@ Name & Specified in \\
 \quad\py!TEMPLATE_SIDE_CONDITIONS!, \py!Arities!, \py!Bindings!, \py!CONCRETE_AXIOMS!, \py!resolved_view!, \py!resolved_view_scope!, \py!legs_of!, \py!neighbours!, \py!ranges! & \Cref{sec:rewriting-template} \\
 \multicolumn{2}{@{}l}{\file{match_zxw.py}, \file{match_box.py}}\\
 \quad W, triangle, connective, and port-box matchers & \Cref{sec:rewriting-zxw,sec:rewriting-box} \\
+\multicolumn{2}{@{}l}{\file{phase_table.py}}\\
+\quad\py!PhaseTableMatch!, \py!bilinear_coefficient!, \py!find_phase_tables!, \py!phase_table_steps!, \py!rewrite_one!, \py!rewrite_phase_tables! & \Cref{sec:rewriting-phase-table} \\
 \multicolumn{2}{@{}l}{\file{match_hypothesis.py}}\\
 \quad\py!HypothesisPattern!, \py!apply_hypothesis! & \Cref{tab:rewriting-modules,tab:rewriting-boxrules} \\
 \multicolumn{2}{@{}l}{\file{engine.py}}\\
