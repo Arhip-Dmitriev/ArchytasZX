@@ -918,8 +918,9 @@ Diagrams of one structure share one network and name. Doc comments pass through
 
 \section{Structure of the emitted file}\label{sec:lean-export-net-file}
 
-\py!render(theorem)! returns \py!source(theorem.assumptions)!. \py!source(assumptions, lead="")!
-assembles the file in this exact order:
+\py!render(theorem)! returns \py!source(theorem.assumptions)!. \py!source(assumptions=(), lead="", imports="import ArchytasZX", drain=False)!
+assembles the file in this exact order; with \py!drain! the declarations are written through a
+temporary file and dropped from memory as they go, with the same text:
 
 \begin{enumerate}
 \item When \py!original! is set, append \py!original_block()! to the declarations and clear
@@ -932,7 +933,8 @@ assembles the file in this exact order:
 \end{lstlisting}
   then the line \py!lead! when nonempty, then the note lines of
   \cref{tab:lean-export-net-notes}, then \code!-/!.
-\item An empty line, \code!import ArchytasZX!, an empty line,
+\item An empty line, the line \py!imports! (\code!import ArchytasZX!; the refutation exporter
+  names the modules it needs), an empty line,
   \code!namespace ArchytasZX.Export!, an empty line, \code!open ArchytasZX!, an empty line.
 \item The options, one per line: \code!set_option linter.unusedVariables false!,
   \code!set_option maxRecDepth 100000!, \code!set_option maxHeartbeats 2000000!,
@@ -1241,7 +1243,7 @@ Kind & Proof \\
   $(\ast, l_1, l_2)$, right tree $(\ast, r_1, r_2)$. \\
 \texttt{iso} & \texttt{iso(lhs, rhs)} (\cref{sec:lean-export-net-iso}). \\
 \texttt{algebraic} & \texttt{algebraic(lhs, rhs)} (\cref{sec:lean-export-net-algebraic}). \\
-\texttt{rule} & \texttt{rule(t)} (\cref{sec:lean-export-net-rule}). \\
+\texttt{rule}, \texttt{phase\_\allowbreak{}table} & \texttt{rule(t)} (\cref{sec:lean-export-net-rule}). \\
 \texttt{induction} & in a family export, \texttt{linked\_\allowbreak{}induction(t)} when the index is in
   \texttt{linked} (\cref{sec:lean-export-net-linked}), else \texttt{nested\_\allowbreak{}induction(t)}
   (\cref{sec:lean-export-net-nested}). \\
@@ -1379,9 +1381,9 @@ the inference's \py!RewriteStep! and $k_e$ its introduced scalar's model (1 with
   (\cref{sec:lean-export-net-lift}).
 \item Label each new node: a port that the step's port mapping hits takes the start label of the
   old port; any other port takes a fresh label per wire of \textit{after} (a port without a wire
-  raises \code!new port !$r$\code! has no wire!). The kind is read from \py!_KINDS! (not
-  \py!zp_kind!), the dimension and auxiliary index from \py!node_dims! and the kind and phase from
-  \py!kind_ph!; bundled legs moved by \py!_bundle_node! with \py!leg_tails!.
+  raises \code!new port !$r$\code! has no wire!). A \code!Zp! node takes its kind and dimension index from \py!zp_kind! and the phase
+  index 0; for any other node the kind is read from \py!_KINDS!, the dimension and auxiliary index
+  from \py!node_dims! and the kind and phase from \py!kind_ph!; bundled legs moved by \py!_bundle_node! with \py!leg_tails!.
 \item Form the deltas (\cref{sec:lean-export-net-data}).
 \item Call the translator with the context; it returns a \py!_Spec!.
 \item The left summed labels default to the labels of the consumed wires with both ends in the
@@ -1541,7 +1543,8 @@ with \lean!outs!, \lean!ins! the dimension index of each leg), \lean!wires : Lis
 \lean!outs!, \lean!ins! (the boundary ports) and \lean!boxes! (default empty). A \lean!Port! is
 \lean!⟨node, out, pos⟩!.
 
-\begin{algorithm}[\py!diagram_literal(d, net, name, own=False, labs=None)!]\label{alg:lean-export-net-literal}
+\begin{algorithm}[\py!diagram_literal!]\label{alg:lean-export-net-literal}
+The signature is \py!diagram_literal(d, net, name, own=False, labs=None, bridge=True)!.
 \begin{enumerate}
 \item The wire offset \textit{off} is the first summed label, or the boundary size when there is
   none. When the summed labels are not \textit{off}, \textit{off}$+1$, \dots, return \py!None!.
@@ -1553,8 +1556,13 @@ with \lean!outs!, \lean!ins! the dimension index of each leg), \lean!wires : Lis
 \item Write the wires in sort-key order, the boundary outputs and inputs; a port is
   \code!⟨node, true|false, pos⟩!. Name the record \code!D!$j$ for the network \code!N!$j$ and emit
   \code!/-- !\textit{describe}\code!, as the engine's diagram. -/ def D!$j$\code! : Diagram := { nodes := ..., wires := ..., outs := ..., ins := ... }!.
+  A node or wire list of more than \py!LIST_SPLIT! entries is split into chunk definitions
+  \code!D!$j$\code!n_!$c$ (nodes) and \code!D!$j$\code!w_!$c$ (wires) of \py!LIST_CHUNK! entries
+  each, joined by \code!++!.
   Without \py!own!, record the per-node data in \py!literal_info!.
 \item The diagram expression is \py!dim_ids(dname)! (\cref{sec:lean-export-net-identified}).
+  Without \py!bridge!, return it with \textit{off} here: the caller proves the link to the
+  network itself.
 \item Compute \py!_bridge_plan! with the leg dimensions read through \py!raw_pairs! and the
   label table \py!labs! (default \code!labs!/\py!self.labs!). Without a plan, emit
   \code!theorem D!$j$\code!_net : !\textit{dexpr}\code!.toNet !\textit{off}\code! = N!$j$\code! := by decide +kernel!.
@@ -2077,10 +2085,15 @@ current binders, the multiplicity values \code!(ksOf [...])!, the environment, t
 \item A side without boxes whose partner is boxed with an unboxed boundary
   (\py!_unboxed_boundary!: no boundary port on a boxed node or in a port scope) is treated as a
   boxed diagram too.
-\item Emit \py!boxed_literal! of both; on \py!None! stop. If the mirrors' key signatures or
-  boundary data (dimensions read through \py!raw_pairs!) differ, delete the literals just emitted
-  and stop.
-\item Emit
+\item Emit \py!boxed_literal! of both; on \py!None! stop. If the mirrors' boundary data
+  (dimensions read through \py!raw_pairs!) differ, or in a refutation their key signatures, delete
+  the literals just emitted and stop.
+\item When the key signatures differ (the two diagrams order their expanded boundaries
+  differently), the right side of the statement is
+  \lean!Db.expandKs Da.keySig KS!, the second diagram expanded with its boundary in the first's
+  key order, and the proof is \lean!Diagram.DEqual_expandKs_of_checks! with the two family checks
+  below, one \code!by decide +kernel!, \code!FPOS! and the same rewriting; stop.
+\item Otherwise emit
 \begin{lstlisting}[style=leannet]
 /-- The family theorem on the expansions of the engine's boxed diagrams, boundaries in key
 order, through `DEqual_expandK_of_checks`. -/
@@ -2652,10 +2665,17 @@ Engine rules & Lean lemma & $k$ & Shape and notes \\
 \texttt{zxw\_\allowbreak{}s2}, \texttt{zxw\_\allowbreak{}s2\_\allowbreak{}pink} & \texttt{identityZ}, \texttt{identityX}, \texttt{zPerm},
   \texttt{identityXZ} & 1 & See \texttt{\_\allowbreak{}s2}. \\
 \texttt{zxw\_\allowbreak{}aso}(\texttt{\_\allowbreak{}converse}) & \texttt{wAso} & 1 & W associativity. \\
+\texttt{phase\_\allowbreak{}table\_\allowbreak{}pair} & \texttt{phaseTablePair} & 1 & Binder, Z phase table
+  and splitter into a copy Z, a pair phase \texttt{ZP} and a merge Z (\cref{sec:rewriting-phase-table}).
+  Concrete dimensions; $i_L$ the two wires at the table, $i_R$ the two wires at the pair phase. The
+  table's phases are integers over one denominator, read from the packed table when there is
+  one. \\
 \bottomrule
 \end{xltabular}
 
-The rule library holds 151 rules and \py!_RULES! 91 of them. The 60 rules without a translator are \texttt{bialgebra\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{binder\_\allowbreak{}definition\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}inverse\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}states\_\allowbreak{}effects\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}states\_\allowbreak{}states\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}states\_\allowbreak{}swapped\_\allowbreak{}effects\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}states\_\allowbreak{}swapped\_\allowbreak{}states\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}cancellation\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}effect\_\allowbreak{}color\_\allowbreak{}change\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}effect\_\allowbreak{}color\_\allowbreak{}change\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}state\_\allowbreak{}color\_\allowbreak{}change\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}state\_\allowbreak{}color\_\allowbreak{}change\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{hopf\_\allowbreak{}converse}, \texttt{hopf\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}bzw\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}dd\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}dzx\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}e\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}k0\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}mw\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}ta\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}wf\_\allowbreak{}converse}, \texttt{scalar\_\allowbreak{}box\_\allowbreak{}converse}, \texttt{state\_\allowbreak{}copy\_\allowbreak{}converse}, \texttt{state\_\allowbreak{}copy\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}definition}, \texttt{triangle\_\allowbreak{}inverse\_\allowbreak{}cancellation\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}inverse\_\allowbreak{}cancellation\_\allowbreak{}ti\_\allowbreak{}t\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}inverse\_\allowbreak{}definition}, \texttt{triangle\_\allowbreak{}zero\_\allowbreak{}effect\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}zero\_\allowbreak{}state\_\allowbreak{}t\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}zero\_\allowbreak{}state\_\allowbreak{}ti\_\allowbreak{}converse}, \texttt{w\_\allowbreak{}identity\_\allowbreak{}converse}, \texttt{w\_\allowbreak{}zero\_\allowbreak{}copy\_\allowbreak{}converse}, \texttt{w\_\allowbreak{}zero\_\allowbreak{}effect\_\allowbreak{}converse}, \texttt{x\_\allowbreak{}fusion\_\allowbreak{}converse}, \texttt{x\_\allowbreak{}spider\_\allowbreak{}definition\_\allowbreak{}converse}, \texttt{zx\_\allowbreak{}cap\_\allowbreak{}converse}, \texttt{zx\_\allowbreak{}cap\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}ad\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}b2}, \texttt{zxw\_\allowbreak{}bs0\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}bsj\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}bzw}, \texttt{zxw\_\allowbreak{}d1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}ept\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}h1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}k0\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}k1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}k2\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}p1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}p1\_\allowbreak{}multiplier\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}pcy\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}s1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}s2\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}s2\_\allowbreak{}pink\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}ta\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}vw\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}zer\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}zv\_\allowbreak{}converse}. A step of one of them is proved through \py!_through_forward! when that succeeds and is an \code!unproved_! axiom otherwise.
+The rule library holds 151 rules and \py!_RULES! translates 91 of them;
+its one further entry, \texttt{phase\_\allowbreak{}table\_\allowbreak{}pair}, is the rewrite of
+\cref{sec:rewriting-phase-table}, which is not a library rule. The 60 rules without a translator are \texttt{bialgebra\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{binder\_\allowbreak{}definition\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}inverse\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}states\_\allowbreak{}effects\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}states\_\allowbreak{}states\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}states\_\allowbreak{}swapped\_\allowbreak{}effects\_\allowbreak{}converse}, \texttt{connective\_\allowbreak{}states\_\allowbreak{}swapped\_\allowbreak{}states\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}cancellation\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}effect\_\allowbreak{}color\_\allowbreak{}change\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}effect\_\allowbreak{}color\_\allowbreak{}change\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}state\_\allowbreak{}color\_\allowbreak{}change\_\allowbreak{}converse}, \texttt{fourier\_\allowbreak{}state\_\allowbreak{}color\_\allowbreak{}change\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{hopf\_\allowbreak{}converse}, \texttt{hopf\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}bzw\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}dd\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}dzx\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}e\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}k0\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}mw\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}ta\_\allowbreak{}converse}, \texttt{qf\_\allowbreak{}wf\_\allowbreak{}converse}, \texttt{scalar\_\allowbreak{}box\_\allowbreak{}converse}, \texttt{state\_\allowbreak{}copy\_\allowbreak{}converse}, \texttt{state\_\allowbreak{}copy\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}definition}, \texttt{triangle\_\allowbreak{}inverse\_\allowbreak{}cancellation\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}inverse\_\allowbreak{}cancellation\_\allowbreak{}ti\_\allowbreak{}t\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}inverse\_\allowbreak{}definition}, \texttt{triangle\_\allowbreak{}zero\_\allowbreak{}effect\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}zero\_\allowbreak{}state\_\allowbreak{}t\_\allowbreak{}converse}, \texttt{triangle\_\allowbreak{}zero\_\allowbreak{}state\_\allowbreak{}ti\_\allowbreak{}converse}, \texttt{w\_\allowbreak{}identity\_\allowbreak{}converse}, \texttt{w\_\allowbreak{}zero\_\allowbreak{}copy\_\allowbreak{}converse}, \texttt{w\_\allowbreak{}zero\_\allowbreak{}effect\_\allowbreak{}converse}, \texttt{x\_\allowbreak{}fusion\_\allowbreak{}converse}, \texttt{x\_\allowbreak{}spider\_\allowbreak{}definition\_\allowbreak{}converse}, \texttt{zx\_\allowbreak{}cap\_\allowbreak{}converse}, \texttt{zx\_\allowbreak{}cap\_\allowbreak{}swapped\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}ad\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}b2}, \texttt{zxw\_\allowbreak{}bs0\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}bsj\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}bzw}, \texttt{zxw\_\allowbreak{}d1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}ept\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}h1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}k0\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}k1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}k2\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}p1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}p1\_\allowbreak{}multiplier\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}pcy\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}s1\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}s2\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}s2\_\allowbreak{}pink\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}ta\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}vw\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}zer\_\allowbreak{}converse}, \texttt{zxw\_\allowbreak{}zv\_\allowbreak{}converse}. A step of one of them is proved through \py!_through_forward! when that succeeds and is an \code!unproved_! axiom otherwise.
 
 \subsection{Local equation conventions}\label{sec:lean-export-net-conventions}
 

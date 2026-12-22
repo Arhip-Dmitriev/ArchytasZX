@@ -13,7 +13,7 @@
            {⟶}{{$\longrightarrow$}}1 {ε}{{$\varepsilon$}}1 {μ}{{$\mu$}}1 {σ}{{$\sigma$}}1
            {Δ}{{$\Delta$}}1 {Φ}{{$\Phi$}}1 {Ψ}{{$\Psi$}}1 {θ}{{$\theta$}}1 {ℝ}{{$\mathbb{R}$}}1
            {⊢}{{$\vdash$}}1 {∏}{{$\prod$}}1 {₃}{{$_3$}}1 {φ}{{$\varphi$}}1 {τ}{{$\tau$}}1
-           {ρ}{{$\rho$}}1 {ζ}{{$\zeta$}}1 {Σ}{{$\Sigma$}}1 {Π}{{$\Pi$}}1 {−}{{$-$}}1 {∉}{{$\notin$}}1
+           {ρ}{{$\rho$}}1 {ζ}{{$\zeta$}}1 {Σ}{{$\Sigma$}}1 {Π}{{$\Pi$}}1 {−}{{$-$}}1 {∉}{{$\notin$}}1 {•}{{$\bullet$}}1
 ,
 }
 \lstdefinestyle{lexinline}{style=inline,
@@ -28,7 +28,7 @@
            {⟶}{{$\longrightarrow$}}1 {ε}{{$\varepsilon$}}1 {μ}{{$\mu$}}1 {σ}{{$\sigma$}}1
            {Δ}{{$\Delta$}}1 {Φ}{{$\Phi$}}1 {Ψ}{{$\Psi$}}1 {θ}{{$\theta$}}1 {ℝ}{{$\mathbb{R}$}}1
            {⊢}{{$\vdash$}}1 {∏}{{$\prod$}}1 {₃}{{$_3$}}1 {φ}{{$\varphi$}}1 {τ}{{$\tau$}}1
-           {ρ}{{$\rho$}}1 {ζ}{{$\zeta$}}1 {Σ}{{$\Sigma$}}1 {Π}{{$\Pi$}}1 {−}{{$-$}}1 {∉}{{$\notin$}}1
+           {ρ}{{$\rho$}}1 {ζ}{{$\zeta$}}1 {Σ}{{$\Sigma$}}1 {Π}{{$\Pi$}}1 {−}{{$-$}}1 {∉}{{$\notin$}}1 {•}{{$\bullet$}}1
 ,
 }
 \newcommand{\lexlean}{\lstinline[style=lexlean,frame=none,basicstyle=\ttfamily,breaklines=true,breakatwhitespace=false]}
@@ -94,6 +94,8 @@ Path-sum \azx!equal!, odd prime $p$ &
 \lexpy!export_qudit_proof! & \file{ArchytasZX.GaussSign}, \file{ArchytasZX.PathSumQuditChain} & certified (values); tests only \\
 Diagram \azx!equal!: Z, X, F, B, S on $2^{k}$, W on 2 &
 \lexpy!export_net! & \file{ArchytasZX.PathSumNetW} (+\,\file{PathSumSupport}) & certified \lexlean!Equal!; \lexcode!certify_decision!, \lexcode!kernel! \\
+the same, $n$ cells of the \texttt{cuccaro} adder ($n\ge2$) against the two-register adder &
+\lexpy!export_net!, \lexpy!lean_cucc.rewrite! & \file{ArchytasZX.CuccInst}, \file{PathSumNetW} & certified \lexlean!Equal!; \lexcode!kernel! \\
 the same with amplitude atoms &
 \lexpy!export_net! (amp) & \file{ArchytasZX.PathSumNetAmp} & certified \lexlean!Equal! \\
 the same through [Quarter], [Turn] &
@@ -120,6 +122,12 @@ Path-sum \azx!equal! whose canonical-form lift raises (parity route) &
 \lexpy!export_interface_refutation! & \file{ArchytasZX} & certified $\lnot\forall$ \\
 \azx!unequal! of \bbox families &
 \lexpy!_instantiated_refutation! & as the instance's refutation & certified at one instance \\
+V-chain of $n\ge3$ controls against its specification (inside \lexpy!export_symbolic!) &
+\lexpy!mct_source! & \file{ArchytasZX} (\lexlean!McxEvery!) & certified for every value \\
+One network in closed form, no path variable left &
+\lexpy!export_cell! & \file{ArchytasZX.PathSumNetW}, \file{CellEval} & certified value; no caller in the package \\
+Folded diagram expands to the original &
+\lexpy!lean_fold.theorem_file! & \file{ArchytasZX.FoldIso} & certified \lexlean!isoOK! and \lexlean!DEqual! at one $k$; no caller in the package \\
 Kernel peel step &
 \lexpy!export_peel! & \file{ArchytasZX} (\lexlean!LinkedPeel!, \lexlean!LinkedGhost!) & certified (digit sums); \lexcode!kernel! \\
 Kernel identity slide &
@@ -450,6 +458,8 @@ Name & Value & Meaning \\
 \lexpy!CHAIN_BLOCK! & 20 & steps between two checkpoints of a \lexlean!run_chain! (quarter networks) \\
 \lexpy!RUN_BLOCK! & 4 & steps between two checkpoints of a side's reduction chain \\
 \lexpy!NODE_CHUNK! & 25 & node facts per chunk theorem of a network fact \\
+\lexpy!DENSE_MAX! & $2^{20}$ & most entries of one phase table of a qubit network written as a list \\
+\lexpy!EXPR_TERMS_MAX! & $2^{16}$ & most terms of a phase polynomial expanded from a phase expression \\
 \lexpy!MIX_FRESH! & $2^{12}$ & offset of a mixed side's X-spider variables past its label base \\
 \lexpy!MIX_ENT! & $2^{13}$ & offset of a mixed side's indicator-entry variables past its label base \\
 \lexpy!MIX_SPAN! & $2^{16}$ & labels of a mixed side past its label base \\
@@ -468,7 +478,9 @@ the body of \lexlean!Δ! in a mixed network proof.
 \lexcode!set_option maxRecDepth 100000! and \lexcode!set_option maxHeartbeats 0!. \lexpy!NET_OPTIONS! is \lexcode!maxRecDepth 100000!,
 \lexcode!maxHeartbeats 4000000!, \lexcode!linter.unusedSimpArgs false! and
 \lexcode!linter.unusedTactic false!. \lexpy!QNET_OPTIONS! adds \lexcode!linter.unreachableTactic false!
-and \lexcode!linter.unusedVariables false! to \lexpy!NET_OPTIONS!.
+and \lexcode!linter.unusedVariables false! to \lexpy!NET_OPTIONS!. \lexpy!CHAIN_OPTION! is the line
+\lexcode!set_option maxHeartbeats 0 in!, written before every \lexlean!run_chain!, \lexlean!aruns_chain!
+and \lexlean!qrun_chain! command (left out of the listings below).
 
 \paragraph{Literals.} A rational $v$ is \lexlean!(p / q : ℚ)!, or \lexlean!(v : ℚ)! when integral. An
 $\mathbb{F}_2$ polynomial is the list of its monomials, each a sorted variable list, monomials sorted
@@ -914,7 +926,9 @@ grid raises \lexcode!a phase <t> off the 1/<M> grid!, a coefficient
 \lexcode!a phase coefficient <c> off the 1/<M> grid!). A nonzero table or a weight appends the
 vector \lexcode!((ts : List ℕ).getD v 0 : ℕ)! to \lexcode!phases! and takes its 1-based index as the
 phase index, unless \lexcode!prefer! names an index whose vector is equal (and whose coefficient
-slot is free or the node is weighted). Node \lexlean!⟨.Z, outs, ins, k, ph⟩! (\lexlean!.ZW!,
+slot is free or the node is weighted). A table of more than \lexpy!DENSE_MAX! entries is not
+written: a weighted spider raises \lexcode!node <id> has a phase table of <n> entries!, and an
+unweighted one takes its phase from its expression (\lexpy!_expr_poly!, below). Node \lexlean!⟨.Z, outs, ins, k, ph⟩! (\lexlean!.ZW!,
 \lexlean!.XW! when weighted). Fragment \lexlean!zFragD digL anchors legs poly! with proof
 \lexlean!z_frag_dig!, or \lexlean!xFragD M 2^k k digL poly ys outs ins! with proof \lexlean!x_frag_dig!
 (contributing $k\cdot|\mathit{ports}|$ factors $1/\sqrt2$). A legless Z wraps the proof in
@@ -944,8 +958,21 @@ and writes no steps; every digit is held initially.
 \end{enumerate}
 \end{algorithm}
 
+\paragraph{Phases from expressions.} For an unweighted spider with $2^{k} >$ \lexpy!DENSE_MAX!,
+\lexpy!_phase_expr(nid, node, k)! reads the phase as its rule, a polynomial in the index given by pairs
+(exponent, rational coefficient), and its stored entries as pairs (index, value), all in turns
+(\lexcode!node <id> has a symbolic phase rule!, \lexcode!node <id> has a phase rule <r>!,
+\lexcode!node <id> has a phase entry <t> at <i>!). \lexpy!_expr_poly! expands both over the digit
+variables, the index being $\sum_j 2^{j}x_j$ with $x_j^2 = x_j$ and an entry at $i$ the product
+of $x_j$ or $1-x_j$ by the bits of $i$, modulo $M$ in units of $1/M$ turn; more than
+\lexpy!EXPR_TERMS_MAX! terms raise \lexcode!node <id> expands to too many phase terms!. The phase
+vector is \lexlean!((uval r v + spv s v : ℤ) : ℝ)! over the literal rule \lexlean!r : UPoly! and entries
+\lexlean!s : List (ℕ × ℤ)!, and the fragment proof is \lexlean!z_frag_digP! or
+\lexlean!x_frag_digP! with the phase fact \lexlean!phOK_of_expr!, so that no list of $2^{k}$ values is
+written or read.
+
 \lexpy!_table_modulus(diagram)! is the least common denominator, in turns, of the phase tables of
-all Z and X spiders on dimensions $2^{k}$; \lexpy!net_body! takes $m_{\min}$ as its lcm with the
+all Z and X spiders on dimensions $2^{k}$ (of the rule's coefficients and the entries above \lexpy!DENSE_MAX!); \lexpy!net_body! takes $m_{\min}$ as its lcm with the
 caller's value.
 
 \paragraph{Owner lines (\texttt{\_own\_lines}).} For side tag $T$ (\lexcode!L! or \lexcode!R!):
@@ -953,13 +980,16 @@ caller's value.
 def ownT : Own := [(x, (lab, j)), ...]
 def labsT : List ℕ := [labels]
 def digTT : List (ℕ × List ℕ) := [(lab, [digit variables]), ...]
-def digT (l : ℕ) : List ℕ := (digTT.lookup l).getD []
+def digBT : DigT := (.node (.node .leaf l0 [..] .leaf) l1 [..] ...)
+def digT (l : ℕ) : List ℕ := digBT.find l
+theorem digTOK : digAgree digTT digT = true := by decide +kernel
 theorem ownTOK : ownOK ownT labsT digT = true :=
-  ownOK_tab ownT labsT digTT (by decide +kernel)
+  ownOK_tabF ownT labsT digTT digT (by decide +kernel) digTOK
 \end{lstlisting}
 The owner table lists, per label in order and per digit $j$, the digit variable $x$ with its
 owner $(\mathit{lab}, j)$; \lexlean!digTT! stands for \lexlean!digTL! or \lexlean!digTR!, the
-table behind \lexlean!digL! or \lexlean!digR!. \lexpy!_anet_lines! (atom networks) starts with the same lines.
+digit table by label, and \lexlean!digBT! the same table as a balanced search tree
+(\lexpy!_dig_tree!) read by \lexlean!digL! or \lexlean!digR!. \lexpy!_anet_lines! (atom networks) starts with the same lines.
 
 \paragraph{Per-side lines (\texttt{\_net\_lines}).} After the owner lines: the network
 \lexlean!def NT : Net := ⟨[nodes], summed, [0, ..., b-1]⟩!; per node $i$ (0-based) the pair
@@ -993,13 +1023,14 @@ theorem netT : NetPSD E NT M ownT labsT digT psT where
     rcases hp with h | ... | h
     exacts [chT0 p h, ..., chTr p h]           -- one chunk: exact chT0 p hp
   disj := disjB_pairwise _ (by decide +kernel)
-  dims := dims_tab E labsT digTT (by decide +kernel)
+  dims := dims_tabF E labsT digTT digT (by decide +kernel) digTOK
   cover := cover_of NT (by decide +kernel)
   sub := sub_of NT labsT (by decide +kernel)
 theorem cT : (joinAll (psT.map Prod.snd)).c = w1 * ... * (rt 2)⁻¹ ^ j := by
-  simp only [psT, psTc0, ..., qT0, ..., List.cons_append, List.nil_append, List.map_cons,
-    List.map_nil, joinAll, Frag.join, Frag.unit, zFragD, xFragD, fFragD, bFrag, wFrag,
-    Frag.scale, List.length_cons, List.length_nil]
+  rw [joinAll_c]
+  simp only [psT, psTc0, ..., qT0, ..., List.map_append, List.map_cons, List.map_nil,
+    List.prod_append, List.prod_cons, List.prod_nil, zFragD_c, xFragD_c, fFragD_c, bFrag_c,
+    wFrag_c, Frag.scale_c, List.length_cons, List.length_nil]
   ring
 \end{lstlisting}
 
@@ -1102,6 +1133,29 @@ reduction takes [Quarter], [Turn] or [Average] on a context select the quarter n
 \lexpy!net_env(phases, labs, "2 ^ k", M, coefs)!. With \py!diagrams! (set by
 \py!certify_decision.path_sum_proof!), each of the three forms appends \py!diagram_lines(body, name)!
 before the namespace end; without it the source is unchanged.
+
+\paragraph{Cuccaro adders (\texttt{lean\_cucc.rewrite}).} The text of an atom-free network proof passes
+through \lexpy!lean_cucc.rewrite(source)! of \module{archytaszx.semantics.lean_cucc}. In each proof
+namespace whose networks are the \texttt{cuccaro} circuit on $n\ge2$ cells ($1+50n$ nodes) and the
+two-register adder \lexlean!spec n!, it replaces the proof of \lexlean!main! by
+\lexlean!CuccInst.inst_main! (\cref{sec:boxes-cucc}), whose length does not grow with a run of
+path-sum steps. \lexpy!_align! finds the order \lexlean!idx! of the chain's nodes along \lexlean!NL! and
+the injective label table \lexlean!tbl!: node kinds, dimensions, leg counts and phase tables must agree
+entry by entry, and the scalar of the right side must be $\sqrt{2^{\,n-1}}$. The side conditions
+(\lexlean!s_hNR : NR = spec n!, \lexlean!s_hnodes!: the relabelled chain is \lexlean!NL!, and the
+label, boundary and dimension facts) are each one \lexlean!decide +kernel!. Any other text is returned
+unchanged. The kernel tries this form first for a pair with $4n+1\ge9$ boundary ports
+(\lexpy!_cucc_net!).
+
+\paragraph{One network in closed form (\texttt{lean\_cell.export\_cell}).}
+\lexpy!export_cell(diagram, name="cell")! of \module{archytaszx.semantics.lean_cell} proves
+\lexlean!<name>Eval!: at every boundary assignment in range the network's value is its constant when
+every constraint and row of the reduced path sum vanishes at the boundary bits, and $0$
+otherwise. It takes the steps of \lexpy!export_net(diagram, diagram)!, proves by \lexlean!decide +kernel!
+over the $2^{b}$ boundary bit vectors that the phase is a multiple of $M$ wherever the
+constraints and rows vanish (\lexlean!phase_ok!), and closes with \lexlean!val_final_one!
+(\file{ArchytasZX/CellEval.lean}). A reduced sum that keeps a path variable or a support raises
+\lexcode!the reduced sum keeps a path variable or a support row!.
 
 \begin{signature}
 \lexpy!literal(tag, diagram, nodes, summed, dim_of, label0, labs="labs", bnd_labels=None) -> Literal | None!\\
@@ -1616,7 +1670,7 @@ raises \lexpy!NetUnsupported! (from \module{archytaszx.semantics.lean_net}).
 
 \subsection{Constants}\label{sec:lean-export-sym-constants}
 
-\begin{longtable}{@{}lp{0.17\textwidth}p{0.55\textwidth}@{}}
+\begin{longtable}{@{}lp{0.17\textwidth}p{0.53\textwidth}@{}}
 \toprule
 Name & Value & Meaning \\
 \midrule
@@ -1634,11 +1688,18 @@ Name & Value & Meaning \\
 \lexpy!BLOCK_MAX! & 8 & most nodes of one \lexlean!trBlockM! theorem \\
 \lexpy!BLOCK_TERMS! & 24 & most nodes times terms of the largest stated expression in one \lexlean!trBlockM! theorem \\
 \lexpy!TR_BLOCK! & 32 & most nodes of one \lexlean!trBlockM! theorem of an unnormalized translation (\lexlean!trNetG! with the identity) \\
+\lexpy!TR_BLOCK_L! & 4 & \lexpy!TR_BLOCK! for a residual cancelled with rule 19 (\lexpy!rx_cert_l!) \\
+\lexpy!MCT_POWER_THRESHOLD! & 256 & Lean's default \lexcode!exponentiation.threshold!; a larger exponent in the multi-controlled Toffoli proof sets the option \\
 \lexpy!RG_CASES! & 729 & most cases \lexpy!rg_cert! splits the labels into \\
 \lexpy!RG_WORK! & $2^{16}$ & most cases times residual terms \lexpy!rg_cert! normalizes \\
 \lexpy!RG_FUEL! & 256 & most pins and eliminations \lexpy!rg_cert! runs on one term \\
 \lexpy!RX_ROUNDS! & 256 & most rounds \lexpy!rx_hints! runs on one residual term \\
+\lexpy!RX_MEMO! & 4 & most results of \lexpy!rx_cert! kept for repeated inputs \\
 \lexpy!DG_ROUNDS! & 64 & most steps \lexpy!dg_cert! takes on one term before \lexpy!nf! \\
+\lexpy!DG_PASSES! & 8 & most rounds of sum steps and \lexpy!nf! of the second try of \lexpy!dg_cert! \\
+\lexpy!DG_FREE! & 64 & most rounds of \lexpy!_dg_free! \\
+\lexpy!DG_MAX_STEPS! & 900 & most steps of a step certificate \\
+\lexpy!DG_CHUNK! & 32 & steps of a step certificate per \lexlean!decide! \\
 \lexpy!DV0! & $3\cdot10^{6}$ & the first dimension variable (\lexpy!dvar!) \\
 \lexpy!RX_STEPS! & 32 & most steps of one round of \lexpy!rx_hints!, and the steps of one \lexlean!decide! in a chunked round \\
 \lexpy!C_STEPS! & 4096 & most steps of one round of \lexpy!rx_cert_c! and of the first try of \lexpy!rx_cert_f! \\
@@ -1649,9 +1710,11 @@ Name & Value & Meaning \\
 \end{longtable}
 Integer division and remainder follow Lean's \lexlean!Int!: \lexpy!_emod(a, b)! is $a \bmod |b|$
 (nonnegative), and $a$ itself for $b=0$; \lexpy!_ediv(a, b)! is $(a - \_emod(a,b))/b$, and 0 for
-$b=0$. The caches are \lexpy!functools.lru_cache! of size $2^{18}$ on \lexpy!ip_varset!,
-\lexpy!ip_lin! and \lexpy!elim_var!, and of size $2^{16}$ on the per-term normalization
-\lexpy!_norm_cached(fl, t)!. \lexpy!_BS_ON! and \lexpy!_FOLD! are module globals that
+$b=0$. The caches are \lexpy!functools.lru_cache! of size $2^{18}$ on \lexpy!ip_varset! and
+\lexpy!elim_var!, of size $2^{16}$ on \lexpy!_modc_pm!, \lexpy!div_of!, \lexpy!_step!,
+\lexpy!_normal!, \lexpy!_geo_am! and \lexpy!_xpin_val!, and of size 64 on \lexpy!_rg_maps!;
+\lexpy!export_symbolic! empties them before and after each export, and again between the check and
+the writing of the source (\lexpy!_clear_caches!). \lexpy!_BS_ON! and \lexpy!_FOLD! are module globals that
 \lexpy!_export_symbolic! and \lexpy!_SymExport.compact_check! set and restore.
 
 \subsection{The data mirror}\label{sec:lean-export-sym-data}
@@ -1692,7 +1755,9 @@ $(a, b)$ with $p = ax + b$ when $x$ has degree $\le 1$ in every monomial), read 
 coefficient by $k$ with floor (\lexpy!ip_quo!), test and perform exact division of coefficients
 (\lexpy!ip_divby!, \lexpy!ip_divc!), symmetric reduction (\lexpy!sym_mod(c, k)! is $r$ or $r-k$ with
 $r=c\bmod k$, the latter when $2r>k$; \lexpy!ip_mods! applies it to every coefficient) and
-normalize the sign so the first coefficient is positive (\lexpy!ip_sign!). \lexpy!pivot_of(p)! is the
+normalize the sign so the first coefficient is positive (\lexpy!ip_sign!; \lexpy!ip_sign_k(k, p)!,
+Lean \lexlean!ipSignK!, for a constant modulus $k$: when the first coefficient $c$ with
+$k \nmid 2c$ is negative, $-p$ symmetrically reduced, else $p$). \lexpy!pivot_of(p)! is the
 largest variable $x$ with $p = sx + b$, $s = \pm1$, as $(x, s, b)$; \lexpy!pin_val(s, b)! is $-sb$.
 
 \paragraph{Coefficient monomials.} \lexpy!rnorm(q, r)! reduces $r$ to $[0,1)$ and, when the
@@ -1782,7 +1847,7 @@ $c$, which rewrites a factor $g = a_g x + b_g$ with $c \mid a_g$ and modulus div
 $b_g - (a_g/c)\,b$. Each step applies to the deltas already passed, the deltas after it and the
 phases.
 \item Normalize the deltas (\lexpy!norm_dels!): the polynomial is symmetrically reduced modulo a
-constant modulus and sign-normalized; a constant $0$ is dropped; a constant $c$ with constant
+constant modulus and sign-normalized (\lexpy!ip_sign_k!; \lexpy!ip_sign! for a symbolic modulus); a constant $0$ is dropped; a constant $c$ with constant
 modulus $D$ is dropped when $D\mid c$ and makes the term vanish otherwise; a constant $c$ with a
 symbolic modulus makes the term vanish when $|c| < D(fl)$ (the modulus at the floors). A
 vanishing delta makes the term \lexpy!None!.
@@ -1792,9 +1857,8 @@ coefficient as $e^{2\pi i c/D}$; an empty polynomial is dropped.
 \item Sort deltas (deduplicated) and phases by (modulus coefficient, exponents, polynomial); the
 coefficient is multiplied by the phase constants.
 \end{enumerate}
-\lexpy!norm_tm(fl, r, t)! performs $r$ rounds of \lexpy!elim_all(|sums| + 1)! followed by
-\lexpy!canon_tm!. \lexpy!nf_ex(fl, e)! normalizes each term with \lexpy!ROUNDS! rounds (cached per floor
-vector and term), drops vanished terms, and adds terms of equal shape (all components but $q$)
+\lexpy!norm_tm(fl, r, t)! performs at most $r$ rounds of \lexpy!elim_all(|sums| + 1)! followed by
+\lexpy!canon_tm!, ending at a round that leaves the term unchanged. \lexpy!nf_ex(fl, e)! normalizes each term with \lexpy!ROUNDS! rounds, drops vanished terms, and adds terms of equal shape (all components but $q$)
 by their $q$, dropping zero sums, in insertion order.
 \end{algorithm}
 
@@ -1855,17 +1919,23 @@ quadruple $(\max(k,0), \max(m,0), c, \max(\delta,0))$; else \lexpy!None!.
 \delta)$ (with $\lfloor j/0\rfloor = 0$ and $j \bmod 0 = j$).
 \item \lexpy!pt_ok(lst, c, pt)! (\lexlean!ptOK!): $c>0$, the keys of $pt$ are distinct, each entry
 $(j, a)$ equals \lexpy!ph_c(lst[j]/c, ())! ($0$ beyond the list), and every $i$ with $c \nmid
-lst_i$ is a key.
-\item \lexpy!cp_chk(d, pt, q, s, ds, ps)! (\lexlean!cpChk!): $d$ constant positive and
-\lexpy!pt_ok([cp_num(q, j) for j < d], M, pt)!; for kind 2 also $\delta^2 = d$ and neither digit
-variable $\mathit{CP\_BASE}+2s$, $\mathit{CP\_BASE}+2s+1$ occurs in $ds$ or $ps$.
+lst_i$ is a key. \lexpy!pt_ok_cp(D, q, pt)! is \lexpy!pt_ok! of the list $n(0),\ldots,n(D-1)$ over
+$M$, read from the entries and the number of $j<D$ with $M\nmid n(j)$ (\lexpy!cp_nonzero!).
+\item \lexpy!cp_n(q)! (\lexlean!cpN!): the number of indices of the table, $\delta$ for kind 1 and
+$\delta^2$ for kind 2.
+\item \lexpy!cp_chk(d, q, s, ds, ps)! (\lexlean!cpChk!): $d$ constant positive, $M>0$ and
+\lexpy!cp_n(q)! $= d$; for kind 2 also neither digit
+variable $\mathit{CP\_BASE}+2s$, $\mathit{CP\_BASE}+2s+1$ occurs in $ds$ or $ps$. That the stored
+entries are the table is the hypothesis \lexlean!CpOK PT RL! of the \lexlean!equal_sym! theorems,
+which the export proves once per phase vector (\lexlean!cpOK!, \cref{sec:lean-export-sym-source}).
 \item \lexpy!cp_terms(k, d, s, q, ds, ps)! (\lexlean!cpTerms!): kind 1 is the single term
 $(k, \{s{:}d\}, ds, ps + [M \mid c\,s])$ (a phase of constant modulus $M$); kind 2, with
 $x = \mathit{CP\_BASE}+2s$ and $y = x+1$, is the single term with sums $s{:}d$, $x{:}\delta$,
 $y{:}\delta$, the extra delta $[d \mid s - \delta x - y]$ and the extra phase
 $e^{2\pi i\, c x y / M}$.
 \item \lexpy!cp_row(D, q)! (\lexlean!cpRow!): the entries $(j, e^{2\pi i\, n(j)/M}, n(j)/M)$ for
-$j<D$ with $M \nmid n(j)$.
+$j<D$ with $M \nmid n(j)$, generated on iteration (\lexpy!CpRow!). \lexpy!cp_text(D, q)! is the
+closed form $n(k) \bmod M$ below $D$ and $0$ from $D$ on as a Lean integer in \lexlean!k!.
 \end{itemize}
 
 \subsubsection{Products}
@@ -1895,7 +1965,7 @@ into one term. It requires $n_1 = \mathtt{B}\,(a, b) \to k$, $n_2 = \mathtt{Z}\,
 $n_3 = \mathtt{S}\,k' \to (a', b')$, the six labels $k, k', a, b, a', b'$ distinct, the binder's
 second dimension and both splitter dimensions equal to the binder's constant dimension $\delta$,
 the spider's dimension the constant $\delta^2$, and the spider's phase vector a compact table of
-kind 2 with digit range $\delta$ accepted by \lexpy!pt_ok!. The result is the term
+kind 2 with digit range $\delta$ and positive modulus. The result is the term
 $[\delta \mid a' - a]\,[\delta \mid b' - b]\,e^{2\pi i\, c a b/M}$ with $k$ and $k'$.
 \lexpy!fold_ok(internal, pre, k, k1, rest)! (\lexlean!foldOK!) requires that $k$ and $k'$ occur
 neither in the labels before the block nor in the later nodes, and that the internal labels
@@ -2016,7 +2086,7 @@ The compact check (\cref{alg:lean-export-sym-compactcheck}) cancels the unnormal
 by rewriting each term with steps that read the labels' ranges $r$ (a sorted list of (label,
 range) pairs). A step is a hint $(i, \mathit{rule}, j)$; the Lean step functions are
 \lexlean!elimStepX! (rules 0--4, 5, 6, 20), \lexlean!elimStepC! (adds rules 7--16) and
-\lexlean!elimStepF! (adds rules 17 and 18). A term's \emph{range list} for a factor is:
+\lexlean!elimStepF! (adds rules 17, 18 and 19). A term's \emph{range list} for a factor is:
 \begin{itemize}
 \item \lexpy!rg_of(r, sums)! (\lexlean!rgOf!): the sums followed by the labels of $r$ not among them,
 each with its constant range;
@@ -2119,6 +2189,11 @@ the first sum $x$ of range $d>1$ that no delta and some phase reads, at the firs
 $x$ with modulus $\ne d$, provided every such phase admits \lexpy!ph_split!. \lexpy!f_choice!
 (\lexlean!elimStepF!) is \lexpy!x_choice!, else rule 17, else rule 18.
 
+\paragraph{Rule 19: a common modulus.} \lexpy!ph_lift(t, i, j)! (\lexlean!phLift!): the phases
+$[m \mid p]$ at $i$ and $[M \mid p']$ at $j$ have positive constant moduli with $m \mid M$; the
+phase at $i$ becomes $[M \mid (M/m)\,p]$. \lexpy!_c19! applies it at the first phase whose modulus
+properly divides another's. \lexpy!l_choice! is \lexpy!c_choice!, else rule 19.
+
 \begin{algorithm}[Rounds \texttt{rx\_hints(fl, r, t, choice, steps, mids)}]\label{alg:lean-export-sym-rxhints}
 Mirror of \lexlean!normTmX! (choice \lexpy!x_choice!, default), \lexlean!normTmC! (\lexpy!c_choice!) and
 \lexlean!normTmF! (\lexpy!f_choice!); \lexpy!steps! defaults to \lexpy!RX_STEPS!. At most \lexpy!RX_ROUNDS!
@@ -2136,13 +2211,72 @@ The result is the final term (or \lexpy!None!), the round hints and the term bef
 \lexpy!rx_cert(fl, e, ranges)! (\lexlean!rxNf!): \lexpy!None! for an empty $e$ or no ranges; with
 $r$ the sorted ranges, \lexpy!rx_hints! per term; when the results add (\lexpy!tm_add!) to nothing,
 $(r, \mathit{hints}, \mathit{paths})$ with each path the terms before each round and the
-result; else \lexpy!rx_cert_c(fl, e, r)!. \lexpy!rx_cert_c! (\lexlean!rxNfC!) runs \lexpy!rx_hints! with
+result; else \lexpy!rx_cert_c(fl, e, r)!; else \lexpy!rx_cert_l(fl, e, ranges)!, which is
+\lexpy!rx_cert_f! with \lexpy!l_choice! and rounds of at most \lexpy!C_STEPS! steps. The last
+\lexpy!RX_MEMO! results are kept. \lexpy!rx_cert_c! (\lexlean!rxNfC!) runs \lexpy!rx_hints! with
 \lexpy!c_choice!, \lexpy!C_STEPS! steps and \lexpy!mids!, and returns
 $(r, \mathit{hints}, \mathit{paths}, \mathit{cuts})$ when the results cancel. \lexpy!rx_cert_f!
 (\lexlean!rxNfF!) tries \lexpy!f_choice! with \lexpy!C_STEPS! steps (fourth entry
 \lexpy!("F", cuts)!), then with \lexpy!RX_STEPS! steps (fourth entry \lexpy!"F"!). \lexpy!_lean_rx!
 writes the ranges as \lexlean![(x, d), ...]! and the rounds as
 \lexlean!([[(nat_lit c, [(nat_lit i, nat_lit k, nat_lit j), ...]), ...], ...] : List (List RHint))!.
+
+\subsection{Step certificates}\label{sec:lean-export-sym-dg}
+
+\lexpy!dg_cert(fl, e, r)! cancels an unnormalized difference $e$ by local steps on numbered terms,
+$r$ the dimensions of the boundary labels (\lexpy!dg_ranges!: symbolic ones included). It returns
+$(r, \mathit{steps})$, the \lexlean!DgCert! that \lexlean!dgRun! replays (\cref{ch:lean-sym}). A
+step is \lexpy!nf! (normalize every term and add equal shapes), an operation on the term at index $k$
+(\lexlean!DgStep.op k!), or a replacement of the term at $k$ by several:
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.2\textwidth}p{0.72\textwidth}@{}}
+\toprule
+Step & Effect \\
+\midrule
+\endhead
+\lexlean!pin!, \lexlean!comb!, \lexlean!merge!, \lexlean!pchar!, \lexlean!dsplit!, \lexlean!impl! &
+the sum, delta and implied-delta operations of \cref{ch:lean-sym} \\
+\lexlean!par p j! & the bit sum $x$ at $p$ and a delta $[2\mid \pm x + c + \sum\pm y]$ over bits
+$y$: $x$ becomes the polynomial of the parity, built from $r\oplus y = r + y - 2ry$ \\
+\lexlean!bpin p j! & a sum of constant dimension $D$ pinned by a delta to a value with
+nonnegative coefficients whose maximum over the ranges is below $D$ \\
+\lexlean!idem! & a bit variable repeated in a monomial is written once \\
+\lexlean!lower j x g! & the monomials of phase $j$ reading $x$, all multiples of $g \mid M$, become a
+phase of modulus $M/g$ \\
+\lexlean!raise j k! & phase $j$ moves into phase $k$, whose constant modulus is a multiple of its own \\
+\lexlean!dsub j u! & the bit $u$ of a parity delta $j$ is replaced by the parity in every other
+factor; the delta is kept \\
+\lexlean!csplit j q! & $[M \mid P]$, $M$ even constant, becomes $[2\mid Q]$ and $[M/2 \mid (P-Q)/2]$ when
+$Q$'s bounds lie strictly in $(-2, 2)$ and $P-Q$ has even coefficients \\
+\lexlean!prod1 j! & $[2\mid c \pm y_1\cdots y_n]$, $c$ odd, becomes $[2\mid y_1-1]\cdots[2\mid y_n-1]$ \\
+\lexlean!split k q! & the term with $[2\mid q]$ and the term with $[2\mid q+1]$ \\
+\lexlean!phsplit k j! & a phase $(-1)^{p}$ becomes $[2\mid p] - [2\mid p+1]$ \\
+\lexlean!bsum k p! & a bit sum in no delta whose phases have modulus 2, 4 or 8, with exponent $F$ over 4:
+$\sqrt2\,\omega_8[4\mid F-1] + \sqrt2\,\omega_8^{-1}[4\mid F+1] + 2\,[4\mid F]$ \\
+\bottomrule
+\end{longtable}
+
+\begin{algorithm}[\texttt{dg\_cert(fl, e, r)}]\label{alg:lean-export-sym-dg}
+Fail when a variable of $e$ is $\mathit{DV0}$ or more.
+\begin{enumerate}
+\item \emph{First try.} Per term, up to \lexpy!DG_ROUNDS! sum steps (\lexpy!_dg_sum_step!: a pin; a
+\lexlean!comb! with factor $\pm1$ followed by a pin; \lexlean!pchar!; \lexlean!merge!; \lexlean!par!;
+\lexlean!bpin!); \lexpy!nf!; per term up to \lexpy!DG_ROUNDS! delta splits; \lexpy!nf!; the implied
+deltas dropped; \lexpy!nf!.
+\item \emph{Second try.} The same with up to \lexpy!DG_PASSES! rounds of sum steps and \lexpy!nf!, where a
+term that has no sum step takes a bit step (\lexpy!_dg_bit_step!): \lexlean!idem!; for a term with sums a
+\lexlean!lower! by the gcd of the coefficients; for a term without sums a \lexlean!raise! into the
+largest modulus, or a \lexlean!dsub! of the largest bit variable another factor reads.
+\item \emph{Case splits} (\lexpy!_dg_free!), up to \lexpy!DG_FREE! rounds, inside the second try: per
+term up to \lexpy!DG_ROUNDS! sum steps or \lexlean!csplit!, \lexlean!prod1!, a \lexlean!comb! that cancels a
+bit monomial of a parity delta, or a bit step; \lexpy!nf!; then one of: a \lexlean!lower! of a sum-free phase
+to modulus 2; a \lexlean!phsplit! of a sum-free phase of modulus 2; a \lexlean!bsum!; a
+\lexlean!split! of every term on a new bit monomial of a parity delta.
+\end{enumerate}
+The certificate is accepted when it has at most \lexpy!DG_MAX_STEPS! steps and \lexpy!dg_run!
+(\lexlean!dgRun!) ends at the empty expression.
+\end{algorithm}
+\lexpy!_lean_dg! writes the ranges, \lexpy!_lean_step! a step
+(\lexlean!DgStep.nf!, \lexlean!DgStep.op k (DgOp.pin ...)!, \lexlean!DgStep.split ...!).
 
 \subsection{Hints for the stepwise check}\label{sec:lean-export-sym-hints}
 
@@ -2211,12 +2345,29 @@ It calls \lexpy!_export_symbolic(..., roots=False)!; when that raises \lexpy!Net
 either diagram's scalar contains an exponential (\lexpy!sp.exp! among \lexpy!_scalar_parts!), it
 returns \lexpy!_export_symbolic(..., roots=True)! (whose errors propagate); otherwise it re-raises.
 \lexpy!_export_symbolic! builds a \lexpy!_SymExport!, sets \lexpy!shift!, \lexpy!fixed! and the exporter's
-\lexpy!original!, sets \lexpy!_BS_ON! to \lexpy!_bs_small(ex)! (true for a pair without multiplicities
+\lexpy!original!, returns the proof of \lexpy!mct_source! when that applies and neither
+\lexpy!shift! nor \lexpy!fixed! is given (below), sets \lexpy!_BS_ON! to \lexpy!_bs_small(ex)! (true for a pair without multiplicities
 with a binder or splitter node and at most \lexpy!BS_SMALL! nodes in all), raises
 \lexpy!NetUnsupported! with the recorded reason (default
 \lexcode!the normal forms of the two networks differ!) when \lexpy!check()! fails, returns
 \lexpy!source(name)!, converts \lexpy!ScalarUnsupported! to \lexpy!NetUnsupported!, and restores
-\lexpy!_BS_ON!.
+\lexpy!_BS_ON!. Inside a \lexpy!memo()! context a failure of the check is kept per input
+(diagrams, floors, shift, original, fixed clauses, roots) and raised again without repeating the check;
+nested contexts share the outermost one.
+
+\paragraph{The multi-controlled Toffoli chain.} \lexpy!mct_source(name)! recognizes a pair without
+\bboxes whose networks are, for $n\ge3$ a third of the boundary's length,
+the V-chain of $n$ controls and its specification exactly as \lexpy!mct_nets(n)! builds them (Lean \lexlean!McxEng.engL n!,
+\lexlean!McxEng.engR n!), and whose scalars satisfy $m_0 = 8^{\,2n-3}\,m_1$. It writes \lexlean!hA!
+and \lexlean!hB! (the networks are \lexlean!engL n! and \lexlean!engR n!, by
+\lexlean!decide +kernel!), \lexlean!hE : McxEvery.EOk env n! (the dimensions, phases and label
+dimensions) and the theorem by \lexlean!McxEvery.mct_scaled! (\cref{sec:boxes-mcx}), so that the
+proof's length depends on $n$ only through the listed networks. Label dimensions are read
+through \lexlean!labs_run!, which splits \lexlean!labs! into its leading run of entries $(i, 0)$ and
+the rest \lexlean!labsT!, with the lookup lemmas \lexlean!lk_run! and \lexlean!lk_skip!
+(\lexpy!mct_run_hl!). When $2n-3$ exceeds \lexpy!MCT_POWER_THRESHOLD! the scalar goal runs under
+\lexlean!set_option exponentiation.threshold (2n-3) in!. The header reads
+\lexcode!equality by McxEvery.mct_scaled, the multi-controlled Toffoli V-chain at every n!.
 
 \begin{algorithm}[\texttt{\_SymExport} construction]\label{alg:lean-export-sym-init}
 \lexpy!_SymExport(left, right, describe, floors, roots=False)!.
@@ -2288,8 +2439,10 @@ Without family indices:
 check succeeds.
 \item Reset the certificate lists \lexpy!fz!, \lexpy!rg!, \lexpy!dg!, \lexpy!rx! and \lexpy!cp_rows!; let $\mathit{args}$
 be \lexpy!(fl, dtf, ptf, labs, ix, net(a), net(b), s0, s1)!.
-\item $\mathit{first}$ = \lexpy!chained_gadgets()!: some splitter output of either network is a
-binder input. If $\mathit{first}$ and \lexpy!compact_check(args)!, succeed.
+\item $\mathit{first}$ holds when some splitter output of either network is a binder input
+(\lexpy!chained_gadgets!), when a phase vector without a rule has a table of more than
+\lexpy!CP_ROW_MIN! entries (\lexpy!long_rows!), or when \lexpy!compact_rules! marks a phase vector
+whose phases are exactly a kind-2 table (\lexpy!compact_rows!, by \lexpy!cp_exact!). If $\mathit{first}$ and \lexpy!compact_check(args)!, succeed.
 \item Reset \lexpy!fz!, \lexpy!rg!, \lexpy!dg!; \lexpy!sym_check(*args, fz, rg, None, dg)! succeeds or fails; a
 \lexpy!NetUnsupported! it raises is held.
 \item If not $\mathit{first}$ and \lexpy!compact_check(args)!, succeed.
@@ -2309,9 +2462,10 @@ marks a table.
 \lexpy!sym_check(..., rx=self.rx)!; success sets \lexpy!fold! and succeeds. Clear \lexpy!_FOLD! and
 \lexpy!rx!.
 \item \lexpy!sym_check(..., rx=self.rx)! succeeds.
+\item \lexpy!sym_check(..., dg=self.dg)!, the normalized check with a step certificate, succeeds.
 \item Restore \lexpy!_BS_ON!, the rules and the table; clear \lexpy!cp_rows! and \lexpy!rx!; fail.
 \end{enumerate}
-A \lexpy!NetUnsupported! raised by steps 3--4 runs step 5's restore, then propagates.
+A \lexpy!NetUnsupported! raised by steps 3--5 runs step 6's restore, then propagates.
 On success \lexpy!_BS_ON! stays set until \lexpy!_export_symbolic! restores it.
 \end{algorithm}
 
@@ -2324,11 +2478,12 @@ must be $\pm e^{2\pi i r}$ with no other coefficient component; its turns are
 $(r + \tfrac12[q=-1]) \bmod 1$. All uses must share one dimension, none be blank, and the
 dimension be a constant $D \ge 2$. $M$ is the lcm of the turns' denominators, $v_j$ the turns
 at $j<D$.
-\item Candidates: kind 1 $(1, M, v_1 M \bmod M, 0)$; when $D = \delta^2$, $\delta>1$ and every
+\item Candidates: kind 1 $(1, M, v_1 M \bmod M, D)$; when $D = \delta^2$, $\delta>1$ and every
 use is a Z node, also kind 2 $(2, M, v_{\delta+1} M \bmod M, \delta)$. The first that
-\lexpy!cp_chk(D, row, q, OFF, (), ())! accepts sets the rule $(\mathit{CP\_MARK}, q)$; when
-$D > \mathit{CP\_ROW\_MIN}$ it records \lexpy!cp_rows[p] = (D, q)! and replaces the row by
-\lexpy!cp_row(D, q)!.
+\lexpy!pt_ok_cp(D, q, row)! and \lexpy!cp_chk(D, q, OFF, (), ())! accept sets the rule
+$(\mathit{CP\_MARK}, q)$ and replaces the row by \lexpy!cp_row(D, q)!; when
+$D > \mathit{CP\_ROW\_MIN}$, or the exporter's phases of $p$ are $(n(j) \bmod M)/M$ at every
+$j<D$ and $0$ from $D$ on (\lexpy!cp_exact!), it records \lexpy!cp_rows[p] = (D, q)!.
 \item Return whether a table was marked.
 \end{enumerate}
 \end{algorithm}
@@ -2388,7 +2543,11 @@ phaseless spider of its kind, not held, joined to it, itself phaseless, at exact
 plain label, \lexpy!tower_shared!; for X spiders the held spider's output and the target's plain
 input, neither with bundled outputs); without one, a Z spider with a summed plain leg $u$ that
 is the input of an F node whose output is a boundary label is \emph{opened}
-(\lexpy!tower_open_leg!); otherwise
+(\lexpy!tower_open_leg!); otherwise, when the held spider is a phaseless Z spider joined by exactly
+one summed plain label to a phaseless plain Z spider of its dimension with a boundary leg,
+the two are fused first (\lexpy!tower_prefuse!: \lexlean!fusionZG! between the networks
+\lexlean!T<i>e! and \lexlean!T<i>f!) and \lexlean!P<i>! follows from \lexpy!fam! on the fused network;
+otherwise
 \lexcode!the spider meeting the node box has no boundary leg and no neighbour of its colour with one!.
 \item Each remaining held spider $z_n$ moves the legs its split adds onto its target $z_m$
 (\lexpy!tower_move!): the split spiders of both (unique node in the rest of the same kind and
@@ -2463,9 +2622,15 @@ theorem rhoOK ... : (ρ d θ).OK := ...
 theorem flOK ... : FloorOK FL (ρ d θ) := ...
 theorem envD ... : ∀ i ∈ IX, (E d θ).dimv i = (DT i).den (ρ d θ).dv := ...
 theorem envP ... : ∀ ph j, ex ((E d θ).phase ph j) = phF (ρ d θ) (PT ph) j * rV (ρ d θ) (RL ph) j := ...
+theorem cpOK : CpOK PT RL := ...
 theorem scal0 ... : (s0) = exDen (ρ d θ) (fun _ => 0) S0 := ...
 \end{lstlisting}
-A phase vector in \lexpy!cp_rows! is written \lexlean!cpRow D ((k, m, c, d) : ℕ × ℕ × ℤ × ℕ)!. The
+A phase vector in \lexpy!cp_rows! is written \lexlean!cpRow D ((k, m, c, d) : ℕ × ℕ × ℤ × ℕ)!. When
+its phases are the table exactly (\lexpy!cp_exact!), its body in the environment is the closed form
+\lexlean!fun k => (((if k < D then c * n(k) % m else 0 : ℤ) : ℝ) / m)! in place of a list or a
+case chain (\lexpy!cp_closed!), and tables no body reads any more are dropped. \lexlean!cpOK! goes
+through the phase vectors: one without a marking rule has \lexlean!cpData (RL p) = none!, a
+marked one stores \lexlean!cpRow (cpN q) q!. The
 binders are the phase and dimension parameters; each dimension symbol $n$ gets a hypothesis
 \lexlean!(h_n : f ≤ n)! with $f$ its floor (at least 1), each mixed-dimension constraint a
 hypothesis \lexlean!hc<j>!.
@@ -2477,12 +2642,15 @@ hypothesis \lexlean!hc<j>!.
 rule: \lexlean!rw [show RL p = (⟨0, []⟩, [k, m, c, d]) from rfl, rV_mark, mul_one]!; any other
 rule through \lexlean!rule_ex!;
 \item an empty row: \lexlean!simp [unfold, Φ, PT, phF, ex_zero]!;
+\item a compact table with a closed-form body:
+\lexlean!exact cp_phT ρ D q (by decide) _ (by norm_num) (fun k => ...) (fun _ => rfl) j!;
 \item a row matching the exporter's flat table of at most \lexpy!TABLE_CHUNK! entries
 (\lexpy!tab_row!: \lexlean!ptOK! of the table's numerators over its denominator):
 \lexlean!exact tab_ph ρ _ den _ (by norm_num) _ (by decide +kernel) j!;
 \item a marking rule with a chunked table that matches: \lexlean!exact tab_phC ρ name 256 (by norm_num) den _ (by norm_num) _ (by decide +kernel) ok j!,
-\lexlean!ok! being \lexlean!(ptOK_cpRow_of _ D q _ (by decide) (by decide +kernel) (by decide +kernel))!
-when the table is \lexlean!cpRow D q! reduced modulo $M$, else \lexlean!(by decide +kernel)!;
+\lexlean!ok! being \lexlean!ptOK_cpRow_mod D q (by decide)! after rewriting the flattened table to
+\lexlean!(List.range D).map fun j => cpNum q j % q.2.1! (by \lexlean!decide +kernel!)
+when the table is that list, else \lexlean!(by decide +kernel)!;
 \item otherwise a case split on each stored index with \lexlean!phC_den! (or \lexlean!phC_den_int!
 when an integer multiple of an integer symbol dropped out), the remaining indices by
 \lexlean!tab_zeroZ! or \lexlean!tab_zero!.
@@ -2508,14 +2676,15 @@ with the same text share one set of declarations.
 \lexlean!theorem chk : symCheckF FZN FZC FL DT PT RL labs IX A B S0 S1 = true := by decide +kernel!;
 for \lexlean!chk! with a range certificate, \lexlean!def RGC : RgCert! and \lexlean!symCheckR RGC ...!;
 for \lexlean!chk! with a step certificate, \lexlean!def DGR!, \lexlean!def DGS!,
-\lexlean!def DGC : DgCert := (DGR, DGS)! and \lexlean!symCheckD DGC ...! (returned at once, no
-stepwise form);
+\lexlean!def DGC : DgCert := (DGR, DGS)! and \lexlean!symCheckD DGC ...!, \lexlean!DGS! being the
+concatenation of the runs \lexlean!DGS<i>! of at most \lexpy!DG_CHUNK! steps;
 otherwise \lexlean!theorem name : symCheck FL DT PT RL labs IX A B s0 s1 = true := by decide +kernel!.
 \item For \lexlean!chk! after a compact check (\lexpy!rx! nonempty): the \lexpy!rx_decls! form.
 \item Otherwise the stepwise form: \lexpy!tr_steps! of each network (failure: the whole form);
 the products must be admissible and $\mathit{rest} = \mathit{nf\_ex}$ of the difference empty,
 or certified by \lexpy!fz_cert! (for \lexlean!chk! with \lexpy!fz!), or by \lexpy!rg_cert! (for \lexlean!chk!
-with \lexpy!rg!); else the whole form.
+with \lexpy!rg!), or the steps of the step certificate must end empty on the unnormalized
+difference (for \lexlean!chk! with \lexpy!dg!); else the whole form.
 \end{enumerate}
 \end{algorithm}
 The stepwise form, inside \lexlean!noncomputable section ... end!, per network tag \lexlean!A!
@@ -2560,7 +2729,20 @@ the doc comment on the last. A character certificate adds \lexlean!chkFN!, \lexl
 the residual through \lexlean!fzNf chkFN chkFC (nfH FL chkZH 0)! (proof \lexlean!fzNf_den!); a range
 certificate adds \lexlean!chkRC!, uses \lexlean!nfHP! for every normalizer, reads the residual through
 \lexlean!rgNf chkRC (nfHP FL chkZH 0)! (proof \lexlean!rgNf_den!) and adds
-\lexlean!theorem chkr : labOK labs IX DT A.bnd chkRC.2.1 = true!. The stepwise form records the
+\lexlean!theorem chkr : labOK labs IX DT A.bnd chkRC.2.1 = true!. With a step certificate the
+difference \lexlean!z0 = exMul S0 AX ++ exMul (exNeg S1) BX! is run through the chunks
+(\lexpy!_SymExport._dg_chunks!): the literals \lexlean!chkZ<i>! are the terms after each chunk but
+the last, and
+\begin{lstlisting}[style=lexlean]
+theorem chkzv : z0.all (fun t => (tmVars t).all (· < DV0)) = true := by decide +kernel
+theorem chkr0 : dgRun FL DGR DGS0 z0 = some chkZ1 := by decide +kernel
+theorem chkr1 : dgRun FL DGR DGS1 chkZ1 = some [] := by decide +kernel
+theorem chkz1 : dgRun FL DGR DGS1 chkZ1 = some [] := chkr1
+theorem chkz0 : dgRun FL DGR (DGS0 ++ (DGS1)) z0 = some [] := dgRun_step FL DGR _ _ _ _ _ chkr0 chkz1
+theorem chkz : dgOK FL DGC z0 = true := dgOK_of FL DGC z0 chkzv chkz0
+theorem chkr : labOKD labs IX DT A.bnd DGR = true := by decide +kernel
+\end{lstlisting}
+with the lemma \lexlean!equal_symSD! on \lexlean!DGC!, \lexlean!chkz! and \lexlean!chkr!. The stepwise form records the
 arguments of its \lexlean!equal_sym! lemma: the two normalizers and their \lexlean!_den! proofs, the
 \lexlean!R!/\lexlean!XE! translations, \lexlean!p!, both network checks, \lexlean!k!, \lexlean!m!, with
 a range certificate \lexlean!chkRC.2.1! (lemma \lexlean!equal_symSR!), the residual normalizer with
@@ -2598,7 +2780,7 @@ through \lexlean!rxNf_den! (or its route's variant).
 
 \paragraph{\texttt{id\_blocks} and \texttt{chunk\_decls}.} \lexpy!id_blocks! proves
 \lexlean!AR : trNetG (fun _ e => e) DT PT RL labs A = some AX! like the stepwise form with the
-identity normalizer, blocks of \lexpy!TR_BLOCK! nodes and the unnormalized suffix products as
+identity normalizer, blocks of \lexpy!TR_BLOCK! nodes (\lexpy!TR_BLOCK_L! when the certificate is a chunked F route in an unfolded check) and the unnormalized suffix products as
 \lexlean!AE<k>!, closing with \lexlean!trNetG_of!, \lexlean!trNodesM_eq!, \lexlean!filter_free! and
 \lexlean!decide +kernel!. \lexpy!chunk_decls(name, i, k, c, es, cut, cx)! cuts round $k$ of term $i$
 into chunks of \lexpy!RX_STEPS! hints \lexlean!chkC<i>_<k>_<c>! (one empty chunk for no hints), the
@@ -2610,7 +2792,7 @@ the round hint \lexlean!chkH<i>_<k> : RHint := (nat_lit c, C0 ++ (C1 ++ ...))! a
 
 \paragraph{The theorem.} \lexpy!sym(envt, ks, n0, n1, a0, a1, chk, l0, l1)! writes the final
 application: with recorded stepwise or compact arguments, the recorded lemma
-(\lexlean!equal_symS! by default, \lexlean!equal_symSR!, \lexlean!equal_symSK!) on them; otherwise
+(\lexlean!equal_symS! by default, \lexlean!equal_symSR!, \lexlean!equal_symSD!, \lexlean!equal_symSK!) on them; otherwise
 \lexlean!equal_symF ... FZN FZC!, \lexlean!equal_symR ... RGC!, \lexlean!equal_symD ... DGC! or
 \lexlean!equal_sym!, ending with the
 check \lexlean!chk!:
@@ -2618,7 +2800,7 @@ check \lexlean!chk!:
 theorem main (d : ℕ) (θ : ℝ) (h_d : 2 ≤ d) :
     Equal (E d θ) s0 A s1 B :=
   equal_sym (E d θ) (ρ d θ) (rhoOK d θ h_d) FL (flOK d θ h_d) DT PT RL labs IX
-    (envD d θ h_d) (envP d θ h_d) rfl A B S0 S1 _ _ (scal0 d θ h_d) (scal1 d θ h_d) chk
+    (envD d θ h_d) (envP d θ h_d) cpOK rfl A B S0 S1 _ _ (scal0 d θ h_d) (scal1 d θ h_d) chk
 \end{lstlisting}
 With a common factor the proof is \lexlean!Equal.congr_s (Equal.smul c proof) t0 t1!. For a family
 the environment is \lexlean!(F args).env (ksOf [...])!, the theorem quantifies over the bare
@@ -2649,8 +2831,10 @@ $S$ of the labels summed so far (bit $\ell$ for label $\ell$) and the term, \lex
 term is zero.
 \end{definition}
 
-\paragraph{Constants.} \lexpy!CHAIN = 40!: at most 40 steps per \lexlean!qchain! block.
-\lexpy!BLOCK_WORK = 6000!: at most 6000 forms visited per block past its first step.
+\paragraph{Constants.} \lexpy!CHAIN = 8!: at most 8 steps per \lexlean!qchain! block.
+\lexpy!BLOCK_WORK = 1200!: at most 1200 forms visited per block past its first step.
+\lexpy!SPAN_MIN = 140!: from this many deltas of a final term on, its rows are checked against
+combinations of the deltas.
 
 \paragraph{Elementary maps.} \lexpy!tb(m, i)! tests bit $i$. \lexpy!sub(x, v, m)! substitutes the form
 $v$ for the variable $x$ in $m$ (XOR of $v$ and $x$'s bit when $x$ occurs). \lexpy!clr(x, m)! clears
@@ -2697,7 +2881,12 @@ labels are summed (\lexlean!finQ!). The result is (final term, block sizes, tota
 \paragraph{Comparison.} \lexpy!canon_q(t)! puts the deltas into reduced echelon form (pivot = highest
 set bit; a delta reducing to 1 gives \lexpy!None!, to 0 is dropped; rows sorted decreasingly),
 reduces both forms of every phase factor by the rows, orders each pair, drops factors with a
-zero form, counts factors $(1,1)$ as signs, and sorts the rest. \lexpy!scal_eq(a0, a1, e)! decides
+zero form, counts factors $(1,1)$ as signs, and sorts the rest. The reduced rows come from
+\lexpy!ech_r(dels)!. Lean does not search them again: \lexlean!canonQ! takes them as the hint
+\lexlean!P! (\lexpy!piv_rows(t)!: each row with its pivot, empty for a zero or inconsistent term)
+and checks them. \lexpy!comb_rows(t)! gives, for each row, the mask of the deltas whose XOR it is
+(bit $i$ for delta $i$), the hint \lexlean!C! that replaces the elimination in the check of long
+delta lists. \lexpy!scal_eq(a0, a1, e)! decides
 $a_0\sqrt2^{\,e} = a_1$ for even $e$ (false for odd $e$). \lexpy!cmp_q(s0, s1, t0, t1)! with scalars
 $(a, b, K)$ meaning $\tfrac{a}{b}\sqrt2^{K}$: false when a denominator is 0; both zero terms
 compare equal; otherwise the canonical deltas and phases must be equal and
@@ -2715,14 +2904,19 @@ holds on the final terms.
 \paragraph{Emitted proof (\texttt{q\_source}).} Under \lexlean!open ArchytasZX.SymF2!, per side
 $t\in\{0,1\}$: \lexlean!H<t>! (the hints, \lexpy!lean_hints!), \lexlean!R<t> := (ordQ rev N<t>).zip H<t>!,
 the summed-label mask \lexlean!IM<t>! in hexadecimal with \lexlean!IM<t>_eq : maskL N<t>.int = IM<t>!
-by \lexlean!decide +kernel!, the block sizes \lexlean!KS<t>!, and the command
-\lexlean!qchain q<t> IM<t> R<t> KS<t>! (under \lexcode!set_option maxHeartbeats 0 in!). Then
-\lexlean!hph! (every phase is zero), \lexlean!hL! (every label has dimension index 0), \lexlean!qc : qCheck N0 N1 H0 H1 q0_fin q1_fin a0 b0 k0 a1 b1 k1 = true! by \lexlean!decide +kernel!, and
+by \lexlean!decide +kernel!, the block sizes \lexlean!KS<t>!, the command
+\lexlean!qchain q<t> IM<t> R<t> KS<t>! (under \lexcode!set_option maxHeartbeats 0 in!), and the
+final rows with their pivots \lexlean!P<t> : List (ℕ × ℕ)!. When a final term has at least
+\lexpy!SPAN_MIN! deltas, both sides also get \lexlean!C<t> : List ℕ! (empty for a side below the
+bound), and the check and the theorem are \lexlean!qCheckC! and \lexlean!equal_qC! with the further
+arguments \lexlean!C0 C1!. Then
+\lexlean!hph! (every phase is zero), \lexlean!hL! (every label has dimension index 0), \lexlean!qc : qCheck N0 N1 H0 H1 q0_fin q1_fin a0 b0 k0 a1 b1 k1 P0 P1 = true! by \lexlean!decide +kernel!, and
 \begin{lstlisting}[style=lexlean]
 theorem main :
     Equal E s0 N0 s1 N1 :=
   Equal.congr_s (equal_q E rfl hph hL N0 N1 false true H0 H1
-    q0_fin q1_fin (1 : ℤ) 1 (0 : ℤ) (1 : ℤ) 1 (0 : ℤ) (by rw [IM0_eq]; exact q0) (by rw [IM1_eq]; exact q1) qc)
+    q0_fin q1_fin (1 : ℤ) 1 (0 : ℤ) (1 : ℤ) 1 (0 : ℤ) P0 P1
+    (by rw [IM0_eq]; exact q0) (by rw [IM1_eq]; exact q1) qc)
     (show (((1 : ℤ) : ℂ) / ((1 : ℕ) : ℂ) * rt 2 ^ (0 : ℤ)) = s0 by qscal) (show ... = s1 by qscal)
 \end{lstlisting}
 The diagram literals are bridged by packed wires: \lexpy!pkey(width, node, out, pos)! is
@@ -2841,35 +3035,55 @@ $\Q(\zeta_M)$. Both build the Lean networks through the network exporter state \
 
 \subsection{Constants}\label{sec:lean-export-refute-constants}
 
-\begin{center}
-\begin{tabular}{@{}p{0.28\textwidth}p{0.17\textwidth}p{0.47\textwidth}@{}}
+\begin{longtable}{@{}p{0.28\textwidth}p{0.17\textwidth}p{0.47\textwidth}@{}}
 \toprule
 Name & Value & Meaning \\
 \midrule
+\endhead
 \lexpy!MAX_ASSIGNMENTS! & 4096 & boundary assignments tried with whole-network residue plans, and by the numeric refuter \\
 \lexpy!MAX_POINTS! & 16 & default sample points tried after the given point \\
 \lexpy!BRUTE_LIMIT! & 256 & largest product of summed-label dimensions the group evaluator sums directly \\
 \lexpy!MAX_TERMS! & 200\,000 & bound on node dimensions, table sizes and summation work \\
 \lexpy!MAX_CYCLOTOMIC_DEGREE! & 512 & largest $\varphi(M)$ (or $\varphi(m)$ of a subfield) \\
+\lexpy!EXP_THRESHOLD! & 256 & largest exponent proved without raising \lexlean!exponentiation.threshold! \\
+\lexpy!RESIDUE_BUDGET! & 20\,000 & largest estimated Lean cost (\lexpy!_lean_cost!) of a point tried in the first pass \\
 \lexpy!MAX_SPARSE! & 64 & most entries of a sparse phase vector \\
 \lexpy!MAX_PRIMES! & 4 & primes $p \equiv 1 \pmod M$ tried \\
 \lexpy!MAX_PINNED! & 16 & boundary assignments tried with pinned residue plans \\
 \lexpy!SYM_FIRST! & 10\,000 & widest node table above which the substitution contraction is tried first \\
 \lexpy!ELIM_CHUNK! & 2\,000 & most entry sums per chunk theorem of an elimination \\
+\lexpy!ELIM_MANY! & 1\,000 & chunk theorems of one elimination above which \lexpy!ELIM_CHUNK_BIG! applies \\
+\lexpy!ELIM_CHUNK_BIG! & 200\,000 & most entry sums per chunk theorem of such an elimination \\
+\lexpy!ELIM_DCHUNK! & 4\,096 & most entries per chunk theorem of an elimination by a delta factor \\
+\lexpy!XA_DESC_MAX! & 10\,000 & most entry sums of an \lexlean!elimT_ok! descent in a plan with shift steps \\
+\lexpy!CHUNK_DESCENT! & \lexpy!True! & chunk theorems are proved by \lexlean!elimCD_ok! when the scopes are read off \\
 \lexpy!MAX_RES_ENTRIES! & 2\,000\,000 & most residue-table entries of one plan \\
+\lexpy!MAX_FRESH_ENTRIES! & 4\,000\,000 & the same bound in the last pass, which counts each plan from 0 \\
 \lexpy!RES_PRIME_FLOOR! & $2^{20} = 1\,048\,576$ & every prime tried exceeds it \\
 \lexpy!LEAF_X_MIN! & $2^{14} = 16\,384$ & least table size times dimension for an X leaf to be checked by its row \\
+\lexpy!LEAF_GEN_MIN! & $2^{10} = 1\,024$ & least table size of a leaf written as a closed form (\lexlean!vdesc!) \\
+\lexpy!SHARE_ROWS! & \lexpy!True! & equal subtrees of residue tables are one definition \\
+\lexpy!RT_PACK_MIN! & 20\,000 & least entry count of a factor written as one packed number (\lexlean!RT.unpk!) \\
+\lexpy!UNPK_CHUNK_BITS! & 16\,384 & bits per literal of a packed number \\
+\lexpy!GEN_LITERAL! & \lexpy!True! & large generated tables also get a literal copy \\
+\lexpy!GEN_LIT_MIN! & 4\,096 & least entry count of a generated table with a literal copy \\
+\lexpy!ROW_CHUNK! & 16 & rows per theorem comparing a generated table with its copy \\
+\lexpy!SCHED_CHUNK! & 16 & steps per schedule theorem \\
+\lexpy!LEAF_CHUNK! & 16 & leaves per leaf-check theorem \\
+\lexpy!IDX_CHUNK! & 32 & leaves or steps per definition of the indexed factor list \\
+\lexpy!RENAME_LEAVES! & \lexpy!True! & runs of leaves equal up to labels are checked against one template \\
+\lexpy!REN_RUN! & 64 & most leaves per template run \\
 \lexpy!ELIM_DESCENT! & \lexpy!True! & eliminations are proved by \lexlean!elimT_ok! when cheap \\
 \lexpy!DESC_MAX! & 300\,000 & most cursor steps of an \lexlean!elimT_ok! descent \\
 \lexpy!PT_DENSE_MIN! & 16 & least key count of a phase vector written as a dense \lexlean!Pt! list \\
 \lexpy!_Refuter.MAX_TABLE! & 200\,000 & largest trial table of a residue elimination (\lexpy!MAX_TERMS!) \\
 \lexpy!K! & \lexcode!(by decide +kernel)! & the kernel-decision proof text \\
+\lexpy!PERM! & \lexcode!(perm_of_permB _ _ (by decide +kernel))! & the proof text of a list permutation \\
 \lexpy!DIGITS! & 40 & decimal digits of ball midpoints and radii \\
 \lexpy!TAYLOR! & 10 & Taylor terms of $\cos$ and $\sin$ \\
 \lexpy!SQRT_DIGITS! & 45 & decimal digits of square-root balls \\
 \bottomrule
-\end{tabular}
-\end{center}
+\end{longtable}
 \lexcode!mpmath.mp.dps! is set to 60 for the numeric evaluation (\tool{mpmath}{https://mpmath.org}).
 \lexpy!TABLE_CHUNK! (256) of \module{archytaszx.semantics.lean_net} bounds the phase tables written
 inline.
@@ -2877,11 +3091,13 @@ inline.
 \subsection{Dispatch \texttt{export\_refutation}}\label{sec:lean-export-refute-dispatch}
 
 \begin{signature}
-\lexpy!export_refutation(left, right, point, name="main", describe=None, index=None) -> str!
+\lexpy!export_refutation(left, right, point, name="main", describe=None, index=None, pinned=False) -> str!
 \end{signature}
-\lexcode!index!, a boundary value per slot, is the first assignment tried at \lexcode!point!.
+\lexcode!index!, a boundary value per slot, is the first assignment tried at \lexcode!point!. With
+\lexcode!pinned!, the claim is about the two diagrams with \lexcode!point! substituted.
 \begin{algorithm}[Refutation dispatch]\label{alg:lean-export-refute-dispatch}
 \begin{enumerate}
+\item With \lexcode!pinned! and a nonempty point, return the pinned refutation (below).
 \item If a \bbox of either diagram is extended, or a node phase reads a \bbox multiplicity
 (\lexpy!_mult_phases!), refute the families instantiated at a point
 (\lexpy!_instantiated_refutation!, passing \lexcode!index!).
@@ -2892,25 +3108,77 @@ back to the instantiated refutation.
 \item Candidate points: the given point, then the default sample grid
 (\lexpy!sample_grid! of \module{archytaszx.semantics.decide}; an exception there leaves the grid
 empty) ordered by the sum of absolute values (\lexpy!_by_size!; a non-numeric value counts 1,
-ties keep their order), first \lexpy!MAX_POINTS!, duplicates removed in order.
-\item For each candidate: build a \lexpy!_Refuter! (its \lexpy!hint! is \lexcode!index! at the first
-candidate), run it (\cref{alg:lean-export-refute-run}) and return
+ties keep their order), first \lexpy!MAX_POINTS!, duplicates removed in order. The \emph{cost} of a
+candidate (\lexpy!_lean_cost!) is the sum over both networks' nodes other than binders and splitters
+of the node dimension there, and 0 when the boundary sizes differ or the networks cannot be
+built.
+\item For each candidate of cost at most \lexpy!RESIDUE_BUDGET!, a \emph{first try}: build a
+\lexpy!_Refuter! (its \lexpy!hint! is \lexcode!index! at the first candidate), run it
+(\cref{alg:lean-export-refute-run}) and return
 \lexpy!checked_residue(src, left, right, candidate, describe, refuter)!
-(\cref{sec:lean-export-refute-recheck}). If the run or the recheck raises
-\lexpy!ScalarUnsupported! or \lexpy!NetUnsupported! and \lexpy!refuter.wide()! holds, build a second
-refuter with the same hint and \lexpy!sparse_all = True! and return its checked source; a
-\lexpy!RecheckFailed! of that second try is remembered, any other failure of it is dropped, and the
-first try's exception is re-raised. A raised exception is remembered as the first failure (a
-\lexpy!ScalarUnsupported! becomes a \lexpy!NetUnsupported! with its message); a \lexpy!RecheckFailed! is
-also remembered as the first recheck failure.
-\item For each candidate, return \lexpy!export_numeric_refutation! when it succeeds; a
-\lexpy!RecheckFailed! is remembered as above, any other \lexpy!NetUnsupported! is dropped.
+(\cref{sec:lean-export-refute-recheck}). A raised \lexpy!ScalarUnsupported!, \lexpy!NetUnsupported! or
+\lexpy!MemoryError! is remembered as the first failure (as a \lexpy!NetUnsupported!, with the message
+\lexcode!MemoryError: ...! in the last case); a \lexpy!RecheckFailed! is also remembered as the first
+recheck failure. A refuter that failed otherwise than by memory and for which
+\lexpy!refuter.wide()! holds is kept for the next step.
+\item \emph{Wide tries} (\lexpy!_wide_attempts!): for each kept candidate, a second refuter with the
+same hint and \lexpy!sparse_all = True!, then the rooted refutation (below); return the first checked
+source.
+\item For each candidate, those above the budget last by ascending cost, return
+\lexpy!export_numeric_refutation! when it succeeds.
+\item For each candidate above the budget a first try, then the wide tries of those kept.
+\item Return the refutation up to a scalar (below) when it succeeds.
+\item For each candidate a first try with \lexpy!lean_subst.FRESH_COUNTS! set: each substitution plan
+counts its table entries from 0, up to \lexpy!MAX_FRESH_ENTRIES!.
 \item Raise the first recheck failure, else the first failure.
 \end{enumerate}
 \end{algorithm}
 \lexpy!wide()! holds when the order $M$ is chosen and either some sparse phase vector is recorded
 or $\varphi(M) > \mathtt{MAX\_CYCLOTOMIC\_DEGREE}$; before $M$ is chosen it holds when the order
 choice failed on a phased node wider than \lexpy!MAX_TERMS! (\lexpy!wide_node!).
+
+The returned sources import \lexlean!ArchytasZX.Light!, \lexlean!ArchytasZX.RefuteSym!,
+\lexlean!ArchytasZX.Ball! and \lexlean!ArchytasZX.GaussSign! (\lexpy!REFUTE_IMPORTS!, put in place of
+\lexlean!import ArchytasZX! by \lexpy!refutation_imports!) instead of the whole library.
+
+\paragraph{Pinned refutations.} \lexpy!_pinned_refutation! substitutes the point in both diagrams
+(\lexpy!_pin!: symbols of dimensions, multiplicities, phases and the scalar; concrete \bboxes are
+expanded and a closed scalar holding $\exp$ is closed as for instantiated families), tries the
+cluster refutation, and otherwise calls \lexpy!export_refutation! on the pair with an empty point. The
+header's first line is \lexcode!the claim pinned at d = 3, n = 5! (\lexpy!PINNED_HEAD!, symbols in
+order); \lexpy!pinned_point(source)! reads it back, and is empty for a source without it. The
+statement of such a file has no parameter: it refutes the pair at the point, not the equality of
+the two families.
+
+\paragraph{Cluster refutations.} \lexpy!_cluster_refutation! applies when the point is exactly
+$\{n, d\}$ with $n \ge 1$ and $d \ge 3$, the two diagrams have $11 + 5n$ and $4 + 3n$ nodes, every phase
+vector is $-k/d$ or $k/d$ and the scalars are equal and nonzero. When the two networks are the nets
+\lexlean!cfalse n! and \lexlean!cspec n! of \file{ClusterRef.lean} (\cref{ch:lean-core}), literally or
+under a node and label renaming that \lexlean!isoOK! checks (\lexpy!_iso! searches it), the file
+applies \lexlean!ClusterRef.refute_cluster!, whose proof is for every $n$ and $d$, and additionally
+imports \lexlean!ArchytasZX.ClusterRef!. The header is
+\lexcode!refutation by ClusterRef.refute_cluster!.
+
+\paragraph{Rooted refutations.} When a coefficient spider holds $\sqrt x$ and the order holding
+$\sqrt x$ would make $M$ too large, \lexpy!_rooted! leaves $\sqrt x$ outside $\Q(\zeta)$: for each
+radicand $x > 1$ of the coefficient entries (\lexpy!_radicands!, largest first) it runs a refuter
+with \lexpy!root = x!, which writes every coefficient as $A + B\sqrt x$ with $A, B \in \Q(\zeta)$
+(\lexpy!_root_split!), and returns the first checked source, with the import
+\lexlean!ArchytasZX.RefuteRoot! (\lexpy!ROOT_IMPORT!) added. The residue argument then uses both square
+roots $\pm u$ of $x$ modulo $p$ (\cref{sec:lean-export-refute-source}).
+
+\paragraph{Refutations up to a scalar.} \lexpy!export_scaled_refutation(left, right, name="main", describe=None)!
+of \module{archytaszx.semantics.lean_scaled} applies to a pair without parameters whose symbolic
+contractions differ by a rational factor $c \ne 1$ (\lexpy!scalar_ratio!). One file holds, in the
+namespace \lexlean!ArchytasZX.ExportScaledEq!, the proof of $L = c\cdot R$ by the equality exporters; in
+\lexlean!ArchytasZX.ExportScaledNe! the refutation of $c\cdot R = R$ by \lexpy!export_refutation!; and
+the lemma
+\begin{lstlisting}[style=lexlean]
+theorem scaled_ne {E : Env} {a b c : ℂ} {X Y : Diagram} (h₁ : DEqual E a X c Y)
+    (hne : ¬ DEqual E c Y b Y) : ¬ DEqual E a X b Y
+\end{lstlisting}
+that joins them into \lexlean!<name>_diagrams!. The header holds
+\lexcode!refutation up to a scalar: L = c • R proved, c • R ≠ R refuted, c = <c>!.
 
 \paragraph{Interface refutations.} \lexpy!_legs(d)! lists each boundary slot's dimension and port
 count (the product of the multiplicities of the \bboxes containing the slot), outputs then
@@ -2926,7 +3194,7 @@ theorem main :
   intro h; exact absurd (h 3 (by norm_num)) (by decide)
 end ArchytasZX.Export
 \end{lstlisting}
-(\lexcode!decide! alone without symbols). Symbol names are sanitized to \lexcode![A-Za-z0-9_]!, with
+(\lexcode!decide! alone without symbols); this file keeps \lexlean!import ArchytasZX!. Symbol names are sanitized to \lexcode![A-Za-z0-9_]!, with
 \lexcode!v_! prefixed to a leading digit; a dimension or count that is not a sum, product or power
 of naturals and symbols raises \lexcode!<e> is not a natural number expression!. No point separating
 the lists raises \lexcode!the leg dimensions agree at every sample point!.
@@ -2954,9 +3222,10 @@ instantiated (\lexpy!instantiate_symbol! for each multiplicity its \bboxes read,
 multiplicities its scalar, phases or port dimensions still carry, \lexpy!expand_concrete_boxes!), a
 closed scalar holding $\exp$ is replaced by its cosine form, expanded and simplified, when that
 expansion is free of $\exp$ and $\cos$, else by the simplified cosine form when that is equal and
-free of both (\lexpy!_close_scalar!), a pair with \bboxes left is skipped, and
-\lexpy!export_refutation! is called on the pair with the remaining point and, at the given point
-only, with \lexcode!index!. The header gains the line \lexcode!the families instantiated at n = 3!.
+free of both (\lexpy!_close_scalar!), and a pair with \bboxes left, or whose substitution leaves the
+range of a multiplicity or the scalar grammar, is skipped. \lexpy!export_refutation! is called on each
+pair with the remaining point and, at the given point only, with \lexcode!index!: first the pairs of
+cost at most \lexpy!RESIDUE_BUDGET! in candidate order, then the others by ascending cost. The header gains the line \lexcode!the families instantiated at n = 3!.
 Failure everywhere raises the first error or \lexcode!no sample point instantiates both families!.
 
 \subsection{The exact refuter}\label{sec:lean-export-refute-exact}
@@ -2971,7 +3240,8 @@ registers them and models both scalars; an opaque scalar raises
 dimension parameter at 1, every other parameter at 0 and every multiplicity at 0; then, when
 both diagrams have Lean literals, \lexlean!main_diagrams : ∀ binders, ¬ DEqual E s₀ D₀ s₁ D₁! over
 them (the right one labelled again from 0), proved by
-\lexlean!exact absurd h.1 (by decide)! on the boundary dimension lists; the header is
+\lexlean!exact absurd (congrArg List.length h.1) (by decide +kernel)! on the boundary dimension
+lists; the header is
 \lexcode!refutation: the boundaries differ in size!.
 \item \emph{Environment} (\lexpy!setup_env!): a weighted node (kind \lexcode!ZW!, \lexcode!XW!, or a
 bundle of one) raises \lexcode!a coefficient spider has no cyclotomic entry! when \lexpy!weights_ok! is
@@ -2982,16 +3252,22 @@ product of its chain's multiplicities.
 \item \emph{Order} $M$ (\lexpy!choose_m!, \cref{alg:lean-export-refute-order}).
 \item Different boundary label sets raise \lexcode!the diagrams have different boundaries!.
 \item \emph{Scale factors}: per network the quadruples $(d, c, q, k)$ of \lexpy!sqw_list!
-(\cref{sec:lean-export-refute-weighted}) and $K_W = \prod (\sqrt d)^{-c} q^{-k}$ (\lexpy!_kw!).
-With \lexpy!sparse_all!, $\lambda$ is the root factor of the pair $(s_0K_{W,0}, s_1K_{W,1})$
-(\lexpy!_root_factor!); otherwise $\lambda = 1$.
+(\cref{sec:lean-export-refute-weighted}) and
+$K_W = \prod (\sqrt d)^{-c} q^{-k} = D^{-1}\prod_{x\in o}(\sqrt x)^{-1}$ with $o$ the dimensions of
+odd total exponent and $D$ a natural number (\lexpy!_kw_nf!, mirror of \lexlean!kwNF!).
+$\lambda$ is the root factor of the pair $(s_0K_{W,0}, s_1K_{W,1})$ (\lexpy!_root_factor!) with
+\lexpy!sparse_all!, or when that factor is $\sqrt x$ with a prime factor of $x$ above 3
+(\lexpy!_gauss_root!); otherwise $\lambda = 1$.
 \item $f_j = \mathrm{poly}(\lambda s_jK_{W,j})$ (\cref{sec:lean-export-refute-arith}); $\ell$ is
 the lcm of the denominators of the coefficients of $f_0$ and $f_1$; $v_j$ is the coefficient
 list of $\ell f_j$, constant first, of length $\deg f_j + 1$ (empty for $f_j = 0$;
 \lexpy!_coeff_list!).
 \item For each of the first \lexpy!MAX_PRIMES! pairs $(p, w)$ of \lexpy!_primes(M)!: set
 $\hat f_j = \sum_i v_{j,i} w^i \bmod p$ and search a boundary assignment
-(\lexpy!find_sigma!, \cref{alg:lean-export-refute-sigma}); stop at the first success. No success
+(\lexpy!find_sigma!, \cref{alg:lean-export-refute-sigma}); stop at the first success. With an
+adjoined $\sqrt x$ only primes modulo which $x$ is a nonzero square count, and
+\lexpy!root_sigma! takes among the first \lexpy!MAX_PINNED! assignments one where the scaled entries
+differ modulo $p$ both at $\sqrt x \mapsto u$ and at $\sqrt x \mapsto p - u$, $u^2 \equiv x$. No success
 raises \lexcode!the networks agree mod p at every assignment checked!.
 \item Record the assignment $\sigma$ and the two residues (\lexpy!sigma!, \lexpy!residues!), clear
 the certificate tables (\lexpy!init_cert!), and prove for each side
@@ -3025,8 +3301,8 @@ more than \lexpy!MAX_SPARSE! entries; else index $\mapsto$ phase at the point); 
 record it and add the denominators of its entries.
 \item A digit-polynomial phase vector (\lexpy!phase_polys!, outside a family, not weighted): record
 it and add its denominator.
-\item $d > \mathtt{MAX\_TERMS}$ sets \lexpy!wide_node! and raises
-\lexcode!a node of dimension <d>, above 200000!.
+\item $d > \mathtt{MAX\_TERMS}$ on a weighted node or a node whose phase vector is not zero sets
+\lexpy!wide_node! and raises \lexcode!a node of dimension <d>, above 200000!.
 \item A weighted node records the coefficient keys $(ph, j)$, $j < d$ (\lexpy!ckeys!).
 \item A zero phase vector is recorded in \lexpy!zs!.
 \item A phase table $(nums, den)$ (\lexpy!phase_tables!, outside a family) is recorded in \lexpy!tabs!
@@ -3058,7 +3334,9 @@ at $k = 0$; otherwise it reads the coefficient models of the vector's body
 vector without models raises \lexcode!a coefficient vector without concrete entries!. With
 $c_{ph,k} = \mathrm{poly}(\mathrm{coef\_at}(ph,k))$, the denominator $q_{ph}$ (\lexpy!qtab!) is the
 lcm of the denominators of every coefficient of every $c_{ph,k}$, and \lexpy!ctab[(ph, k)]! is
-$q_{ph}c_{ph,k}$ as an integer vector over powers of $\zeta$. The tensor of \lexcode!ZW! is
+$q_{ph}c_{ph,k}$ as an integer vector over powers of $\zeta$. With an adjoined $\sqrt x$ the parts
+$A$ and $B$ of the coefficient (\lexpy!coef_parts!) are converted separately, the terms of $B$
+carrying the atom exponent 1. The tensor of \lexcode!ZW! is
 $\sum_{k<d}[\text{all ports} = k]\,\mathrm{ctab}(ph,k)$; that of \lexcode!XW! is
 $\sum_{k<d}\mathrm{ctab}(ph,k)\,\zeta^{(M/d)(k\sum o + (d-1)k\sum i)}$.
 
@@ -3092,8 +3370,8 @@ $\varphi(m) > 512$ raises \lexcode!the cyclotomic field of order <m> has degree 
 \item \lexpy!reduced(f)! is $f \bmod \Phi_M$, in a big field $\mathrm{lift}(\mathrm{subfield}(f))$.
 \item \lexpy!inverse(f)! is $f^{-1} \bmod \Phi_M$ by \lexpy!sp.invert!, in a big field the inverse of
 $g$ modulo $\Phi_m$ lifted by $\zeta^k$.
-\item \lexpy!power(b, n)! is $b^n$ modulo the modulus, in a big field by square and multiply with
-\lexpy!_cyclic_mul!.
+\item \lexpy!power(b, n)! is $b^n$ by square and multiply, each product reduced by $\Phi_M$, or in a
+big field taken with \lexpy!_cyclic_mul!.
 \end{itemize}
 \lexpy!substitute! rewrites atoms: $i = \zeta^{M/4}$ (\lexlean!I_sub!); $\omega_m = \zeta^{M/m}$ for
 $m \ne M$ (\lexlean!om_sub!); $\sqrt1 = 1$ (\lexlean!rt_one!); $\sqrt{k^2s} = k\sqrt s$
@@ -3109,7 +3387,9 @@ failure raises \lexcode!the Gauss sum for √<p> is not separated from zero!).
 Returns \lexcode!linear_combination ...! proving $\mathit{target}=0$.
 \begin{enumerate}
 \item Subtract the hypotheses (each \lexcode!lhs - rhs! with a coefficient).
-\item Up to 64 rounds: reduce every $\sqrt x$ and $(\sqrt x)^{-1}$ atom to degree below 2 by
+\item Up to 64 rounds: reduce every pair $\sqrt x\,(\sqrt x)^{-1}$ to 1 (\lexpy!reduce_inverses!, facts
+\lexlean!hiv<k>! by \lexlean!mul_inv_cancel₀ (rt_ne x ...)!; skipped without \lexpy!sparse_all! when
+$\varphi(M) > 512$); reduce every $\sqrt x$ and $(\sqrt x)^{-1}$ atom to degree below 2 by
 $a^2 = x$ or $a^2 = 1/x$ (facts \lexlean!hsq<k>!); take the least remaining atom by name,
 declare its fact \lexlean!hf<k> : atom = rhs! (recursively for atoms of the right side; an inverse
 by \lexlean!inv_eq_of_mul_eq_one_right!), substitute, and record the quotient. A remainder raises
@@ -3161,7 +3441,8 @@ takes a \lexcode!Bun! as the product mod $p$ of its copies' residues and an \lex
 from \lexpy!tx!, \lexpy!tx! kept per $(M, \text{phase index}, d, c)$ and its residue per
 $(p, w, M, \text{phase index}, d, c)$, with
 $c = (q\sum os + q(d-1)\sum is) \bmod M$, $q = M/d$ (each term $(ks, e + kc)$);
-\lexpy!share_node_res(other)! adopts another refuter's memo when both have
+\lexpy!share_node_res(other)! adopts another refuter's memo, and its memo of elimination sums when the
+prime and the label dimensions are equal, when both have
 equal \lexpy!M!, \lexpy!ptab!, \lexpy!tabs!, \lexpy!polys!, \lexpy!sparse!, \lexpy!ctab!, \lexpy!qtab!,
 \lexpy!dimv_tab! and \lexpy!ks!.
 
@@ -3195,7 +3476,7 @@ gives no candidate; otherwise the single candidate places the value of the $s$-t
 ascending order at that label's position in \lexcode!bnd!.
 
 \paragraph{Contraction routes.} \lexpy!net_plan(net, σ)! returns \lexcode!("res", plan, r)! or
-\lexcode!("sym", plan, r)!. When the widest node table (product of the dimensions of a node's
+\lexcode!("sym", plan, r)!. A network that reads the adjoined root takes the residue plan only. When the widest node table (product of the dimensions of a node's
 distinct labels outside $\sigma$) exceeds \lexpy!SYM_FIRST!, it tries the substitution contraction
 \lexpy!sym_plan(self, net, σ)! of \module{archytaszx.semantics.lean_subst} first, falling through
 on \lexpy!NetUnsupported!; then the residue plan \lexpy!res_plan(net, σ)! with
@@ -3230,9 +3511,10 @@ entry count})$.
 table (now counted by \lexpy!res_count!) or, without one, \lexpy!res_sum! (counted). A new factor with a
 nonempty scope and all entries equal becomes the constant factor $((), [v])$, its full form kept
 in \lexpy!_untrim!. Remove the factors holding $l$, append the new factor, drop the trial tables of
-the new scope's labels and recompute their costs, and record the step $(l, \text{factors})$, the
-new factor last.
+the new scope's labels and recompute their costs, and record the step $(l, \text{the factors removed}, \text{the new factor})$.
 \item The final factors are those left.
+\item When a count of this order raises \lexpy!NetUnsupported!, reset the entry count to its value at
+the start and eliminate again with the cost $(0, \text{size of the new scope's table})$.
 \end{enumerate}
 \end{algorithm}
 \lexpy!res_sorted! orders each factor's scope by the key
@@ -3253,27 +3535,78 @@ table by mixed radix, first label least significant.
 Constant & Value & Use \\
 \midrule
 \lexpy{MAX_SYM_STEPS} & $4000$ & most substitution steps \\
-\lexpy{MAX_XSTEP} & $4096$ & largest X-spider dimension removed by an X step \\
+\lexpy{MAX_XSTEP} & $4096$ & largest X-spider dimension removed in a pinned plan \\
+\lexpy{X_COMBO_MIN} & $50\,000$ & table size above which an X leaf is a combination table \\
+\lexpy{XA_WORK_MIN} & $2\,000\,000$ & entry sums of a plan above which the shift plan is compared \\
 \lexpy{RUN_STEPS} & $64$ & most steps of one \lexlean{sym_run} segment \\
+\lexpy{ERASE_CHAIN} & $32$ & most erasures between two lists written in full \\
+\lexpy{PACK_MIN} & $64$ & least length of a list written as a packed number \\
+\lexpy{PACK_CHUNK_BITS} & $16\,384$ & bits per literal of a packed list \\
+\lexpy{BS_SET_STATES} & $512$ & states from which a plan's lists are packed and noncomputable \\
 \lexpy{LEAF_WALK_MIN} & $2^{18}$ & leaf checks past this size use \lexlean{leafS_ofW} \\
+\lexpy{LEAF_GEN_MIN} & $2^{10}$ & least table size of a leaf written as a closed form \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 \begin{algorithm}[\texttt{sym\_plan(refuter, net, sigma)}]\label{alg:lean-export-sym-plan}
-With $d$ the refuter's label dimensions, $p$ its prime, $M$ its order, the free labels the network's summed labels in order, and \emph{pinned} the refuter's \lexpy{sparse_all} flag:
+With $d$ the refuter's label dimensions, $p$ its prime, $M$ its order, the free labels the network's summed labels in order, and \emph{pinned} the refuter's \lexpy{sparse_all} flag (a pinned plan normalizes every binding and constraint with the boundary labels read from $\sigma$):
 \begin{enumerate}
-\item When pinned: remove each X spider of dimension $0<d_n\le$ \lexpy{MAX_XSTEP} with $d_n\mid M$ and all phase exponents $0$, adding the constraint $(d_n,\mathrm{xexpr})$ and multiplying the constant by $d_n$ (step \lexpy{("X", i, rest)}). When pinned, every later binding is normalized with the boundary labels read from $\sigma$.
-\item Remove each \lexcode{Bun m X} node with one output, no inputs, and the same bounds, with modulus $d_n^{\mu(m)}$ (step \lexpy{('XB', i, rest)}).
-\item Repeat while free labels remain and fewer than \lexpy{MAX_SYM_STEPS} steps exist, taking the first of: a delta step whose solution reads no free label; a delta step from a constraint; a geometric step; any delta step. A delta step's candidates are, per remaining node in order, every ordered pair of distinct legs of a Z spider (or \lexcode{Bun m Z}) whose first leg's expression is an unbound free label (possibly under \lexcode{neg}), and the three positions of a binder or splitter; then every constraint. A candidate on label $l$ is accepted when $l$ is free and unbound, the solution (as in \lexlean{solve}, with bare constraints allowed when pinned or after an \lexpy{XB} step) does not read $l$, reads only free or boundary labels, and has upper bound below $d(l)$. A geometric step takes the first free unbound label read by exactly two nodes, by no constraint, with $d(l)>0$, $d(l)\mid M$, both nodes of dimension $d(l)$, and both $F$ nodes with \lexpy{_fleg}. A delta step binds $l$ and substitutes everywhere; a geometric step removes the two nodes and adds the constraint $(d(l),X+Z)$, multiplying the constant by $d(l)$ mod $p$.
-\item Finish (\lexpy{_finish}): each remaining node is one group with scope the labels its normalized leg expressions read; its residue table (raising \lexpy{NetUnsupported} past \lexpy{MAX_TABLE} entries) is the product of the refuter's node residues; each constraint's table is its divisibility indicator; the constant is the last leaf. Tables are reduced by dropping every coordinate they do not depend on (\lexpy{_reduce}); the refuter's eliminator orders and eliminates the remaining free labels; its final value is the plan's value.
+\item \emph{X steps.} For each X spider in order, of dimension $d_n>0$ with $d_n\mid M$: when $d_n^2>$ \lexpy{MAX_TABLE} and its phase exponent at every $k$ is $(M/d_n)(ak\bmod d_n)$ for one $0<a<d_n$, remove it with the constraint $(d_n,\mathrm{xexpr}+a)$ (shift step \lexpy{("XA", i, rest, a)}). Otherwise, when all its phase exponents are $0$, remove it with the constraint $(d_n,\mathrm{xexpr})$ (step \lexpy{("X", i, rest)}) if $d_n^2>$ \lexpy{MAX_TABLE}, or $d_n\le$ \lexpy{MAX_XSTEP} in a pinned plan, or $d_n>$ \lexpy{MAX_XSTEP} in another; for $d_n>$ \lexpy{MAX_XSTEP} the phase index must be $0$. Each step multiplies the constant by $d_n$ modulo $p$.
+\item Remove each \lexcode{Bun m X} node with one output, no inputs, zero phases and $0<d_n\le$ \lexpy{MAX_XSTEP}, $d_n\mid M$, with modulus $d_n^{\mu(m)}$ (step \lexpy{('XB', i, rest)}).
+\item Repeat while free labels remain and fewer than \lexpy{MAX_SYM_STEPS} steps exist, taking the first of:
+\begin{enumerate}
+\item a delta step whose solution reads no free label;
+\item a delta step from a constraint;
+\item a geometric step (\lexpy{"G"}): the first free unbound label read by exactly two nodes, by no constraint, with $d(l)>0$, $d(l)\mid M$, both nodes of dimension $d(l)$, and both $F$ nodes with \lexpy{_fleg}. It removes the two nodes and adds the constraint $(d(l),X+Z)$;
+\item a fold (\lexpy{"XF"}): the same conditions with one node an X spider without inputs whose single output reads exactly $l$ and the other a Fourier box with other side $X$. The X spider becomes a Z spider on the same leg and the constraint $(d(l),l+X)$ is added; $l$ stays free;
+\item any delta step;
+\item a geometric step under controlled phases (\lexpy{"GP"}): a free unbound label $l$ read by at least three nodes and by no constraint except tautologies, $n=d(l)\mid M$, where every node reading $l$ is a Fourier box of dimension $n$ with a side congruent to $l$ modulo $n$, a Z spider of dimension $n$ with both legs $l$ and phase $k\,a/n$, a one-leg Z spider with zero phases, or part of a group: a binder of $(c,r)$ to $nc+r$, a Z spider of dimension $2n$ with phase $\pm(k\bmod n)\lfloor k/n\rfloor/n$ on it, and the splitter back to $(o,r)$. It removes them and adds, per group, the constraint $(2,c-o)$, and the constraint $(n,\sum X)$ over the Fourier sides, the $a$ and the $\pm c$;
+\item in a shift plan only, a geometric step over any number of Fourier boxes and zero-phase Z spiders on $l$ (\lexpy{"GN"}), adding $(d(l),\sum X)$.
+\end{enumerate}
+A delta step's candidates are, per remaining node in order, every ordered pair of distinct legs of a Z spider (or \lexcode{Bun m Z}) whose first leg's expression is an unbound free label (possibly under \lexcode{neg}), and the three positions of a binder or splitter; then every constraint $(N,e)$, solved for its leading free label or for any unbound free label of dimension $N$ whose coefficient in $e$ is coprime to $N$ (\lexpy{_gsolve}). A candidate on label $l$ is accepted when $l$ is free and unbound, the solution (as in \lexlean{solve}, with bare constraints allowed when pinned or after an \lexpy{XB} step) does not read $l$, reads only free or boundary labels, and has upper bound below $d(l)$; for a binder or splitter it is first simplified by \lexpy{_sdm} (mirror of \lexlean{LX.sdm}). A delta step binds $l$ and substitutes everywhere; every step that sums a geometric series multiplies the constant by $d(l)$ mod $p$.
+\item Finish (\lexpy{_finish}): each remaining node is one group with scope the labels its normalized leg expressions read; its residue table (raising \lexpy{NetUnsupported} past \lexpy{MAX_TABLE} entries) holds the refuter's node residues; each constraint's table is its divisibility indicator; the constant is the last leaf. An X leaf with more than \lexpy{X_COMBO_MIN} and at most \lexpy{MAX_TABLE} entries whose labels all have its dimension is instead a \emph{combination}: one residue per value of its linear leg expression. Other tables are reduced by dropping every coordinate they do not depend on (\lexpy{_reduce}); the refuter's eliminator orders and eliminates the remaining free labels; its final value is the plan's value.
 \end{enumerate}
 \end{algorithm}
 
+\lexpy{sym_plan} builds this plan and up to two variants.
+\begin{itemize}
+\item When it fails with \lexcode{a residue table is too large after substitution}, the \emph{wide} variant is built. It also removes every phase-free X spider whose dense table exceeds \lexpy{MAX_TABLE}. After the loop it removes each Z spider with zero phases whose table exceeds \lexpy{MAX_TABLE}, adding the constraints that its legs are equal (step \lexpy{"Z"}); if it removed one, it then solves constraints as long as possible, each time the label (step \lexpy{"D"}, or \lexpy{"DM"} for a solution modulo the constraint's modulus) that makes the widest remaining scope smallest. Combinations are then taken for X spiders, Fourier boxes and constraints whose dense table exceeds \lexpy{MAX_TABLE}.
+\item When the plan's eliminations sum more than \lexpy{XA_WORK_MIN} entries (table size times summed dimension, over the steps), the \emph{shift} variant applies \lexpy{"XA"} to every X spider with a shift phase, whatever its dimension, and allows \lexpy{"GN"} steps; it is given up once it has more leaf entries than the first plan and is used when it sums fewer entries.
+\end{itemize}
+With \lexpy{FRESH_COUNTS} set, the entry count starts from $0$.
 \begin{algorithm}[\texttt{sym\_decls(refuter, tag, net, plan, env, unbnd)}]\label{alg:lean-export-sym-decls}
-Emits, with prefix \lexpy{tag}: one \lexlean{Node} per network node (\lexpy{tag}\lexcode{k}$i$); the states and free lists at the segment ends (\lexcode{s}$k$, \lexcode{R}$k$); \lexcode{hU} (the boundary assignment in range, by \lexcode{decide +kernel}); for each segment a theorem \lexcode{t}$k$: a \lexlean{sym_run} over up to \lexpy{RUN_STEPS} non-geometric steps when pinned, or else one \lexlean{sym_dstep}, \lexlean{sym_xbstep}, or \lexlean{sym_gstep}; the residue declarations of the final contraction; the binding trie \lexcode{xbt} with \lexlean{toBT} checked (when there is a group); one \lexlean{leafS} theorem per group (by \lexlean{leafS_ofT}, or \lexlean{leafS_ofW} when the group's table equals its scope and $\prod d\cdot(\max d-1)/2$ exceeds \lexpy{LEAF_WALK_MIN}); one \lexlean{leafQ} theorem per constraint; and \lexcode{fin} by \lexlean{sym_final} (\lexlean{sym_finalW} for $M>2^{64}$). Every theorem except \lexcode{hU} carries \lexcode{set_option maxHeartbeats 0}. It returns the declarations and the chain \lexlean{sym_start} \lexcode{|>.trans} \lexcode{t}$k$ \ldots{} \lexcode{|>.trans (fin hw1)}. \lexpy{wide}, \lexpy{bound}, and \lexpy{prim_head} choose the \lexcode{W} variants, the $M\le 2^{64}$ proof, and \lexlean{prim_of} or \lexlean{prim_ofB} by the size of $M$.
+Emits, with prefix \lexpy{tag}:
+\begin{enumerate}
+\item \lexcode{U}, the boundary labels, and one \lexlean{Node} per network node (\lexcode{k}$i$).
+\item At each segment end $k$ the state \lexcode{s}$k$ and the free labels \lexcode{R}$k$. A state's bindings, nodes and constraints are definitions \lexcode{b}$k$, \lexcode{n}$k$, \lexcode{c}$k$ stated from the previous ones: new elements in front, removed ones by \lexlean{eraseN} or \lexlean{List.erase} (constraints: a prefix followed by at most four new ones), and in full after \lexpy{ERASE_CHAIN} such changes. From \lexpy{BS_SET_STATES} states on, these definitions are noncomputable and a list of labels, bindings or constraints of at least \lexpy{PACK_MIN} elements is written as a packed number by the commands \lexlean{pk_ns} and \lexlean{pk_bs}.
+\item \lexcode{hU} (the boundary assignment in range, by \lexcode{decide +kernel}).
+\item One theorem \lexcode{t}$k$ per segment. When pinned, a run of up to \lexpy{RUN_STEPS} delta, \lexpy{"X"} and \lexpy{"XB"} steps is one \lexlean{sym_run}. Every other step is its own segment, by the lemma of \cref{tab:lean-export-sym-steps}.
+\item The residue declarations of the final contraction, with prefix \lexcode{x}.
+\item The binding trie \lexcode{xbt} with \lexlean{toBT} checked (when there is a group), and one \lexlean{leafS} theorem \lexcode{xL}$i$ per group: by \lexlean{leafS_ofV} for a closed-form table (at least \lexpy{LEAF_GEN_MIN} entries over the whole scope); \lexlean{leafL_leafS} or \lexlean{leafF_leafS} for a combination of an X spider or a Fourier box; \lexlean{leafS_ofW} when the group's table equals its scope and $\prod d\cdot(\max d-1)/2$ exceeds \lexpy{LEAF_WALK_MIN}; \lexlean{leafS_ofT} otherwise.
+\item One \lexlean{leafQ} theorem \lexcode{xQ}$i$ per constraint: by \lexlean{leafQ_ofV} for a closed form, \lexlean{leafQL_leafQ} for a combination, \lexcode{decide +kernel} otherwise.
+\item \lexcode{fin} by \lexlean{sym_final} (\lexlean{sym_finalW} for $M>2^{64}$), its scope condition by \lexlean{scopesR_of_P}.
+\end{enumerate}
+Every theorem of a step, a leaf or the final sum carries \lexcode{set_option maxHeartbeats 0}. It returns the declarations and the chain \lexlean{sym_start} \lexcode{|>.trans} \lexcode{t}$k$ \ldots{} \lexcode{|>.trans (fin hw1)}. \lexpy{wide}, \lexpy{bound}, and \lexpy{prim_head} choose the \lexcode{W} variants, the $M\le 2^{64}$ proof, and \lexlean{prim_of} or \lexlean{prim_ofB} by the size of $M$.
 \end{algorithm}
 
+\begin{table}[ht]\centering\small
+\begin{tabular}{@{}lp{0.72\textwidth}@{}}
+\toprule
+Step & Lemma of \file{RefuteSym} \\
+\midrule
+\lexpy{"D"} & \lexlean{sym_dstep}, its check by \lexlean{dOKN_dOK}; from \lexpy{BS_SET_STATES} states on, \lexlean{sym_dstepE} when the next free list is \lexlean{R.erase l}, and \lexlean{sym_dstepF} when also no binding read $l$ \\
+\lexpy{"DM"} & \lexlean{sym_dstepM}, or \lexlean{sym_dstepMU} when pinned \\
+\lexpy{"X"}, \lexpy{"XB"} & \lexlean{sym_xstep}, \lexlean{sym_xbstep}; \lexlean{sym_xstep0} for a dimension above \lexpy{MAX_XSTEP} \\
+\lexpy{"XA"} & \lexlean{sym_xstepA} \\
+\lexpy{"Z"} & \lexlean{sym_zstep} \\
+\lexpy{"G"} & \lexlean{sym_gstepE} when the next free list is \lexlean{R.erase l}, else \lexlean{sym_gstep} \\
+\lexpy{"XF"} & \lexlean{sym_xfstepE} when $l$ is in the free list, else \lexlean{sym_xfstep} \\
+\lexpy{"GP"}, \lexpy{"GN"} & \lexlean{sym_gstepp}, \lexlean{sym_gstepn} \\
+\bottomrule
+\end{tabular}
+\caption{Lemmas of the substitution steps.}\label{tab:lean-export-sym-steps}
+\end{table}
 \subsubsection{The emitted refutation}\label{sec:lean-export-refute-source}
 
 \lexpy!source_res! writes, before the theorem:
@@ -3287,7 +3620,8 @@ digit-polynomial vector; an \lexcode!if k = <k> then (<e>, []) else ...! chain e
 per \emph{dense} vector (\lexpy!dense_keys!: keys exactly $0..n-1$ with $n \ge \mathtt{PT\_DENSE\_MIN}$);
 and a final lookup case over the remaining keys;
 \item \lexlean!Ct! (each coefficient key's \lexpy!ctab! vector as \lexlean!Terms!), \lexlean!Qt! (each
-coefficient denominator, default 1) and \lexlean!σ0! (the separating assignment, default 0);
+coefficient denominator, default 1), \lexlean!σ0! (the separating assignment, default 0) and
+\lexlean!σP!, the same assignment read from one packed number;
 \item per network (once when both sides share a network name) the contraction declarations of
 its route, below.
 \end{itemize}
@@ -3311,12 +3645,12 @@ theorem main :
     intro i hi k
     fin_cases hi
     · simp [E, Φ, Pt, ex_zero, mono_nil]
-  have e0 := eval_W (E 2) 8 [] Pt Ct Qt [] [] [0] N0 σ0 (by norm_num) (by decide +kernel) hP hC hF
-  have r0 := eval_res (E 2).shape 8 Pt Ct 1048601 386772 (by norm_num) hw1 (by norm_num) (by norm_num) N0 σ0 LN0 (by decide +kernel) HN00 STN0 FNN0 (by decide +kernel) CHN0 (by decide +kernel) (by decide +kernel) (by decide +kernel)
+  have e0 := eval_W (E 2) 8 [] Pt Ct Qt [] [] [0] N0 σ0 (by norm_num) (allOKWB _ _ _ _ [] [] _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel)) hP hC hF
+  have r0 := eval_res (E 2).shape 8 Pt Ct 1048601 386772 (by norm_num) hw1 (by norm_num) (by norm_num) N0 σ0 LN0 (by decide +kernel) (leafR_M _ _ _ _ _ _ _ _ _ _ _ (dim_uniform (E 2).shape (by decide +kernel)) (by decide +kernel) (by decide +kernel) _ _ HN00) N0LB FNN0 (perm_of_permB _ _ (by decide +kernel)) CVN0 (dis_mask _ _ 0x0 (by decide +kernel) (by decide +kernel)) (by decide +kernel)
   refine refute_res σ0 (inRange_of _ _ _ (by decide +kernel)) 8 1048601 386772 (by norm_num) (by norm_num) hw _ _ _ _ _ _ ⟨e0, r0⟩ ⟨e0, r0⟩ he (1 : ℂ) [0, 1, 0, -1] [1] ?_ ?_ (by decide +kernel)
-  · rw [KW, show sqLW (E 2).shape Qt N0 = [(2, 0, 1, 0)] from by decide +kernel]
-    simp only [List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, cvz, pow_zero, pow_one, mul_one, Nat.cast_one, inv_one] <;> (try push_cast) <;> linear_combination (1) * hf1 + (((om 8) ^ 3)) * hg2
-  · rw [KW, show sqLW (E 2).shape Qt N0 = [(2, 0, 1, 0)] from by decide +kernel]
+  · rw [KW_nf (E 2).shape Qt N0 ([] : List ℕ) 1 (by decide +kernel)]
+    simp only [rtInv, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, cvz, pow_zero, pow_one, mul_one, Nat.cast_one, inv_one] <;> (try push_cast) <;> linear_combination (1) * hf1 + (((om 8) ^ 3)) * hg2
+  · rw [KW_nf (E 2).shape Qt N0 ([] : List ℕ) 1 (by decide +kernel)]
     simp only [...] <;> (try push_cast) <;> linear_combination 0
 \end{lstlisting}
 (the refutation of $\sqrt d\cdot Z$ against $Z$ at $d = 2$). In order:
@@ -3333,7 +3667,9 @@ for $p \ge 2^{64}$.
 \lexlean!ZMod p!.
 \item \lexlean!hP : PhOK env M [] Pt keys! with one \lexlean!ex_atoms M e (z) [] [] (by norm_num) (by norm_num [E, Φ])!
 per key ($e$ the power, $z = (tM - e)/M$; the unfold list is \lexlean!Fam.env, F, Φ! in a family),
-then the relation lines and the atom facts of the certificate.
+then the relation lines and the atom facts of the certificate. An entry with a power whose exponent
+exceeds \lexpy!EXP_THRESHOLD! is proved under \lexlean!set_option exponentiation.threshold <e> in!, $e$
+the largest exponent.
 \item \lexlean!hC : CoefOK env M [] Ct Qt ckeys!: per coefficient key the \lexlean!Qt! value by
 \lexlean!rfl! and \lexlean!norm_num!, and \lexpy!coef_proof!: \lexlean!Qt ph * coef = tv (om M) [] (Ct ph j)!
 by \lexpy!combination! of $q_{ph}\,\mathrm{coef\_at}(ph, j) - \sum c\,\zeta^e$.
@@ -3343,8 +3679,13 @@ by \lexpy!combination! of $q_{ph}\,\mathrm{coef\_at}(ph, j) - \sum c\,\zeta^e$.
 on membership of $k$ in its keys with one \lexlean!ex_atoms! per entry (\lexpy!sparse_proof!); with
 no such vector it is \lexlean!by intro i hi; simp at hi!.
 \item Per network $i$: \lexlean!e<i> := eval_W env M [] Pt Ct Qt keys ckeys fs N σ0 ...! and
-\lexlean!r<i>! from its route. The residue route uses \lexlean!eval_res! with the leaf check
-\lexlean!HN0!, or \lexlean!eval_resG! with the leaf table \lexlean!GN! when \lexpy!x_tables! gives some X
+\lexlean!r<i>! from its route. The node check of \lexlean!eval_W! is \lexlean!allOKWB! over blocks
+$(i, n)$ standing for the keys $(i,0),\ldots,(i,n-1)$ when the key lists are such blocks
+(\lexpy!_blocks!), else \lexlean!decide +kernel!. The residue route uses \lexlean!eval_res! with the
+leaf check \lexlean!H<tag>0! (through \lexlean!leafR_M! when every label has dimension index 0), the
+step labels \lexlean!<tag>LB!, their permutation \lexlean!perm_of_permB!, the chain
+\lexlean!CV<tag>! and \lexlean!dis_mask! for the boundary being apart from the summed labels, or
+\lexlean!eval_resG! with the leaf table \lexlean!G<tag>! when \lexpy!x_tables! gives some X
 leaf a row check; the substitution route uses the declarations and term of \lexpy!sym_decls! of
 \module{archytaszx.semantics.lean_subst}. For $M > 2^{64}$ the lemmas \lexlean!eval_res!,
 \lexlean!eval_resG! and \lexlean!refute_res! take their \lexlean!W! forms and lose the
@@ -3352,9 +3693,14 @@ leaf a row check; the substitution route uses the declarations and term of \lexp
 \item \lexlean!refute_res! takes $\sigma_0$, $M$, $p$, $w$, \lexlean!hw!, both pairs
 \lexlean!⟨e<i>, r<i>⟩!, \lexlean!he!, the multiplier $L$ (\lexpy!l_text!: \lexlean!(<lcd> : ℂ)!, or
 \lexlean!((<lcd> : ℂ) * <λ>)! with $\lambda$ as Lean text, $L = \ell\lambda$), $v_0$ and $v_1$, leaves the two goals $L s_jK_{W,j} = \sum_i v_{j,i}\zeta^i$
-and decides the residue inequality. Each goal is closed by rewriting \lexlean!KW! with the
-\lexlean!sqLW! list (\lexpy!_quads!), \lexlean!simp only!, \lexlean!push_cast! and the side's
-\lexcode!linear_combination!.
+and decides the residue inequality. Each goal is closed by rewriting \lexlean!KW! to
+$\mathtt{rtInv}\,o\cdot D^{-1}$ with \lexlean!KW_nf! ($o$ and $D$ of \lexpy!_kw_nf!), \lexlean!simp only!,
+\lexlean!push_cast! and the side's \lexcode!linear_combination!.
+\item In a rooted refutation \lexlean!phok_atoms! and \lexlean!hf_atoms! restate \lexlean!hP! and
+\lexlean!hF! with the atom $\sqrt x$, \lexlean!rt_sqZ! gives its square and \lexlean!root_facts!
+the square roots $\pm u$ of $x$ modulo $p$. The networks are evaluated by \lexlean!eval_WA! and
+\lexlean!eval_resA!, once at $u$ and once at $p-u$, and
+\lexlean!refute_resA! concludes from the two residue inequalities.
 \end{enumerate}
 After the theorem the negated diagram-level restatement follows
 (\lexpy!diagram_theorem(..., negated=True)!, or \lexpy!family_diagram_theorem! in a family). The
@@ -3362,43 +3708,76 @@ header is \lexcode!refutation at <point>, ζ = om <M>, mod <p>! (point
 \lexcode!no parameters! when empty), and the theorem's doc comment
 \lexcode!The diagrams are not equal: they differ at <point>.!.
 
-\paragraph{Residue contraction declarations.} \lexpy!res_decls(tag, plan, dim)! writes, for tag
-\lexlean!N0! and \lexlean!dim! the text \lexlean!(E 2).shape.dim!:
+\paragraph{Residue contraction declarations.} \lexpy!res_decls(tag, plan, dim, packed, gen, uniform, indexed)!
+writes, for tag \lexlean!N0! and \lexlean!dim! the text \lexlean!(E 2).shape.dim!:
 \begin{lstlisting}[style=lexlean]
-def N0a0 : RFac := ⟨([] : List ℕ), RT.leaf 1⟩
-def N0F0 : List RFac := [N0a0]
-def N0S0 : List (ℕ × RFac) := []
-theorem N0C0 : chainR 1048601 (E 2).shape.dim N0F0 N0S0 N0F0 = true :=
-  chainR_nil 1048601 (E 2).shape.dim N0F0
-def LN0 : List RFac := N0F0
-def STN0 : List (ℕ × RFac) := N0S0
-def FNN0 : List RFac := N0F0
-theorem CHN0 : chainR 1048601 (E 2).shape.dim LN0 STN0 FNN0 = true := N0C0
-noncomputable def QN0 : Node × RFac → Bool := fun q => leafR (E 2).shape 8 Pt Ct 1048601 386772 N0.bnd σ0 q.1 q.2
+noncomputable def N0a0 : RFac := ⟨([] : List ℕ), RT.leaf 1⟩
+noncomputable def N0LC0 : List RFac := [N0a0]
+noncomputable def LN0 : List RFac := [N0a0]
+noncomputable def N0LCs : List (List RFac) := [N0LC0]
+noncomputable def N0SCs : List (List (ℕ × RFac × List ℕ)) := ([] : List (List (ℕ × RFac × List ℕ)))
+noncomputable def N0G : ℕ → RFac := gI 32 1 N0LCs N0SCs
+noncomputable def N0EP (s : ℕ × RFac × List ℕ) : Bool :=
+  elimR 1048601 (fun _ => (E 2).shape.dimv 0) s.1 (s.2.2.map N0G) s.2.1
+theorem N0AA : N0SCs.all (fun c => c.all N0EP) = true := by
+  simp only [N0SCs, List.all_cons, List.all_nil, Bool.and_true, Bool.true_and]
+noncomputable def FNN0 : List RFac := [0].map N0G
+noncomputable def N0LB : List ℕ := ([] : List ℕ)
+theorem CVN0 : ChainV 1048601 (E 2).shape.dim N0.bnd LN0 N0LB FNN0 :=
+  chainV_D (dim_uniform (E 2).shape (by decide +kernel)) (chainI_out 1048601 (fun _ => (E 2).shape.dimv 0) N0.bnd 32 1 N0LCs N0SCs [0] LN0 N0LB FNN0 (by norm_num) (by decide +kernel) rfl (by decide +kernel) rfl N0AA (perm_of_permB _ _ (by decide +kernel)) (by decide +kernel) 0x3 (by decide +kernel) (by decide +kernel))
+noncomputable def QN0 : Node × RFac → Bool := fun q => leafRM (E 2).shape (fun _ => (E 2).shape.dimv 0) 8 Pt Ct 1048601 386772 0x3 σP q.1 q.2
 theorem HN01 : ((N0.nodes.drop 1).zip (LN0.drop 1)).all QN0 = true := by decide +kernel
 theorem HN00 : ((N0.nodes.drop 0).zip (LN0.drop 0)).all QN0 = true :=
-  zipAll_drop _ _ _ 0 (by decide +kernel) HN01
+  zipAll_dropN _ _ _ 0 1 (by decide +kernel) HN01
 \end{lstlisting}
-Leaves are \lexlean!<tag>a<i>!, new factors \lexlean!<tag>b<k>! (a constant new factor is defined by
-its full form and enters the next list as \lexlean!<tag>b<k>.trim!), the lists between steps
-\lexlean!<tag>F<k>!, the step lists \lexlean!<tag>S<k>!, the chain \lexlean!<tag>C<k>! through
-\lexlean!chainR_step p dim l F<k> F<k+1> new S<k+1> F<n> E<k> rfl C<k+1>!, and
-\lexlean!L<tag>!, \lexlean!ST<tag>!, \lexlean!FN<tag>!, \lexlean!CH<tag>!. A factor is
+Leaves are \lexlean!<tag>a<i>! and the new factor of step $k$ is \lexlean!<tag>b<k>! (a constant
+new factor is defined by its full form and used as \lexlean!<tag>b<k>.trim!). A factor is
 \lexlean!⟨scope, RT...⟩! nested one level per label, first label outermost, leaves
 \lexlean!RT.leaf v!; since \lexpy!ELIM_DESCENT! is true every factor is packed (\lexpy!_rfac!): a level
 whose children are equal leaves is written as that leaf. \lexpy!_ptree! gives the same packing as
-Python data (\lexcode!(v,)! a leaf, \lexcode!("N", kids)! a level).
+Python data (\lexcode!(v,)! a leaf, \lexcode!("N", kids)! a level). Three forms shorten large tables:
+\begin{itemize}
+\item with \lexpy!SHARE_ROWS!, a repeated subtree is a definition of its own;
+\item a factor of at least \lexpy!RT_PACK_MIN! entries is \lexlean!RT.unpk b dims (natChunks 16384 [...])!,
+its entries $b$ bits each in hexadecimal literals of \lexpy!UNPK_CHUNK_BITS! bits;
+\item a leaf with a closed form (\lexcode!gen!) has the table term of that form, a \lexlean!vdesc! or a
+combination table \lexlean!linRT! or \lexlean!lin2RT!. With at least \lexpy!GEN_LIT_MIN! entries over two
+or more labels it also gets a literal copy \lexlean!<name>P! and \lexlean!<name>E : <name> = <name>P! by
+\lexlean!RFac.ext_rows!, \lexpy!ROW_CHUNK! rows per theorem.
+\end{itemize}
+When every label has dimension index 0 (\lexcode!uniform!), the checks run over the constant
+dimension function and \lexlean!dim_uniform! carries them to the shape's.
 
+The residue route is \emph{indexed}: factor $i$ is leaf $i$ below the leaf count $n_L$ and the new
+factor of step $i - n_L$ from there on, read by \lexlean!gI! from the leaves (\lexlean!<tag>LC<j>!) and
+the steps (\lexlean!<tag>SC<j>!: label, new factor, indices of the factors summed), \lexpy!IDX_CHUNK!
+per definition. Each step has its elimination theorem \lexlean!<tag>E<k>!, each chunk its
+\lexlean!<tag>A<j>! by \lexlean!allR_cons!, all chunks \lexlean!<tag>AA!; \lexlean!<tag>LB! lists the step
+labels, and \lexlean!CV<tag> : ChainV ...! follows by \lexlean!chainI_out!.
+
+The final contraction of a substitution plan names the factor lists instead: \lexlean!<tag>I<k>!
+the factors summed by step $k$, \lexlean!<tag>S<k>! the steps from $k$ on, \lexlean!<tag>A<k>! their
+checks, \lexlean!<tag>M<j>! the factor list after $16j$ steps (\lexpy!SCHED_CHUNK!), \lexlean!<tag>K<j>!
+the schedule through the next 16 steps by \lexlean!schedR_cons!, and
+\lexlean!CH<tag> : chainR ... = true! by \lexlean!schedR_chain!.
 \begin{algorithm}[Elimination theorems \texttt{elim\_decls}]\label{alg:lean-export-refute-elimdecls}
-The theorem \lexlean!<tag>E<k> : elimR p dim l F<k> new = true! is proved:
+The theorem \lexlean!<tag>E<k> : elimR p dim l F new = true!, $F$ the factors holding $l$, is proved:
 \begin{enumerate}
-\item by \lexlean!elimT_ok p dim l F<k> new (by decide +kernel)! when \lexpy!desc_cost! is at most
-\lexpy!DESC_MAX!;
+\item by \lexlean!elimT_ok p dim l F new (by decide +kernel)! when no factor of $F$ is a combination,
+\lexpy!desc_cost! is at most \lexpy!DESC_MAX!, and, in a shift plan, the new table's size times
+$\dim l$ is at most \lexpy!XA_DESC_MAX!;
+\item otherwise, when $F$ holds a combination table that is zero past its first entry and whose
+expression has an invertible coefficient at $l$, by the value of $l$ it fixes
+(\lexpy!delta_decls!): theorems \lexlean!elimDC ... = true! of at most \lexpy!ELIM_DCHUNK! entries joined
+by \lexlean!elimR_dchunks!;
 \item otherwise, with $k$ the shortest prefix of the new scope whose suffix size times
 $\dim l$ is at most \lexpy!ELIM_CHUNK!: for $k = 0$ by one \lexlean!decide +kernel!; else one theorem
-\lexlean!<name>c<i> : elimC p dim l F new pre rest vs = true := by decide +kernel! per value list
-\lexcode!vs! of the prefix labels (first prefix label fastest), and \lexlean!elimR_chunks ... rfl (by decide +kernel) [vs, ...] (by decide +kernel) (by simp only [...])!
-over them.
+\lexlean!<name>c<i> : elimC p dim l F new pre rest vs = true! per value list
+\lexcode!vs! of the prefix labels (first prefix label fastest), by \lexlean!elimCD_ok! when the scopes of
+the factors are read off by the new scope followed by $l$ and by \lexlean!decide +kernel! otherwise,
+and \lexlean!elimR_chunks ... rfl (by decide +kernel) [vs, ...] (by decide +kernel) (by simp only [...])!
+over them. When that gives more than \lexpy!ELIM_MANY! theorems, $k \ge 1$ is chosen with
+\lexpy!ELIM_CHUNK_BIG! instead.
 \end{enumerate}
 \lexpy!desc_cost(scope, ins, l)! mirrors the cursor steps of \lexlean!descR! over the packed tables of
 the factors \lexcode!ins!: a descent over \lexcode!scope! adds, per call, the factor count times 1
@@ -3409,9 +3788,19 @@ that is not a leaf, and recurses; it returns \lexpy!None! past \lexpy!DESC_MAX!.
 \end{algorithm}
 
 \paragraph{Leaf checks.} \lexpy!leaf_decls(tag, env, n, tables)! defines \lexlean!Q<tag>!, the leaf
-check \lexlean!leafR! (or \lexlean!leafG! over \lexlean!Node × RFac × LeafH! with \lexlean!tables!), and
+check \lexlean!leafRM! over the constant dimension function, the boundary mask and \lexlean!σP! in the
+uniform case, \lexlean!leafR! otherwise (\lexlean!leafG! over \lexlean!Node × RFac × LeafH! with
+\lexlean!tables!, \lexlean!leafRA! in a rooted refutation), and
 \lexlean!H<tag><k>!, its \lexlean!all! over the leaves from $k$ on: \lexlean!H<tag><n>! by
-\lexlean!decide +kernel!, each earlier one by \lexlean!zipAll_drop! from one \lexlean!decide +kernel!.
+\lexlean!decide +kernel!, each earlier one from a later one by \lexlean!zipAll_dropN! over
+\lexpy!LEAF_CHUNK! leaves with \lexlean!leafRM!, else by \lexlean!zipAll_drop! over one. With
+\lexlean!leafRM!, leaves whose scope holds all their labels and no boundary label are compared up to
+renaming: \lexlean!T<tag>! lists the distinct ones with their labels renamed to scope positions,
+\lexlean!TH<tag>! checks them once, and a run of up to \lexpy!REN_RUN! such leaves follows by
+\lexlean!leafRM_renL!. A leaf of at least \lexpy!LEAF_GEN_MIN! entries that gets no \lexlean!LeafH! row has
+a closed form \lexlean!NF! (\lexpy!nf_of!: \lexlean!.z!, \lexlean!.x! or \lexlean!.f! with one packed residue
+per value, else \lexlean!.raw!), its table is the \lexlean!vdesc! of that form, and its check is
+\lexlean!leafV_of!.
 \lexpy!x_tables(net, leaves)! gives per leaf a \lexlean!LeafH! for a node of kind exactly \lexcode!X!
 with $M$ divisible by $d$ and table size times $d$ at least \lexpy!LEAF_X_MIN!: with $g_s$ the
 residue of the X tensor at the single output $s < d$ and no inputs, \lexlean!.xd <packed> <b>!
@@ -3436,9 +3825,13 @@ $w^{M/q} \not\equiv 1$ for every prime $q \mid M$;
 \item \lexcode!the fresh evaluation failed (<message>)! when the fresh refuter fails with
 the given message while it recomputes $K_W$, $\lambda$, $f_j$, $\ell$, $\hat f_j$ and both
 residues at $\sigma$ (by tables, then by substitution; the reverse order when the widest node
-table exceeds \lexpy!SYM_FIRST!; the fresh refuter shares the found refuter's node residues);
+table exceeds \lexpy!SYM_FIRST!; the fresh refuter shares the found refuter's node residues; only
+by tables for a network with an adjoined root);
 \item \lexcode!the residues <res> mod <p> at σ differ from the search's <list>!;
-\item \lexcode!the scaled entries agree mod <p> at σ = <σ>!.
+\item \lexcode!the scaled entries agree mod <p> at σ = <σ>!;
+\item with an adjoined $\sqrt x$: \lexcode!<u> is not a square root of <x> with inverse <ui> mod <p>!,
+\lexcode!the residues <res> mod <p> at -√<x> differ from the search's! and
+\lexcode!the scaled entries agree mod <p> at -√<x>!, for the same check at $p-u$.
 \end{itemize}
 
 \paragraph{Recheck details.} \lexpy!_order_ok(p, w, m)! holds when $p$ is prime, $w^m\equiv1$, and $w^{m/q}\not\equiv1 \pmod p$ for every prime $q\mid m$. \lexpy!_net_residue(r, net, sigma)! recomputes a network's residue at $\sigma$ by two routes, substitution (\lexpy!sym_plan(r, net, sigma).value!, \cref{sec:lean-export-subst}) and residue tables (one table per node over its legs not in $\sigma$, eliminated by \lexpy!res_eliminate! and read by \lexpy!res_final!), trying substitution first when the widest node table has more than \lexpy!SYM_FIRST! entries and tables first otherwise, the second route on a \lexpy!NetUnsupported!. \lexpy!recheck_residue! builds a fresh \lexpy!_Refuter! with the recorded \lexpy!sparse_all!, recomputes $M$ (which must equal the recorded one), the scaled constants $f_0,f_1$ at $w$ (with the root factor \lexpy!lmul! when \lexpy!sparse_all!), and both residues, which must equal the search's when recorded; it fails when $f_0r_0\equiv f_1r_1\pmod p$.
@@ -4279,7 +4672,7 @@ tree window. A family of diagrams indexed by a multiplicity $k$ is written as a 
 \lexlean!chainNet! (\file{ArchytasZX/ChainInduct.lean}) or \lexlean!treeNet!
 (\file{ArchytasZX/TreeInduct.lean}): a base network and copies attached level by level. The
 base pair and one period of copy pairs are proved equal by their path sums (the network bodies of
-\cref{sec:lean-export-net}), and \lexlean!chain_equal! or \lexlean!tree_equal! gives both families
+\cref{sec:lean-export-net}) or by the symbolic normalizer, and \lexlean!chain_equal! or \lexlean!tree_equal! gives both families
 equal at every $k$. At each checked $k$ the instantiated diagrams are linked to the chain
 networks by a label map found by search. Every unsupported input raises
 \lexpy!PathSumUnsupported!.
@@ -4296,6 +4689,8 @@ Name & Value & Meaning \\
 \lexpy!_BASE! & $2^{18}$ & shift of the base labels over mixed wire dimensions \\
 \lexpy!MAX_PERIOD! & 64 & longest copy period searched \\
 \lexpy!_ONE! & $1$ & ratio of copy scalars that repeat \\
+\lexpy!_COMPILED_NODES! & 5000 & most nodes of a network literal emitted as a computable
+\lexlean!def! \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -4306,11 +4701,13 @@ Name & Value & Meaning \\
 \lexpy!@dataclass class _Split!: \lexpy!base: Diagram!, \lexpy!copies: list[Diagram]! (one period),
 \lexpy!base_cut!, \lexpy!copy_in!, \lexpy!copy_out! (boundary positions of the cut ports in the base, of
 the link-in and link-out ports in a copy), \lexpy!ratio! (copy $i+P$'s scalar over copy $i$'s,
-default 1).
+default 1), \lexpy!shift! (the multiplicity at which the chain has no copy, 0 or 1), \lexpy!tail!
+(boundary positions, in the base, of the ports the last copy's link-out ports meet; empty for a
+one-ended chain).
 \end{signature}
 
 \begin{signature}
-\lexpy!_split(exposed, family, copy_ids, values, step, offset=None) -> _Split!
+\lexpy!_split(exposed, family, copy_ids, values, step, offset=None, ends=False) -> _Split!
 \end{signature}
 \begin{algorithm}[\texttt{\_split}]\label{alg:lean-export-chain-split}\sloppy
 \begin{enumerate}
@@ -4319,9 +4716,15 @@ default 1).
 (\lexcode!the chain box is cyclic or has no links!). Its link ports map to the copy by the sorted
 node-scope correspondence; $q$ are the second ports, $p$ the first.
 \item Instantiate at $k=0$ (with \lexcode!offset!: $k=0$ and offset $j$). The copy nodes must survive
-(\lexcode!the copy does not survive instantiation at k = 0!). The cut is the set of copy ports wired
+(\lexcode!the copy does not survive instantiation at k = 0!). When nothing but the copy is left
+and there is no offset, the chain starts at $k=1$: \lexpy!shift! is 1 and every $k$ below is raised
+by one. The cut is the set of copy ports wired
 to the rest. If the cut equals the $p$ ports and not the $q$ ports, swap $p$ and $q$; the cut
-must equal the $q$ ports (\lexcode!the copy meets the rest off its link ports!).
+must equal the $q$ ports (\lexcode!the copy meets the rest off its link ports!). With
+\lexcode!ends!, the cut must be the $p$ and the $q$ ports together, without an offset
+(\lexcode!the copy meets the rest off its two link sides!); the side that still meets the base at
+$k=1$ is the link-out side (\lexcode!the two-ended chain has no tail side! when neither or both
+do), and its far ends become the \lexpy!tail! ports of the base.
 \item The base: the non-copy nodes, with the original boundary on them plus the far ends of the
 cut as new boundary ports, its scalar the family's at $k=0$.
 \item Copy $j$: the copy nodes of the exposed successor at $k=j$ with their boundary ports plus
@@ -4352,6 +4755,21 @@ uses \lexpy!net_amp_body! when its sums carry atoms, \lexpy!net_quarter_body! wh
 \lexcode!the bodies take different phase moduli!); the coefficient definition, when there are
 coefficients, becomes the first body's \lexpy!head!, the atom tables its \lexpy!tabs!.
 
+These are the path-sum bodies (\lexpy!_path_bodies!). When they raise \lexpy!PathSumUnsupported! and
+\lexcode!atoms! is off, \lexpy!_sym_bodies! proves every pair by
+\lexpy!lean_sym.export_symbolic! (\cref{sec:lean-export-sym}) instead. All legs of a pair must carry
+one concrete dimension (\lexcode!the legs carry dimensions ...!,
+\lexcode!the pair has no one dimension!). Export $i$ is nested in the namespace
+\lexlean!ArchytasZX.Export.S<i>! ahead of the chain's own, and its \lexlean!main! is carried into the
+chain environment by the lemma \lexlean!symEnv!, which needs plain nodes of dimension index 0 and
+phase index 0. At most one export may carry phases
+(\lexcode!more than one symbolic pair carries phases!); its phase vectors become the chain
+environment's, and the lemma \lexlean!symEnvP! carries it. A phase vector must be 0 or a table of
+multiples of $1/d$ turns (\lexcode!a phase vector of another form: ...!,
+\lexcode!a phase vector off the dimension's turns!), with index 0 the zero vector
+(\lexcode!phase index 0 is not the zero vector!). The file then also imports
+\lexlean!ArchytasZX!.
+
 \subsection{The chain export \texttt{export\_chain}}
 
 \begin{signature}
@@ -4367,7 +4785,8 @@ the step and index symbols, the exposed successor, both families at $k$, the reg
 is offset by the offset symbol. The other side's successor (multiplicity $k+1$) must peel
 (\lexcode!the other side's chain box does not peel!).
 \item Split both sides; their cut and link positions must agree (\lexcode!the two sides' cut and link positions differ!). The period is the lcm of the two; the ratios raised to the period must agree
-(\lexcode!the two sides' copy scalars grow at different rates!).
+(\lexcode!the two sides' copy scalars grow at different rates!), and so must the shifts, which no
+checked $k$ may be below (\lexcode!the two sides' chains start at different k!).
 \item Prove the base pair (\lexlean!baseEq!) and each copy pair $j < P$ (\lexlean!copyEq!) by
 \lexpy!_bodies!. Over qubits, the labels' digit counts decide the dimensions: one count $c$ gives
 \lexlean!2 ^ c!; several give the mixed export (below).
@@ -4403,6 +4822,31 @@ theorem main : ∀ k, Equal E
 A geometric family adds the lemma \lexlean!copyS! (scaling both sides of an \lexlean!Equal!). With an
 offset, \lexlean!main : ∀ s k, ...! gives level $j$ of the chain at $k$ the copy $s+k-1-j$.
 
+\paragraph{Two-ended chains (\texttt{export\_ends}).} This export takes two families instead of a theorem:
+\begin{signature}
+\lexpy!export_ends(left, right, values=None, name="main", checks=(2,)) -> str!
+\end{signature}
+Each side is one chain \bbox of one
+link hung between two outside nodes (\lexcode!a side has no single chain box!,
+\lexcode!the chain box has no single index or link!), both with the same index
+(\lexcode!the two sides' boxes have different indices!), and must peel
+(\lexcode!a side's chain box does not peel!). The splits are taken with \lexcode!ends!, and the file is
+that of \lexpy!export_chain! with \lexlean!ArchytasZX.ChainEnds! imported in place of
+\lexlean!ArchytasZX.ChainInduct!, the further definitions \lexlean!tl! (the tail labels) and
+\lexlean!dz! (the dimension index of the closing identity), and
+\begin{lstlisting}[style=lexlean]
+theorem main : ∀ k, Equal E
+    ((sL) * ∏ i ∈ Finset.range k, aO i) (endsNet W cut tl dz Base.NL cO k)
+    ((sR) * ∏ i ∈ Finset.range k, aX i)
+    (endsNet W cut tl dz Base.NR cX k) :=
+  ends_equal E W cut tl dz _ _ _ _ hD (by decide) hcO (by decide) hcX (by decide)
+    (by decide) _ _ _ _ Base.baseEq copyEq
+\end{lstlisting}
+Mixed wire dimensions, an offset or more than one link raise
+\lexcode!a two-ended chain over mixed dimensions, offset or many links!. The proof kernel uses this
+export for a restricted family theorem whose induction is settled by a region other than a chain cut
+(\cref{ch:kernel}).
+
 \paragraph{Mirrors.} \lexpy!_parse_net(lines, tag)! reads back \lexlean!N<tag>! from a body's lines;
 \lexpy!_ren!, \lexpy!_map_net! and \lexpy!_chain_net(cut, base, copies, k, offset)! mirror \lexlean!ren!,
 \lexlean!Net.mapL! and \lexlean!chainNet!: level $\ell$ adds copy $\ell$ (or $k-1-\ell$) shifted by
@@ -4421,10 +4865,14 @@ $0..b-1$; theorems \lexlean!linkL!, \lexlean!linkR! (the mapped chain network's 
 boundary labels are permutations of the instance's, by \lexlean!decide!), \lexlean!instK! by
 \lexlean!Equal.mapL2! and \lexlean!reorderL!/\lexlean!reorder!, \lexlean!scalL!, \lexlean!scalR! (the chain
 scalar product equals the instance scalar, by \lexpy!prove!), and
-\lexlean!inst := instK.congr_scalar scalL scalR!.
+\lexlean!inst := instK.congr_scalar scalL scalR!. A shifted chain is taken at $k$ minus the shift.
+On a two-ended chain the networks \lexlean!C0L!, \lexlean!C0R! are the \lexlean!endsNet! networks, and
+\lexlean!hKL!, \lexlean!hKR! drop the identity at their top before the link. A network literal of more
+than \lexpy!_COMPILED_NODES! nodes is a \lexlean!noncomputable def!, which skips its compilation.
 
 \paragraph{Mixed wire dimensions (\texttt{\_export\_mixed}).} When the qubit labels carry
-different digit counts: labels must stay below \lexpy!_BASE! (\lexcode!a body label reaches the base shift!) and have digit counts (\lexcode!a network label has no digit count!); per body a local
+different digit counts (the chain must then start at $k=0$, otherwise
+\lexcode!a chain over mixed wire dimensions starts past k = 0!): labels must stay below \lexpy!_BASE! (\lexcode!a body label reaches the base shift!) and have digit counts (\lexcode!a network label has no digit count!); per body a local
 environment \lexlean!{ E with labs := labsN }!; the base networks shifted by \lexlean!OB = 2^18!; copy
 labels in $[W, 2W)$ with one count each (\lexcode!the copies give one chain label two dimensions!);
 \lexlean!baseEq! and \lexlean!copyEq<j>! transported by \lexlean!relabs! and \lexlean!mapL_on! to
@@ -4575,6 +5023,30 @@ $(Ac)^{\lfloor k/p\rfloor}$) and \lexlean!inst!.
 \end{enumerate}
 \end{algorithm}
 
+\section{Folded Diagrams}\label{sec:lean-export-fold}
+
+The module \module{archytaszx.semantics.lean_fold} writes the Lean check of a fold
+(\module{archytaszx.diagram.fold}, \cref{ch:diagrams}): the folded diagram, expanded at its number of copies $k$, is the
+original diagram up to node ids and boundary order (\cref{sec:boxes-foldiso}).
+\begin{enumerate}
+\item \lexpy!fold_sides(original, result)! gives the folded side as a \lexlean!FamDiagram! \lexlean!F!
+(base diagram, node box, one \lexlean!FLink! per chain link) and the original \lexlean!O!, both with a
+phaseless identity node behind every boundary port that is the end of a chain link
+(\lexpy!with_idents!). The theorem is therefore about the original with those identities
+inserted. Exactly one fold, equal scalars and no copy scalar are required, and every generator
+needs a Lean \lexlean!Kind! (\lexpy!FoldExportError!). Dimension and phase indices are numbered by
+first use, a discard taking a coefficient index of its own.
+\item \lexpy!expansion_probe(ns, F, O, k)! is a Lean file that prints the expansion \lexlean!F.X k! and
+each node's template id and copy; \lexpy!parse_probe! reads what Lean printed.
+\item \lexpy!match(X, O, org, blocks)! gives the renaming of the expansion's nodes onto the
+original's and the two boundary orders, or a message saying what fails; \lexpy!deq_data! gives the
+label table, the wire renaming and the node order.
+\item \lexpy!theorem_file! writes
+\lexlean!theorem main : Diagram.isoOK (F.famExpand k) O π po pi = true! by \lexlean!decide +kernel! and
+\lexlean!theorem deq (E : Env) (hL : E.labs = L) (s : ℂ) : DEqual E s (permB po pi (F.famExpand k)) s O!
+by \lexlean!fold_deq!.
+\end{enumerate}
+
 \section{Restricted Corollaries}\label{sec:lean-export-restrict}
 
 The module \module{archytaszx.semantics.lean_restrict} restates the final theorem of any
@@ -4588,8 +5060,8 @@ export at the clauses of a restriction (\module{archytaszx.semantics.restrict},
 brackets (\lexcode!the theorem has no proof!; brackets \lexcode!([{⟨! and \lexcode!)]}⟩!, unbalanced ones
 raise \lexcode!unbalanced brackets in the theorem!) splits into leading binder groups
 \lexcode!(names : type)!, \lexcode!{...}!, \lexcode![...]! (a group without \lexcode!:! raises
-\lexcode!a binder without a type: ...!), then \lexcode!:! (\lexcode!the theorem's statement does not follow its binders!) and the body. Leading guards \lexcode!c ≤ n → ! of the body (an integer, then an identifier) become further binders \lexcode!(h_n : c ≤ n)!. A body starting with \lexcode!∀! contributes further binders, bracketed or
-one plain \lexcode!names : type,! group (\lexcode!a ∀ statement this reader does not parse!, \lexcode!a ∀ statement without a comma!).
+\lexcode!a binder without a type: ...!), then \lexcode!:! (\lexcode!the theorem's statement does not follow its binders!) and the body. The body then gives up its leading parts in turn, as many as there are: a \lexcode!∀! contributes further binders, bracketed or
+one plain \lexcode!names : type,! group; a guard \lexcode!c ≤ n → ! (an integer, then an identifier), or \lexcode!c < n → ! when a \lexcode!∀! follows it, becomes the binder \lexcode!(h_n : c ≤ n)! or \lexcode!(h_n : c < n)! (\lexcode!a ∀ statement this reader does not parse!, \lexcode!a ∀ statement without a comma!).
 
 \begin{signature}
 \lexpy!corollary(source, clauses, name="main", var=lambda s: s) -> str!
