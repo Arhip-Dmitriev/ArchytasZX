@@ -80,7 +80,7 @@ dev = [
     "pytest",
     "pytest-xdist",
     "ruff",
-    "mypy<2.5",
+    "mypy",
 ]
 
 [tool.setuptools.packages.find]

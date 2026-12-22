@@ -170,7 +170,8 @@ def _binom_col(x: np.ndarray, a: int) -> np.ndarray:
     out = np.ones_like(x)
     for i in range(a):
         out = out * (x - i)
-    return out // math.factorial(a)
+    col: np.ndarray = out // math.factorial(a)
+    return col
 
 
 def _check(

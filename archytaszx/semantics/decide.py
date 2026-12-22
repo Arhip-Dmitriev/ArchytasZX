@@ -2925,10 +2925,9 @@ def _generalized_induction(
         if found is None:
             continue
         lifted_l, lifted_r, name, c = found
+        lifted: dict[str, Any] = {**options, "evaluated": [], "samples": None}
         with _trace.span("decide.induction.generalized", name):
-            settled = _induction_rung(
-                lifted_l, lifted_r, shift=False, **{**options, "evaluated": [], "samples": None}
-            )
+            settled = _induction_rung(lifted_l, lifted_r, shift=False, **lifted)
         if isinstance(settled, str) or settled[0] is not EqualityVerdict.EQUAL:
             continue
         verdict, method, reason, evidence = settled

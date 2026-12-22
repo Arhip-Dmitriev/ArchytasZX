@@ -286,7 +286,8 @@ def evaluate(term: P.DiracTerm, env: Env) -> np.ndarray:
         if member not in referenced:
             free *= dim
     tensor = _contract(operands, output) * free
-    return tensor * scalar_value(term.scalar, env)
+    scaled: np.ndarray = tensor * scalar_value(term.scalar, env)
+    return scaled
 
 
 def full_env(diagram: Diagram, env: Env) -> dict[str, object]:

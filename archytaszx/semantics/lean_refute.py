@@ -510,7 +510,9 @@ def _instantiated_refutation(
     mults = sorted(free_mult_symbols(left) | free_mult_symbols(right))
     first: NetUnsupported | None = None
     ready: list[tuple[dict[str, object], list[Diagram], dict[str, object]]] = []
-    for cand in [dict(point)] + _by_size(sample_grid(left, right))[:MAX_POINTS]:
+    grid = _by_size(sample_grid(left, right))[:MAX_POINTS]
+    cands: list[dict[str, Any]] = [dict(point), *grid]
+    for cand in cands:
         if any(m not in cand for m in mults) or any(cand == c for c, _p, _r in ready):
             continue
         pair = []
@@ -1810,7 +1812,7 @@ class _Refuter:
 
         M = self.M
         if not emit:
-            g = sum(sp.legendre_symbol(a, p) * _Z ** (a * (M // p)) for a in range(1, p))
+            g: sp.Expr = sum(sp.legendre_symbol(a, p) * _Z ** (a * (M // p)) for a in range(1, p))
             h = _Z ** (M // 4) * g if p % 4 == 3 else g
             val = complex(sp.N(h.xreplace({_Z: sp.exp(2 * sp.pi * sp.I / M)}), 30))
             return sp.expand(-h if val.real < 0 else h), ""
