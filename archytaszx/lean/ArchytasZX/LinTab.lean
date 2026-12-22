@@ -3,12 +3,13 @@ Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.SymLin
+import ArchytasZX.BridgeChunk
 
 /-!
 # Tables of a linear-form certificate
 
-`lin_labs`, `lin_free`, `lin_rows` and `lin_nodes` define the certificate's tables as binary tries
-from packed numbers and from a network's node list. The tables are data: a wrong one fails the
+`lin_labs`, `lin_free`, `lin_rows` and `lin_net` define the certificate's tables as binary tries
+from packed numbers. The tables are data: a wrong one fails the
 checks of `Cert.OK`.
 -/
 
@@ -61,24 +62,6 @@ def mkCert (m nb off W : ℕ) (nt : Tr Node) (lt : Tr LabE) (ft : Tr FreeE) (rt 
   C l := (ft.lk ⟨0, 0, []⟩ l).C
   tu l := (rt.lk ⟨[], []⟩ l).tu
   R l := (rt.lk ⟨[], []⟩ l).R
-
-/-- `map nd` on consecutive indices from its parts. -/
-theorem nodes_cat (nd : ℕ → Node) (xs ys : List Node) (a b c j k : ℕ) (hb : a + j = b)
-    (hc : j + k = c) (h1 : xs = (List.range' a j).map nd) (h2 : ys = (List.range' b k).map nd) :
-    xs ++ ys = (List.range' a c).map nd := by
-  subst hb hc h1 h2
-  rw [← List.map_append, List.range'_append_1]
-
-/-- Every label has dimension index `0`. -/
-theorem lookup_zero : ∀ (L : List (ℕ × ℕ)), (L.all fun p => Nat.beq p.2 0) = true →
-    ∀ l, (L.lookup l).getD 0 = 0
-  | [], _, _ => rfl
-  | (a, b) :: L, h, l => by
-    simp only [List.all_cons, Bool.and_eq_true, Nat.beq_eq] at h
-    rw [List.lookup_cons]
-    split
-    · simpa using h.1
-    · exact lookup_zero L h.2 l
 
 /-- `len` fields of `w` bits of `n`, lowest first. -/
 def unpkL (w : ℕ) : ℕ → ℕ → List ℕ
@@ -145,8 +128,9 @@ syntax "lin_free " ident num num num "[" num,* "]" : command
 /-- `lin_rows n w per len [cs]` defines `n : Tr RowE` from the fields `l k (i z)ᵏ j (i z)ʲ`. -/
 syntax "lin_rows " ident num num num "[" num,* "]" : command
 
-/-- `lin_nodes n N` defines `n : Tr Node` as the nodes of the network `N` by position. -/
-syntax "lin_nodes " ident ident : command
+/-- `lin_net n w per len [cs]` defines `n : Tr Node` from the fields `i k a b lᵃ⁺ᵇ`: node `i` of
+kind `k` (Z, X, F) with `a` outputs and `b` inputs, of dimension and phase index `0`. -/
+syntax "lin_net " ident num num num "[" num,* "]" : command
 
 open Lean Elab Command in
 /-- Defines `n : Tr ty` from the entries that `f` reads off the packed fields. -/
@@ -160,22 +144,6 @@ def addTr (n : Name) (ty : Name) (w per len : ℕ) (cs : List ℕ)
     | none => throwError "malformed table"
   let t := mkConst ty
   addPk n (mkApp (mkConst ``Tr) t) (trE t 64 es.toList)
-
-open Lean Meta in
-/-- The entries of a closed list expression of literals, constants and `++`. -/
-partial def itemsE (e : Expr) (acc : Array Expr) : MetaM (Array Expr) := do
-  match e.getAppFnArgs with
-  | (``List.nil, _) => return acc
-  | (``List.cons, #[_, x, r]) => itemsE r (acc.push x)
-  | (``HAppend.hAppend, #[_, _, _, _, a, b]) => itemsE b (← itemsE a acc)
-  | _ =>
-    match e with
-    | .letE _ _ v b _ => itemsE (b.instantiate1 v) acc
-    | .mdata _ b => itemsE b acc
-    | _ =>
-      match ← unfoldDefinition? e with
-      | some e' => itemsE e' acc
-      | none => throwError "not a list literal"
 
 open Lean Elab Command in
 elab_rules : command
@@ -204,16 +172,16 @@ elab_rules : command
           some ((l, mkApp2 (mkConst ``RowE.mk) f g), r)
         | _ => none
       | _ => none
-  | `(lin_nodes $n $N) => do
-    let xs ← liftTermElabM do
-      let c ← realizeGlobalConstNoOverloadWithInfo N
-      let some v := (← getConstInfo c).value? | throwError "no value"
-      match v.getAppFnArgs with
-      | (``Net.mk, #[ns, _, _]) => itemsE ns #[]
-      | _ => throwError "not a network literal"
-    let t := mkConst ``Node
-    addPk n.getId (mkApp (mkConst ``Tr) t)
-      (trE t 64 ((List.range xs.size).zip xs.toList))
+  | `(lin_net $n $w $per $len [$cs,*]) =>
+    addTr n.getId ``Node w.getNat per.getNat len.getNat (cs.getElems.toList.map (·.getNat))
+      fun
+      | i :: k :: a :: b :: r =>
+        let ns (xs : List ℕ) := listE (mkConst ``Nat) (xs.toArray.map mkRawNatLit)
+        let kind := mkConst (if k == 0 then ``Kind.Z else if k == 1 then ``Kind.X else ``Kind.F)
+        let z := mkRawNatLit 0
+        some ((i, mkApp5 (mkConst ``Node.mk) kind (ns (r.take a)) (ns ((r.drop a).take b)) z z),
+          r.drop (a + b))
+      | _ => none
 
 end SymLin
 end ArchytasZX

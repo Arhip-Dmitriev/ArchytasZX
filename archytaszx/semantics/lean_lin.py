@@ -9,6 +9,7 @@ of the free x-labels leave one row each, solved for the free z-labels and part o
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -273,21 +274,31 @@ def _fields(f: Form) -> list[int]:
 
 
 def _runs(
-    name: str, fn: str, start: int, count: int, sums: Callable[[int], int] | None = None
-) -> tuple[list[str], int]:
-    """Theorem ``name`` that ``allR fn count start`` is true, or that ``nsum fn count start`` is the
-    sum of ``sums``, in runs of `LIN_RUN`; and that sum."""
-    parts: list[tuple[str, int, int, int]] = []
+    name: str,
+    start: int,
+    count: int,
+    head: str,
+    check: str,
+    cat: str,
+    sums: Sequence[Callable[[int], int]] = (),
+) -> tuple[list[str], tuple[int, ...]]:
+    """Theorem ``name`` that ``head`` holds of the first index, the count and the totals of
+    ``sums`` over the indices, in runs of `LIN_RUN` proved by ``check`` and joined by ``cat``; and
+    the totals."""
+    parts: list[tuple[str, int, int, tuple[int, ...]]] = []
     decls = []
 
-    def stated(a: int, k: int, v: int) -> str:
-        return f"nsum {fn} {k} {a} = {v}" if sums else f"allR {fn} {k} {a} = true"
+    def stated(a: int, k: int, v: tuple[int, ...]) -> str:
+        return head.format(a=a, k=k, v=" ".join(map(str, v)))
 
     for j, a in enumerate(range(start, start + count, LIN_RUN) if count else [start]):
         k = min(LIN_RUN, start + count - a)
-        v = sum(map(sums, range(a, a + k))) if sums else 0
+        v = tuple(sum(map(f, range(a, a + k))) for f in sums)
         parts.append((f"{name}_0_{j}", a, k, v))
-        decls.append(f"theorem {name}_0_{j} : {stated(a, k, v)} := by decide +kernel")
+        vs = " ".join(map(str, v))
+        decls.append(
+            f"theorem {name}_0_{j} : {stated(a, k, v)} :=\n  {check.format(a=a, k=k, v=vs)}"
+        )
     level = 0
     while len(parts) > 1:
         level += 1
@@ -298,23 +309,31 @@ def _runs(
                 continue
             (p, a, k, v), (q, b, m, w) = parts[j], parts[j + 1]
             t = f"{name}_{level}_{j // 2}"
-            if sums:
-                proof = f"nsum_cat _ {a} {b} {k + m} {k} {m} {v} {w} {v + w} rfl rfl rfl {p} {q}"
-            else:
-                proof = f"allR_cat _ {a} {b} {k + m} {k} {m} rfl rfl {p} {q}"
-            decls.append(f"theorem {t} : {stated(a, k + m, v + w)} :=\n  {proof}")
-            merged.append((t, a, k + m, v + w))
+            z = tuple(x + y for x, y in zip(v, w, strict=True))
+            proof = cat.format(p=p, q=q, a=a, b=b, j=k, k=m, n=k + m)
+            decls.append(f"theorem {t} : {stated(a, k + m, z)} :=\n  {proof}")
+            merged.append((t, a, k + m, z))
         parts = merged
     top, _, _, total = parts[0]
     decls.append(f"theorem {name} : {stated(start, count, total)} := {top}")
     return decls, total
 
 
-def _net_decls(net: LinNet, name: str, chunks: bool) -> tuple[list[str], tuple[int, int, int]]:
-    """The tables, the certificate ``LC{t}`` and its checks for the network ``name`` whose nodes
-    are definitions of `LIST_CHUNK` with ``chunks``; the exponents."""
-    from archytaszx.semantics.lean_net import LIST_CHUNK
+def _all_runs(name: str, fn: str, start: int, count: int) -> list[str]:
+    """Theorem ``name`` that ``allR fn count start`` is true."""
+    return _runs(
+        name,
+        start,
+        count,
+        f"allR {fn} {{k}} {{a}} = true",
+        "by decide +kernel",
+        "allR_cat _ {a} {b} {n} {j} {k} rfl rfl {p} {q}",
+    )[0]
 
+
+def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
+    """The tables, the certificate ``LC{t}``, the network ``name`` it gives with the docstring
+    ``doc`` and its checks."""
     t = name[1:]
     labs: list[int] = []
     ends: list[int] = []
@@ -325,42 +344,20 @@ def _net_decls(net: LinNet, name: str, chunks: bool) -> tuple[list[str], tuple[i
             ends += [x, net.rk2[x], net.du.get(x, 0), *_fields(net.ends[x])]
         elif net.kd[x] == 1:
             rows += [x, *_fields(net.tu[x]), *_fields(net.rows[x])]
+    nodes: list[int] = []
+    for i, (kind, os, is_, *_) in enumerate(net.nodes):
+        nodes += [i, "ZXF".index(kind), len(os), len(is_), *os, *is_]
     m, lc = len(net.nodes), f"LC{t}"
     decls = [
         _packed("labs", f"LL{t}", labs),
         _packed("free", f"LF{t}", ends),
         _packed("rows", f"LR{t}", rows),
-        f"lin_nodes LN{t} {name}",
+        _packed("net", f"LN{t}", nodes),
         (
             f"/-- The certificate of {name}. -/\nnoncomputable def {lc} : Cert :=\n"
             f"  mkCert {m} {net.nb} {net.off} {net.width} LN{t} LL{t} LF{t} LR{t}"
         ),
-    ]
-    if chunks:
-        spans = [(i, min(LIST_CHUNK, m - i)) for i in range(0, m, LIST_CHUNK)]
-        have = "ln{}_0"
-        for c, (a, k) in enumerate(spans):
-            decls.append(
-                f"theorem ln{t}_{c} : {name}n_{c} = (List.range' {a} {k}).map {lc}.nd := "
-                "by decide +kernel"
-            )
-        lhs, proof, size = f"{name}n_0", have.format(t), spans[0][1]
-        for c, (a, k) in enumerate(spans[1:], 1):
-            lhs = f"{lhs} ++ {name}n_{c}"
-            proof = f"nodes_cat _ _ _ 0 {a} {a + k} {size} {k} rfl rfl ({proof}) ln{t}_{c}"
-            size += k
-        nodes = f"theorem {lc}_n : {name}.nodes = (List.range' 0 {m}).map {lc}.nd :=\n  {proof}"
-    else:
-        nodes = (
-            f"theorem {lc}_n : {name}.nodes = (List.range' 0 {m}).map {lc}.nd := by decide +kernel"
-        )
-    decls += [
-        nodes,
-        (
-            f"theorem {lc}_i : {name}.int = (List.range {net.width}).map ({net.off} + ·) := "
-            "by decide +kernel"
-        ),
-        f"theorem {lc}_b : {name}.bnd = List.range {net.nb} := by decide +kernel",
+        f"{doc}noncomputable def {name} : Net := {lc}.net",
     ]
 
     def x_end(i: int) -> int:
@@ -377,34 +374,53 @@ def _net_decls(net: LinNet, name: str, chunks: bool) -> tuple[list[str], tuple[i
         kind, os, is_, *_ = net.nodes[i]
         return len(os) + len(is_) if kind == "X" else int(kind == "F")
 
-    sums = []
-    for nm, fn, a, k, f in (
-        ("node", f"{lc}.nodeB", 0, m, None),
-        ("lab", f"{lc}.labB", net.off, net.width, None),
-        ("bnd", f"{lc}.bndB", 0, net.nb, None),
-        ("cA", f"{lc}.cA", 0, m, read),
-        ("cB", f"{lc}.cB", net.off, net.width, lambda x: len(net.tu.get(x, ()))),
-        ("pw", f"(fun i => pw ({lc}.nd i))", 0, m, power),
-        ("qw", f"(fun i => qw ({lc}.nd i))", 0, m, inverse),
-        ("cU", f"{lc}.cU", net.off, net.width, lambda x: int(net.kd[x] == 1)),
-    ):
-        new, total = _runs(f"{lc}_{nm}", fn, a, k, f)
-        decls += new
-        sums.append(total)
-    if sums[3] != sums[4]:
+    new, (_, _, r) = _runs(
+        f"{lc}_node",
+        0,
+        m,
+        f"{lc}.NR {{a}} {{k}} {{v}}",
+        f"{lc}.runN_ok _ _ _ _ _ (by decide +kernel)",
+        "Cert.NR.cat {p} {q} rfl rfl rfl rfl rfl",
+        (power, inverse, read),
+    )
+    decls += new
+    new, (r1, _) = _runs(
+        f"{lc}_lab",
+        net.off,
+        net.width,
+        f"{lc}.LR {{a}} {{k}} {{v}}",
+        f"{lc}.runL_ok _ _ _ _ (by decide +kernel)",
+        "Cert.LR.cat {p} {q} rfl rfl rfl rfl",
+        (lambda x: len(net.tu.get(x, ())), lambda x: int(net.kd[x] == 1)),
+    )
+    decls += new
+    if r != r1:
         raise ValueError("the Fourier boxes' entries are not those of the free labels")
+    decls += _all_runs(f"{lc}_bnd", f"{lc}.bndB", 0, net.nb)
     decls.append(
         f"theorem {lc}_ok : {lc}.OK {name} :=\n"
-        f"  ⟨{lc}_n, {lc}_i, {lc}_b, by decide, {lc}_node, {lc}_lab, {lc}_bnd, "
-        f"{lc}_cA.trans {lc}_cB.symm⟩"
+        f"  Cert.ok_net {lc} (by decide) {lc}_node {lc}_lab {lc}_bnd"
     )
-    return decls, (sums[5], sums[6], sums[7])
+    return decls
+
+
+def _drop_net(decls: list[str], name: str) -> str:
+    """Removes the definition of the network ``name`` and of its lists from ``decls``; its
+    docstring."""
+    doc = ""
+    kept = []
+    for x in decls:
+        m = re.match(rf"((?:/--(?:(?!-/).)*-/\s*)?)def {name}((?:[nsb]_\d+)?) : ", x, re.DOTALL)
+        if m is None:
+            kept.append(x)
+        elif not m[2]:
+            doc = m[1]
+    decls[:] = kept
+    return doc
 
 
 def lin_source(ex: _SymExport, name: str) -> str | None:
     """The proof by ``SymLin.equal_lin``, or None when the networks are small or not in reach."""
-    from archytaszx.semantics.lean_net import LIST_SPLIT
-
     out = ex.out
     pair = (ex.a.net, ex.b.net)
     if ex.mults or ex.constraints or ex.common is not None or out.sc.opaques or out.family:
@@ -420,21 +436,19 @@ def lin_source(ex: _SymExport, name: str) -> str | None:
     certs = lin_certs([ex.net(n) for n in pair])
     if certs is None:
         return None
+    (p0, q0, u0), (p1, q1, u1) = map(_powers, certs)
+    if k0 + p0 + 2 * u0 + q1 != k1 + p1 + 2 * u1 + q0:
+        return None
     ex.texts()
     A, B = ex.a.name, ex.b.name
     decls: list[str] = []
-    powers = []
     for lab, cert in zip((ex.a, ex.b), certs, strict=True):
-        new, pw = _net_decls(cert, lab.name, len(cert.nodes) > LIST_SPLIT)
-        decls += new
-        powers.append(pw)
-    (p0, q0, u0), (p1, q1, u1) = powers
-    if k0 + p0 + 2 * u0 + q1 != k1 + p1 + 2 * u1 + q0:
-        return None
+        decls += _net_decls(cert, lab.name, _drop_net(out.decls, lab.name))
     c0, c1 = f"LC{A[1:]}", f"LC{B[1:]}"
     env, s0, s1 = ex.env_at(), ex.stated_s(0), ex.stated_s(1)
     dt = out.dims[0]
-    same, _ = _runs("linC", f"(fun l => eqF ({c0}.C l) ({c1}.C l))", 0, certs[0].nb)
+    same = _all_runs("linC", f"(fun l => eqF ({c0}.C l) ({c1}.C l))", 0, certs[0].nb)
+    out.zero_labs = max(c.off + c.width for c in certs)
     sc = "by first | rfl | (simp; done) | (norm_num; done)"
     h0, h1 = (
         sc if sp.sympify(m).has(Rt) else f"rt_pow_two ({dt}) {k // 2} ({sc})"
@@ -442,14 +456,14 @@ def lin_source(ex: _SymExport, name: str) -> str | None:
     )
     decls += [
         *same,
-        "theorem linL : (labs.all fun p => Nat.beq p.2 0) = true := by decide +kernel",
         (
             "/-- The diagrams are equal for every value of their dimensions and "
             f"phases. -/\ntheorem {name} {ex.bh} :\n    Equal {env} {s0} {A} {s1} {B} :=\n"
             f"  equal_lin {env} ({dt}) (by first | omega | positivity) rfl (fun _ => rfl)\n"
-            f"    (fun l => congrArg {env}.dimv (lookup_zero labs linL l)) {c0} {c1} {A} {B}\n"
+            f"    (fun l => congrArg {env}.dimv (DBridge.lookup_labs0 _ l)) {c0} {c1} {A} {B}\n"
             f"    {c0}_ok {c1}_ok rfl linC\n"
-            f"    {p0} {q0} {u0} {p1} {q1} {u1} {c0}_pw {c0}_qw {c0}_cU {c1}_pw {c1}_qw {c1}_cU\n"
+            f"    {p0} {q0} {u0} {p1} {q1} {u1} {c0}_node.pw {c0}_node.qw {c0}_lab.cU\n    "
+            f"{c1}_node.pw {c1}_node.qw {c1}_lab.cU\n"
             f"    {s0} {s1} {k0} {k1} ({h0}) ({h1}) rfl"
         ),
     ]

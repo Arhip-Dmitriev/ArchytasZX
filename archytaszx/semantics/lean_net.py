@@ -357,6 +357,85 @@ def _bridge_decls(
     return out
 
 
+def _chunk_bridge(
+    tag: str, plan: tuple[int, int, int, int, int], d: Diagram, off: int, nd: str, bound: int
+) -> list[str]:
+    """The theorem `D{tag}_bd` that `D{tag}`, of dimension index 0 throughout, passes
+    `DBridge.bridgeD` against the network of the nodes ``nd``, by chunks of its nodes and wires
+    (`DBridge.bridgeL`); the labels stay below ``bound``."""
+    width, bits, packed, _b, _table = plan
+    dn = f"D{tag}"
+    n, m = len(d.nodes), len(d.wires)
+    ports = [*d.boundary_outputs, *d.boundary_inputs]
+    bk = 0
+    for r in reversed(ports):
+        key = _pkey(width, (int(r.node_id), r.direction is Direction.OUTPUT, r.index))
+        bk = (bk << bits) + key
+    size = LIST_CHUNK if m > LIST_SPLIT else max(m, 1)
+    spans = [(i, min(size, m - i)) for i in range(0, m, size)]
+    out = [f"/-- {dn}'s boundary, packed. -/\ndef BK{tag} : ℕ := 0x{bk:x}"]
+    names: list[str] = []
+    for c, (i, k) in enumerate(spans):
+        part = (packed >> (2 * bits * i)) % (1 << (2 * bits * k))
+        names.append(f"WB{tag}_{c}")
+        ws = " ++ ".join(f"{dn}w_{x}" for x in range(c + 1)) if m > LIST_SPLIT else f"{dn}.wires"
+        prev = f"{dn}_w{c - 1}" if c else f"(DBridge.WC.nil {width} {bits} {size})"
+        out += [
+            f"/-- Wires {i} to {i + k - 1} of {dn}, packed. -/\ndef WB{tag}_{c} : ℕ := 0x{part:x}",
+            (
+                f"theorem {dn}_w{c} : DBridge.WC {width} {bits} {size} [{', '.join(names)}] "
+                f"{i + k} ({ws}) :=\n  DBridge.WC.snoc {prev} WB{tag}_{c} {k} {i + k} _ "
+                "(by decide) rfl rfl (by decide) (by decide +kernel) (by decide +kernel)"
+            ),
+        ]
+    out += [
+        f"/-- {dn}'s wires by chunks of {size}. -/\ndef WS{tag} : List ℕ := [{', '.join(names)}]",
+        (
+            f"theorem {dn}_w : DBridge.WC {width} {bits} {size} WS{tag} {m} {dn}.wires := "
+            + (f"{dn}_w{len(spans) - 1}" if spans else f"DBridge.WC.nil {width} {bits} {size}")
+        ),
+        (
+            f"/-- Whether a label is at a key of {dn}. -/\ndef {dn}f : ℕ → ℕ → Bool :=\n"
+            f"  DBridge.legL {bits} {off} {len(ports)} {m} {size} BK{tag} WS{tag}"
+        ),
+    ]
+    ids = sorted(int(x) for x in d.nodes)
+    legs = [len(d.nodes[x].outputs) + len(d.nodes[x].inputs) for x in sorted(d.nodes)]
+    step = LIST_CHUNK if n > LIST_SPLIT else max(n, 1)
+    leaves = []
+
+    def stated(x: tuple[int, ...], xs: str = "") -> str:
+        a, b, lo, hi, s = x
+        cs = " ++ ".join(f"{dn}n_{c}" for c in range(a // step, -(-b // step)))
+        xs = xs or (f"({cs})" if n > LIST_SPLIT else f"{dn}.nodes")
+        return f"DBridge.NC {width} {dn}f {nd} {a} {b} {lo} {hi} {s} {xs}"
+
+    for c, a in enumerate(range(0, n, step)):
+        b = min(a + step, n)
+        lo = ids[a] if a else 0
+        hi = ids[b] if b < n else ids[-1] + 1
+        x = (a, b, lo, hi, sum(legs[a:b]))
+        leaves.append((f"{dn}_n0_{c}", x))
+        out.append(
+            f"theorem {dn}_n0_{c} : {stated(x)} :=\n"
+            f"  DBridge.NC.mk' (k := {b - a}) rfl (by decide +kernel) (by decide +kernel)"
+        )
+    top, x = leaves[0]
+    for c, (q, y) in enumerate(leaves[1:], 1):
+        x = (x[0], y[1], x[2], y[3], x[4] + y[4])
+        out.append(f"theorem {dn}_n1_{c} : {stated(x)} :=\n  DBridge.NC.cat {top} {q} rfl")
+        top = f"{dn}_n1_{c}"
+    out.append(f"theorem {dn}_n : {stated(x, dn + '.nodes')} := {top}")
+    out.append(
+        f"theorem {dn}_bd : DBridge.bridgeD {width} {bits} 1 {off} "
+        f"(DBridge.packW {width} {bits} {dn}.wires) 0 {dn} N{tag} labs = true :=\n"
+        f"  DBridge.bridgeL (nd := {nd}) (M := {bound}) (by decide +kernel : "
+        f"DBridge.goB {width} {bits} {dn}.bnd BK{tag} = true) (by decide +kernel) "
+        f"(by decide) (by decide) {dn}_w {dn}_n"
+    )
+    return out
+
+
 def _diagram_def(
     doc: str,
     name: str,
@@ -545,6 +624,9 @@ class _Export:
         self.nets: dict[object, Labelled] = {}
         self.boxed: dict[str, tuple[Diagram, tuple[NodeId, ...]]] = {}
         self.boxed_mirror: dict[str, _BoxedMirror] = {}
+        self.zero_labs: int | None = None
+        """The bound of the labels when each has dimension index 0 and `LC{t}.nd` are the nodes of
+        `N{t}`, else None."""
         self.literal_info: dict[
             str, tuple[Diagram, list[tuple[NodeId, int, int, list[int], list[int]]]]
         ] = {}
@@ -1228,6 +1310,23 @@ class _Export:
             for nid in sorted(d.nodes)
         ]
         plan = _bridge_plan(d, net, off, leg_dims, ltab)
+        if plan is not None and self.zero_labs is not None and dexpr == dname and not plan[4]:
+            tag, (width, bits, *_) = name[1:], plan
+            packed = f"(DBridge.packW {width} {bits} {dname}.wires)"
+            args = f"{width} {bits} 1 {off} {packed} 0 {dname} {name} labs"
+            self.decls += [
+                *_chunk_bridge(tag, plan, d, off, f"LC{tag}.nd", self.zero_labs),
+                (
+                    f"theorem {dname}_net : {dname}.toNet {off} = {name} := "
+                    f"(DBridge.bridgeD_ok {args} {dname}_bd).2"
+                ),
+                (
+                    f"theorem {dname}_chk : {dname}.check labs {off} = true := "
+                    f"(DBridge.bridgeD_ok {args} {dname}_bd).1"
+                ),
+            ]
+            self.checked.add(dname)
+            return dexpr, off
         if plan is None:
             self.decls.append(
                 f"theorem {dname}_net : {dexpr}.toNet {off} = {name} := by decide +kernel"
@@ -3664,6 +3763,8 @@ class _Export:
         lab_defs, labs = _split_list(
             "labs", "(ℕ × ℕ)", [f"({a}, {b})" for a, b in sorted(self.labs.items())]
         )
+        if self.zero_labs is not None:
+            lab_defs, labs = [], f"DBridge.labs0 {self.zero_labs}"
         coef = f", coef := Ψ {args}".rstrip() if self.weight_tab else ""
         tables = [
             *self.table_defs,

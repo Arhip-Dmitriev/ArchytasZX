@@ -172,3 +172,4 @@ import ArchytasZX.ClusterRef
 import ArchytasZX.BridgeRuns
 import ArchytasZX.Batch
 import ArchytasZX.LinTab
+import ArchytasZX.BridgeChunk

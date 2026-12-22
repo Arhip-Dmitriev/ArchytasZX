@@ -549,6 +549,72 @@ theorem allR_cat (f : ℕ → Bool) (a b c j k : ℕ) (hb : a + j = b) (hc : j +
     simp only [allR, h1.1, Bool.true_and]
     exact ih (a + 1) h1.2 (by rwa [show a + 1 + j = a + (j + 1) by omega])
 
+/-- The certificate's network. -/
+def Cert.net (c : Cert) : Net :=
+  ⟨(List.range' 0 c.m).map c.nd, (List.range c.W).map (c.off + ·), List.range c.nb⟩
+
+/-- The nodes `a, …, a + k - 1` pass `nodeB`, their powers of `√d` and `1/√d` and the entries read
+add up to `p`, `q` and `r`. -/
+def Cert.runN (c : Cert) : ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+  | 0, _, p, q, r => Nat.beq p 0 && Nat.beq q 0 && Nat.beq r 0
+  | k + 1, a, p, q, r => c.nodeB a && Nat.ble (pw (c.nd a)) p && Nat.ble (qw (c.nd a)) q &&
+      Nat.ble (c.cA a) r && c.runN k (a + 1) (p - pw (c.nd a)) (q - qw (c.nd a)) (r - c.cA a)
+
+/-- The statement of `runN` on `[a, b)`. -/
+structure Cert.NR (c : Cert) (a k p q r : ℕ) : Prop where
+  node : allR c.nodeB k a = true
+  pw : nsum (fun i => SymLin.pw (c.nd i)) k a = p
+  qw : nsum (fun i => SymLin.qw (c.nd i)) k a = q
+  cA : nsum c.cA k a = r
+
+theorem Cert.runN_ok (c : Cert) : ∀ k a p q r, c.runN k a p q r = true → c.NR a k p q r
+  | 0, _, p, q, r, h => by
+    simp only [Cert.runN, Bool.and_eq_true, Nat.beq_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+    exact ⟨rfl, rfl, rfl, rfl⟩
+  | k + 1, a, p, q, r, h => by
+    simp only [Cert.runN, Bool.and_eq_true, Nat.ble_eq] at h
+    obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+    have i := Cert.runN_ok c k _ _ _ _ h5
+    exact ⟨by rw [allR, h1, i.node]; rfl, by rw [nsum, i.pw]; omega, by rw [nsum, i.qw]; omega,
+      by rw [nsum, i.cA]; omega⟩
+
+theorem Cert.NR.cat {c : Cert} {a b j k n p q r p' q' r' x y z : ℕ} (h : c.NR a j p q r)
+    (g : c.NR b k p' q' r') (hb : a + j = b) (hn : j + k = n) (hx : p + p' = x) (hy : q + q' = y)
+    (hz : r + r' = z) : c.NR a n x y z :=
+  ⟨allR_cat _ a b n j k hb hn h.node g.node, nsum_cat _ a b n j k _ _ _ hb hn hx h.pw g.pw,
+    nsum_cat _ a b n j k _ _ _ hb hn hy h.qw g.qw, nsum_cat _ a b n j k _ _ _ hb hn hz h.cA g.cA⟩
+
+/-- The labels `a, …, a + k - 1` pass `labB`, their Fourier boxes add up to `r`, the free x-labels
+among them to `u`. -/
+def Cert.runL (c : Cert) : ℕ → ℕ → ℕ → ℕ → Bool
+  | 0, _, r, u => Nat.beq r 0 && Nat.beq u 0
+  | k + 1, a, r, u => c.labB a && Nat.ble (c.cB a) r && Nat.ble (c.cU a) u &&
+      c.runL k (a + 1) (r - c.cB a) (u - c.cU a)
+
+/-- The statement of `runL` on `[a, b)`. -/
+structure Cert.LR (c : Cert) (a k r u : ℕ) : Prop where
+  lab : allR c.labB k a = true
+  cB : nsum c.cB k a = r
+  cU : nsum c.cU k a = u
+
+theorem Cert.runL_ok (c : Cert) : ∀ k a r u, c.runL k a r u = true → c.LR a k r u
+  | 0, _, r, u, h => by
+    simp only [Cert.runL, Bool.and_eq_true, Nat.beq_eq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, rfl, rfl⟩
+  | k + 1, a, r, u, h => by
+    simp only [Cert.runL, Bool.and_eq_true, Nat.ble_eq] at h
+    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    have i := Cert.runL_ok c k _ _ _ h4
+    exact ⟨by rw [allR, h1, i.lab]; rfl, by rw [nsum, i.cB]; omega, by rw [nsum, i.cU]; omega⟩
+
+theorem Cert.LR.cat {c : Cert} {a b j k n r u r' u' x y : ℕ} (h : c.LR a j r u)
+    (g : c.LR b k r' u') (hb : a + j = b) (hn : j + k = n) (hx : r + r' = x) (hy : u + u' = y) :
+    c.LR a n x y :=
+  ⟨allR_cat _ a b n j k hb hn h.lab g.lab, nsum_cat _ a b n j k _ _ _ hb hn hx h.cB g.cB,
+    nsum_cat _ a b n j k _ _ _ hb hn hy h.cU g.cU⟩
+
 /-- The certificate's checks for the network `N`. -/
 structure Cert.OK (c : Cert) (N : Net) : Prop where
   nodes : N.nodes = (List.range' 0 c.m).map c.nd
@@ -1168,6 +1234,12 @@ end Cert
 /-- A power of the dimension as an even power of its root. -/
 theorem rt_pow_two {s : ℂ} (d k : ℕ) (h : s = (d : ℂ) ^ k) : s = rt d ^ (2 * k) := by
   rw [h, pow_mul, rt_sq']
+
+/-- The checks of the certificate's own network from its runs. -/
+theorem Cert.ok_net (c : Cert) {p q r u : ℕ} (le : Nat.ble c.nb c.off = true)
+    (hn : c.NR 0 c.m p q r) (hl : c.LR c.off c.W r u) (hb : allR c.bndB c.nb 0 = true) :
+    c.OK c.net :=
+  ⟨rfl, rfl, rfl, by simpa using le, hn.node, hl.lab, hb, hn.cA.trans hl.cB.symm⟩
 
 /-- Two certified networks with the same boundary equations are equal up to their powers of
 `√d`. -/
