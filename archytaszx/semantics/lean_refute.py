@@ -26,6 +26,7 @@ the field, ``√r`` is a formal atom read as ``u`` and as ``p - u`` with ``u² =
 from __future__ import annotations
 
 import contextlib
+import heapq
 import itertools
 import math
 import re
@@ -1308,6 +1309,49 @@ class _Refuter:
             mul *= self.labdim(x)
         return tab[i] if i < len(tab) else {}
 
+    def plan_order(
+        self, scopes: Sequence[tuple[int, ...]], left: Sequence[int]
+    ) -> list[tuple[int, tuple[int, ...]]]:
+        """Each label of ``left`` in elimination order with its new factor's scope, from the
+        factor scopes alone; raises when a factor has over `MAX_TERMS` entries."""
+        if any(math.prod(self.labdim(x) for x in sc) > MAX_TERMS for sc in scopes):
+            raise NetUnsupported("a factor table is too large at the counterexample")
+        facs = dict(enumerate(scopes))
+        order: list[tuple[int, tuple[int, ...]]] = []
+        holds: dict[int, set[int]] = {l: set() for l in left}
+        for i, sc in facs.items():
+            for x in sc:
+                holds.setdefault(x, set()).add(i)
+
+        def cost(l: int) -> int:
+            return math.prod(self.labdim(x) for x in {x for i in holds[l] for x in facs[i]} - {l})
+
+        costs = {l: cost(l) for l in left}
+        heap = [(c, l) for l, c in costs.items()]
+        heapq.heapify(heap)
+        while costs:
+            c, l = heapq.heappop(heap)
+            if costs.get(l) != c:
+                continue
+            del costs[l]
+            ins = sorted(holds[l])
+            scope = tuple(dict.fromkeys(x for i in ins for x in facs[i] if x != l))
+            if math.prod(self.labdim(x) for x in scope) * self.labdim(l) > MAX_TERMS:
+                raise NetUnsupported("an intermediate factor is too large")
+            for i in ins:
+                for x in facs.pop(i):
+                    holds[x].discard(i)
+            new = len(scopes) + len(order)
+            facs[new] = scope
+            for x in scope:
+                holds[x].add(new)
+            for x in scope:
+                if x in costs and costs[x] != (c := cost(x)):
+                    costs[x] = c
+                    heapq.heappush(heap, (c, x))
+            order.append((l, scope))
+        return order
+
     def plan(
         self, net: LNet, at: Mapping[int, int] | None = None
     ) -> tuple[list[Any], list[tuple[int, list[Any]]], list[Any]]:
@@ -1320,29 +1364,18 @@ class _Refuter:
 
         self.__dict__["_vec_terms"] = 0
 
+        scopes = [
+            tuple(x for x in dict.fromkeys((*n.outs, *n.ins)) if x not in pinned) for n in net.nodes
+        ]
+        order = self.plan_order(scopes, list(dict.fromkeys(net.summed)))
         leaves = []
-        for n in net.nodes:
-            scope = tuple(x for x in dict.fromkeys((*n.outs, *n.ins)) if x not in pinned)
-            leaves.append((scope, self.table(scope, leaf_of(n))))
+        for n, sc in zip(net.nodes, scopes, strict=True):
+            leaves.append((sc, self.table(sc, leaf_of(n))))
         facs = list(leaves)
         steps = []
-        left: list[int] = list(dict.fromkeys(net.summed))
-        while left:
-            near: dict[int, set[int]] = {}
-            for f in facs:
-                for x in f[0]:
-                    near.setdefault(x, set()).update(f[0])
-
-            def cost(l: int, near: dict[int, set[int]] = near) -> int:
-                return math.prod(self.labdim(x) for x in near.get(l, set()) if x != l)
-
-            l = min(left, key=lambda x: (cost(x), x))
-            left.remove(l)
+        for l, scope in order:
             ins = [f for f in facs if l in f[0]]
             outs = [f for f in facs if l not in f[0]]
-            scope = tuple(dict.fromkeys(x for f in ins for x in f[0] if x != l))
-            if math.prod(self.labdim(x) for x in scope) * self.labdim(l) > MAX_TERMS:
-                raise NetUnsupported("an intermediate factor is too large")
 
             def entry(tau: dict[int, int], ins: list[Any] = ins, l: int = l) -> Vec:
                 total: Vec = {}
