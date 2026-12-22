@@ -68,8 +68,8 @@ GROUP_CHUNK = 8
 BATCH_LAST = 128
 """Entries of a batch's last state per theorem."""
 TREE_STEPS = 512
-"""Steps from which a plan of delta, geometric and X-Fourier steps is one `sym_prun`, its last
-state checked by `sym_finalT`."""
+"""Leading delta, geometric and X-Fourier steps of a plan from which they are one `sym_prun` and
+the last state is checked by `sym_finalT`."""
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
@@ -1617,23 +1617,19 @@ def _src_text(tag: str, src: tuple[Any, ...]) -> str:
 
 
 def _tree_run(plan: Plan) -> tuple[list[str], list[int], list[int], int, int] | None:
-    """The steps of ``plan`` as a tree run of `sym_prun`: their Lean `RSt` texts, the last
-    state's node slots and constraint keys, the first key and the tree depth."""
+    """The leading delta, geometric and X-Fourier steps of ``plan`` as a tree run of
+    `sym_prun`: their Lean `RSt` texts, the node slots and constraint keys of the state after
+    them, the first key and the tree depth."""
     s0, net = plan.states[0], plan.net
-    if (
-        net is None
-        or len(plan.steps) < TREE_STEPS
-        or any(step[0] not in ("D", "G", "XF") for step in plan.steps)
-        or s0.bs
-        or s0.cs
-        or s0.c != 1
-    ):
+    stop = next((k for k, s in enumerate(plan.steps) if s[0] not in ("D", "G", "XF")), None)
+    stop = len(plan.steps) if stop is None else stop
+    if net is None or stop < TREE_STEPS or s0.bs or s0.cs or s0.c != 1:
         return None
     slot = {i: j for j, i in enumerate(s0.ns)}
     labels = {x for i in s0.ns for x in _legs(net, i)} | set(plan.frees[0]) | set(net.bnd)
     first = max(labels) + 1
     out: list[str] = []
-    for k, step in enumerate(plan.steps):
+    for k, step in enumerate(plan.steps[:stop]):
         s, t = plan.states[k], plan.states[k + 1]
         if step[0] == "D":
             _, l, src, _ = step
@@ -1654,7 +1650,7 @@ def _tree_run(plan: Plan) -> tuple[list[str], list[int], list[int], int, int] | 
         if kind == "xf":
             (new,) = set(t.ns) - set(s.ns)
             slot[new] = slot[i1]
-    end = plan.states[-1]
+    end = plan.states[stop]
     keys = [first + j for j in range(len(end.cs))]
     depth = max(first + len(keys), len(s0.ns)).bit_length()
     return out, [slot[i] for i in end.ns], keys, first, depth
@@ -1749,21 +1745,15 @@ def sym_decls(
     tree = None if pinned else _tree_run(plan)
     last = len(plan.steps)
     if (
-        tree is not None
-        and not plan.combos
-        and all(len(g) == 1 for g in plan.groups)
-        and all(len(f[1]) < LEAF_GEN_MIN for f in plan.final[0])
+        plan.combos
+        or any(len(g) != 1 for g in plan.groups)
+        or any(len(f[1]) >= LEAF_GEN_MIN for f in plan.final[0])
     ):
-        end = replace(plan.states[-1], ns=[g[0] for g in plan.groups])
-        plan = replace(plan, states=[*plan.states[:-1], end])
-        tree = _tree_run(plan)
-        segs = [(0, last)]
-    else:
         tree = None
     batches: dict[int, list[int]] = {}
-    if last >= BATCH_STATES and not pinned and tree is None:
-        merged: list[tuple[int, int]] = []
-        i0 = 0
+    if last >= BATCH_STATES and not pinned:
+        merged: list[tuple[int, int]] = [] if tree is None else [(0, len(tree[0]))]
+        i0 = 0 if tree is None else len(tree[0])
         while i0 < last:
             i1 = i0
             while i1 < last and plan.steps[i1][0] == "D":
@@ -1890,7 +1880,7 @@ def sym_decls(
         head = (
             f"sumR {dim} {tag}R{k} ({sv} {tag}s{k}) σ0 = sumR {dim} {tag}R{b} ({sv} {tag}s{b}) σ0"
         )
-        if tree is not None:
+        if tree is not None and k == 0:
             run_, slots, keys, first, depth = tree
             out.append(f"def {tag}run : List RSt := [{', '.join(run_)}]")
             out.append(
