@@ -661,6 +661,7 @@ class _Export:
         self.family = False
         self.alg_cert: numfield.FieldCertificate | None = None
         self.alg_everything = False
+        self.contracted: tuple[Labelled, Labelled, str, sp.Expr, sp.Expr] | None = None
         self.box_syms: set[str] = set()
         self.linked: set[str] = set()
         self.linked_pending: list[tuple[str, object, Labelled, Labelled]] = []
@@ -2031,6 +2032,10 @@ class _Export:
             return self.nested_induction(t)
         if inf.kind == "w_fusion":
             return self.w_fuse(t)
+        if inf.kind == "contraction" and self.contracted is not None:
+            la, lb, proved, left, right = self.contracted
+            if self.labelled(t.lhs) is la and self.labelled(t.rhs) is lb:
+                return Proof(proved, left, right)
         raise NetUnsupported(f"a {inf.kind} inference has no network proof")
 
     def w_fuse(self, t: object) -> Proof:

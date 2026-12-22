@@ -3131,6 +3131,25 @@ def _dg_bit_step(r: Sequence[tuple[int, DMon]], t: STm) -> tuple[list[DgOp], STm
     return None
 
 
+def op_rad(s: int, m: int, t: STm) -> STm | None:
+    """``opRad``."""
+    c = t[0]
+    if math.prod(c[3]) != s * s * m:
+        return None
+    return ((c[0] * s, c[1], c[2], () if m == 1 else (m,), c[4], c[5]), *t[1:])
+
+
+def _dg_rad_step(t: STm) -> tuple[DgOp, STm] | None:
+    """The constant square roots of the coefficient as a multiple of one squarefree root, when
+    that changes them."""
+    whole = math.prod(t[0][3])
+    s = math.prod(int(p) ** (k // 2) for p, k in sp.factorint(whole).items())
+    if s == 1 and len(t[0][3]) < 2:
+        return None
+    got = op_rad(s, whole // (s * s), t)
+    return None if got is None else (("rad", s, whole // (s * s)), got)
+
+
 def dg_op(r: Sequence[tuple[int, DMon]], o: DgOp, t: STm) -> STm | None:
     """``dgOp``."""
     if o[0] == "par":
@@ -3149,6 +3168,8 @@ def dg_op(r: Sequence[tuple[int, DMon]], o: DgOp, t: STm) -> STm | None:
         return op_csplit(r, o[1], o[2], t)
     if o[0] == "prod1":
         return op_prod1(r, o[1], t)
+    if o[0] == "rad":
+        return op_rad(o[1], o[2], t)
     if o[0] == "pin":
         return op_pin(r, o[1], o[2], t)
     if o[0] == "comb":
@@ -3441,7 +3462,8 @@ def dg_cert(fl: Sequence[int], e: Sequence[STm], r: Sequence[tuple[int, DMon]]) 
     (:func:`_dg_sum_step`), ``nf``, then on each term every delta split (``dsplit``), ``nf``,
     every implied delta of a symbol variable (``impl``), ``nf``; None unless that leaves
     nothing. Failing that, the same with the sum steps and ``nf`` repeated while a sum step
-    applies, at most DG_PASSES times; None when that takes more than DG_MAX_STEPS steps."""
+    applies, at most DG_PASSES times, then the constant square roots of what is left combined
+    (``rad``); None when that takes more than DG_MAX_STEPS steps."""
     if any(x >= DV0 for t in e for x in tm_vars(t)):
         return None
     got = _dg_cert(fl, e, r, 1) or _dg_cert(fl, e, r, DG_PASSES)
@@ -3591,6 +3613,15 @@ def _dg_cert(
                         steps.append(("op", k, ("impl", j, i)))
                         cur[k] = got3
     steps.append(("nf",))
+    if passes > 1:
+        cur = list(nf_ex(fl, cur))
+        for k in range(len(cur)):
+            got4 = _dg_rad_step(cur[k]) if sums_ok(r, cur[k][1]) else None
+            if got4 is not None:
+                steps.append(("op", k, got4[0]))
+                cur[k] = got4[1]
+        if cur:
+            steps.append(("nf",))
     if not steps or dg_run(fl, r, steps, e) != ():
         return None
     return tuple(r), tuple(steps)
@@ -5134,6 +5165,7 @@ class _SymExport:
         describe: Callable[[Diagram], str] | None,
         floors: Mapping[str, int],
         roots: bool = False,
+        joined: Any = None,
     ) -> None:
         out = _Export(describe or (lambda d: f"a diagram of {len(d.nodes)} nodes"))
         out.mixed_ok, out.mixed = True, set()
@@ -5163,6 +5195,10 @@ class _SymExport:
         self.b = out.labelled(right)
         out.register(left)
         out.register(right)
+        if joined is not None:
+            out.labelled(joined.lhs)
+            out.labelled(joined.rhs)
+            out.collect(joined)
         m0, m1 = out.scalar(left.scalar), out.scalar(right.scalar)
         if roots:
             m0, m1 = (self.with_roots(m, dim_syms) for m in (m0, m1))
@@ -6432,6 +6468,26 @@ class _SymExport:
                 + " (hypotheses of the theorem)"
             )
         return out.source(lead=lead, drain=True)
+
+    def joined_source(self, theorem: Any, name: str) -> str:
+        """The contraction as ``{name}C`` in a section, then the chain of ``theorem`` over it."""
+        out = self.out
+        self.texts()
+        env, (A, B) = self.env_at(), (self.a.name, self.b.name)
+        decls = [*self.prelude(), *self.chk_decls(A, B)]
+        proof = self.sym(env, "", A, B, "S0", "S1", "chk")
+        out.decls += [
+            "section",
+            *decls,
+            (
+                "/-- The contraction by the verified normaliser. -/\n"
+                f"theorem {_join(name + 'C', self.bh)} :\n"
+                f"    Equal {env} {self.s0t} {A} {self.s1t} {B} :=\n  {proof}"
+            ),
+            "end",
+        ]
+        out.contracted = (self.a, self.b, self.call(f"{name}C"), self.m0, self.m1)
+        return out.finish(theorem, name)
 
     # families
 
@@ -8159,6 +8215,58 @@ def export_symbolic(
                 raise
         return _export_symbolic(left, right, name, describe, floors, shift, original, fixed, True)
     finally:
+        _clear_caches(memos=True)
+
+
+def _joinable(t: Any) -> list[Any] | None:
+    """The contraction inferences of ``t``, a tree of transitivity and symmetry over
+    contractions and phase-table steps; None for any other tree."""
+    kind = t.inference.kind
+    if kind == "contraction":
+        return None if "parts" in t.inference.data else [t]
+    if kind in ("refl", "phase_table"):
+        return []
+    if kind not in ("trans", "symm"):
+        return None
+    out: list[Any] = []
+    for p in t.inference.premises:
+        got = _joinable(p)
+        if got is None:
+            return None
+        out += got
+    return out
+
+
+def export_joined(
+    theorem: Any, name: str = "main", describe: Callable[[Diagram], str] | None = None
+) -> str:
+    """Lean 4 source of ``theorem``, a chain of phase-table steps around one contraction: the
+    contraction by the normaliser over the networks of the whole chain, the steps by their
+    lemmas, joined by ``Equal.mul_trans``; :class:`NetUnsupported` outside that form or when the
+    normaliser does not reach the contraction."""
+    from archytaszx.semantics.decide import dimension_floors
+
+    found = _joinable(theorem)
+    if found is None or len(found) != 1 or theorem.inference.kind == "contraction":
+        raise NetUnsupported("not a chain of phase-table steps around one contraction")
+    if theorem.variables:
+        raise NetUnsupported("a chain with multiplicities")
+    left, right = found[0].lhs, found[0].rhs
+    global _BS_ON
+    saved = _BS_ON
+    _clear_caches(memos=True)
+    try:
+        ex = _SymExport(left, right, describe, dimension_floors(left, right), joined=theorem)
+        if ex.mults or ex.common is not None or ex.constraints or any(f > 1 for f in ex.fl):
+            raise NetUnsupported("a chain over families, common scalars or floors")
+        _BS_ON = _bs_small(ex)
+        if not ex.check() or ex.q is not None:
+            raise NetUnsupported(getattr(ex, "why", "the normal forms of the two networks differ"))
+        return batched(ex.joined_source(theorem, name))
+    except ScalarUnsupported as exc:
+        raise NetUnsupported(str(exc)) from exc
+    finally:
+        _BS_ON = saved
         _clear_caches(memos=True)
 
 

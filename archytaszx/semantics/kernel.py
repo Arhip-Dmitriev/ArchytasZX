@@ -2641,6 +2641,13 @@ def _lean(
             return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
         except (lean_net.NetUnsupported, ScalarUnsupported):
             pass
+        try:
+            return lean_sym.export_joined(theorem, name, describe)
+        except (lean_net.NetUnsupported, ScalarUnsupported):
+            pass
+        path = _path_sum_export(theorem, name) if source is None else None
+        if path is not None:
+            return path
         boxed = free_mult_symbols(theorem.lhs) & free_mult_symbols(theorem.rhs)
         family = (
             lean_adder.export_family(theorem.lhs, theorem.rhs, theorem.variables, name)
@@ -2878,6 +2885,24 @@ def _cucc_net(x: Diagram, y: Diagram, name: str = "main") -> str | None:
     if "CuccInst.inst_main" not in source:
         return None
     return source if name == "main" else _renamed(source, name)
+
+
+def _path_sum_export(theorem: Theorem, name: str) -> str | None:
+    """The path-sum export of ``theorem``'s own sides ending over the diagrams
+    (:func:`~archytaszx.semantics.certify_decision.path_sum_proof`), for sides without boxes and
+    multiplicity symbols; None when none applies."""
+    from archytaszx.semantics.certify_decision import path_sum_proof
+
+    x, y = theorem.lhs, theorem.rhs
+    if x.bang_boxes or y.bang_boxes or free_mult_symbols(x) or free_mult_symbols(y):
+        return None
+    try:
+        found, _ = path_sum_proof(x, y)
+    except (lean_net.NetUnsupported, ValueError):
+        return None
+    if found is None or not diagram_level(found.source):
+        return None
+    return found.source if name == "main" else _renamed(found.source, name)
 
 
 def _semantic_pair(x: Diagram, y: Diagram, diagrams: bool = False) -> str | None:

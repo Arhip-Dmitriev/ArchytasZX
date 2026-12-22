@@ -113,7 +113,8 @@ def test_an_instance_at_a_value_contraction_misses_is_a_path_sum_theorem() -> No
     assert theorem.inference.kind == "path_sum"
     decision = decide_equal(left, right, samples=[])
     assert kernel.from_decision(decision, left, right).inference.kind == "path_sum"
-    assert "net1 : (type_of% @ArchytasZX.PathSumNetProof.C1.main)" in kernel.lean(theorem, "p3")
+    source = kernel.lean(theorem, "p3")
+    assert "\ntheorem p3_diagrams :" in source and "\naxiom " not in source
     broken = right.copy()
     broken.set_scalar(Scalar.one())
     with pytest.raises(kernel.KernelError):

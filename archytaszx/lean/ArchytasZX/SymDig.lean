@@ -22,7 +22,8 @@ lies in `[0, D)` (`posB`); `idem` writes `y²` as `y` for bits; `lower` writes t
 reading `x` of `ω_M^p`, multiples of `g ∣ M`, as `ω_{M/g}`; `raise` moves `ω_A^p` into
 `ω_B^q` for constant `A ∣ B`; `dsub` substitutes a bit `u` of `[2 ∣ ±u + c + Σ ±y]` by
 `c ⊕ y₁ ⊕ ⋯` in every factor, the delta kept; `bsum` sums a bit out of roots of unity of
-modulus `2`, `4`, `8` (`bsumTm`); `nf` is `nfEx`.
+modulus `2`, `4`, `8` (`bsumTm`); `rad` writes the constant square roots of the coefficient as
+`s √m`; `nf` is `nfEx`.
 -/
 
 namespace ArchytasZX.Sym
@@ -201,6 +202,7 @@ inductive DgOp where
   | dsub (j u : ℕ)
   | csplit (j : ℕ) (q : IPoly)
   | prod1 (j : ℕ)
+  | rad (s m : ℕ)
   deriving DecidableEq, Repr
 
 /-- The pin of the sum at `p` by the delta at `j`. -/
@@ -506,6 +508,12 @@ def bsumTm (p : ℕ) (t : STm) : Option (STm × STm × STm) :=
     else none
   | none => none
 
+/-- The constant square roots of the coefficient as `s √m`. -/
+def opRad (s m : ℕ) (t : STm) : Option STm :=
+  if t.c.rc.prod = s * s * m then
+    some { t with c := { t.c with q := t.c.q * s, rc := if m = 1 then [] else [m] } }
+  else none
+
 /-- One step on a term. -/
 def dgOp (R : List (ℕ × DMon)) : DgOp → STm → Option STm
   | .pin p j => opPin R p j
@@ -522,6 +530,7 @@ def dgOp (R : List (ℕ × DMon)) : DgOp → STm → Option STm
   | .dsub j u => opDsub R j u
   | .csplit j q => opCsplit R j q
   | .prod1 j => opProd1 R j
+  | .rad s m => opRad s m
 
 /-- A term's value is kept wherever the dimension variables hold and `R` lies in range. -/
 def KeepsD (ρ : Val) (R : List (ℕ × DMon)) (t t' : STm) : Prop :=
@@ -1699,6 +1708,26 @@ theorem bsum_den (ρ : Val) (hρ : ρ.OK) (ν : ℕ → ℤ) (p : ℕ) (t a b c 
     · simp at h
   · simp at h
 
+/-! ### rad -/
+
+theorem rt_list (l : List ℕ) : (l.map rt).prod = rt l.prod := by
+  induction l with
+  | nil => simp [rt]
+  | cons a l ih => rw [List.map_cons, List.prod_cons, List.prod_cons, rt_mul, ih]
+
+theorem opRad_ok (ρ : Val) (R : List (ℕ × DMon)) (s m : ℕ) (t t' : STm)
+    (h : opRad s m t = some t') : KeepsD ρ R t t' := by
+  have h1 : rt 1 = 1 := by simp [rt]
+  unfold opRad at h
+  split_ifs at h with hc hm <;> simp only [Option.some.injEq] at h <;> subst h <;>
+    intro ν _ _ <;> unfold STm.den body <;> congr 1 <;>
+    simp only [CMon.den, rt_list, hc, rt_mul, rt_sq, Rat.cast_mul, Rat.cast_natCast]
+  · subst hm
+    simp only [List.prod_nil, h1]
+    ring
+  · simp only [List.prod_cons, List.prod_nil, mul_one]
+    ring
+
 /-! ## Runs -/
 
 theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t t' : STm)
@@ -1718,6 +1747,7 @@ theorem dgOp_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × DMon)) (o : DgOp) (t 
   | dsub j u => exact opDsub_ok ρ R j u t t' hok h
   | csplit j q => exact opCsplit_ok ρ R j q t t' hok h
   | prod1 j => exact opProd1_ok ρ R j t t' hok h
+  | rad s m => exact opRad_ok ρ R s m t t' h
 
 /-- A step on the expression: `nfEx`, or a step on one term. -/
 inductive DgStep where
