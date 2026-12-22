@@ -6319,7 +6319,8 @@ class _SymExport:
         out.diagram_theorem(name, "", "", s0, self.a, s1, self.b, env=env)
         src = out.source(
             lead="  equality by McxEvery.mct_scaled, the multi-controlled Toffoli V-chain at "
-            "every n"
+            "every n",
+            imports="import ArchytasZX.McxEvery\nimport ArchytasZX",
         )
         return mct_run_hl(src, n)
 

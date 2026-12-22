@@ -13,6 +13,7 @@ import ArchytasZX.WRules
 import ArchytasZX.WAssoc
 import ArchytasZX.WFuse
 import ArchytasZX.Connective
+import ArchytasZX.PhaseTable
 import ArchytasZX.WZ
 import ArchytasZX.Bundle
 import ArchytasZX.Unfuse
