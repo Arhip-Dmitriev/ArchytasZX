@@ -165,10 +165,9 @@ def _op_from(fn: Any, dims: list[int]) -> np.ndarray:
 
 def evaluate(c: ir.Circuit, n: int, d: int) -> np.ndarray:
     """The circuit at (n, d) (see the module docstring)."""
-    loops = (ir.Chain, ir.Pairs, ir.Tree, ir.LowerMCX, ir.IndexedMCX)
-    if c.outputs is not None or any(isinstance(g, loops) for g in c.gates):
-        from benchmarks.tools.common import expand
+    from benchmarks.tools.common import LOOPS, expand
 
+    if c.outputs is not None or any(isinstance(g, LOOPS) for g in c.gates):
         c = expand(c, n)
     order, copies, dexpr = _expand(c, n)
     subs = {sp.Symbol("d"): d, sp.Symbol("n"): n}
@@ -287,6 +286,10 @@ def gate_tensor(g: ir.Gate, ds: list[int], n: int, d: int) -> np.ndarray:
     elif isinstance(g, ir.CZ):
         dv = ds[0]
         op = _op_from(lambda x: (np.exp(2j * np.pi * g.s * x[0] * x[1] / dv), x), ds)
+    elif isinstance(g, ir.PairPhase):
+        rule = sp.sympify(g.rule).subs({sp.Symbol("n"): n, sp.Symbol("d"): d})
+        xy = sp.Symbol("x"), sp.Symbol("y")
+        op = _op_from(lambda x: (_turn(complex(rule.subs(dict(zip(xy, x))))), x), ds)
     elif isinstance(g, ir.PhaseFn):
         op = _op_from(
             lambda x: (_turn(complex(float(sp.Rational(g.f(x)))) if g.f(x) != 0 else 0), x), ds
@@ -317,5 +320,5 @@ def gate_tensor(g: ir.Gate, ds: list[int], n: int, d: int) -> np.ndarray:
         dy = ds[-1]
         op = _op_from(lambda x: (1.0, (*x[:-1], (x[-1] + g.f(tuple(x[:-1]))) % dy)), ds)
     else:
-        raise TypeError(g)
+        raise TypeError(f"no dense tensor for gate {type(g).__name__}")
     return op

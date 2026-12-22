@@ -16,10 +16,13 @@ qubit circuit rivals translate from."""
 
 from __future__ import annotations
 
+import functools
+from fractions import Fraction
 from typing import Any
 
 from benchmarks import ir, subject
 from benchmarks.outcomes import is_wrong
+from benchmarks.translate import Unsupported
 
 
 def expected(inst: Any) -> str:
@@ -88,9 +91,90 @@ def unsupported(reason: str) -> dict[str, Any]:
     }
 
 
+LOOPS = (ir.Chain, ir.Pairs, ir.Tree, ir.LowerMCX, ir.IndexedMCX, ir.Neighbours)
+"""The IR gates :func:`expand` replaces by gates on single wires."""
+
+
+def _at(g: ir.Gate, values: dict[str, int]) -> ir.Gate:
+    """:func:`ir.at_index` of ``g``, a PairPhase rule included."""
+    import sympy as sp
+
+    if not isinstance(g, ir.PairPhase):
+        return ir.at_index(g, values)
+    subs = {sp.Symbol(k): v for k, v in values.items()}
+    return ir.PairPhase(g.a, g.b, str(sp.sympify(g.rule).subs(subs)))
+
+
+def _pairs(g: ir.Pairs, left: list[str], right: list[str], n: int) -> list[ir.Gate]:
+    """The gates of :class:`ir.Pairs` on the copies ``left`` of ``over`` and ``right`` of
+    ``right_over``: per copy, up from the first (down from the last with ``left_first``), its
+    ``between`` gates then its pairs as the left copy (the pairs first with ``left_first``)."""
+    if not all(
+        isinstance(h, (ir.CZ, ir.PairPhase)) and set(ir.gate_wires(h)) == {"left", "right"}
+        for h in g.body
+    ):
+        raise Unsupported("gate Pairs with a body other than CZ or PairPhase on left and right")
+    if len(left) != len(right):
+        raise Unsupported("gate Pairs across registers of different counts")
+    if g.between and g.right_over not in (None, g.over):
+        raise Unsupported("gate Pairs across registers with gates between its anchors")
+    if not all(
+        isinstance(h, (ir.X, ir.Z, ir.F, ir.ZPhase, ir.XPhase)) and h.q == g.over for h in g.between
+    ):
+        raise Unsupported("gate Pairs with a between gate not on one copy of its register")
+    out: list[ir.Gate] = []
+    down = g.left_first and bool(g.between)
+    for j in reversed(range(len(left))) if down else range(len(left)):
+        own = [_rename(_at(h, {g.index: j, "n": n}), {g.over: left[j]}) for h in g.between]
+        out += [] if down else own
+        for k in range(j + 1, len(left)):
+            values = {g.index: j, g.pair_index: k, "n": n}
+            sub = {"left": left[j], "right": right[k]}
+            out += [_rename(_at(h, values), sub) for h in g.body]
+        out += own if down else []
+    return out
+
+
+@functools.lru_cache(maxsize=4096)
+def _symbols(text: str) -> frozenset[str]:
+    """The names of the free symbols of an expression."""
+    import sympy as sp
+
+    return frozenset(str(s) for s in sp.sympify(text).free_symbols)
+
+
+def _check_flat(gates: list[ir.Gate], wires: Any) -> None:
+    """Unsupported when a gate is a loop, names a wire not in ``wires`` or reads a symbol other
+    than d, n and its own k (x and y for a PairPhase)."""
+    for g in gates:
+        name = type(g).__name__
+        if isinstance(g, LOOPS):
+            raise Unsupported(f"gate {name} inside a loop")
+        if any(q not in wires for q in ir.gate_wires(g)):
+            raise Unsupported(f"gate {name} on a wire outside the expanded circuit")
+        known = {"d", "n"}
+        values: list[Any] = []
+        if isinstance(g, (ir.X, ir.Z)):
+            values = [g.a]
+        elif isinstance(g, (ir.ZPhase, ir.XPhase)):
+            values = [g.rule, *g.entries.values()]
+            known.add("k")
+        elif isinstance(g, ir.PairPhase):
+            values = [g.rule]
+            known |= {"x", "y"}
+        for v in values:
+            if v is None or isinstance(v, (int, float, Fraction)):
+                continue
+            free = _symbols(v if isinstance(v, str) else str(v)) - known
+            if free:
+                raise Unsupported(f"gate {name} reading the unbound index {min(free)}")
+
+
 def expand(c: ir.Circuit, n: int) -> ir.Circuit:
-    """c with every register replaced by its copies, gates on registers repeated per copy; the
-    output order of ``c`` realised by trailing Swaps onto the input order."""
+    """c with every register replaced by its copies, gates on registers repeated per copy
+    (reading a pair loop's ``index`` over their register count as the copy); the output order of
+    ``c`` realised by trailing Swaps onto the input order. Unsupported for a gate or field it
+    does not handle."""
     import sympy as sp
 
     def count(q: str) -> int:
@@ -124,6 +208,7 @@ def expand(c: ir.Circuit, n: int) -> ir.Circuit:
     leaves: dict[str, list[str]] = {}
     alias: dict[str, str] = {}
     tree_dims: dict[str, Any] = {}
+    indices = {str(c.registers[g.over]): g.index for g in c.gates if isinstance(g, ir.Pairs)}
     for g in c.gates:
         if isinstance(g, ir.Chain):
             span = range(int(sp.sympify(g.count).subs(sp.Symbol("n"), n)))
@@ -137,7 +222,7 @@ def expand(c: ir.Circuit, n: int) -> ir.Circuit:
 
                 for h in g.body:
                     qs = ir.gate_wires(h)
-                    at = ir.at_index(h, values)
+                    at = _at(h, values)
                     if isinstance(h, ir.Neighbours):
                         gates += neighbours(h, row(h.over))
                         continue
@@ -178,19 +263,14 @@ def expand(c: ir.Circuit, n: int) -> ir.Circuit:
                         k: v for k, v in ((g.level, level), (g.position, pos)) if k is not None
                     }
                     for h in g.body:
-                        gates.append(_rename(ir.at_index(h, values), sub))
+                        gates.append(_rename(_at(h, values), sub))
                     for j, w in enumerate(g.children):
                         feed[(level + 1, width * pos + j)] = sub[w]
             leaves[g.parent] = [feed[(depth + 1, pos)] for pos in range(width**depth)]
             continue
         if isinstance(g, ir.Pairs):
-            own = copies[g.over]
-            for j in range(len(own)):
-                for k in range(j + 1, len(own)):
-                    values = {g.index: j, g.pair_index: k}
-                    for h in g.body:
-                        sub = {"left": own[j], "right": own[k]}
-                        gates.append(_rename(ir.at_index(h, values), sub))
+            right = g.over if g.right_over is None else g.right_over
+            gates += _pairs(g, copies[g.over], copies[right], n)
             continue
         if isinstance(g, ir.Neighbours):
             gates += neighbours(g, copies[g.over])
@@ -217,9 +297,11 @@ def expand(c: ir.Circuit, n: int) -> ir.Circuit:
             continue
         for i in range(len(copies[reg[0]])):
             sub = {q: (copies[q][i] if c.count(q) is not None else q) for q in qs}
-            gates.append(_rename(g, sub))
+            index = indices.get(str(c.registers[reg[0]]))
+            gates.append(_rename(g if index is None else _at(g, {index: i}), sub))
     dims = {e: c.dim(q) for q in c.wires for e in copies[q]}
     dims.update(tree_dims)
+    _check_flat(gates, dims)
     moved = set(alias.values())
 
     def placed(order: list[str]) -> list[str]:
