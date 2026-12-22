@@ -66,8 +66,8 @@ roots = ["ArchytasZX", "ArchytasZX.Light"]
   \code|.lake/packages|, \code|lakeDir| = \code|.lake|, \code|fixedToolchain| = \code|false|. It pins
   the packages of \cref{tab:lean-core-manifest}; only Mathlib is a direct requirement
   (\code|inherited| = \code|false|), the others come in through Mathlib.
-\item[\file{ArchytasZX.lean}] The root module. It consists of 174 \lean|import| lines and nothing
-  else; the imported modules and their transitive imports make up 179 of the 180 modules in
+\item[\file{ArchytasZX.lean}] The root module. It consists of 175 \lean|import| lines and nothing
+  else; the imported modules and their transitive imports make up 180 of the 181 modules in
   \file{archytaszx/lean/ArchytasZX/}, all but \texttt{Light}, the library's second root.
 \end{description}
 
@@ -170,8 +170,8 @@ direct imports, its line count, its number of top-level theorems and of top-leve
 (\lean|def|, \lean|abbrev|, \lean|structure|, \lean|inductive|, \lean|instance|; \lean|partial| and
 \lean|unsafe| definitions not counted), and the chapter that specifies it.
 Imports from Mathlib are counted, not named, except in \texttt{Net}, which carries all 43
-Mathlib imports of the foundation. The library has 103{,}109 lines, 5{,}360 top-level theorems and
-3{,}207 top-level definitions. \texttt{Light} has no declarations: it imports 98 of the 112 modules outside the import cone of \texttt{Cyclo} and \texttt{NumField} (the cone counting those two modules), all but \texttt{NetRelabel}, \texttt{PhaseTable}, \texttt{McxFam}, \texttt{AdderCarry}, \texttt{ChainEnds}, \texttt{ChainEval}, \texttt{ChainFan}, \texttt{FoldIso} and its four instances, \texttt{BridgeRuns}, and \texttt{Batch}; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
+Mathlib imports of the foundation. The library has 103{,}589 lines, 5{,}384 top-level theorems and
+3{,}227 top-level definitions. \texttt{Light} has no declarations: it imports 102 of the 115 modules outside the import cone of \texttt{Cyclo} and \texttt{NumField} (the cone counting those two modules), all but \texttt{NetRelabel}, \texttt{PhaseTable}, \texttt{McxFam}, \texttt{AdderCarry}, \texttt{ChainEnds}, \texttt{ChainEval}, \texttt{ChainFan}, \texttt{FoldIso} and its four instances, and \texttt{SymLin}, which \texttt{LinTab} imports; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
 of this chapter.
 
 {\small
@@ -198,11 +198,12 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{AdderFamFcaEng} & AdderFamFca & 1304 & 91 & 53 & B \\
 \texttt{Assume} & Bundle & 96 & 4 & 4 & C \\
 \texttt{Ball} & Cyclo, 2 Mathlib & 280 & 36 & 4 & C \\
-\texttt{Batch} & Lean's \texttt{Lean} & 24 & 0 & 0 & C \\
+\texttt{Batch} & Lean's \texttt{Lean.\allowbreak{}Elab.\allowbreak{}Command} & 24 & 0 & 0 & C \\
 \texttt{Bialgebra} & ZXRules & 189 & 4 & 0 & C \\
 \texttt{BoxedBridge} & FamK, DiagramBridge & 624 & 26 & 18 & B \\
 \texttt{BoxFree} & Induct & 154 & 7 & 0 & B \\
 \texttt{Bridge} & Expand & 133 & 0 & 16 & B \\
+\texttt{BridgeChunk} & BridgeRuns & 408 & 20 & 11 & B \\
 \texttt{BridgeRuns} & DiagramBridge & 167 & 10 & 3 & B \\
 \texttt{Bundle} & WZ & 1873 & 108 & 46 & B \\
 \texttt{CellEval} & PathSumSem & 37 & 2 & 0 & P \\
@@ -271,7 +272,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{Hopf} & Bialgebra & 245 & 10 & 0 & C \\
 \texttt{Induct} & NodeBox & 299 & 15 & 5 & B \\
 \texttt{Iso} & Net & 156 & 7 & 5 & C \\
-\texttt{Light} & Net, Iso, Rules, Closed, ZXRules, Bialgebra, Hopf, WRules, WAssoc, WFuse, Connective, WZ, Bundle, Unfuse, FuseB, SymNet, SymChunk, SymHint, SymF2, SymF2Chain, SymF2Bridge, DiagramBridge, Port, Assume, EqualLabs, Completeness, Weights, Diagram, Expand, Bridge, ChainBox, Elim, Digits, ExpandFacts, Relabel, PortBox, Gather, Split, NodeBox, Induct, BoxFree, Positional, Tower, NodeVal, NodeBridge, Pin, NetDigits, FamBridge, FamCheck, Order, OrderK, FamK, OrderKS, BoxedBridge, Linked, LinkedPeel, LinkedSlide, LinkedRegroup, LinkedSplit, LinkedForm, LinkedGhost, LinkedSplice, LinkedFirst, LinkedDropX, LinkedRead, Mixed, ChainInduct, ChainLink, ChainEvery, Periodic, PeriodicChain, ChainMixed, ChainLabel, ChainForm, ChainBridge, ChainFam, ChainPair, TreeInduct, PhaseMap, ChainNode, PairBox, PairNet, PairEval, PairFam, AdderFam, PairSum, Sym, SymCanon, SymNorm, AdderFamEnv, FamDiagram, FamDraperExpand, FamDraperSpec, FamExpandEq, FamFcaExpand, FamFcaSpec, LinkedMerge, LinkedPair & 107 & 0 & 0 & C \\
+\texttt{Light} & Net, Iso, Rules, Closed, ZXRules, Bialgebra, Hopf, WRules, WAssoc, WFuse, Connective, WZ, Bundle, Unfuse, FuseB, SymNet, SymChunk, SymHint, SymF2, SymF2Chain, SymF2Bridge, DiagramBridge, Port, Assume, EqualLabs, Completeness, Weights, Diagram, Expand, Bridge, ChainBox, Elim, Digits, ExpandFacts, Relabel, PortBox, Gather, Split, NodeBox, Induct, BoxFree, Positional, Tower, NodeVal, NodeBridge, Pin, NetDigits, FamBridge, FamCheck, Order, OrderK, FamK, OrderKS, BoxedBridge, Linked, LinkedPeel, LinkedSlide, LinkedRegroup, LinkedSplit, LinkedForm, LinkedGhost, LinkedSplice, LinkedFirst, LinkedDropX, LinkedRead, Mixed, ChainInduct, ChainLink, ChainEvery, Periodic, PeriodicChain, ChainMixed, ChainLabel, ChainForm, ChainBridge, ChainFam, ChainPair, TreeInduct, PhaseMap, ChainNode, PairBox, PairNet, PairEval, PairFam, AdderFam, PairSum, Sym, SymCanon, SymNorm, AdderFamEnv, FamDiagram, FamDraperExpand, FamDraperSpec, FamExpandEq, FamFcaExpand, FamFcaSpec, LinkedMerge, LinkedPair, BridgeRuns, BridgeChunk, Batch, LinTab & 111 & 0 & 0 & C \\
 \texttt{Linked} & Relabel & 515 & 10 & 23 & S \\
 \texttt{LinkedDropX} & LinkedGhost & 302 & 14 & 4 & S \\
 \texttt{LinkedFirst} & LinkedSplice & 656 & 42 & 7 & S \\
@@ -285,7 +286,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{LinkedSlide} & BoxFree, LinkedPeel, Weights & 576 & 45 & 6 & S \\
 \texttt{LinkedSplice} & LinkedGhost, LinkedPeel & 1267 & 58 & 24 & S \\
 \texttt{LinkedSplit} & LinkedPeel, Iso & 1812 & 86 & 15 & S \\
-\texttt{LinTab} & SymLin, RefuteSym & 196 & 2 & 10 & S \\
+\texttt{LinTab} & SymLin, BridgeChunk & 187 & 0 & 14 & S \\
 \texttt{McxEng} & McxFam, McxTof2, McxTofR2, ChainInduct & 108 & 4 & 17 & B \\
 \texttt{McxEvery} & McxEng, McxTof, McxTofR, Weights & 1354 & 105 & 26 & B \\
 \texttt{McxFam} & Weights & 606 & 17 & 17 & B \\
@@ -356,7 +357,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{SymFold} & SymCarry & 1156 & 35 & 26 & S \\
 \texttt{SymFourier} & SymHint, PathSumSem & 864 & 42 & 34 & S \\
 \texttt{SymHint} & SymChunk & 795 & 30 & 28 & S \\
-\texttt{SymLin} & DiagramBridge, SymCarry, SymNorm, Weights & 1211 & 59 & 45 & S \\
+\texttt{SymLin} & DiagramBridge, SymNorm, Weights & 1288 & 65 & 50 & S \\
 \texttt{SymNet} & SymCanon & 1624 & 75 & 56 & S \\
 \texttt{SymNorm} & Sym, Bundle & 925 & 39 & 24 & S \\
 \texttt{SymRange} & SymFourier & 1210 & 46 & 41 & S \\

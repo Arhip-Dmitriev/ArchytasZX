@@ -1581,7 +1581,7 @@ A step certificate \lean|DgCert| is $(R,\mathit{steps})$. \lean|dgOK fl dc e| ho
 
 \section{Phase-Free Networks by Linear Forms (\texttt{SymLin}, \texttt{LinTab})}\label{sec:lean-sym-lin}
 
-\file{SymLin.lean} (namespace \lean|SymLin|; imports \file{DiagramBridge}, \file{SymCarry}, \file{SymNorm}, \file{Weights}) evaluates a network of phase-free Z and X spiders and Fourier boxes over one dimension $d$ from a certificate of linear equations, for every $d>0$ at once. Such a network is a sum of characters over the solutions of linear equations modulo $d$.
+\file{SymLin.lean} (namespace \lean|SymLin|; imports \file{DiagramBridge}, \file{SymNorm}, \file{Weights}) evaluates a network of phase-free Z and X spiders and Fourier boxes over one dimension $d$ from a certificate of linear equations, for every $d>0$ at once. Such a network is a sum of characters over the solutions of linear equations modulo $d$.
 
 \begin{definition}[Linear forms]\label{def:lean-sym-LF}
 \lean|LF| is a list of pairs (label, integer), with value $\mathrm{lv}(\nu,f)=\sum_{(x,c)\in f}c\,\nu(x)$. \lean|subst V r| replaces each label $x$ of the row $r$ by its form $V(x)$ and merges by label, \lean|eqF| compares two forms, and \lean|zeroB V r| says that $r$ vanishes under $V$. The rows of a Z spider are the differences of its first leg and each other one (\lean|rowsZ|); the row of an X spider is the sum of its outputs minus its inputs (\lean|rowX|).
@@ -1595,7 +1595,7 @@ A step certificate \lean|DgCert| is $(R,\mathit{steps})$. \lean|dgOK fl dc e| ho
 \item \lean|bndB|, per boundary label: free of type z, and either its own form under $C$ or defined by a row;
 \item the number of coefficients read at the Fourier boxes equals the number listed at the free x-labels (\lean|cA|, \lean|cB|).
 \end{itemize}
-\lean|allR f k a| states $f$ on the $k$ numbers from $a$ and \lean|nsum f k a| sums it there; \lean|allR_cat| and \lean|nsum_cat| join two adjacent runs.
+\lean|allR f k a| states $f$ on the $k$ numbers from $a$ and \lean|nsum f k a| sums it there; \lean|allR_cat| and \lean|nsum_cat| join two adjacent runs. \lean|Cert.net c| is the network the certificate describes. For it the checks run in one pass over the nodes and one over the summed labels: \lean|c.NR a k p q r| states \lean|nodeB| on the $k$ nodes from $a$ with the sums $p$ and $q$ of their exponents of $\sqrt d$ and $1/\sqrt d$ and $r$ of \lean|cA|, and \lean|c.LR a k r u| states \lean|labB| on $k$ labels with the sum $r$ of \lean|cB| and the number $u$ of free x-labels. The Boolean functions \lean|Cert.runN| and \lean|Cert.runL| decide them (\lean|runN_ok|, \lean|runL_ok|), \lean|NR.cat| and \lean|LR.cat| join runs, and \lean|Cert.ok_net| gives \lean|c.OK c.net| from the two statements on all nodes and labels and \lean|bndB| on the boundary.
 \end{definition}
 
 \begin{theorem}[Equality by linear forms]\label{thm:lean-sym-equal-lin}
@@ -1606,7 +1606,7 @@ A step certificate \lean|DgCert| is $(R,\mathit{steps})$. \lean|dgOK fl dc e| ho
 with $P$ twice the number of X spiders, $Q$ the number of Fourier boxes plus the legs of the X spiders, and $U$ the free x-labels. \lean|equal_lin|: two certified networks with equal boundary forms, and scalars $\sqrt d^{\,a_0}$ and $\sqrt d^{\,a_1}$ with $a_0+P_0+2|U_0|+Q_1=a_1+P_1+2|U_1|+Q_0$, are \lean|Equal|. \lean|rt_pow_two| writes a scalar $d^k$ as $\sqrt d^{\,2k}$.
 \end{theorem}
 
-\file{LinTab.lean} (imports \file{SymLin} and \file{RefuteSym}) stores a certificate as binary tries (\lean|Tr|) on the bits of the labels. The commands \lean|lin_labs|, \lean|lin_free| and \lean|lin_rows| define the tables of labels, free z-labels and free x-labels from packed numbers, \lean|lin_nodes| the table of a network's nodes, and \lean|mkCert| makes the \lean|Cert|. The commands are not trusted: a wrong table fails \lean|Cert.OK|. \lean|nodes_cat| joins the node lists of chunked networks, and \lean|lookup_zero| reads dimension index $0$ at every label from one check of the label table. The exporter is \module{archytaszx.semantics.lean_lin} (\cref{alg:lean-export-lin}).
+\file{LinTab.lean} (imports \file{SymLin} and \file{BridgeChunk}) stores a certificate as binary tries (\lean|Tr|) on the bits of the labels. The commands \lean|lin_labs|, \lean|lin_free| and \lean|lin_rows| define the tables of labels, free z-labels and free x-labels from packed numbers, \lean|lin_net| the table of a network's nodes (position, kind, leg counts and legs, with dimension and phase index $0$), and \lean|mkCert| makes the \lean|Cert|. The commands are not trusted: a wrong table fails \lean|Cert.OK|. The exporter is \module{archytaszx.semantics.lean_lin} (\cref{alg:lean-export-lin}).
 
 \section{Python Mirrors of the Symbolic Checkers}\label{sec:lean-sym-py-sym}
 
