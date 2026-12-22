@@ -100,6 +100,9 @@ import ArchytasZX.FamFcaExpand
 import ArchytasZX.FamFcaSpec
 import ArchytasZX.LinkedMerge
 import ArchytasZX.LinkedPair
+import ArchytasZX.BridgeRuns
+import ArchytasZX.Batch
+import ArchytasZX.LinTab
 
 /-!
 Every module of the library outside the dependency cone of ArchytasZX.Cyclo and

@@ -3,7 +3,6 @@ Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.DiagramBridge
-import ArchytasZX.SymCarry
 import ArchytasZX.SymNorm
 import ArchytasZX.Weights
 
@@ -23,6 +22,12 @@ namespace ArchytasZX
 namespace SymLin
 
 open Finset
+
+theorem om_dvd (M : ℕ) (hM : 0 < M) (A B : ℤ) (h : (M : ℤ) ∣ A - B) : om M ^ A = om M ^ B := by
+  obtain ⟨k, hk⟩ := h
+  have hz := om_ne_zero _ hM
+  rw [show A = B + (M : ℤ) * k by omega, zpow_add₀ hz, zpow_mul, zpow_natCast, om_pow_self _ hM,
+    one_zpow, mul_one]
 
 /-- An integer linear form: labels with coefficients. -/
 abbrev LF := List (ℕ × ℤ)
@@ -1012,7 +1017,7 @@ theorem OK.sumS (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
       exact hrows i hi r hr
     rw [ite_eq_left_of_eq_true _ _ (eq_true hall), mul_one]
     congr 1
-    refine Sym.om_congr d hd _ _ ?_
+    refine om_dvd d hd _ _ ?_
     have := h.phase d (fun x => (τ0 x : ℤ)) h0f
     rw [(hfree τ0 h0).2.1] at this
     convert this using 3

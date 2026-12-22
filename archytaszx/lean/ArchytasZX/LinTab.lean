@@ -3,7 +3,6 @@ Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.SymLin
-import ArchytasZX.RefuteSym
 
 /-!
 # Tables of a linear-form certificate
@@ -80,6 +79,30 @@ theorem lookup_zero : ∀ (L : List (ℕ × ℕ)), (L.all fun p => Nat.beq p.2 0
     split
     · simpa using h.1
     · exact lookup_zero L h.2 l
+
+/-- `len` fields of `w` bits of `n`, lowest first. -/
+def unpkL (w : ℕ) : ℕ → ℕ → List ℕ
+  | 0, _ => []
+  | k + 1, n => n % 2 ^ w :: unpkL w k (n >>> w)
+
+/-- `len` fields of `w` bits read from chunks holding `per` fields each. -/
+def unpkC (w per : ℕ) : ℕ → List ℕ → List ℕ
+  | _, [] => []
+  | len, c :: cs => unpkL w (min per len) c ++ unpkC w per (len - per) cs
+
+open Lean Elab Command in
+/-- The list expression of `xs` over the type `ty`. -/
+def listE (ty : Expr) (xs : Array Expr) : Expr :=
+  xs.foldr (fun x acc => mkApp3 (mkConst ``List.cons [Level.zero]) ty x acc)
+    (mkApp (mkConst ``List.nil [Level.zero]) ty)
+
+open Lean Elab Command in
+/-- Adds the noncomputable definition `n : ty := v` in the current namespace. -/
+def addPk (n : Name) (ty v : Expr) : CommandElabM Unit := do
+  let name := (← getCurrNamespace) ++ n
+  liftCoreM <| addDecl <| .defnDecl
+    { name, levelParams := [], type := ty, value := v, hints := .regular 1, safety := .safe }
+  modifyEnv (addNoncomputable · name)
 
 open Lean Elab Command in
 /-- The trie expression of the keyed entries over the type `ty`. -/
