@@ -71,10 +71,11 @@ from __future__ import annotations
 
 import enum
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import islice
 from types import MappingProxyType
-from typing import TypeVar
+from typing import TypeVar, overload
 
 from archytaszx import trace as _trace
 from archytaszx.algebra.dimension import Dim
@@ -1139,6 +1140,55 @@ def apply_until_fixpoint(
     if strict and stop_reason is not StopReason.FIXPOINT:
         raise TerminationGuardTripped(outcome)
     return outcome
+
+
+class ReplayedResults(Sequence[RewriteResult]):
+    """The results of a non-empty run from ``source``: the steps and the last result are held,
+    every other result is re-derived by :func:`apply` when read."""
+
+    __slots__ = ("_rules", "last", "source", "steps")
+
+    def __init__(
+        self,
+        source: Diagram,
+        rules: Sequence[Rule],
+        steps: tuple[RewriteStep, ...],
+        last: RewriteResult,
+    ) -> None:
+        self.source = source
+        self.steps = steps
+        self.last = last
+        self._rules = {rule.name: rule for rule in rules}
+
+    def __len__(self) -> int:
+        return len(self.steps)
+
+    def __iter__(self) -> Iterator[RewriteResult]:
+        current = self.source
+        report: ValidationReport | None = None
+        for step in self.steps[:-1]:
+            result = apply(current, self._rules[step.rule_name], step.match, input_report=report)
+            if result.step != step:
+                raise RewriteDomainError(
+                    f"rule {step.rule_name!r}: the replayed step differs from the recorded one"
+                )
+            yield result
+            current, report = result.diagram, result.report
+        yield self.last
+
+    @overload
+    def __getitem__(self, index: int) -> RewriteResult: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> tuple[RewriteResult, ...]: ...
+
+    def __getitem__(self, index: int | slice) -> RewriteResult | tuple[RewriteResult, ...]:
+        if isinstance(index, slice):
+            return tuple(self)[index]
+        at = range(len(self.steps))[index]
+        if at == len(self.steps) - 1:
+            return self.last
+        return next(islice(self, at, None))
 
 
 NORMAL_FORM_RULE_NAMES: tuple[str, ...] = (

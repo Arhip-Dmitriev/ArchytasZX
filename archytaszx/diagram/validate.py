@@ -1824,17 +1824,23 @@ def validate(diagram: Diagram) -> ValidationReport:
     if hit is not None:
         return hit[1]
     report = _validate(diagram)
-    if len(_REPORTS) >= _REPORTS_LIMIT:
+    size = 1 + len(key[0]) + len(key[5])
+    if _REPORTS_SIZE[0] + size > _REPORTS_LIMIT or not _REPORTS:
         _REPORTS.clear()
+        _REPORTS_SIZE[0] = 0
     _REPORTS[key] = (held, report)
+    _REPORTS_SIZE[0] += size
     return report
 
 
 _REPORTS: dict[tuple[object, ...], tuple[object, ValidationReport]] = {}
 """:func:`validate` reports with the objects their keys name by id."""
 
-_REPORTS_LIMIT = 1 << 12
-"""The most entries :data:`_REPORTS` holds; a full table is emptied before the next entry."""
+_REPORTS_SIZE = [0]
+"""The entries of :data:`_REPORTS` plus their nodes and wires."""
+
+_REPORTS_LIMIT = 1 << 20
+"""The most :data:`_REPORTS_SIZE` counts; a full table is emptied before the next entry."""
 
 
 def _validate(diagram: Diagram) -> ValidationReport:

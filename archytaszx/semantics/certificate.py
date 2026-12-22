@@ -55,7 +55,7 @@ from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
 from archytaszx.diagram.compare import StructuralComparison
 from archytaszx.diagram.compare import compare_structure as _compare_structure
 from archytaszx.diagram.graph import Diagram
-from archytaszx.rewrite.engine import RewriteResult, RewriteStep, apply
+from archytaszx.rewrite.engine import ReplayedResults, RewriteResult, RewriteStep, apply
 from archytaszx.rewrite.rule import RewriteError
 from archytaszx.rewrite.rules_library import lookup_rule
 from archytaszx.semantics.check import (
@@ -281,7 +281,9 @@ def certify(
         raise CertificateGrammarError(
             f"results must be a Sequence of RewriteResult, got {type(results).__name__}"
         )
-    if not all(isinstance(result, RewriteResult) for result in results):
+    if not isinstance(results, ReplayedResults) and not all(
+        isinstance(result, RewriteResult) for result in results
+    ):
         raise CertificateGrammarError(
             f"every element of results must be a RewriteResult, got {results!r}"
         )
@@ -291,7 +293,11 @@ def certify(
         kind=DerivationKind.STEP_SEQUENCE,
         initial=initial.copy(),
         final=final_source.copy(),
-        steps=tuple(r.step for r in results),
+        steps=(
+            results.steps
+            if isinstance(results, ReplayedResults)
+            else tuple(r.step for r in results)
+        ),
         label=label,
     )
     return Certificate(derivation=derivation, check_method=check_method)

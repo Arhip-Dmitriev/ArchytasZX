@@ -2430,8 +2430,8 @@ def _decide(
     nf_equal = False
     try:
         with _trace.span("decide.normal_form"):
-            nf_l = normal_form(family_l, rules=rules, guard=guard)
-            nf_r = normal_form(family_r, rules=rules, guard=guard)
+            nf_l = normal_form(family_l, rules=rules, guard=guard, replayed=True)
+            nf_r = normal_form(family_r, rules=rules, guard=guard, replayed=True)
         certificates = (
             certify(nf_l.source, nf_l.results, label="left normal form"),
             certify(nf_r.source, nf_r.results, label="right normal form"),

@@ -44,6 +44,7 @@ from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.rewrite.cache import IncrementalMatcher, RewriteCache, keyable
 from archytaszx.rewrite.engine import (
     DEFAULT_GUARD,
+    ReplayedResults,
     RewriteResult,
     StopReason,
     StrategyOutcome,
@@ -67,7 +68,7 @@ class NormalForm:
     source: Diagram
     diagram: Diagram
     outcome: StrategyOutcome
-    results: tuple[RewriteResult, ...]
+    results: tuple[RewriteResult, ...] | ReplayedResults
     key: str
 
     def __post_init__(self) -> None:
@@ -84,10 +85,13 @@ class NormalForm:
             raise RewriteGrammarError(
                 f"NormalForm.outcome must be a StrategyOutcome, got {type(self.outcome).__name__}"
             )
-        if not isinstance(self.results, tuple) or not all(
-            isinstance(result, RewriteResult) for result in self.results
+        if not isinstance(self.results, ReplayedResults) and (
+            not isinstance(self.results, tuple)
+            or not all(isinstance(result, RewriteResult) for result in self.results)
         ):
-            raise RewriteGrammarError("NormalForm.results must be a tuple of RewriteResult")
+            raise RewriteGrammarError(
+                "NormalForm.results must be a tuple of RewriteResult or a ReplayedResults"
+            )
         if not isinstance(self.key, str):
             raise RewriteGrammarError(
                 f"NormalForm.key must be a str, got {type(self.key).__name__}"
@@ -335,9 +339,12 @@ def normal_form(
     rules: Sequence[Rule] | None = None,
     guard: TerminationGuard = DEFAULT_GUARD,
     cache: RewriteCache | None = None,
+    replayed: bool = False,
 ) -> NormalForm:
     """Reduce ``diagram`` under ``rules`` to a fixpoint; by default :func:`normal_form_rules`,
-    or :func:`mixed_normal_form_rules` for a diagram with a discard."""
+    or :func:`mixed_normal_form_rules` for a diagram with a discard; with ``replayed`` the
+    results are a :class:`~archytaszx.rewrite.engine.ReplayedResults` when the rule names are
+    distinct."""
     from archytaszx.diagram.mixed import is_pure  # local: mixed imports bangbox
 
     _require_diagram("normal_form: diagram", diagram)
@@ -357,14 +364,25 @@ def normal_form(
     results: list[RewriteResult] = []
     if cache is None:
         cache = _incremental_cache(rule_set)
+    replayed = replayed and len({rule.name for rule in rule_set}) == len(rule_set)
+
+    def keep(result: RewriteResult) -> None:
+        if replayed:
+            results.clear()
+        results.append(result)
+
     outcome = apply_until_fixpoint(
-        source.copy(), rule_set, guard=guard, cache=cache, on_result=results.append
+        source.copy(), rule_set, guard=guard, cache=cache, on_result=keep
     )
     return NormalForm(
         source=source,
         diagram=outcome.diagram,
         outcome=outcome,
-        results=tuple(results),
+        results=(
+            ReplayedResults(source, rule_set, outcome.steps, results[-1])
+            if replayed and results
+            else tuple(results)
+        ),
         key=view_key(comparison_view(outcome.diagram)),
     )
 
