@@ -67,6 +67,9 @@ GROUP_CHUNK = 8
 """Controlled-phase groups per theorem of a geometric step in a plan with batches."""
 BATCH_LAST = 128
 """Entries of a batch's last state per theorem."""
+TREE_STEPS = 512
+"""Steps from which a plan of delta, geometric and X-Fourier steps is one `sym_prun`, its last
+state checked by `sym_finalT`."""
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
@@ -1613,6 +1616,105 @@ def _src_text(tag: str, src: tuple[Any, ...]) -> str:
     return f"(Src.cn ({src[1][0]}, {text(src[1][1])}))"
 
 
+def _tree_run(plan: Plan) -> tuple[list[str], list[int], list[int], int, int] | None:
+    """The steps of ``plan`` as a tree run of `sym_prun`: their Lean `RSt` texts, the last
+    state's node slots and constraint keys, the first key and the tree depth."""
+    s0, net = plan.states[0], plan.net
+    if (
+        net is None
+        or len(plan.steps) < TREE_STEPS
+        or any(step[0] not in ("D", "G", "XF") for step in plan.steps)
+        or s0.bs
+        or s0.cs
+        or s0.c != 1
+    ):
+        return None
+    slot = {i: j for j, i in enumerate(s0.ns)}
+    labels = {x for i in s0.ns for x in _legs(net, i)} | set(plan.frees[0]) | set(net.bnd)
+    first = max(labels) + 1
+    out: list[str] = []
+    for k, step in enumerate(plan.steps):
+        s, t = plan.states[k], plan.states[k + 1]
+        if step[0] == "D":
+            _, l, src, _ = step
+            if src[0] == "zz":
+                out.append(f".zz {l} {slot[src[1]]} {src[2]} {src[3]}")
+            elif src[0] == "bs":
+                out.append(f".bs {l} {slot[src[1]]} {src[2]}")
+            else:
+                out.append(f".cn {l} {first + s.cs.index(src[1])}")
+            if len(t.cs) != len(s.cs):
+                return None
+            continue
+        if len(t.cs) != len(s.cs) + 1:
+            return None
+        l, i1, i2 = step[1:4]
+        kind = "xf" if step[0] == "XF" else "g"
+        out.append(f".{kind} {l} {slot[i1]} {slot[i2]} {t.cs[-1][0]} {first + len(s.cs)} {t.c}")
+        if kind == "xf":
+            (new,) = set(t.ns) - set(s.ns)
+            slot[new] = slot[i1]
+    end = plan.states[-1]
+    keys = [first + j for j in range(len(end.cs))]
+    depth = max(first + len(keys), len(s0.ns)).bit_length()
+    return out, [slot[i] for i in end.ns], keys, first, depth
+
+
+def _relabel(e: Ex, ix: Mapping[int, int]) -> Ex:
+    """``e`` with its labels read through ``ix``, a mirror of `LX.ren`."""
+    h = e[0]
+    if h == "v":
+        return ("v", ix[e[1]])
+    if h == "c":
+        return e
+    if h == "add":
+        return ("add", _relabel(e[1], ix), _relabel(e[2], ix))
+    if h == "mul":
+        return ("mul", e[1], _relabel(e[2], ix))
+    return (h, _relabel(e[1], ix), e[2])
+
+
+def _leaf_templates(
+    refuter: Any, net: LNet, plan: Plan, names: Sequence[str]
+) -> tuple[list[int], list[str], list[int], list[str]]:
+    """The leaves of the last state up to labels: each node leaf's template index and the Lean
+    `LTm` texts, then each constraint leaf's and the `QTm` texts."""
+    st, fin = plan.states[-1], plan.final[0]
+    u, sig = set(net.bnd), refuter.sigma
+    nl = len(plan.groups)
+
+    def nats(xs: Sequence[int]) -> str:
+        return "[" + ", ".join(map(str, xs)) + "]" if xs else "([] : List ℕ)"
+
+    def scope(i: int, sc: Sequence[int]) -> tuple[dict[int, int], str]:
+        ix = {x: j for j, x in enumerate(sc)}
+        ds = nats([refuter.labdim(x) for x in sc])
+        return ix, f"{ds}, {nats([ix[x] for x in fin[i][0]])}"
+
+    seen: tuple[dict[Any, int], dict[Any, int]] = ({}, {})
+    texts: tuple[list[str], list[str]] = ([], [])
+    index: tuple[list[int], list[int]] = ([], [])
+
+    def add(part: int, i: int, head: str, dims: str) -> None:
+        key = (head, dims, tuple(fin[i][1]))
+        if key not in seen[part]:
+            seen[part][key] = len(texts[part])
+            texts[part].append(f"⟨{head}, {dims}, {names[i]}.table⟩")
+        index[part].append(seen[part][key])
+
+    for gi, (i,) in enumerate(plan.groups):
+        ix, dims = scope(gi, plan.scopes[gi])
+        n, legs = net.nodes[i], _legs(net, i)
+        k = len(n.outs)
+        node = replace(n, outs=tuple(range(k)), ins=tuple(range(k, len(legs))))
+        es = ", ".join(text(_relabel(lnorm(st.texpr(x), u, sig), ix)) for x in legs)
+        add(0, gi, f"{node.lean()}, [{es}]", dims)
+    for qi, (nq, e) in enumerate(st.cs):
+        ix, dims = scope(nl + qi, plan.cscopes[qi])
+        add(1, nl + qi, f"{nq}, {text(_relabel(lnorm(e, u, sig), ix))}", dims)
+    return index[0], texts[0], index[1], texts[1]
+
+
 def sym_decls(
     refuter: Any, tag: str, net: LNet, plan: Plan, env: str, unbnd: str
 ) -> tuple[list[str], str]:
@@ -1644,9 +1746,22 @@ def sym_decls(
 
     big = len(plan.states) >= BS_SET_STATES
     segs = _segments(plan.steps, pinned)
+    tree = None if pinned else _tree_run(plan)
     last = len(plan.steps)
+    if (
+        tree is not None
+        and not plan.combos
+        and all(len(g) == 1 for g in plan.groups)
+        and all(len(f[1]) < LEAF_GEN_MIN for f in plan.final[0])
+    ):
+        end = replace(plan.states[-1], ns=[g[0] for g in plan.groups])
+        plan = replace(plan, states=[*plan.states[:-1], end])
+        tree = _tree_run(plan)
+        segs = [(0, last)]
+    else:
+        tree = None
     batches: dict[int, list[int]] = {}
-    if last >= BATCH_STATES and not pinned:
+    if last >= BATCH_STATES and not pinned and tree is None:
         merged: list[tuple[int, int]] = []
         i0 = 0
         while i0 < last:
@@ -1775,7 +1890,18 @@ def sym_decls(
         head = (
             f"sumR {dim} {tag}R{k} ({sv} {tag}s{k}) σ0 = sumR {dim} {tag}R{b} ({sv} {tag}s{b}) σ0"
         )
-        if k in batches:
+        if tree is not None:
+            run_, slots, keys, first, depth = tree
+            out.append(f"def {tag}run : List RSt := [{', '.join(run_)}]")
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t0 [Fact (Nat.Prime {p})] "
+                f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
+                f"  sym_prun {shape} {M} Pt Ct {p} {w} hw (by norm_num) {first} {depth} {unbnd} "
+                f"{tag}R0 {tag}s0.ns {tag}run {tag}R{b} {tag}s{b} {nat_list(slots)} "
+                f"{nat_list(keys)} σ0 {tag}hU (by decide +kernel)"
+            )
+            links.append(f"({tag}t0 hw)")
+        elif k in batches:
             pairs = [(s[1], s[3]) for s in plan.steps[k:b]]
             out.append(pack_bs(f"{tag}de{k}", pairs))
             out.append(pack_nats(f"{tag}ds{k}", batches[k]))
@@ -2025,7 +2151,13 @@ def sym_decls(
             f"vdesc {dim} (fun vs => if {nq} ∣ ({ess[nl + qi]}).eval "
             f"(fun y => vs.getD ({fs}.idxOf y) 0) then 1 else 0) {fs} []"
         )
-    out += refuter.res_decls(xt, plan.final, dim, packed=True, gen=gen)
+    if tree is not None:
+        uni = not any(refuter.out.labs.values())
+        out += refuter.res_decls(xt, plan.final, dim, uniform=uni, indexed=True)
+        chain = refuter.chain_decls(xt, tag, net.bnd)
+        out += [d.replace(f"{tag}.bnd", unbnd) for d in chain]
+    else:
+        out += refuter.res_decls(xt, plan.final, dim, packed=True, gen=gen)
     names = [f"{xt}a{i}" for i in range(len(plan.final[0]))]
     gss = (
         "[" + ", ".join(ns_text(g) for g in plan.groups) + "]" if nl else "([] : List (List Node))"
@@ -2041,6 +2173,33 @@ def sym_decls(
     )
     lq_names = names[nl:-1]
     lq = "[" + ", ".join(lq_names) + "]" if lq_names else "([] : List RFac)"
+    if tree is not None:
+        li, lt, qi_, qt = _leaf_templates(refuter, net, plan, names)
+        out.append(f"noncomputable def {xt}Tl : List LTm := [{', '.join(lt)}]")
+        out.append(f"noncomputable def {xt}Tq : List QTm := [{', '.join(qt)}]")
+        f, n1, n2 = tree[4], nat_list(li), nat_list(qi_)
+        leaves = f"σ0 {st_last} L{xt} {scs} {n1} {xt}Tl {sqs} {n2} {xt}Tq"
+        for name, check in (
+            ("T", f"finT {shape} {M} Pt Ct {p} {w} {xt}Tl {xt}Tq"),
+            ("L", f"finL {f} {unbnd} {tag}R{last} {scs} {sqs} {xt}LB"),
+            ("V", f"finV {shape} {p} {f} {unbnd} {leaves}"),
+        ):
+            out.append(
+                f"set_option maxHeartbeats 0 in\ntheorem {xt}F{name} : {check} = true := "
+                "by decide +kernel"
+            )
+        out.append(
+            f"set_option maxHeartbeats 0 in\ntheorem {tag}fin "
+            f"(hw1 : (({w} : ℕ) : ZMod {p}) ^ {M} = 1) :\n"
+            f"    sumR {dim} {tag}R{last} ({sv} {st_last}) σ0 = "
+            f"(rfold {p} FN{xt} σ0 : ZMod {p}) :=\n"
+            f"  sym_finalT {shape} {M} Pt Ct {p} {w} (by norm_num) hw1 (by norm_num) {f} "
+            f"{unbnd} {tag}R{last} {leaves} {xt}LB FN{xt} {xt}FT {xt}FL {xt}FV CV{xt} {tag}hU"
+        )
+        links.append(f"({tag}fin hw1)")
+        if big:
+            out = _noncomputable(out, tag)
+        return out, " |>.trans ".join(links)
     lemmas = []
     if plan.groups:
         out.append(f"def {xt}bt : BT := {bt_text(plan.states[-1].bs)}")
@@ -2124,9 +2283,14 @@ def sym_decls(
     )
     links.append(f"({tag}fin hw1)")
     if big:
-        state = re.compile(rf"^def {re.escape(tag)}[bcnsR]\d+ ")
-        out = [f"noncomputable {d}" if state.match(d) else d for d in out]
+        out = _noncomputable(out, tag)
     return out, " |>.trans ".join(links)
+
+
+def _noncomputable(out: Sequence[str], tag: str) -> list[str]:
+    """``out`` with the state definitions of ``tag`` noncomputable."""
+    state = re.compile(rf"^def {re.escape(tag)}[bcnsR]\d+ ")
+    return [f"noncomputable {d}" if state.match(d) else d for d in out]
 
 
 __all__ = ["Plan", "State", "sym_decls", "sym_plan"]
