@@ -5105,7 +5105,6 @@ class _SymExport:
         for m in _family_mults(left, right):
             out.mult_of(m)
         self.mults = [n for n, bare in zip(out.mult_ix, out.mult_bare, strict=True) if bare]
-        self.step_memo: StepMemo = {}
         self.a = out.labelled(left)
         self.b = out.labelled(right)
         out.register(left)
@@ -5121,6 +5120,7 @@ class _SymExport:
 
     def tables(self, m0: Any, m1: Any, floors: Mapping[str, int]) -> None:
         """The scalars ``m0``, ``m1`` and the dimension, phase and atom tables of ``self.out``."""
+        self.step_memo: StepMemo = {}
         out = self.out
         self.m0, self.m1 = m0, m1
         self.common: Any = None
