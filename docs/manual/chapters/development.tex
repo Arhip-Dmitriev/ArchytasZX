@@ -32,7 +32,7 @@ Every Python source file except \file{benchmarks/__init__.py} and the tool drive
 
 \section{The Test Suite}\label{sec:dev-tests}
 
-The tests use \tool{pytest}{https://pytest.org} with \tool{pytest-xdist}{https://pytest-xdist.readthedocs.io} for parallel runs. The suite has 155 Python files in \file{tests/} besides \file{__init__.py} and 3{,}188 test functions; parametrization multiplies the number of collected cases.
+The tests use \tool{pytest}{https://pytest.org} with \tool{pytest-xdist}{https://pytest-xdist.readthedocs.io} for parallel runs. The suite has 169 Python files in \file{tests/} besides \file{__init__.py} and 3{,}258 test functions; parametrization multiplies the number of collected cases.
 
 \subsection{Tiers}\label{sec:dev-tiers}
 
@@ -114,14 +114,15 @@ Here a docstring is any bare string expression in the module, and a comment line
 
 \section{Continuous Integration}\label{sec:dev-ci}
 
-The workflow \file{.github/workflows/ci.yml} runs on every push to the branches \texttt{main} and \texttt{dev} and on every pull request. A newer run on the same Git reference cancels a running one. It has four jobs, each on \texttt{ubuntu-latest}:
+The workflow \file{.github/workflows/ci.yml} runs on every push to the branches \texttt{main}, \texttt{dev}, and \texttt{post-qip} and on every pull request. A newer run on the same Git reference cancels a running one. It has five jobs, each on \texttt{ubuntu-latest}:
 \begin{enumerate}
+\item \texttt{identity}: on a push, fails when the author or the committer of a pushed commit is not the project's author;
 \item \texttt{lint}: installs the package with the \texttt{dev} extras on Python~3.12 and runs \texttt{ruff check .} and \texttt{ruff format --check .};
 \item \texttt{typecheck}: installs the package with the \texttt{dev} and \texttt{viz} extras on Python~3.12 and runs \texttt{mypy archytaszx tests};
 \item \texttt{test}: on each of Python~3.12, 3.13, and 3.14 (without stopping the others when one fails), installs the package with the \texttt{dev} and \texttt{viz} extras and runs \texttt{pytest -m "" -n auto}, both tiers across all cores;
 \item \texttt{docs}: builds this manual with \texttt{latexmk} in a full \TeX{} Live installation (\cref{sec:dev-manual}) and fails on any \LaTeX{} error.
 \end{enumerate}
-The workflow \file{.github/workflows/lean.yml} builds the Lean library. It runs on every push to \texttt{main} and \texttt{dev} and on every pull request, in both cases only when a file under \file{archytaszx/lean/} or the workflow file itself changes; a newer run on the same Git reference cancels a running one. Its one job, \texttt{build}, on \texttt{ubuntu-latest} with a limit of 300 minutes, installs \tool{elan}{https://github.com/leanprover/elan} without a default toolchain, restores the directory \file{archytaszx/lean/.lake} from a cache keyed by the hashes of \file{lean-toolchain}, \file{lake-manifest.json} and \file{lakefile.toml} and of the library sources (any key with the same first part is accepted), runs \texttt{lake exe cache get} and \texttt{lake build ArchytasZX} in \file{archytaszx/lean} (printing the build wall time), and saves the cache in every case.
+The workflow \file{.github/workflows/lean.yml} builds the Lean library. It runs on every push to \texttt{main}, \texttt{dev}, and \texttt{post-qip} and on every pull request, in both cases only when a file under \file{archytaszx/lean/} or the workflow file itself changes; a newer run on the same Git reference cancels a running one. Its one job, \texttt{build}, on \texttt{ubuntu-latest} with a limit of 300 minutes, installs \tool{elan}{https://github.com/leanprover/elan} without a default toolchain, restores the directory \file{archytaszx/lean/.lake} from a cache keyed by the hashes of \file{lean-toolchain}, \file{lake-manifest.json} and \file{lakefile.toml} and of the library sources (any key with the same first part is accepted), runs \texttt{lake exe cache get} and \texttt{lake build ArchytasZX} in \file{archytaszx/lean} (printing the build wall time), and saves the cache in every case.
 
 \section{Tracing}\label{sec:dev-trace}
 
