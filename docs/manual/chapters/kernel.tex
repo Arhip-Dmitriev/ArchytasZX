@@ -1268,9 +1268,10 @@ Two records stand beside \py!Theorem! and are exported by \py!lean! as well.
 \begin{algorithm}[\texttt{restricted\_\allowbreak{}symbolic}]\label{alg:kernel-restricted-symbolic}
 The inner proof must be a \py!Symbolic! (\texttt{the restricted proof is not a normaliser proof}).
 \begin{enumerate}
-\item With \code!family!: put the header note \texttt{restricted to T: the family theorem,\allowbreak{} then its corollary at the clauses} on the source (\py!lean_restrict.header!, \cref{ch:lean-export}) and append the corollary at the clauses (\texttt{corollary(\allowbreak{}source,\allowbreak{} clauses,\allowbreak{} "main",\allowbreak{} \_\allowbreak{}var)}; a \py!RestrictUnsupported! refuses with \code!no corollary: E!); when the result is not diagram level, the concrete instance is appended by \py!_with_concrete! (\emph{Family and instance}, \cref{sec:kernel-lean-restricted}). The domain is the restriction's clauses.
+\item With \code!family!: append the corollary at the clauses to the source, with the header note \texttt{restricted to T: the family theorem,\allowbreak{} then its corollary at the clauses} (\texttt{corollary(\allowbreak{}source,\allowbreak{} clauses,\allowbreak{} "main",\allowbreak{} \_\allowbreak{}var,\allowbreak{} note)}, \cref{ch:lean-export}; a \py!RestrictUnsupported! refuses with \code!no corollary: E!); when the result is not diagram level, the concrete instance is appended by \py!_with_concrete! (\emph{Family and instance}, \cref{sec:kernel-lean-restricted}). The domain is the restriction's clauses.
 \item Otherwise the assumptions are the floors used. Try the shifted proof over the original diagrams (\py!_symbolic_shift!); with one, the header is the pair note followed by \code!; ! and the lifted note (\cref{sec:kernel-lean-restricted}). Without one, the header is the pair note followed by the \texttt{UNLINKED} note when a clause substitutes.
 \end{enumerate}
+Without \py!describe!, the result is kept for as long as the proof object lives, so that the kernel certificate and the Lean export of one proof build the source once.
 \end{algorithm}
 
 \begin{signature}

@@ -215,6 +215,14 @@ Name & Value and use \\
 \texttt{LIST\_\allowbreak{}SPLIT} & 4096; a node, summed-label, boundary-label or \texttt{labs} list with more
   entries is written as chunk definitions joined by \texttt{++} (\py!_split_list!). \\
 \texttt{LIST\_\allowbreak{}CHUNK} & 2048; the entries of one list chunk definition. \\
+\texttt{BRIDGE\_\allowbreak{}MIN} & 1024; a diagram literal with at least this many nodes is checked against its
+  network in parts (\cref{alg:lean-export-net-bridge-parts}). \\
+\texttt{BRIDGE\_\allowbreak{}RUN} & 2048; the nodes per theorem of such a check when the literal is one definition. \\
+\texttt{BATCH\_\allowbreak{}MIN} & 2048; a source with at least this many definitions and theorems is written in
+  runs (\py!batched!, \cref{sec:lean-export-net-file}). \\
+\texttt{BATCH\_\allowbreak{}RUN} & 200; the most definitions and theorems of one run. \\
+\texttt{READ\_\allowbreak{}CHUNK} & $2^{22}$; the characters read at a time from the temporary file of a drained
+  source. \\
 \texttt{DOC\_\allowbreak{}MAX} & 65536; a doc comment is cut after this many characters and ends in a
   space and an ellipsis (\py!_comment!). \\
 \texttt{\_\allowbreak{}PHASE\_\allowbreak{}TABLES\_\allowbreak{}MAX} & 4096; the most phase vectors the module-level cache
@@ -920,7 +928,11 @@ Diagrams of one structure share one network and name. Doc comments pass through
 
 \py!render(theorem)! returns \py!source(theorem.assumptions)!. \py!source(assumptions=(), lead="", imports="import ArchytasZX", drain=False)!
 assembles the file in this exact order; with \py!drain! the declarations are written through a
-temporary file and dropped from memory as they go, with the same text:
+temporary file and dropped from memory as they go, with the same text. \py!batched(source, least=None)!
+rewrites a finished source with at least \py!least! (default \py!BATCH_MIN!) definitions and theorems: every
+run of up to \py!BATCH_RUN! consecutive ones stands between \code!seq_cmds! and \code!end_seq!, which
+elaborate it as one command (\file{Batch}, \cref{ch:lean-core}), and its definitions become noncomputable.
+\py!export_symbolic! uses both. The order is:
 
 \begin{enumerate}
 \item When \py!original! is set, append \py!original_block()! to the declarations and clear
@@ -1569,7 +1581,8 @@ The signature is \py!diagram_literal(d, net, name, own=False, labs=None, bridge=
   With the plan (\textit{width}, \textit{bits}, \textit{wb}, $b$, \textit{table}) emit
   \code!def WB!$j$\code! : ℕ := 0x...!, \code!def LT!$j$\code! : ℕ := 0x...! (doc
   \code!D!$j$\code!'s dimension index at each label, !$b$\code! bits each.!),
-  \code!theorem D!$j$\code!_bd : DBridge.bridgeD ARGS = true := by decide +kernel!, and the two
+  \code!theorem D!$j$\code!_bd : DBridge.bridgeD ARGS = true! (by \code!decide +kernel!, or in parts by
+  \cref{alg:lean-export-net-bridge-parts}), and the two
   projections \code!D!$j$\code!_net : dexpr.toNet off = N!$j$ \code!:= (DBridge.bridgeD_ok ARGS D!$j$\code!_bd).2!
   and \code!D!$j$\code!_chk : dexpr.check L off = true := (... ).1!, with
   \code!ARGS = width bits b off WB!$j$\code! LT!$j$\code! dexpr N!$j$\code! L!; record the name in
@@ -1607,9 +1620,31 @@ The Python mirror of \lean!DBridge.bridgeD!; it returns
 \end{enumerate}
 \end{algorithm}
 
-The packed form makes the Lean check linear in the size of the diagram: \lean!bridgeD! decides by
-\lean!decide +kernel! that the literal's \lean!toNet! is the network and that its \lean!check!
+The packed form makes the Lean check linear in the size of the diagram: \lean!bridgeD! decides
+that the literal's \lean!toNet! is the network and that its \lean!check!
 holds, reading wires and label dimensions from two natural numbers instead of searching lists.
+
+\begin{algorithm}[\py!_bridge_decls!]\label{alg:lean-export-net-bridge-parts}
+A literal of fewer than \py!BRIDGE_MIN! nodes has the one theorem \code!D!$j$\code!_bd! by
+\code!decide +kernel!. A larger one has it by \lean!DBridge.bridgeR_ok! from these parts, each by
+\code!decide +kernel!:
+\begin{enumerate}
+\item \code!D!$j$\code!_bh!, the node ids in increasing order, the counts and the boundary (\lean!DBridge.bridgeH!);
+  \code!D!$j$\code!_bk!, every end's position below \textit{width} and key below
+  $2^{\textit{bits}}$; \code!D!$j$\code!_bc!, as many legs as ends; \code!D!$j$\code!_bl!, the label
+  table (\lean!DBridge.labsOK!); \code!D!$j$\code!_bi!, the summed labels.
+\item \code!D!$j$\code!_bw!, the packed wires. With more than \py!LIST_SPLIT! wires, each wire chunk
+  \code!D!$j$\code!w_!$c$ has its own packed number \code!WB!$j$\code!_!$c$ and theorem
+  \code!D!$j$\code!_bw!$c$ (\lean!DBridge.PackOK!), joined by \lean!PackOK.cat! and
+  \lean!PackOK.eq!.
+\item The nodes. With more than \py!LIST_SPLIT! nodes, one theorem
+  \code!D!$j$\code!_bn!$c$ (\lean!DBridge.RunOK!) per node chunk, joined by \lean!RunOK.cat!; otherwise
+  one theorem per run of \py!BRIDGE_RUN! nodes, joined by \lean!DBridge.all_run! and
+  \lean!DBridge.all_drop!.
+\end{enumerate}
+The chunk forms are used when the diagram expression is the literal itself; one that reads its
+dimensions through \lean!dimIds! takes the unchunked forms.
+\end{algorithm}
 
 \subsection{The diagram theorem}\label{sec:lean-export-net-diagram-theorem}
 
