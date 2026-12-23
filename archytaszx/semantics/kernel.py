@@ -2637,8 +2637,11 @@ def _lean(
         cucc = _cucc_net(theorem.lhs, theorem.rhs, name)
         if cucc is not None:
             return cucc
+        late = False
         try:
-            return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
+            return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe, brief=True)
+        except lean_sym.Expansion:
+            late = True
         except (lean_net.NetUnsupported, ScalarUnsupported):
             pass
         try:
@@ -2648,6 +2651,11 @@ def _lean(
         path = _path_sum_export(theorem, name) if source is None else None
         if path is not None:
             return path
+        if late:
+            try:
+                return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
+            except (lean_net.NetUnsupported, ScalarUnsupported):
+                pass
         boxed = free_mult_symbols(theorem.lhs) & free_mult_symbols(theorem.rhs)
         family = (
             lean_adder.export_family(theorem.lhs, theorem.rhs, theorem.variables, name)
@@ -2907,7 +2915,8 @@ def _path_sum_export(theorem: Theorem, name: str) -> str | None:
 
 def _semantic_pair(x: Diagram, y: Diagram, diagrams: bool = False) -> str | None:
     """Lean source whose theorem ``main`` proves ``x`` and ``y`` equal over their networks: the
-    normaliser of symbolic sums, else the qubit or odd-prime path-sum network proof, with
+    normaliser of symbolic sums, else the qubit or odd-prime path-sum network proof, else the
+    normaliser's pass left out by ``brief``, with
     ``diagrams`` ending in ``main_diagrams`` over the diagrams; None when none applies."""
     from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics.lean_pathsum import export_net, export_qudit_net
@@ -2916,15 +2925,23 @@ def _semantic_pair(x: Diagram, y: Diagram, diagrams: bool = False) -> str | None
     if first is not None:
         return first
     builders: tuple[Callable[[], str], ...] = (
-        lambda: lean_sym.export_symbolic(x, y, "main"),
+        lambda: lean_sym.export_symbolic(x, y, "main", brief=True),
         lambda: export_net(x, y, diagrams=diagrams),
         lambda: export_qudit_net(x, y, diagrams=diagrams),
     )
+    late = False
     for build in builders:
         try:
             return build()
+        except lean_sym.Expansion:
+            late = True
         except (lean_net.NetUnsupported, ScalarUnsupported, PathSumError, ValueError):
             continue
+    if late:
+        try:
+            return lean_sym.export_symbolic(x, y, "main")
+        except (lean_net.NetUnsupported, ScalarUnsupported, PathSumError, ValueError):
+            pass
     return None
 
 

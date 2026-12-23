@@ -92,7 +92,7 @@ the identity)."""
 TR_BLOCK_L = 4
 """TR_BLOCK on the rule-19 route (:func:`rx_cert_l`)."""
 NORM_TERMS = 1 << 14
-"""The most terms :func:`sym_check` multiplies out in the unnormalised translation."""
+"""The most terms :func:`sym_check` multiplies out in the unnormalised translations."""
 
 
 MCT_POWER_THRESHOLD = 256
@@ -3488,11 +3488,13 @@ def _dg_free(
     """Rounds on every term: :func:`_dg_sum_step` or :func:`_dg_free_step` on each, ``nf``,
     then a sum-free term's mod-2 root of unity split into its two parity cases (``phsplit``),
     else every term split on a new bit monomial of a parity delta (``split``); at most
-    DG_FREE rounds."""
+    DG_FREE rounds, ended once ``steps`` exceeds DG_MAX_STEPS."""
     used: set[IPoly] = set()
     for _ in range(DG_FREE):
         moved = False
         for k in range(len(cur)):
+            if len(steps) > DG_MAX_STEPS:
+                return cur
             if not sums_ok(r, cur[k][1]):
                 continue
             for _ in range(DG_ROUNDS):
@@ -3568,11 +3570,15 @@ def _dg_free(
 def _dg_cert(
     fl: Sequence[int], e: Sequence[STm], r: Sequence[tuple[int, DMon]], passes: int
 ) -> DgCert | None:
+    """One try of :func:`dg_cert`; with ``passes`` above 1, None once the steps exceed
+    DG_MAX_STEPS."""
     steps: list[DgStep] = []
     cur = list(e)
     for _ in range(passes):
         moved = False
         for k in range(len(cur)):
+            if passes > 1 and len(steps) > DG_MAX_STEPS:
+                return None
             for _ in range(DG_ROUNDS):
                 if not sums_ok(r, cur[k][1]):
                     break
@@ -3590,6 +3596,8 @@ def _dg_cert(
             break
     if passes > 1:
         cur = _dg_free(fl, r, cur, steps)
+        if len(steps) > DG_MAX_STEPS:
+            return None
     for k in range(len(cur)):
         for _ in range(DG_ROUNDS):
             if not sums_ok(r, cur[k][1]):
@@ -4259,6 +4267,20 @@ def lab_dm(dt: Callable[[int], DMon], labs: dict[int, int], lab: int) -> DMon:
     return dt(labs.get(lab, 0))
 
 
+def _product_terms(
+    dt: Callable[[int], DMon],
+    pt: Callable[[int], Sequence[tuple[int, CMon]]],
+    nodes: Sequence[Node],
+    internal: Sequence[int],
+) -> int:
+    """The term count of :func:`tr_net_id` on ``nodes``, of :func:`tr_net_k` under ``_FOLD``: the
+    product of each node's count, a folded block counting one."""
+    if not _FOLD:
+        return _full_terms(dt, pt, nodes)
+    steps = fold_steps(dt, pt, nodes, internal)
+    return _full_terms(dt, pt, [nodes[i] for i, _, _, got in steps if got is None])
+
+
 def tr_net(
     fl: Sequence[int],
     dt: Callable[[int], DMon],
@@ -4369,6 +4391,8 @@ def sym_check(
     if not (ex_const(s0) and ex_const(s1)):
         return False
     if rx is not None:
+        if max(_product_terms(dt, pt, n[0], n[1]) for n in (n0, n1)) > NORM_TERMS:
+            return False
         trx = tr_net_k if _FOLD else tr_net_id
         a0 = trx(dt, pt, labs, n0[0], n0[1])
         a1 = trx(dt, pt, labs, n1[0], n1[1])
@@ -5150,6 +5174,10 @@ def mct_run_hl(src: str, n: int) -> str:
     return src.replace("RUN", str(run))
 
 
+class Expansion(NetUnsupported):
+    """A product of more than ``NORM_TERMS`` terms left to the compact check's normalising pass."""
+
+
 class _SymExport:
     """The tables, networks and proof of one symbolic export."""
 
@@ -5157,6 +5185,7 @@ class _SymExport:
     cp_forms: dict[int, str]
     rx: list[RxCert]
     fold: bool = False
+    brief: bool = False
 
     def __init__(
         self,
@@ -5538,7 +5567,8 @@ class _SymExport:
 
     def _compact_run(self, args: tuple[Any, ...]) -> bool:
         """The folded, then the plain :func:`sym_check` of :meth:`compact_check`, then the plain
-        one with the step certificate (``dg``)."""
+        one with the step certificate (``dg``); :class:`Expansion` before the plain ones when
+        ``brief`` is set and the product exceeds ``NORM_TERMS`` terms."""
         fl, dtf, ptf, labs, ix, n0, n1, s0, s1 = args
         global _FOLD
         if any(
@@ -5554,6 +5584,8 @@ class _SymExport:
             finally:
                 _FOLD = False
             self.rx = []
+        if self.brief and max(_full_terms(dtf, ptf, n[0]) for n in (n0, n1)) > NORM_TERMS:
+            raise Expansion(f"the unnormalised product exceeds {NORM_TERMS} terms")
         if sym_check(fl, dtf, ptf, labs, ix, n0, n1, s0, s1, None, None, self.rx):
             return True
         self.rx, self.dg = [], []
@@ -8196,20 +8228,27 @@ def export_symbolic(
     shift: tuple[str, int] | None = None,
     original: tuple[dict[str, int], list[tuple[Diagram, Diagram]]] | None = None,
     fixed: Sequence[tuple[str, int] | tuple[str, int, bool]] | None = None,
+    brief: bool = False,
 ) -> str:
     """Lean 4 source proving ``left = right`` for every value of the dimensions and phases by
     the verified normaliser, at ``n + c`` for every ``n`` when ``shift`` is ``(n, c)``, at
     each clause ``(n, c, at)`` of ``fixed`` (``n = c`` when ``at``, else ``n + c``); with
     ``original``, restated over the original diagrams as in
     :func:`~archytaszx.semantics.lean_net.export`;
-    :class:`NetUnsupported` when the normaliser does not reach it."""
+    :class:`NetUnsupported` when the normaliser does not reach it, with ``brief`` its subclass
+    :class:`Expansion` in place of the compact check's normalising pass on a product of more
+    than ``NORM_TERMS`` terms."""
     from archytaszx.semantics.decide import dimension_floors
 
     floors = floors if floors is not None else dimension_floors(left, right)
     _clear_caches(memos=True)
     try:
         try:
-            return _export_symbolic(left, right, name, describe, floors, shift, original, fixed)
+            return _export_symbolic(
+                left, right, name, describe, floors, shift, original, fixed, brief=brief
+            )
+        except Expansion:
+            raise
         except NetUnsupported:
             if not any(isinstance(x, sp.exp) for d in (left, right) for x in _scalar_parts(d)):
                 raise
@@ -8292,6 +8331,7 @@ def _export_symbolic(
     original: tuple[dict[str, int], list[tuple[Diagram, Diagram]]] | None,
     fixed: Sequence[tuple[str, int] | tuple[str, int, bool]] | None,
     roots: bool = False,
+    brief: bool = False,
 ) -> str:
     """:func:`export_symbolic` with ``floors`` given; with ``roots``, scalar roots of unity of
     symbolic order as constant phase factors (:meth:`_SymExport.with_roots`)."""
@@ -8305,6 +8345,7 @@ def _export_symbolic(
         if key is not None and key in memo:
             raise NetUnsupported(memo[key])
     ex = _SymExport(left, right, describe, floors, roots)
+    ex.brief = brief
     ex.shift = shift
     ex.fixed = fixed
     ex.out.original = original
@@ -8319,6 +8360,8 @@ def _export_symbolic(
         try:
             ok = ex.check()
             why = getattr(ex, "why", "the normal forms of the two networks differ")
+        except Expansion:
+            raise
         except (NetUnsupported, ScalarUnsupported) as exc:
             if memo is not None and key is not None:
                 memo[key] = str(exc)

@@ -4,6 +4,10 @@ Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.PathSumW
 import ArchytasZX.PathSumChain
+import ArchytasZX.PathSumPins
+import ArchytasZX.PathSumHalf
+import ArchytasZX.PathSumTab
+import ArchytasZX.DiagramBridge
 
 /-!
 # Legless and weighted spiders as fragments

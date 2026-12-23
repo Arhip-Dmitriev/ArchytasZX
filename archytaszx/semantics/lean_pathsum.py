@@ -472,14 +472,56 @@ def _export_parity_proof(raw_l: PathSum, raw_r: PathSum, held: _LiftRaises, name
     return "\n".join(lines)
 
 
+def _directed(raw: PathSum, known: frozenset[int]) -> PathSum:
+    """``raw`` reduced with [HH] first on each variable whose quotient reads ``known`` and one
+    path variable, that variable the pivot."""
+    from archytaszx.algebra.pathsum import f2_substitute
+
+    out = raw.copy()
+    moved = True
+    while moved:
+        moved = False
+        terms: dict[int, list[tuple[frozenset[int], Fraction]]] = {}
+        for mono, c in out.phase.terms.items():
+            for v in mono:
+                terms.setdefault(v, []).append((mono, c))
+        for y in sorted(out.path):
+            found = terms.get(y, [])
+            if not found or any(c != Fraction(1, 2) for _m, c in found):
+                continue
+            q = frozenset(mono - {y} for mono, _c in found)
+            free = {v for mono in q for v in mono} - known
+            if len(free) != 1:
+                continue
+            (z,) = free
+            if z not in out.path or [mono for mono in q if z in mono] != [frozenset({z})]:
+                continue
+            value = frozenset(q - {frozenset({z})})
+            for mono, _c in found:
+                del out.phase.terms[mono]
+            out.phase.substitute(z, value)
+            out.constraints = [f2_substitute(c, z, value) for c in out.constraints]
+            out.path -= {y, z}
+            out.sqrt2 += 2
+            out.trace.append(Step("hh_pivot", y, z, value))
+            moved = True
+            break
+    return reduce(out)
+
+
 def _plan(
-    raw_l: PathSum, raw_r: PathSum, m_min: int = 1, support: bool = False
+    raw_l: PathSum,
+    raw_r: PathSum,
+    m_min: int = 1,
+    support: bool = False,
+    ends: Sequence[frozenset[int]] = (),
 ) -> tuple[PathSum, PathSum, list[int], bool, int, list[str], list[str]]:
     """Both reduced sums, the canonical pivots, whether Boolean elimination is needed, the
     phase modulus M (a multiple of ``m_min``) and each side's PSem.Step list; raises
     :class:`PathSumUnsupported` when the sums do not reduce to one canonical form, or their
     Boolean eliminations differ or leave a support other than 1 (a support shared by both
-    sides allowed when ``support``)."""
+    sides allowed when ``support``). When Boolean elimination is needed, the first of ``ends``
+    whose :func:`_directed` reductions do without it is taken instead."""
     if raw_l.amps or raw_r.amps:
         raise PathSumUnsupported("export_proof has no amplitude atoms")
     red_l, red_r = reduce(raw_l), reduce(raw_r)
@@ -498,6 +540,17 @@ def _plan(
     from archytaszx.algebra.pathsum import boolean_eliminate, eliminate
 
     boolean = any(eliminate(red.constraints, red.boundary) is None for red in (red_l, red_r))
+    for known in ends if boolean else ():
+        try:
+            dir_l, dir_r = _directed(raw_l, known), _directed(raw_r, known)
+            if any(eliminate(x.constraints, x.boundary) is None for x in (dir_l, dir_r)):
+                continue
+            can_l, can_r = canonical(dir_l), canonical(dir_r)
+        except PathSumUnsupported:
+            continue
+        if can_l is not None and can_r is not None and can_l.same(can_r):
+            red_l, red_r, boolean = dir_l, dir_r, False
+            break
     if boolean:
         rows_l, g_l = boolean_eliminate(red_l.constraints, red_l.boundary)
         rows_r, g_r = boolean_eliminate(red_r.constraints, red_r.boundary)
@@ -1029,6 +1082,8 @@ PIN_OFFSET = 1 << 20
 QPIN_OFFSET = 1 << 18
 """The first label of a summed wire on Z_p whose class variable is taken."""
 
+TAB_BITS = 6
+"""The fewest digits of a node whose phase table is checked by one transform (``polyTab``)."""
 DENSE_MAX = 1 << 20
 """The most entries of one phase table a qubit network export writes as a list literal."""
 
@@ -1100,6 +1155,187 @@ class _NetSide:
     held0: list[int] = field(default_factory=list)
     cur0: list[int] = field(default_factory=list)
     wpins: list[tuple[int, Any]] = field(default_factory=list)
+    table: str = ""
+    batch: list[tuple[list[int], list[tuple[int, int]]]] = field(default_factory=list)
+
+
+BATCH_MIN = 16
+"""The fewest variables a side's first :func:`_batch` round sums together."""
+
+BATCH_NEXT = 8
+"""The fewest variables a later :func:`_batch` round sums together."""
+
+
+def _batch(raw: PathSum) -> tuple[list[tuple[list[int], list[tuple[int, int]]]], PathSum]:
+    """Rounds of variables summed together, each reading exactly ``[y z] + [y w]`` at half
+    coefficients, with the renaming of each round as edges (variable, parent) from the root of
+    its class; and the path sum after them. No round when the first is below BATCH_MIN."""
+    from archytaszx.algebra.pathsum import f2_add
+
+    rounds: list[tuple[list[int], list[tuple[int, int]]]] = []
+    if raw.amps:
+        return rounds, raw
+    out = raw
+    while True:
+        terms: dict[int, list[tuple[frozenset[int], Fraction]]] = {}
+        for mono, c in out.phase.terms.items():
+            for v in mono:
+                terms.setdefault(v, []).append((mono, c))
+        held = {v for q in out.constraints for mono in q for v in mono}
+        root: dict[int, int] = {}
+
+        def find(x: int, root: dict[int, int] = root) -> int:
+            while x in root:
+                x = root[x]
+            return x
+
+        ys: list[int] = []
+        ends: set[int] = set()
+        near: dict[int, list[int]] = {}
+        for y in sorted(out.path):
+            found = terms.get(y, [])
+            if y in held or y in ends or len(found) != 2:
+                continue
+            if any(len(mono) != 2 or c != Fraction(1, 2) for mono, c in found):
+                continue
+            z, w = sorted(v for mono, _c in found for v in mono if v != y)
+            a, b = find(z), find(w)
+            if z in ys or w in ys or a == b or (a not in out.path and b not in out.path):
+                continue
+            if b not in out.path:
+                a, b = b, a
+            root[b] = a
+            ys.append(y)
+            ends |= {z, w}
+            near.setdefault(z, []).append(w)
+            near.setdefault(w, []).append(z)
+        if len(ys) < (BATCH_NEXT if rounds else BATCH_MIN):
+            return rounds, out
+        edges: list[tuple[int, int]] = []
+        seen = {find(x) for x in near}
+        queue = sorted(seen)
+        while queue:
+            x = queue.pop(0)
+            for z in near[x]:
+                if z not in seen:
+                    seen.add(z)
+                    edges.append((z, x))
+                    queue.append(z)
+        gone = set(ys)
+        nxt = out.copy()
+        nxt.phase.terms = {}
+        for mono, c in out.phase.terms.items():
+            if not mono & gone:
+                nxt.phase.add(frozenset(find(v) for v in mono), c)
+        cons = []
+        for q in out.constraints:
+            new: frozenset[frozenset[int]] = frozenset()
+            for mono in q:
+                new = f2_add(new, frozenset({frozenset(find(v) for v in mono)}))
+            cons.append(new)
+        nxt.constraints = [q for q in cons if q]
+        nxt.path = out.path - gone - {x for x, _p in edges}
+        nxt.sqrt2 += 2 * len(ys)
+        rounds.append((ys, edges))
+        out = nxt
+
+
+PIN_TABLE = 64
+"""The most pin steps a side replays one at a time; more are substituted together (``pinsS``)."""
+
+
+def _pin_table(pins: Sequence[tuple[int, int]], flat: bool = False) -> str:
+    """The ``RenT`` search tree of ``pins`` (variable, parent): each variable with the root of
+    its parent chain and its depth, with ``flat`` its parent and 1."""
+    parent = dict(pins)
+    found: dict[int, tuple[int, int]] = {x: (p, 1) for x, p in pins} if flat else {}
+    for x in () if flat else parent:
+        chain = []
+        y = x
+        while y in parent and y not in found:
+            chain.append(y)
+            y = parent[y]
+        root, rank = found.get(y, (y, 0))
+        for z in reversed(chain):
+            rank += 1
+            found[z] = (root, rank)
+    rows = [(x, *found[x]) for x in sorted(found)]
+
+    def tree(lo: int, hi: int) -> str:
+        if lo >= hi:
+            return ".leaf"
+        k = (lo + hi) // 2
+        x, root, rank = rows[k]
+        return f"(.node {tree(lo, k)} {x} {root} {rank} {tree(k + 1, hi)})"
+
+    return tree(0, len(rows))
+
+
+def _net_data(tag: str) -> str:
+    """The path sum of side ``tag``'s network."""
+    return f"(netDataD dig{tag} N{tag} (ps{tag}.map Prod.snd))"
+
+
+def _batched(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]:
+    """:func:`_start` followed by the side's :func:`_batch` rounds, each on the normal form of
+    the sum before it: the lines, with ``start<tag>`` carrying the value over all of them."""
+    lines, data, rewrites = _start(tag, side, m)
+    if not side.batch:
+        return lines, data, rewrites
+    first, simps = _net_data(tag), []
+    for k, (ys, edges) in enumerate(side.batch):
+        run, half, pin = f"run{k}{tag}", f"half{k}{tag}", f"tie{k}{tag}"
+        steps = ", ".join(side.steps) if k == 0 else ".norm"
+        lines += [
+            f"def steps{k}{tag} : List Step := [{steps}]",
+            "",
+            CHAIN_OPTION,
+            f"run_chain {run} {m} steps{k}{tag} {data} {RUN_BLOCK}",
+            "",
+            f"def {half} : RenT := {_pin_table([(y, y) for y in ys], flat=True)}",
+            f"def {pin} : RenT := {_pin_table(edges)}",
+            "",
+            (
+                f"theorem {half}_ok : (hhsOK {m} {half} {run} && "
+                f"pinsOK {pin} (hhsS {half} {run})) = true := by decide +kernel"
+            ),
+            f"theorem {half}_len : {half}.keys.length = {len(ys)} := by decide +kernel",
+            "",
+        ]
+        rewrites += [
+            f"run_sound {m} (by norm_num) steps{k}{tag} {data} _ _ {run}_ok, {run}_eq",
+            f"hhs_sound {m} _ {half} {run} _ (Bool.and_eq_true_iff.1 {half}_ok).1, {half}_len",
+            f"pins_sound {m} _ {pin} (hhsS {half} {run}) _ (Bool.and_eq_true_iff.1 {half}_ok).2",
+        ]
+        simps.append(f"steps{k}{tag}")
+        data = f"(pinsS {pin} (hhsS {half} {run}))"
+    total = 2 ** sum(len(ys) for ys, _e in side.batch)
+    lines += [
+        f"theorem start{tag} (c : ℂ) (σ : ℕ → ZMod 2) :",
+        f"    PSem.val {m} c {first} σ = PSem.val {m} (({total} : ℂ) * c) {data} σ := by",
+        f"  rw [{(chr(10) + '    ').join(w + ',' for w in rewrites).rstrip(',')}]",
+        "  congr 1",
+        f"  simp only [{', '.join(simps)}, facs, fac]",
+        "  ring",
+        "",
+    ]
+    return lines, data, [f"start{tag}"]
+
+
+def _start(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]:
+    """The path sum side ``tag``'s steps run on, the lines defining its pin table and the
+    rewrites from the network's sum to it."""
+    data = _net_data(tag)
+    if not side.table:
+        return [], data, []
+    lines = [
+        f"def pins{tag} : RenT := {side.table}",
+        "",
+        f"theorem pins{tag}_ok : pinsOK pins{tag} {data} = true := by decide +kernel",
+        "",
+    ]
+    rewrite = f"pins_sound {m} _ pins{tag} {data} _ pins{tag}_ok"
+    return lines, f"(pinsS pins{tag} {data})", [rewrite]
 
 
 def _net_side(
@@ -1332,6 +1568,7 @@ def _net_side(
                 phases.append(vec)
                 ph = len(phases)
         ts_text = f"({ts if ph else []} : List ℕ)"
+        tab = DK if k < TAB_BITS else f"(tableOK_of_tab _ _ _ _ {DK} {DK} {DK})"
         nodes.append(f"⟨{kind}{'W' if weighted else ''}, {os_}, {is_}, {k}, {ph}⟩")
         if kind == ".Z" and legs:
             frag = f"zFragD digL {as_} {legs} {poly}"
@@ -1344,7 +1581,7 @@ def _net_side(
                 proof = (
                     f"z_frag_dig {common} {k} rfl {DK} {DK} {as_} rfl {DK} "
                     f"{legs[0]} {DK} {m} (by norm_num) {poly} {ts_text} (fun v => rfl) "
-                    f"{DK} {DK} {DK}"
+                    f"{tab} {DK} {DK}"
                 )
         else:
             frag = f"xFragD {m} {1 << k} {k} digL {poly} {ys} {os_} {is_}"
@@ -1358,7 +1595,7 @@ def _net_side(
                 proof = (
                     f"x_frag_dig {common} {k} rfl {DK} {DK} {ys} rfl {DK} "
                     f"{DK} {m} {1 << k} {m >> k} (by norm_num) (by norm_num) (by norm_num) "
-                    f"{poly} {ts_text} (fun v => rfl) {DK} {DK}"
+                    f"{poly} {ts_text} (fun v => rfl) {tab} {DK}"
                 )
             k_inv += k * len(legs)
         if legless:
@@ -1459,11 +1696,11 @@ def _net_side(
         )
         return side, raw
     steps: list[str] = []
-    for x in reversed(reached):
-        if x < PIN_OFFSET:
-            continue
+    pairs = [(x, parent[x]) for x in reversed(reached) if x >= PIN_OFFSET]
+    for x, p in pairs:
         cur.remove(x)
-        steps += [f".front {x}", f".pin [[{parent[x]}]]"]
+        if len(pairs) <= PIN_TABLE:
+            steps += [f".front {x}", f".pin [[{p}]]"]
     steps.append(".norm")
     for x, value in lay["wpins"]:
         cur.remove(x)
@@ -1489,6 +1726,7 @@ def _net_side(
         steps,
         _const_model(c, kc),
         weights,
+        table=_pin_table(pairs) if len(pairs) > PIN_TABLE else "",
     )
     return side, raw
 
@@ -1827,8 +2065,9 @@ def _zero_body(
     for tag, side, steps in (("L", side_l, plan.steps[0]), ("R", side_r, plan.steps[1])):
         if steps is None:
             continue
-        data = f"(netDataD dig{tag} N{tag} (ps{tag}.map Prod.snd))"
+        table, data, pinned = _start(tag, side, m)
         lines += [
+            *table,
             f"def steps{tag} : List Step := [{', '.join([*side.steps, *steps])}]",
             "",
             CHAIN_OPTION,
@@ -1836,6 +2075,7 @@ def _zero_body(
             "",
         ]
         rws += [
+            *pinned,
             f"run_sound {m} (by norm_num) steps{tag} {data} _ _ run{tag}_ok, run{tag}_eq",
             f"PSem.val_of_zeroOK {m} _ run{tag} _ (by decide +kernel)",
         ]
@@ -1858,6 +2098,14 @@ def _zero_body(
     )
 
 
+def _ends(diagram: Diagram, boundary: Sequence[int]) -> list[frozenset[int]]:
+    """The input digits and the output digits of ``boundary``."""
+    from archytaszx.semantics.pathsum_diagram import _bits
+
+    cut = sum(_bits(diagram, ref) for ref in diagram.boundary_outputs)
+    return [frozenset(boundary[cut:]), frozenset(boundary[:cut])]
+
+
 def net_body(
     left: Diagram,
     right: Diagram,
@@ -1866,13 +2114,16 @@ def net_body(
     m_min: int = 1,
     coefs: dict[int, str] | None = None,
     prefer: Mapping[Any, int] | None = None,
+    batch: bool = False,
 ) -> NetBody:
     """The lines proving ``Equal E sL NL sR NR`` for the networks of two diagrams of Z, X, F, B
     and S nodes on dimensions 2^k and W nodes on dimension 2, their phase vectors appended to
     ``phases`` (the left side's nodes in ``prefer`` on those phase indices, see
     :func:`_net_side`), phases over a multiple of ``m_min`` (see :func:`export_net`), each side
-    zero by its scalar or by a constraint 1 = 0 included; raises :class:`PathSumUnsupported`
-    outside that class or when the sums do not reduce to one canonical form."""
+    zero by its scalar or by a constraint 1 = 0 included, with ``batch`` each side's
+    :func:`_batch` rounds before its steps (none when the sums after them do not reduce to one
+    canonical form); raises :class:`PathSumUnsupported` outside that class or when the sums do
+    not reduce to one canonical form."""
     from archytaszx.semantics.lean_scalar import Inv, Om, Rt
 
     raw_l, raw_r = from_diagram(left, w_nodes=True), from_diagram(right, w_nodes=True)
@@ -1882,15 +2133,20 @@ def net_body(
         raise PathSumUnsupported("the boundaries differ")
     m_min = math.lcm(m_min, _table_modulus(left), _table_modulus(right))
     parity: tuple[int, list[int]] | None = None
+    (batch_l, raw_l), (batch_r, raw_r) = (
+        _batch(raw) if batch else ([], raw) for raw in (raw_l, raw_r)
+    )
     try:
         try:
             red_l, red_r, _order, boolean, m, steps_l, steps_r = _plan(
-                raw_l, raw_r, m_min, support=True
+                raw_l, raw_r, m_min, support=True, ends=_ends(left, raw_l.boundary)
             )
         except _LiftRaises as held:
             m, k_p, order_p, steps_l, steps_r = _parity_plan(raw_l, raw_r, held, m_min)
             red_l, red_r, boolean, parity = held.red_l, held.red_r, False, (k_p, order_p)
     except PathSumUnsupported:
+        if batch_l or batch_r:
+            return net_body(left, right, name, phases, m_min, coefs, prefer)
         zero = _zero_plan(left, right, m_min)
         if zero is None:
             raise
@@ -1901,8 +2157,14 @@ def net_body(
         side_r.k_of[i] for i in range(side_r.boundary)
     ]:
         raise PathSumUnsupported("the boundary ports carry different dimensions")
-    side_l.steps += steps_l
-    side_r.steps += steps_r
+    side_l.batch, side_r.batch = batch_l, batch_r
+    tab_l, d_l, pin_l = _batched("L", side_l, m)
+    tab_r, d_r, pin_r = _batched("R", side_r, m)
+    for side, raw, steps in ((side_l, raw_l, steps_l), (side_r, raw_r, steps_r)):
+        if side.batch:
+            side.steps = [".norm", *([f".perm {sorted(raw.path)}"] if raw.path else [])]
+        side.steps += steps
+    b_l, b_r = (2 ** sum(len(ys) for ys, _e in side.batch) for side in (side_l, side_r))
     f_l, f_r = _fac_model(side_l.steps, m), _fac_model(side_r.steps, m)
     if parity is None:
         k_l, k_r = _const_turn(red_l, m, boolean), _const_turn(red_r, m, boolean)
@@ -1922,29 +2184,27 @@ def net_body(
     sc = _scalars()
     s_l, s_r = sc.text(side_l.scalar), sc.text(side_r.scalar)
     w_l, w_r = sp.Mul(*side_l.weights), sp.Mul(*side_r.weights)
-    lhs = f_l * side_l.scalar * w_l * Inv(Rt(2)) ** side_l.sqrt2_inv * Om(m) ** k_l
-    rhs = f_r * side_r.scalar * w_r * Inv(Rt(2)) ** side_r.sqrt2_inv * Om(m) ** k_r
+    lhs = f_l * b_l * side_l.scalar * w_l * Inv(Rt(2)) ** side_l.sqrt2_inv * Om(m) ** k_l
+    rhs = f_r * b_r * side_r.scalar * w_r * Inv(Rt(2)) ** side_r.sqrt2_inv * Om(m) ** k_r
     proof = sc.prove(lhs, rhs)
     bnd = list(range(side_l.bnd_vars))
-    d_l = "(netDataD digL NL (psL.map Prod.snd))"
-    d_r = "(netDataD digR NR (psR.map Prod.snd))"
+    c_l = f"({s_l}) * ({_weights_text(side_l)}(rt 2)⁻¹ ^ {side_l.sqrt2_inv})"
+    c_r = f"({s_r}) * ({_weights_text(side_r)}(rt 2)⁻¹ ^ {side_r.sqrt2_inv})"
+    c_l = f"({b_l} : ℂ) * ({c_l})" if side_l.batch else c_l
+    c_r = f"({b_r} : ℂ) * ({c_r})" if side_r.batch else c_r
     turn_r = "" if parity is not None else f" * om {m} ^ {k_r}"
     lines = [
         *_net_lines("L", side_l, m),
         *_net_lines("R", side_r, m),
+        *tab_l,
+        *tab_r,
         f"def stepsL : List Step := [{', '.join(side_l.steps)}]",
         f"def stepsR : List Step := [{', '.join(side_r.steps)}]",
         "",
         *_fac_lines("L", side_l.steps, m, sc.text(f_l)),
         *_fac_lines("R", side_r.steps, m, sc.text(f_r)),
-        (
-            f"theorem consts : ({sc.text(f_l)}) * (({s_l}) * ({_weights_text(side_l)}"
-            f"(rt 2)⁻¹ ^ {side_l.sqrt2_inv})) * om {m} ^ {k_l} ="
-        ),
-        (
-            f"    ({sc.text(f_r)}) * (({s_r}) * ({_weights_text(side_r)}"
-            f"(rt 2)⁻¹ ^ {side_r.sqrt2_inv})){turn_r} := by"
-        ),
+        f"theorem consts : ({sc.text(f_l)}) * ({c_l}) * om {m} ^ {k_l} =",
+        f"    ({sc.text(f_r)}) * ({c_r}){turn_r} := by",
         f"  have key : ({sc.text(lhs)} : ℂ) = {sc.text(rhs)} :=",
         *("    " + ln for ln in proof.splitlines()),
         "  linear_combination key",
@@ -1955,6 +2215,7 @@ def net_body(
         "  apply equal_psd2 _ _ netL netR rfl",
         "  intro σ",
         "  rw [cL, cR, ← val_smul, ← val_smul,",
+        *(f"    {w}," for w in (*pin_l, *pin_r)),
         f"    run_sound {m} (by norm_num) stepsL {d_l} _ _ runL_ok, runL_eq,",
         f"    run_sound {m} (by norm_num) stepsR {d_r} _ _ runR_ok, runR_eq,",
         f"    val_agree {m} _ runL {bnd} _ _ (by decide +kernel) (by decide +kernel)",
@@ -2001,6 +2262,10 @@ def _swap(src: Sequence[int], dst: Sequence[int]) -> list[tuple[int, int]]:
     return sorted(f.items())
 
 
+BRIDGE_WIRES = 128
+"""Diagrams of at least this many wires are tied to their network by ``DBridge.bridgeD``."""
+
+
 def literal(
     tag: str,
     diagram: Diagram,
@@ -2010,15 +2275,18 @@ def literal(
     label0: int,
     labs: str = "labs",
     bnd_labels: Sequence[int] | None = None,
+    table: Mapping[int, int] | None = None,
 ) -> Literal | None:
     """The Lean ``Diagram`` ``D<tag>`` of ``diagram``, each node's kind, dimension and phase
     indices those of its network node in ``nodes`` (sorted node order, boundary port ``i`` the
     label ``bnd_labels[i]``, ``i`` when None, wire ``j`` the label ``summed[j]`` in sorted wire
     order) and each leg's dimension index ``dim_of`` at its label (0 when None), with
     ``D<tag>_chk`` against ``labs`` and, when the boundary labels are the slots and ``summed`` is
-    consecutive, ``D<tag>_net : D<tag>.toNet off = N<tag>``; None when the network does not label
-    the ports that way."""
+    consecutive, ``D<tag>_net : D<tag>.toNet off = N<tag>``, both from ``DBridge.bridgeD`` when
+    ``table`` (the entries of ``labs``) is given and the diagram has at least BRIDGE_WIRES wires;
+    None when the network does not label the ports that way."""
     from archytaszx.diagram.graph import Direction, PortRef
+    from archytaszx.semantics.lean_net import LNet, LNode, _bridge_decls, _bridge_plan
 
     wires = sorted(diagram.wires, key=lambda w: w.sort_key())
     if diagram.bang_boxes or len(diagram.nodes) != len(nodes) or len(wires) != len(summed):
@@ -2045,6 +2313,7 @@ def literal(
         return 0 if dim_of is None else dim_of.get(lab)
 
     out = []
+    net_nodes, legs = [], []
     for nid, text in zip(sorted(diagram.nodes), nodes, strict=True):
         m = _NODE.fullmatch(text)
         if m is None:
@@ -2057,6 +2326,8 @@ def literal(
         if outs != want_o or ins != want_i or None in o_dims + i_dims:
             return None
         out.append(f"⟨{int(nid)}, {m.group(1)}, {m.group(4)}, {m.group(5)}, {o_dims}, {i_dims}⟩")
+        net_nodes.append(LNode(m.group(1), tuple(outs), tuple(ins), int(m[4]), int(m[5])))
+        legs.append(([x or 0 for x in o_dims], [x or 0 for x in i_dims]))
     links = [f"({port(w.a)}, {port(w.b)})" for w in wires]
     d = f"D{tag}"
     lines = [
@@ -2068,10 +2339,37 @@ def literal(
         f"    ins := [{', '.join(map(port, diagram.boundary_inputs))}] }}",
         "",
     ]
-    if (consecutive or not summed) and slots == list(range(len(bnd))):
+    perm = [] if consecutive or not summed else _swap(range(off, off + len(summed)), summed)
+    straight = (consecutive or not summed) and slots == list(range(len(bnd)))
+    if table is not None and straight and len(wires) >= BRIDGE_WIRES:
+        net = LNet(tuple(net_nodes), tuple(summed), tuple(slots))
+        plan = _bridge_plan(diagram, net, off, legs, table)
+        if plan is not None:
+            width, bits, packed, b, dims = plan
+            args = f"{width} {bits} {b} {off} WB{tag} LT{tag} {d} N{tag} {labs}"
+            lines += [
+                f"/-- {d}'s wires, packed. -/",
+                f"def WB{tag} : ℕ := 0x{packed:x}",
+                f"/-- {d}'s dimension index at each label, {b} bits each. -/",
+                f"def LT{tag} : ℕ := 0x{dims:x}",
+                "",
+                *_bridge_decls(tag, plan, d, off, labs, len(net_nodes), len(wires)),
+                "",
+                (
+                    f"theorem {d}_net : {d}.toNet {off} = N{tag} := "
+                    f"(DBridge.bridgeD_ok {args} {d}_bd).2"
+                ),
+                "",
+                (
+                    f"theorem {d}_chk : {d}.check {labs} {off} = true := "
+                    f"(DBridge.bridgeD_ok {args} {d}_bd).1"
+                ),
+                "",
+            ]
+            return Literal(lines, off, perm)
+    if straight:
         lines += [f"theorem {d}_net : {d}.toNet {off} = N{tag} := by decide +kernel", ""]
     lines += [f"theorem {d}_chk : {d}.check {labs} {off} = true := by decide +kernel", ""]
-    perm = [] if consecutive or not summed else _swap(range(off, off + len(summed)), summed)
     return Literal(lines, off, perm)
 
 
@@ -2082,8 +2380,8 @@ def diagram_lines(body: NetBody, name: str) -> list[str]:
     if len(body.sides) != 2:
         return []
     (dl, sl, ol), (dr, sr, orr) = body.sides
-    lit_l = literal("L", dl, sl.nodes, sl.summed, sl.k_of, ol)
-    lit_r = literal("R", dr, sr.nodes, sr.summed, sr.k_of, orr)
+    lit_l = literal("L", dl, sl.nodes, sl.summed, sl.k_of, ol, table=body.labs)
+    lit_r = literal("R", dr, sr.nodes, sr.summed, sr.k_of, orr, table=body.labs)
     if lit_l is None or lit_r is None or lit_l.perm or lit_r.perm:
         return []
     return [
@@ -2487,11 +2785,13 @@ def net_quarter_body(
     rhs = f_r * p_r * side_r.scalar * w_r * Inv(Rt(2)) ** side_r.sqrt2_inv * Om(m) ** k_r
     proof = sc.prove(lhs, rhs)
     bnd = list(range(side_l.bnd_vars))
-    d_l = "(netDataD digL NL (psL.map Prod.snd))"
-    d_r = "(netDataD digR NR (psR.map Prod.snd))"
+    tab_l, d_l, pin_l = _start("L", side_l, m)
+    tab_r, d_r, pin_r = _start("R", side_r, m)
     lines = [
         *_net_lines("L", side_l, m),
         *_net_lines("R", side_r, m),
+        *tab_l,
+        *tab_r,
         f"def stepsL : List Step := [{', '.join(side_l.steps)}]",
         f"def stepsR : List Step := [{', '.join(side_r.steps)}]",
         f"def stepsAL : List AStep := [{', '.join(run_l.steps)}]",
@@ -2531,6 +2831,7 @@ def net_quarter_body(
         "  apply equal_psd2 _ _ netL netR rfl",
         "  intro σ",
         "  rw [cL, cR, ← val_smul, ← val_smul,",
+        *(f"    {w}," for w in (*pin_l, *pin_r)),
         f"    run_sound {m} (by norm_num) stepsL {d_l} _ _ runL_ok, runL_eq,",
         f"    run_sound {m} (by norm_num) stepsR {d_r} _ _ runR_ok, runR_eq,",
         f"    ← valA_nil {m} _ A, ← valA_nil {m} _ A,",
@@ -2556,7 +2857,9 @@ def net_quarter_body(
     return NetBody(lines, {**side_l.k_of, **side_r.k_of}, s_l, s_r, m, sides=sides), amp
 
 
-def export_net(left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False) -> str:
+def export_net(
+    left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False, batch: bool = True
+) -> str:
     """Lean 4 source proving ``Equal E sL NL sR NR`` for the networks of two diagrams of Z, X,
     F, B and S nodes on dimensions 2^k and W nodes on dimension 2: each network's value is its
     fragments' path sum over digit variables (NetPSD.eval_eq), whose pin steps reach
@@ -2573,7 +2876,7 @@ def export_net(left: Diagram, right: Diagram, name: str = "main", diagrams: bool
     pss = [r for r in raws if isinstance(r, PathSum)]
     if len(pss) == 2 and _quartered(*pss):
         return _export_quarter_net(left, right, name, diagrams)
-    body = net_body(left, right, name, phases, coefs=coefs)
+    body = net_body(left, right, name, phases, coefs=coefs, batch=batch)
     support = any("finalS_sound" in ln for ln in body.lines)
     ns = "ArchytasZX.PathSumNetProof"
     lines = [

@@ -32,7 +32,7 @@ def export_cell(diagram: Diagram, name: str = "cell") -> str:
     multiple of the modulus wherever the constraints and rows vanish."""
     from archytaszx.semantics.lean_pathsum import export_net
 
-    src = export_net(diagram, diagram, name)
+    src = export_net(diagram, diagram, name, batch=False)
     head, sep, _rest = src.partition(_TAIL)
     if not sep or "final_sound" not in _rest or "finalS_sound" in _rest:
         raise PathSumUnsupported("the reduced sum keeps a path variable or a support row")
@@ -44,6 +44,10 @@ def export_cell(diagram: Diagram, name: str = "cell") -> str:
     bits = " ".join(f"(v {i})" for i in range(b))
     lst = "[" + ", ".join(vs) + "]"
     data = "(netDataD digL NL (psL.map Prod.snd))"
+    pin = ""
+    if "def pinsL : RenT" in head:
+        pin = f" pins_sound {m} _ pinsL {data} _ pinsL_ok,"
+        data = f"(pinsS pinsL {data})"
     lines = [
         head.rstrip(),
         "",
@@ -71,7 +75,10 @@ def export_cell(diagram: Diagram, name: str = "cell") -> str:
             "      simp [clamp, NL, gb, v, digit, ZMod.natCast_mod]"
             for i in range(b)
         ),
-        f"  rw [netL.eval_eq σ hσ, cL, run_sound {m} (by norm_num) stepsL _ _ _ runL_ok, facL,",
+        (
+            f"  rw [netL.eval_eq σ hσ, cL,{pin} run_sound {m} (by norm_num) stepsL _ _ _ runL_ok, "
+            "facL,"
+        ),
         f"    val_agree {m} _ (run {m} stepsL _) {list(range(b))} _ _",
         "      (by rw [runL_eq]; decide +kernel) (by rw [runL_eq]; decide +kernel) hb,",
         f"    val_final_one {m} (by norm_num) _ _ _ (by rw [runL_eq]; decide +kernel)",
