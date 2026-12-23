@@ -105,6 +105,7 @@ import ArchytasZX.KRec
 import ArchytasZX.BridgeRuns
 import ArchytasZX.BridgeChunk
 import ArchytasZX.Batch
+import ArchytasZX.Lit
 import ArchytasZX.LinTab
 
 /-!

@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 
 Form = dict[int, int]
 
+_LONG_RE = re.compile(r"\A((?:/--(?:(?!-/).)*-/\s*)?)def (?=D\w*[nw]_\d+ : List )", re.DOTALL)
+"""The chunk definition of a diagram's node or wire list, up to its name."""
+
 LIN_MIN = 2048
 """Pairs of networks with at least this many nodes together are tried by linear forms."""
 LIN_RUN = 1024
@@ -489,6 +492,7 @@ def lin_source(ex: _SymExport, name: str) -> str | None:
     ]
     out.decls += ["open SymLin", *decls]
     out.diagram_theorem(name, ex.bh, ex.ah, s0, ex.a, s1, ex.b, env=env)
+    out.decls = [_LONG_RE.sub(r"\1lit_def ", x) for x in out.decls]
     return out.source(
         lead="  equality over symbolic dimensions by linear forms on the labels (ArchytasZX.SymLin)"
     )

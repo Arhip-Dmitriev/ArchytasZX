@@ -15,7 +15,7 @@
 
 import sympy as sp  # type: ignore[import-untyped]
 
-from archytaszx.semantics.lean_lin import _exponent, lin_certs
+from archytaszx.semantics.lean_lin import _LONG_RE, LIN_RUN, LIN_WORK, _exponent, _runs, lin_certs
 from archytaszx.semantics.lean_net import BATCH_MIN, batched
 from archytaszx.semantics.lean_scalar import Rt
 
@@ -51,3 +51,27 @@ def test_batched_wraps_long_sources_only() -> None:
     long = batched("\n\n".join(["import X", *[decl] * BATCH_MIN, "end X"]))
     assert long.count("noncomputable def a") == BATCH_MIN
     assert long.count("seq_cmds") == long.count("end_seq") == -(-BATCH_MIN // 200)
+
+
+def test_runs_are_cut_by_count_and_work() -> None:
+    def leaves(count: int, work: int) -> int:
+        decls, (total,) = _runs(
+            "t", 5, count, "P {a} {k} {v}", "p", "c {p} {q}", (lambda _: 1,), lambda _: work
+        )
+        assert total == count
+        assert decls[-1].startswith(f"theorem t : P 5 {count} {count} := ")
+        return sum(x.startswith("theorem t_0_") for x in decls)
+
+    assert leaves(2 * LIN_RUN + 1, 0) == 3
+    assert leaves(5, LIN_WORK // 2) == 3
+    assert leaves(3, LIN_WORK + 1) == 3
+
+
+def test_only_list_chunks_of_diagrams_become_long_literals() -> None:
+    def sub(x: str) -> str:
+        return _LONG_RE.sub(r"\1lit_def ", x)
+
+    assert sub("/-- A. -/\ndef D0n_3 : List DNode := []") == (
+        "/-- A. -/\nlit_def D0n_3 : List DNode := []"
+    )
+    assert sub("def D0 : Diagram := x") == "def D0 : Diagram := x"

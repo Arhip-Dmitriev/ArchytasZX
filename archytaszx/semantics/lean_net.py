@@ -118,7 +118,7 @@ BATCH_RUN = 200
 """Declarations per run."""
 _BATCHED_RE = re.compile(
     r"(?:/--(?:(?!-/).)*-/\s*)?(?:set_option maxHeartbeats 0 in\s+)?(?:/--(?:(?!-/).)*-/\s*)?"
-    r"(?:def|theorem|noncomputable def) ",
+    r"(?:def|theorem|noncomputable def|lit_def) ",
     re.DOTALL,
 )
 
