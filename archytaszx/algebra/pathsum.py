@@ -1275,6 +1275,12 @@ def _try_hh_gen(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> 
     return False
 
 
+def _dyadic_denominator(terms: Sequence[tuple[Mono, Fraction]]) -> int:
+    """The least common denominator of the coefficients when it is a power of two, else 0."""
+    den = math.lcm(*(c.denominator for _m, c in terms))
+    return 0 if den & (den - 1) else den
+
+
 def _dyadic_group(
     y: int, ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]
 ) -> tuple[list[int], dict[Mono, int], int] | None:
@@ -1283,8 +1289,8 @@ def _dyadic_group(
     terms = occ.get(y, [])
     if not terms:
         return None
-    den = max(c.denominator for _m, c in terms)
-    if den < 4 or den & (den - 1):
+    den = _dyadic_denominator(terms)
+    if den < 4:
         return None
     k = den.bit_length() - 1
     s0 = {m - {y}: int(c * den) % den for m, c in terms}
@@ -1505,7 +1511,8 @@ def _try_dyadic(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> 
         for z in digits:
             _drop_terms(ps, occ.get(z, []))
             ps.path.discard(z)
-        top = max([*ps.boundary, *ps.path, *digits, *ps.phase.variables()]) + 1
+        taken = [*ps.boundary, *ps.path, *digits, *ps.phase.variables(), *_carried_vars(ps)]
+        top = max(taken) + 1
         fresh = tuple(range(top, top + k))
         half = Fraction(1, 2)
         for f, b in zip(fresh, bits, strict=True):
@@ -1876,8 +1883,8 @@ def _try_turn(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> bo
         terms = occ.get(y, [])
         if not terms:
             continue
-        den = max(c.denominator for _m, c in terms)
-        if den < 8 or den & (den - 1):
+        den = _dyadic_denominator(terms)
+        if den < 8:
             continue
         if any(v in ps.path for m, _c in terms for v in m if v != y):
             continue
@@ -1905,8 +1912,8 @@ def _try_turn_held(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) 
         terms = occ.get(y, [])
         if not terms:
             continue
-        den = max(c.denominator for _m, c in terms)
-        if den < 8 or den & (den - 1):
+        den = _dyadic_denominator(terms)
+        if den < 8:
             continue
         k = den.bit_length() - 1
         bs = turn_digits({m - {y}: int(c * den) % den for m, c in terms}, k)
@@ -2020,10 +2027,13 @@ def _reduce(ps: PathSum, held: bool) -> PathSum:
 
 
 def _reduce_loop(out: PathSum, held: bool) -> None:
-    """:func:`_reduce`'s rounds on ``out`` in place."""
+    """:func:`_reduce`'s rounds on ``out`` in place, the path variables of amplitude exponents
+    and constraints kept from the balanced rules."""
+    carried = bool(out.path & _carried_vars(out))
     while out.path and not out.is_zero:
-        if out.amps:
-            blocked = out.path & out.amp_vars()
+        if out.amps or carried:
+            carried = True
+            blocked = out.path & _carried_vars(out)
             out.path -= blocked
             before = (frozenset(out.path), len(out.trace))
             _reduce_round(out, held)
@@ -2049,12 +2059,18 @@ def _reduce_loop(out: PathSum, held: bool) -> None:
             break
         if not _reduce_round(out, held) and not _turn_round(out):
             break
+        carried = out.trace[-1].rule == "turn_held"
+
+
+def _carried_vars(ps: PathSum) -> set[int]:
+    """The variables of the amplitude exponents and the constraints."""
+    return ps.amp_vars() | {v for c in ps.constraints for m in c for v in m}
 
 
 def _turn_round(out: PathSum) -> bool:
-    """[Turn] on a path variable no amplitude exponent carries, those carried counted off the
-    path, or False."""
-    blocked = out.path & out.amp_vars()
+    """[Turn] on a path variable no amplitude exponent or constraint carries, those carried
+    counted off the path, or False."""
+    blocked = out.path & _carried_vars(out)
     out.path -= blocked
     try:
         return bool(out.path) and _try_turn(out, _occurrences(out.phase, out.path))
@@ -2492,8 +2508,9 @@ def _refine(phase: PhasePoly, path: Sequence[int]) -> dict[int, int]:
 def residual_form(ps: PathSum) -> Residual | None:
     """The residual form of a reduced, nonzero path sum: support rows substituted, path
     variables renamed by colour refinement and the least encoding over tied orderings; None
-    when the tied orderings exceed RESIDUAL_ORDERINGS."""
-    if ps.amps:
+    when the tied orderings exceed RESIDUAL_ORDERINGS, or an amplitude exponent or a constraint
+    reads a path variable."""
+    if ps.amps or ps.path & _carried_vars(ps):
         return None
     rows = eliminate(ps.constraints, ps.boundary)
     phase = ps.phase.copy()
