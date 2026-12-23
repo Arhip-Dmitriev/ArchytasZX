@@ -55,6 +55,14 @@ def test_point_claims_are_the_corollary_at_one_size(tmp_path: Path) -> None:
     assert abs(sizes[10**3] - sizes[10**6]) < 64
 
 
+def test_a_point_export_is_diagram_level_without_an_instance_part(tmp_path: Path) -> None:
+    source = _export(tmp_path, 2)
+    assert "import ArchytasZX" in source and "ArchytasZX.Opaque" not in source
+    assert diagram_level(source)
+    assert "ArchytasZX.Export.Inst" not in source
+    assert source.rstrip().endswith("end ArchytasZX.Export")
+
+
 @pytest.mark.skipif(
     not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
     reason="the ArchytasZX Lean project has no Mathlib",
