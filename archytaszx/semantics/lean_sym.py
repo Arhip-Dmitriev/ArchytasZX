@@ -8237,13 +8237,18 @@ def _joinable(t: Any) -> list[Any] | None:
     return out
 
 
+JOINED_ENTRIES = 576
+"""The most nonzero phase vector entries, over all the phase vectors of a chain, for which
+:func:`export_joined` writes the joined proof."""
+
+
 def export_joined(
     theorem: Any, name: str = "main", describe: Callable[[Diagram], str] | None = None
 ) -> str:
     """Lean 4 source of ``theorem``, a chain of phase-table steps around one contraction: the
     contraction by the normaliser over the networks of the whole chain, the steps by their
-    lemmas, joined by ``Equal.mul_trans``; :class:`NetUnsupported` outside that form or when the
-    normaliser does not reach the contraction."""
+    lemmas, joined by ``Equal.mul_trans``; :class:`NetUnsupported` outside that form, past
+    :data:`JOINED_ENTRIES` or when the normaliser does not reach the contraction."""
     from archytaszx.semantics.decide import dimension_floors
 
     found = _joinable(theorem)
@@ -8259,6 +8264,8 @@ def export_joined(
         ex = _SymExport(left, right, describe, dimension_floors(left, right), joined=theorem)
         if ex.mults or ex.common is not None or ex.constraints or any(f > 1 for f in ex.fl):
             raise NetUnsupported("a chain over families, common scalars or floors")
+        if sum(len(row) for row in ex.pt) > JOINED_ENTRIES:
+            raise NetUnsupported(f"a chain with over {JOINED_ENTRIES} phase entries")
         _BS_ON = _bs_small(ex)
         if not ex.check() or ex.q is not None:
             raise NetUnsupported(getattr(ex, "why", "the normal forms of the two networks differ"))

@@ -111,6 +111,13 @@ def test_a_lone_contraction_is_no_chain() -> None:
         lean_sym.export_joined(kernel.refl(d))
 
 
+def test_a_chain_past_the_entry_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    theorem = _theorem(_TWO_BY_THREE, _FOURIER_6)
+    monkeypatch.setattr(lean_sym, "JOINED_ENTRIES", 1)
+    with pytest.raises(NetUnsupported, match="over 1 phase entries"):
+        lean_sym.export_joined(theorem)
+
+
 def test_constant_roots_combine_to_one_squarefree_root() -> None:
     from fractions import Fraction
 
