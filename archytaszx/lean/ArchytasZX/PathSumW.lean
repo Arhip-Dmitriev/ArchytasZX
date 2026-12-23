@@ -5,13 +5,13 @@ Licensed under the Apache License, Version 2.0.
 import ArchytasZX.PathSumDigits
 
 /-!
-# The qubit W node as a fragment
+# The qubit W node, the triangle and its inverse as fragments
 
 On one-digit labels the W node with input `i` and outputs `os` is the fragment with no path
 variable and the constraints: the digit of `i` plus the digits of `os` is 0, and the product of
 the digits of any two outputs is 0 (`wFrag`, `wnode_frag`). `tW_bits`: on values below 2,
 `tW 2 vs i` is 1 exactly when `i` plus the count of ones of `vs` is even and that count is at
-most 1.
+most 1. The triangle and its inverse carry the constraint `y (1 + x) = 0` (`t_frag`, `ti_frag`).
 -/
 
 namespace ArchytasZX
@@ -221,6 +221,78 @@ theorem wnode_frag (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (d
       rw [← hpe]
       exact H p' hp'
   rw [List.forall_mem_cons, List.forall_mem_map, hsum, hpair]
+
+/-! ## The triangle and its inverse -/
+
+/-- The triangle's fragment: `y (1 + x) = 0`, `y` the output digit and `x` the input digit. -/
+def tFrag (dig : ℕ → List ℕ) (o i : ℕ) : Frag :=
+  ⟨[], [], [[[(dig o).headD 0], [(dig i).headD 0, (dig o).headD 0]]], 1⟩
+
+/-- The inverse triangle's fragment: `y (1 + x) = 0` and the phase `r x (1 + y)`. -/
+def tiFrag (r : ℕ) (dig : ℕ → List ℕ) (o i : ℕ) : Frag :=
+  ⟨[], [([(dig i).headD 0], r), ([(dig i).headD 0, (dig o).headD 0], r)],
+    [[[(dig o).headD 0], [(dig i).headD 0, (dig o).headD 0]]], 1⟩
+
+theorem tFrag_c (dig : ℕ → List ℕ) (o i : ℕ) : (tFrag dig o i).c = 1 := rfl
+
+theorem tiFrag_c (r : ℕ) (dig : ℕ → List ℕ) (o i : ℕ) : (tiFrag r dig o i).c = 1 := rfl
+
+/-- The digit variable of a one-digit label holds the label's value. -/
+theorem dbits_head {own : Own} {labs : List ℕ} {dig : ℕ → List ℕ}
+    (hown : ownOK own labs dig = true) (σ : ℕ → ℕ) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
+    {l : ℕ} (hl : l ∈ labs ∧ (dig l).length = 1) :
+    σ l < 2 ∧ dbits own σ ((dig l).headD 0) = ((σ l : ℕ) : ZMod 2) := by
+  have h2 : σ l < 2 := by simpa [hl.2] using hσ l hl.1
+  refine ⟨h2, ?_⟩
+  have h := dbits_flat hown σ [l] fun l' hl' => by
+    obtain rfl := List.mem_singleton.1 hl'
+    exact ⟨hl.1, hl.2, h2⟩
+  obtain ⟨x, hx⟩ := List.length_eq_one_iff.1 hl.2
+  simpa [hx] using h
+
+theorem t_frag (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
+    (hown : ownOK own labs dig = true) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
+    (n : Node) (hkind : n.kind = .T) (o i : ℕ) (ho : n.outs = [o]) (hi : n.ins = [i])
+    (hls : ∀ l ∈ [o, i], l ∈ labs ∧ (dig l).length = 1) (M : ℕ) :
+    ArchytasZX.val E σ n = fval M (tFrag dig o i) (dbits own σ) := by
+  obtain ⟨ho2, hy⟩ := dbits_head hown σ hσ (hls o (by simp))
+  obtain ⟨hi2, hx⟩ := dbits_head hown σ hσ (hls i (by simp))
+  have hv : ArchytasZX.val E σ n = tT (σ o) (σ i) := by
+    unfold ArchytasZX.val
+    rw [hkind, ho, hi]
+    simp only [List.map_cons, List.map_nil]
+  rw [hv]
+  unfold fval val tFrag
+  simp only [bsum, summand, List.append_nil, pn_nil, List.forall_mem_singleton, fz_cons, mz,
+    List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, hy, hx]
+  rcases bit_cases _ ho2 with e | e <;> rcases bit_cases _ hi2 with e' | e' <;> rw [e, e'] <;>
+    simp [tT, fz, ex_zero, show (1 : ZMod 2) + 1 = 0 by decide]
+
+theorem ti_frag (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
+    (hown : ownOK own labs dig = true) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
+    (n : Node) (hkind : n.kind = .Ti) (o i : ℕ) (ho : n.outs = [o]) (hi : n.ins = [i])
+    (hls : ∀ l ∈ [o, i], l ∈ labs ∧ (dig l).length = 1) (M r : ℕ) (hM : 0 < M)
+    (hr : M = 2 * r) :
+    ArchytasZX.val E σ n = fval M (tiFrag r dig o i) (dbits own σ) := by
+  obtain ⟨ho2, hy⟩ := dbits_head hown σ hσ (hls o (by simp))
+  obtain ⟨hi2, hx⟩ := dbits_head hown σ hσ (hls i (by simp))
+  have hv : ArchytasZX.val E σ n = tTi (σ o) (σ i) := by
+    unfold ArchytasZX.val
+    rw [hkind, ho, hi]
+    simp only [List.map_cons, List.map_nil]
+  have h2 : ex (((r : ℝ) + r) / M) = 1 := by
+    have h := ex_int 0 1
+    rw [zero_add, ex_zero] at h
+    rw [show ((r : ℝ) + r) / M = ((1 : ℤ) : ℝ) by
+      have : (M : ℝ) ≠ 0 := by exact_mod_cast hM.ne'
+      field_simp; rw [hr]; push_cast; ring]
+    exact h
+  rw [hv]
+  unfold fval val tiFrag
+  simp only [bsum, summand, List.append_nil, pn_nil, pn_cons, List.forall_mem_singleton, fz_cons,
+    mz, List.map_cons, List.map_nil, List.prod_cons, List.prod_nil, hy, hx]
+  rcases bit_cases _ ho2 with e | e <;> rcases bit_cases _ hi2 with e' | e' <;> rw [e, e'] <;>
+    simp [tTi, fz, zq, ex_zero, h2, ex_half_r M r hM hr, show (1 : ZMod 2) + 1 = 0 by decide]
 
 end PSem
 end ArchytasZX

@@ -3007,13 +3007,18 @@ def _path_sum_export(theorem: Theorem, name: str) -> str | None:
 
 
 def _semantic_pair(
-    x: Diagram, y: Diagram, diagrams: bool = False, factors: int | None = None
+    x: Diagram,
+    y: Diagram,
+    diagrams: bool = False,
+    factors: int | None = None,
+    paths: bool = False,
 ) -> str | None:
     """Lean source whose theorem ``main`` proves ``x`` and ``y`` equal over their networks: the
     normaliser of symbolic sums, else the qubit or odd-prime path-sum network proof, else the
     normaliser's pass left out by ``brief``, with
-    ``diagrams`` ending in ``main_diagrams`` over the diagrams; None when none applies or the
-    normaliser's proof holds more than ``factors`` factors."""
+    ``diagrams`` ending in ``main_diagrams`` over the diagrams; with ``paths`` the path-sum
+    proofs only; None when none applies or the normaliser's proof holds more than ``factors``
+    factors."""
     from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics.lean_pathsum import export_net, export_qudit_net
 
@@ -3026,7 +3031,7 @@ def _semantic_pair(
         lambda: export_qudit_net(x, y, diagrams=diagrams),
     )
     late = False
-    for build in builders:
+    for build in builders[1:] if paths else builders:
         try:
             return build()
         except lean_sym.Expansion:
@@ -3358,9 +3363,10 @@ def _concrete_sides(
         return None
     if len(lhs.nodes) + len(rhs.nodes) > CONCRETE_NODES:
         return None
-    if _wide_rule(lhs) or _wide_rule(rhs) or _stuck_path_sums(lhs, rhs):
+    wide = {_wide_rule(lhs), _wide_rule(rhs)} - {None}
+    if False in wide or _stuck_path_sums(lhs, rhs):
         return None
-    source = _semantic_pair(lhs, rhs, diagrams=True, factors=factors)
+    source = _semantic_pair(lhs, rhs, diagrams=True, factors=factors, paths=bool(wide))
     if source is None:
         return None
     return header(source, f"restricted to {text}: the instantiated pair {over}")
@@ -3393,16 +3399,21 @@ WIDE_RULE = 1 << 16
 table, the bound up to which the parser expands a rule."""
 
 
-def _wide_rule(diagram: Diagram) -> bool:
-    """Whether a node of ``diagram`` holds a phase rule over a concrete dimension above
-    :data:`WIDE_RULE`."""
+def _wide_rule(diagram: Diagram) -> bool | None:
+    """Whether every phase rule of ``diagram`` over a concrete dimension above
+    :data:`WIDE_RULE` is linear in the index; None without such a rule."""
+    from archytaszx.semantics.pathsum_diagram import _linear_rule
+
+    out: bool | None = None
     for node in diagram.nodes.values():
         pv = node.phase
         if pv is None or pv.stored_rule is None or not pv.dim.is_concrete:
             continue
         if pv.dim.to_int() > WIDE_RULE:
-            return True
-    return False
+            if _linear_rule(node) is None:
+                return False
+            out = True
+    return out
 
 
 def _guard_shift(c: Clause) -> bool:

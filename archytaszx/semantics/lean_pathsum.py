@@ -255,6 +255,11 @@ def trace_step(step: Step, cur: list[int]) -> tuple[list[str], list[int]]:
         return [f".front {y}", ".rem"], cur
     if step.rule == "bsub":
         return [f".bsub {y}"], cur
+    if step.rule == "pin" and step.value is not None:
+        monos = ", ".join(str(m) for m in sorted(sorted(m) for m in step.value))
+        return [f".front {y}", ".norm", f".pin [{monos}]"], [v for v in cur if v != y]
+    if step.rule == "indicator":
+        return [f".front {y}", ".indic"], [v for v in cur if v != y]
     if step.rule == "dyadic":
         rest = [v for v in cur if v not in step.group]
         poly = ", ".join(f"({[v for v, _e in m]}, {c})" for m, c in step.poly)
@@ -280,8 +285,12 @@ def _steps(raw: PathSum, ps: PathSum, order: Sequence[int], boolean: bool) -> li
     steps at ``order`` (gather, bcanon and pdrop steps when ``boolean``)."""
     cur = sorted(raw.path)
     out: list[str] = []
+    normal = False
     for step in ps.trace:
         texts, cur = trace_step(step, cur)
+        if step.rule == "pin" and normal:
+            texts.remove(".norm")
+        normal = step.rule == "pin"
         out += texts
     if boolean:
         return [*out, ".gather", *(f".bcanon {v}" for v in order), ".pdrop"]
@@ -509,6 +518,51 @@ def _directed(raw: PathSum, known: frozenset[int]) -> PathSum:
     return reduce(out)
 
 
+def _triangle_amps(raw: PathSum, diagram: Diagram) -> bool:
+    """Whether the amplitude atoms of ``raw`` are the zero-base atoms of the triangles of
+    ``diagram`` and nothing else."""
+    from archytaszx.diagram.generators import TRIANGLE, TRIANGLE_INVERSE
+
+    names = (TRIANGLE.name, TRIANGLE_INVERSE.name)
+    count = sum(n.generator_type.name in names for n in diagram.nodes.values())
+    return len(raw.amps) == count and all(a.is_zero for a, _f in raw.amps)
+
+
+TRIANGLE_TERMS = 2000
+"""The most monomials of a path sum with triangles that :func:`_reduce_held` reduces."""
+
+TRIANGLE_CHARS = 1_200_000
+"""The longest proof text over networks with triangles; Lean takes 498 s and 5.1 GB at 1.0
+million characters (incrementer/main at n = 39)."""
+
+
+def _monomials(raw: PathSum) -> int:
+    """The monomials of the phase, the constraints and the atom exponents of ``raw``."""
+    held = [*raw.constraints, *(f for _a, f in raw.amps)]
+    return len(raw.phase.terms) + sum(map(len, held))
+
+
+def _reduce_held(raw: PathSum) -> PathSum:
+    """``raw``, its zero-base atoms read as constraints, reduced with [Indicator]; raises
+    :class:`PathSumUnsupported` above :data:`TRIANGLE_TERMS`, when an atom is left or when the
+    constant changes."""
+    from archytaszx.algebra.pathsum import zero_indicators
+
+    if not raw.amps:
+        return reduce(raw)
+    if _monomials(raw) > TRIANGLE_TERMS:
+        raise PathSumUnsupported("the triangles' path sum is above TRIANGLE_TERMS monomials")
+    with zero_indicators():
+        red = reduce(raw)
+    if (
+        red.amps
+        or red.const != raw.const
+        and not any(st.rule in ("omega", "omega_conj") for st in red.trace)
+    ):
+        raise PathSumUnsupported("the triangles' constraints leave an amplitude atom")
+    return red
+
+
 def _plan(
     raw_l: PathSum,
     raw_r: PathSum,
@@ -522,9 +576,9 @@ def _plan(
     Boolean eliminations differ or leave a support other than 1 (a support shared by both
     sides allowed when ``support``). When Boolean elimination is needed, the first of ``ends``
     whose :func:`_directed` reductions do without it is taken instead."""
-    if raw_l.amps or raw_r.amps:
+    if any(not a.is_zero for raw in (raw_l, raw_r) for a, _f in raw.amps):
         raise PathSumUnsupported("export_proof has no amplitude atoms")
-    red_l, red_r = reduce(raw_l), reduce(raw_r)
+    red_l, red_r = _reduce_held(raw_l), _reduce_held(raw_r)
     try:
         can_l, can_r = canonical(red_l), canonical(red_r)
     except PathSumUnsupported as e:
@@ -540,7 +594,7 @@ def _plan(
     from archytaszx.algebra.pathsum import boolean_eliminate, eliminate
 
     boolean = any(eliminate(red.constraints, red.boundary) is None for red in (red_l, red_r))
-    for known in ends if boolean else ():
+    for known in ends if boolean and not raw_l.amps and not raw_r.amps else ():
         try:
             dir_l, dir_r = _directed(raw_l, known), _directed(raw_r, known)
             if any(eliminate(x.constraints, x.boundary) is None for x in (dir_l, dir_r)):
@@ -1086,6 +1140,21 @@ TAB_BITS = 6
 """The fewest digits of a node whose phase table is checked by one transform (``polyTab``)."""
 DENSE_MAX = 1 << 20
 """The most entries of one phase table a qubit network export writes as a list literal."""
+
+
+RULE_BITS = 10
+"""The fewest digits of a node whose linear phase rule is written as an expression."""
+
+
+def _by_rule(node: Any, k: int) -> bool:
+    """Whether the phase of an unweighted node on 2^k is written as an expression, not a table:
+    above ``DENSE_MAX`` entries, or a rule linear in the index on at least ``RULE_BITS``
+    digits."""
+    from archytaszx.semantics.pathsum_diagram import _linear_rule
+
+    if node.phase is not None and node.phase.is_weighted:
+        return False
+    return (1 << k) > DENSE_MAX or k >= RULE_BITS and _linear_rule(node) is not None
 
 
 def _dense_ok(nid: object, size: int) -> int:
@@ -1699,6 +1768,8 @@ def _net_side(
         DIM_BINDER,
         DIM_SPLITTER,
         FOURIER_BOX,
+        TRIANGLE,
+        TRIANGLE_INVERSE,
         W_NODE,
         X_SPIDER,
         Z_SPIDER,
@@ -1708,7 +1779,7 @@ def _net_side(
     from archytaszx.semantics.pathsum_diagram import _phase_bits, _turns_table, _weights
 
     lay: dict[str, Any] = {}
-    raw = from_diagram(diagram, lay, w_nodes=True)
+    raw = from_diagram(diagram, lay, w_nodes=True, triangles=amp is None)
     if not isinstance(raw, PathSum):
         raise PathSumUnsupported("the network export covers qubit path sums only")
     d: Diagram = lay["diagram"]
@@ -1720,6 +1791,8 @@ def _net_side(
         DIM_BINDER.name: ".B",
         DIM_SPLITTER.name: ".S",
         W_NODE.name: ".W",
+        TRIANGLE.name: ".T",
+        TRIANGLE_INVERSE.name: ".Ti",
     }
     bnd = [*d.boundary_outputs, *d.boundary_inputs]
     label: dict[PortRef, int] = {}
@@ -1843,6 +1916,20 @@ def _net_side(
                 nil = f"atoms_nil A {m} _ _ ({proofs[-1]})"
                 proofs[-1] = f"fvalA_of {m} A _ _ _ (by decide) ({nil})"
             continue
+        if kind in (".T", ".Ti"):
+            if any(k_of[lab] != 1 for lab in legs):
+                raise PathSumUnsupported(f"node {nid!r} is a triangle on dimension 2^k, k != 1")
+            nodes.append(f"⟨{kind}, {os_}, {is_}, 1, 0⟩")
+            half = "" if kind == ".T" else f"{m // 2} "
+            frags.append(f"{'tFrag' if kind == '.T' else 'tiFrag'} {half}digL {os_[0]} {is_[0]}")
+            proof = f"{common} {os_[0]} {is_[0]} rfl rfl (by decide) {m}"
+            proofs.append(
+                f"t_frag {proof}"
+                if kind == ".T"
+                else f"ti_frag {proof} {half}(by norm_num) (by norm_num)"
+            )
+            side_atoms.append([])
+            continue
         k = k_of[legs[0]] if legs else _phase_bits(nid, node)
         if kind == ".F":
             nodes.append(f"⟨.F, {os_}, {is_}, {k}, 0⟩")
@@ -1864,7 +1951,7 @@ def _net_side(
             table, zero, extra, mag, mag_k = _weights(nid, node, _dense_ok(nid, 1 << k))
             if (any(zero) or extra) and amp is None:
                 raise PathSumUnsupported(f"node {nid!r} has weights of different magnitudes")
-        big = not weighted and (1 << k) > DENSE_MAX
+        big = _by_rule(node, k)
         if not weighted and not big:
             table = _turns_table(nid, node, _dense_ok(nid, 1 << k))
         legless = kind == ".Z" and not legs
@@ -2081,7 +2168,7 @@ def _table_modulus(diagram: Diagram) -> int:
             k = _bits(diagram, ref)
         else:
             k = _phase_bits(nid, node)
-        if not node.phase.is_weighted and (1 << k) > DENSE_MAX:
+        if _by_rule(node, k):
             rule, entries = _phase_expr(nid, node, k)
             for _, t in rule + entries:
                 out = math.lcm(out, t.denominator)
@@ -2312,7 +2399,8 @@ NODE_CHUNK = 25
 
 C_SIMP = (
     "List.map_append, List.map_cons, List.map_nil, List.prod_append, List.prod_cons, "
-    "List.prod_nil, zFragD_c, xFragD_c, fFragD_c, bFrag_c, wFrag_c, Frag.scale_c, "
+    "List.prod_nil, zFragD_c, xFragD_c, fFragD_c, bFrag_c, wFrag_c, tFrag_c, tiFrag_c, "
+    "Frag.scale_c, "
     "List.length_cons, List.length_nil"
 )
 """The simp set of a side's fragment-constant product after `joinAll_c`."""
@@ -2459,7 +2547,8 @@ def net_body(
     not reduce to one canonical form."""
     from archytaszx.semantics.lean_scalar import Inv, Om, Rt
 
-    raw_l, raw_r = from_diagram(left, w_nodes=True), from_diagram(right, w_nodes=True)
+    raw_l = from_diagram(left, w_nodes=True, triangles=True)
+    raw_r = from_diagram(right, w_nodes=True, triangles=True)
     if not isinstance(raw_l, PathSum) or not isinstance(raw_r, PathSum):
         raise PathSumUnsupported("the network export covers qubit path sums only")
     if raw_l.boundary != raw_r.boundary:
@@ -3221,11 +3310,12 @@ def export_net(
     class or when the sums do not reduce to one canonical form."""
     phases: list[tuple[str, int]] = []
     coefs: dict[int, str] = {}
-    raws = (from_diagram(left, w_nodes=True), from_diagram(right, w_nodes=True))
-    if any(isinstance(r, PathSum) and r.amps for r in raws):
-        return _export_amp_net(left, right, name, diagrams)
+    sides = (left, right)
+    raws = [from_diagram(d, w_nodes=True, triangles=True) for d in sides]
     pss = [r for r in raws if isinstance(r, PathSum)]
-    if len(pss) == 2 and _quartered(*pss):
+    if any(not _triangle_amps(r, d) for r, d in zip(raws, sides) if isinstance(r, PathSum)):
+        return _export_amp_net(left, right, name, diagrams)
+    if len(pss) == 2 and not any(r.amps for r in pss) and _quartered(*pss):
         return _export_quarter_net(left, right, name, diagrams)
     body = net_body(left, right, name, phases, coefs=coefs, batch=batch)
     support = any("finalS_sound" in ln for ln in body.lines)
@@ -3257,7 +3347,10 @@ def export_net(
     text = "\n".join(lines)
     from archytaszx.semantics import lean_cucc
 
-    return lean_cucc.rewrite(text) or text
+    text = lean_cucc.rewrite(text) or text
+    if any(r.amps for r in pss) and len(text) > TRIANGLE_CHARS:
+        raise PathSumUnsupported("the proof over triangles is above TRIANGLE_CHARS")
+    return text
 
 
 def _export_quarter_net(left: Diagram, right: Diagram, name: str, diagrams: bool = False) -> str:

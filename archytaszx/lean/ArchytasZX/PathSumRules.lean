@@ -2034,6 +2034,155 @@ theorem canonH_sound (M : ℕ) (c : ℂ) (v : ℕ) (s : Data) (σ : ℕ → ZMod
       rwa [fz_normF] at this
     rw [if_neg hl, if_neg hr]
 
+/-! ## [indicator] -/
+
+/-- The product of two F_2 polynomials. -/
+def mulF (P Q : F2) : F2 := P.flatMap fun m => Q.map fun u => m ++ u
+
+theorem fz_mulF (τ : ℕ → ZMod 2) (Q : F2) : ∀ P : F2, fz τ (mulF P Q) = fz τ P * fz τ Q
+  | [] => by simp [mulF, fz]
+  | m :: P => by
+    rw [show mulF (m :: P) Q = (Q.map fun u => m ++ u) ++ mulF P Q from rfl, fz_append,
+      fz_mapprefix, fz_mulF τ Q P, fz_cons]
+    ring
+
+/-- The polynomial that is 1 where every one of `rs` is 0. -/
+def allZ : List F2 → F2
+  | [] => [[]]
+  | r :: rs => normF (mulF ([] :: r) (allZ rs))
+
+theorem fz_one_cons (τ : ℕ → ZMod 2) (r : F2) : fz τ ([] :: r) = 1 + fz τ r := by
+  rw [fz_cons]; simp [mz]
+
+theorem fz_allZ (τ : ℕ → ZMod 2) :
+    ∀ rs : List F2, fz τ (allZ rs) = if ∀ r ∈ rs, fz τ r = 0 then 1 else 0
+  | [] => by simp [allZ, fz, mz]
+  | r :: rs => by
+    rw [allZ, fz_normF, fz_mulF, fz_one_cons, fz_allZ τ rs]
+    simp only [List.forall_mem_cons]
+    rcases z2_cases (fz τ r) with e | e
+    · simp [e]
+    · rw [e]; simp [show (1 : ZMod 2) + 1 = 0 by decide]
+
+/-- The constraints with `y`. -/
+def consIn (y : ℕ) (C : List F2) : List F2 := C.filter fun q => decide (y ∈ q.flatMap id)
+
+/-- The constraints without `y`. -/
+def consOut (y : ℕ) (C : List F2) : List F2 := C.filter fun q => !decide (y ∈ q.flatMap id)
+
+/-- 1 where the constraints with `y` hold at `y = 0`. -/
+def lowF (y : ℕ) (C : List F2) : F2 := allZ ((consIn y C).map fun q => (splitAt y q).2)
+
+/-- 1 where the constraints with `y` hold at `y = 1`. -/
+def highF (y : ℕ) (C : List F2) : F2 :=
+  allZ ((consIn y C).map fun q => (splitAt y q).1 ++ (splitAt y q).2)
+
+/-- Whether the head variable `y` carries only half coefficients, `y L / 2`, is in no row and
+not in the tail, and with `A`, `B` the values of `lowF`, `highF`, `A B (1 + L)` and
+`(1 + A) B L` are 0. -/
+def indicOK (M : ℕ) (s : Data) : Bool :=
+  match s.path with
+  | [] => false
+  | y :: ys => decide (0 < M) && !decide (y ∈ ys) && halfOK M y s.phase &&
+      !decide (y ∈ fvars s.rows) &&
+      decide (normF (mulF (mulF (lowF y s.cons) (highF y s.cons)) ([] :: quot y s.phase)) = []) &&
+      decide (normF (mulF (mulF ([] :: lowF y s.cons) (highF y s.cons)) (quot y s.phase)) = [])
+
+/-- The head variable summed: the constraints with it become `1 + A + B`. -/
+def indicS (s : Data) : Data :=
+  match s.path with
+  | [] => s
+  | y :: ys =>
+    { path := ys
+      phase := rest y s.phase
+      cons := normF ([] :: (lowF y s.cons ++ highF y s.cons)) :: consOut y s.cons
+      rows := s.rows }
+
+theorem fz_split_low (τ : ℕ → ZMod 2) (y : ℕ) (q : F2) :
+    fz (Function.update τ y 0) q = fz τ (splitAt y q).2 := by
+  rw [fz_splitAt (Function.update τ y 0) y q, Function.update_self, zero_mul, zero_add,
+    fz_free τ y 0 _ (splitAt_free2 y q)]
+
+theorem fz_split_high (τ : ℕ → ZMod 2) (y : ℕ) (q : F2) :
+    fz (Function.update τ y 1) q = fz τ ((splitAt y q).1 ++ (splitAt y q).2) := by
+  rw [fz_splitAt (Function.update τ y 1) y q, Function.update_self, one_mul, fz_append,
+    fz_free τ y 1 _ (splitAt_free1 y q), fz_free τ y 1 _ (splitAt_free2 y q)]
+
+/-- The constraints at `y = b`: those with `y` there, those without it unchanged. -/
+theorem holds_consIn (τ : ℕ → ZMod 2) (y : ℕ) (b : ZMod 2) (C R : List F2)
+    (hR : y ∉ fvars R) :
+    (∀ q ∈ C ++ R, fz (Function.update τ y b) q = 0) ↔
+      (∀ q ∈ consIn y C, fz (Function.update τ y b) q = 0) ∧
+        ∀ q ∈ consOut y C ++ R, fz τ q = 0 := by
+  have hout : ∀ q ∈ consOut y C, fz (Function.update τ y b) q = fz τ q := by
+    intro q hq
+    simp only [consOut, List.mem_filter, Bool.not_eq_true', decide_eq_false_iff_not] at hq
+    exact fz_free τ y b q (not_mem_flat hq.2)
+  have hr := holds_update_not τ y b R hR
+  constructor
+  · intro H
+    refine ⟨fun q hq => H q (List.mem_append_left _ (List.mem_of_mem_filter hq)), fun q hq => ?_⟩
+    rcases List.mem_append.1 hq with h | h
+    · rw [← hout q h]
+      exact H q (List.mem_append_left _ (List.mem_of_mem_filter h))
+    · exact hr.1 (fun q hq => H q (List.mem_append_right _ hq)) q h
+  · rintro ⟨H1, H2⟩ q hq
+    rcases List.mem_append.1 hq with h | h
+    · by_cases hy : y ∈ q.flatMap id
+      · exact H1 q (List.mem_filter.2 ⟨h, by simpa using hy⟩)
+      · have hm : q ∈ consOut y C := List.mem_filter.2 ⟨h, by simpa using hy⟩
+        rw [hout q hm]
+        exact H2 q (List.mem_append_left _ hm)
+    · exact hr.2 (fun q hq => H2 q (List.mem_append_right _ hq)) q h
+
+theorem indic_pair (a b C : Prop) (l : ZMod 2) [Decidable a] [Decidable b] [Decidable (a ∧ C)]
+    [Decidable (b ∧ C)] (c e : ℂ)
+    [Decidable ((1 : ZMod 2) + ((if a then 1 else 0) + if b then 1 else 0) = 0 ∧ C)]
+    (h1 : (0 : ZMod 2) = (if a then 1 else 0) * (if b then 1 else 0) * (1 + l))
+    (h2 : (0 : ZMod 2) = (1 + if a then 1 else 0) * (if b then 1 else 0) * l) :
+    (if a ∧ C then c * ((if 0 * l = 0 then 1 else -1) * e) else 0) +
+        (if b ∧ C then c * ((if 1 * l = 0 then 1 else -1) * e) else 0) =
+      if (1 : ZMod 2) + ((if a then 1 else 0) + if b then 1 else 0) = 0 ∧ C then c * e
+        else 0 := by
+  have h11 : (1 : ZMod 2) + 1 = 0 := by decide
+  by_cases hC : C <;> by_cases ha : a <;> by_cases hb : b <;>
+    rcases z2_cases l with hl | hl <;> subst hl <;>
+    first
+    | (exfalso; revert h1 h2; simp [ha, hb, h11]; done)
+    | simp [hC, ha, hb, h11]
+
+theorem indic_sound (M : ℕ) (c : ℂ) (s : Data) (σ : ℕ → ZMod 2) (h : indicOK M s = true) :
+    val M c s σ = val M c (indicS s) σ := by
+  unfold val
+  rcases hp : s.path with _ | ⟨y, ys⟩
+  · simp [indicOK, hp] at h
+  · simp only [indicOK, hp, Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
+      decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨hM, h1⟩, hh⟩, hr⟩, e1⟩, e2⟩ := h
+    simp only [indicS, hp]
+    rw [bsum_head _ y ys σ h1]
+    apply bsum_congr
+    intro τ
+    have k1 := fz_normF τ (mulF (mulF (lowF y s.cons) (highF y s.cons)) ([] :: quot y s.phase))
+    have k2 := fz_normF τ (mulF (mulF ([] :: lowF y s.cons) (highF y s.cons)) (quot y s.phase))
+    rw [e1, fz_mulF, fz_mulF, fz_one_cons] at k1
+    rw [e2, fz_mulF, fz_mulF, fz_one_cons] at k2
+    have hA : fz τ (lowF y s.cons) =
+        if ∀ q ∈ consIn y s.cons, fz (Function.update τ y 0) q = 0 then 1 else 0 := by
+      rw [lowF, fz_allZ]
+      simp only [List.forall_mem_map, fz_split_low]
+    have hB : fz τ (highF y s.cons) =
+        if ∀ q ∈ consIn y s.cons, fz (Function.update τ y 1) q = 0 then 1 else 0 := by
+      rw [highF, fz_allZ]
+      simp only [List.forall_mem_map, fz_split_high]
+    unfold summand
+    dsimp only
+    simp only [holds_consIn τ y _ _ _ hr, List.cons_append, List.forall_mem_cons]
+    rw [pn_half M hM τ y 0 s.phase hh, pn_half M hM τ y 1 s.phase hh, ex_add, ex_add, ex_zqN,
+      ex_zqN, zsum_mz, fz_normF, fz_one_cons, fz_append, hA, hB]
+    rw [hA, hB] at k1 k2
+    exact indic_pair _ _ _ _ c _ k1 k2
+
 /-! ## Step lists -/
 
 /-- One step of a replayed reduction. -/
@@ -2058,6 +2207,7 @@ inductive Step where
   | front (x : ℕ)
   | canonH (v : ℕ)
   | columns (ds : List ℕ)
+  | indic
 
 /-- A step's side condition. -/
 def stepOK (M : ℕ) : Step → Data → Bool
@@ -2081,6 +2231,7 @@ def stepOK (M : ℕ) : Step → Data → Bool
   | .front x, s => decide (x ∈ s.path)
   | .canonH v, s => canonOK v s
   | .columns ds, s => columnsOK M ds s
+  | .indic, s => indicOK M s
 
 /-- A step applied. -/
 def stepS (M : ℕ) : Step → Data → Data
@@ -2104,6 +2255,7 @@ def stepS (M : ℕ) : Step → Data → Data
   | .front x, s => frontS x s
   | .canonH v, s => canonHS v s
   | .columns ds, s => columnsS M ds s
+  | .indic, s => indicS s
 
 /-- The factor a step multiplies the constant by. -/
 noncomputable def fac : Step → ℂ
@@ -2112,7 +2264,7 @@ noncomputable def fac : Step → ℂ
   | .omegaConj => rt 2 * om 8 ^ 7
   | .columns ds => 2 ^ ds.length
   | .perm _ | .canon _ | .gather | .bcanon _ | .hhGen | .rem | .pin _ | .norm
-    | .pdrop | .dyadicB _ _ _ _ | .bsub _ | .front _ | .canonH _ => 1
+    | .pdrop | .dyadicB _ _ _ _ | .bsub _ | .front _ | .canonH _ | .indic => 1
 
 /-- Every side condition along a step list. -/
 def runOK (M : ℕ) : List Step → Data → Bool
@@ -2152,6 +2304,7 @@ theorem step_sound (M : ℕ) (hM : 2 ≤ M) (st : Step) (s : Data) (c : ℂ) (σ
   | front x => simpa [fac, stepS] using front_sound M c x s σ h
   | canonH v => simpa [fac, stepS] using canonH_sound M c v s σ h
   | columns ds => simpa [fac, stepS] using columns_sound M c ds s σ h
+  | indic => simpa [fac, stepS] using indic_sound M c s σ h
 
 theorem run_sound (M : ℕ) (hM : 2 ≤ M) :
     ∀ (sts : List Step) (s : Data) (c : ℂ) (σ : ℕ → ZMod 2), runOK M sts s = true →

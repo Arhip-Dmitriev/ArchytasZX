@@ -177,6 +177,23 @@ def _turns_table(node_id: NodeId, node: Node, d: int) -> list[Fraction]:
     return out
 
 
+def _linear_rule(node: Node) -> Fraction | None:
+    """The slope in turns of an unweighted phase rule linear in the index without entries of
+    its own, else None."""
+    import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
+    from archytaszx.algebra.phase import INDEX
+
+    vec = node.phase
+    if vec is None or vec.is_weighted or vec.stored_rule is None or vec._entries:
+        return None
+    expr = sp.expand(vec.stored_rule.to_sympy_turns())
+    slope = expr.coeff(INDEX, 1)
+    if not slope.is_Rational or sp.expand(expr - slope * INDEX) != 0:
+        return None
+    return Fraction(int(slope.p), int(slope.q))
+
+
 def _interpolate(
     phase: PhasePoly, digits: list[int], table: list[Fraction], times: int | None = None
 ) -> None:
@@ -217,9 +234,16 @@ def _moebius(table: list[Fraction]) -> tuple[list[int], int]:
 def _phase_terms(phase: PhasePoly, digits: list[int], node_id: NodeId, node: Node) -> None:
     """:func:`_interpolate` of the node's phase table over ``digits``; a vector without a rule
     whose entries span fewer supersets than the table has values is read from its entries, each
-    entry t at the digit set T adding (-1)^(|S|-|T|) t to every S above T, in the same order."""
+    entry t at the digit set T adding (-1)^(|S|-|T|) t to every S above T, in the same order; a
+    linear rule adds its slope times 2^j at digit j."""
     k = len(digits)
     vec = node.phase
+    slope = _linear_rule(node)
+    if slope is not None:
+        for j, x in enumerate(digits):
+            if slope * (1 << j) % 1:
+                phase.add((x,), slope * (1 << j))
+        return
     if vec is None or vec.stored_rule is not None:
         _interpolate(phase, digits, _turns_table(node_id, node, 1 << k))
         return
@@ -263,7 +287,7 @@ def _f2_indicator(digits: list[int], table: list[int]) -> F2Poly:
 def _root_square(x: object) -> tuple[Fraction | None, Fraction | None]:
     """``|x|^2`` and ``arg(x)`` in turns modulo 1 when both are rational, else None for each
     that is not."""
-    import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+    import sympy as sp
 
     square = sp.nsimplify(sp.expand(sp.expand_complex(x * sp.conjugate(x))))
     turn = sp.nsimplify(sp.arg(x) / (2 * sp.pi))
