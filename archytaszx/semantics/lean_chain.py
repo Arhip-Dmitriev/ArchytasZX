@@ -1611,7 +1611,8 @@ def _export_mixed(
 
 
 _COMPILED_NODES = 5000
-"""The most nodes of a network literal compiled as a computable def."""
+"""The most nodes of a network literal, or entries of a label tree, compiled as a computable
+def."""
 
 
 def _net_def(name: str, net: str) -> str:
@@ -1718,8 +1719,9 @@ def _shared_relabel(
     return pi, out
 
 
-DIAGRAM_NODES = 10_000
-"""The most nodes of a side whose instance is stated as a diagram."""
+DIAGRAM_NODES = 16_000
+"""The most nodes of an instance side stated as a diagram; at 15,807 nodes the Lean check takes
+5.6 GB and 1010 s."""
 
 
 def _diagram_lines(
@@ -1772,11 +1774,12 @@ def _diagram_lines(
         out = [x.replace("\ndef ", "\nnoncomputable def ", 1) for x in out]
     size, by_chunk = _wire_chunks(tag, width, bits, packed, m)
     dec = "by decide +kernel"
+    kw = "noncomputable def" if len(at) > _COMPILED_NODES else "def"
     return [
         *out,
         f"/-- D{tag}'s boundary, packed. -/\ndef BK{tag} : ℕ := 0x{slots:x}",
         *by_chunk,
-        f"def t{tag} : RenT := {_tree_text(sorted(at.items()))}",
+        f"{kw} t{tag} : RenT := {_tree_text(sorted(at.items()))}",
         f"theorem br{tag} : DBridge.TreeBr {width} {bits} {size} WS{tag} BK{tag} {nb} {nb} {m}",
         f"    {bound} C{tag} t{tag} D{tag} :=",
         f"  ⟨{dec}, {dec}, by decide, by decide, D{tag}_w, {dec}, {dec}, {dec}, {dec}, {dec},",
