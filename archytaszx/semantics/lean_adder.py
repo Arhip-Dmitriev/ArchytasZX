@@ -526,14 +526,18 @@ def export_family(
     else:
         stmt = f"∀ ({d} : ℕ), 0 < {d} → ∀ (n : ℕ){binder}, {eq}"
         proof = f"fun {d} hd => {ns}.{thm} {d} hd"
-    deq = f"DEqual ({ns}.engE {d} n) 1 (famL.famExpand n) 1 (famR.famExpand n)"
+    sc = "1" if fam.unit_scalar else "s"
+    deq = f"DEqual ({ns}.engE {d} n) {sc} (famL.famExpand n) {sc} (famR.famExpand n)"
     fproof = f"{fam.fam_ns}.{fam.fam_thm} {d} {hd} n"
+    over = "n"
+    if not fam.unit_scalar:
+        over, fproof = "n s", f"({fproof}).common s"
     if d.isdigit():
-        fstmt = f"∀ (n : ℕ), {deq}"
-        fbody = [f"  fun n => by rw [famL_eq, famR_eq]; exact {fproof}"]
+        fstmt = f"∀ (n : ℕ){binder}, {deq}"
+        fbody = [f"  fun {over} => by rw [famL_eq, famR_eq]; exact {fproof}"]
     else:
-        fstmt = f"∀ ({d} : ℕ), 0 < {d} → ∀ (n : ℕ), {deq}"
-        fbody = [f"  fun {d} hd n => by rw [famL_eq, famR_eq]; exact {fproof}"]
+        fstmt = f"∀ ({d} : ℕ), 0 < {d} → ∀ (n : ℕ){binder}, {deq}"
+        fbody = [f"  fun {d} hd {over} => by rw [famL_eq, famR_eq]; exact {fproof}"]
     fam_lines = [
         "/-- The left side as a boxed diagram. -/",
         f"def famL : FamDiagram := {fam_literal(lhs, d)}",
@@ -545,7 +549,7 @@ def export_family(
         "",
         f"theorem famR_eq : famR = {fam.fam_ns}.D1 := rfl",
         "",
-        f"theorem {name}_diagram : {fstmt} :=",
+        f"theorem {name}_diagrams : {fstmt} :=",
         *fbody,
         "",
     ]

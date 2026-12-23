@@ -48,6 +48,7 @@ def test_the_fca_pair_matches_the_lean_networks() -> None:
         assert "theorem famL_eq : famL = FamFca.D0 := rfl" in source
         assert "theorem famR_eq : famR = FamFca.D1 := rfl" in source
         assert "exact FamFca.famFca d hd n" in source
+        assert source.rindex("theorem fca_diagrams :") > source.rindex("theorem fca :")
 
 
 def test_the_draper_pair_matches_the_lean_networks() -> None:
@@ -59,7 +60,8 @@ def test_the_draper_pair_matches_the_lean_networks() -> None:
         assert "∀ (n : ℕ) (s : ℂ), Equal (DraperEng.engE d n) s" in source
         assert "theorem famL_eq : famL = FamDraper.D0 := rfl" in source
         assert "theorem famR_eq : famR = FamDraper.D1 := rfl" in source
-        assert "DEqual (DraperEng.engE d n) 1 (famL.famExpand n) 1 (famR.famExpand n)" in source
+        assert "DEqual (DraperEng.engE d n) s (famL.famExpand n) s (famR.famExpand n)" in source
+        assert source.rindex("theorem draper_diagrams :") > source.rindex("theorem draper :")
 
 
 def test_tampered_pairs_are_refused() -> None:
@@ -170,10 +172,18 @@ def test_lean_checks_the_family_export(tmp_path: object) -> None:
     ok, _ = check(bad, f"{tmp_path}/bad.lean")
     assert not ok
     head, tail = source.split("def famL : FamDiagram := ", 1)
-    tampered = tail.replace("(⟨7, true, 0⟩, ⟨8, false, 0⟩)", "(⟨7, true, 0⟩, ⟨9, false, 0⟩)", 1)
-    assert tampered != tail
-    ok, _ = check(head + "def famL : FamDiagram := " + tampered, f"{tmp_path}/badfam.lean")
-    assert not ok
+    node = tail.replace("⟨4, .Z, 0, 0, [0], [0]⟩", "⟨4, .X, 0, 0, [0], [0]⟩", 1)
+    wires = tail.replace("(⟨1, true, 0⟩, ⟨2, false, 0⟩)", "(⟨1, true, 0⟩, ⟨6, false, 0⟩)", 1)
+    wires = wires.replace("(⟨5, true, 0⟩, ⟨6, false, 0⟩)", "(⟨5, true, 0⟩, ⟨2, false, 0⟩)", 1)
+    assert (
+        node != tail
+        and wires.count("(⟨1, true, 0⟩, ⟨6, false, 0⟩)")
+        == wires.count("(⟨5, true, 0⟩, ⟨2, false, 0⟩)")
+        == 1
+    )
+    for i, wrong in enumerate((node, wires)):
+        ok, _ = check(head + "def famL : FamDiagram := " + wrong, f"{tmp_path}/badfam{i}.lean")
+        assert not ok
 
 
 @pytest.mark.slow
@@ -197,7 +207,15 @@ def test_lean_checks_the_draper_export(tmp_path: object) -> None:
     ok, _ = check(bad, f"{tmp_path}/bad.lean")
     assert not ok
     head, tail = source.split("def famL : FamDiagram := ", 1)
-    tampered = tail.replace("(⟨11, true, 0⟩, ⟨12, false, 0⟩)", "(⟨11, true, 0⟩, ⟨13, false, 0⟩)", 1)
-    assert tampered != tail
-    ok, _ = check(head + "def famL : FamDiagram := " + tampered, f"{tmp_path}/badfam.lean")
-    assert not ok
+    node = tail.replace("⟨4, .Z, 0, 0, [0, 0], [0]⟩", "⟨4, .X, 0, 0, [0, 0], [0]⟩", 1)
+    wires = tail.replace("(⟨1, true, 0⟩, ⟨2, false, 0⟩)", "(⟨1, true, 0⟩, ⟨5, false, 1⟩)", 1)
+    wires = wires.replace("(⟨6, true, 0⟩, ⟨5, false, 1⟩)", "(⟨6, true, 0⟩, ⟨2, false, 0⟩)", 1)
+    assert (
+        node != tail
+        and wires.count("(⟨1, true, 0⟩, ⟨5, false, 1⟩)")
+        == wires.count("(⟨6, true, 0⟩, ⟨2, false, 0⟩)")
+        == 1
+    )
+    for i, wrong in enumerate((node, wires)):
+        ok, _ = check(head + "def famL : FamDiagram := " + wrong, f"{tmp_path}/badfam{i}.lean")
+        assert not ok

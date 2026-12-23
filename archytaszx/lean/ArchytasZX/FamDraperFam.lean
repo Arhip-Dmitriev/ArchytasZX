@@ -64,4 +64,9 @@ theorem famDraper (d : ℕ) (hd : 0 < d) (n : ℕ) :
 
 end FamDraper
 
+/-- Two diagrams equal under scalar 1 are equal under every common scalar. -/
+theorem DEqual.common {E : Env} {A B : Diagram} (h : DEqual E 1 A 1 B) (s : ℂ) :
+    DEqual E s A s B :=
+  ⟨h.1, fun σ hσ => congrArg (s * ·) (by simpa only [one_mul] using h.2 σ hσ)⟩
+
 end ArchytasZX
