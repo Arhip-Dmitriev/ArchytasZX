@@ -352,3 +352,18 @@ def test_a_qudit_variable_read_by_a_constraint_is_kept(raw: P.QuditPathSum) -> N
                 want += cmath.exp(2j * cmath.pi * raw.phase.value(point) / 3)
         got = P.entry_enumerated_qudit(raw, {0: b}, 3)
         assert got is not None and abs(got.to_complex() - want) < 1e-9
+
+
+def test_the_pivot_is_the_lowest_path_variable_alone_in_the_quotient() -> None:
+    rng = random.Random(3)
+    found = 0
+    for _ in range(400):
+        q = frozenset(
+            frozenset(rng.sample(range(9), rng.choice((0, 1, 1, 1, 2))))
+            for _ in range(rng.randrange(6))
+        )
+        path, y = {v for v in range(9) if rng.random() < 0.6}, rng.randrange(9)
+        fit = [z for z in path if z != y and {z} in q and sum(z in m for m in q) == 1]
+        assert P._pivot(q, path, y) == min(fit, default=None)
+        found += bool(fit)
+    assert 100 < found < 400

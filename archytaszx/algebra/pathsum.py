@@ -1163,8 +1163,8 @@ def _pivot(q: F2Poly, path: set[int], y: int) -> int | None:
     for m in q:
         for v in m:
             count[v] = count.get(v, 0) + 1
-    for z in sorted(path):
-        if z != y and frozenset({z}) in q and count.get(z) == 1:
+    for z in sorted(v for m in q if len(m) == 1 for v in m):
+        if z != y and z in path and count[z] == 1:
             return z
     return None
 
