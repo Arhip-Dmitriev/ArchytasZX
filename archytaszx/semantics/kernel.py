@@ -3026,11 +3026,13 @@ def _lean_restricted(
     )
     on_origin = origin is not None and family_base.lhs is origin[0] and family_base.rhs is origin[1]
     if on_origin and ranged and own and _guards(unpaired):
-        source = header(
-            lean(unpaired, name, describe, semantic=semantic),
-            f"restricted to {', '.join(c.text() for c in own)}: the family theorem, then "
-            f"{_RESTRICTED}",
-        )
+        held = ", ".join(c.text() for c in own)
+        source = lean(unpaired, name, describe, semantic=semantic)
+        if semantic and _OPAQUE_AXIOM.search(source):
+            concrete = _point_export(theorem, held)
+            if concrete is not None and len(concrete) <= RANGED_BYTES:
+                return concrete
+        source = header(source, f"restricted to {held}: the family theorem, then {_RESTRICTED}")
         try:
             return corollary(source, own, name, _var)
         except RestrictUnsupported as exc:
@@ -3050,9 +3052,7 @@ def _lean_restricted(
         return concrete
     if family:
         if semantic and _OPAQUE_AXIOM.search(source):
-            concrete = _chain_export(theorem, text) or _concrete_export(
-                theorem, text, CONCRETE_FACTORS
-            )
+            concrete = _point_export(theorem, text)
             if concrete is not None:
                 return concrete
         source = header(source, f"restricted to {text}: the family theorem, then {_RESTRICTED}")
@@ -3155,12 +3155,27 @@ CHAIN_MOST = 25_300
 the chain proof; at 25,287 nodes the Lean check takes 9.3 GB and 497 s."""
 
 
-def _chain_export(theorem: Theorem, text: str) -> str | None:
+RANGED_BYTES = 180_000
+"""The most characters of the concrete export of a theorem held under a range of its family,
+the size to which Lean accepts it within 750 s."""
+
+
+def _point_export(theorem: Theorem, text: str) -> str | None:
+    """:func:`_chain_export` at :data:`CHAIN_NODES` nodes or more, else :func:`_concrete_export`
+    up to :data:`CONCRETE_FACTORS` factors, else :func:`_chain_export` at any size."""
+    return (
+        _chain_export(theorem, text)
+        or _concrete_export(theorem, text, CONCRETE_FACTORS)
+        or _chain_export(theorem, text, 0)
+    )
+
+
+def _chain_export(theorem: Theorem, text: str, fewest: int = CHAIN_NODES) -> str | None:
     """The chain induction proof (lean_chain.export_chain) of a restricted family theorem whose
     family pair has one free multiplicity, fixed by an equality clause, the pair's induction
     rung settling it through a chain cut, or else the pair proved as two-ended chain families
     (lean_chain.export_ends), checked at that multiplicity, with the restriction
-    in its header, when both sides have :data:`CHAIN_NODES` to :data:`CHAIN_MOST` nodes there;
+    in its header, when both sides have ``fewest`` to :data:`CHAIN_MOST` nodes there;
     else None."""
     from archytaszx.algebra.pathsum import PathSumUnsupported
     from archytaszx.semantics.lean_chain import export_chain, export_ends
@@ -3170,7 +3185,7 @@ def _chain_export(theorem: Theorem, text: str) -> str | None:
     if theorem.origin is None:
         return None
     nodes = sum(_copies_floor(side, theorem.domain) for side in theorem.origin)
-    if not CHAIN_NODES <= nodes <= CHAIN_MOST:
+    if not fewest <= nodes <= CHAIN_MOST:
         return None
     names = free_mult_symbols(theorem.origin[0]) | free_mult_symbols(theorem.origin[1])
     vals = {c.symbol: c.c for c in theorem.domain if c.form == EQ}
