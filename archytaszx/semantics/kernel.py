@@ -3244,7 +3244,7 @@ def _concrete_export(
     return None
 
 
-CHAIN_NODES = 192
+CHAIN_NODES = 36
 """The fewest nodes, by :func:`_copies_floor` over both family sides, at which
 :func:`_chain_export` is tried before :func:`_concrete_export`."""
 
