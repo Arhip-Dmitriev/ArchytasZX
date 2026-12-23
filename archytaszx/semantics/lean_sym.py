@@ -5213,6 +5213,27 @@ class Expansion(NetUnsupported):
     """A product of more than ``NORM_TERMS`` terms left to the compact check's normalising pass."""
 
 
+_CLOSE_I = (
+    " <;> (try (simp only [show ex (4 : ℝ)⁻¹ = Complex.I from (ex_of 4 1 0 (by decide) "
+    "(by norm_num)).trans (I_sub 4 1 (by decide) rfl).symm] <;> try ring_nf))"
+)
+"""The closing step of a scalar proof that reads ``ex (1/4)`` as ``Complex.I``."""
+
+_CLOSE_OM = (
+    " <;> (try (simp only [show ∀ m : ℕ, om m = ex ((1 : ℝ) / m) from fun m => by "
+    "rw [← pow_one (om m), om_eq_ex]; norm_num, ex_npow] <;> norm_num))"
+)
+"""The closing step of a scalar proof that reads ``om m`` as ``ex (1/m)``."""
+
+
+def _bare_om(e: sp.Expr) -> bool:
+    """Whether ``e`` holds a root ``Om m`` that is not the base of a power."""
+    if isinstance(e, Om):
+        return True
+    args = e.args[1:] if isinstance(e, sp.Pow) and isinstance(e.base, Om) else e.args
+    return any(_bare_om(x) for x in args)
+
+
 class _SymExport:
     """The tables, networks and proof of one symbolic export."""
 
@@ -8311,6 +8332,8 @@ class _SymExport:
             f"phC_den {rho} _ hg] <;> "
             f"simp [DMon.den, npow, ρ, zpow_neg, inv_pow] <;> push_cast <;> ring_nf <;> "
             "(try simp) <;> (try (simp only [om_eq_ex]; norm_num))"
+            + (_CLOSE_I if model.has(II) else "")
+            + (_CLOSE_OM if _bare_om(model) else "")
         )
 
 
