@@ -179,7 +179,7 @@ class Theorem:
     def statement(self) -> str:
         """The quantifier part of the printed claim: ``for all ...`` over the free
         multiplicities, each restricted symbol by its clause."""
-        return statement(self.domain, self.variables, self.assumptions)
+        return _claim_text(self)
 
     @property
     def variables(self) -> tuple[str, ...]:
@@ -230,6 +230,33 @@ def statement(
             parts.append(f"for {c.symbol} >= {c.c}")
         else:
             parts.append(f"for every {c.symbol}")
+    return ", ".join(parts)
+
+
+def _claim_text(claim: Theorem | Symbolic) -> str:
+    """:func:`statement` of ``claim``, then its integer symbols that are no multiplicity and no
+    dimension, each with its declared sign and parity."""
+    from archytaszx.semantics.decide import _free_symbols, _symbol_table
+
+    said = statement(claim.domain, claim.variables, claim.assumptions)
+    sides = (claim.lhs, claim.rhs)
+    known = {name for c in claim.domain for name in (c.symbol, c.fresh)}
+    for side in sides:
+        dims, mults, _others = _free_symbols(side)
+        known |= dims | mults | index_symbols(side)
+    parts = [said] if said else []
+    for name, symbols in sorted(_symbol_table(*sides).items()):
+        if name in known or not any(s.is_integer for s in symbols):
+            continue
+        kinds = [k for k in ("prime", "even", "odd") if any(getattr(s, f"is_{k}") for s in symbols)]
+        low = (
+            " >= 1"
+            if any(s.is_positive for s in symbols)
+            else " >= 0"
+            if any(s.is_nonnegative for s in symbols)
+            else ""
+        )
+        parts.append(f"for every {' '.join([*kinds, 'integer'])} {name}{low}")
     return ", ".join(parts)
 
 
@@ -1763,7 +1790,7 @@ class Symbolic:
 
     def statement(self) -> str:
         """The quantifier part of the printed claim, as :meth:`Theorem.statement`."""
-        return statement(self.domain, self.variables, self.assumptions)
+        return _claim_text(self)
 
 
 _RESTRICTED_OF: weakref.WeakKeyDictionary[RestrictedProof, Symbolic] = weakref.WeakKeyDictionary()

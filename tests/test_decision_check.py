@@ -22,6 +22,7 @@ import pytest
 import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra import pathsum
+from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics import decide as decide_module
 from archytaszx.semantics import decision_check, kernel, pathsum_diagram
@@ -103,7 +104,7 @@ def test_integer_symbols_stay_in_their_assumptions(
 ) -> None:
     k = sp.Symbol("k", **facts)
     left = _qubit([1, 1])
-    left.set_scalar(decide_module.Scalar(sp.exp(2 * sp.pi * sp.I * k / 3)))
+    left.set_scalar(Scalar(sp.exp(2 * sp.pi * sp.I * k / 3)))
     choices, _ = _choices(left, left, (), {})
     assert choices["k"][:3] == values
     assert decision_check._check_pair("pair", left, left, (), 10**6)[0].status == "pass"
@@ -114,7 +115,7 @@ def test_integer_symbols_stay_in_their_assumptions(
 )
 def test_other_assumptions_are_not_run(facts: dict[str, bool]) -> None:
     left = _qubit([1, 1])
-    left.set_scalar(decide_module.Scalar(sp.Symbol("x", **facts)))
+    left.set_scalar(Scalar(sp.Symbol("x", **facts)))
     found, used = decision_check._check_pair("pair", left, left, (), 10**6)
     assert (found.status, used) == ("not run", 0)
 
@@ -145,3 +146,11 @@ def test_the_work_does_not_depend_on_the_hash_seed() -> None:
         for seed in ("1", "2")
     ]
     assert runs[0] == runs[1] and "passed" in runs[0]
+
+
+def test_a_claim_names_its_integer_symbols() -> None:
+    left = _qubit([1, 1])
+    k = sp.Symbol("k", integer=True, nonnegative=True)
+    left.set_scalar(Scalar(sp.exp(2 * sp.pi * sp.I * k / 3)))
+    assert kernel.contraction(left, left).statement() == "for every integer k >= 0"
+    assert kernel.contraction(_qubit([1, 1]), _qubit([1, 1])).statement() == ""
