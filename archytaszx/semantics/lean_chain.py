@@ -139,6 +139,34 @@ MAX_PERIOD = 64
 """The longest copy period export_chain looks for."""
 
 
+def _copy_map(
+    diagram: Diagram, scope: frozenset[NodeId], copy_ids: frozenset[NodeId]
+) -> dict[NodeId, NodeId]:
+    """The box nodes ``scope`` matched in id order to their peeled copies ``copy_ids``, with the
+    same generators, arities and wires inside; raises :class:`PathSumUnsupported` when
+    ``copy_ids`` is not such a copy of ``scope``."""
+    if len(scope) != len(copy_ids):
+        raise PathSumUnsupported("the copy has nodes from outside the chain box")
+    found = dict(zip(sorted(scope), sorted(copy_ids), strict=True))
+
+    def shape(nid: NodeId) -> tuple[str, int, int]:
+        node = diagram.nodes[nid]
+        return node.generator_type.name, len(node.inputs), len(node.outputs)
+
+    def inner(nodes: frozenset[NodeId], id_map: Mapping[NodeId, NodeId]) -> set[frozenset[PortRef]]:
+        return {
+            frozenset((_moved(w.a, id_map), _moved(w.b, id_map)))
+            for w in diagram.wires
+            if w.a.node_id in nodes and w.b.node_id in nodes
+        }
+
+    if any(shape(a) != shape(b) for a, b in found.items()) or inner(scope, found) != inner(
+        copy_ids, {nid: nid for nid in copy_ids}
+    ):
+        raise PathSumUnsupported("the copy is not the image of the chain box")
+    return found
+
+
 def _split(
     exposed: Diagram,
     family: Diagram,
@@ -164,7 +192,7 @@ def _split(
     box = exposed.bang_boxes[owners[0]]
     if not box.links or box.cyclic:
         raise PathSumUnsupported("the chain box is cyclic or has no links")
-    scope_map = dict(zip(sorted(box.node_scope), sorted(copy_ids), strict=True))
+    scope_map = _copy_map(exposed, box.node_scope, copy_ids)
     q_ports = [_moved(q, scope_map) for _p, q in box.links]
     p_ports = [_moved(p, scope_map) for p, _q in box.links]
 

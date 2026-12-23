@@ -24,7 +24,12 @@ from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.decide import decide_equal
-from archytaszx.semantics.lean_chain import export_chain, export_tree, export_tree_theorem
+from archytaszx.semantics.lean_chain import (
+    _copy_map,
+    export_chain,
+    export_tree,
+    export_tree_theorem,
+)
 
 CIRCUIT = "\n".join(
     [
@@ -79,6 +84,36 @@ SCALED = (CIRCUIT + "\ncopy scalar C0: 2", SPEC + "\ncopy scalar V: 2")
 """The cluster chains with the copy scalar 2 on both sides."""
 
 
+SYNDROME = (
+    (
+        "dim d = 3\n"
+        "count n\n"
+        "g0 = X(0 -> 1, d); g1 = Z(1 -> 2, d); g2 = X(2 -> 1, d)\n"
+        "g3 = X(0 -> 1, d); g4 = Z(1 -> 2, d); g5 = X(2 -> 1, d)\n"
+        "g6 = Z(1 -> 2, d); g7 = X(2 -> 1, d); g8 = F(d); g9 = F(d)\n"
+        "wire g0.out0 -- g2.in0, g1.out1 -- g2.in1, g1.out0 -- g4.in0, g3.out0 -- g5.in0\n"
+        "wire g4.out1 -- g5.in1, g2.out0 -- g6.in0, g5.out0 -- g7.in0, g6.out1 -- g8.in0\n"
+        "wire g8.out0 -- g9.in0, g9.out0 -- g7.in1\n"
+        "repeat n as C0: g0, g2, g3, g4, g5, g6, g7, g8, g9\n"
+        "chain C0: g6.out0 -> g4.in0\n"
+        "inputs g1.in0\n"
+        "outputs g4.out0, g7.out0, g6.out0\n"
+        "scalar d^(n/2)"
+    ),
+    (
+        "dim d = 3\n"
+        "count n\n"
+        "z = Z(1 -> 2, d)\n"
+        "repeat n as V: e = Z(1 -> 1, d), a = X(0 -> 1, d)\n"
+        "wire z.out0 -- e.in0\n"
+        "outputs e.out0, a.out0, z.out1\n"
+        "scalar d^(-n/2)"
+    ),
+)
+"""The repetition code syndrome chain, whose copies also meet the input spider, and its copy
+spider."""
+
+
 def _theorem(pair: tuple[str, str] = (CIRCUIT, SPEC)) -> object:
     decision = decide_equal(parse_dsl(pair[0]), parse_dsl(pair[1]))
     assert decision.induction_proof is not None
@@ -121,6 +156,26 @@ def test_a_theorem_without_a_chain_window_is_refused() -> None:
     wire = parse_dsl("a = Z(1 -> 1, literal 2)")
     with pytest.raises(PathSumUnsupported):
         export_chain(K.refl(wire))
+
+
+def test_a_copy_map_needs_the_image_of_the_box() -> None:
+    copy = "a{0} = Z(1 -> 2, literal 2); b{0} = X(1 -> 1, literal 2); wire a{0}.out0 -- b{0}.in0"
+    outside = "s = Z(1 -> 2, literal 2); t = Z(1 -> 2, literal 2); wire s.out0 -- t.in0"
+    diagram = parse_dsl("; ".join((copy.format(0), copy.format(1), outside)))
+    box, image = frozenset({0, 1}), frozenset({2, 3})
+    assert _copy_map(diagram, box, image) == {0: 2, 1: 3}
+    for nodes in (image | {4}, frozenset({4, 5}), frozenset({2, 5})):
+        with pytest.raises(PathSumUnsupported):
+            _copy_map(diagram, box, nodes)
+
+
+def test_a_chain_whose_expose_splits_an_outside_spider_is_refused() -> None:
+    proof = _theorem(SYNDROME)
+    exposed, region = proof.inference.data["exposed"], proof.inference.data["region"]
+    (box,) = exposed.bang_boxes.values()
+    assert len(frozenset(exposed.nodes) - region) == len(box.node_scope) + 1
+    with pytest.raises(PathSumUnsupported, match="outside the chain box"):
+        export_chain(proof, {"d": 3}, checks=(50,))
 
 
 def _tree(d: int) -> str:
