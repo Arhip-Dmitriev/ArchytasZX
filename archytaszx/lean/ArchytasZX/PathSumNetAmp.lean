@@ -405,5 +405,12 @@ theorem valA_agree (M : ℕ) (c : ℂ) (A : ℕ → ℂ) (t : AData) (vs : List 
   rw [val_agree M c t.s vs τ τ' hp hv h, aval_agree A τ τ' t.atoms fun x hx =>
     h x (by simpa using List.all_eq_true.1 ha x hx)]
 
+/-- `aruns_sound` with the run's result `t'`; the steps and `t` are read off `h`. -/
+theorem aruns_eq {M : ℕ} (hM : 2 ≤ M) {A : ℕ → ℂ} {sts : List AStep} {t t' : AData}
+    (hr : ∀ r ∈ areqs sts, reqHolds A r) (hq : ∀ p ∈ aqreqs M sts, qreqHolds M A p)
+    (h : arunsOK M sts t = true) (e : aruns M sts t = t') (c : ℂ) (σ : ℕ → ZMod 2) :
+    valA M c A t σ = valA M (afacs A sts * c) A t' σ :=
+  e ▸ aruns_sound M hM A sts t c σ hr hq h
+
 end PSem
 end ArchytasZX
