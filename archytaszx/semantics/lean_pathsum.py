@@ -3420,6 +3420,11 @@ def net_quarter_body(
     return NetBody(lines, {**side_l.k_of, **side_r.k_of}, s_l, s_r, m, sides=sides), amp
 
 
+def _tied(ps: PathSum) -> bool:
+    """Whether a constraint of ``ps`` reads a path variable."""
+    return any(x in ps.path for con in ps.constraints for mono in con for x in mono)
+
+
 def export_net(
     left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False, batch: bool = True
 ) -> str:
@@ -3437,7 +3442,9 @@ def export_net(
     raws = [from_diagram(d, w_nodes=True, triangles=True, cyclotomic=True) for d in sides]
     pss = [r for r in raws if isinstance(r, PathSum)]
     if any(
-        not _triangle_amps(r, d) for r, d in zip(raws, sides, strict=True) if isinstance(r, PathSum)
+        _tied(r) or not _triangle_amps(r, d)
+        for r, d in zip(raws, sides, strict=True)
+        if isinstance(r, PathSum)
     ):
         return _export_amp_net(left, right, name, diagrams)
     if len(pss) == 2 and not any(r.amps for r in pss) and _quartered(*pss):

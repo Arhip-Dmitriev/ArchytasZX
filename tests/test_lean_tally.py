@@ -27,7 +27,7 @@ from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.algebra.scalar import Scalar
-from archytaszx.diagram.generators import FOURIER_BOX, Z_SPIDER
+from archytaszx.diagram.generators import FOURIER_BOX, W_NODE, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.semantics import lean_net
 from archytaszx.semantics import lean_pathsum as L
@@ -76,6 +76,19 @@ def _value(a: sp.Expr, b: sp.Expr) -> Diagram:
     return _state(sp.radsimp(v[1] / v[0]), v[0])
 
 
+def _w_state(swapped: bool, w: sp.Expr = _R3) -> Diagram:
+    """W on (|0> + w |1>), F on both outputs, the outputs exchanged when ``swapped``."""
+    d = Diagram()
+    z = d.add_node(Z_SPIDER, [], [_TWO], _weight(w))
+    split = d.add_node(W_NODE, [_TWO], [_TWO, _TWO])
+    boxes = [d.add_node(FOURIER_BOX, [_TWO], [_TWO]) for _ in range(2)]
+    d.add_wire(_out(z), _in(split))
+    for port, box in enumerate(boxes[::-1] if swapped else boxes):
+        d.add_wire(PortRef(split, Direction.OUTPUT, port), _in(box))
+    d.set_boundary_outputs([_out(b) for b in boxes])
+    return d
+
+
 def _export(left: Diagram, right: Diagram) -> str:
     return L.export_net(left, right, diagrams=True)
 
@@ -86,6 +99,14 @@ def test_square_root_weights_export_over_the_diagrams(a: sp.Expr, b: sp.Expr) ->
         source = _export(_chain(a, b), right)
         assert "exact tfinal" in source and "main_diagrams" in source
         assert "axiom" not in source and "sorry" not in source
+
+
+def test_a_w_node_with_both_outputs_summed_exports() -> None:
+    source = _export(_w_state(False), _w_state(True))
+    assert "main_diagrams" in source and ".W" in source
+    assert "axiom" not in source and "sorry" not in source
+    with pytest.raises(PathSumUnsupported):
+        _export(_w_state(False), _w_state(True, _R2))
 
 
 @pytest.mark.parametrize(

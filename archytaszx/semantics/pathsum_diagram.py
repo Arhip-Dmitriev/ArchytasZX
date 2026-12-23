@@ -580,7 +580,7 @@ def from_diagram(
             for v, value in pins:
                 pair = f2_substitute(pair, v, value)
             constraints.append(pair)
-    if any(x in path for con in constraints for m in con for x in m):
+    if not cyclotomic and any(x in path for con in constraints for m in con for x in m):
         raise PathSumUnsupported("a W node's two outputs on path variables")
     if layout is not None:
         layout["wpins"] = pins
