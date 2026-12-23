@@ -1021,7 +1021,7 @@ def _settle_sizes(
 
 
 def _unsettled(outcome: ProofOutcome, why: str) -> ProofOutcome:
-    """``outcome``, NOT_FOUND for the reason ``why`` when it was PROVED."""
+    """``outcome``, NOT_FOUND with ``why`` in its text when it was PROVED."""
     if not outcome.proved:
         return outcome
     return ProofOutcome(

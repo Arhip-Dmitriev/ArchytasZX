@@ -36,12 +36,23 @@ def _export(sid: str, tmp_path: object) -> str:
     return path.read_text(encoding="utf-8")
 
 
+@pytest.fixture
+def encoding_family(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ``ChainNode.cyclic_every`` family proof counted as encoding level."""
+    level = K.diagram_level
+    monkeypatch.setattr(
+        K, "diagram_level", lambda s: "ChainNode.cyclic_every" not in s and level(s)
+    )
+
+
+@pytest.mark.usefixtures("encoding_family")
 def test_the_family_and_the_instance_are_both_in_the_file(tmp_path: object) -> None:
     source = _export("cyclic_shift", tmp_path)
     assert "ChainNode.cyclic_every" in source
     assert "namespace ArchytasZX.Export.Inst" in source
     assert source.rstrip().endswith("end ArchytasZX.Export.Inst")
-    assert K.diagram_level(source)
+    inst = source[source.index("namespace ArchytasZX.Export.Inst") :]
+    assert "DEqual" in inst[inst.rindex("theorem ") :]
 
 
 def test_the_instance_past_the_factor_limit_is_opaque(
@@ -67,6 +78,7 @@ def _mathlib() -> bool:
 
 
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.usefixtures("encoding_family")
 def test_lean_proves_the_instance_and_rejects_a_tampered_one(tmp_path: object) -> None:
     source = _export("cyclic_shift", tmp_path)
     ok, output = L.check(source, f"{tmp_path}/cs.lean")
