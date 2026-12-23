@@ -6035,6 +6035,17 @@ def _phase_table_pair(c: _Ctx) -> _Spec:
     values = [c.ex.dim_exprs[i] for i in (ds, dt, dm)]
     _need(all(sp.sympify(x).is_Integer for x in values), "concrete dimensions")
     sv, tv, mv = (int(x) for x in values)
+    coef = pr.kind[3]
+    poly = c.ex.phase_polys.get(zn.ph)
+    if poly is not None and poly.bases == (sv, tv) and [t[1] for t in poly.terms] == [(1, 1)]:
+        lemma = (
+            f"phaseTablePair_digits {c.env} {ds} {dt} {dk} {dm} {zn.ph} {cp.ph} {mg.ph} ({coef}) "
+            f"({poly.terms[0][0]}) {sv} {tv} {mv} {poly.den} {k} {k2} {a1} {b1} {a2} {b2} {u} {v} "
+            f"IFACE {_chks(4)} (by norm_num) (by norm_num) (by intro j _; rfl) (by norm_num) "
+            f"{_phaseless(c, cp)} {_phaseless(c, mg)} {_chks(10)}"
+        )
+        r = [(copy_id, cp), (pair_id, pr), (merge_id, mg)]
+        return _Spec((m.binder, m.table, m.splitter), r, lemma, ONE, (k, k2), (u, v))
     found = _PACKED.match(c.ex.phases[zn.ph])
     if found is not None:
         body, den = found.group(1), int(found.group(2))
@@ -6047,7 +6058,6 @@ def _phase_table_pair(c: _Ctx) -> _Spec:
         nums = [int(x * den) for x in turns]
         body = f"([{', '.join(map(str, nums))}] : List ℤ).getD k 0"
         phi = f"(by intro j hj; interval_cases j <;> norm_num [{c.ex.unfold}, Φ])"
-    coef = pr.kind[3]
     lemma = (
         f"phaseTablePair {c.env} {ds} {dt} {dk} {dm} {zn.ph} {cp.ph} {mg.ph} ({coef}) {sv} {tv} "
         f"{mv} {den} (fun k => {body}) {k} {k2} {a1} {b1} {a2} {b2} {u} {v} IFACE "

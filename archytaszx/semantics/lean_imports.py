@@ -26,6 +26,7 @@ OUTSIDE_LIGHT: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("SymCarry", ("elimStepC", "elimAllC", "elimAllCS")),
     ("SymFold", ("equal_symSK", "elimStepF", "elimAllF", "elimAllFS", "foldOK", "trNetK")),
     ("SymDig", ("DgCert", "equal_symD", "equal_symSD", "symCheckD")),
+    ("PhaseReads", ("of_phases",)),
     ("McxEvery", ("McxEvery", "McxEng", "McxTof2")),
     ("FamDEqual", ("DEqual_of_chainNet", "DEqual_of_pairNet")),
     ("AdderFamDraperEng", ("AdderFamDraperEng",)),

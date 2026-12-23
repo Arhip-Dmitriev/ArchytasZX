@@ -5258,7 +5258,11 @@ class _SymExport:
         self.b = out.labelled(right)
         out.register(left)
         out.register(right)
+        self.joined = joined is not None
         if joined is not None:
+            own = [n.phase for d in (left, right) for n in d.nodes.values()]
+            out.poly_of.update({pv: None for pv in own if pv is not None})
+            out.poly_phases = True
             out.labelled(joined.lhs)
             out.labelled(joined.rhs)
             out.collect(joined)
@@ -5327,7 +5331,17 @@ class _SymExport:
             raise NetUnsupported("a family whose nodes' legs differ in dimension")
         values: list[sp.Expr] = []
         self.rules: list[tuple[DMon, tuple[int, ...]] | None] = []
-        for entries, rule in out.phase_specs:
+        self.unread: list[int] = []
+        specs = list(out.phase_specs)
+        if self.joined:
+            reads = set(self.reads())
+            self.unread = [
+                p
+                for p, (entries, rule) in enumerate(specs)
+                if p not in reads and (entries or rule is not None)
+            ]
+            specs = [({}, None) if p in self.unread else x for p, x in enumerate(specs)]
+        for entries, rule in specs:
             self.rules.append(None if rule is None else self.rule_of(rule))
             values += [self.phase_value(v) for v in entries.values()]
         self.exs: list[sp.Expr] = []
@@ -5338,7 +5352,7 @@ class _SymExport:
         self.atoms = _Atoms(self.exs, values)
         self.pt: list[Sequence[tuple[int, CMon, sp.Expr]]] = []
         mons: dict[sp.Expr, CMon] = {}
-        for entries, _ in out.phase_specs:
+        for entries, _ in specs:
             row = []
             for j, v0 in sorted(entries.items()):
                 v = self.phase_value(v0)
@@ -6550,6 +6564,39 @@ class _SymExport:
             )
         return out.source(lead=lead, drain=True)
 
+    def reads(self) -> list[int]:
+        """The phase indices of the pair's nodes other than binders and splitters."""
+        nodes = [nd for x in (self.a, self.b) for nd in x.net.nodes]
+        return sorted({nd.ph for nd in nodes if nd.kind not in ("B", "S")})
+
+    def step_entries(self) -> int:
+        """The entries of the phase vectors the pair reads and of the tables of the chain's
+        other phase vectors, those written as digit polynomials left out."""
+        out = self.out
+        return sum(len(row) for row in self.pt) + sum(
+            len(out.phase_specs[p][0]) for p in self.unread if p not in out.phase_polys
+        )
+
+    def own_env(self) -> list[str]:
+        """The environment ``EC``: ``E`` with the phase vectors of :attr:`unread` zero."""
+        out, a = self.out, self.args
+        coef = f", coef := {_join('Ψ', a)}" if out.weight_tab else ""
+        rows = "\n".join(
+            f"  | {i} => " + ("fun _ => 0" if i in self.unread else t)
+            for i, t in enumerate(out.phases)
+        )
+        return [
+            (
+                f"/-- The phase vectors the contraction reads. -/\nnoncomputable def ΦC "
+                f"{self.binders} : ℕ → ℕ → ℝ\n{rows}\n  | _ => fun _ => 0"
+            ),
+            (
+                f"/-- The contraction's environment. -/\nnoncomputable def EC {self.binders} : "
+                f"Env := {{ dimv := {_join('Δ', a)}, phase := {_join('ΦC', a)}, "
+                f"labs := labs{coef} }}"
+            ),
+        ]
+
     def joined_source(self, theorem: Any, name: str) -> str:
         """The contraction as ``{name}C`` in a section, then the chain of ``theorem`` over it."""
         out = self.out
@@ -6557,16 +6604,25 @@ class _SymExport:
         env, (A, B) = self.env_at(), (self.a.name, self.b.name)
         decls = [*self.prelude(), *self.chk_decls(A, B)]
         proof = self.sym(env, "", A, B, "S0", "S1", "chk")
-        out.decls += [
-            "section",
-            *decls,
-            (
-                "/-- The contraction by the verified normaliser. -/\n"
+        decls.append(
+            "/-- The contraction by the verified normaliser. -/\n"
+            f"theorem {_join(name + 'C', self.bh)} :\n"
+            f"    Equal {env} {self.s0t} {A} {self.s1t} {B} :=\n  {proof}"
+        )
+        if self.unread:
+            decls = [self.retext(self.retext(d, "E", "EC"), "Φ", "ΦC") for d in decls]
+            decls = [*self.own_env(), *decls]
+            decls[-1] = decls[-1].replace(f"theorem {name}C", f"theorem {name}CE")
+            u = self.reads()
+            cases = f"obtain {' | '.join(['rfl'] * len(u))} := hp <;> rfl" if u else "exact hp.elim"
+            decls.append(
                 f"theorem {_join(name + 'C', self.bh)} :\n"
-                f"    Equal {env} {self.s0t} {A} {self.s1t} {B} :=\n  {proof}"
-            ),
-            "end",
-        ]
+                f"    Equal {env} {self.s0t} {A} {self.s1t} {B} :=\n"
+                f"  Equal.of_phases {env} ({_join('ΦC', self.args)}) {_lean_ints(u)}\n"
+                "    (by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; "
+                f"{cases})\n    (by decide) (by decide) {self.call(name + 'CE')}"
+            )
+        out.decls += ["section", *decls, "end"]
         out.contracted = (self.a, self.b, self.call(f"{name}C"), self.m0, self.m1)
         return out.finish(theorem, name)
 
@@ -8343,7 +8399,7 @@ def _joinable(t: Any) -> list[Any] | None:
 
 
 JOINED_ENTRIES = 576
-"""The most nonzero phase vector entries, over all the phase vectors of a chain, for which
+"""The most phase vector entries of a chain (:meth:`_SymExport.step_entries`) for which
 :func:`export_joined` writes the joined proof."""
 
 
@@ -8369,7 +8425,7 @@ def export_joined(
         ex = _SymExport(left, right, describe, dimension_floors(left, right), joined=theorem)
         if ex.mults or ex.common is not None or ex.constraints or any(f > 1 for f in ex.fl):
             raise NetUnsupported("a chain over families, common scalars or floors")
-        if sum(len(row) for row in ex.pt) > JOINED_ENTRIES:
+        if ex.step_entries() > JOINED_ENTRIES:
             raise NetUnsupported(f"a chain with over {JOINED_ENTRIES} phase entries")
         _BS_ON = _bs_small(ex)
         if not ex.check() or ex.q is not None:

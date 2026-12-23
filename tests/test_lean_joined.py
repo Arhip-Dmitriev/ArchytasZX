@@ -16,6 +16,8 @@ contraction and the path-sum export over the diagrams."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from archytaszx.diagram.graph import Diagram
@@ -95,6 +97,29 @@ def test_a_table_chain_around_a_contraction_exports_over_the_diagrams() -> None:
     source = kernel.lean(theorem)
     assert _over_the_diagrams(source)
     assert "phaseTablePair" in source and "DgOp.rad 1 6" in source
+    stored = next(ln for ln in source.splitlines() if ln.startswith("def PT "))
+    assert "phC" not in stored
+    assert "Equal.of_phases" in source
+
+
+def _split_fourier(p: int, q: int) -> tuple[str, str]:
+    """The Fourier box on ``p q`` by boxes on ``p`` and ``q``, and the box itself."""
+    turns = {a * q + b: f"{a * b}/{p * q}" for a in range(1, p) for b in range(1, q)}
+    phase = ", ".join(f"{j}: {t}" for j, t in turns.items())
+    left = _TWO_BY_THREE.replace("4: 1/6, 5: 1/3", phase).replace("literal 6", f"literal {p * q}")
+    right = _FOURIER_6.replace("literal 6", f"literal {p * q}")
+    return _digits(left, p, q), _digits(right, p, q)
+
+
+def _digits(text: str, p: int, q: int) -> str:
+    return re.sub(r"literal ([23])\b", lambda m: f"literal {p if m[1] == '2' else q}", text)
+
+
+def test_a_long_table_is_written_as_a_digit_formula() -> None:
+    source = kernel.lean(_theorem(*_split_fourier(17, 19)))
+    assert _over_the_diagrams(source)
+    assert "phaseTablePair_digits" in source and "def PT0 " not in source
+    assert "((k / 19 : ℕ) : ℤ) * ((k % 19 : ℕ) : ℤ)) % 323)" in source
 
 
 def test_parity_phases_export_over_the_diagrams() -> None:

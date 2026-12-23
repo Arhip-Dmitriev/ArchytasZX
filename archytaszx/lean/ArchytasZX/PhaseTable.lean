@@ -138,4 +138,36 @@ theorem phaseTablePair (E : Env) (ds dt dk dm ph z₁ z₂ : ℕ) (c : ℤ) (s t
       simp [e2]
     · simp [e1]
 
+theorem phaseTablePair_digits (E : Env) (ds dt dk dm ph z₁ z₂ : ℕ) (c e : ℤ) (s t m D : ℕ)
+    (k k' a₁ b₁ a₂ b₂ u v : ℕ) (iface : List ℕ)
+    (hs : E.dimv ds = s) (ht : E.dimv dt = t) (hm : E.dimv dm = m) (hdk : E.dimv dk = s * t)
+    (hD : 0 < D) (hm0 : 0 < m)
+    (hΦ : ∀ j < s * t, E.phase ph j =
+      ((e * ((j / t : ℕ) : ℤ) * ((j % t : ℕ) : ℤ) % (D : ℤ) : ℤ) : ℝ) / D)
+    (hc : (e * m - c * D) % (D * m) = 0)
+    (hz₁ : ∀ j < s, ex (E.phase z₁ j) = 1) (hz₂ : ∀ j < t, ex (E.phase z₂ j) = 1)
+    (hk : labIdx E.labs k = dk) (hk' : labIdx E.labs k' = dk)
+    (hu : labIdx E.labs u = ds) (hv : labIdx E.labs v = dt)
+    (hnd : [k, k', a₁, b₁, a₂, b₂].Nodup) (hnd' : [u, v, a₁, b₁, a₂, b₂].Nodup)
+    (ha₁ : a₁ ∈ iface ∧ labIdx E.labs a₁ = ds) (ha₂ : a₂ ∈ iface ∧ labIdx E.labs a₂ = ds)
+    (hb₁ : b₁ ∈ iface ∧ labIdx E.labs b₁ = dt) (hb₂ : b₂ ∈ iface ∧ labIdx E.labs b₂ = dt) :
+    LocalEq E [⟨.B, [k], [a₁, b₁], ds, dt⟩, ⟨.Z, [k'], [k], dk, ph⟩, ⟨.S, [a₂, b₂], [k'], ds, dt⟩]
+      [k, k'] [⟨.Z, [a₂, u], [a₁], ds, z₁⟩, ⟨.ZP dt ds c, [v], [u], dm, 0⟩,
+        ⟨.Z, [b₂], [b₁, v], dt, z₂⟩] [u, v] iface 1 1 := by
+  refine phaseTablePair E ds dt dk dm ph z₁ z₂ c s t m D
+    (fun j => e * ((j / t : ℕ) : ℤ) * ((j % t : ℕ) : ℤ) % (D : ℤ)) k k' a₁ b₁ a₂ b₂ u v iface
+    hs ht hm hdk hD hm0 hΦ ?_ hz₁ hz₂ hk hk' hu hv hnd hnd' ha₁ ha₂ hb₁ hb₂
+  intro a _ b hb
+  have ht0 : 0 < t := by omega
+  have h1 : (a * t + b) / t = a := by
+    rw [Nat.mul_comm, Nat.mul_add_div ht0, Nat.div_eq_of_lt hb, Nat.add_zero]
+  have h2 : (a * t + b) % t = b := by
+    rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hb]
+  obtain ⟨q, hq⟩ := Int.dvd_of_emod_eq_zero hc
+  have hr := Int.emod_add_mul_ediv (e * (a : ℤ) * (b : ℤ)) (D : ℤ)
+  apply Int.emod_eq_zero_of_dvd
+  refine ⟨q * a * b - (e * (a : ℤ) * (b : ℤ)) / (D : ℤ), ?_⟩
+  simp only [h1, h2]
+  linear_combination (m : ℤ) * hr + (a : ℤ) * b * hq
+
 end ArchytasZX
