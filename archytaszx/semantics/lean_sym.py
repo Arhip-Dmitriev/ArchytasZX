@@ -45,6 +45,7 @@ from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_lin import lin_source
 from archytaszx.semantics.lean_net import (
@@ -5230,10 +5231,13 @@ class _SymExport:
         floors: Mapping[str, int],
         roots: bool = False,
         joined: Any = None,
+        phases: Sequence[PhaseVector] = (),
     ) -> None:
         out = _Export(describe or (lambda d: f"a diagram of {len(d.nodes)} nodes"))
         out.mixed_ok, out.mixed = True, set()
         self.out = out
+        for pv in phases:
+            out.phase(pv)
         left, alias_l = _unnest(left)
         right, alias_r = _unnest(right)
         self.alias = {**alias_l, **alias_r}
@@ -8340,10 +8344,12 @@ def export_symbolic(
     fixed: Sequence[tuple[str, int] | tuple[str, int, bool]] | None = None,
     brief: bool = False,
     factors: int | None = None,
+    phases: Sequence[PhaseVector] = (),
 ) -> str:
     """Lean 4 source proving ``left = right`` for every value of the dimensions and phases by
-    the verified normaliser, at ``n + c`` for every ``n`` when ``shift`` is ``(n, c)``, at
-    each clause ``(n, c, at)`` of ``fixed`` (``n = c`` when ``at``, else ``n + c``); with
+    the verified normaliser, the first phase indices taken by ``phases`` in order, at
+    ``n + c`` for every ``n`` when ``shift`` is ``(n, c)``, at each clause ``(n, c, at)`` of
+    ``fixed`` (``n = c`` when ``at``, else ``n + c``); with
     ``original``, restated over the original diagrams as in
     :func:`~archytaszx.semantics.lean_net.export`;
     :class:`NetUnsupported` when the normaliser does not reach it, with ``brief`` its subclass
@@ -8367,6 +8373,7 @@ def export_symbolic(
                 fixed,
                 brief=brief,
                 factors=factors,
+                phases=phases,
             )
         except (Expansion, NetTooLarge):
             raise
@@ -8374,7 +8381,17 @@ def export_symbolic(
             if not any(isinstance(x, sp.exp) for d in (left, right) for x in _scalar_parts(d)):
                 raise
         return _export_symbolic(
-            left, right, name, describe, floors, shift, original, fixed, True, factors=factors
+            left,
+            right,
+            name,
+            describe,
+            floors,
+            shift,
+            original,
+            fixed,
+            True,
+            factors=factors,
+            phases=phases,
         )
     finally:
         _clear_caches(memos=True)
@@ -8456,6 +8473,7 @@ def _export_symbolic(
     roots: bool = False,
     brief: bool = False,
     factors: int | None = None,
+    phases: Sequence[PhaseVector] = (),
 ) -> str:
     """:func:`export_symbolic` with ``floors`` given; with ``roots``, scalar roots of unity of
     symbolic order as constant phase factors (:meth:`_SymExport.with_roots`)."""
@@ -8463,12 +8481,14 @@ def _export_symbolic(
     key = None
     if memo is not None:
         try:
-            key = pickle.dumps((left, right, sorted(floors.items()), shift, original, fixed, roots))
+            key = pickle.dumps(
+                (left, right, sorted(floors.items()), shift, original, fixed, roots, list(phases))
+            )
         except (pickle.PicklingError, TypeError, AttributeError):
             key = None
         if key is not None and key in memo:
             raise NetUnsupported(memo[key])
-    ex = _SymExport(left, right, describe, floors, roots)
+    ex = _SymExport(left, right, describe, floors, roots, phases=phases)
     ex.brief = brief
     ex.shift = shift
     ex.fixed = fixed

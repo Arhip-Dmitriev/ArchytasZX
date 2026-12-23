@@ -46,6 +46,7 @@ import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported, constant
+from archytaszx.algebra.phase import PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.semantics.lean_pathsum import (
@@ -448,6 +449,8 @@ def _instance_net(
             size = base_d if qudit else 1 << k
             weighted = node.phase is not None and node.phase.is_weighted
             table = _weights(nid, node, size)[0] if weighted else _turns_table(nid, node, size)
+            if any(((t % 1) * m).denominator != 1 for t in table):
+                raise PathSumUnsupported(f"a phase of {nid!r} is off the phase modulus")
             ts = [int((t % 1) * m) for t in table]
             body = f"(({ts} : List ℕ).getD v 0 : ℕ)" if any(ts) or weighted else None
             kind += "W" if weighted else ""
@@ -657,29 +660,31 @@ _SYM_STEP_RE = re.compile(r"if k = (\d+) then \(\((\d+) : ℝ\) / (\d+)\)")
 
 def _sym_phases(source: str, d: int) -> list[tuple[str, int]]:
     """The phase vector bodies of a symbolic export's ``Φ`` at indices 1, 2, ..., as turn
-    tables over ``d``; raises :class:`PathSumUnsupported` on another form."""
+    tables of length ``d`` over the least common denominator, a multiple of ``d``; raises
+    :class:`PathSumUnsupported` on another form."""
     lines = source.splitlines()
     start = lines.index("noncomputable def Φ  : ℕ → ℕ → ℝ")
     rows: dict[int, list[int]] = {}
-    for line in lines[start + 1 :]:
-        if line.startswith("  | _ =>"):
-            break
-        m = _SYM_PHI_RE.match(line)
-        if m is None:
+    end = next(i for i in range(start, len(lines)) if lines[i].startswith("  | _ =>"))
+    found = [s for line in lines[start + 1 : end] for s in _SYM_STEP_RE.findall(line)]
+    m = math.lcm(d, *(int(den) for _k, _num, den in found))
+    for line in lines[start + 1 : end]:
+        row = _SYM_PHI_RE.match(line)
+        if row is None:
             raise PathSumUnsupported(f"a phase vector of another form: {line}")
         tab = [0] * d
-        steps = _SYM_STEP_RE.findall(m[3])
+        steps = _SYM_STEP_RE.findall(row[3])
         for k, num, den in steps:
-            if (int(num) * d) % int(den) or int(k) >= d:
-                raise PathSumUnsupported("a phase vector off the dimension's turns")
-            tab[int(k)] = int(num) * d // int(den)
-        if not steps and m[3] != "0":
+            if int(k) >= d:
+                raise PathSumUnsupported("a phase vector past the dimension")
+            tab[int(k)] = int(num) * m // int(den) % m
+        if not steps and row[3] != "0":
             raise PathSumUnsupported(f"a phase vector of another form: {line}")
-        rows[int(m[1])] = tab
+        rows[int(row[1])] = tab
     if rows.get(0, [0]) != [0] * d and 0 in rows:
         raise PathSumUnsupported("phase index 0 is not the zero vector")
     return [
-        (f"(({rows.get(i, [0] * d)} : List ℕ).getD v 0 : ℕ)", d)
+        (f"(({rows.get(i, [0] * d)} : List ℕ).getD v 0 : ℕ)", m)
         for i in range(1, max(rows, default=0) + 1)
     ]
 
@@ -698,6 +703,22 @@ def _one_dim(diagram: Diagram) -> int:
     return cast(int, dims.pop())
 
 
+def _reads_phases(source: str) -> bool:
+    """Whether a node of a symbolic export's networks has a phase index other than 0."""
+    return any(
+        m[5] != "0"
+        for ln in source.splitlines()
+        if ln.startswith(("def N0 ", "def N1 "))
+        for m in _NODE_RE.finditer(ln)
+    )
+
+
+def _phi_text(source: str) -> str:
+    """The definition of a symbolic export's ``Φ``."""
+    start = source.index("noncomputable def Φ ")
+    return source[start : source.index("\n\n", start)]
+
+
 def _sym_bodies(pairs: Sequence[tuple[Diagram, Diagram]], names: Sequence[str]) -> list[NetBody]:
     """Bodies of ``pairs`` from lean_sym.export_symbolic, each export nested in
     ``ArchytasZX.Export.S<i>`` (the first body's ``pre``) and carried into ``E`` by ``symEnv``;
@@ -707,29 +728,27 @@ def _sym_bodies(pairs: Sequence[tuple[Diagram, Diagram]], names: Sequence[str]) 
 
     out: list[NetBody] = []
     pre: list[str] = []
-    sources: list[str] = []
     for a, b in pairs:
-        d = _one_dim(a)
-        if _one_dim(b) != d:
+        if _one_dim(a) != _one_dim(b):
             raise PathSumUnsupported("the pair has no one dimension")
+
+    def written(phases: Sequence[PhaseVector] = ()) -> list[str]:
         try:
-            sources.append(lean_sym.export_symbolic(a, b, "main"))
+            return [lean_sym.export_symbolic(a, b, "main", phases=phases) for a, b in pairs]
         except Exception as exc:
             raise PathSumUnsupported(f"no symbolic export: {exc}") from exc
-    phased = [
-        i
-        for i, src in enumerate(sources)
-        if any(
-            m[5] != "0"
-            for ln in src.splitlines()
-            if ln.startswith(("def N0 ", "def N1 "))
-            for m in _NODE_RE.finditer(ln)
-        )
-    ]
+
+    sources = written()
+    phased = [i for i, src in enumerate(sources) if _reads_phases(src)]
     if len(phased) > 1:
-        raise PathSumUnsupported("more than one symbolic pair carries phases")
+        nodes = [n for pair in pairs for x in pair for _, n in sorted(x.nodes.items())]
+        sources = written([n.phase for n in nodes if n.phase is not None])
+        if len({_phi_text(src) for src in sources}) != 1:
+            raise PathSumUnsupported("the symbolic pairs carry different phase tables")
     phi = f"ArchytasZX.Export.S{phased[0]}" if phased else ""
     extra = f", {phi}.Φ" if phi else ""
+    rows = _phi_text(sources[phased[0]]).count("\n") if phased else 0
+    same = f"(by funext i v; rcases i with {' | '.join(['_'] * rows)} <;> rfl)"
     for i, ((a, _b), name) in enumerate(zip(pairs, names, strict=True)):
         d = _one_dim(a)
         source = sources[i]
@@ -754,9 +773,9 @@ def _sym_bodies(pairs: Sequence[tuple[Diagram, Diagram]], names: Sequence[str]) 
             *(
                 [
                     f"  symEnvP {ns}.main {d} (fun _ => rfl) rfl (by simp only [{ns}.E]; decide)",
-                    "    rfl (by decide)",
+                    "    rfl (by decide)" if i == phased[0] else f"    {same} (by decide)",
                 ]
-                if phased == [i]
+                if i in phased
                 else [
                     f"  symEnv {ns}.main {d} (fun _ => rfl) rfl (by simp only [{ns}.E]; decide)",
                     f"    (by funext v; simp [{ns}.E, {ns}.Φ, E, Φ{extra}]) (by decide)",
@@ -994,7 +1013,7 @@ def _export_splits(
             pis,
             phases,
             qudit,
-            base.m,
+            base.ph_tab[0][1] if base.ph_tab else base.m,
             families,
             step,
             vals,
