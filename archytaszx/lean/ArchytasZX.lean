@@ -21,6 +21,7 @@ import ArchytasZX.Contract
 import ArchytasZX.RefuteMod
 import ArchytasZX.RefuteSym
 import ArchytasZX.RefuteRoot
+import ArchytasZX.Values
 import ArchytasZX.SumSolve
 import ArchytasZX.RefuteBatch
 import ArchytasZX.SymNet

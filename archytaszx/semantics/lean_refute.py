@@ -920,6 +920,8 @@ def _interfaces_differ(left: Diagram, right: Diagram) -> bool:
 class _Refuter:
     """Evaluates both networks at one point and writes the refutation."""
 
+    closed = False
+
     def __init__(
         self,
         left: Diagram,
@@ -931,6 +933,7 @@ class _Refuter:
     ) -> None:
         self.out = _Export(describe or (lambda d: f"a diagram of {len(d.nodes)} nodes"))
         self.out.poly_phases = True
+        self.out.sc.closed = self.closed
         self.hint: tuple[int, ...] | None = None
         self.point = {str(k): sp.nsimplify(v) for k, v in point.items()}
         for d in (left, right):
@@ -3016,6 +3019,71 @@ class _Refuter:
         )
         return ren
 
+    def table_decls(self) -> list[str]:
+        """`Pt`, `Ct` and `Qt`: the powers of ζ of the phase entries, the coefficient entries
+        and their denominators."""
+        M = self.M
+        dense = self.dense_keys()
+        pt = ", ".join(
+            f"(({ph}, {j}), ({self.P(ph, j)[0]}, []))" for ph, j in self.keys if ph not in dense
+        )
+        ct = ", ".join(f"(({ph}, {j}), {_terms(self.ctab[(ph, j)])})" for ph, j in self.ckeys)
+        qt = ", ".join(f"({ph}, {q})" for ph, q in sorted(self.qtab.items()))
+        cases = "".join(f"  | {ph}, _ => (0, [])\n" for ph in self.zs) + "".join(
+            f"  | {ph}, k => ((({self.table_get(nums)} * {M // den}) % {M}).toNat, []" + ")\n"
+            for ph, (nums, den) in self.tabs.items()
+        )
+        cases += "".join(
+            f"  | {ph}, k => ((({dp.lean()} * {M // dp.den}) % {M}).toNat, [])\n"
+            for ph, dp in self.polys.items()
+        )
+        cases += "".join(self.sparse_cases(ph) for ph in self.sparse)
+        cases += "".join(
+            f"  | {ph}, k => (({_ints_nat(vals)} : List ℕ).getD k 0, [])\n"
+            for ph, vals in dense.items()
+        )
+        return [
+            (
+                f"/-- Each phase entry's power of `om {M}`. -/\n"
+                f"def Pt : ℕ → ℕ → ℕ × List ℤ\n{cases}"
+                f"  | i, k => ((([{pt}] : List ((ℕ × ℕ) × (ℕ × List ℤ))).lookup (i, k))"
+                ".getD (0, []))"
+            ),
+            (
+                "/-- Each coefficient entry times its denominator as a formal sum. -/\n"
+                f"def Ct (i k : ℕ) : Terms := ((([{ct}] : List ((ℕ × ℕ) × Terms))"
+                ".lookup (i, k)).getD [])"
+            ),
+            (
+                "/-- Each coefficient vector's denominator. -/\n"
+                f"def Qt (i : ℕ) : ℕ := ((([{qt}] : List (ℕ × ℕ)).lookup i).getD 1)"
+            ),
+        ]
+
+    def vector_proof(self, unfold: str) -> str:
+        """The phase vectors known at every index read from `Pt`."""
+        M = self.M
+        if not (self.zs or self.tabs or self.polys or self.sparse):
+            return "by intro i hi; simp at hi"
+        fproof = "by\n    intro i hi k\n    fin_cases hi"
+        for _ph in self.zs:
+            fproof += f"\n    · simp [{unfold}, Pt, ex_zero, mono_nil]"
+        for _nums, den in self.tabs.values():
+            fproof += (
+                f"\n    · simp only [{unfold}, Pt, List.map_nil, mono_nil]"
+                f"\n      exact (ex_tab {M} {den} {M // den} (by norm_num) (by norm_num) _ "
+                f"({den} : ℝ) (by norm_num)).trans (mul_one _).symm"
+            )
+        for dp in self.polys.values():
+            fproof += (
+                f"\n    · simp only [{unfold}, Pt, List.map_nil, mono_nil]"
+                f"\n      exact (ex_tab {M} {dp.den} {M // dp.den} (by norm_num) "
+                f"(by norm_num) _ ({dp.den} : ℝ) (by norm_num)).trans (mul_one _).symm"
+            )
+        for ph in self.sparse:
+            fproof += self.sparse_proof(ph, unfold)
+        return fproof
+
     def source_res(
         self,
         name: str,
@@ -3048,52 +3116,19 @@ class _Refuter:
         dim = f"{env}.shape.dim"
         uni = not any(self.out.labs.values())
         xs = f"[{self.out.sc.text(Rt(self.root))}]" if self.root else "[]"
-        dense = self.dense_keys()
-        pt = ", ".join(
-            f"(({ph}, {j}), ({self.P(ph, j)[0]}, []))" for ph, j in self.keys if ph not in dense
-        )
-        ct = ", ".join(f"(({ph}, {j}), {_terms(self.ctab[(ph, j)])})" for ph, j in self.ckeys)
-        qt = ", ".join(f"({ph}, {q})" for ph, q in sorted(self.qtab.items()))
         sig = ", ".join(f"({x}, {v})" for x, v in sorted(sigma.items()))
         sbw = max(1, max((int(v) for v in sigma.values()), default=0).bit_length())
         spk = sum(int(v) << (int(x) * sbw) for x, v in sigma.items())
         unfold = "Fam.env, F, Φ" if out.family else "E, Φ"
         fs = [*self.zs, *self.tabs, *self.polys, *self.sparse]
         fsl = _ints_nat(fs)
-        cases = "".join(f"  | {ph}, _ => (0, [])\n" for ph in self.zs) + "".join(
-            f"  | {ph}, k => ((({self.table_get(nums)} * {M // den}) % {M}).toNat, []" + ")\n"
-            for ph, (nums, den) in self.tabs.items()
-        )
-        cases += "".join(
-            f"  | {ph}, k => ((({dp.lean()} * {M // dp.den}) % {M}).toNat, [])\n"
-            for ph, dp in self.polys.items()
-        )
-        cases += "".join(self.sparse_cases(ph) for ph in self.sparse)
-        cases += "".join(
-            f"  | {ph}, k => (({_ints_nat(vals)} : List ℕ).getD k 0, [])\n"
-            for ph, vals in dense.items()
-        )
         phok = ", ".join(self.phase_proof(ph, j, unfold) for ph, j in self.keys)
         coefok = ", ".join(
             f"by rw [show Qt {ph} = {self.qtab[ph]} from rfl]; norm_num, {self.coef_proof(ph, j)}"
             for ph, j in self.ckeys
         )
         decls = [
-            (
-                f"/-- Each phase entry's power of `om {M}`. -/\n"
-                f"def Pt : ℕ → ℕ → ℕ × List ℤ\n{cases}"
-                f"  | i, k => ((([{pt}] : List ((ℕ × ℕ) × (ℕ × List ℤ))).lookup (i, k))"
-                ".getD (0, []))"
-            ),
-            (
-                "/-- Each coefficient entry times its denominator as a formal sum. -/\n"
-                f"def Ct (i k : ℕ) : Terms := ((([{ct}] : List ((ℕ × ℕ) × Terms))"
-                ".lookup (i, k)).getD [])"
-            ),
-            (
-                "/-- Each coefficient vector's denominator. -/\n"
-                f"def Qt (i : ℕ) : ℕ := ((([{qt}] : List (ℕ × ℕ)).lookup i).getD 1)"
-            ),
+            *self.table_decls(),
             (
                 "/-- The boundary assignment where the diagrams differ. -/\n"
                 f"def σ0 (l : ℕ) : ℕ := ((([{sig}] : List (ℕ × ℕ)).lookup l).getD 0)"
@@ -3107,26 +3142,7 @@ class _Refuter:
         if self.b.name != self.a.name:
             nets.append((self.b.name, sq1, plans[1]))
         keys, ckeys = _list_pairs(self.keys), _list_pairs(self.ckeys)
-        if fs:
-            fproof = "by\n    intro i hi k\n    fin_cases hi"
-            for _ph in self.zs:
-                fproof += f"\n    · simp [{unfold}, Pt, ex_zero, mono_nil]"
-            for _nums, den in self.tabs.values():
-                fproof += (
-                    f"\n    · simp only [{unfold}, Pt, List.map_nil, mono_nil]"
-                    f"\n      exact (ex_tab {M} {den} {M // den} (by norm_num) (by norm_num) _ "
-                    f"({den} : ℝ) (by norm_num)).trans (mul_one _).symm"
-                )
-            for dp in self.polys.values():
-                fproof += (
-                    f"\n    · simp only [{unfold}, Pt, List.map_nil, mono_nil]"
-                    f"\n      exact (ex_tab {M} {dp.den} {M // dp.den} (by norm_num) "
-                    f"(by norm_num) _ ({dp.den} : ℝ) (by norm_num)).trans (mul_one _).symm"
-                )
-            for ph in self.sparse:
-                fproof += self.sparse_proof(ph, unfold)
-        else:
-            fproof = "by intro i hi; simp at hi"
+        fproof = self.vector_proof(unfold)
         body = [
             "  intro h",
             f"  have he := h {' '.join(args)}" if args and binders else "  have he := h",

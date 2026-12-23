@@ -2757,6 +2757,13 @@ def _lean(
         )
         if family is not None:
             return family
+        values = (
+            None
+            if theorem.assumptions
+            else _values_export(theorem.lhs, theorem.rhs, name, describe)
+        )
+        if values is not None:
+            return values
         if source is not None:
             return source
     out = _Lean(describe or _summary, semantic)
@@ -3004,6 +3011,24 @@ def _path_sum_export(theorem: Theorem, name: str) -> str | None:
     if found is None or not diagram_level(found.source):
         return None
     return found.source if name == "main" else _renamed(found.source, name)
+
+
+def _values_export(
+    x: Diagram,
+    y: Diagram,
+    name: str = "main",
+    describe: Callable[[Diagram], str] | None = None,
+) -> str | None:
+    """The export of ``x = y`` by the networks' values at every boundary assignment
+    (:func:`~archytaszx.semantics.lean_values.export_values`), ending over the diagrams; None
+    when it does not apply."""
+    from archytaszx.semantics.lean_values import export_values
+
+    try:
+        source = export_values(x, y, name, describe)
+    except (lean_net.NetUnsupported, ScalarUnsupported):
+        return None
+    return source if diagram_level(source) else None
 
 
 def _semantic_pair(
@@ -3364,9 +3389,13 @@ def _concrete_sides(
     if len(lhs.nodes) + len(rhs.nodes) > CONCRETE_NODES:
         return None
     wide = {_wide_rule(lhs), _wide_rule(rhs)} - {None}
-    if False in wide or _stuck_path_sums(lhs, rhs):
+    if False in wide:
         return None
-    source = _semantic_pair(lhs, rhs, diagrams=True, factors=factors, paths=bool(wide))
+    source = None
+    if not _stuck_path_sums(lhs, rhs):
+        source = _semantic_pair(lhs, rhs, diagrams=True, factors=factors, paths=bool(wide))
+    if source is None:
+        source = _values_export(lhs, rhs)
     if source is None:
         return None
     return header(source, f"restricted to {text}: the instantiated pair {over}")

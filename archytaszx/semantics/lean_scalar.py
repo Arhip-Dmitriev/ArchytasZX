@@ -26,10 +26,14 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
+from typing import TYPE_CHECKING
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.scalar import ModDelta, ModGcd
+
+if TYPE_CHECKING:
+    from archytaszx.algebra.pathsum import Cyclo
 
 _Mono = tuple[int, ...]
 _Pol = dict[_Mono, Fraction]
@@ -62,12 +66,59 @@ class Field:
     inverse: Callable[[sp.Expr], sp.Expr]
 
 
+def _closed_value(expr: sp.Expr) -> Cyclo:
+    """A closed expression as a cyclotomic number, reciprocals of sums included; raises
+    :class:`PathSumError` when it is not one."""
+    from archytaszx.algebra.pathsum import (
+        Cyclo,
+        PathSumUnsupported,
+        _cyclo_inverse,
+        constant,
+        with_sqrt2,
+    )
+
+    if expr.is_Add or expr.is_Mul:
+        out = Cyclo.rational(0 if expr.is_Add else 1)
+        for a in expr.args:
+            out = out + _closed_value(a) if expr.is_Add else out * _closed_value(a)
+        return out
+    if expr.is_Pow and expr.args[1].is_Integer and int(expr.args[1]) < 0:
+        base = _cyclo_inverse(_closed_value(expr.args[0]))
+        if base is None:
+            raise PathSumUnsupported(f"{expr} divides by zero")
+        out = Cyclo.rational(1)
+        for _ in range(-int(expr.args[1])):
+            out = out * base
+        return out
+    return with_sqrt2(*constant(expr))
+
+
+def _closed_root(expr: sp.Expr) -> sp.Expr | None:
+    """``√r`` or ``(√r)⁻¹`` over ``Rt`` when ``expr`` is that power, or its conjugate, of a
+    closed expression with the positive rational value ``r``; None otherwise."""
+    from archytaszx.algebra.pathsum import PathSumError
+
+    if isinstance(expr, sp.conjugate):
+        expr = expr.args[0]
+    if not (expr.is_Pow and abs(expr.args[1]) == sp.Rational(1, 2)):
+        return None
+    try:
+        first, *rest = _closed_value(expr.args[0]).reduced()
+    except PathSumError:
+        return None
+    if any(rest) or first <= 0:
+        return None
+    p, q = first.numerator, first.denominator
+    return Rt(sp.Integer(p * q)) / (q if expr.args[1] > 0 else p)
+
+
 @dataclass
 class Scalars:
     """Renders scalars over named symbols and proves identities between them.
 
     ``nat`` names a natural-number symbol's Lean binder, ``other`` a real or complex one with
-    its Lean type; ``positive`` gives the Lean proof that a natural expression is positive.
+    its Lean type; ``positive`` gives the Lean proof that a natural expression is positive;
+    with ``closed`` a root of a closed expression of rational value is a root of that value.
     """
 
     nat: Callable[[sp.Symbol], str]
@@ -76,6 +127,7 @@ class Scalars:
     nats: set[str] = field(default_factory=set)
     opaques: dict[str, tuple[sp.Symbol, sp.Expr]] = field(default_factory=dict)
     alg: Field | None = None
+    closed: bool = False
 
     # conversion from engine scalars
 
@@ -104,6 +156,10 @@ class Scalars:
             if not all(self._nat_arg(a) for a in expr.args):
                 raise ScalarUnsupported(f"{expr} has a non-natural argument")
             return expr
+        if self.closed and expr.is_number:
+            root = _closed_root(expr)
+            if root is not None:
+                return root
         if expr is sp.I:
             return II
         if expr is sp.pi:
