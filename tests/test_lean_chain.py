@@ -168,7 +168,9 @@ def test_the_cluster_chain_exports_as_two_families() -> None:
 def test_the_instance_at_a_checked_k_is_linked() -> None:
     source = export_chain(_theorem(SCALED), {"d": 2}, "scaled", checks=(1, 2))
     assert "namespace At1" in source and "namespace At2" in source
-    assert "theorem inst : Equal E (((2 : ℂ) * (rt 2))) DL (((2 : ℂ) * (rt 2))) DR :=" in source
+    finals = source.split("theorem inst : DEqual { E with labs := DBridge.labs0")[1:]
+    assert len(finals) == 2
+    assert "((2 : ℂ) * (rt 2))) DL (((2 : ℂ) * (rt 2))) DR :=" in finals[1]
 
 
 def test_the_qudit_cluster_chain_takes_the_qudit_networks() -> None:
@@ -468,7 +470,7 @@ def _open_ends(k: int) -> str:
 def test_a_chain_on_the_open_boundary_exports_through_dropped_spiders() -> None:
     source = _open_ends(3)
     assert "ends_equal E W cut" in source and "Equal.dropSpider" in source
-    assert "theorem inst : Equal E" in source and "RenT" not in source
+    assert "theorem inst : DEqual" in source and "DBridge.chain_diagrams" in source
 
 
 def test_a_long_chain_instance_is_stated_over_its_diagrams() -> None:

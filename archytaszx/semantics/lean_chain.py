@@ -22,8 +22,8 @@ odd prime), the copy pairs relabelled onto the chain's label scheme, and ``chain
 both families equal at every ``k``. At each checked ``k`` the networks of both sides
 instantiated at ``k`` are written out, matched to the chain networks at ``k`` by a label map
 found by search, and proved equal (``At{k}.inst``) from ``main k`` by ``Equal.mapL2`` and
-permutations checked by ``decide``, with the chain scalars proved equal to the instances'; from
-:data:`POWER_COPIES` copies on, over the engine's diagrams (``DEqual``), each checked against its
+permutations checked by ``decide``, with the chain scalars proved equal to the instances', over
+the engine's diagrams (``DEqual``) up to :data:`DIAGRAM_NODES` nodes, each checked against its
 chain network by ``DBridge.TreeBr`` (ArchytasZX/ChainDiag.lean). An
 offset induction (induction_offset) takes its copies at ``k = 0`` and offset ``0 .. P - 1``, and
 ``main s k`` gives level ``j`` of the chain at ``k`` the copy ``s + k - 1 - j``, for every ``s``
@@ -1621,7 +1621,7 @@ def _net_def(name: str, net: str) -> str:
     return f"{kw} {name} : Net := {net}"
 
 
-POWER_COPIES = 32
+POWER_COPIES = 8
 """The copies, at least one period, from which an instance's chain scalar is proved by squarings
 of one period's."""
 
@@ -1839,8 +1839,8 @@ def _link_lines(
     over ``EK`` (their labels' digit counts, then ``lvEnv E W C B k``'s); with ``ends`` (the
     tail labels and the identity's dimension index), the ``endsNet`` networks C0L, C0R, their
     top identity dropped (hKL, hKR), then ``spiders`` of each side's boundary spiders
-    (hZL{i}, hZR{i}); ``values_of`` the exact copy scalars of each side; from
-    :data:`POWER_COPIES` copies on, sides of at most :data:`DIAGRAM_NODES` nodes have DL, DR as
+    (hZL{i}, hZR{i}); ``values_of`` the exact copy scalars of each side; without ``mixed``,
+    sides of at most :data:`DIAGRAM_NODES` nodes have DL, DR as
     diagrams (_diagram_lines) and inst over them by ``DBridge.chain_diagrams``."""
     from archytaszx.semantics.check import instantiate
 
@@ -1860,7 +1860,7 @@ def _link_lines(
         dropped: dict[str, list[tuple[NetT, int, int]]] = {}
         scal: list[tuple[str, str, str, sp.Expr]] = []
         powers: dict[str, list[str]] = {}
-        treed = lv >= POWER_COPIES and not mixed
+        treed = not mixed
         dec = "decide +kernel" if treed else "decide"
         sides: list[tuple[NetT, Mapping[int, int]]] = []
         drawn: list[tuple[NetT, Mapping[int, int], Sequence[int], Diagram]] = []
@@ -2137,7 +2137,8 @@ def _link_lines(
                     f"theorem scal{tag} : ({b_text}) * ∏ i ∈ Finset.range {lv}, {a_tab} i =",
                     f"    {rhs_text} := by",
                     f"  rw [show ({a_tab} : ℕ → ℂ) = perIdx {a_tab}t 1 from rfl,",
-                    f"    show ({lv} : ℕ) = {a_tab}t.length * {quot} + {rest} from rfl,",
+                    f"    show Finset.range {lv} =",
+                    f"      Finset.range ({a_tab}t.length * {quot} + {rest}) from rfl,",
                     "    prod_perIdx _ _ _ (by decide)]",
                     f"  simp only [{a_tab}t, List.prod_cons, List.prod_nil, List.take_succ_cons,",
                     "    List.take_zero, mul_one]",
