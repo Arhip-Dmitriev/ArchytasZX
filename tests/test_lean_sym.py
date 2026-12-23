@@ -677,7 +677,7 @@ def test_compact_check_restores_the_node_setting_on_a_refusal() -> None:
     def refuse(*_args: object) -> bool:
         raise NetUnsupported("refused")
 
-    fake: Any = types.SimpleNamespace(rules=[1], pt=[2], cp_rows={}, rx=[])
+    fake: Any = types.SimpleNamespace(rules=[1], pt=[2], cp_rows={}, rx=[], brief=False)
     fake.compact_rules = lambda: True
     fake._compact_run = lambda args: lean_sym._SymExport._compact_run(fake, args)
     args: tuple[Any, ...] = (None,) * 5 + (([], [], None),) * 2 + (None,) * 2
