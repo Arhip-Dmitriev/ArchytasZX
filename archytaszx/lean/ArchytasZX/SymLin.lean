@@ -1392,6 +1392,23 @@ end Cert
 theorem rt_pow_two {s : ℂ} (d k : ℕ) (h : s = (d : ℂ) ^ k) : s = rt d ^ (2 * k) := by
   rw [h, pow_mul, rt_sq']
 
+/-- The root times a power of the dimension as an odd power of the root. -/
+theorem rt_pow_odd {s : ℂ} (d k : ℕ) (h : s = rt d * (d : ℂ) ^ k) : s = rt d ^ (2 * k + 1) := by
+  rw [h, pow_succ, pow_mul, rt_sq', mul_comm]
+
+/-- The root of a square times `f`. -/
+theorem rt_sq_mul {d s : ℕ} (f : ℕ) (h : d = s ^ 2 * f) : rt d = s * rt f := by
+  simp only [rt, h]
+  push_cast
+  rw [Real.sqrt_mul (by positivity), Real.sqrt_sq (by positivity)]
+  push_cast
+  rfl
+
+/-- The root of a square. -/
+theorem rt_sq_one {d s : ℕ} (h : d = s ^ 2) : rt d = s := by
+  rw [rt_sq_mul 1 (s := s) (by simpa using h)]
+  simp [rt]
+
 /-- The checks of the certificate's own network from its runs. -/
 theorem Cert.ok_net (c : Cert) {p q r u : ℕ} (le : Nat.ble c.nb c.off = true)
     (hn : c.NR 0 c.m p q r) (hl : c.LR c.off c.W r u) (hb : allR c.bndB c.nb 0 = true) :
@@ -1440,6 +1457,16 @@ theorem equal_lin (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d) (hP : ∀
   · rw [ite_eq_right_of_eq_false _ _ (eq_false h),
       ite_eq_right_of_eq_false _ _ (eq_false fun h' => h (hBC.2 h'))]
     ring
+
+/-- The equality of two networks from the one with both scalars times one power `d ^ b`. -/
+theorem equal_lin_div (E : Env) (d b : ℕ) (hd : 0 < d) {N0 N1 : Net} (s0 s1 t0 t1 : ℂ)
+    (h0 : t0 = s0 * (d : ℂ) ^ b) (h1 : t1 = s1 * (d : ℂ) ^ b) (h : Equal E t0 N0 t1 N1) :
+    Equal E s0 N0 s1 N1 := by
+  have hb : (d : ℂ) ^ b ≠ 0 := pow_ne_zero _ (Nat.cast_ne_zero.2 hd.ne')
+  refine ⟨h.1, fun σ hσ => mul_right_cancel₀ hb ?_⟩
+  have e := h.2 σ hσ
+  rw [h0, h1] at e
+  linear_combination e
 
 end SymLin
 end ArchytasZX

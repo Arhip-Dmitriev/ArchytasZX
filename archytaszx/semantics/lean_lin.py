@@ -5,6 +5,8 @@
 Labels get the types x and z, which change across a Fourier box; the boundary has type z. Each
 label's form over free labels of its type is read off the spiders by propagation; the phase sums
 of the free x-labels leave one row each, solved for the free z-labels and part of the boundary.
+Networks whose spiders tie boundary labels are certified behind two Fourier boxes at each boundary
+label (``ArchytasZX.Detach``).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import re
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from math import isqrt
 from typing import TYPE_CHECKING, Any
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
@@ -35,12 +38,15 @@ LIN_WORK = 16384
 """Form entries added up per checked theorem of labels, when it has more than one label."""
 PACK = 4096
 """Fields per packed number."""
+EXP_THRESHOLD = 256
+"""Lean's default ``exponentiation.threshold``."""
 
 
 @dataclass
 class LinNet:
     """A network's certificate: label kinds, ranks, defining nodes and forms; rows of the free
-    x-labels; ranks, rows and boundary forms of the free z-labels."""
+    x-labels; ranks, rows and boundary forms of the free z-labels; ``core`` the nodes and the
+    number of summed labels of the network behind two Fourier boxes at each boundary label."""
 
     nodes: Sequence[tuple[Any, ...]]
     nb: int
@@ -55,6 +61,7 @@ class LinNet:
     rk2: dict[int, int] = field(default_factory=dict)
     du: dict[int, int] = field(default_factory=dict)
     ends: dict[int, Form] = field(default_factory=dict)
+    core: tuple[Sequence[tuple[Any, ...]], int] | None = None
 
 
 def _types(nodes: Sequence[tuple[Any, ...]], nb: int) -> dict[int, bool] | None:
@@ -197,12 +204,26 @@ def _second(net: LinNet, seeds: Iterable[int]) -> list[int] | None:
     return free
 
 
+def _boxed(nodes: Sequence[tuple[Any, ...]], nb: int, top: int) -> list[tuple[Any, ...]]:
+    """The nodes of ``SymLin.detach nb top``: Fourier boxes from each boundary label ``l`` to
+    ``top + l`` and on to ``top + nb + l``, which stands for ``l`` in ``nodes``."""
+
+    def lift(legs: Sequence[int]) -> tuple[int, ...]:
+        return tuple(top + nb + x if x < nb else x for x in legs)
+
+    return [
+        *(("F", (x,), (top + x,), 0, 0) for x in range(nb)),
+        *(("F", (top + x,), (top + nb + x,), 0, 0) for x in range(nb)),
+        *((kind, lift(os), lift(is_), dim, ph) for kind, os, is_, dim, ph in nodes),
+    ]
+
+
 def lin_certs(
     nets: Sequence[tuple[Sequence[tuple[Any, ...]], Sequence[int], Sequence[int]]],
 ) -> tuple[LinNet, LinNet] | None:
     """The certificates of two networks (nodes, summed and boundary labels) with the same boundary
     equations, or None."""
-    firsts = []
+    parts = []
     for nodes, summed, bnd in nets:
         nb = len(bnd)
         off = summed[0] if summed else nb
@@ -215,12 +236,25 @@ def lin_certs(
                 return None
             if kind == "F" and (len(os), len(is_)) != (1, 1):
                 return None
-        net = _first(nodes, nb, off, len(summed))
-        if net is None:
-            return None
-        firsts.append(net)
+        parts.append((nodes, nb, off, len(summed)))
+    if parts[0][1] != parts[1][1]:
+        return None
+    found = _solved([_first(*p) for p in parts])
+    if found is not None:
+        return found
+    found = _solved(
+        [_first(_boxed(p, nb, off + w), nb, off, w + 2 * nb) for p, nb, off, w in parts]
+    )
+    if found is not None:
+        for net, (nodes, _, _, w) in zip(found, parts, strict=True):
+            net.core = (nodes, w)
+    return found
+
+
+def _solved(firsts: Sequence[LinNet | None]) -> tuple[LinNet, LinNet] | None:
+    """The two certificates completed with the same boundary equations, or None."""
     a, b = firsts
-    if a.nb != b.nb:
+    if a is None or b is None:
         return None
     for x, y in ((b, a), (a, b)):
         for order in (range(x.nb - 1, -1, -1), range(x.nb)):
@@ -240,7 +274,7 @@ def _powers(net: LinNet) -> tuple[int, int, int]:
 
 
 def _exponent(m: Any, d: sp.Expr) -> int | None:
-    """``k`` with ``m = √d^k``, a natural number, or None."""
+    """``k`` with ``m = √d^k``, negative only at a literal ``d``, or None."""
     m = sp.sympify(m)
     if m == 1:
         return 0
@@ -249,13 +283,35 @@ def _exponent(m: Any, d: sp.Expr) -> int | None:
         if base not in (d, Rt(d)) or not e.is_Integer or e < 0:
             return None
         return int(2 * e if base == d else e)
-    if not (m.is_Integer and d.is_Integer) or m < 1 or d < 2:
+    if d == 1:
+        return 0 if m.replace(Rt, lambda _: sp.Integer(1)) == 1 else None
+    if not d.is_Integer or d < 2:
         return None
-    k, r, n = 0, int(m), int(d)
-    while r % n == 0:
-        r //= n
-        k += 2
-    return k if r == 1 else None
+    q, root = m.as_independent(Rt)
+    if not q.is_Rational or q <= 0 or not (root == 1 or root.func == Rt):
+        return None
+    f, n = sp.Integer(1) if root == 1 else root.args[0], int(d)
+    k, square = 0, sp.Rational(q * q * f)
+    for part, sign in ((int(square.p), 1), (int(square.q), -1)):
+        while part % n == 0:
+            part //= n
+            k += sign
+        if part != 1:
+            return None
+    return None if root != 1 and (k % 2 == 0 or n % int(f)) else k
+
+
+def _scaled(k: int, b: int, dim: str, s: int = 1, f: int = 1) -> str:
+    """The proof that a scalar ``√dim^k`` times ``dim ^ b`` is ``√dim ^ (k + 2 b)``, the scalar
+    written with ``s √f`` for ``√dim`` when ``s > 1``."""
+    j, odd = divmod(k + 2 * b, 2)
+    if not odd:
+        return f"rt_pow_two ({dim}) {j} (by push_cast; ring)"
+    if s == 1:
+        return f"rt_pow_odd ({dim}) {j} (by push_cast; ring)"
+    given = f"(d := {dim}) (s := {s})"
+    root = f"rt_sq_mul {given} {f}" if f > 1 else f"rt_sq_one {given}"
+    return f"rt_pow_odd ({dim}) {j} (by rw [{root} (by norm_num)]; push_cast; ring)"
 
 
 def _packed(cmd: str, name: str, fields: Sequence[int]) -> str:
@@ -346,7 +402,8 @@ def _all_runs(name: str, fn: str, start: int, count: int) -> list[str]:
 
 def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
     """The tables, the certificate ``LC{t}``, the network ``name`` it gives with the docstring
-    ``doc`` and its checks."""
+    ``doc`` and its checks; for a network behind Fourier boxes ``LC{t}`` holds its nodes only and
+    ``LB{t}`` is the checked certificate."""
     t = name[1:]
     labs: list[int] = []
     ends: list[int] = []
@@ -358,20 +415,42 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
         elif net.kd[x] == 1:
             rows += [x, *_fields(net.tu[x]), *_fields(net.rows[x])]
     nodes: list[int] = []
-    for i, (kind, os, is_, *_) in enumerate(net.nodes):
+    for i, (kind, os, is_, *_) in enumerate(net.nodes if net.core is None else net.core[0]):
         nodes += [i, "ZXF".index(kind), len(os), len(is_), *os, *is_]
     m, lc = len(net.nodes), f"LC{t}"
+    sizes = f"{m} {net.nb} {net.off} {net.width}"
     decls = [
         _packed("labs", f"LL{t}", labs),
         _packed("free", f"LF{t}", ends),
         _packed("rows", f"LR{t}", rows),
         _packed("net", f"LN{t}", nodes),
-        (
-            f"/-- The certificate of {name}. -/\nnoncomputable def {lc} : Cert :=\n"
-            f"  mkCert {m} {net.nb} {net.off} {net.width} LN{t} LL{t} LF{t} LR{t}"
-        ),
-        f"{doc}noncomputable def {name} : Net := {lc}.net",
     ]
+    if net.core is None:
+        decls += [
+            (
+                f"/-- The certificate of {name}. -/\nnoncomputable def {lc} : Cert :=\n"
+                f"  mkCert {sizes} LN{t} LL{t} LF{t} LR{t}"
+            ),
+            f"{doc}noncomputable def {name} : Net := {lc}.net",
+        ]
+    else:
+        inner = f"{len(net.core[0])} {net.nb} {net.off} {net.core[1]}"
+        decls += [
+            (
+                f"/-- The nodes and sizes of {name}. -/\nnoncomputable def {lc} : Cert :=\n"
+                f"  mkCert {inner} LN{t} .e .e .e"
+            ),
+            f"{doc}noncomputable def {name} : Net := {lc}.net",
+            (
+                f"/-- The tables of {name} behind Fourier boxes. -/\n"
+                f"noncomputable def LK{t} : Cert :=\n  mkCert {sizes} .e LL{t} LF{t} LR{t}"
+            ),
+            (
+                f"/-- The certificate of {name} behind Fourier boxes. -/\n"
+                f"noncomputable def LB{t} : Cert := LK{t}.back {lc}"
+            ),
+        ]
+        lc, name = f"LB{t}", f"LB{t}.net"
 
     def x_end(i: int) -> int:
         _, os, is_, *_ = net.nodes[i]
@@ -442,13 +521,15 @@ def _drop_net(decls: list[str], name: str) -> str:
     return doc
 
 
-def lin_source(ex: _SymExport, name: str) -> str | None:
-    """The proof by ``SymLin.equal_lin``, or None when the networks are small or not in reach."""
+def lin_source(ex: _SymExport, name: str, least: int | None = None) -> str | None:
+    """The proof by ``SymLin.equal_lin``, or None when the networks have fewer than ``least``
+    nodes together (`LIN_MIN` by default) or are not in reach."""
     out = ex.out
     pair = (ex.a.net, ex.b.net)
     if ex.mults or ex.constraints or ex.common is not None or out.sc.opaques or out.family:
         return None
-    if sum(len(n.nodes) for n in pair) < LIN_MIN or ex.a.name == ex.b.name:
+    least = LIN_MIN if least is None else least
+    if sum(len(n.nodes) for n in pair) < least or ex.a.name == ex.b.name:
         return None
     if len(out.dims) != 1 or any(out.labs.values()) or ex.pt[0] or ex.rules[0] is not None:
         return None
@@ -460,34 +541,69 @@ def lin_source(ex: _SymExport, name: str) -> str | None:
     if certs is None:
         return None
     (p0, q0, u0), (p1, q1, u1) = map(_powers, certs)
-    if k0 + p0 + 2 * u0 + q1 != k1 + p1 + 2 * u1 + q0:
+    excess = (k0 + p0 + 2 * u0 + q1) - (k1 + p1 + 2 * u1 + q0)
+    if d == 1:
+        k0, k1 = k0 + max(-excess, 0), k1 + max(excess, 0)
+    elif excess:
         return None
     ex.texts()
     A, B = ex.a.name, ex.b.name
     decls: list[str] = []
     for lab, cert in zip((ex.a, ex.b), certs, strict=True):
         decls += _net_decls(cert, lab.name, _drop_net(out.decls, lab.name))
-    c0, c1 = f"LC{A[1:]}", f"LC{B[1:]}"
+    b0, b1 = (f"LC{x[1:]}" for x in (A, B))
+    c0, c1, M0, M1 = b0, b1, A, B
+    boxed = certs[0].core is not None
+    if boxed:
+        c0, c1 = (f"LB{x[1:]}" for x in (A, B))
+        M0, M1 = f"{c0}.net", f"{c1}.net"
     env, s0, s1 = ex.env_at(), ex.stated_s(0), ex.stated_s(1)
     dt = out.dims[0]
     same = _all_runs("linC", f"(fun l => eqF ({c0}.C l) ({c1}.C l))", 0, certs[0].nb)
-    out.zero_labs = max(c.off + c.width for c in certs)
-    sc = "by first | rfl | (simp; done) | (norm_num; done)"
-    h0, h1 = (
-        sc if sp.sympify(m).has(Rt) else f"rt_pow_two ({dt}) {k // 2} ({sc})"
-        for m, k in ((ex.m0, k0), (ex.m1, k1))
-    )
+    out.zero_labs = max(c.off + (c.width if c.core is None else c.core[1]) for c in certs)
+    lit = d.is_Integer
+    low = min(k0, k1)
+    shift = (1 - low) // 2 if low < 0 else 0
+    split = lit and (low < 0 or k0 % 2 == 1 or k1 % 2 == 1)
+    t0, t1, lead = s0, s1, ""
+    if d == 1:
+        h0 = h1 = "by simp [rt]"
+    elif split:
+        t0, t1 = (f"({s} * ((({dt} : ℕ) : ℂ)) ^ {shift})" for s in (s0, s1))
+        lead = f"equal_lin_div {env} ({dt}) {shift} (by decide) {s0} {s1} {t0} {t1} rfl rfl <|\n  "
+        roots = [next(iter(sp.sympify(m).atoms(Rt)), Rt(1)).args[0] for m in (ex.m0, ex.m1)]
+        h0, h1 = (
+            _scaled(k, shift, dt, isqrt(int(d / f)), int(f))
+            for k, f in zip((k0, k1), roots, strict=True)
+        )
+        k0, k1 = k0 + 2 * shift, k1 + 2 * shift
+    else:
+        sc = "by first | rfl | (simp; done) | (norm_num; done)"
+        h0, h1 = (
+            sc if sp.sympify(m).has(Rt) else f"rt_pow_two ({dt}) {k // 2} ({sc})"
+            for m, k in ((ex.m0, k0), (ex.m1, k1))
+        )
+    pos = "(by first | omega | positivity)"
+    dims = f"(fun l => congrArg {env}.dimv (DBridge.lookup_labs0 _ l))"
+    if boxed:
+        lead += (
+            f"equal_back (E := {env}) (d := {dt}) {pos} rfl\n    {dims}\n    (c0 := LK{A[1:]}) "
+            f"(b0 := {b0}) (c1 := LK{B[1:]}) (b1 := {b1}) (by decide +kernel) "
+            f"(by decide +kernel) rfl\n    {c0}_ok {c1}_ok <|\n  "
+        )
+    top = max(k0, k1, 2 * shift) // 2 if lit else 0
+    power = f"set_option exponentiation.threshold {top} in\n" if top > EXP_THRESHOLD else ""
     decls += [
         *same,
         (
-            "/-- The diagrams are equal for every value of their dimensions and "
+            f"{power}/-- The diagrams are equal for every value of their dimensions and "
             f"phases. -/\ntheorem {name} {ex.bh} :\n    Equal {env} {s0} {A} {s1} {B} :=\n"
-            f"  equal_lin {env} ({dt}) (by first | omega | positivity) rfl (fun _ => rfl)\n"
-            f"    (fun l => congrArg {env}.dimv (DBridge.lookup_labs0 _ l)) {c0} {c1} {A} {B}\n"
+            f"  {lead}equal_lin {env} ({dt}) {pos} rfl (fun _ => rfl)\n"
+            f"    {dims} {c0} {c1} {M0} {M1}\n"
             f"    {c0}_ok {c1}_ok rfl linC\n"
             f"    {p0} {q0} {u0} {p1} {q1} {u1} {c0}_node.pw {c0}_node.qw {c0}_lab.cU\n    "
             f"{c1}_node.pw {c1}_node.qw {c1}_lab.cU\n"
-            f"    {s0} {s1} {k0} {k1} ({h0}) ({h1}) rfl"
+            f"    {t0} {t1} {k0} {k1} ({h0}) ({h1}) rfl"
         ),
     ]
     out.decls += ["open SymLin", *decls]

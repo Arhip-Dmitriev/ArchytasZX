@@ -107,6 +107,7 @@ import ArchytasZX.BridgeChunk
 import ArchytasZX.Batch
 import ArchytasZX.Lit
 import ArchytasZX.LinTab
+import ArchytasZX.Detach
 
 /-!
 Every module of the library outside the dependency cone of ArchytasZX.Cyclo and

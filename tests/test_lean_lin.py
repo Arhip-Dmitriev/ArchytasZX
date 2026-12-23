@@ -13,11 +13,25 @@
 
 """Certificates of phaseless networks by linear forms (`archytaszx.semantics.lean_lin`)."""
 
+import os
+from pathlib import Path
+
+import pytest
 import sympy as sp  # type: ignore[import-untyped]
 
-from archytaszx.semantics.lean_lin import _LONG_RE, LIN_RUN, LIN_WORK, _exponent, _runs, lin_certs
-from archytaszx.semantics.lean_net import BATCH_MIN, batched
+from archytaszx.semantics import lean_lin
+from archytaszx.semantics.lean_lin import (
+    _LONG_RE,
+    LIN_RUN,
+    LIN_WORK,
+    _exponent,
+    _runs,
+    _scaled,
+    lin_certs,
+)
+from archytaszx.semantics.lean_net import BATCH_MIN, batched, check, lean_project
 from archytaszx.semantics.lean_scalar import Rt
+from benchmarks import stages, subject
 
 
 def test_two_fourier_boxes_either_way() -> None:
@@ -37,10 +51,80 @@ def test_different_boundary_equations_have_no_certificate() -> None:
     assert lin_certs([boxes, (four, (2, 3, 4), (0, 1))]) is None
 
 
+def test_tied_boundary_labels_are_certified_behind_fourier_boxes() -> None:
+    whole = ([("Z", (0, 1), (2,), 0, 0)], (), (0, 1, 2))
+    split = ([("Z", (0, 5), (2,), 0, 0), ("Z", (1,), (5,), 0, 0)], (5,), (0, 1, 2))
+    certs = lin_certs([whole, split])
+    assert certs is not None
+    a, b = certs
+    assert a.core == (whole[0], 0) and b.core == (split[0], 1)
+    assert (len(a.nodes), a.off, a.width) == (7, 3, 6)
+    assert (len(b.nodes), b.off, b.width) == (8, 5, 7)
+    assert b.nodes[:2] == [("F", (0,), (6,), 0, 0), ("F", (1,), (7,), 0, 0)]
+    assert b.nodes[3] == ("F", (6,), (9,), 0, 0)
+    assert b.nodes[6] == ("Z", (9, 5), (11,), 0, 0)
+    assert len({tuple(a.ends[x].items()) for x in range(3)}) == 1
+
+
+def test_different_ties_have_no_certificate() -> None:
+    whole = ([("Z", (0, 1), (2,), 0, 0)], (), (0, 1, 2))
+    other = ([("X", (0, 1), (2,), 0, 0)], (), (0, 1, 2))
+    part = ([("Z", (0,), (2,), 0, 0), ("X", (1,), (), 0, 0)], (), (0, 1, 2))
+    assert lin_certs([whole, other]) is None
+    assert lin_certs([whole, part]) is None
+
+
+def _export(tmp_path: object, d: int) -> str:
+    insts = subject.instances([s for s in subject.catalogue() if s.id == "repetition_code"])
+    inst = next(i for i in insts if i.id == "repetition_code/syndrome")
+    run = stages.new_run()
+    stages.decide_stage(run, subject.script(inst, 4, d).text)
+    path = Path(f"{tmp_path}/syndrome.lean")
+    stages.lean_export_stage(run, path)
+    return path.read_text(encoding="utf-8")
+
+
+def test_the_syndrome_instance_exports_behind_fourier_boxes(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+    for d in (1, 2, 6):
+        assert "equal_back" in _export(tmp_path, d), d
+
+
+@pytest.mark.skipif(
+    not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
+    reason="the ArchytasZX Lean project has no Mathlib",
+)
+def test_lean_checks_the_boxed_export_and_rejects_a_wrong_node(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+    source = _export(tmp_path, 3)
+    ok, output = check(source, f"{tmp_path}/good.lean")
+    assert ok, output
+    head, tail = source.split("def D1 ", 1)
+    ok, _ = check(f"{head}def D1 {tail.replace('.Z,', '.X,', 1)}", f"{tmp_path}/bad.lean")
+    assert not ok
+
+
 def test_scalars_as_powers_of_the_root() -> None:
     d = sp.Symbol("d", integer=True, positive=True)
     assert [_exponent(m, d) for m in (1, d**3, Rt(d) ** 5, 2 * d)] == [0, 6, 5, None]
     assert [_exponent(m, sp.Integer(6)) for m in (36, 12)] == [4, None]
+    literal = (Rt(6) * 216, Rt(6) / 36, sp.Rational(1, 6), sp.Rational(6, 5), Rt(5))
+    assert [_exponent(m, sp.Integer(6)) for m in literal] == [7, -3, -2, None, None]
+    assert [_exponent(m, sp.Integer(1)) for m in (1, Rt(1), 2)] == [0, 0, None]
+    square = (2 * Rt(3), Rt(3) / 6, Rt(3), 12 * Rt(12), 2 * Rt(12) ** 2)
+    assert [_exponent(m, sp.Integer(12)) for m in square] == [1, -1, None, 3, None]
+    assert [_exponent(m, sp.Integer(4)) for m in (2, 16, Rt(4) * 2)] == [1, 4, None]
+
+
+def test_a_scaled_scalar_is_an_even_or_odd_power() -> None:
+    assert _scaled(-101, 51, "10").startswith("rt_pow_odd (10) 0 ")
+    assert _scaled(98, 1, "10").startswith("rt_pow_two (10) 50 ")
+    assert "rt_sq_mul (d := 12) (s := 2) 3" in _scaled(1, 0, "12", 2, 3)
+    assert "rt_sq_one (d := 9) (s := 3)" in _scaled(1, 0, "9", 3)
 
 
 def test_batched_wraps_long_sources_only() -> None:
