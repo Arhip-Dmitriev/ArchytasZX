@@ -2983,7 +2983,8 @@ def _q_step(rule: str, y: int, pivot: int | None, poly: ModPoly) -> Step:
 
 
 def _q_fold_atoms(ps: QuditPathSum) -> None:
-    """Atoms whose argument is a constant multiplied into the constant."""
+    """Atoms whose argument is a constant multiplied into the constant, and the tables of k-ary
+    atoms read at their constant components."""
     keep = []
     for arg, table in ps.atoms:
         if arg.variables():
@@ -2996,15 +2997,20 @@ def _q_fold_atoms(ps: QuditPathSum) -> None:
     for args, table in ps.katoms:
         live = [j for j, a in enumerate(args) if a.variables()]
         fixed = {j: a.terms.get(ONE_Q, 0) % p for j, a in enumerate(args) if j not in live}
-        if len(live) >= 2:
+        if len(live) == len(args) >= 2:
             kkeep.append((args, table))
             continue
-        if not live:
-            ps.const = ps.const * table[sum(fixed[j] * p**j for j in fixed)]
-            continue
-        (j0,) = live
         base = sum(fixed[j] * p**j for j in fixed)
-        ps.atoms.append((args[j0], tuple(table[base + t * p**j0] for t in range(p))))
+        read = tuple(
+            table[base + sum(idx // p**n % p * p**j for n, j in enumerate(live))]
+            for idx in range(p ** len(live))
+        )
+        if not live:
+            ps.const = ps.const * read[0]
+        elif len(live) == 1:
+            ps.atoms.append((args[live[0]], read))
+        else:
+            kkeep.append((tuple(args[j] for j in live), read))
     ps.katoms = kkeep
 
 

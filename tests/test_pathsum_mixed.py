@@ -15,14 +15,19 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from itertools import product
 
 import pytest
 
+from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import entry_enumerated, reduce, zero_indicators
-from archytaszx.diagram.graph import Diagram
+from archytaszx.algebra.phase import Phase, PhaseVector
+from archytaszx.diagram.generators import DIM_SPLITTER, FOURIER_BOX, Z_SPIDER
+from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.repl.commands import Session, run
 from archytaszx.semantics.contract_numeric import contract
+from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.pathsum_mixed import is_mixed, mixed_sum
 
 _SCRIPT = """load
@@ -89,3 +94,34 @@ def test_mixed_label_ranges_past_their_offsets_are_refused(monkeypatch: pytest.M
     monkeypatch.setattr(P, "MIX_SPAN", P.MIX_ENT + 3)
     with pytest.raises(PathSumUnsupported, match="indicator entries"):
         P._mixed_net_side(dg, "L", P.MIX_LABEL0, 24, [])
+
+
+def _through_fourier(value: Fraction) -> Diagram:
+    """Three Z on dimension 6 with ``value`` turns on the odd values, their Z_3 digits joined by F
+    to one Z on dimension 3, their F_2 digits outputs."""
+    d = Diagram()
+    centre = d.add_node(Z_SPIDER, [], [Dim(3)] * 3)
+    outs = []
+    for j in range(3):
+        f = d.add_node(FOURIER_BOX, [Dim(3)], [Dim(3)])
+        table = PhaseVector(Dim(6), {v: Phase(value) for v in (1, 3, 5)})
+        z = d.add_node(Z_SPIDER, [], [Dim(6)], table)
+        s = d.add_node(DIM_SPLITTER, [Dim(6)], [Dim(3), Dim(2)])
+        d.add_wire(PortRef(centre, Direction.OUTPUT, j), PortRef(f, Direction.INPUT, 0))
+        d.add_wire(PortRef(z, Direction.OUTPUT, 0), PortRef(s, Direction.INPUT, 0))
+        d.add_wire(PortRef(s, Direction.OUTPUT, 0), PortRef(f, Direction.OUTPUT, 0))
+        outs.append(PortRef(s, Direction.OUTPUT, 1))
+    d.set_boundary_outputs(outs)
+    return d
+
+
+def test_a_digit_whose_indicators_cancel_is_solved_for() -> None:
+    diagram = _through_fourier(Fraction(1, 4))
+    tensor = contract(diagram).tensor
+    raw = mixed_sum(diagram)
+    for bits in product((0, 1), repeat=3):
+        value = entry_enumerated(raw, dict(enumerate(bits)), 8)
+        assert value is not None
+        assert abs(value.to_complex() - complex(tensor[bits])) < 1e-9
+    assert decide_equal(diagram, _through_fourier(Fraction(1, 4))).claims_equal
+    assert decide_equal(diagram, _through_fourier(Fraction(1, 3))).claims_unequal

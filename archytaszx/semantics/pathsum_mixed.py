@@ -167,8 +167,9 @@ class _Mixed:
         return any(c % 1 and (a in m or b in m) for m, c in self.ph2.items())
 
     def read_through(self, x: int, value: ModPoly) -> None:
-        """Replace the indicators of ``x`` by those of ``value`` (a constant or ``a z + b``)."""
-        if (x, 1) not in self.ind:
+        """Replace the indicators of ``x``, when a phase term carries one, by those of ``value`` (a
+        constant or ``a z + b``)."""
+        if not self.uses(x):
             return
         b = value.terms.get((), 0)
         lin = [(m, c) for m, c in value.terms.items() if m]

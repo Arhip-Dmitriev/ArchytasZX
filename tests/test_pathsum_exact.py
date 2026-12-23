@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra import pathsum as P
 from archytaszx.algebra.dimension import Dim
@@ -34,11 +35,13 @@ from archytaszx.diagram.generators import (
     FOURIER_BOX,
     TRIANGLE,
     TRIANGLE_INVERSE,
+    X_SPIDER,
     Z_SPIDER,
     GeneratorType,
 )
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.semantics import pathsum_diagram as PD
+from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 _ONE = P.Cyclo.rational(1)
@@ -267,3 +270,47 @@ def _fourier(turns: Fraction) -> Diagram:
 def test_decide_separates_a_third_from_a_quarter() -> None:
     third, quarter = _fourier(Fraction(1, 3)), _fourier(Fraction(1, 4))
     assert not decide_equal(third, quarter).claims_equal
+
+
+def _weighted(dim: int) -> PhaseVector:
+    weights = {k: Scalar(1 + k % 5) for k in range(1, dim) if k % 5}
+    return PhaseVector(Dim(dim), weights=weights)
+
+
+def _digit_fixed(which: int) -> Diagram:
+    """A weighted Z on dimension 27 split into three digits, digit ``which`` closed by an X."""
+    d = Diagram()
+    z = d.add_node(Z_SPIDER, [], [Dim(27)], _weighted(27))
+    s = d.add_node(DIM_SPLITTER, [Dim(27)], [Dim(9), Dim(3)])
+    t = d.add_node(DIM_SPLITTER, [Dim(9)], [Dim(3), Dim(3)])
+    x = d.add_node(X_SPIDER, [Dim(3)], [])
+    d.add_wire(_out(z), _in(s))
+    d.add_wire(_out(s, 0), _in(t))
+    outs = [_out(t, 0), _out(t, 1), _out(s, 1)]
+    d.add_wire(outs.pop(which), _in(x))
+    d.set_boundary_outputs(outs)
+    return d
+
+
+@pytest.mark.parametrize("which", [0, 1, 2])
+def test_a_table_with_one_digit_fixed(which: int) -> None:
+    d = _digit_fixed(which)
+    raw = PD.from_diagram(d)
+    assert isinstance(raw, P.QuditPathSum)
+    canon = P.canonical_qudit(P.reduce_qudit(raw))
+    assert canon is not None
+    tensor = contract(d).tensor
+    for at in product(range(3), repeat=2):
+        assert abs(canon.value(dict(enumerate(at))).to_complex() - complex(tensor[at])) < 1e-9
+
+
+def test_decide_reads_a_table_with_one_digit_fixed() -> None:
+    d = Diagram()
+    z = d.add_node(Z_SPIDER, [], [Dim(9)], _weighted(9))
+    s = d.add_node(DIM_SPLITTER, [Dim(9)], [Dim(3), Dim(3)])
+    d.add_wire(_out(z), _in(s))
+    d.set_boundary_outputs([_out(s, 0), _out(s, 1)])
+    d.multiply_scalar(Scalar(sp.sqrt(3)))
+    for symbolic in (True, False):
+        assert decide_equal(_digit_fixed(0), d, use_symbolic=symbolic).claims_equal
+        assert decide_equal(_digit_fixed(1), d, use_symbolic=symbolic).claims_unequal
