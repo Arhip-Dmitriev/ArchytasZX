@@ -1779,7 +1779,7 @@ def _net_side(
     from archytaszx.semantics.pathsum_diagram import _phase_bits, _turns_table, _weights
 
     lay: dict[str, Any] = {}
-    raw = from_diagram(diagram, lay, w_nodes=True, triangles=amp is None)
+    raw = from_diagram(diagram, lay, w_nodes=True, triangles=amp is None, cyclotomic=True)
     if not isinstance(raw, PathSum):
         raise PathSumUnsupported("the network export covers qubit path sums only")
     d: Diagram = lay["diagram"]
@@ -1948,7 +1948,7 @@ def _net_side(
         zero: list[int] = []
         extra: list[Any] = []
         if weighted:
-            table, zero, extra, mag, mag_k = _weights(nid, node, _dense_ok(nid, 1 << k))
+            table, zero, extra, mag, mag_k = _weights(nid, node, _dense_ok(nid, 1 << k), True)
             if (any(zero) or extra) and amp is None:
                 raise PathSumUnsupported(f"node {nid!r} has weights of different magnitudes")
         big = _by_rule(node, k)
@@ -2174,7 +2174,7 @@ def _table_modulus(diagram: Diagram) -> int:
                 out = math.lcm(out, t.denominator)
             continue
         table = (
-            _weights(nid, node, _dense_ok(nid, 1 << k))[0]
+            _weights(nid, node, _dense_ok(nid, 1 << k), True)[0]
             if node.phase.is_weighted
             else _turns_table(nid, node, _dense_ok(nid, 1 << k))
         )
@@ -3071,13 +3071,15 @@ def net_amp_body(
     from archytaszx.semantics.lean_amp import Coefs, afac_lines, qreqs_lines, reqs_lines
     from archytaszx.semantics.lean_scalar import Inv, Om, Rt
 
-    raw_l, raw_r = from_diagram(left, w_nodes=True), from_diagram(right, w_nodes=True)
+    raw_l, raw_r = (from_diagram(x, w_nodes=True, cyclotomic=True) for x in (left, right))
     if not isinstance(raw_l, PathSum) or not isinstance(raw_r, PathSum):
         raise PathSumUnsupported("the network export covers qubit path sums only")
     if raw_l.boundary != raw_r.boundary:
         raise PathSumUnsupported("the boundaries differ")
     m_min = math.lcm(m_min, _table_modulus(left), _table_modulus(right))
-    m = amp_modulus((raw_l, raw_r), m_min)
+    m = amp_modulus(
+        (raw_l, raw_r), math.lcm(m_min, *(a.n for r in (raw_l, raw_r) for a, _f in r.amps))
+    )
     amp = Coefs(m) if shared is None else shared
     if amp.m != m:
         raise PathSumUnsupported(f"the shared coefficients are over zeta_{amp.m}, not zeta_{m}")
@@ -3311,7 +3313,7 @@ def export_net(
     phases: list[tuple[str, int]] = []
     coefs: dict[int, str] = {}
     sides = (left, right)
-    raws = [from_diagram(d, w_nodes=True, triangles=True) for d in sides]
+    raws = [from_diagram(d, w_nodes=True, triangles=True, cyclotomic=True) for d in sides]
     pss = [r for r in raws if isinstance(r, PathSum)]
     if any(not _triangle_amps(r, d) for r, d in zip(raws, sides) if isinstance(r, PathSum)):
         return _export_amp_net(left, right, name, diagrams)

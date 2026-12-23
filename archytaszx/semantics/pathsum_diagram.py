@@ -297,13 +297,16 @@ def _root_square(x: object) -> tuple[Fraction | None, Fraction | None]:
 
 
 def _weights(
-    node_id: NodeId, node: Node, d: int
+    node_id: NodeId, node: Node, d: int, cyclotomic: bool = False
 ) -> tuple[list[Fraction], list[int], list[tuple[Cyclo, list[int]]], Fraction, int]:
     """A weighted table as turns, zero indicator, one (amplitude, indicator) per magnitude
     ratio other than 1 (sqrt(2) for ratio 2, else sqrt(r) by its Gauss sums, by increasing r)
     and base magnitude (a rational times sqrt(2)^power): each nonzero coefficient is a root of
-    unity times the base times one amplitude; raises on an irrational squared ratio."""
+    unity times the base times one amplitude; raises on an irrational squared ratio. With
+    ``cyclotomic``, the base is the least magnitude of that form (1 without one) and a coefficient
+    of irrational square is itself, over the base, an amplitude at no turn."""
     assert node.phase is not None
+    others: dict[int, Cyclo] = {}
     turns: list[Fraction] = []
     zero: list[int] = []
     mags: list[tuple[Fraction, Fraction, int] | None] = []
@@ -318,6 +321,12 @@ def _weights(
         if len(terms) != 1:
             square, turn = _root_square(node.phase.coefficient(v).to_sympy())
             if square is None or turn is None:
+                if cyclotomic:
+                    turns.append(Fraction(0))
+                    zero.append(0)
+                    mags.append(None)
+                    others[v] = with_sqrt2(c, k)
+                    continue
                 raise PathSumUnsupported(
                     f"node {node_id!r} has a weight {c} that is not a root times a real"
                 )
@@ -330,8 +339,10 @@ def _weights(
         zero.append(0)
         mags.append((abs(q) ** 2 * Fraction(2) ** k, abs(q), k))
     present = [m for m in mags if m is not None]
-    if not present:
+    if not present and not others:
         raise PathSumUnsupported(f"node {node_id!r} has every weight zero")
+    if cyclotomic:
+        present = [m for m in present if m[1] > 0] or [(Fraction(1), Fraction(1), 0)]
     base = min(present, key=lambda m: m[0])
     if base[1] < 0:
         raise PathSumUnsupported(f"node {node_id!r} has a least weight of irrational magnitude")
@@ -344,6 +355,13 @@ def _weights(
             root, k = _sqrt_integer(r.numerator * r.denominator)
             amp = with_sqrt2(root, k).scale(Fraction(1, r.denominator))
         extra.append((amp, [1 if x == r else 0 for x in ratios]))
+    if others:
+        unit = with_sqrt2(Cyclo.rational(base[1]), base[2]).inverse()
+        seen: list[Cyclo] = []
+        for c in others.values():
+            if c not in seen:
+                seen.append(c)
+        extra += [(c * unit, [1 if others.get(v) == c else 0 for v in range(d)]) for c in seen]
     return turns, zero, extra, base[1], base[2]
 
 
@@ -359,6 +377,7 @@ def from_diagram(
     layout: dict[str, object] | None = None,
     w_nodes: bool = False,
     triangles: bool = False,
+    cyclotomic: bool = False,
 ) -> PathSum | QuditPathSum:
     """The path sum of ``diagram`` (a :class:`QuditPathSum` at an odd prime base); raises
     :class:`PathSumUnsupported` naming the first node outside the class: a generator other than
@@ -371,7 +390,7 @@ def from_diagram(
     boundary variables once every pin is substituted); the first is pinned at its least path
     variable when it has one, each pin listed in ``wpins`` of ``layout``. With ``triangles``, a
     T or Ti on dimension 2 (output digit y, input digit x) is the amplitude 0 where y (1 + x),
-    Ti also the phase x (1 + y) / 2."""
+    Ti also the phase x (1 + y) / 2. ``cyclotomic`` is passed to ``_weights``."""
     if diagram.bang_boxes:
         diagram = expand_concrete_boxes(diagram)
         if diagram.bang_boxes:
@@ -490,7 +509,7 @@ def from_diagram(
             if node.phase is None or not node.phase.is_weighted:
                 _phase_terms(phase, digits, node_id, node)
                 continue
-            turns, zero, extra, mag, mag_k = _weights(node_id, node, 1 << k)
+            turns, zero, extra, mag, mag_k = _weights(node_id, node, 1 << k, cyclotomic)
             _interpolate(phase, digits, turns)
             c, s2 = c.scale(mag), s2 + mag_k
             if any(zero):
@@ -508,7 +527,7 @@ def from_diagram(
             if node.phase is None or not node.phase.is_weighted:
                 _phase_terms(phase, ys, node_id, node)
                 continue
-            turns, zero, extra, mag, mag_k = _weights(node_id, node, 1 << k)
+            turns, zero, extra, mag, mag_k = _weights(node_id, node, 1 << k, cyclotomic)
             _interpolate(phase, ys, turns)
             c, s2 = c.scale(mag), s2 + mag_k
             if any(zero):
