@@ -120,6 +120,35 @@ SYNDROME = (
 spider."""
 
 
+GAUGE = (
+    (
+        "h = X(0 -> 1, literal 2)\n"
+        "f = F(literal 2)\n"
+        "z = Z(1 -> 2, literal 2)\n"
+        "t = Z(1 -> 1, literal 2) phase{1: 1/8}\n"
+        "wire h.out0 -- f.in0, f.out0 -- z.in0, z.out0 -- t.in0\n"
+        "repeat n as V: z\n"
+        "chain V: z.out0 -> z.in0\n"
+        "outputs z.out1, t.out0"
+    ),
+    (
+        "h = X(0 -> 1, literal 2)\n"
+        "f = F(literal 2)\n"
+        "t = Z(1 -> 1, literal 2) phase{1: 1/8}\n"
+        "u = Z(1 -> 1, literal 2) phase{1: 7/8}\n"
+        "z = Z(1 -> 2, literal 2)\n"
+        "v = Z(1 -> 1, literal 2) phase{1: 1/8}\n"
+        "wire h.out0 -- f.in0, f.out0 -- t.in0, t.out0 -- u.in0\n"
+        "wire u.out0 -- z.in0, z.out0 -- v.in0\n"
+        "repeat n as V: u, z, v\n"
+        "chain V: v.out0 -> u.in0\n"
+        "outputs z.out1, v.out0"
+    ),
+)
+"""A copy chain with a phase after its last copy, and one whose every copy undoes the phase
+before it and applies it after it."""
+
+
 def _theorem(pair: tuple[str, str] = (CIRCUIT, SPEC)) -> Theorem:
     decision = decide_equal(parse_dsl(pair[0]), parse_dsl(pair[1]))
     assert decision.induction_proof is not None
@@ -154,6 +183,15 @@ def test_an_indexed_chain_keeps_one_period_of_copies() -> None:
 def test_a_copy_scalar_scales_each_copy() -> None:
     source = export_chain(_theorem(SCALED), {"d": 2}, "scaled")
     assert "noncomputable def aOt : List ℂ := [((2 : ℂ))]" in source
+
+
+def test_chains_equal_up_to_a_change_of_basis_on_the_link_export() -> None:
+    left, right = (parse_dsl(t) for t in GAUGE)
+    source = export_ends(left, right, checks=(1, 3))
+    assert "ends_equal E W cut" in source and "namespace At3" in source
+    assert "\naxiom " not in source
+    with pytest.raises(PathSumUnsupported, match="below the chain's first copy"):
+        export_ends(left, right, checks=(0,))
 
 
 def test_a_theorem_without_a_chain_window_is_refused() -> None:

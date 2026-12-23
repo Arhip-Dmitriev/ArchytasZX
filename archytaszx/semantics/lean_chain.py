@@ -325,6 +325,134 @@ def _split(
     )
 
 
+def _joined(
+    parts: Sequence[Diagram],
+    drop: Sequence[tuple[int, PortRef, PortRef]],
+    link: Sequence[tuple[tuple[int, PortRef], tuple[int, PortRef]]],
+    outs: Sequence[tuple[int, PortRef]],
+    ins: Sequence[tuple[int, PortRef]],
+) -> tuple[Diagram, list[tuple[int, PortRef]]]:
+    """The disjoint union of ``parts`` without the wires ``drop`` and with the wires ``link``,
+    each port given with its part's index, on the boundary lists ``outs``, ``ins``, and that
+    boundary; its scalar the parts' product."""
+    out = Diagram()
+    maps: list[dict[NodeId, NodeId]] = []
+    scalar = sp.Integer(1)
+    for i, d in enumerate(parts):
+        ids: dict[NodeId, NodeId] = {}
+        for nid in sorted(d.nodes):
+            node = d.nodes[nid]
+            ids[nid] = out.add_node(
+                node.generator_type,
+                [p.dim for p in node.inputs],
+                [p.dim for p in node.outputs],
+                phase=node.phase,
+            )
+        maps.append(ids)
+        gone = {frozenset((a, b)) for j, a, b in drop if j == i}
+        for wire in sorted(d.wires, key=lambda w: w.sort_key()):
+            if frozenset((wire.a, wire.b)) not in gone:
+                out.add_wire(_moved(wire.a, ids), _moved(wire.b, ids))
+        scalar *= d.scalar.to_sympy()
+    for (i, a), (j, b) in link:
+        out.add_wire(_moved(a, maps[i]), _moved(b, maps[j]))
+    out.set_boundary_outputs([_moved(r, maps[i]) for i, r in outs])
+    out.set_boundary_inputs([_moved(r, maps[i]) for i, r in ins])
+    out.set_scalar(Scalar(sp.nsimplify(sp.simplify(scalar))))
+    return out, [*outs, *ins]
+
+
+def _side_of(diagram: Diagram, start: NodeId, cut: frozenset[PortRef]) -> frozenset[NodeId]:
+    """The nodes reached from ``start`` in ``diagram`` without the wire between ``cut``."""
+    seen, todo = {start}, [start]
+    while todo:
+        nid = todo.pop()
+        for wire in diagram.wires:
+            if frozenset((wire.a, wire.b)) == cut:
+                continue
+            for x, y in ((wire.a, wire.b), (wire.b, wire.a)):
+                if x.node_id == nid and y.node_id not in seen:
+                    seen.add(y.node_id)
+                    todo.append(y.node_id)
+    return frozenset(seen)
+
+
+def _advanced(split: _Split, wire: tuple[PortRef, PortRef] | None = None) -> _Split:
+    """``split`` started one copy later, that copy joined to its base. With ``wire``, a wire
+    ``(a, b)`` of the one-ended copy between its link-in and its link-out side, the copies are
+    also cut there instead: the link leaves at ``a`` and enters at ``b``, and the first copy's
+    part past ``b`` is the tail. The open ports in chain order: the base's, the copy's, the
+    tail's. Raises :class:`PathSumUnsupported` on a period above 1, a copy scalar ratio other
+    than 1, several links or a wire that does not separate the copy."""
+    if len(split.copies) != 1 or split.ratio != 1 or len(split.copy_in) != 1:
+        raise PathSumUnsupported("a chain with a period, a scalar ratio or several links")
+    copy, base = split.copies[0], split.base
+    c_bnd = [*copy.boundary_outputs, *copy.boundary_inputs]
+    b_bnd = [*base.boundary_outputs, *base.boundary_inputs]
+    q, p, far = c_bnd[split.copy_in[0]], c_bnd[split.copy_out[0]], b_bnd[split.base_cut[0]]
+    tail_port = b_bnd[split.tail[0]] if split.tail else None
+    late: frozenset[NodeId] = frozenset()
+    if wire is None:
+        if tail_port is None:
+            raise PathSumUnsupported("a one-ended chain has no tail")
+        a, b = p, tail_port
+        tail_ids = _side_of(base, b.node_id, frozenset())
+        if far.node_id in tail_ids:
+            raise PathSumUnsupported("the tail meets the base")
+        ends = (1, a), (0, b)
+        drop: list[tuple[int, PortRef, PortRef]] = []
+    else:
+        if tail_port is not None:
+            raise PathSumUnsupported("a two-ended chain is not cut again")
+        a, b = wire
+        late = _side_of(copy, b.node_id, frozenset(wire))
+        early = _side_of(copy, a.node_id, frozenset(wire))
+        if late & early or late | early != frozenset(copy.nodes):
+            raise PathSumUnsupported("the wire does not separate the copy")
+        if q.node_id not in early or p.node_id not in late:
+            raise PathSumUnsupported("the wire does not separate the copy's link sides")
+        tail_ids = frozenset()
+        ends = (1, a), (1, b)
+        drop = [(1, a, b)]
+
+    def rank(i: int, r: PortRef) -> int:
+        if i == 0:
+            return 2 if r.node_id in tail_ids else 0
+        return 2 if r.node_id in late else 1
+
+    def lists(refs: list[tuple[int, PortRef]], out: bool) -> list[tuple[int, PortRef]]:
+        used = {(0, far), (0, tail_port), (1, q)} | ({(1, p)} if wire is None else set())
+        want = Direction.OUTPUT if out else Direction.INPUT
+        kept = [x for x in refs if x not in used and x[1].direction is want]
+        return sorted(kept, key=lambda x: rank(*x)) + [x for x in ends if x[1].direction is want]
+
+    refs = [*((0, r) for r in b_bnd), *((1, r) for r in c_bnd)]
+    joined, bnd = _joined(
+        [base, copy], drop, [((0, far), (1, q))], lists(refs, True), lists(refs, False)
+    )
+    cut_at, tail_at = bnd.index(ends[0]), bnd.index(ends[1])
+    if wire is None:
+        return dataclasses.replace(
+            split, base=joined, base_cut=[cut_at], tail=[tail_at], shift=split.shift + 1
+        )
+    own = [r for r in c_bnd if r not in (q, p)]
+    c_lists = [
+        [(0, r) for r in (*own, b, a) if r.direction is want]
+        for want in (Direction.OUTPUT, Direction.INPUT)
+    ]
+    turned, t_bnd = _joined([copy], [(0, a, b)], [((0, p), (0, q))], c_lists[0], c_lists[1])
+    return _Split(
+        joined,
+        [turned],
+        [cut_at],
+        [t_bnd.index((0, b))],
+        [t_bnd.index((0, a))],
+        _ONE,
+        split.shift + 1,
+        [tail_at],
+    )
+
+
 def _relabel(labels: set[int], target: Mapping[int, int]) -> list[tuple[int, int]]:
     """A permutation list ``π`` with ``ren π`` equal to ``target`` on ``labels``."""
     image = {target.get(x, x) for x in labels}
@@ -609,6 +737,18 @@ def _bodies(
             raise
         bodies = _sym_bodies(pairs, names)
         return bodies, bodies[0].ph_tab, True, {}
+
+
+def _end_bodies(
+    pairs: Sequence[tuple[Diagram, Diagram]], names: Sequence[str]
+) -> tuple[list[NetBody], list[tuple[str, int]], bool, dict[int, str]]:
+    """:func:`_bodies` of a two-ended chain, atom bodies tried before the symbolic ones."""
+    for atoms in (False, True):
+        try:
+            return _path_bodies(pairs, names, atoms)
+        except PathSumUnsupported:
+            continue
+    return _bodies(pairs, names)
 
 
 _SYM_MAIN_RE = re.compile(r"^theorem main\s*:\s*\n\s*Equal E (.*) N0 (.*) N1 :=", re.MULTILINE)
@@ -923,6 +1063,39 @@ def _closed_ends(family: Diagram) -> tuple[Diagram, int]:
     return out, added
 
 
+def _peeled_split(family: Diagram, step: str, vals: Mapping[str, int], ends: bool) -> _Split:
+    """:func:`_split` of ``family`` at the last copy of its one chain box."""
+    from archytaszx.diagram.bangbox import Mult
+    from archytaszx.semantics.induction import _peel_step_index, rename_multiplicity
+
+    peeled = _peel_step_index(rename_multiplicity(family, step, Mult(step) + 1), step)
+    if peeled is None:
+        raise PathSumUnsupported("a side's chain box does not peel")
+    return _split(peeled[0], family, peeled[1], vals, step, ends=ends)
+
+
+def _cut_alike(left: _Split, right: _Split) -> list[_Split]:
+    """A two-ended and a one-ended split, both started one copy later, the one-ended side's
+    copies cut at the first wire where its base and its copy equal the other side's; raises
+    :class:`PathSumUnsupported` when no wire does."""
+    from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+
+    if bool(left.tail) == bool(right.tail):
+        raise PathSumUnsupported("not one two-ended and one one-ended chain")
+    two = _advanced(left if left.tail else right)
+    one = right if left.tail else left
+    for wire in sorted(one.copies[0].wires, key=lambda w: w.sort_key()):
+        for ends in ((wire.a, wire.b), (wire.b, wire.a)):
+            try:
+                cut = _advanced(one, ends)
+                pairs = ((two.base, cut.base), (two.copies[0], cut.copies[0]))
+                if all(decide_equal(a, b).verdict is EqualityVerdict.EQUAL for a, b in pairs):
+                    return [two, cut] if left.tail else [cut, two]
+            except PathSumUnsupported:
+                continue
+    raise PathSumUnsupported("no wire of the copy cuts the two chains alike")
+
+
 def export_ends(
     left: Diagram,
     right: Diagram,
@@ -932,19 +1105,15 @@ def export_ends(
 ) -> str:
     """Lean 4 source proving, for every ``k``, that two families, each a chain box of one link
     hung between two outside nodes or open boundary slots (:func:`_closed_ends`, the spiders
-    dropped at the instances by ``Equal.dropSpider``), are equal as ``endsNet`` families
+    dropped at the instances by ``Equal.dropSpider``), one side's possibly open at its top (both
+    then from ``k = 1`` by :func:`_cut_alike`), are equal as ``endsNet`` families
     (ArchytasZX/ChainEnds.lean):
     the base pair and one period of copy pairs by path sums, ``ends_equal`` for every ``k``,
     the identity at the top dropped by ``Equal.dropLink`` and the instances at each ``k`` of
     ``checks`` linked as in :func:`export_chain`; raises :class:`PathSumUnsupported` outside
     that class."""
-    from archytaszx.diagram.bangbox import Mult
-    from archytaszx.semantics.induction import _peel_step_index, rename_multiplicity
-
     vals = dict(values or {})
-    splits = []
     steps = set()
-    added = []
     for fam in (left, right):
         if len(fam.bang_boxes) != 1:
             raise PathSumUnsupported("a side has no single chain box")
@@ -952,29 +1121,33 @@ def export_ends(
         names = {str(x) for x in box.multiplicity.free_symbols}
         if len(names) != 1 or len(box.links) != 1:
             raise PathSumUnsupported("the chain box has no single index or link")
-        (step,) = names
-        steps.add(step)
-        fam, spiders = _closed_ends(fam)
-        added.append(spiders)
-        peeled = _peel_step_index(rename_multiplicity(fam, step, Mult(step) + 1), step)
-        if peeled is None:
-            raise PathSumUnsupported("a side's chain box does not peel")
-        splits.append(_split(peeled[0], fam, peeled[1], vals, step, ends=True))
+        steps |= names
     if len(steps) != 1:
         raise PathSumUnsupported("the two sides' boxes have different indices")
-    return _export_splits(
-        splits[0],
-        splits[1],
-        (left, right),
-        steps.pop(),
-        vals,
-        checks,
-        name,
-        "left",
-        "right",
-        None,
-        (added[0], added[1]),
-    )
+    (step,) = steps
+    closed = [_closed_ends(fam) for fam in (left, right)]
+
+    def written(splits: Sequence[_Split], spiders: tuple[int, int]) -> str:
+        if any(k < splits[0].shift for k in checks):
+            raise PathSumUnsupported("an instance below the chain's first copy")
+        ends = splits[0], splits[1], (left, right), step, vals, checks, name
+        return _export_splits(*ends, "left", "right", None, spiders)
+
+    try:
+        return written(
+            [_peeled_split(fam, step, vals, True) for fam, _n in closed],
+            (closed[0][1], closed[1][1]),
+        )
+    except PathSumUnsupported:
+        if not any(n for _fam, n in closed):
+            raise
+    splits = []
+    for fam in (left, right):
+        try:
+            splits.append(_peeled_split(fam, step, vals, True))
+        except PathSumUnsupported:
+            splits.append(_peeled_split(fam, step, vals, False))
+    return written(_cut_alike(splits[0], splits[1]), (0, 0))
 
 
 def _export_splits(
@@ -1009,7 +1182,7 @@ def _export_splits(
     cols = tuple([_scaled(s_, j) for j in range(period)] for s_ in (sp_o, sp_x))
     pairs = [(sp_o.base, sp_x.base), *zip(cols[0], cols[1], strict=True)]
     names = ["baseEq", *("copyEq" for _ in range(period))]
-    bodies, phases, qudit, coefs = _bodies(pairs, names)
+    bodies, phases, qudit, coefs = (_end_bodies if ends else _bodies)(pairs, names)
     base, copies = bodies[0], bodies[1:]
     mixed = False
     if qudit:
@@ -1093,8 +1266,13 @@ def _export_splits(
     ns = f"ArchytasZX.ChainProof.{name}"
     sem = "QSem" if qudit else "PSem"
     sym = bool(base.pre)
+    support = any("finalS" in ln for body in bodies for ln in body.lines)
+    chained = any(ln.startswith("run_chain ") for body in bodies for ln in body.lines)
     lines = [
         "import ArchytasZX.PathSumQuditNet" if qudit else "import ArchytasZX.PathSumNetW",
+        *(["import ArchytasZX.PathSumNetAmp"] if base.head or base.tabs else []),
+        *(["import ArchytasZX.PathSumSupport"] if ends and support else []),
+        *(["import ArchytasZX.PathSumChain"] if ends and chained else []),
         "import ArchytasZX.ChainEnds" if ends else "import ArchytasZX.ChainInduct",
         *(["import ArchytasZX"] if sym else []),
         "",
@@ -1120,7 +1298,8 @@ def _export_splits(
             if qudit and not sym
             else []
         ),
-        *_phi_alias(net_env(phases, labs, dims, base.m, coefs), base.phi),
+        *base.head,
+        *_phi_alias(net_env(phases, labs, dims, base.m, coefs, base.tabs), base.phi),
         "theorem hD : ∀ x y, labDim E x = labDim E y := fun _ _ => rfl",
         "",
         *(SYM_LEMMAS if sym else []),
@@ -1882,7 +2061,7 @@ def _link_lines(
                 *("    " + ln for ln in proof.splitlines()),
                 "  all_goals linear_combination key",
             ]
-            if rhs_text == "1":
+            if rhs_text == "1" or lv == 1:
                 key = [
                     "  all_goals",
                     *("  " + ln for ln in key[:-1]),
