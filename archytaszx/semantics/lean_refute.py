@@ -589,6 +589,7 @@ def _pin(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
         diagram = diagram.substitute(rest)
     diagram = expand_concrete_boxes(diagram)
     _close_scalar(diagram)
+    _close_weights(diagram)
     return diagram
 
 
@@ -860,6 +861,49 @@ def _close_scalar(diagram: Diagram) -> None:
         c = sp.simplify(e.rewrite(sp.cos))
         if not c.has(sp.exp) and not c.has(sp.cos) and (c - e).equals(0) is True:
             diagram.set_scalar(Scalar(c))
+
+
+def _closed(e: sp.Expr) -> sp.Expr:
+    """The closed expression ``e`` with each ``exp`` of a rational number of turns written in
+    radicals and each sum, product and integer power holding one brought to a denominator free
+    of radicals, bottom up."""
+    if not e.has(sp.exp):
+        return e
+    if isinstance(e, sp.exp):
+        return e.rewrite(sp.cos)
+    out = e.func(*(_closed(a) for a in e.args))
+    if out.has(sp.exp, sp.cos) or not (
+        out.is_Add or out.is_Mul or (out.is_Pow and out.exp.is_Integer)
+    ):
+        return out
+    num, den = (sp.expand(p) for p in sp.fraction(sp.together(out)))
+    bar = sp.expand(sp.conjugate(den))
+    return sp.expand(sp.radsimp(sp.expand(num * bar) / sp.expand(den * bar)))
+
+
+def _close_weights(diagram: Diagram) -> None:
+    """Replaces each closed spider weight holding ``exp`` by its form in radicals
+    (:func:`_closed`) when that holds no ``exp`` or ``cos``."""
+    from archytaszx.algebra.phase import PhaseVector
+    from archytaszx.algebra.scalar import Scalar
+
+    for key, node in list(diagram.nodes.items()):
+        phase = node.phase
+        if phase is None or not phase.is_weighted or not phase.dim.is_concrete:
+            continue
+        found: dict[int, Scalar] = {}
+        for i, w in phase.weights().items():
+            e = w.to_sympy()
+            if e.free_symbols or not e.has(sp.exp):
+                continue
+            c = _closed(e)
+            if not c.has(sp.exp, sp.cos):
+                found[i] = Scalar(c)
+        if found:
+            weights = {**phase.weights(), **found}
+            diagram.set_phase(
+                key, PhaseVector(phase.dim, phase.entries(), phase.stored_rule, weights=weights)
+            )
 
 
 def _weighted(kind: Any) -> bool:

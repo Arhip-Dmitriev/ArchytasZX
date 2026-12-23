@@ -345,6 +345,35 @@ def test_a_ball_refutation_is_diagram_level(name: str) -> None:
     assert K.diagram_level(source)
 
 
+PINNED = "sqrt((1 - R)/(1 + R))".replace("R", "(2^(-n/2) * (exp(I*pi*n/4) + exp(-I*pi*n/4))/2)")
+
+
+def _pinned(n: int) -> str:
+    left = parse_diagram(f"count n; a = Z(0 -> 1, literal 2) weight{{1: {PINNED}}}")
+    right = parse_diagram("a = Z(0 -> 1, literal 2)")
+    return export_refutation(left, right, {"n": n}, pinned=True)
+
+
+@pytest.mark.parametrize(("n", "root"), [(1, 3), (3, 15), (5, 7)])
+def test_a_weight_at_the_claimed_point_is_in_radicals(n: int, root: int) -> None:
+    source = _pinned(n)
+    assert f"  the claim pinned at n = {n}\n" in source and f"(rt {root})" in source
+    assert K.diagram_level(source)
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize(("n", "root"), [(1, 3), (3, 15)])
+def test_lean_checks_a_pinned_weight(n: int, root: int, tmp_path: Path) -> None:
+    source = _pinned(n)
+    passed, message = L.check(source, str(tmp_path / f"pinned{n}.lean"))
+    assert passed, message
+    for i, (old, new) in enumerate(((".ZW, 0,", ".Z, 0,"), (f"(rt {root})", "(rt 7)"))):
+        wrong = source.replace(old, new, 1)
+        assert wrong != source
+        assert not L.check(wrong, str(tmp_path / f"pinned{n}_{i}.lean"))[0]
+
+
 def test_pi_is_stated_not_quantified() -> None:
     assert "¬ Equal E (Real.pi : ℂ) N0 1 N0" in _numeric("pi_scalar")
 
