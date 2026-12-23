@@ -169,6 +169,7 @@ import ArchytasZX.McxTofR
 import ArchytasZX.McxEng
 import ArchytasZX.McxEvery
 import ArchytasZX.ClusterRef
+import ArchytasZX.KRec
 import ArchytasZX.BridgeRuns
 import ArchytasZX.Batch
 import ArchytasZX.LinTab

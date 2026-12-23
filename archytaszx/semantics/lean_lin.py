@@ -28,6 +28,8 @@ LIN_MIN = 2048
 """Pairs of networks with at least this many nodes together are tried by linear forms."""
 LIN_RUN = 1024
 """Nodes or labels per checked theorem."""
+LIN_WORK = 16384
+"""Form entries added up per checked theorem of labels, when it has more than one label."""
 PACK = 4096
 """Fields per packed number."""
 
@@ -281,18 +283,26 @@ def _runs(
     check: str,
     cat: str,
     sums: Sequence[Callable[[int], int]] = (),
+    work: Callable[[int], int] | None = None,
 ) -> tuple[list[str], tuple[int, ...]]:
     """Theorem ``name`` that ``head`` holds of the first index, the count and the totals of
-    ``sums`` over the indices, in runs of `LIN_RUN` proved by ``check`` and joined by ``cat``; and
-    the totals."""
+    ``sums`` over the indices, in runs of at most `LIN_RUN` indices and `LIN_WORK` of ``work``
+    proved by ``check`` and joined by ``cat``; and the totals."""
     parts: list[tuple[str, int, int, tuple[int, ...]]] = []
     decls = []
 
     def stated(a: int, k: int, v: tuple[int, ...]) -> str:
         return head.format(a=a, k=k, v=" ".join(map(str, v)))
 
-    for j, a in enumerate(range(start, start + count, LIN_RUN) if count else [start]):
-        k = min(LIN_RUN, start + count - a)
+    cuts, done = [start], 0
+    for i in range(start, start + count):
+        w = work(i) if work else 0
+        if i > cuts[-1] and (i - cuts[-1] == LIN_RUN or done + w > LIN_WORK):
+            cuts.append(i)
+            done = 0
+        done += w
+    for j, (a, b) in enumerate(zip(cuts, [*cuts[1:], start + count], strict=True)):
+        k = b - a
         v = tuple(sum(map(f, range(a, a + k))) for f in sums)
         parts.append((f"{name}_0_{j}", a, k, v))
         vs = " ".join(map(str, v))
@@ -307,9 +317,9 @@ def _runs(
             if j + 1 == len(parts):
                 merged.append(parts[j])
                 continue
-            (p, a, k, v), (q, b, m, w) = parts[j], parts[j + 1]
+            (p, a, k, v), (q, b, m, u) = parts[j], parts[j + 1]
             t = f"{name}_{level}_{j // 2}"
-            z = tuple(x + y for x, y in zip(v, w, strict=True))
+            z = tuple(x + y for x, y in zip(v, u, strict=True))
             proof = cat.format(p=p, q=q, a=a, b=b, j=k, k=m, n=k + m)
             decls.append(f"theorem {t} : {stated(a, k + m, z)} :=\n  {proof}")
             merged.append((t, a, k + m, z))
@@ -364,6 +374,10 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
         _, os, is_, *_ = net.nodes[i]
         return int(os[0] if net.kd[os[0]] <= 1 else is_[0])
 
+    def z_end(i: int) -> int:
+        _, os, is_, *_ = net.nodes[i]
+        return int(is_[0] if net.kd[os[0]] <= 1 else os[0])
+
     def read(i: int) -> int:
         return len(net.forms[x_end(i)]) if net.nodes[i][0] == "F" else 0
 
@@ -384,6 +398,11 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
         (power, inverse, read),
     )
     decls += new
+
+    def added(x: int) -> int:
+        boxes = sum(len(net.forms[z_end(i)]) for i in net.tu.get(x, ()))
+        return boxes + sum(len(net.ends[y]) for y in net.rows.get(x, ()))
+
     new, (r1, _) = _runs(
         f"{lc}_lab",
         net.off,
@@ -392,6 +411,7 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
         f"{lc}.runL_ok _ _ _ _ (by decide +kernel)",
         "Cert.LR.cat {p} {q} rfl rfl rfl rfl",
         (lambda x: len(net.tu.get(x, ())), lambda x: int(net.kd[x] == 1)),
+        added,
     )
     decls += new
     if r != r1:

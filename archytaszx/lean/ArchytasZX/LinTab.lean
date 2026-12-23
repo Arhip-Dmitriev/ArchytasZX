@@ -23,10 +23,9 @@ inductive Tr (α : Type) where
   | n (x y : Tr α) : Tr α
 
 /-- The entry met on the bits of `i`, `z` where there is none. -/
-def Tr.lk {α : Type} (z : α) : Tr α → ℕ → α
-  | .e, _ => z
-  | .l a, _ => a
-  | .n x y, i => bif Nat.beq (i % 2) 0 then x.lk z (i / 2) else y.lk z (i / 2)
+noncomputable def Tr.lk {α : Type} (z : α) (t : Tr α) : ℕ → α :=
+  Tr.rec (fun _ => z) (fun a _ => a)
+    (fun _ _ f g i => Bool.rec (g (Nat.div i 2)) (f (Nat.div i 2)) (Nat.beq (Nat.mod i 2) 0)) t
 
 /-- A label's kind, rank, defining node and form. -/
 structure LabE where
@@ -47,7 +46,7 @@ structure RowE where
   R : LF
 
 /-- The certificate of the tables. -/
-def mkCert (m nb off W : ℕ) (nt : Tr Node) (lt : Tr LabE) (ft : Tr FreeE) (rt : Tr RowE) : Cert where
+noncomputable def mkCert (m nb off W : ℕ) (nt : Tr Node) (lt : Tr LabE) (ft : Tr FreeE) (rt : Tr RowE) : Cert where
   m := m
   nb := nb
   off := off

@@ -101,6 +101,7 @@ import ArchytasZX.FamFcaExpand
 import ArchytasZX.FamFcaSpec
 import ArchytasZX.LinkedMerge
 import ArchytasZX.LinkedPair
+import ArchytasZX.KRec
 import ArchytasZX.BridgeRuns
 import ArchytasZX.BridgeChunk
 import ArchytasZX.Batch

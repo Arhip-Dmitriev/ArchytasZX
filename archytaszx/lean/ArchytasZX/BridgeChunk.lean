@@ -3,6 +3,7 @@ Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.BridgeRuns
+import ArchytasZX.KRec
 
 /-!
 # The diagram bridge by chunks
@@ -15,6 +16,8 @@ label table is `labs0`.
 
 namespace ArchytasZX
 namespace DBridge
+
+open KRec
 
 /-- Every label below `M` with dimension index `0`. -/
 def labs0 (M : ℕ) : List (ℕ × ℕ) := (List.range M).map fun l => (l, 0)
@@ -80,10 +83,17 @@ theorem portB_ok {P K : ℕ} {p : Port} (h : portB P K p = true) : p.pos < P ∧
   simpa only [portB, Bool.and_eq_true, Nat.blt_eq] using h
 
 /-- The keys of the wires' ends, in range, are the fields of `s`. -/
-def goW (P K : ℕ) : List (Port × Port) → ℕ → Bool
-  | [], _ => true
-  | w :: ws, s => portB P K w.1 && portB P K w.2 &&
-      Nat.beq (s % 2 ^ (2 * K)) (pkey P w.1 + 2 ^ K * pkey P w.2) && goW P K ws (s >>> (2 * K))
+noncomputable def goW (P K : ℕ) (ws : List (Port × Port)) : ℕ → Bool :=
+  List.rec (motive := fun _ => ℕ → Bool) (fun _ => true)
+    (fun w _ ih s => andK (portB P K w.1) (andK (portB P K w.2)
+      (andK (Nat.beq (Nat.mod s (2 ^ (2 * K))) (Nat.add (pkey P w.1) (Nat.mul (2 ^ K) (pkey P w.2))))
+        (ih (Nat.shiftRight s (2 * K)))))) ws
+
+theorem goW_cons (P K : ℕ) (w : Port × Port) (ws : List (Port × Port)) (s : ℕ) :
+    goW P K (w :: ws) s = (portB P K w.1 && (portB P K w.2 &&
+      (Nat.beq (s % 2 ^ (2 * K)) (pkey P w.1 + 2 ^ K * pkey P w.2) &&
+        goW P K ws (s >>> (2 * K))))) := by
+  simp only [← andK_eq]; rfl
 
 theorem goW_ok (P K : ℕ) : ∀ (ws : List (Port × Port)) (s : ℕ), goW P K ws s = true →
     (∀ w ∈ ws, portB P K w.1 = true ∧ portB P K w.2 = true) ∧
@@ -91,8 +101,8 @@ theorem goW_ok (P K : ℕ) : ∀ (ws : List (Port × Port)) (s : ℕ), goW P K w
         (s >>> (2 * K * j)) % 2 ^ (2 * K) = pkey P ws[j].1 + 2 ^ K * pkey P ws[j].2
   | [], _, _ => ⟨by simp, fun j hj => absurd hj (by simp)⟩
   | w :: ws, s, h => by
-    simp only [goW, Bool.and_eq_true, Nat.beq_eq] at h
-    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    simp only [goW_cons, Bool.and_eq_true, Nat.beq_eq] at h
+    obtain ⟨h1, h2, h3, h4⟩ := h
     obtain ⟨i1, i2⟩ := goW_ok P K ws _ h4
     refine ⟨fun w' hw' => ?_, fun j hj => ?_⟩
     · rcases List.mem_cons.1 hw' with rfl | hw'
@@ -132,8 +142,12 @@ theorem goB_ok (P K : ℕ) : ∀ (ps : List Port) (s : ℕ), goB P K ps s = true
         simpa using this
 
 /-- The packed pair of wire `j` in chunks of `B` wires. -/
-def wat (K B : ℕ) (cs : List ℕ) (j : ℕ) : ℕ :=
-  (cs.getD (j / B) 0 >>> (2 * K * (j % B))) % 2 ^ (2 * K)
+noncomputable def wat (K B : ℕ) (cs : List ℕ) (j : ℕ) : ℕ :=
+  Nat.mod (Nat.shiftRight (getK cs (Nat.div j B)) (Nat.mul (2 * K) (Nat.mod j B))) (2 ^ (2 * K))
+
+theorem wat_eq (K B : ℕ) (cs : List ℕ) (j : ℕ) :
+    wat K B cs j = (cs.getD (j / B) 0 >>> (2 * K * (j % B))) % 2 ^ (2 * K) := by
+  rw [← getK_eq]; rfl
 
 /-- `n` wires, their ends in range, packed in the chunks `cs` of `B` wires. -/
 structure WC (P K B : ℕ) (cs : List ℕ) (n : ℕ) (ws : List (Port × Port)) : Prop where
@@ -159,13 +173,13 @@ theorem WC.snoc {P K B n : ℕ} {cs : List ℕ} {ws : List (Port × Port)} (h : 
     by_cases hjn : j < ws.length
     · have hc : j / B < cs.length := Nat.div_lt_of_lt_mul (by omega)
       have := h.key j hjn
-      unfold wat at this ⊢
+      rw [wat_eq] at this ⊢
       rw [List.getD_append _ _ _ _ hc, this]
       simp only [List.getElem_append_left hjn]
     · obtain ⟨i, rfl⟩ : ∃ i, j = B * cs.length + i := ⟨j - B * cs.length, by omega⟩
       have hi : i < B := by omega
       have hiu : i < u.length := by omega
-      unfold wat
+      rw [wat_eq]
       rw [Nat.mul_add_div hB, Nat.div_eq_of_lt hi, Nat.add_zero, Nat.mul_add_mod,
         Nat.mod_eq_of_lt hi, List.getD_append_right _ _ _ _ (le_refl _), Nat.sub_self,
         List.getD_cons_zero, g2 i hiu]
@@ -178,25 +192,35 @@ theorem WC.snoc {P K B n : ℕ} {cs : List ℕ} {ws : List (Port × Port)} (h : 
 /-! ## Nodes -/
 
 /-- The port of key `q` is at label `l`: boundary slot `l`, else wire `l - off`. -/
-def legL (K off nb W B BK : ℕ) (cs : List ℕ) (l q : ℕ) : Bool :=
-  bif Nat.blt l off then Nat.blt l nb && Nat.beq ((BK >>> (K * l)) % 2 ^ K) q
-  else Nat.blt (l - off) W &&
-    (Nat.beq (wat K B cs (l - off) % 2 ^ K) q || Nat.beq (wat K B cs (l - off) / 2 ^ K) q)
+noncomputable def legL (K off nb W B BK : ℕ) (cs : List ℕ) (l q : ℕ) : Bool :=
+  ifK (Nat.blt l off) (andK (Nat.blt l nb) (Nat.beq (Nat.mod (Nat.shiftRight BK (Nat.mul K l)) (2 ^ K)) q))
+    (andK (Nat.blt (Nat.sub l off) W) (orK (Nat.beq (Nat.mod (wat K B cs (Nat.sub l off)) (2 ^ K)) q)
+      (Nat.beq (Nat.div (wat K B cs (Nat.sub l off)) (2 ^ K)) q)))
+
+theorem legL_eq (K off nb W B BK : ℕ) (cs : List ℕ) (l q : ℕ) : legL K off nb W B BK cs l q =
+    bif Nat.blt l off then Nat.blt l nb && Nat.beq ((BK >>> (K * l)) % 2 ^ K) q
+    else Nat.blt (l - off) W &&
+      (Nat.beq (wat K B cs (l - off) % 2 ^ K) q || Nat.beq (wat K B cs (l - off) / 2 ^ K) q) := by
+  simp only [← andK_eq, ← orK_eq, ← ifK_eq]; rfl
 
 /-- The legs of keys `q, q + 1, …` at the labels, each of dimension index `0`. -/
-def legsL (f : ℕ → ℕ → Bool) : ℕ → List ℕ → List ℕ → Bool
-  | _, [], [] => true
-  | q, d :: ds, l :: ls => Nat.beq d 0 && f l q && legsL f (q + 1) ds ls
-  | _, _, _ => false
+noncomputable def legsL (f : ℕ → ℕ → Bool) (q : ℕ) (ds ls : List ℕ) : Bool :=
+  List.rec (motive := fun _ => ℕ → List ℕ → Bool) (fun _ ls => List.rec true (fun _ _ _ => false) ls)
+    (fun d _ ih q ls => List.rec false
+      (fun l ls _ => andK (Nat.beq d 0) (andK (f l q) (ih (Nat.succ q) ls))) ls) ds q ls
+
+theorem legsL_cons (f : ℕ → ℕ → Bool) (q d : ℕ) (ds : List ℕ) (l : ℕ) (ls : List ℕ) :
+    legsL f q (d :: ds) (l :: ls) = (Nat.beq d 0 && (f l q && legsL f (q + 1) ds ls)) := by
+  simp only [← andK_eq]; rfl
 
 theorem legsL_ok (f : ℕ → ℕ → Bool) : ∀ (q : ℕ) (ds ls : List ℕ), legsL f q ds ls = true →
     ls.length = ds.length ∧ ∀ k (hk : k < ls.length), ds.getD k 0 = 0 ∧ f ls[k] (q + k) = true
   | _, [], [], _ => ⟨rfl, fun k hk => absurd hk (by simp)⟩
-  | _, [], _ :: _, h => by simp [legsL] at h
-  | _, _ :: _, [], h => by simp [legsL] at h
+  | _, [], _ :: _, h => absurd h Bool.false_ne_true
+  | _, _ :: _, [], h => absurd h Bool.false_ne_true
   | q, d :: ds, l :: ls, h => by
-    simp only [legsL, Bool.and_eq_true, Nat.beq_eq] at h
-    obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    simp only [legsL_cons, Bool.and_eq_true, Nat.beq_eq] at h
+    obtain ⟨h1, h2, h3⟩ := h
     obtain ⟨i1, i2⟩ := legsL_ok f (q + 1) ds ls h3
     refine ⟨by simp [i1], fun k hk => ?_⟩
     cases k with
@@ -208,18 +232,37 @@ theorem legsL_ok (f : ℕ → ℕ → Bool) : ∀ (q : ℕ) (ds ls : List ℕ), 
       simpa using j2
 
 /-- The node `m` is `n` with its legs at the labels of `m`. -/
-def nodeL (P : ℕ) (f : ℕ → ℕ → Bool) (n : DNode) (m : Node) : Bool :=
-  decide (m.kind = n.kind) && Nat.beq m.dim n.dim && Nat.beq m.ph n.ph &&
-    Nat.ble n.outs.length P && Nat.ble n.ins.length P &&
-    legsL f (pkey P ⟨n.id, true, 0⟩) n.outs m.outs && legsL f (pkey P ⟨n.id, false, 0⟩) n.ins m.ins
+noncomputable def nodeL (P : ℕ) (f : ℕ → ℕ → Bool) (n : DNode) (m : Node) : Bool :=
+  andK (kindK m.kind n.kind) (andK (Nat.beq m.dim n.dim) (andK (Nat.beq m.ph n.ph)
+    (andK (Nat.ble (lenK n.outs) P) (andK (Nat.ble (lenK n.ins) P)
+      (andK (legsL f (pkey P ⟨n.id, true, 0⟩) n.outs m.outs)
+        (legsL f (pkey P ⟨n.id, false, 0⟩) n.ins m.ins))))))
+
+theorem nodeL_ok {P : ℕ} {f : ℕ → ℕ → Bool} {n : DNode} {m : Node} (h : nodeL P f n m = true) :
+    m.kind = n.kind ∧ m.dim = n.dim ∧ m.ph = n.ph ∧ n.outs.length ≤ P ∧ n.ins.length ≤ P ∧
+      legsL f (pkey P ⟨n.id, true, 0⟩) n.outs m.outs = true ∧
+        legsL f (pkey P ⟨n.id, false, 0⟩) n.ins m.ins = true := by
+  simp only [nodeL, andK_eq, lenK_eq, Bool.and_eq_true, Nat.beq_eq, Nat.ble_eq] at h
+  exact ⟨kindK_ok _ _ h.1, h.2⟩
 
 /-- The nodes from index `i` are those of `nd`, their ids increase from `lo` and stay below `hi`,
 and they have `s` legs. -/
-def goN (P : ℕ) (f : ℕ → ℕ → Bool) (nd : ℕ → Node) (hi : ℕ) : List DNode → ℕ → ℕ → ℕ → Bool
-  | [], _, lo, s => Nat.ble lo hi && Nat.beq s 0
-  | n :: ns, i, lo, s => Nat.ble lo n.id && nodeL P f n (nd i) &&
-      Nat.ble (n.outs.length + n.ins.length) s &&
-      goN P f nd hi ns (i + 1) (n.id + 1) (s - (n.outs.length + n.ins.length))
+noncomputable def goN (P : ℕ) (f : ℕ → ℕ → Bool) (nd : ℕ → Node) (hi : ℕ) (ns : List DNode) :
+    ℕ → ℕ → ℕ → Bool :=
+  List.rec (motive := fun _ => ℕ → ℕ → ℕ → Bool)
+    (fun _ lo s => andK (Nat.ble lo hi) (Nat.beq s 0))
+    (fun n _ ih i lo s => andK (Nat.ble lo n.id) (andK (nodeL P f n (nd i))
+      (andK (Nat.ble (Nat.add (lenK n.outs) (lenK n.ins)) s)
+        (ih (Nat.succ i) (Nat.succ n.id) (Nat.sub s (Nat.add (lenK n.outs) (lenK n.ins))))))) ns
+
+theorem goN_nil (P : ℕ) (f : ℕ → ℕ → Bool) (nd : ℕ → Node) (hi i lo s : ℕ) :
+    goN P f nd hi [] i lo s = (Nat.ble lo hi && Nat.beq s 0) := andK_eq _ _
+
+theorem goN_cons (P : ℕ) (f : ℕ → ℕ → Bool) (nd : ℕ → Node) (hi : ℕ) (n : DNode) (ns : List DNode)
+    (i lo s : ℕ) : goN P f nd hi (n :: ns) i lo s = (Nat.ble lo n.id && (nodeL P f n (nd i) &&
+      (Nat.ble (n.outs.length + n.ins.length) s &&
+        goN P f nd hi ns (i + 1) (n.id + 1) (s - (n.outs.length + n.ins.length))))) := by
+  simp only [← andK_eq, ← lenK_eq]; rfl
 
 /-- Nodes `a` up to `b` are those of `nd`, their ids increase in `[lo, hi)`, with `s` legs. -/
 structure NC (P : ℕ) (f : ℕ → ℕ → Bool) (nd : ℕ → Node) (a b lo hi s : ℕ) (xs : List DNode) :
@@ -235,11 +278,11 @@ theorem goN_ok (P : ℕ) (f : ℕ → ℕ → Bool) (nd : ℕ → Node) (hi : �
     ∀ (xs : List DNode) (a lo s : ℕ), goN P f nd hi xs a lo s = true →
       NC P f nd a (a + xs.length) lo hi s xs
   | [], a, lo, s, h => by
-    simp only [goN, Bool.and_eq_true, Nat.beq_eq, Nat.ble_eq] at h
+    simp only [goN_nil, Bool.and_eq_true, Nat.beq_eq, Nat.ble_eq] at h
     exact ⟨rfl, by simp, by simp, h.1, fun i hi => absurd hi (by simp), by simp [h.2]⟩
   | n :: xs, a, lo, s, h => by
-    simp only [goN, Bool.and_eq_true, Nat.ble_eq] at h
-    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    simp only [goN_cons, Bool.and_eq_true, Nat.ble_eq] at h
+    obtain ⟨h1, h2, h3, h4⟩ := h
     have ih := goN_ok P f nd hi xs _ _ _ h4
     refine ⟨rfl, ?_, fun x hx => ?_, by have := ih.le; omega, fun i hi' => ?_, ?_⟩
     · rw [List.map_cons, List.pairwise_cons]
@@ -314,7 +357,7 @@ theorem legOK_of_legL {P K off nb W B BK : ℕ} {cs : List ℕ} {D : Diagram}
     (hb : goB P K D.bnd BK = true) (hbl : D.bnd.length = nb) (hw : WC P K B cs W D.wires)
     (p : Port) (hp : p.pos < P) (l : ℕ) (h : legL K off nb W B BK cs l (pkey P p) = true) :
     legOK P K off (packW P K D.wires) D p l = true := by
-  unfold legL at h
+  rw [legL_eq] at h
   unfold legOK
   by_cases hl : l < off
   · rw [ite_eq_left hl]
@@ -342,8 +385,7 @@ theorem nodeOKD_of_nodeL {P K off nb W B BK : ℕ} {cs : List ℕ} {D : Diagram}
     (hb : goB P K D.bnd BK = true) (hbl : D.bnd.length = nb) (hw : WC P K B cs W D.wires)
     (n : DNode) (m : Node) (h : nodeL P (legL K off nb W B BK cs) n m = true) :
     nodeOKD P K 1 off (packW P K D.wires) 0 D n m = true := by
-  simp only [nodeL, Bool.and_eq_true, decide_eq_true_eq, Nat.beq_eq, Nat.ble_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := nodeL_ok h
   obtain ⟨a1, a2⟩ := legsL_ok _ _ _ _ h6
   obtain ⟨b1, b2⟩ := legsL_ok _ _ _ _ h7
   have key : ∀ (o : Bool) (k : ℕ), pkey P ⟨n.id, o, 0⟩ + k = pkey P ⟨n.id, o, k⟩ := fun o k => by
@@ -383,8 +425,7 @@ theorem bridgeL {P K off nb W B BK m hi M : ℕ} {cs : List ℕ} {nd : ℕ → N
     refine ⟨⟨⟨⟨hoff, incrL_of_pairwise _ hn.inc⟩, fun x hx => ?_⟩, trivial⟩, by simp [hm]⟩
     obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hx
     have := hn.node i hi
-    simp only [nodeL, Bool.and_eq_true, Nat.ble_eq] at this
-    exact ⟨this.1.1.1.2, this.1.1.2⟩
+    exact ⟨(nodeL_ok this).2.2.2.1, (nodeL_ok this).2.2.2.2.1⟩
   · refine List.all_eq_true.2 fun p hp => ?_
     have : portB P K p = true := by
       rcases List.mem_append.1 hp with hp | hp
