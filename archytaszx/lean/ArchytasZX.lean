@@ -149,6 +149,7 @@ import ArchytasZX.FamFcaNet
 import ArchytasZX.FamFcaWire
 import ArchytasZX.FamEval
 import ArchytasZX.FamDEqual
+import ArchytasZX.ChainOpen
 import ArchytasZX.FamFcaEq
 import ArchytasZX.FamFcaSpec
 import ArchytasZX.FamFcaSpecNet

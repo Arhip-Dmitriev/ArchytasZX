@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import sympy as sp  # type: ignore[import-untyped]
 
@@ -46,7 +46,8 @@ _FAM_KINDS = {"Z": "Z", "X": "X", "F": "F"}
 class _ChainSide:
     """One side as a Lean ``Diagram`` with a ``DChain``: the engine's nodes and wires, each
     boundary link port behind a phaseless Z(1 -> 1), the box's nodes and links; the engine
-    nodes' leg dimension, the box multiplicity and the scalar."""
+    nodes' leg dimension, the box multiplicity and the scalar; the number of the engine's
+    nodes and its boundary."""
 
     nodes: list[tuple[int, str, int, int]]
     wires: list[tuple[LPort, LPort]]
@@ -57,6 +58,9 @@ class _ChainSide:
     dim: Dim
     mult: sp.Expr
     scalar: sp.Expr
+    size: int
+    outs0: list[LPort]
+    ins0: list[LPort]
 
 
 def _lport(ref: PortRef) -> LPort:
@@ -120,8 +124,8 @@ def _chain_side(d: Diagram) -> _ChainSide:
             nid += 1
         return out
 
-    outs = held(d.boundary_outputs)
     ins = held(d.boundary_inputs)
+    outs = held(d.boundary_outputs)
     return _ChainSide(
         nodes,
         wires,
@@ -132,6 +136,9 @@ def _chain_side(d: Diagram) -> _ChainSide:
         dim,
         sp.sympify(box.multiplicity.to_sympy()),
         sp.sympify(d.scalar.to_sympy()),
+        len(d.nodes),
+        [_lport(r) for r in d.boundary_outputs],
+        [_lport(r) for r in d.boundary_inputs],
     )
 
 
@@ -367,6 +374,13 @@ def _lean_side(s: _ChainSide) -> tuple[str, str]:
     return diagram, f"⟨{box}, [{links}]⟩"
 
 
+def _template(s: _ChainSide) -> str:
+    """The Lean ``Diagram`` literal of a side without its held spiders."""
+    n = len(s.nodes) - s.size
+    wires = s.wires[: len(s.wires) - n]
+    return _lean_side(replace(s, nodes=s.nodes[: s.size], wires=wires, outs=s.outs0, ins=s.ins0))[0]
+
+
 def _mult_nat(mult: sp.Expr) -> tuple[str, str]:
     """The box multiplicity as a Lean natural and the Lean name of its one symbol."""
     from archytaszx.semantics.kernel import _nat_expr, _var
@@ -412,8 +426,9 @@ def export_chain_family(left: Diagram, right: Diagram, name: str = "main") -> st
     copy and its head, and the two sides at ``0`` copies, proved by the verified normaliser
     (``export_symbolic``) and moved to one environment (``Equal.env0``, ``Equal.mapL2``,
     ``Equal.reorder``); ``chain_pair`` for every ``k``, and ``main`` at the box multiplicity in
-    the engine's symbol, with ``main_diagrams`` (``DEqual_of_chainNet``) over the two expansions
-    when neither side has a boundary link port; :class:`PathSumUnsupported` outside that form."""
+    the engine's symbol, with ``main_diagrams`` over the two expansions (``DEqual_of_chainNet``;
+    with boundary link ports, ``expandOpen`` of the engine's templates through
+    ``DEqual_of_heldNet``); :class:`PathSumUnsupported` outside that form."""
     from archytaszx.semantics.lean_net import NetUnsupported
     from archytaszx.semantics.lean_sym import export_symbolic
 
@@ -582,6 +597,29 @@ def export_chain_family(left: Diagram, right: Diagram, name: str = "main") -> st
             f"      ({b_t} * ({rb_t}) ^ {kk}) (DB.expandChain cB {kk}) :=",
             "  DEqual_of_chainNet okA okB (by decide +kernel) (by decide +kernel) (by decide)",
             f"    (fun _ _ => rfl) (by decide) {kk} ({name} {args} {nv})",
+            "",
+        ]
+    else:
+        lines += [
+            "/-- The left side's template, its open links' ends on the boundary. -/",
+            f"def LA : Diagram :=\n  {_template(sa)}",
+            "",
+            "/-- The right side's template, its open links' ends on the boundary. -/",
+            f"def LB : Diagram :=\n  {_template(sb)}",
+            "",
+            "theorem holdA : LA.hold cA = DA := by decide +kernel",
+            "",
+            "theorem holdB : LB.hold cB = DB := by decide +kernel",
+            "",
+            "/-- The two sides' expansions equal as diagrams at the box multiplicity. -/",
+            f"theorem {name}_diagrams {bind} ({nv} : ℕ) :",
+            f"    DEqual (Ec d) ({a_t} * ({ra_t}) ^ {kk}) (LA.expandOpen cA {kk})",
+            f"      ({b_t} * ({rb_t}) ^ {kk}) (LB.expandOpen cB {kk}) := by",
+            "  unfold expandOpen",
+            "  rw [holdA, holdB]",
+            "  exact DEqual_of_heldNet okA okB (by decide +kernel) (by decide +kernel)",
+            "    (by decide +kernel) (by decide +kernel) (by decide) (fun _ _ => rfl)",
+            f"    (fun _ => rfl) (by decide) {kk} ({name} {args} {nv})",
             "",
         ]
     lines += ["end ArchytasZX.Export", ""]

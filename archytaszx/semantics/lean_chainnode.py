@@ -17,11 +17,11 @@
 Z(1 -> 1) spiders, one on a wire of each copy's own and one on a wire carried from copy to copy
 (its output linked to the next copy's input, the carried wire's ends on the boundary), and
 whose goal is a node box over the same own-wire spider beside one phaseless Z(1 -> 1) on the
-carried wire, both of scalar 1. The engine's diagrams are written as Lean ``Diagram`` literals
-(the start's carried ends behind the identities ``2`` and ``3``, as ``ArchytasZX/ChainBox.lean``
-holds a link port on the boundary), checked equal by ``decide`` to ``ChainNode.DL``, ``cL`` and
-``DR`` of ``ArchytasZX/ChainNode.lean``, and ``main_diagrams`` is ``ChainNode.cyclic_every`` at
-every dimension value and copy count.
+carried wire, both of scalar 1. The engine's diagrams are written as Lean ``Diagram`` literals,
+checked equal by ``decide`` to ``ChainNode.L``, ``cL`` and ``DR`` of ``ArchytasZX/ChainOpen.lean``
+and ``ArchytasZX/ChainNode.lean``, and ``main_diagrams`` is ``ChainNode.cyclic_every_diagrams``
+at every dimension value and copy count: the expansions (``expandOpen``, ``expand``) equal as
+diagrams.
 """
 
 from __future__ import annotations
@@ -33,14 +33,13 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 
 _DL = (
-    "{ nodes := [⟨0, .Z, 0, 0, [0], [0]⟩, ⟨1, .Z, 0, 0, [0], [0]⟩, ⟨2, .I, 0, 0, [0], [0]⟩,\n"
-    "      ⟨3, .I, 0, 0, [0], [0]⟩],\n"
-    "    wires := [(⟨2, true, 0⟩, ⟨1, false, 0⟩), (⟨1, true, 0⟩, ⟨3, false, 0⟩)],\n"
-    "    outs := [⟨0, true, 0⟩, ⟨3, true, 0⟩],\n"
-    "    ins := [⟨2, false, 0⟩, ⟨0, false, 0⟩],\n"
+    "{ nodes := [⟨0, .Z, 0, 0, [0], [0]⟩, ⟨1, .Z, 0, 0, [0], [0]⟩],\n"
+    "    wires := [],\n"
+    "    outs := [⟨0, true, 0⟩, ⟨1, true, 0⟩],\n"
+    "    ins := [⟨1, false, 0⟩, ⟨0, false, 0⟩],\n"
     "    boxes := [⟨0, 0, none, [0, 1], []⟩] }"
 )
-"""The start with the carried wire's boundary ends behind identities."""
+"""The start."""
 
 _CL = "⟨⟨0, 0, none, [0, 1], []⟩, [(⟨1, true, 0⟩, ⟨1, false, 0⟩)]⟩"
 """The start's chain box."""
@@ -106,7 +105,7 @@ def _is_goal(d: Diagram) -> str | None:
 def export_chain_node(
     lhs: Diagram, rhs: Diagram, name: str = "main", var: Callable[[str], str] = lambda s: s
 ) -> str | None:
-    """The Lean family theorem of ``lhs = rhs`` through ``ChainNode.cyclic_every``, or None
+    """The Lean family theorem of ``lhs = rhs`` through ``ChainNode.cyclic_every_diagrams``, or None
     when the pair is not the chain box carrying one wire against the node box holding it once."""
     n0, n1 = _is_start(lhs), _is_goal(rhs)
     if n0 is None or n0 != n1:
@@ -134,13 +133,12 @@ def export_chain_node(
             f"noncomputable def E : Env := {{ dimv := fun _ => {int(dim0)}, "
             "phase := fun _ _ => 0, labs := [] }"
         )
-    off = f"(2 * {mult} + 2)"
     lines = [
         "/-",
         "  ArchytasZX proof export over the tensor-network semantics of the ArchytasZX Lean",
-        "  library: every diagram is a Net, every step proved there.",
+        "  library, every step proved there.",
         "  a chain box carrying one wire against a node box holding it once",
-        f"  (ArchytasZX/ChainNode.lean, cyclic_every), for every {mult}",
+        f"  (ArchytasZX/ChainOpen.lean, cyclic_every_diagrams), for every {mult}",
         "-/",
         "",
         "import ArchytasZX",
@@ -149,7 +147,7 @@ def export_chain_node(
         "",
         "open ArchytasZX",
         "",
-        "/-- The start: its carried wire's boundary ends behind the identities `2` and `3`. -/",
+        "/-- The start. -/",
         f"def D0 : Diagram :=\n  {_DL}",
         "",
         "/-- The start's chain box: copy `j`'s output `1.out0` feeds copy `j + 1`'s `1.in0`. -/",
@@ -158,7 +156,7 @@ def export_chain_node(
         "/-- The goal. -/",
         f"def D1 : Diagram :=\n  {_DR}",
         "",
-        "theorem D0_eq : D0 = ChainNode.DL := by decide",
+        "theorem D0_eq : D0 = ChainNode.L := by decide",
         "",
         "theorem C0_eq : C0 = ChainNode.cL := by decide",
         "",
@@ -170,13 +168,10 @@ def export_chain_node(
         "/-- The start's expansion against the goal's at every copy count. -/",
         f"theorem {name}_diagrams :",
         f"    ∀ {' '.join(binders)},",
-        (
-            f"      Equal {env} 1 ((D0.expandChain C0 {mult}).toNet {off}) 1 "
-            f"((D1.expand (ksOf [{mult}])).toNet {off}) := by"
-        ),
+        f"      DEqual {env} 1 (D0.expandOpen C0 {mult}) 1 (D1.expand (ksOf [{mult}])) := by",
         f"  intro {args}",
         "  rw [D0_eq, C0_eq, D1_eq]",
-        f"  exact ChainNode.cyclic_every {env} (fun _ => rfl) (fun _ => rfl) {mult} _ le_rfl",
+        f"  exact ChainNode.cyclic_every_diagrams {env} (fun _ _ => rfl) (fun _ => rfl) {mult}",
         "",
         "end ArchytasZX.Export",
         "",

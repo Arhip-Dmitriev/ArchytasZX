@@ -9,7 +9,7 @@ import ArchytasZX.ChainLink
 
 `DL` is a chain box whose copies hold a phaseless Z(1 -> 1) on a wire of their own (spider `0`)
 and one on a wire carried from copy to copy (spider `1`, link `1.out0 -> 1.in0`), the carried
-wire's ends on the boundary behind the identities `2` and `3`. `DR` is a node box over the same
+wire's ends on the boundary behind the phaseless spiders `2` and `3`. `DR` is a node box over the same
 own-wire spider beside one phaseless Z(1 -> 1) head on the carried wire. `cyclic_every`: for
 every `k`, at any wire offset `o ≥ 2 k + 2`, the network of `DL.expandChain cL k` equals that of
 `DR.expand (ksOf [k])`, for every environment with every label of one dimension and phase row `0`
@@ -271,8 +271,8 @@ open Diagram
 `1`'s output feeding the next copy's input; identities `2` and `3` hold the chain's ends on the
 boundary. -/
 def DL : Diagram :=
-  { nodes := [⟨0, .Z, 0, 0, [0], [0]⟩, ⟨1, .Z, 0, 0, [0], [0]⟩, ⟨2, .I, 0, 0, [0], [0]⟩,
-      ⟨3, .I, 0, 0, [0], [0]⟩],
+  { nodes := [⟨0, .Z, 0, 0, [0], [0]⟩, ⟨1, .Z, 0, 0, [0], [0]⟩, ⟨2, .Z, 0, 0, [0], [0]⟩,
+      ⟨3, .Z, 0, 0, [0], [0]⟩],
     wires := [(⟨2, true, 0⟩, ⟨1, false, 0⟩), (⟨1, true, 0⟩, ⟨3, false, 0⟩)],
     outs := [⟨0, true, 0⟩, ⟨3, true, 0⟩],
     ins := [⟨2, false, 0⟩, ⟨0, false, 0⟩],
@@ -291,7 +291,7 @@ def wL (k i : ℕ) : Port × Port :=
 def closedL (k : ℕ) : Diagram :=
   { nodes := (List.range k).map (fun j => ⟨4 + 2 * j, .Z, 0, 0, [0], [0]⟩) ++
       (List.range k).map (fun j => ⟨5 + 2 * j, .Z, 0, 0, [0], [0]⟩) ++
-      [⟨2, .I, 0, 0, [0], [0]⟩, ⟨3, .I, 0, 0, [0], [0]⟩],
+      [⟨2, .Z, 0, 0, [0], [0]⟩, ⟨3, .Z, 0, 0, [0], [0]⟩],
     wires := (List.range (k + 1)).map (wL k),
     outs := (List.range k).map (fun j => ⟨4 + 2 * j, true, 0⟩) ++ [⟨3, true, 0⟩],
     ins := ⟨2, false, 0⟩ :: (List.range k).map (fun j => ⟨4 + 2 * j, false, 0⟩),
@@ -458,14 +458,14 @@ head and the tail. -/
 theorem netL_closed (k o : ℕ) : (DL.expandChain cL k).toNet o =
     ⟨(List.range k).map (fun j => ⟨.Z, [j], [k + 2 + j], 0, 0⟩) ++
       (List.range k).map (fun j => ⟨.Z, [o + j + 1], [o + j], 0, 0⟩) ++
-      [⟨.I, [o], [k + 1], 0, 0⟩, ⟨.I, [k], [o + k], 0, 0⟩],
+      [⟨.Z, [o], [k + 1], 0, 0⟩, ⟨.Z, [k], [o + k], 0, 0⟩],
       (List.range (k + 1)).map (o + ·), List.range (2 * k + 2)⟩ := by
   rw [expandL]
   have hb : (closedL k).bnd.length = 2 * k + 2 := by simp [bnd_closedL]
   have hw : (closedL k).wires.length = k + 1 := by simp [closedL]
   have hn : (closedL k).nodes = (List.range k).map (fun j => ⟨4 + 2 * j, .Z, 0, 0, [0], [0]⟩) ++
       (List.range k).map (fun j => ⟨5 + 2 * j, .Z, 0, 0, [0], [0]⟩) ++
-      [⟨2, .I, 0, 0, [0], [0]⟩, ⟨3, .I, 0, 0, [0], [0]⟩] := rfl
+      [⟨2, .Z, 0, 0, [0], [0]⟩, ⟨3, .Z, 0, 0, [0], [0]⟩] := rfl
   simp only [toNet, hb, hw, hn, List.map_append, List.map_cons, List.map_nil, List.map_map]
   congr 3
   · exact List.map_congr_left fun j hj => by
@@ -479,6 +479,13 @@ theorem cyclic_every (E : Env) (hD : ∀ x, labDim E x = E.dimv 0) (hφ : ∀ j,
     (k o : ℕ) (ho : 2 * k + 2 ≤ o) :
     Equal E 1 ((DL.expandChain cL k).toNet o) 1 ((DR.expand (ksOf [k])).toNet o) := by
   rw [netL_closed, netR_closed]
+  refine Equal.trans (N₂ := ⟨(List.range k).map (fun j => ⟨.Z, [j], [k + 2 + j], 0, 0⟩) ++
+      (List.range k).map (fun j => ⟨.Z, [o + j + 1], [o + j], 0, 0⟩) ++
+      [⟨.I, [o], [k + 1], 0, 0⟩, ⟨.I, [k], [o + k], 0, 0⟩],
+      (List.range (k + 1)).map (o + ·), List.range (2 * k + 2)⟩)
+    (Equal.of_prod E _ _ rfl rfl fun σ => by
+      simp only [prodVal, List.map_append, List.prod_append, List.map_cons, List.map_nil,
+        List.prod_cons, val_z11 E σ _ _ _ hφ]) ?_
   refine (chain_equal_goal o k E hD hφ ho).reorderL E ?_ (List.Perm.refl _) (List.Perm.refl _)
   simp only [chainN, ws, hd, List.append_assoc, List.singleton_append, List.cons_append,
     List.nil_append]

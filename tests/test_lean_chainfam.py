@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.kernel import diagram_level
 from benchmarks import stages, subject
 
 
@@ -42,7 +43,8 @@ def test_the_point_export_is_the_family_and_its_corollary(sid: str, tmp_path: ob
     for source in (small, large):
         assert "chain_pair okA okB" in source
         assert "theorem family (d : ℕ) (h_d : 1 ≤ d) (k : ℕ)" in source
-    assert "main d h_d (1000000 : ℕ)" in large
+        assert diagram_level(source)
+    assert "main_diagrams d h_d (1000000 : ℕ)" in large
     assert re.sub(r"1000000|1000", "N", small) == re.sub(r"1000000|1000", "N", large)
 
 
@@ -57,7 +59,22 @@ def test_lean_proves_the_teleportation_family_and_rejects_a_tampered_copy(
     source = _export("teleportation_chain", 1000000, tmp_path)
     ok, output = L.check(source, f"{tmp_path}/tc.lean")
     assert ok, output
-    bad = source.replace("⟨1, .F, 0, 0, [0], [0]⟩", "⟨1, .X, 0, 0, [0], [0]⟩", 1)
-    assert bad != source
-    ok, _ = L.check(bad, f"{tmp_path}/tc_bad.lean")
-    assert not ok
+    node, other = "⟨1, .F, 0, 0, [0], [0]⟩", "⟨1, .X, 0, 0, [0], [0]⟩"
+    at = source.index("def LA : Diagram")
+    assert node in source[:at] and node in source[at:]
+    first, second = "(⟨0, true, 0⟩, ⟨1, false, 0⟩)", "(⟨1, true, 0⟩, ⟨3, false, 0⟩)"
+    crossed = "(⟨0, true, 0⟩, ⟨3, false, 0⟩)", "(⟨1, true, 0⟩, ⟨1, false, 0⟩)"
+    wires, swapped = f"{first}, {second}", ", ".join(crossed)
+    assert wires in source[:at] and wires in source[at:]
+    for i, bad in enumerate(
+        [
+            source.replace(node, other, 1),
+            source[:at] + source[at:].replace(node, other, 1),
+            source.replace(node, other),
+            source[:at] + source[at:].replace(wires, swapped, 1),
+            source.replace(wires, swapped),
+        ]
+    ):
+        assert bad != source
+        ok, _ = L.check(bad, f"{tmp_path}/tc_bad{i}.lean")
+        assert not ok

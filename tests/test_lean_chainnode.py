@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from archytaszx.semantics.kernel import diagram_level
 from archytaszx.semantics.lean_net import check, lean_project
 from benchmarks import stages
 from benchmarks import subject as S
@@ -41,7 +42,8 @@ def _export(tmp: Path, nv: int | None) -> str:
 def test_the_family_goes_through_cyclic_every(tmp_path: Path) -> None:
     source = _export(tmp_path, None)
     assert "\naxiom " not in source
-    assert "ChainNode.cyclic_every" in source
+    assert "ChainNode.cyclic_every_diagrams" in source
+    assert diagram_level(source)
 
 
 def test_point_claims_are_the_corollary_at_one_size(tmp_path: Path) -> None:
@@ -64,4 +66,9 @@ def test_lean_checks_the_family_and_refuses_a_changed_copy(tmp_path: Path) -> No
     head = "def D0 : Diagram :=\n  { nodes := [⟨0, .Z,"
     assert head in source
     ok, output = check(source.replace(head, head.replace(".Z", ".X")), f"{tmp_path}/bad.lean")
+    assert not ok
+    outs = "outs := [⟨0, true, 0⟩, ⟨1, true, 0⟩]"
+    assert source.count(outs) == 1
+    swapped = source.replace(outs, "outs := [⟨1, true, 0⟩, ⟨0, true, 0⟩]")
+    ok, output = check(swapped, f"{tmp_path}/swapped.lean")
     assert not ok
