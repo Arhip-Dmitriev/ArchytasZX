@@ -2971,8 +2971,8 @@ def diagram_level(source: str) -> bool:
 
 
 def _cucc_net(x: Diagram, y: Diagram, name: str = "main") -> str | None:
-    """The path-sum network export of ``x = y`` when it is a cuccaro instance proof
-    (:mod:`~archytaszx.semantics.lean_cucc`), else None."""
+    """The path-sum export of ``x = y`` ending over the diagrams when it is a cuccaro instance
+    proof (:mod:`~archytaszx.semantics.lean_cucc`), else None."""
     from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics.lean_pathsum import export_net
 
@@ -2980,7 +2980,7 @@ def _cucc_net(x: Diagram, y: Diagram, name: str = "main") -> str | None:
     if ports % 4 != 1 or ports < 9:
         return None
     try:
-        source = export_net(x, y)
+        source = export_net(x, y, diagrams=True)
     except (lean_net.NetUnsupported, ScalarUnsupported, PathSumError, ValueError):
         return None
     if "CuccInst.inst_main" not in source:
