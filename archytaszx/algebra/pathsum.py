@@ -843,6 +843,14 @@ def f2_add(a: F2Poly, b: F2Poly) -> F2Poly:
     return frozenset(a ^ b)
 
 
+def f2_sum(monos: Iterable[Mono]) -> F2Poly:
+    """The sum mod 2 of monomials given with repetition."""
+    out: set[Mono] = set()
+    for m in monos:
+        out ^= {m}
+    return frozenset(out)
+
+
 def f2_substitute(p: F2Poly, var: int, value: F2Poly) -> F2Poly:
     """``p`` with ``var`` replaced by ``value``, over F_2."""
     hit = [m for m in p if var in m]

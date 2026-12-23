@@ -27,14 +27,19 @@ import pytest
 from archytaszx.algebra import pathsum as P
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import Phase, PhaseVector
+from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.generators import (
     DIM_BINDER,
     DIM_SPLITTER,
     FOURIER_BOX,
+    TRIANGLE,
+    TRIANGLE_INVERSE,
     Z_SPIDER,
+    GeneratorType,
 )
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
-from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics import pathsum_diagram as PD
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 _ONE = P.Cyclo.rational(1)
 
@@ -178,12 +183,66 @@ def _in(node: NodeId, k: int = 0) -> PortRef:
     return PortRef(node, Direction.INPUT, k)
 
 
+def _state(diagram: Diagram, weights: list[int]) -> NodeId:
+    """A Z spider with one output leg and these weights."""
+    dim = Dim(len(weights))
+    table = {k: Scalar(w) for k, w in enumerate(weights) if w != 1}
+    return diagram.add_node(Z_SPIDER, [], [dim], PhaseVector(dim, {}, weights=table))
+
+
 def _wires(diagram: Diagram, out: PortRef, n: int) -> Diagram:
     """``out`` as the first output, beside ``n`` identity wires."""
     spiders = [diagram.add_node(Z_SPIDER, [Dim(2)], [Dim(2)]) for _ in range(n)]
     diagram.set_boundary_outputs([out, *(_out(z) for z in spiders)])
     diagram.set_boundary_inputs([_in(z) for z in spiders])
     return diagram
+
+
+def _qubit(weights: list[int], n: int = 0) -> Diagram:
+    diagram = Diagram()
+    return _wires(diagram, _out(_state(diagram, weights)), n)
+
+
+def _merged(weights: list[int], n: int = 0) -> Diagram:
+    """The state of dimension 4 with these weights, both digits into one spider."""
+    d = Diagram()
+    a = _state(d, weights)
+    s = d.add_node(DIM_SPLITTER, [Dim(4)], [Dim(2), Dim(2)])
+    z = d.add_node(Z_SPIDER, [Dim(2), Dim(2)], [Dim(2)])
+    d.add_wire(_out(a), _in(s))
+    d.add_wire(_out(s, 0), _in(z, 0))
+    d.add_wire(_out(s, 1), _in(z, 1))
+    return _wires(d, _out(z), n)
+
+
+def _loop(kind: GeneratorType) -> Diagram:
+    """A triangle from one spider back into it."""
+    d = Diagram()
+    z = d.add_node(Z_SPIDER, [Dim(2)], [Dim(2), Dim(2)])
+    t = d.add_node(kind, [Dim(2)], [Dim(2)])
+    d.add_wire(_out(z, 1), _in(t))
+    d.add_wire(_out(t), _in(z))
+    return _wires(d, _out(z), 0)
+
+
+@pytest.mark.parametrize("weights", [[1, *w] for w in product((0, 1, 2), repeat=3) if w[2]])
+def test_two_digits_of_one_variable(weights: list[int]) -> None:
+    left = _merged(weights)
+    assert PD.compare_path_sums(left, _qubit([1, weights[3]])).status == "equal"
+    for other in {0, 1, 2, 4} - {weights[3]}:
+        assert PD.compare_path_sums(left, _qubit([1, other])).status != "equal"
+
+
+@pytest.mark.parametrize("kind", [TRIANGLE, TRIANGLE_INVERSE])
+def test_a_triangle_on_one_variable(kind: GeneratorType) -> None:
+    assert PD.compare_path_sums(_loop(kind), _qubit([1, 1])).status == "equal"
+    assert PD.compare_path_sums(_loop(kind), _qubit([1, 0])).status == "unequal"
+
+
+def test_decide_refutes_the_merged_digits() -> None:
+    left = _merged([1, 2, 2, 1], 16)
+    assert decide_equal(left, _qubit([1, 2], 16)).verdict is EqualityVerdict.UNEQUAL
+    assert decide_equal(left, _qubit([1, 1], 16)).verdict is EqualityVerdict.EQUAL
 
 
 def _fourier(turns: Fraction) -> Diagram:

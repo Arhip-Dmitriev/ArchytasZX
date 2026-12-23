@@ -50,7 +50,7 @@ def _f2_indicator_nested(digits: list[int], table: list[int]) -> frozenset[froze
                 for sub in combinations(subset, inner):
                     coeff += table[sum(1 << j for j in sub)]
             if coeff % 2:
-                out.add(frozenset(digits[j] for j in subset))
+                out ^= {frozenset(digits[j] for j in subset)}
     return frozenset(out)
 
 

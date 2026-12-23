@@ -2587,6 +2587,7 @@ def _net_run(side: _NetSide, coefs: Any) -> Any:
     """The AmpRun of a network side from its held digits, fragment paths and atoms through its
     pins: a pinned digit an atom reads is substituted in the atoms along its pin constraint,
     its parent held first when on the path."""
+    from archytaszx.algebra.pathsum import f2_substitute
     from archytaszx.semantics.lean_amp import AmpRun
 
     atoms = [a for node in side.node_atoms for a in node]
@@ -2600,9 +2601,8 @@ def _net_run(side: _NetSide, coefs: Any) -> Any:
                 run.steps.append(".hold")
                 run.cur, run.held = rest, [p, *run.held]
             run.steps.append(f".asubB {x} [[{p}]]")
-            run.atoms = [
-                (j, frozenset((m - {x}) | {p} if x in m else m for m in f)) for j, f in run.atoms
-            ]
+            one = frozenset({frozenset({p})})
+            run.atoms = [(j, f2_substitute(f, x, one)) for j, f in run.atoms]
             run.release()
         rest = [v for v in run.cur if v != x]
         run.inner([f".front {x}", f".pin [[{p}]]"])

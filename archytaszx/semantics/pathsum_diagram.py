@@ -48,6 +48,7 @@ from archytaszx.algebra.pathsum import (
     entry_enumerated_qudit,
     f2_add,
     f2_substitute,
+    f2_sum,
     parity_difference,
     parity_points,
     reduce,
@@ -244,7 +245,8 @@ def _phase_terms(phase: PhasePoly, digits: list[int], node_id: NodeId, node: Nod
 
 
 def _f2_indicator(digits: list[int], table: list[int]) -> F2Poly:
-    """The F_2 polynomial over ``digits`` with the 0/1 values ``table`` (Moebius mod 2)."""
+    """The F_2 polynomial over ``digits`` with the 0/1 values ``table`` (Moebius mod 2), digits
+    that are one variable included."""
     k = len(digits)
     c = [t & 1 for t in table[: 1 << k]]
     n, h = len(c), 1
@@ -253,7 +255,7 @@ def _f2_indicator(digits: list[int], table: list[int]) -> F2Poly:
             lo, hi = base + h, base + (h << 1)
             c[lo:hi] = [a ^ b for a, b in zip(c[lo:hi], c[base:lo], strict=True)]
         h <<= 1
-    return frozenset(
+    return f2_sum(
         frozenset(digits[j] for j in range(k) if mask >> j & 1) for mask, v in enumerate(c) if v
     )
 
@@ -511,7 +513,7 @@ def from_diagram(
             if bits[out] != 1:
                 raise PathSumUnsupported(f"node {node_id!r} is a {name} on dimension 2^k, k != 1")
             y, x = digit(out, 0), digit(inp, 0)
-            yx: F2Poly = frozenset({frozenset({y}), frozenset({x, y})})
+            yx = f2_sum([frozenset({y}), frozenset({x, y})])
             amps.append((Cyclo.rational(0), yx))
             if name == TRIANGLE_INVERSE.name:
                 phase.add((x,), Fraction(1, 2))
