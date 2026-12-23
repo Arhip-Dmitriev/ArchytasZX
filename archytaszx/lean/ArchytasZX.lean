@@ -94,6 +94,7 @@ import ArchytasZX.PathSumNetW
 import ArchytasZX.PathSumNetAmp
 import ArchytasZX.PathSumSupport
 import ArchytasZX.PathSumChain
+import ArchytasZX.PathSumTable
 import ArchytasZX.PathSumPins
 import ArchytasZX.PathSumHalf
 import ArchytasZX.PathSumTruth

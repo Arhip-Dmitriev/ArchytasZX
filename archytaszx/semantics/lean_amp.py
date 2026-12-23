@@ -32,6 +32,7 @@ from archytaszx.algebra.pathsum import (
     Cyclo,
     F2Poly,
     Mono,
+    PathSum,
     PathSumUnsupported,
     Step,
     f2_mul,
@@ -45,6 +46,26 @@ Atom = tuple[int, F2Poly]
 def f2_text(poly: F2Poly) -> str:
     """An F_2 polynomial as a Lean list of sorted monomials."""
     return "[" + ", ".join(str(sorted(m)) for m in sorted(poly, key=sorted)) + "]"
+
+
+ROOT_LEVEL = 24
+"""The largest n for which a square root of a rational in Q(zeta_n) is written over zeta_m."""
+
+
+ROOT_DEN = 10**6
+"""The largest denominator of a square :func:`rational_root` finds."""
+
+
+def rational_root(c: Cyclo) -> Fraction | None:
+    """The square of ``c`` when ``c`` is a positive root of a rational and off
+    :data:`ROOT_LEVEL`, else None."""
+    if c.n <= ROOT_LEVEL:
+        return None
+    value = c.to_complex()
+    square = Fraction(value.real**2).limit_denominator(ROOT_DEN)
+    if value.real <= 0 or not (c * c - Cyclo.rational(square)).is_zero:
+        return None
+    return square
 
 
 @dataclass
@@ -63,10 +84,15 @@ class Coefs:
         return len(self.values) - 1
 
     def model(self, i: int) -> sp.Expr:
-        """Base ``i`` over the lean_scalar atom ``Om(m)``."""
-        from archytaszx.semantics.lean_scalar import Om
+        """Base ``i`` over the lean_scalar atom ``Om(m)``, a :func:`rational_root` over ``Rt``."""
+        from archytaszx.semantics.lean_scalar import Om, Rt
 
         c = self.values[i]
+        square = rational_root(c)
+        if square is not None:
+            root = sp.sqrt(sp.Rational(square.numerator, square.denominator))
+            q, rest = root.as_coeff_Mul()
+            return q * Rt(rest**2)
         if self.m % c.n:
             raise PathSumUnsupported(f"an atom base {c} off zeta_{self.m}")
         return sp.expand(
@@ -512,9 +538,9 @@ def _lifted(terms: dict[Mono, Fraction], a: Mono, b: Mono) -> dict[Mono, Fractio
     return {k: v for k, v in out.items() if v}
 
 
-def reduce_run(run: AmpRun, trace: Sequence[Step]) -> None:
+def reduce_run(run: AmpRun, trace: Sequence[Step], left: bool = False) -> None:
     """``run`` through a reduction trace: [Average] steps on held variables, the others on the
-    inner path, folds and releases after each."""
+    inner path, folds and releases after each; held variables may remain when ``left``."""
     run.fold(set(run.cur) | set(run.held))
     run.release()
     for step in trace:
@@ -547,8 +573,42 @@ def reduce_run(run: AmpRun, trace: Sequence[Step]) -> None:
         else:
             run.trace(step)
         run.release()
-    if run.held:
+    if run.held and not left:
         raise PathSumUnsupported(f"the held variables {run.held} remain")
+
+
+def tallies(
+    run: AmpRun, red: PathSum, boundary: Sequence[int]
+) -> list[list[tuple[int, tuple[int, tuple[int, ...]]]]]:
+    """PSem.tally of the state ``run`` reached on ``red`` at every subset of ``boundary``."""
+    m = run.coefs.m
+    phase = [(mono, int(c * m) % m) for mono, c in red.phase.terms.items()]
+
+    def subsets(vs: Sequence[int], base: frozenset[int]) -> list[frozenset[int]]:
+        out = [base]
+        for v in reversed(vs):
+            out = [*out, *(s | {v} for s in out)]
+        return out
+
+    def odd(s: frozenset[int], f: F2Poly) -> bool:
+        return sum(mono <= s for mono in f) % 2 == 1
+
+    found = []
+    for base in subsets(boundary, frozenset()):
+        order: list[tuple[int, tuple[int, ...]]] = []
+        count: dict[tuple[int, tuple[int, ...]], int] = {}
+        for s in reversed(subsets([*run.held, *run.cur], base)):
+            if any(odd(s, c) for c in red.constraints):
+                continue
+            term = (
+                sum(e for mono, e in phase if mono <= s) % m,
+                tuple(j for j, f in run.atoms if odd(s, f)),
+            )
+            if term not in count:
+                order.append(term)
+            count[term] = count.get(term, 0) + 1
+        found.append([(count[t], t) for t in order])
+    return found
 
 
 def reqs_lines(tag: str, reqs: Sequence[Req], coefs: Coefs, sc: object, steps: str) -> list[str]:
@@ -666,6 +726,8 @@ __all__ = [
     "f2_text",
     "initial",
     "qreqs_lines",
+    "rational_root",
     "reduce_run",
     "reqs_lines",
+    "tallies",
 ]

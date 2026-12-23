@@ -3053,6 +3053,99 @@ def _net_run(side: _NetSide, coefs: Any) -> Any:
     return run
 
 
+TABLE_BITS = 12
+"""The most boundary digits plus variables left on one side that :func:`table_plan` takes."""
+
+Tally = list[tuple[int, tuple[int, tuple[int, ...]]]]
+"""Counted terms (exponent of zeta_m, coefficient indices), in the order of PSem.tally."""
+
+
+def table_plan(sides: tuple[Any, Any]) -> list[tuple[Tally, Tally]]:
+    """The runs of two path sums with atoms reduced as far as the rules go, and the distinct
+    pairs of their tallies (PathSumTable.lean) over the values of the boundary digits; raises
+    :class:`PathSumUnsupported` past :data:`TABLE_BITS`."""
+    from archytaszx.semantics.lean_amp import reduce_run, tallies
+
+    found = []
+    for raw, run in sides:
+        red = reduce(raw)
+        reduce_run(run, red.trace, True)
+        if len(raw.boundary) + len(run.held) + len(run.cur) > TABLE_BITS:
+            raise PathSumUnsupported(
+                f"{len(raw.boundary)} boundary digits and {len(run.held) + len(run.cur)} left "
+                f"variables, over {TABLE_BITS}"
+            )
+        found.append(tallies(run, red, raw.boundary))
+    out: list[tuple[Tally, Tally]] = []
+    for pair in zip(*found, strict=True):
+        if pair not in out:
+            out.append(pair)
+    return out
+
+
+def _table_rows(
+    table: Sequence[tuple[Tally, Tally]],
+    m: int,
+    coefs: Any,
+    sc: Any,
+    models: tuple[sp.Expr, sp.Expr],
+    texts: tuple[str, str],
+) -> list[str]:
+    """The pairs of tallies ``rows`` and ``rows_eq``: each side's constant (``models``, written
+    ``texts``) times its tally's value are equal for every pair."""
+    from archytaszx.semantics.lean_scalar import Om, ScalarUnsupported
+
+    def value(tally: Tally) -> sp.Expr:
+        return sp.Add(
+            *(n * Om(m) ** e * sp.Mul(*(coefs.model(j) for j in js)) for n, (e, js) in tally)
+        )
+
+    def literal(tally: Tally) -> str:
+        return "[" + ", ".join(f"({n}, {e}, {list(js)})" for n, (e, js) in tally) + "]"
+
+    lines: list[str] = []
+    for i, (a, b) in enumerate(table):
+        head = [
+            f"theorem row{i} : {texts[0]} * tsumV {m} A {literal(a)} =",
+            f"    {texts[1]} * tsumV {m} A {literal(b)} := by",
+        ]
+        if not a and not b:
+            lines += [*head, "  simp [tsumV]", ""]
+            continue
+        if (texts[0], a) == (texts[1], b):
+            lines += [*head, "  rfl", ""]
+            continue
+        lhs, rhs = sp.expand(models[0] * value(a)), sp.expand(models[1] * value(b))
+        try:
+            proof = sc.prove(lhs, rhs)
+        except ScalarUnsupported as exc:
+            raise PathSumUnsupported(f"no proof at a boundary value: {exc}") from exc
+        lines += [
+            *head,
+            f"  have key : ({sc.text(lhs)} : ℂ) = {sc.text(rhs)} :=",
+            *("    " + ln for ln in proof.splitlines()),
+            (
+                "  simp only [tsumV, termV, A, List.map_cons, List.map_nil, List.sum_cons, "
+                "List.sum_nil, List.prod_cons, List.prod_nil]"
+            ),
+            "  push_cast",
+            "  linear_combination key",
+            "",
+        ]
+    listed = ", ".join(f"({literal(a)}, {literal(b)})" for a, b in table)
+    proof = "".join(f"(List.forall_mem_cons.2 ⟨row{i}, " for i in range(len(table)))
+    return [
+        *lines,
+        "/-- Both sides' tallies at the boundary values. -/",
+        f"def rows : List (List (ℕ × Term) × List (ℕ × Term)) := [{listed}]",
+        "",
+        f"theorem rows_eq : ∀ p ∈ rows, {texts[0]} * tsumV {m} A p.1 =",
+        f"    {texts[1]} * tsumV {m} A p.2 :=",
+        f"  {proof}List.forall_mem_nil _{'⟩)' * len(table)}",
+        "",
+    ]
+
+
 def net_amp_body(
     left: Diagram,
     right: Diagram,
@@ -3068,7 +3161,13 @@ def net_amp_body(
     :func:`export_net`), the left side's nodes in ``prefer`` on those phase indices (see
     :func:`_net_side`), and the atoms' coefficients (a lean_amp.Coefs, ``shared`` when
     given)."""
-    from archytaszx.semantics.lean_amp import Coefs, afac_lines, qreqs_lines, reqs_lines
+    from archytaszx.semantics.lean_amp import (
+        Coefs,
+        afac_lines,
+        qreqs_lines,
+        rational_root,
+        reqs_lines,
+    )
     from archytaszx.semantics.lean_scalar import Inv, Om, Rt
 
     raw_l, raw_r = (from_diagram(x, w_nodes=True, cyclotomic=True) for x in (left, right))
@@ -3077,9 +3176,8 @@ def net_amp_body(
     if raw_l.boundary != raw_r.boundary:
         raise PathSumUnsupported("the boundaries differ")
     m_min = math.lcm(m_min, _table_modulus(left), _table_modulus(right))
-    m = amp_modulus(
-        (raw_l, raw_r), math.lcm(m_min, *(a.n for r in (raw_l, raw_r) for a, _f in r.amps))
-    )
+    levels = [a.n for r in (raw_l, raw_r) for a, _f in r.amps if rational_root(a) is None]
+    m = amp_modulus((raw_l, raw_r), math.lcm(m_min, *levels))
     amp = Coefs(m) if shared is None else shared
     if amp.m != m:
         raise PathSumUnsupported(f"the shared coefficients are over zeta_{amp.m}, not zeta_{m}")
@@ -3090,8 +3188,17 @@ def net_amp_body(
     ]:
         raise PathSumUnsupported("the boundary ports carry different dimensions")
     run_l, run_r = _net_run(side_l, amp), _net_run(side_r, amp)
-    plan, _red_l, _red_r = amp_plan(((raw_l, run_l), (raw_r, run_r)))
-    k_l, k_r = plan.turns
+    plan: AmpPlan | None = None
+    table: list[tuple[Tally, Tally]] = []
+    saved = (run_l.snapshot(), run_r.snapshot(), len(amp.values))
+    try:
+        plan, _red_l, _red_r = amp_plan(((raw_l, run_l), (raw_r, run_r)))
+    except PathSumUnsupported:
+        run_l.restore(saved[0])
+        run_r.restore(saved[1])
+        del amp.values[saved[2] :]
+        table = table_plan(((raw_l, run_l), (raw_r, run_r)))
+    k_l, k_r = plan.turns if plan is not None else (0, 0)
     sc = _scalars()
     fl_lines, f_l = afac_lines("L", run_l, sc)
     fr_lines, f_r = afac_lines("R", run_r, sc)
@@ -3099,10 +3206,41 @@ def net_amp_body(
     w_l, w_r = sp.Mul(*side_l.weights), sp.Mul(*side_r.weights)
     lhs = f_l * side_l.scalar * w_l * Inv(Rt(2)) ** side_l.sqrt2_inv * Om(m) ** k_l
     rhs = f_r * side_r.scalar * w_r * Inv(Rt(2)) ** side_r.sqrt2_inv * Om(m) ** k_r
-    proof = sc.prove(lhs, rhs)
     bnd = list(range(side_l.bnd_vars))
     t_l = "(netDataA digL NL (psL.map (·.2.1)) (psL.map (·.2.2)))"
     t_r = "(netDataA digR NR (psR.map (·.2.1)) (psR.map (·.2.2)))"
+    const_l = (
+        f"({sc.text(f_l)}) * (({s_l}) * ({_weights_text(side_l)}(rt 2)⁻¹ ^ {side_l.sqrt2_inv}))"
+    )
+    const_r = (
+        f"({sc.text(f_r)}) * (({s_r}) * ({_weights_text(side_r)}(rt 2)⁻¹ ^ {side_r.sqrt2_inv}))"
+    )
+    if plan is None:
+        compared = _table_rows(table, m, amp, sc, (lhs, rhs), (const_l, const_r))
+        ending = [
+            "    facL, facR]",
+            f"  exact tfinal {m} (by norm_num) _ _ A _ _ {bnd} _ _ rows",
+            f"    (dbits_agree ownL ownR _ {bnd} (by decide +kernel))",
+            "    (by decide +kernel) (by decide +kernel) (by decide +kernel) rows_eq",
+        ]
+    else:
+        compared = [
+            f"theorem consts : {const_l} * om {m} ^ {k_l} =",
+            f"    {const_r} * om {m} ^ {k_r} := by",
+            f"  have key : ({sc.text(lhs)} : ℂ) = {sc.text(rhs)} :=",
+            *("    " + ln for ln in sc.prove(lhs, rhs).splitlines()),
+            "  linear_combination key",
+            "",
+        ]
+        ending = [
+            f"    valA_agree {m} _ A arunsL {bnd} _ _ (by decide +kernel) (by decide +kernel)",
+            "      (by decide +kernel) (by decide +kernel)",
+            f"      (dbits_agree ownL ownR _ {bnd} (by decide +kernel))]",
+            f"  apply {plan.final} {m} (by norm_num) _ _ A _ _ _ {k_l} {k_r}",
+            "    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)",
+            "    (by decide +kernel) (by decide +kernel)",
+            "  first | (rw [facL, facR]; exact consts) | rw [facL, facR]",
+        ]
     lines = [
         *_anet_lines("L", side_l, m),
         *_anet_lines("R", side_r, m),
@@ -3115,18 +3253,7 @@ def net_amp_body(
         *reqs_lines("R", run_r.reqs, amp, sc, "stepsR"),
         *qreqs_lines("L", run_l, sc, "stepsL"),
         *qreqs_lines("R", run_r, sc, "stepsR"),
-        (
-            f"theorem consts : ({sc.text(f_l)}) * (({s_l}) * ({_weights_text(side_l)}"
-            f"(rt 2)⁻¹ ^ {side_l.sqrt2_inv})) * om {m} ^ {k_l} ="
-        ),
-        (
-            f"    ({sc.text(f_r)}) * (({s_r}) * ({_weights_text(side_r)}"
-            f"(rt 2)⁻¹ ^ {side_r.sqrt2_inv})) * om {m} ^ {k_r} := by"
-        ),
-        f"  have key : ({sc.text(lhs)} : ℂ) = {sc.text(rhs)} :=",
-        *("    " + ln for ln in proof.splitlines()),
-        "  linear_combination key",
-        "",
+        *compared,
         *_chain_lines("aruns", m, t_l, t_r),
         "/-- The two networks are equal. -/",
         f"theorem {name} : Equal E ({s_l}) NL ({s_r}) NR := by",
@@ -3135,13 +3262,7 @@ def net_amp_body(
         "  rw [cL, cR, ← valA_smul, ← valA_smul,",
         "    aruns_eq (by norm_num) reqsL qreqsL arunsL_ok arunsL_eq,",
         "    aruns_eq (by norm_num) reqsR qreqsR arunsR_ok arunsR_eq,",
-        f"    valA_agree {m} _ A arunsL {bnd} _ _ (by decide +kernel) (by decide +kernel)",
-        "      (by decide +kernel) (by decide +kernel)",
-        f"      (dbits_agree ownL ownR _ {bnd} (by decide +kernel))]",
-        f"  apply {plan.final} {m} (by norm_num) _ _ A _ _ _ {k_l} {k_r}",
-        "    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)",
-        "    (by decide +kernel) (by decide +kernel)",
-        "  first | (rw [facL, facR]; exact consts) | rw [facL, facR]",
+        *ending,
         "",
     ]
     sides = ((left, side_l, 1 << 16), (right, side_r, 1 << 17))
@@ -3315,7 +3436,9 @@ def export_net(
     sides = (left, right)
     raws = [from_diagram(d, w_nodes=True, triangles=True, cyclotomic=True) for d in sides]
     pss = [r for r in raws if isinstance(r, PathSum)]
-    if any(not _triangle_amps(r, d) for r, d in zip(raws, sides) if isinstance(r, PathSum)):
+    if any(
+        not _triangle_amps(r, d) for r, d in zip(raws, sides, strict=True) if isinstance(r, PathSum)
+    ):
         return _export_amp_net(left, right, name, diagrams)
     if len(pss) == 2 and not any(r.amps for r in pss) and _quartered(*pss):
         return _export_quarter_net(left, right, name, diagrams)
@@ -3400,9 +3523,11 @@ def _export_amp_net(left: Diagram, right: Diagram, name: str, diagrams: bool = F
     ns = "ArchytasZX.PathSumNetProof"
     sc = _scalars()
     support = any("afinalS_perm" in ln for ln in body.lines)
+    table = any("exact tfinal" in ln for ln in body.lines)
     lines = [
         "import ArchytasZX.PathSumNetAmp",
         *(["import ArchytasZX.PathSumSupport"] if support else []),
+        *(["import ArchytasZX.PathSumTable"] if table else []),
         "",
         "/-!",
         f"# Path-sum proof `{name}` over the networks with amplitude atoms",
