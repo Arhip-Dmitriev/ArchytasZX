@@ -1439,7 +1439,8 @@ def _net_def(name: str, net: str) -> str:
 
 
 POWER_COPIES = 32
-"""The copies from which an instance's chain scalar is proved by squarings of one period's."""
+"""The copies, at least one period, from which an instance's chain scalar is proved by squarings
+of one period's."""
 
 
 def _power_lines(
@@ -1610,7 +1611,9 @@ def _link_lines(
         treed = lv >= POWER_COPIES and not mixed
         dec = "decide +kernel" if treed else "decide"
         sides: list[tuple[NetT, Mapping[int, int]]] = []
-        folded = lv >= POWER_COPIES and ratio == 1 and not offset and bool(values_of)
+        folded = (
+            lv >= max(POWER_COPIES, len(copies)) and ratio == 1 and not offset and bool(values_of)
+        )
         digits: dict[int, int] = {}
         for (tag, fam), (m_base, m_copies) in zip(
             zip(("L", "R"), families, strict=True), models, strict=True

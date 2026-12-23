@@ -437,6 +437,17 @@ def test_a_long_chain_instance_is_linked_by_a_tree_relabelling() -> None:
     assert "prod_perIdx" in source
 
 
+def test_an_instance_below_one_period_takes_no_power_of_its_scalar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from archytaszx.semantics import lean_chain as C
+
+    monkeypatch.setattr(C, "POWER_COPIES", 1)
+    for k in (3, 4, 5):
+        source = export_chain(_theorem(INDEXED), {"d": 2}, "indexed", checks=(k,))
+        assert ("prod_perIdx" in source) == (k >= 4)
+
+
 def test_a_boundary_spider_is_dropped() -> None:
     net: NetT = ([(".X", (5,), (4,), 0, 1), (".Z", (4,), (0,), 0, 0)], [4], [0, 5])
     assert _boundary_spider(net, 2) == (1, 0)
