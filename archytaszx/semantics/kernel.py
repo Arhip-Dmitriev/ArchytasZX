@@ -3044,7 +3044,7 @@ def _lean_restricted(
     try:
         source = lean(plain, name, describe, semantic=semantic)
     except KernelError:
-        concrete = _concrete_export(theorem, text) if family and semantic else None
+        concrete = _concrete_export(theorem, text, most=None) if family and semantic else None
         if concrete is None:
             raise
         return concrete
@@ -3118,11 +3118,18 @@ CONCRETE_FACTORS = 14229
 """The most factors in the stated sums of the normaliser's network proof for which it replaces an
 opaque family export; its Lean time and memory grow about with their number."""
 
+CONCRETE_BYTES = 20_000_000
+"""The most bytes of a :func:`_concrete_export` written in place of an opaque export; the
+largest network proof the Lean check has accepted has 19.4 MB."""
 
-def _concrete_export(theorem: Theorem, text: str, factors: int | None = None) -> str | None:
+
+def _concrete_export(
+    theorem: Theorem, text: str, factors: int | None = None, most: int | None = CONCRETE_BYTES
+) -> str | None:
     """The network proof of a restricted theorem's :func:`instantiated` sides when they have
     no free multiplicity and no bang box and at most :data:`CONCRETE_NODES` nodes and, by the
-    normaliser, at most ``factors`` factors, with the restriction in its header; else None."""
+    normaliser, at most ``factors`` factors, with the restriction in its header; else None,
+    also past ``most`` bytes."""
     lhs, rhs = theorem.lhs, theorem.rhs
     if theorem.variables or lhs.bang_boxes or rhs.bang_boxes:
         if theorem.origin is not None:
@@ -3133,12 +3140,19 @@ def _concrete_export(theorem: Theorem, text: str, factors: int | None = None) ->
             lhs, rhs = instantiated(theorem)
         except _INDUCTION_ERRORS:
             return None
-    return _concrete_sides(lhs, rhs, text, factors=factors)
+    source = _concrete_sides(lhs, rhs, text, factors=factors)
+    if source is None or most is None or len(source.encode()) <= most:
+        return source
+    return None
 
 
-CHAIN_NODES = 1 << 8
+CHAIN_NODES = 192
 """The fewest nodes, by :func:`_copies_floor` over both family sides, at which
 :func:`_chain_export` is tried before :func:`_concrete_export`."""
+
+CHAIN_MOST = 25_300
+"""The most nodes, counted as for :data:`CHAIN_NODES`, at which :func:`_chain_export` writes
+the chain proof; at 25,287 nodes the Lean check takes 9.3 GB and 497 s."""
 
 
 def _chain_export(theorem: Theorem, text: str) -> str | None:
@@ -3146,7 +3160,8 @@ def _chain_export(theorem: Theorem, text: str) -> str | None:
     family pair has one free multiplicity, fixed by an equality clause, the pair's induction
     rung settling it through a chain cut, or else the pair proved as two-ended chain families
     (lean_chain.export_ends), checked at that multiplicity, with the restriction
-    in its header, when both sides have at least :data:`CHAIN_NODES` nodes there; else None."""
+    in its header, when both sides have :data:`CHAIN_NODES` to :data:`CHAIN_MOST` nodes there;
+    else None."""
     from archytaszx.algebra.pathsum import PathSumUnsupported
     from archytaszx.semantics.lean_chain import export_chain, export_ends
     from archytaszx.semantics.lean_restrict import header
@@ -3154,7 +3169,8 @@ def _chain_export(theorem: Theorem, text: str) -> str | None:
 
     if theorem.origin is None:
         return None
-    if sum(_copies_floor(side, theorem.domain) for side in theorem.origin) < CHAIN_NODES:
+    nodes = sum(_copies_floor(side, theorem.domain) for side in theorem.origin)
+    if not CHAIN_NODES <= nodes <= CHAIN_MOST:
         return None
     names = free_mult_symbols(theorem.origin[0]) | free_mult_symbols(theorem.origin[1])
     vals = {c.symbol: c.c for c in theorem.domain if c.form == EQ}
@@ -3165,19 +3181,22 @@ def _chain_export(theorem: Theorem, text: str) -> str | None:
     if proof is None:
         return None
     k = vals.pop(index)
-    if proof.inference.data.get("window") != "cut":
+    if proof.inference.data.get("window") == "cut":
         try:
-            source = export_ends(*theorem.origin, vals, checks=(k,))
+            source = export_chain(proof, vals, checks=(k,))
         except (PathSumUnsupported, KernelError, RecursionError):
-            return None
-        return header(
-            source, f"restricted to {text}: the two-ended chain families, checked at {index} = {k}"
-        )
+            pass
+        else:
+            return header(
+                source, f"restricted to {text}: the chain induction, checked at {index} = {k}"
+            )
     try:
-        source = export_chain(proof, vals, checks=(k,))
+        source = export_ends(*theorem.origin, vals, checks=(k,))
     except (PathSumUnsupported, KernelError, RecursionError):
         return None
-    return header(source, f"restricted to {text}: the chain induction, checked at {index} = {k}")
+    return header(
+        source, f"restricted to {text}: the two-ended chain families, checked at {index} = {k}"
+    )
 
 
 def _copies_floor(diagram: Diagram, clauses: Sequence[Clause]) -> int:

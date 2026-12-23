@@ -27,8 +27,12 @@ from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.kernel import Theorem
 from archytaszx.semantics.lean_chain import (
+    NetT,
+    _boundary_spider,
     _copy_map,
+    _drop_spider,
     export_chain,
+    export_ends,
     export_tree,
     export_tree_theorem,
 )
@@ -374,3 +378,86 @@ def test_the_w_state_tree_splits_into_a_scaled_copy_and_a_weighted_w_fan() -> No
     (z,) = (n for n in fan.nodes.values() if n.generator_type.name == "Z")
     assert z.phase is not None
     assert sp.simplify(z.phase.weight(1).to_sympy() - sp.sqrt(2) / 2) == 0
+
+
+OPEN_CIRCUIT = "\n".join(
+    [
+        "count n",
+        "g0 = Z(1 -> 2, literal 2)",
+        "g1 = X(2 -> 1, literal 2)",
+        "g2 = Z(1 -> 1, literal 2) phase{1: 1/8}",
+        "g3 = Z(1 -> 2, literal 2)",
+        "g4 = X(2 -> 1, literal 2)",
+        "wire g0.out1 -- g1.in1, g1.out0 -- g2.in0, g0.out0 -- g3.in0, g2.out0 -- g4.in0, "
+        + "g3.out1 -- g4.in1",
+        "repeat n as C0: g0, g1, g2, g3, g4",
+        "chain C0: g4.out0 -> g0.in0",
+        "inputs g0.in0, g1.in0",
+        "outputs g3.out0, g4.out0",
+        "scalar 2^n",
+    ]
+)
+"""exp(-i a Z Z) on neighbours as CX, phase, CX, the chain starting on the open boundary."""
+
+OPEN_SPEC = "\n".join(
+    [
+        "count n",
+        "h = Z(1 -> 1, literal 2)",
+        "s = Z(1 -> 1, literal 2)",
+        "l0 = Z(1 -> 2, literal 2)",
+        "l1 = Z(1 -> 2, literal 2)",
+        "g = X(2 -> 1, literal 2)",
+        "p = Z(1 -> 0, literal 2) phase{1: 1/8}",
+        "wire h.out0 -- l0.in0, s.out0 -- l1.in0, l0.out1 -- g.in0, l1.out1 -- g.in1, "
+        + "g.out0 -- p.in0",
+        "repeat n as V: s, l0, l1, g, p",
+        "chain V: l1.out0 -> l0.in0",
+        "inputs h.in0, s.in0",
+        "outputs l0.out0, l1.out0",
+        "scalar 2^(n/2)",
+    ]
+)
+"""The phase gadgets of OPEN_CIRCUIT behind an identity spider."""
+
+
+def _open_ends(k: int) -> str:
+    return export_ends(parse_dsl(OPEN_CIRCUIT), parse_dsl(OPEN_SPEC), {}, checks=(k,))
+
+
+def test_a_chain_on_the_open_boundary_exports_through_dropped_spiders() -> None:
+    source = _open_ends(3)
+    assert "ends_equal E W cut" in source and "Equal.dropSpider" in source
+    assert "theorem inst : Equal E" in source and "RenT" not in source
+
+
+def test_a_long_chain_instance_is_linked_by_a_tree_relabelling() -> None:
+    source = _open_ends(40)
+    assert "def πT : RenT := .node" in source
+    assert "RenT.app_injective πT πU" in source
+    assert "prod_perIdx" in source
+
+
+def test_a_boundary_spider_is_dropped() -> None:
+    net: NetT = ([(".X", (5,), (4,), 0, 1), (".Z", (4,), (0,), 0, 0)], [4], [0, 5])
+    assert _boundary_spider(net, 2) == (1, 0)
+    assert _drop_spider(net, 1, 0) == ([(".X", (5,), (0,), 0, 1)], [], [0, 5])
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize("k", [3, 40])
+def test_lean_proves_the_open_chain(k: int, tmp_path: object) -> None:
+    ok, output = L.check(_open_ends(k), f"{tmp_path}/open{k}.lean")
+    assert ok, output
+
+
+def test_a_point_past_the_size_limits_takes_the_opaque_export(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from archytaszx.semantics import kernel as K
+
+    pair = parse_dsl(OPEN_CIRCUIT), parse_dsl(OPEN_SPEC)
+    theorem = K.check(decide_equal(*pair, restrict="n = 30").proof)
+    assert "two-ended chain families" in K.lean(theorem)
+    monkeypatch.setattr(K, "CHAIN_MOST", 300)
+    monkeypatch.setattr(K._concrete_export, "__defaults__", (None, 1000))
+    assert K._OPAQUE_AXIOM.search(K.lean(theorem)) is not None

@@ -13,6 +13,7 @@ import ArchytasZX.ChainLink
   identity from each top cut label `c + k W` to the base's tail label `tl[i]`, both summed.
 * `Equal.join`: two equal networks, each joined over `cs` with the same context.
 * `Equal.dropLink`: an identity between two summed labels dropped, the first read as the second.
+* `Equal.dropSpider`: a phaseless Z spider between a summed and a boundary label dropped.
 * `Equal.close`: an equation carried along unit-scalar equations of both sides.
 * `ends_equal`: two two-ended chain families agree at every `k` from the base pair and the copy
   pairs.
@@ -146,10 +147,75 @@ theorem Equal.dropLink (E : Env) (C : List Node) (iC bnd : List ℕ) (a b d : �
   · intro h
     exact absurd (Finset.mem_range.2 hτb) h
 
+/-- A phaseless Z spider `n` between the summed label `a` and the boundary label `b` dropped, `a`
+read as `b` in the rest. -/
+theorem Equal.dropSpider (E : Env) (C C' : List Node) (iC iC' bnd : List ℕ) (a b d : ℕ)
+    (n : Node) (hn : n = ⟨.Z, [a], [b], d, 0⟩ ∨ n = ⟨.Z, [b], [a], d, 0⟩)
+    (hφ : ∀ k, E.phase 0 k = 0) (hd : labDim E b ≤ E.dimv d) (hda : labDim E a = E.dimv d)
+    (hab : a ≠ b) (hb : b ∈ bnd) (hbC : b ∉ iC ++ iC') :
+    Equal E 1 ⟨C ++ n :: C', iC ++ a :: iC', bnd⟩ 1
+      ⟨(C ++ C').map (Node.rename (swapTo a b)), iC ++ iC', bnd⟩ := by
+  have hv : ∀ σ : ℕ → ℕ, σ a < E.dimv d →
+      val E σ n = val E σ ⟨.I, [b], [a], d, 0⟩ := by
+    intro σ ha
+    have hz : ∀ u v : ℕ, u < E.dimv d ∨ v < E.dimv d →
+        tZ (E.dimv d) (E.phase 0) [u, v] = if u = v then 1 else 0 := by
+      intro u v huv
+      unfold tZ
+      by_cases h : u = v
+      · subst h
+        have hu : u < E.dimv d := huv.elim id id
+        rw [Finset.sum_eq_single u (fun k _ hk => if_neg fun h' => hk (h' u (by simp)).symm)
+          (fun h' => absurd (Finset.mem_range.2 hu) h')]
+        simp [hφ, ex]
+      · rw [if_neg h]
+        exact Finset.sum_eq_zero fun k _ =>
+          if_neg fun h' => h ((h' u (by simp)).trans (h' v (by simp)).symm)
+    rw [val_ident]
+    rcases hn with rfl | rfl
+    · simp only [val, List.map_cons, List.map_nil, List.cons_append, List.nil_append, tI]
+      rw [hz _ _ (Or.inl ha)]
+      by_cases h : σ a = σ b
+      · rw [if_pos h, if_pos ⟨h.symm, h ▸ ha⟩]
+      · rw [if_neg h, if_neg (fun h' => h h'.1.symm)]
+    · simp only [val, List.map_cons, List.map_nil, List.cons_append, List.nil_append, tI]
+      rw [hz _ _ (Or.inr ha)]
+      by_cases h : σ b = σ a
+      · rw [if_pos h, if_pos ⟨h, h ▸ ha⟩]
+      · rw [if_neg h, if_neg (fun h' => h h'.1)]
+  have h1 : Equal E 1 ⟨C ++ n :: C', iC ++ a :: iC', bnd⟩ 1
+      ⟨C ++ ⟨.I, [b], [a], d, 0⟩ :: C', iC ++ a :: iC', bnd⟩ := by
+    refine ⟨List.Perm.refl _, fun σ _ => ?_⟩
+    simp only [one_mul, eval]
+    refine sumOver_congr _ _ _ _ _ fun τ _ hr => ?_
+    have ha : τ a < E.dimv d := hda ▸ hr a (by simp)
+    simp only [prodVal, List.map_append, List.map_cons, List.prod_append, List.prod_cons]
+    rw [hv τ ha]
+  have h2 := Equal.dropIdentity E (C ++ C') (iC ++ iC') bnd a b d hd hda hab hb hbC
+  refine h1.trans ((Equal.reorderL E h2 ?_ ?_ (List.Perm.refl _)))
+  · exact (List.perm_append_singleton _ _).trans List.perm_middle.symm
+  · exact (List.perm_append_singleton _ _).trans List.perm_middle.symm
+
 /-- `X = Y` carried to `X' = Y'` along `X = X'` and `Y = Y'` under unit scalars. -/
 theorem Equal.close {E : Env} {s t : ℂ} {X Y X' Y' : Net} (h : Equal E s X t Y)
     (hX : Equal E 1 X 1 X') (hY : Equal E 1 Y 1 Y') : Equal E s X' t Y' := by
   have h1 := (hX.symm.mul_trans h).mul_trans hY
   simpa using h1
+
+/-- `endsNet` with its boundary by `chainBnd`. -/
+def endsFast (W : ℕ) (cut tl : List ℕ) (dz : ℕ) (base : Net) (copy : ℕ → Net) (k : ℕ) : Net :=
+  ⟨endLinks dz (cut.map (· + k * W)) tl ++ (chainNet W cut base copy k).nodes,
+    (cut.map (· + k * W) ++ tl) ++ (chainNet W cut base copy k).int,
+    (chainBnd W cut base copy k []).filter (· ∉ tl)⟩
+
+theorem endsNet_eq_fast (W : ℕ) (cut tl : List ℕ) (dz : ℕ) (base : Net) (copy : ℕ → Net)
+    (hb : baseOK W cut base = true) (hc : ∀ i, copyOK W cut (copy i) = true) (k : ℕ) :
+    endsNet W cut tl dz base copy k = endsFast W cut tl dz base copy k := by
+  unfold endsNet endsFast
+  rw [chainBnd_eq W cut base copy hb hc, List.append_nil, List.filter_filter]
+  congr 1
+  apply List.filter_congr
+  intro x _
+  simp only [List.mem_append, not_or, Bool.decide_and, Bool.and_comm]
 
 end ArchytasZX

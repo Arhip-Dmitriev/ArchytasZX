@@ -11,7 +11,8 @@ import ArchytasZX.Bundle
 `k = 0`, and at `k + 1` copy `k` (`copy k` shifted by `k W`) plugged onto the network at `k`
 through the labels `cut` shifted by `k W`, which become summed. `chain_equal` proves both
 families equal at every `k` from the base case and the equation of each copy pair, the scalars
-multiplied over the copies; `perIdx` reads copy `i` from a table of period `|tab|`.
+multiplied over the copies; `perIdx` reads copy `i` from a table of period `|tab|`. `RenT.app` is a
+relabelling read from a search tree.
 -/
 
 namespace ArchytasZX
@@ -138,6 +139,27 @@ def perIdx {α : Type} (tab : List α) (d : α) (i : ℕ) : α := tab.getD (i % 
 theorem perIdx_all {α : Type} (tab : List α) (d : α) (P : α → Prop) (hn : 0 < tab.length)
     (h : ∀ j < tab.length, P (tab.getD j d)) : ∀ i, P (perIdx tab d i) :=
   fun i => h _ (Nat.mod_lt _ hn)
+
+/-- The product of `|tab| q + r` periodic entries. -/
+theorem prod_perIdx (tab : List ℂ) (q r : ℕ) (hr : r < tab.length) :
+    ∏ i ∈ range (tab.length * q + r), perIdx tab 1 i = tab.prod ^ q * (tab.take r).prod := by
+  have part : ∀ m s, s ≤ tab.length →
+      ∏ i ∈ range s, perIdx tab 1 (tab.length * m + i) = (tab.take s).prod := by
+    intro m s hs
+    induction s with
+    | zero => simp
+    | succ s ih =>
+      rw [Finset.prod_range_succ, ih (by omega), List.prod_take_succ _ _ (by omega)]
+      congr 1
+      unfold perIdx
+      rw [Nat.mul_add_mod, Nat.mod_eq_of_lt (by omega), List.getD_eq_getElem _ _ (by omega)]
+  rw [Finset.prod_range_add, part q r hr.le]
+  congr 1
+  clear hr
+  induction q with
+  | zero => simp
+  | succ q ih =>
+    rw [Nat.mul_succ, Finset.prod_range_add, ih, part q _ le_rfl, List.take_length, pow_succ]
 
 theorem mem_labels_mapL (f : ℕ → ℕ) (N : Net) (x : ℕ)
     (h : x ∈ labelsOf (N.mapL f).nodes ++ (N.mapL f).int ++ (N.mapL f).bnd) :
@@ -309,5 +331,125 @@ theorem chain_equal (E : Env) (W : ℕ) (cut : List ℕ) (bO : Net) (cO : ℕ �
     exact A3.congr_scalar (a' := s * ∏ i ∈ range (k + 1), a i)
       (b' := t * ∏ i ∈ range (k + 1), b i)
       (by rw [Finset.prod_range_succ]; ring) (by rw [Finset.prod_range_succ]; ring)
+
+/-- A search tree of relabelling pairs. -/
+inductive RenT
+  | nil
+  | node (l : RenT) (k v : ℕ) (r : RenT)
+
+/-- The value at a key. -/
+def RenT.get : RenT → ℕ → Option ℕ
+  | .nil, _ => none
+  | .node l k v r, x => bif x.blt k then l.get x else bif k.blt x then r.get x else some v
+
+/-- The relabelling of a tree, a label without a pair kept. -/
+def RenT.app (t : RenT) (x : ℕ) : ℕ := (t.get x).getD x
+
+/-- Every pair satisfies `p`. -/
+def RenT.all (p : ℕ → ℕ → Bool) : RenT → Bool
+  | .nil => true
+  | .node l k v r => p k v && (l.all p && r.all p)
+
+theorem RenT.all_get {p : ℕ → ℕ → Bool} {t : RenT} (h : t.all p = true) {x v : ℕ}
+    (hx : t.get x = some v) : p x v = true := by
+  induction t with
+  | nil => simp [RenT.get] at hx
+  | node l k w r ihl ihr =>
+    simp only [RenT.all, Bool.and_eq_true] at h
+    by_cases h1 : x < k
+    · have e : x.blt k = true := by simpa [Nat.blt_eq] using h1
+      simp only [RenT.get, e, Bool.cond_true] at hx
+      exact ihl h.2.1 hx
+    · have e : x.blt k = false := by simpa [← Bool.not_eq_true, Nat.blt_eq] using h1
+      by_cases h2 : k < x
+      · have e' : k.blt x = true := by simpa [Nat.blt_eq] using h2
+        simp only [RenT.get, e, e', Bool.cond_true, Bool.cond_false] at hx
+        exact ihr h.2.2 hx
+      · have e' : k.blt x = false := by simpa [← Bool.not_eq_true, Nat.blt_eq] using h2
+        simp only [RenT.get, e, e', Bool.cond_false, Option.some.injEq] at hx
+        obtain rfl : x = k := by omega
+        exact hx ▸ h.1
+
+/-- A tree relabelling is injective when `u` maps each value back and has keys of `t` only. -/
+theorem RenT.app_injective (t u : RenT) (h : t.all (fun a b => u.app b == a) = true)
+    (h' : u.all (fun b _ => (t.get b).isSome) = true) : Function.Injective t.app := by
+  have key : ∀ x, u.app (t.app x) = x := by
+    intro x
+    rcases hx : t.get x with _ | b
+    · have e : t.app x = x := by simp [RenT.app, hx]
+      rcases hu : u.get x with _ | c
+      · rw [e]
+        simp [RenT.app, hu]
+      · have := RenT.all_get h' hu
+        simp [hx] at this
+    · have e : t.app x = b := by simp [RenT.app, hx]
+      simpa [e] using RenT.all_get h hx
+  exact Function.LeftInverse.injective key
+
+/-! ## The boundary in one pass -/
+
+/-- The boundary of a chain at `k` copies off the next cut labels, before `acc`. -/
+def chainBnd (W : ℕ) (cut : List ℕ) (base : Net) (copy : ℕ → Net) : ℕ → List ℕ → List ℕ
+  | 0, acc => base.bnd.filter (· ∉ cut.map (· + 0 * W)) ++ acc
+  | k + 1, acc => chainBnd W cut base copy k
+      ((((copy k).bnd.map (· + k * W)).filter (· ∉ cut.map (· + k * W))).filter
+        (· ∉ cut.map (· + (k + 1) * W)) ++ acc)
+
+theorem chain_bnd_lt (W : ℕ) (cut : List ℕ) (base : Net) (copy : ℕ → Net)
+    (hb : baseOK W cut base = true) (hc : ∀ i, copyOK W cut (copy i) = true) (k : ℕ) :
+    ∀ x ∈ (chainNet W cut base copy k).bnd, x < (k + 1) * W := by
+  simp only [baseOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hb
+  induction k with
+  | zero =>
+    intro x hx
+    simpa using hb.1.1 x (List.mem_append_right _ hx)
+  | succ k ih =>
+    intro x hx
+    simp only [chainNet, Net.mapL, List.mem_append, List.mem_filter, List.mem_map] at hx
+    rcases hx with ⟨hx, _⟩ | ⟨⟨y, hy, rfl⟩, _⟩
+    · have := ih x hx
+      nlinarith
+    · have hck := hc k
+      simp only [copyOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hck
+      have h2 : y < 2 * W := by
+        rcases hck.1 y (List.mem_append_right _ hy) with h | h
+        · have := hb.1.2 y h
+          omega
+        · exact h.2
+      show y + k * W < (k + 1 + 1) * W
+      nlinarith
+
+theorem chainBnd_eq (W : ℕ) (cut : List ℕ) (base : Net) (copy : ℕ → Net)
+    (hb : baseOK W cut base = true) (hc : ∀ i, copyOK W cut (copy i) = true) (k : ℕ) :
+    ∀ acc, chainBnd W cut base copy k acc =
+      (chainNet W cut base copy k).bnd.filter (· ∉ cut.map (· + k * W)) ++ acc := by
+  induction k with
+  | zero => intro acc; rfl
+  | succ k ih =>
+    intro acc
+    rw [chainBnd, ih]
+    simp only [chainNet, Net.mapL, List.filter_append, List.append_assoc]
+    congr 1
+    symm
+    apply List.filter_eq_self.2
+    intro x hx
+    have hx' := chain_bnd_lt W cut base copy hb hc k x (List.mem_filter.1 hx).1
+    simp only [decide_eq_true_eq, List.mem_map, not_exists, not_and]
+    intro y _ h
+    omega
+
+/-- `chainNet` with its boundary by `chainBnd`. -/
+def chainFast (W : ℕ) (cut : List ℕ) (base : Net) (copy : ℕ → Net) : ℕ → Net
+  | 0 => base
+  | k + 1 => ⟨(chainNet W cut base copy (k + 1)).nodes, (chainNet W cut base copy (k + 1)).int,
+      chainBnd W cut base copy k
+        (((copy k).bnd.map (· + k * W)).filter (· ∉ cut.map (· + k * W)))⟩
+
+theorem chainNet_eq_fast (W : ℕ) (cut : List ℕ) (base : Net) (copy : ℕ → Net)
+    (hb : baseOK W cut base = true) (hc : ∀ i, copyOK W cut (copy i) = true) (k : ℕ) :
+    chainNet W cut base copy k = chainFast W cut base copy k := by
+  cases k with
+  | zero => rfl
+  | succ k => rw [chainFast, chainBnd_eq W cut base copy hb hc]; rfl
 
 end ArchytasZX

@@ -35,12 +35,13 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import itertools
 import math
 import re
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
 import sympy as sp  # type: ignore[import-untyped]
 
@@ -890,6 +891,38 @@ def export_chain(
     return _export_splits(sp_o, sp_x, families, step, vals, checks, name, side, other, offset)
 
 
+def _closed_ends(family: Diagram) -> tuple[Diagram, int]:
+    """``family`` with a phaseless Z(1 -> 1) between each open boundary slot that holds a link
+    port of its one chain box and that port, and the number of spiders added."""
+    from archytaszx.diagram.generators import Z_SPIDER
+
+    (box,) = family.bang_boxes.values()
+    ends = {r for link in box.links for r in link}
+    out = family.copy()
+    added = 0
+
+    def held(refs: Sequence[PortRef]) -> list[PortRef]:
+        nonlocal added
+        slots = []
+        for ref in refs:
+            if ref not in ends:
+                slots.append(ref)
+                continue
+            node = family.nodes[ref.node_id]
+            dim = node.legs(ref.direction)[ref.index].dim
+            z = out.add_node(Z_SPIDER, [dim], [dim])
+            is_out = ref.direction is Direction.OUTPUT
+            out.add_wire(ref, PortRef(z, Direction.INPUT if is_out else Direction.OUTPUT, 0))
+            slots.append(PortRef(z, ref.direction, 0))
+            added += 1
+        return slots
+
+    outs, ins = held(family.boundary_outputs), held(family.boundary_inputs)
+    out.set_boundary_outputs(outs)
+    out.set_boundary_inputs(ins)
+    return out, added
+
+
 def export_ends(
     left: Diagram,
     right: Diagram,
@@ -898,7 +931,9 @@ def export_ends(
     checks: Sequence[int] = (2,),
 ) -> str:
     """Lean 4 source proving, for every ``k``, that two families, each a chain box of one link
-    hung between two outside nodes, are equal as ``endsNet`` families (ArchytasZX/ChainEnds.lean):
+    hung between two outside nodes or open boundary slots (:func:`_closed_ends`, the spiders
+    dropped at the instances by ``Equal.dropSpider``), are equal as ``endsNet`` families
+    (ArchytasZX/ChainEnds.lean):
     the base pair and one period of copy pairs by path sums, ``ends_equal`` for every ``k``,
     the identity at the top dropped by ``Equal.dropLink`` and the instances at each ``k`` of
     ``checks`` linked as in :func:`export_chain`; raises :class:`PathSumUnsupported` outside
@@ -909,6 +944,7 @@ def export_ends(
     vals = dict(values or {})
     splits = []
     steps = set()
+    added = []
     for fam in (left, right):
         if len(fam.bang_boxes) != 1:
             raise PathSumUnsupported("a side has no single chain box")
@@ -918,6 +954,8 @@ def export_ends(
             raise PathSumUnsupported("the chain box has no single index or link")
         (step,) = names
         steps.add(step)
+        fam, spiders = _closed_ends(fam)
+        added.append(spiders)
         peeled = _peel_step_index(rename_multiplicity(fam, step, Mult(step) + 1), step)
         if peeled is None:
             raise PathSumUnsupported("a side's chain box does not peel")
@@ -925,7 +963,17 @@ def export_ends(
     if len(steps) != 1:
         raise PathSumUnsupported("the two sides' boxes have different indices")
     return _export_splits(
-        splits[0], splits[1], (left, right), steps.pop(), vals, checks, name, "left", "right", None
+        splits[0],
+        splits[1],
+        (left, right),
+        steps.pop(),
+        vals,
+        checks,
+        name,
+        "left",
+        "right",
+        None,
+        (added[0], added[1]),
     )
 
 
@@ -940,9 +988,10 @@ def _export_splits(
     side: str,
     other: str,
     offset: str | None,
+    spiders: tuple[int, int] = (0, 0),
 ) -> str:
     """The Lean source of :func:`export_chain` and :func:`export_ends` from the two sides'
-    splits."""
+    splits, ``spiders`` of each side's base added by :func:`_closed_ends`."""
     ends = bool(sp_o.tail)
     if (sp_o.base_cut, sp_o.copy_in, sp_o.copy_out, sp_o.tail) != (
         sp_x.base_cut,
@@ -1025,6 +1074,8 @@ def _export_splits(
             r_model,
             sp_o.shift,
             ends_tl,
+            spiders,
+            tuple([c.scalar.to_sympy() for c in col] for col in cols),
         )
 
     if ends and (mixed or offset is not None or len(cut) != 1):
@@ -1387,6 +1438,125 @@ def _net_def(name: str, net: str) -> str:
     return f"{kw} {name} : Net := {net}"
 
 
+POWER_COPIES = 32
+"""The copies from which an instance's chain scalar is proved by squarings of one period's."""
+
+
+def _power_lines(
+    sc: Any,
+    model: Callable[[Diagram], sp.Expr],
+    base: sp.Expr,
+    copies: Sequence[sp.Expr],
+    values: Sequence[sp.Expr],
+    k: int,
+    goal: sp.Expr,
+) -> list[str]:
+    """Tactic lines closing ``base * (t ^ q * s) = goal``, ``t`` the product of the copy scalars
+    ``copies`` (exact values ``values``), ``q = k div P`` and ``s`` the product of the first
+    ``k mod P``: ``t ^ j`` as one constant for each prefix ``j`` of ``q``'s binary digits."""
+    period = len(copies)
+    q, r = divmod(k, period)
+
+    def product(xs: Sequence[sp.Expr]) -> str:
+        return " * ".join(f"({sc.text(x)})" for x in xs) or "1"
+
+    def closed(j: int) -> sp.Expr:
+        held = Diagram()
+        held.set_scalar(Scalar(sp.nsimplify(sp.expand_complex(sp.Mul(*values)) ** j)))
+        return model(held)
+
+    t, t_model = f"({product(copies)})", sp.Mul(*copies)
+    one = closed(1)
+    lines = [f"  have p1 : ({t} : ℂ) ^ 1 = {sc.text(one)} := by"]
+    lines += [
+        f"    have key : ({sc.text(t_model)} : ℂ) = {sc.text(one)} :=",
+        *("      " + ln for ln in sc.prove(t_model, one).splitlines()),
+        "    linear_combination key",
+    ]
+    j, held = 1, one
+    for bit in bin(q)[3:]:
+        for step in (0, 1) if bit == "1" else (0,):
+            to = 2 * j if step == 0 else j + 1
+            new = closed(to)
+            left, by = (held * held, j) if step == 0 else (held * one, 1)
+            pair = f"({sc.text(held)}) * ({sc.text(held if step == 0 else one)})"
+            lines += [
+                f"  have p{to} : ({t} : ℂ) ^ {to} = {sc.text(new)} := by",
+                f"    have key : ({pair} : ℂ) = {sc.text(new)} := by",
+                f"      have key : ({sc.text(left)} : ℂ) = {sc.text(new)} :=",
+                *("        " + ln for ln in sc.prove(left, new).splitlines()),
+                "      linear_combination key",
+                f"    exact (pow_add _ {j} {by}).trans ((congrArg₂ (· * ·) p{j} p{by}).trans key)",
+            ]
+            j, held = to, new
+    lhs = base * held * sp.Mul(*copies[:r])
+    return [
+        *lines,
+        f"  rw [p{q}]",
+        f"  have key : ({sc.text(lhs)} : ℂ) = {sc.text(goal)} :=",
+        *("    " + ln for ln in sc.prove(lhs, goal).splitlines()),
+        "  linear_combination key",
+    ]
+
+
+def _tree_text(pairs: Sequence[tuple[int, int]]) -> str:
+    """The balanced ``RenT`` of pairs in increasing order of their first entries."""
+    if not pairs:
+        return ".nil"
+    mid = len(pairs) // 2
+    a, b = pairs[mid]
+    left, right = _tree_text(pairs[:mid]), _tree_text(pairs[mid + 1 :])
+    left, right = (x if x == ".nil" else f"({x})" for x in (left, right))
+    return f".node {left} {a} {b} {right}"
+
+
+def _shared_relabel(
+    sides: Sequence[tuple[NetT, Mapping[int, int]]],
+) -> tuple[list[tuple[int, int]], list[str]]:
+    """One relabelling taking both chain networks' boundary labels to their instance positions,
+    and the networks read through it."""
+    target: dict[int, int] = {}
+    labels: set[int] = set()
+    for chain, fwd in sides:
+        labels |= {x for n in chain[0] for x in (*n[1], *n[2])} | set(chain[1]) | set(chain[2])
+        for x in chain[2]:
+            if target.setdefault(x, fwd[x]) != fwd[x]:
+                raise PathSumUnsupported("the sides name a boundary label differently")
+    taken = set(target.values())
+    fresh = max(labels | taken) + 1
+    for x in sorted((labels - set(target)) & taken):
+        target[x], fresh = fresh, fresh + 1
+    pi = _relabel(labels, target)
+    lab = dict(pi)
+    out = []
+    for chain, _fwd in sides:
+        out.append(_chain_text(_map_net(chain, lambda x: lab.get(x, x))))
+    return pi, out
+
+
+def _boundary_spider(net: NetT, base: int) -> tuple[int, int]:
+    """The position of a phaseless Z on two legs, one a boundary label and one a summed label,
+    among the last ``base`` nodes of ``net``, and that summed label's position."""
+    at = {x: t for t, x in enumerate(net[1])}
+    bnd = set(net[2])
+    for j in range(len(net[0]) - 1, len(net[0]) - base - 1, -1):
+        kind, o, i, _d, ph = net[0][j]
+        if kind == ".Z" and ph == 0 and len(o) == len(i) == 1:
+            for a, b in ((o[0], i[0]), (i[0], o[0])):
+                if a in at and b in bnd:
+                    return j, at[a]
+    raise PathSumUnsupported("no spider on the boundary to drop")
+
+
+def _drop_spider(net: NetT, j: int, t: int) -> NetT:
+    """``net`` without node ``j`` and summed label ``t``, that label read as the node's other."""
+    _kind, o, i, _d, _ph = net[0][j]
+    a = net[1][t]
+    b = i[0] if o[0] == a else o[0]
+    rest = ([*net[0][:j], *net[0][j + 1 :]], [*net[1][:t], *net[1][t + 1 :]], net[2])
+    return _map_net(rest, lambda x: b if x == a else x)
+
+
 def _link_lines(
     cut: Sequence[int],
     bodies: Sequence[NetBody],
@@ -1405,6 +1575,8 @@ def _link_lines(
     ratio: sp.Expr = _ONE,
     shift: int = 0,
     ends: tuple[list[int], int] | None = None,
+    spiders: tuple[int, int] = (0, 0),
+    values_of: tuple[Sequence[sp.Expr], ...] = (),
 ) -> list[str]:
     """For each ``k`` of ``checks``: both sides' instances at ``k`` (the chain networks at
     ``k - shift``) as networks DL, DR, the
@@ -1415,7 +1587,8 @@ def _link_lines(
     the base shifted by ``_BASE``, DR's wires labelled from ``1 << 17`` and both instances
     over ``EK`` (their labels' digit counts, then ``lvEnv E W C B k``'s); with ``ends`` (the
     tail labels and the identity's dimension index), the ``endsNet`` networks C0L, C0R, their
-    top identity dropped (hKL, hKR)."""
+    top identity dropped (hKL, hKR), then ``spiders`` of each side's boundary spiders
+    (hZL{i}, hZR{i}); ``values_of`` the exact copy scalars of each side."""
     from archytaszx.semantics.check import instantiate
 
     sc = _scalars()
@@ -1431,7 +1604,13 @@ def _link_lines(
         texts: list[tuple[str, list[tuple[int, int]], str]] = []
         chains: list[str] = []
         opened: list[NetT] = []
+        dropped: dict[str, list[tuple[NetT, int, int]]] = {}
         scal: list[tuple[str, str, str, sp.Expr]] = []
+        powers: dict[str, list[str]] = {}
+        treed = lv >= POWER_COPIES and not mixed
+        dec = "decide +kernel" if treed else "decide"
+        sides: list[tuple[NetT, Mapping[int, int]]] = []
+        folded = lv >= POWER_COPIES and ratio == 1 and not offset and bool(values_of)
         digits: dict[int, int] = {}
         for (tag, fam), (m_base, m_copies) in zip(
             zip(("L", "R"), families, strict=True), models, strict=True
@@ -1469,6 +1648,11 @@ def _link_lines(
                     [b, *chain[1]],
                     kept,
                 )
+                steps = dropped.setdefault(tag, [])
+                for _ in range(spiders[0 if tag == "L" else 1]):
+                    at_ = _boundary_spider(chain, len(base_net[0]))
+                    steps.append((chain, *at_))
+                    chain = _drop_spider(chain, *at_)
             inst_d = instantiate(fam, {step: k, **values})
             wire_base = 1 << 17 if mixed and tag == "R" else None
             inst, summed, nb = _instance_net(inst_d, phases, qudit, m, wire_base)
@@ -1480,11 +1664,20 @@ def _link_lines(
                 *(m_copies[i % len(m_copies)] * ratio ** (i // len(m_copies)) for i in range(lv))
             )
             rhs = model(inst_d)
-            scal.append((tag, sc.text(rhs), sc.prove(lhs, rhs), lhs))
+            if folded:
+                side_values = values_of[0 if tag == "L" else 1]
+                scal.append((tag, sc.text(rhs), "", rhs))
+                powers[tag] = _power_lines(sc, model, m_base, m_copies, side_values, lv, rhs)
+            else:
+                scal.append((tag, sc.text(rhs), sc.prove(lhs, rhs), lhs))
             fwd, match = _iso(chain, inst, body_of)
             labels = {x for n in chain[0] for x in (*n[1], *n[2])} | set(chain[1]) | set(chain[2])
             if sorted(fwd[x] for x in chain[2]) != list(range(nb)):
                 raise PathSumUnsupported("the chain boundary is not the instance boundary")
+            if treed:
+                sides.append((chain, fwd))
+                chains.append(_chain_text(chain))
+                continue
             if not mixed:
                 target = {x: fwd[x] for x in chain[2]}
                 taken = set(target.values())
@@ -1515,26 +1708,63 @@ def _link_lines(
             texts.append((tag, pi, f"⟨[{', '.join(nodes)}], {summed}, {list(range(nb))}⟩"))
             chains.append(_chain_text(chain))
         out += [f"namespace At{k}", ""]
+        if treed:
+            pi, nets = _shared_relabel(sides)
+            back = sorted((b, a) for a, b in pi)
+            out += [
+                f"def πT : RenT := {_tree_text(sorted(pi))}",
+                "",
+                f"def πU : RenT := {_tree_text(back)}",
+                "",
+            ]
+            for tag, net in zip(("L", "R"), nets, strict=True):
+                out += [_net_def(f"D{tag}", net), ""]
         for tag, pi, net in texts:
             out += [f"def π{tag} : List (ℕ × ℕ) := {pi}", _net_def(f"D{tag}", net), ""]
         if not mixed:
             for tag, net in zip(("L", "R"), chains, strict=True):
                 out += [_net_def(f"C{tag}", net), ""]
-            for tag, net0 in zip(("L", "R") if opened else (), opened, strict=True):
-                a, b = net0[1][0], net0[1][1]
+                for r, (whole, _j, _t) in enumerate(dropped.get(tag, ())):
+                    out += [_net_def(f"C{tag}z{r}", _chain_text(whole)), ""]
+            for tag, whole0 in zip(("L", "R") if opened else (), opened, strict=True):
+                top, low = whole0[1][0], whole0[1][1]
                 c0 = f"C0{tag}"
+                chainz = [f"C{tag}z{i}" for i in range(len(dropped[tag]))] + [f"C{tag}"]
                 out += [
-                    _net_def(c0, _chain_text(net0)),
+                    _net_def(c0, _chain_text(whole0)),
                     "",
-                    f"theorem hK{tag} : Equal E 1 {c0} 1 C{tag} := by",
+                    f"theorem hK{tag} : Equal E 1 {c0} 1 {chainz[0]} := by",
                     f"  have h := Equal.dropLink E {c0}.nodes.tail {c0}.int.tail.tail {c0}.bnd",
-                    f"    {a} {b} dz rfl (le_of_eq rfl) (by decide)",
-                    f"  rwa [show (⟨⟨.I, [{a}], [{b}], dz, 0⟩ :: {c0}.nodes.tail, {a} :: {b} ::",
-                    f"      {c0}.int.tail.tail, {c0}.bnd⟩ : Net) = {c0} by decide,",
-                    f"    show (⟨{c0}.nodes.tail.map (Node.rename (swapTo {a} {b})), {b} ::",
-                    f"      {c0}.int.tail.tail, {c0}.bnd⟩ : Net) = C{tag} by decide] at h",
+                    f"    {top} {low} dz rfl (le_of_eq rfl) (by decide)",
+                    f"  rwa [show (⟨⟨.I, [{top}], [{low}], dz, 0⟩ :: {c0}.nodes.tail,",
+                    f"      {top} :: {low} :: {c0}.int.tail.tail, {c0}.bnd⟩ : Net) = {c0}",
+                    f"      by {dec},",
+                    f"    show (⟨{c0}.nodes.tail.map (Node.rename (swapTo {top} {low})), {low} ::",
+                    f"      {c0}.int.tail.tail, {c0}.bnd⟩ : Net) = {chainz[0]} by {dec}] at h",
                     "",
                 ]
+                for r, (whole, at, cut_at) in enumerate(dropped[tag]):
+                    cz, to = chainz[r], chainz[r + 1]
+                    _kd, outs, ins, dim, _ph = whole[0][at]
+                    x = whole[1][cut_at]
+                    y = ins[0] if outs[0] == x else outs[0]
+                    side = ".inl rfl" if outs[0] == x else ".inr rfl"
+                    spider = f"⟨.Z, {list(outs)}, {list(ins)}, {dim}, 0⟩"
+                    out += [
+                        f"theorem hZ{tag}{r} : Equal E 1 {cz} 1 {to} := by",
+                        f"  have h := Equal.dropSpider E ({cz}.nodes.take {at})",
+                        f"    ({cz}.nodes.drop {at + 1}) ({cz}.int.take {cut_at})",
+                        f"    ({cz}.int.drop {cut_at + 1}) {cz}.bnd {x} {y} {dim} {spider}",
+                        f"    ({side}) (fun _ => by first | rfl | simp [E, Φ]) (le_of_eq rfl) rfl",
+                        f"    (by decide) (by {dec}) (by {dec})",
+                        f"  rwa [show (⟨{cz}.nodes.take {at} ++ {spider} ::",
+                        f"      {cz}.nodes.drop {at + 1}, {cz}.int.take {cut_at} ++ {x} ::",
+                        f"      {cz}.int.drop {cut_at + 1}, {cz}.bnd⟩ : Net) = {cz} by {dec},",
+                        f"    show (⟨({cz}.nodes.take {at} ++ {cz}.nodes.drop {at + 1}).map",
+                        f"      (Node.rename (swapTo {x} {y})), {cz}.int.take {cut_at} ++",
+                        f"      {cz}.int.drop {cut_at + 1}, {cz}.bnd⟩ : Net) = {to} by {dec}] at h",
+                        "",
+                    ]
 
         def family_of(c: str, k: int = k) -> str:
             return f"(fun j => {c} (0 + {k} - 1 - j))" if offset else c
@@ -1544,28 +1774,36 @@ def _link_lines(
 
         main_k = f"main 0 {k}" if offset else f"main {lv}"
         bases = ("bO", "bX") if mixed else ("Base.NL", "Base.NR")
+        ren = {t: "πT.app" if treed else f"(ren π{t})" for t in "LR"}
         for tag, fam_net in (
             ("L", f"{bases[0]} {family_of('cO')}"),
             ("R", f"{bases[1]} {family_of('cX')}"),
         ):
             chain_k = f"(chainNet W cut {fam_net} {lv}).mapL (ren π{tag})"
+            fast = "chainNet_eq_fast W cut" if ends is None else "endsNet_eq_fast W cut tl dz"
+            by_net = (
+                f"\n  ({fast} _ _ (by {dec}) (fun _ => hc{'O' if tag == 'L' else 'X'} _) _).trans "
+                f"(by {dec})"
+                if treed
+                else "by decide"
+            )
             if ends is not None:
                 out += [
-                    f"theorem hC{tag} : endsNet W cut tl dz {fam_net} {lv} = C0{tag} := by decide",
+                    f"theorem hC{tag} : endsNet W cut tl dz {fam_net} {lv} = C0{tag} := {by_net}",
                     "",
                 ]
-                chain_k = f"C{tag}.mapL (ren π{tag})"
+                chain_k = f"C{tag}.mapL {ren[tag]}"
             elif not mixed:
                 out += [
-                    f"theorem hC{tag} : chainNet W cut {fam_net} {lv} = C{tag} := by decide",
+                    f"theorem hC{tag} : chainNet W cut {fam_net} {lv} = C{tag} := {by_net}",
                     "",
                 ]
-                chain_k = f"C{tag}.mapL (ren π{tag})"
+                chain_k = f"C{tag}.mapL {ren[tag]}"
             out += [
                 f"theorem link{tag} : ({chain_k}).nodes.Perm D{tag}.nodes ∧",
                 f"    ({chain_k}).int.Perm D{tag}.int ∧ ({chain_k}).bnd.Perm D{tag}.bnd := by",
-                "  refine ⟨?_, ?_, by decide⟩ <;>",
-                "    first | exact List.Perm.of_eq (by decide) | decide",
+                f"  refine ⟨?_, ?_, by {dec}⟩ <;>",
+                f"    first | exact List.Perm.of_eq (by {dec}) | {dec}",
                 "",
             ]
         env = "EK" if mixed else "E"
@@ -1588,10 +1826,26 @@ def _link_lines(
                 f"  have m := {main_k}",
                 "  rw [hCL, hCR] at m",
                 *(["  have m := m.close hKL hKR"] if ends is not None else []),
-                "  have h := Equal.mapL2 E (ren πL) (ren πR)",
-                "    (ren_injective πL (by decide) (by decide))",
-                "    (ren_injective πR (by decide) (by decide)) (fun _ => hD _ _)",
-                "    (fun _ => hD _ _) m (by decide) (by decide)",
+                *(
+                    f"  have m := m.close {step_l} {step_r}"
+                    for step_l, step_r in itertools.zip_longest(
+                        *([f"hZ{t}{i}" for i in range(len(dropped.get(t, ())))] for t in "LR"),
+                        fillvalue="(Equal.refl _ _ _)",
+                    )
+                ),
+                *(
+                    [
+                        "  have h := Equal.mapL E πT.app",
+                        f"    (RenT.app_injective πT πU (by {dec}) (by {dec})) (fun _ => hD _ _) m",
+                    ]
+                    if treed
+                    else [
+                        "  have h := Equal.mapL2 E (ren πL) (ren πR)",
+                        "    (ren_injective πL (by decide) (by decide))",
+                        "    (ren_injective πR (by decide) (by decide)) (fun _ => hD _ _)",
+                        "    (fun _ => hD _ _) m (by decide) (by decide)",
+                    ]
+                ),
             ]
         out += [
             f"/-- Both sides instantiated at `k = {k}` are equal. -/",
@@ -1606,6 +1860,20 @@ def _link_lines(
         for (tag, rhs_text, proof, lhs), (a_tab, b_text) in zip(
             scal, (("aO", base.s_l), ("aX", base.s_r)), strict=True
         ):
+            if tag in powers:
+                quot, rest = divmod(lv, len(copies))
+                out += [
+                    f"theorem scal{tag} : ({b_text}) * ∏ i ∈ Finset.range {lv}, {a_tab} i =",
+                    f"    {rhs_text} := by",
+                    f"  rw [show ({a_tab} : ℕ → ℂ) = perIdx {a_tab}t 1 from rfl,",
+                    f"    show ({lv} : ℕ) = {a_tab}t.length * {quot} + {rest} from rfl,",
+                    "    prod_perIdx _ _ _ (by decide)]",
+                    f"  simp only [{a_tab}t, List.prod_cons, List.prod_nil, List.take_succ_cons,",
+                    "    List.take_zero, mul_one]",
+                    *powers[tag],
+                    "",
+                ]
+                continue
             key = [
                 f"  have key : ({sc.text(lhs)} : ℂ) = {rhs_text} :=",
                 *("    " + ln for ln in proof.splitlines()),
