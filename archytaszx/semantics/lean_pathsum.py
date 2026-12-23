@@ -1157,6 +1157,12 @@ class _NetSide:
     wpins: list[tuple[int, Any]] = field(default_factory=list)
     table: str = ""
     batch: list[tuple[list[int], list[tuple[int, int]]]] = field(default_factory=list)
+    truth: _Truth | None = None
+
+    @property
+    def summed_at_once(self) -> int:
+        """The number of variables the rounds and the table sum."""
+        return sum(len(ys) for ys, _e in self.batch) + (self.truth.pairs if self.truth else 0)
 
 
 BATCH_MIN = 16
@@ -1244,6 +1250,17 @@ PIN_TABLE = 64
 """The most pin steps a side replays one at a time; more are substituted together (``pinsS``)."""
 
 
+def _tree(rows: Sequence[tuple[int, int, int]], lo: int = 0, hi: int | None = None) -> str:
+    """The ``RenT`` search tree of ``rows`` (key, value, rank) in key order."""
+    hi = len(rows) if hi is None else hi
+    if lo >= hi:
+        return ".leaf"
+    k = (lo + hi) // 2
+    x, value, rank = rows[k]
+    text = str(value) if value < 1 << 64 else hex(value)
+    return f"(.node {_tree(rows, lo, k)} {x} {text} {rank} {_tree(rows, k + 1, hi)})"
+
+
 def _pin_table(pins: Sequence[tuple[int, int]], flat: bool = False) -> str:
     """The ``RenT`` search tree of ``pins`` (variable, parent): each variable with the root of
     its parent chain and its depth, with ``flat`` its parent and 1."""
@@ -1259,16 +1276,286 @@ def _pin_table(pins: Sequence[tuple[int, int]], flat: bool = False) -> str:
         for z in reversed(chain):
             rank += 1
             found[z] = (root, rank)
-    rows = [(x, *found[x]) for x in sorted(found)]
+    return _tree([(x, *found[x]) for x in sorted(found)])
 
-    def tree(lo: int, hi: int) -> str:
-        if lo >= hi:
-            return ".leaf"
-        k = (lo + hi) // 2
-        x, root, rank = rows[k]
-        return f"(.node {tree(lo, k)} {x} {root} {rank} {tree(k + 1, hi)})"
 
-    return tree(0, len(rows))
+TRUTH_VARS = 12
+"""The most free variables a :class:`_Masks` reads as truth tables."""
+
+TRUTH_WORK = 6000
+"""The least :func:`_work` of a side's steps for which a :class:`_Truth` replaces them."""
+
+TRUTH_BLOCK = 4
+"""The number of elimination steps between two stated sums of a :class:`_Truth`."""
+
+MaskPoly = dict[int, int]
+"""An F_2 polynomial: the truth table over the free variables of each monomial, a bit mask of
+the other variables."""
+
+
+@dataclass
+class _MaskSum:
+    """The path positions, phase, constraints and solved constraints of PSem.MS."""
+
+    path: list[int]
+    phase: MaskPoly
+    cons: list[MaskPoly]
+    rows: list[MaskPoly] = field(default_factory=list)
+
+    def text(self) -> str:
+        """The PSem.MS literal."""
+
+        def poly(q: MaskPoly) -> str:
+            terms = (f"({k}, {v if v < 1 << 64 else hex(v)})" for k, v in sorted(q.items()))
+            return f"[{', '.join(terms)}]"
+
+        cons, rows = (f"[{', '.join(map(poly, qs))}]" for qs in (self.cons, self.rows))
+        return f"⟨{self.path}, {poly(self.phase)}, {cons}, {rows}⟩"
+
+
+@dataclass
+class _Truth:
+    """A path sum over ``path`` eliminated with truth tables over ``free``, the other variables
+    ``unk`` at their positions: the blocks of steps with the sum after each, those of the
+    constraints ``cons`` it equals, and the number of variables its sums remove in pairs."""
+
+    path: list[int]
+    free: list[int]
+    unk: list[int]
+    blocks: list[tuple[list[str], _MaskSum]]
+    target: list[tuple[list[str], _MaskSum]]
+    cons: list[list[list[int]]]
+    pairs: int
+    size: int
+
+
+def _var_mask(x: int, free: Sequence[int]) -> int:
+    """The truth table of ``x`` over ``free``, the last variable the lowest bit."""
+    if not free:
+        return 0
+    half = 1 << (1 << (len(free) - 1))
+    return half * (half - 1) if x == free[0] else (half + 1) * _var_mask(x, free[1:])
+
+
+def _without(q: MaskPoly, v: int) -> MaskPoly:
+    """The terms of ``q`` without the variable at ``v``."""
+    return {k: m for k, m in q.items() if not k >> v & 1}
+
+
+def _mask_subst(q: MaskPoly, v: int, value: MaskPoly) -> MaskPoly:
+    """``q`` with the variable at ``v`` set to ``value``."""
+    out = _without(q, v)
+    for k, m in q.items():
+        if k >> v & 1:
+            for k2, m2 in value.items():
+                key = k ^ 1 << v | k2
+                out[key] = out.get(key, 0) ^ m & m2
+    return {k: m for k, m in out.items() if m}
+
+
+class _Masks:
+    """The elimination of PathSumTruth.lean over the free variables ``free``."""
+
+    def __init__(self, free: Sequence[int], unk: Sequence[int]) -> None:
+        self.free, self.unk = list(free), list(unk)
+        self.pos = {v: i for i, v in enumerate(unk)}
+        self.masks = {v: _var_mask(v, free) for v in free}
+        self.full = (1 << (1 << len(free))) - 1
+
+    def poly(self, terms: Iterable[frozenset[int]]) -> MaskPoly:
+        """The polynomial of ``terms``."""
+        out: MaskPoly = {}
+        for mono in terms:
+            key, mask = 0, self.full
+            for v in mono:
+                if v in self.pos:
+                    key |= 1 << self.pos[v]
+                else:
+                    mask &= self.masks[v]
+            out[key] = out.get(key, 0) ^ mask
+        return {k: m for k, m in out.items() if m}
+
+    def unit(self, q: MaskPoly, v: int) -> bool:
+        """Whether the variable at ``v`` occurs in ``q`` as one term alone with coefficient 1."""
+        return q.get(1 << v) == self.full and sum(k >> v & 1 for k in q) == 1
+
+    def _next(self, s: _MaskSum) -> tuple[int, int, int | None] | None:
+        """The written terms, position and pivot of the cheapest sum of a path variable."""
+        best: tuple[int, int, int | None] | None = None
+        held = 0
+        for q in s.cons:
+            for k in q:
+                held |= k
+        for p in s.path:
+            if held >> p & 1:
+                continue
+            quot = {k ^ 1 << p: m for k, m in s.phase.items() if k >> p & 1}
+            units = [v for v in s.path if v != p and self.unit(quot, v)]
+            if not units and not any(k >> v & 1 for v in s.path for k in quot):
+                return 0, p, None
+            for v in units:
+                hits = sum(k >> v & 1 for k in s.phase if not k >> p & 1)
+                hits += sum(k >> v & 1 for q in s.cons for k in q)
+                cost = (len(quot) - 1) * hits
+                if best is None or cost < best[0]:
+                    best = cost, p, v
+        return best
+
+    def run(self, s: _MaskSum, order: Sequence[int]) -> tuple[list[tuple[str, _MaskSum]], int]:
+        """Each step with the sum after it, the path variables first and then the constraints
+        solved for the positions ``order``, and the number of terms written."""
+        out: list[tuple[str, _MaskSum]] = []
+        size = 0
+        while s.path and (step := self._next(s)) is not None:
+            cost, p, v = step
+            size += cost
+            quot = {k ^ 1 << p: m for k, m in s.phase.items() if k >> p & 1}
+            phase, path = _without(s.phase, p), [x for x in s.path if x not in (p, v)]
+            if v is None:
+                s = _MaskSum(path, phase, [quot, *s.cons])
+                out.append((f".dual {p}", s))
+            else:
+                value = _without(quot, v)
+                cons = [_mask_subst(q, v, value) for q in s.cons]
+                s = _MaskSum(path, _mask_subst(phase, v, value), cons)
+                out.append((f".piv {p} {v}", s))
+        todo, moved = list(order), not s.path
+        while moved:
+            moved = False
+            for v in list(todo):
+                i = next((i for i, q in enumerate(s.cons) if self.unit(q, v)), None)
+                if i is None:
+                    continue
+                row, value = s.cons[i], _without(s.cons[i], v)
+                cons = [_mask_subst(q, v, value) for j, q in enumerate(s.cons) if j != i]
+                rows = [_mask_subst(q, v, value) for q in s.rows]
+                size += len(value) * sum(k >> v & 1 for q in (*s.cons, *s.rows) for k in q)
+                phase = _mask_subst(s.phase, v, value)
+                s = _MaskSum([], phase, [q for q in cons if q], [*rows, row])
+                out.append((f".solve {v}", s))
+                todo.remove(v)
+                moved = True
+        return out, size
+
+    def agree(self, s: _MaskSum, t: _MaskSum) -> bool:
+        """Whether PSem.finOK holds."""
+        if s.path or t.path or any(k for x in (s, t) for q in x.cons for k in q):
+            return False
+        allowed = []
+        for x in (s, t):
+            mask = self.full
+            for q in x.cons:
+                for m in q.values():
+                    mask &= self.full ^ m
+            allowed.append(mask)
+        if allowed[0] != allowed[1]:
+            return False
+
+        def cut(q: MaskPoly) -> frozenset[tuple[int, int]]:
+            return frozenset((k, m & allowed[0]) for k, m in q.items() if m & allowed[0])
+
+        return {cut(q) for q in s.rows} == {cut(q) for q in t.rows} and not (
+            cut(s.phase) or cut(t.phase)
+        )
+
+
+def _blocks(steps: Sequence[tuple[str, _MaskSum]]) -> list[tuple[list[str], _MaskSum]]:
+    """The steps in blocks of TRUTH_BLOCK, each with the sum after it."""
+    parts = [steps[i : i + TRUTH_BLOCK] for i in range(0, len(steps), TRUTH_BLOCK)]
+    return [([text for text, _s in part], part[-1][1]) for part in parts]
+
+
+def _truth(raw: PathSum, cons: Sequence[F2Poly], ends: Sequence[frozenset[int]]) -> _Truth | None:
+    """The cheapest elimination of ``raw`` to the constraints ``cons`` with truth tables over
+    the boundary variables ``ends`` or those occurring together; None when ``raw`` has
+    constraints or a coefficient other than 1/2, or no choice ends on ``cons``."""
+    if raw.amps or raw.constraints or any(c != Fraction(1, 2) for c in raw.phase.terms.values()):
+        return None
+    bnd = frozenset(raw.boundary)
+    joint = frozenset(v for m in raw.phase.terms if len(m & bnd) >= 2 for v in m & bnd)
+    best: _Truth | None = None
+    for free in dict.fromkeys((*ends, joint, *(joint | e for e in ends))):
+        if not 0 < len(free) <= TRUTH_VARS:
+            continue
+        masks = _Masks(sorted(free), sorted((raw.path | bnd) - free))
+        order = [masks.pos[v] for v in sorted(bnd - free)]
+        start = _MaskSum(sorted(masks.pos[v] for v in raw.path), masks.poly(raw.phase.terms), [])
+        goal = _MaskSum([], {}, [masks.poly(q) for q in cons])
+        steps, size = masks.run(start, order)
+        target, more = masks.run(goal, order)
+        size += more + len(start.phase)
+        if best is not None and best.size <= size:
+            continue
+        if not masks.agree(steps[-1][1] if steps else start, target[-1][1] if target else goal):
+            continue
+        best = _Truth(
+            sorted(raw.path),
+            masks.free,
+            masks.unk,
+            _blocks(steps),
+            _blocks(target),
+            [sorted((sorted(mono) for mono in q), key=lambda x: (len(x), x)) for q in cons],
+            sum(not text.startswith(".solve") for text, _s in steps),
+            size,
+        )
+    return best
+
+
+def _after_truth(raw: PathSum, t: _Truth) -> PathSum:
+    """The path sum ``raw`` equals after its table."""
+    cons = [frozenset(frozenset(mono) for mono in q) for q in t.cons]
+    return PathSum(raw.boundary, set(), PhasePoly(), raw.const, raw.sqrt2 + 2 * t.pairs, cons)
+
+
+def _truths(
+    diagram: Diagram, raws: Sequence[PathSum], reds: Sequence[PathSum], boolean: bool
+) -> list[_Truth | None]:
+    """The table of each side whose steps write over TRUTH_WORK terms (either side when
+    ``boolean``), onto the reduced constraints with the fewest terms."""
+    ends = _ends(diagram, raws[0].boundary)
+    goals = [
+        [q for q in red.constraints if q]
+        for red in reds
+        if not red.path and not red.amps and not red.phase.terms
+    ]
+    if not goals:
+        return [None, None]
+    goal = min(goals, key=lambda qs: sum(map(len, qs)))
+    return [
+        _truth(raw, goal, ends)
+        if boolean
+        or _work(raw, red, _elimination_order(red.constraints, red.boundary)) > TRUTH_WORK
+        else None
+        for raw, red in zip(raws, reds, strict=True)
+    ]
+
+
+def _work(raw: PathSum, red: PathSum, order: Sequence[int]) -> int:
+    """The number of terms the substitutions of ``red``'s trace and of the canonical steps at
+    ``order`` write."""
+    from archytaszx.algebra.pathsum import f2_substitute
+
+    if raw.amps:
+        return 0
+    phase, total = raw.phase.copy(), 0
+    for st in red.trace:
+        if st.rule != "hh_pivot" or st.pivot is None or st.value is None:
+            continue
+        phase.terms = {mono: c for mono, c in phase.terms.items() if st.var not in mono}
+        total += len(st.value) * sum(st.pivot in mono for mono in phase.terms)
+        phase.substitute(st.pivot, st.value)
+    cons = [q for q in red.constraints if q]
+    for v in order:
+        one = frozenset({v})
+        hit = next((q for q in cons if [m for m in q if v in m] == [one]), None)
+        if hit is None:
+            break
+        value = hit - {one}
+        total += len(value) * sum(v in m for q in cons if q is not hit for m in q)
+        cons = [f2_substitute(q, v, value) for q in cons if q is not hit]
+        if total > TRUTH_WORK:
+            break
+    return total
 
 
 def _net_data(tag: str) -> str:
@@ -1278,9 +1565,10 @@ def _net_data(tag: str) -> str:
 
 def _batched(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]:
     """:func:`_start` followed by the side's :func:`_batch` rounds, each on the normal form of
-    the sum before it: the lines, with ``start<tag>`` carrying the value over all of them."""
+    the sum before it, and its table: the lines, with ``start<tag>`` carrying the value over
+    all of them."""
     lines, data, rewrites = _start(tag, side, m)
-    if not side.batch:
+    if not side.batch and side.truth is None:
         return lines, data, rewrites
     first, simps = _net_data(tag), []
     for k, (ys, edges) in enumerate(side.batch):
@@ -1309,7 +1597,12 @@ def _batched(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str
         ]
         simps.append(f"steps{k}{tag}")
         data = f"(pinsS {pin} (hhsS {half} {run}))"
-    total = 2 ** sum(len(ys) for ys, _e in side.batch)
+    if side.truth is not None:
+        more, data, used = _truth_lines(tag, side, m, data)
+        lines += more
+        rewrites += used
+        simps.append(f"steps{len(side.batch)}{tag}")
+    total = 2**side.summed_at_once
     lines += [
         f"theorem start{tag} (c : ℂ) (σ : ℕ → ZMod 2) :",
         f"    PSem.val {m} c {first} σ = PSem.val {m} (({total} : ℂ) * c) {data} σ := by",
@@ -1320,6 +1613,46 @@ def _batched(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str
         "",
     ]
     return lines, data, [f"start{tag}"]
+
+
+def _truth_lines(tag: str, side: _NetSide, m: int, data: str) -> tuple[list[str], str, list[str]]:
+    """The lines checking side ``tag``'s table, the path sum after it and the rewrites from
+    ``data`` to it."""
+    t = side.truth
+    assert t is not None
+    k = len(side.batch)
+    pre = [".norm", *([f".perm {t.path}"] if t.path else [])] if k else side.steps
+    run, tab = f"run{k}{tag}", f"tab{tag}"
+    rows = [(v, _var_mask(v, t.free), 1) for v in t.free]
+    rows += [(v, i, 2) for i, v in enumerate(t.unk)]
+    full = hex((1 << (1 << len(t.free))) - 1)
+
+    def chain(name: str, blocks: Sequence[tuple[list[str], _MaskSum]]) -> list[str]:
+        states = [f"def {name}{i} : MS := {s.text()}" for i, (_t, s) in enumerate(blocks)]
+        items = (f"([{', '.join(ts)}], {name}{i})" for i, (ts, _s) in enumerate(blocks))
+        return [*states, f"def {name} : List (List MStep × MS) := [{', '.join(items)}]"]
+
+    args = f"{m} {full} {t.free} {t.unk} {tab} elim{tag} goal{tag} cut{tag} {run}"
+    lines = [
+        f"def steps{k}{tag} : List Step := [{', '.join(pre)}]",
+        "",
+        CHAIN_OPTION,
+        f"run_chain {run} {m} steps{k}{tag} {data} {RUN_BLOCK}",
+        "",
+        f"def {tab} : RenT := {_tree(sorted(rows))}",
+        f"def cut{tag} : List F2 := {t.cons}",
+        *chain(f"elim{tag}", t.blocks),
+        *chain(f"goal{tag}", t.target),
+        "",
+        f"theorem {tab}_ok : truthOK {args} = true := by decide +kernel",
+        f"theorem {tab}_len : nfac elim{tag} = {t.pairs} := by decide +kernel",
+        "",
+    ]
+    rewrites = [
+        f"run_sound {m} (by norm_num) steps{k}{tag} {data} _ _ {run}_ok, {run}_eq",
+        f"truth_sound {args.replace(' ', ' _ ', 1)} _ {tab}_ok, {tab}_len",
+    ]
+    return lines, f"({{ path := [], phase := [], cons := cut{tag}, rows := [] }} : Data)", rewrites
 
 
 def _start(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]:
@@ -2151,8 +2484,26 @@ def net_body(
         if zero is None:
             raise
         return _zero_body(left, right, name, phases, coefs, zero)
+    truths: list[_Truth | None] = [None, None]
+    if batch and parity is None:
+        truths = _truths(left, (raw_l, raw_r), (red_l, red_r), boolean)
+        new_l, new_r = (
+            raw if t is None else _after_truth(raw, t)
+            for raw, t in zip((raw_l, raw_r), truths, strict=True)
+        )
+        if all(truths):
+            raw_l, raw_r = red_l, red_r = new_l, new_r
+            boolean, steps_l, steps_r = False, [], []
+        elif any(truths):
+            try:
+                plan = _plan(new_l, new_r, m, support=True, ends=_ends(left, raw_l.boundary))
+                raw_l, raw_r = new_l, new_r
+                red_l, red_r, _order, boolean, m, steps_l, steps_r = plan
+            except (PathSumUnsupported, _LiftRaises):
+                truths = [None, None]
     side_l, _ = _net_side(left, m, phases, 1 << 16, coefs, prefer=prefer)
     side_r, _ = _net_side(right, m, phases, 1 << 17, coefs)
+    side_l.truth, side_r.truth = truths
     if [side_l.k_of[i] for i in range(side_l.boundary)] != [
         side_r.k_of[i] for i in range(side_r.boundary)
     ]:
@@ -2161,10 +2512,10 @@ def net_body(
     tab_l, d_l, pin_l = _batched("L", side_l, m)
     tab_r, d_r, pin_r = _batched("R", side_r, m)
     for side, raw, steps in ((side_l, raw_l, steps_l), (side_r, raw_r, steps_r)):
-        if side.batch:
+        if side.summed_at_once:
             side.steps = [".norm", *([f".perm {sorted(raw.path)}"] if raw.path else [])]
         side.steps += steps
-    b_l, b_r = (2 ** sum(len(ys) for ys, _e in side.batch) for side in (side_l, side_r))
+    b_l, b_r = (2**side.summed_at_once for side in (side_l, side_r))
     f_l, f_r = _fac_model(side_l.steps, m), _fac_model(side_r.steps, m)
     if parity is None:
         k_l, k_r = _const_turn(red_l, m, boolean), _const_turn(red_r, m, boolean)
@@ -2190,8 +2541,8 @@ def net_body(
     bnd = list(range(side_l.bnd_vars))
     c_l = f"({s_l}) * ({_weights_text(side_l)}(rt 2)⁻¹ ^ {side_l.sqrt2_inv})"
     c_r = f"({s_r}) * ({_weights_text(side_r)}(rt 2)⁻¹ ^ {side_r.sqrt2_inv})"
-    c_l = f"({b_l} : ℂ) * ({c_l})" if side_l.batch else c_l
-    c_r = f"({b_r} : ℂ) * ({c_r})" if side_r.batch else c_r
+    c_l = f"({b_l} : ℂ) * ({c_l})" if side_l.summed_at_once else c_l
+    c_r = f"({b_r} : ℂ) * ({c_r})" if side_r.summed_at_once else c_r
     turn_r = "" if parity is not None else f" * om {m} ^ {k_r}"
     lines = [
         *_net_lines("L", side_l, m),

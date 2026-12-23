@@ -6,6 +6,7 @@ import ArchytasZX.PathSumW
 import ArchytasZX.PathSumChain
 import ArchytasZX.PathSumPins
 import ArchytasZX.PathSumHalf
+import ArchytasZX.PathSumTruth
 import ArchytasZX.PathSumTab
 import ArchytasZX.DiagramBridge
 
