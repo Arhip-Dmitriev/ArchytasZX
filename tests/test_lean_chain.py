@@ -17,6 +17,9 @@ families in heap order."""
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping, Sequence
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -468,8 +471,24 @@ def test_a_chain_on_the_open_boundary_exports_through_dropped_spiders() -> None:
     assert "theorem inst : Equal E" in source and "RenT" not in source
 
 
-def test_a_long_chain_instance_is_linked_by_a_tree_relabelling() -> None:
+def test_a_long_chain_instance_is_stated_over_its_diagrams() -> None:
     source = _open_ends(40)
+    final = source[source.rindex("theorem inst :") :]
+    assert "DEqual { E with labs := DBridge.labs0" in final
+    assert "DBridge.chain_diagrams" in final
+    assert "def DL : Diagram" in source and "def DR : Diagram" in source
+    assert source.count(": DBridge.TreeBr ") == 2
+    assert "import ArchytasZX.ChainDiag" in source
+
+
+def test_an_instance_past_the_diagram_size_is_linked_by_a_tree_relabelling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from archytaszx.semantics import lean_chain as C
+
+    monkeypatch.setattr(C, "DIAGRAM_NODES", 10)
+    source = _open_ends(40)
+    assert "DEqual" not in source and "ChainDiag" not in source
     assert "def πT : RenT := .node" in source
     assert "RenT.app_injective πT πU" in source
     assert "prod_perIdx" in source
@@ -497,6 +516,48 @@ def test_a_boundary_spider_is_dropped() -> None:
 def test_lean_proves_the_open_chain(k: int, tmp_path: object) -> None:
     ok, output = L.check(_open_ends(k), f"{tmp_path}/open{k}.lean")
     assert ok, output
+
+
+def _swapped_wires(monkeypatch: pytest.MonkeyPatch) -> str:
+    """The export at 40 copies with the second ends of two wires of the left diagram swapped, its
+    packed wires those of the wrong diagram."""
+    from archytaszx.semantics import lean_chain as C
+
+    lines = C._diagram_lines
+
+    def wrong(
+        tag: str, chain: NetT, fwd: Mapping[int, int], match: Sequence[int], d: Diagram, bound: int
+    ) -> list[str]:
+        ws = [
+            SimpleNamespace(a=w.a, b=w.b, sort_key=w.sort_key)
+            for w in sorted(d.wires, key=lambda w: w.sort_key())
+        ]
+        ws[0].b, ws[1].b = ws[1].b, ws[0].b
+        other = SimpleNamespace(
+            nodes=d.nodes,
+            wires=ws if tag == "L" else d.wires,
+            boundary_outputs=d.boundary_outputs,
+            boundary_inputs=d.boundary_inputs,
+        )
+        return lines(tag, chain, fwd, match, cast(Diagram, other), bound)
+
+    monkeypatch.setattr(C, "_diagram_lines", wrong)
+    return _open_ends(40)
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_refuses_wrong_diagrams_of_a_chain(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: object
+) -> None:
+    source = _open_ends(40)
+    head, tail = source.split("def DL : Diagram", 1)
+    node = tail.replace(", .Z, ", ", .X, ", 1)
+    assert node != tail
+    wires = _swapped_wires(monkeypatch)
+    assert wires != source
+    for i, wrong in enumerate((head + "def DL : Diagram" + node, wires)):
+        ok, output = L.check(wrong, f"{tmp_path}/wrong{i}.lean")
+        assert not ok and "decide" in output, output
 
 
 def test_a_point_past_the_size_limits_takes_the_opaque_export(

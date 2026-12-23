@@ -22,7 +22,9 @@ odd prime), the copy pairs relabelled onto the chain's label scheme, and ``chain
 both families equal at every ``k``. At each checked ``k`` the networks of both sides
 instantiated at ``k`` are written out, matched to the chain networks at ``k`` by a label map
 found by search, and proved equal (``At{k}.inst``) from ``main k`` by ``Equal.mapL2`` and
-permutations checked by ``decide``, with the chain scalars proved equal to the instances'. An
+permutations checked by ``decide``, with the chain scalars proved equal to the instances'; from
+:data:`POWER_COPIES` copies on, over the engine's diagrams (``DEqual``), each checked against its
+chain network by ``DBridge.TreeBr`` (ArchytasZX/ChainDiag.lean). An
 offset induction (induction_offset) takes its copies at ``k = 0`` and offset ``0 .. P - 1``, and
 ``main s k`` gives level ``j`` of the chain at ``k`` the copy ``s + k - 1 - j``, for every ``s``
 and ``k``; the instances are linked at ``s = 0``. Over mixed qubit wire dimensions
@@ -1268,12 +1270,14 @@ def _export_splits(
     sym = bool(base.pre)
     support = any("finalS" in ln for body in bodies for ln in body.lines)
     chained = any(ln.startswith("run_chain ") for body in bodies for ln in body.lines)
+    linked = links()
     lines = [
         "import ArchytasZX.PathSumQuditNet" if qudit else "import ArchytasZX.PathSumNetW",
         *(["import ArchytasZX.PathSumNetAmp"] if base.head or base.tabs else []),
         *(["import ArchytasZX.PathSumSupport"] if ends and support else []),
         *(["import ArchytasZX.PathSumChain"] if ends and chained else []),
         "import ArchytasZX.ChainEnds" if ends else "import ArchytasZX.ChainInduct",
+        *(["import ArchytasZX.ChainDiag"] if any("DBridge." in ln for ln in linked) else []),
         *(["import ArchytasZX"] if sym else []),
         "",
         "/-!",
@@ -1404,7 +1408,7 @@ def _export_splits(
             "    Base.baseEq (fun _ => copyEq _) k",
             "",
         ]
-    lines += [*links(), f"end {ns}", ""]
+    lines += [*linked, f"end {ns}", ""]
     return "\n".join(lines)
 
 
@@ -1714,6 +1718,73 @@ def _shared_relabel(
     return pi, out
 
 
+DIAGRAM_NODES = 10_000
+"""The most nodes of a side whose instance is stated as a diagram."""
+
+
+def _diagram_lines(
+    tag: str, chain: NetT, fwd: Mapping[int, int], match: Sequence[int], d: Diagram, bound: int
+) -> list[str]:
+    """The instance ``d`` as the diagram D{tag}, its nodes and wires in the order of the network
+    C{tag} (``chain``, its labels at those of ``d`` by ``fwd`` and its nodes at the nodes of ``d``
+    by ``match``), the tree t{tag} from the chain's labels to their slots and wires, and br{tag},
+    the bridge between them (``DBridge.TreeBr``), the labels below ``bound``."""
+    from archytaszx.semantics.lean_net import _diagram_def, _pkey, _wire_chunks
+
+    ports = [*d.boundary_outputs, *d.boundary_inputs]
+    nb, m = len(ports), len(d.wires)
+    ids = sorted(d.nodes)
+    sorted_wires = sorted(d.wires, key=lambda w: w.sort_key())
+    wires = [sorted_wires[fwd[x] - nb] for x in chain[1]]
+    at = {x: fwd[x] for x in chain[2]} | {x: nb + q for q, x in enumerate(chain[1])}
+    order = [ids[i] for i in sorted(range(len(ids)), key=match.__getitem__)]
+    width = max([1, *(len(side) for n in d.nodes.values() for side in (n.outputs, n.inputs))])
+
+    def key(r: PortRef) -> int:
+        return _pkey(width, (int(r.node_id), r.direction is Direction.OUTPUT, r.index))
+
+    def port(r: PortRef) -> str:
+        out = "true" if r.direction is Direction.OUTPUT else "false"
+        return f"⟨{int(r.node_id)}, {out}, {r.index}⟩"
+
+    bits = max(
+        [1, *(key(r).bit_length() for r in (*ports, *(p for w in wires for p in (w.a, w.b))))]
+    )
+    slots = 0
+    for r in reversed(ports):
+        slots = (slots << bits) + key(r)
+    packed = int(
+        "0" + "".join(f"{key(w.b):0{bits}b}{key(w.a):0{bits}b}" for w in reversed(wires)), 2
+    )
+    nodes = [
+        f"⟨{int(i)}, {kind}, {dim}, {ph}, {[0] * len(o)}, {[0] * len(ins)}⟩"
+        for i, (kind, o, ins, dim, ph) in zip(order, chain[0], strict=True)
+    ]
+    out = _diagram_def(
+        f"The {'left' if tag == 'L' else 'right'} side's instance.",
+        f"D{tag}",
+        nodes,
+        [f"({port(w.a)}, {port(w.b)})" for w in wires],
+        [port(r) for r in d.boundary_outputs],
+        [port(r) for r in d.boundary_inputs],
+    )
+    if len(nodes) > _COMPILED_NODES:
+        out = [x.replace("\ndef ", "\nnoncomputable def ", 1) for x in out]
+    size, by_chunk = _wire_chunks(tag, width, bits, packed, m)
+    dec = "by decide +kernel"
+    return [
+        *out,
+        f"/-- D{tag}'s boundary, packed. -/\ndef BK{tag} : ℕ := 0x{slots:x}",
+        *by_chunk,
+        f"def t{tag} : RenT := {_tree_text(sorted(at.items()))}",
+        f"theorem br{tag} : DBridge.TreeBr {width} {bits} {size} WS{tag} BK{tag} {nb} {nb} {m}",
+        f"    {bound} C{tag} t{tag} D{tag} :=",
+        f"  ⟨{dec}, {dec}, by decide, by decide, D{tag}_w, {dec}, {dec}, {dec}, {dec}, {dec},",
+        f"    {dec}, {dec}⟩",
+        "",
+    ]
+
+
 def _boundary_spider(net: NetT, base: int) -> tuple[int, int]:
     """The position of a phaseless Z on two legs, one a boundary label and one a summed label,
     among the last ``base`` nodes of ``net``, and that summed label's position."""
@@ -1768,7 +1839,9 @@ def _link_lines(
     over ``EK`` (their labels' digit counts, then ``lvEnv E W C B k``'s); with ``ends`` (the
     tail labels and the identity's dimension index), the ``endsNet`` networks C0L, C0R, their
     top identity dropped (hKL, hKR), then ``spiders`` of each side's boundary spiders
-    (hZL{i}, hZR{i}); ``values_of`` the exact copy scalars of each side."""
+    (hZL{i}, hZR{i}); ``values_of`` the exact copy scalars of each side; from
+    :data:`POWER_COPIES` copies on, sides of at most :data:`DIAGRAM_NODES` nodes have DL, DR as
+    diagrams (_diagram_lines) and inst over them by ``DBridge.chain_diagrams``."""
     from archytaszx.semantics.check import instantiate
 
     sc = _scalars()
@@ -1790,6 +1863,7 @@ def _link_lines(
         treed = lv >= POWER_COPIES and not mixed
         dec = "decide +kernel" if treed else "decide"
         sides: list[tuple[NetT, Mapping[int, int]]] = []
+        drawn: list[tuple[NetT, Mapping[int, int], Sequence[int], Diagram]] = []
         folded = (
             lv >= max(POWER_COPIES, len(copies)) and ratio == 1 and not offset and bool(values_of)
         )
@@ -1858,6 +1932,7 @@ def _link_lines(
                 raise PathSumUnsupported("the chain boundary is not the instance boundary")
             if treed:
                 sides.append((chain, fwd))
+                drawn.append((chain, fwd, match, inst_d))
                 chains.append(_chain_text(chain))
                 continue
             if not mixed:
@@ -1890,7 +1965,10 @@ def _link_lines(
             texts.append((tag, pi, f"⟨[{', '.join(nodes)}], {summed}, {list(range(nb))}⟩"))
             chains.append(_chain_text(chain))
         out += [f"namespace At{k}", ""]
-        if treed:
+        as_diagrams = treed and all(
+            len(c[0]) <= DIAGRAM_NODES and len(c[1]) == len(d.wires) for c, _f, _m, d in drawn
+        )
+        if treed and not as_diagrams:
             pi, nets = _shared_relabel(sides)
             back = sorted((b, a) for a, b in pi)
             out += [
@@ -1981,6 +2059,8 @@ def _link_lines(
                     "",
                 ]
                 chain_k = f"C{tag}.mapL {ren[tag]}"
+            if as_diagrams:
+                continue
             out += [
                 f"theorem link{tag} : ({chain_k}).nodes.Perm D{tag}.nodes ∧",
                 f"    ({chain_k}).int.Perm D{tag}.int ∧ ({chain_k}).bnd.Perm D{tag}.bnd := by",
@@ -2016,7 +2096,9 @@ def _link_lines(
                     )
                 ),
                 *(
-                    [
+                    ["  exact m"]
+                    if as_diagrams
+                    else [
                         "  have h := Equal.mapL E πT.app",
                         f"    (RenT.app_injective πT πU (by {dec}) (by {dec})) (fun _ => hD _ _) m",
                     ]
@@ -2029,14 +2111,21 @@ def _link_lines(
                     ]
                 ),
             ]
+        net_l, net_r = ("CL", "CR") if as_diagrams else ("DL", "DR")
         out += [
             f"/-- Both sides instantiated at `k = {k}` are equal. -/",
             f"theorem instK : Equal {env}",
-            f"    (({base.s_l}) * ∏ i ∈ Finset.range {lv}, {arg('aO')}) DL",
-            f"    (({base.s_r}) * ∏ i ∈ Finset.range {lv}, {arg('aX')}) DR := by",
+            f"    (({base.s_l}) * ∏ i ∈ Finset.range {lv}, {arg('aO')}) {net_l}",
+            f"    (({base.s_r}) * ∏ i ∈ Finset.range {lv}, {arg('aX')}) {net_r} := by",
             *mapped,
-            f"  exact (h.reorderL {env} linkL.1 linkL.2.1 linkL.2.2).reorder {env} linkR.1",
-            "    linkR.2.1 linkR.2.2",
+            *(
+                []
+                if as_diagrams
+                else [
+                    f"  exact (h.reorderL {env} linkL.1 linkL.2.1 linkL.2.2).reorder {env} linkR.1",
+                    "    linkR.2.1 linkR.2.2",
+                ]
+            ),
             "",
         ]
         for (tag, rhs_text, proof, lhs), (a_tab, b_text) in zip(
@@ -2080,8 +2169,25 @@ def _link_lines(
                 *key,
                 "",
             ]
+        doc = f"/-- Both sides instantiated at `k = {k}` are equal, under their own scalars. -/"
+        if as_diagrams:
+            bound = max(len(c[1]) + len(c[2]) for c, _f, _m, _d in drawn)
+            for tag, one in zip("LR", drawn, strict=True):
+                out += _diagram_lines(tag, *one, bound)
+            out += [
+                doc,
+                f"theorem inst : DEqual {{ E with labs := DBridge.labs0 {bound} }}",
+                f"    ({scal[0][1]}) DL ({scal[1][1]}) DR :=",
+                "  DBridge.chain_diagrams (instK.congr_scalar scalL scalR)",
+                "    (fun l => (hD l 0).trans (by first | rfl | simp [E, labDim])) brL brR",
+                "    (by decide +kernel)",
+                "",
+                f"end At{k}",
+                "",
+            ]
+            continue
         out += [
-            f"/-- Both sides instantiated at `k = {k}` are equal, under their own scalars. -/",
+            doc,
             f"theorem inst : Equal {env} ({scal[0][1]}) DL ({scal[1][1]}) DR :=",
             "  instK.congr_scalar scalL scalR",
             "",

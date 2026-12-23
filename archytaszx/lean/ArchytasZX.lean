@@ -113,6 +113,7 @@ import ArchytasZX.CuccSpec
 import ArchytasZX.CuccInst
 import ArchytasZX.ChainFan
 import ArchytasZX.ChainEnds
+import ArchytasZX.ChainDiag
 import ArchytasZX.ChainLink
 import ArchytasZX.ChainEvery
 import ArchytasZX.Periodic

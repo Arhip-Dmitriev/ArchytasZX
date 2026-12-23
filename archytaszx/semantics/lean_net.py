@@ -361,23 +361,14 @@ def _bridge_decls(
     return out
 
 
-def _chunk_bridge(
-    tag: str, plan: tuple[int, int, int, int, int], d: Diagram, off: int, nd: str, bound: int
-) -> list[str]:
-    """The theorem `D{tag}_bd` that `D{tag}`, of dimension index 0 throughout, passes
-    `DBridge.bridgeD` against the network of the nodes ``nd``, by chunks of its nodes and wires
-    (`DBridge.bridgeL`); the labels stay below ``bound``."""
-    width, bits, packed, _b, _table = plan
+def _wire_chunks(tag: str, width: int, bits: int, packed: int, m: int) -> tuple[int, list[str]]:
+    """The chunk size of the ``m`` wires of `D{tag}`, packed as ``packed``, and the chunks'
+    definitions, their list `WS{tag}` and the theorem `D{tag}_w` that they pack the wires
+    (`DBridge.WC`)."""
     dn = f"D{tag}"
-    n, m = len(d.nodes), len(d.wires)
-    ports = [*d.boundary_outputs, *d.boundary_inputs]
-    bk = 0
-    for r in reversed(ports):
-        key = _pkey(width, (int(r.node_id), r.direction is Direction.OUTPUT, r.index))
-        bk = (bk << bits) + key
     size = LIST_CHUNK if m > LIST_SPLIT else max(m, 1)
     spans = [(i, min(size, m - i)) for i in range(0, m, size)]
-    out = [f"/-- {dn}'s boundary, packed. -/\ndef BK{tag} : ℕ := 0x{bk:x}"]
+    out: list[str] = []
     names: list[str] = []
     for c, (i, k) in enumerate(spans):
         part = (packed >> (2 * bits * i)) % (1 << (2 * bits * k))
@@ -398,6 +389,27 @@ def _chunk_bridge(
             f"theorem {dn}_w : DBridge.WC {width} {bits} {size} WS{tag} {m} {dn}.wires := "
             + (f"{dn}_w{len(spans) - 1}" if spans else f"DBridge.WC.nil {width} {bits} {size}")
         ),
+    ]
+    return size, out
+
+
+def _chunk_bridge(
+    tag: str, plan: tuple[int, int, int, int, int], d: Diagram, off: int, nd: str, bound: int
+) -> list[str]:
+    """The theorem `D{tag}_bd` that `D{tag}`, of dimension index 0 throughout, passes
+    `DBridge.bridgeD` against the network of the nodes ``nd``, by chunks of its nodes and wires
+    (`DBridge.bridgeL`); the labels stay below ``bound``."""
+    width, bits, packed, _b, _table = plan
+    dn = f"D{tag}"
+    n, m = len(d.nodes), len(d.wires)
+    ports = [*d.boundary_outputs, *d.boundary_inputs]
+    bk = 0
+    for r in reversed(ports):
+        key = _pkey(width, (int(r.node_id), r.direction is Direction.OUTPUT, r.index))
+        bk = (bk << bits) + key
+    size, by_chunk = _wire_chunks(tag, width, bits, packed, m)
+    out = [f"/-- {dn}'s boundary, packed. -/\ndef BK{tag} : ℕ := 0x{bk:x}", *by_chunk]
+    out += [
         (
             f"/-- Whether a label is at a key of {dn}. -/\ndef {dn}f : ℕ → ℕ → Bool :=\n"
             f"  DBridge.legL {bits} {off} {len(ports)} {m} {size} BK{tag} WS{tag}"
