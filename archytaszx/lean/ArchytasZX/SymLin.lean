@@ -218,6 +218,40 @@ theorem eqF_ok : ∀ f g : LF, eqF f g = true → f = g
   | [], _ :: _, h => absurd h Bool.false_ne_true
   | _ :: _, [], h => absurd h Bool.false_ne_true
 
+/-- Every coefficient is a multiple of `m`. -/
+noncomputable def zeroM (m : ℕ) (f : LF) : Bool :=
+  allK (fun p => Nat.beq (Nat.mod (Int.rec (motive := fun _ => ℕ) (fun n => n)
+    (fun n => Nat.succ n) p.2) m) 0) f
+
+theorem zeroM_ok (m : ℕ) (π : ℕ → ℤ) (f : LF) (h : zeroM m f = true) : (m : ℤ) ∣ lv π f := by
+  simp only [zeroM, allK_eq, List.all_eq_true, Nat.beq_eq] at h
+  induction f with
+  | nil => simp
+  | cons p f ih =>
+    rw [lv_cons]
+    refine dvd_add (Dvd.dvd.mul_right ?_ _) (ih fun q hq => h q (List.mem_cons_of_mem _ hq))
+    have hp := h p List.mem_cons_self
+    rcases p with ⟨x, n | n⟩
+    · exact Int.natCast_dvd_natCast.2 (Nat.dvd_of_mod_eq_zero hp)
+    · rw [Int.negSucc_eq, dvd_neg]
+      exact_mod_cast Nat.dvd_of_mod_eq_zero hp
+
+/-- Equality of forms modulo `m`, exact at `m = 0`. -/
+noncomputable def eqM (m : ℕ) (f g : LF) : Bool :=
+  ifK (Nat.beq m 0) (eqF f g) (zeroM m (mrg f (scl (-1) g)))
+
+theorem eqM_ok (m : ℕ) (f g : LF) (h : eqM m f g = true) (π : ℕ → ℤ) :
+    (m : ℤ) ∣ lv π f - lv π g := by
+  unfold eqM at h
+  rw [ifK_eq] at h
+  cases h0 : Nat.beq m 0
+  · rw [h0, Bool.cond_false] at h
+    have := zeroM_ok m π _ h
+    rwa [lv_mrg, lv_scl, neg_one_mul, ← sub_eq_add_neg] at this
+  · rw [h0, Bool.cond_true] at h
+    rw [eqF_ok _ _ h, sub_self]
+    exact dvd_zero _
+
 /-- A unit. -/
 def unitB : ℤ → Bool
   | .ofNat 1 => true
@@ -567,6 +601,7 @@ structure Cert where
   C : ℕ → LF
   tu : ℕ → LF
   R : ℕ → LF
+  md : ℕ := 0
 
 namespace Cert
 
@@ -610,14 +645,14 @@ noncomputable def zB (c : Cert) (l : ℕ) : Bool :=
   andK (c.inI (c.du l)) (andK (Nat.beq (c.kd (c.du l)) 1)
     (defK c.rk2 (c.rk2 l) l (c.R (c.du l)) false))
 
-/-- The free x-label `u`: its Fourier boxes, its row, the row's vanishing on `C`. -/
+/-- The free x-label `u`: its Fourier boxes, its row, the row's vanishing on `C`, modulo `md`. -/
 noncomputable def uB (c : Cert) (u : ℕ) : Bool :=
   andK (DBridge.incrL ((c.tu u).map (·.1)))
     (andK (allK (fun p => andK (Nat.blt p.1 c.m) (andK (isF (c.nd p.1))
       (anyK (fun q => andK (Nat.beq q.1 u) (beqZ q.2 p.2)) (c.V (c.xe (c.nd p.1)))))) (c.tu u))
-    (andK (eqF (subst (fun i => c.V (c.ze (c.nd i))) (c.tu u)) (c.R u))
+    (andK (eqM c.md (subst (fun i => c.V (c.ze (c.nd i))) (c.tu u)) (c.R u))
     (andK (allK (fun p => andK (Nat.beq (c.kd p.1) 3) (c.inL p.1)) (c.R u))
-      (eqF (subst c.C (c.R u)) []))))
+      (eqM c.md (subst c.C (c.R u)) []))))
 
 /-- The summed label `l`. -/
 noncomputable def labB (c : Cert) (l : ℕ) : Bool :=
@@ -994,9 +1029,9 @@ theorem len_flat {α β : Type} (f : α → List β) : ∀ l : List α,
 theorem uB_ok (u : ℕ) (h : c.uB u = true) :
     ((c.tu u).map (·.1)).Nodup ∧ (∀ p ∈ c.tu u, p.1 < c.m ∧ isF (c.nd p.1) = true ∧
       (u, p.2) ∈ c.V (c.xe (c.nd p.1))) ∧
-    (∀ π, lv (fun i => lv π (c.V (c.ze (c.nd i)))) (c.tu u) = lv π (c.R u)) ∧
+    (∀ π, (c.md : ℤ) ∣ lv (fun i => lv π (c.V (c.ze (c.nd i)))) (c.tu u) - lv π (c.R u)) ∧
     (∀ p ∈ c.R u, c.kd p.1 = 3 ∧ c.inL p.1 = true) ∧
-    ∀ π, lv (fun x => lv π (c.C x)) (c.R u) = 0 := by
+    ∀ π, (c.md : ℤ) ∣ lv (fun x => lv π (c.C x)) (c.R u) := by
   unfold uB at h
   simp only [andK_eq, allK_eq, anyK_eq, beqZ_eq, Bool.and_eq_true, List.all_eq_true, Nat.beq_eq,
     Nat.blt_eq, List.any_eq_true, decide_eq_true_eq] at h
@@ -1004,8 +1039,10 @@ theorem uB_ok (u : ℕ) (h : c.uB u = true) :
   refine ⟨DBridge.incrL_ok _ h1, fun p hp => ?_, fun π => ?_, h4, fun π => ?_⟩
   · obtain ⟨a, b, q, hq, e1, e2⟩ := h2 p hp
     exact ⟨a, b, by rw [← e1, ← e2]; exact hq⟩
-  · rw [← lv_subst, eqF_ok _ _ h3]
-  · rw [← lv_subst, eqF_ok _ _ h5, lv_nil]
+  · have := eqM_ok _ _ _ h3 π
+    rwa [lv_subst] at this
+  · have := eqM_ok _ _ _ h5 π
+    rwa [lv_subst, lv_nil, sub_zero] at this
 
 theorem OK.u (h : c.OK N) (u : ℕ) (hu : u ∈ c.U) : c.uB u = true := by
   obtain ⟨hI, hk⟩ := List.mem_filter.1 hu
@@ -1016,7 +1053,7 @@ theorem OK.u (h : c.OK N) (u : ℕ) (hu : u ∈ c.U) : c.uB u = true := by
   exact (Bool.and_eq_true _ _ ▸ hb).2
 
 /-- Where each label has the value of its form, the phase is the sum of `u * R u`. -/
-theorem OK.phase (h : c.OK N) (d : ℤ) (ν : ℕ → ℤ)
+theorem OK.phase (h : c.OK N) (d : ℤ) (hm : d ∣ (c.md : ℤ)) (ν : ℕ → ℤ)
     (hl : ∀ l, c.inL l = true → d ∣ ν l - c.e1 ν l) :
     d ∣ ((List.range' 0 c.m).map fun i => phn ν (c.nd i)).sum -
       (c.U.map fun u => ν u * lv (c.fz ν) (c.R u)).sum := by
@@ -1072,20 +1109,23 @@ theorem OK.phase (h : c.OK N) (d : ℤ) (ν : ℕ → ℤ)
   set t : ℕ × ℕ × ℤ → ℤ := fun q => q.2.2 * c.fx ν q.2.1 * g q.1
   have hsum := (hp.map t).sum_eq
   rw [hB, hA, flat_sum, flat_sum] at hsum
-  have eB : (c.U.map fun u => ν u * lv (c.fz ν) (c.R u)).sum =
-      (c.U.map fun u => (((c.tu u).map fun p => (p.1, u, p.2)).map t).sum).sum := by
-    congr 1
-    refine List.map_congr_left fun u hu => ?_
+  have eB : d ∣ (c.U.map fun u => (((c.tu u).map fun p => (p.1, u, p.2)).map t).sum).sum -
+      (c.U.map fun u => ν u * lv (c.fz ν) (c.R u)).sum := by
+    refine sum_dvd d _ _ _ fun u hu => ?_
     have hk : c.kd u = 1 := by simpa using (List.mem_filter.1 hu).2
-    rw [← (uB_ok u (h.u u hu)).2.2.1 (c.fz ν)]
-    generalize c.tu u = L
-    induction L with
-    | nil => simp
-    | cons p L ih =>
-      rw [lv_cons, mul_add, ih]
-      simp only [List.map_cons, List.sum_cons, t, fx, hk, ite_true, g]
-      ring
-  rw [eB, hsum]
+    have e : (((c.tu u).map fun p => (p.1, u, p.2)).map t).sum = ν u * lv g (c.tu u) := by
+      generalize c.tu u = L
+      induction L with
+      | nil => simp
+      | cons p L ih =>
+        rw [lv_cons, mul_add, ← ih]
+        simp only [List.map_cons, List.sum_cons, t, fx, hk, ite_true, g]
+        ring
+    rw [e, ← mul_sub]
+    exact (hm.trans ((uB_ok u (h.u u hu)).2.2.1 (c.fz ν))).mul_left _
+  rw [hsum] at eB
+  refine (dvd_iff_dvd_of_dvd_sub ?_).2 eB
+  rw [sub_sub_sub_cancel_right]
   refine sum_dvd d _ _ _ fun i hi => ?_
   have hi : i < c.m := by simpa using hi
   have hn := h.nodeOK ν i hi
@@ -1112,14 +1152,17 @@ theorem OK.phase (h : c.OK N) (d : ℤ) (ν : ℕ → ℤ)
 
 /-- The rows of the free x-labels hold where the free z-labels and the boundary have the values
 of their forms over the boundary. -/
-theorem OK.second (h : c.OK N) (d : ℤ) (ν : ℕ → ℤ) :
+theorem OK.second (h : c.OK N) (d : ℤ) (hm : d ∣ (c.md : ℤ)) (ν : ℕ → ℤ) :
     (∀ u ∈ c.U, d ∣ lv (c.fz ν) (c.R u)) ↔
       ∀ l, c.inL l = true → c.kd l = 3 → d ∣ ν l - lv (c.fb ν) (c.C l) := by
-  have hR : ∀ u ∈ c.U, lv (fun l => ν l - lv (c.fb ν) (c.C l)) (c.R u) = lv (c.fz ν) (c.R u) := by
+  have hR : ∀ u ∈ c.U,
+      d ∣ lv (fun l => ν l - lv (c.fb ν) (c.C l)) (c.R u) - lv (c.fz ν) (c.R u) := by
     intro u hu
     obtain ⟨-, -, -, h1, h2⟩ := uB_ok u (h.u u hu)
-    rw [lv_sub, h2, sub_zero]
-    exact lv_congr _ _ _ fun p hp => by simp [fz, (h1 p hp).1]
+    have e : lv ν (c.R u) = lv (c.fz ν) (c.R u) :=
+      lv_congr _ _ _ fun p hp => by simp [fz, (h1 p hp).1]
+    rw [lv_sub, e, sub_sub_cancel_left, dvd_neg]
+    exact hm.trans (h2 (c.fb ν))
   constructor
   · intro hu
     have := solve d (fun l => ν l - lv (c.fb ν) (c.C l)) (fun l => c.inL l = true ∧ c.kd l = 3)
@@ -1132,7 +1175,8 @@ theorem OK.second (h : c.OK N) (d : ℤ) (ν : ℕ → ℤ) :
           Nat.blt_eq] at hz
         have hU : c.du l ∈ c.U := List.mem_filter.2 ⟨(mem_I _).2 hz.1, by simpa using hz.2.1⟩
         obtain ⟨-, -, -, h1, -⟩ := uB_ok _ (h.u _ hU)
-        exact ⟨c.R (c.du l), fun p hp => (h1 p hp).symm, by rw [hR _ hU]; exact hu _ hU, hz.2.2⟩
+        exact ⟨c.R (c.du l), fun p hp => (h1 p hp).symm,
+          (dvd_iff_dvd_of_dvd_sub (hR _ hU)).2 (hu _ hU), hz.2.2⟩
       rcases c.inL_cases l hl.1 with hb | hb
       · have hb' := allR_ok _ _ _ h.bn l (Nat.zero_le _) (by omega)
         simp only [bndB, andK_eq, orK_eq, Bool.and_eq_true, Bool.or_eq_true] at hb'
@@ -1143,7 +1187,7 @@ theorem OK.second (h : c.OK N) (d : ℤ) (ν : ℕ → ℤ) :
         simp only [labB, hl.2, ifK_eq, andK_eq] at hb'
         exact .inr (key (Bool.and_eq_true _ _ ▸ hb').2)
   · intro hl u hu
-    rw [← hR u hu]
+    refine (dvd_iff_dvd_of_dvd_sub (hR u hu)).1 ?_
     exact lv_dvd _ _ _ fun p hp => hl _ ((uB_ok u (h.u u hu)).2.2.2.1 p hp).2
       ((uB_ok u (h.u u hu)).2.2.2.1 p hp).1
 
@@ -1173,7 +1217,8 @@ theorem emod_val (d : ℕ) (hd : 0 < d) (z : ℤ) :
 
 /-- The sum over the solved labels: the character of `∑ u * R u`. -/
 theorem OK.sumS (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d)
-    (hP : ∀ k, E.phase 0 k = 0) (hL : ∀ l, labDim E l = d) (τ : ℕ → ℕ)
+    (hP : ∀ k, E.phase 0 k = 0) (hL : ∀ l, labDim E l = d) (hm : (d : ℤ) ∣ (c.md : ℤ))
+    (τ : ℕ → ℕ)
     (hτ : ∀ l, c.inL l = true → l ∉ c.S → τ l < d) :
     sumOver (labDim E) c.S (prodVal E N.nodes) τ =
       rt d ^ nsum (fun i => pw (c.nd i)) c.m 0 * (rt d)⁻¹ ^ nsum (fun i => qw (c.nd i)) c.m 0 *
@@ -1241,7 +1286,7 @@ theorem OK.sumS (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
     rw [ite_eq_left_of_eq_true _ _ (eq_true hall), mul_one]
     congr 1
     refine om_dvd d hd _ _ ?_
-    have := h.phase d (fun x => (τ0 x : ℤ)) h0f
+    have := h.phase d hm (fun x => (τ0 x : ℤ)) h0f
     rw [(hfree τ0 h0).2.1] at this
     convert this using 3
     refine List.map_congr_left fun u hu => ?_
@@ -1268,8 +1313,8 @@ theorem OK.sumS (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
 
 /-- The network's entry: a power of `√d` where the boundary equations hold, else zero. -/
 theorem OK.eval (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d)
-    (hP : ∀ k, E.phase 0 k = 0) (hL : ∀ l, labDim E l = d) (σ : ℕ → ℕ) (hσ : InRange E N.bnd σ)
-    [Decidable (c.BC d σ)] :
+    (hP : ∀ k, E.phase 0 k = 0) (hL : ∀ l, labDim E l = d) (hm : (d : ℤ) ∣ (c.md : ℤ))
+    (σ : ℕ → ℕ) (hσ : InRange E N.bnd σ) [Decidable (c.BC d σ)] :
     eval E N σ = rt d ^ nsum (fun i => pw (c.nd i)) c.m 0 *
       (rt d)⁻¹ ^ nsum (fun i => qw (c.nd i)) c.m 0 *
         if c.BC d σ then (d : ℂ) ^ c.U.length else 0 := by
@@ -1297,7 +1342,7 @@ theorem OK.eval (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
     rw [zpow_zero, one_mul] at this
     rw [← this, mul_sumOver]
     refine sumOver_congr _ _ _ _ _ fun τ' h3 h4 => ?_
-    rw [h.sumS E d hd hE hP hL τ' fun l hl hs => ?_]
+    rw [h.sumS E d hd hE hP hL hm τ' fun l hl hs => ?_]
     · rw [add_zero]
       have : c.fz (fun x => (τ' x : ℤ)) = c.fz fun x => (τ x : ℤ) := by
         funext k; unfold fz
@@ -1342,7 +1387,7 @@ theorem OK.eval (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
     have h0 : ∀ x ∉ c.Z, τ0 x = σ x := fun x hx => by simp [hτ0, hx]
     rw [sumOver_at (labDim E) c.Z hZn _ σ τ0 h0 fun l hl => by
       rw [hL]; simpa [hτ0, hl] using (emod_val d hd (f l)).1]
-    · refine ite_eq_left_of_eq_true _ _ (eq_true ((h.second d _).2 fun l hl hk => ?_))
+    · refine ite_eq_left_of_eq_true _ _ (eq_true ((h.second d hm _).2 fun l hl hk => ?_))
       rw [hfb τ0 h0]
       by_cases hz : l ∈ c.Z
       · simpa [hτ0, hz] using (emod_val d hd (f l)).2
@@ -1354,7 +1399,7 @@ theorem OK.eval (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
       have hu : ∀ u ∈ c.U, (d : ℤ) ∣ lv (c.fz fun x => (τ x : ℤ)) (c.R u) := by
         by_contra hc; exact hne (ite_eq_right_of_eq_false _ _ (eq_false hc))
       obtain ⟨hlI, hk⟩ := (mem_Z l).1 hl
-      have h3 := (h.second d _).1 hu l ((inL_iff l).2 (.inr hlI)) hk
+      have h3 := (h.second d hm _).1 hu l ((inL_iff l).2 (.inr hlI)) hk
       rw [hfb τ h1] at h3
       have h4 := emod_val d hd (f l)
       have h5 : (d : ℤ) ∣ (τ l : ℤ) - ((f l % d).toNat : ℕ) := by
@@ -1367,7 +1412,7 @@ theorem OK.eval (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
   · rw [ite_eq_right_of_eq_false _ _ (eq_false hB)]
     refine (sumOver_congr _ _ _ _ _ fun τ h1 h2 => ?_).trans (sumOver_zero (labDim E) c.Z σ)
     refine ite_eq_right_of_eq_false _ _ (eq_false fun hu => hB (hBC τ h1 ?_))
-    exact fun l hl hk => (h.second d _).1 hu l hl hk
+    exact fun l hl hk => (h.second d hm _).1 hu l hl hk
 
 theorem U_length : c.U.length = nsum c.cU c.W c.off := by
   rw [nsum_eq]
@@ -1417,8 +1462,9 @@ theorem Cert.ok_net (c : Cert) {p q r u : ℕ} (le : Nat.ble c.nb c.off = true)
 
 /-- Two certified networks with the same boundary equations are equal up to their powers of
 `√d`. -/
-theorem equal_lin (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d) (hP : ∀ k, E.phase 0 k = 0)
-    (hL : ∀ l, labDim E l = d) (c0 c1 : Cert) (N0 N1 : Net) (h0 : c0.OK N0) (h1 : c1.OK N1)
+theorem equal_linM (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d) (hP : ∀ k, E.phase 0 k = 0)
+    (hL : ∀ l, labDim E l = d) (c0 c1 : Cert) (N0 N1 : Net) (hm0 : (d : ℤ) ∣ (c0.md : ℤ))
+    (hm1 : (d : ℤ) ∣ (c1.md : ℤ)) (h0 : c0.OK N0) (h1 : c1.OK N1)
     (hn : c0.nb = c1.nb) (hC : allR (fun l => eqF (c0.C l) (c1.C l)) c0.nb 0 = true)
     (p0 q0 u0 p1 q1 u1 : ℕ) (hp0 : nsum (fun i => pw (c0.nd i)) c0.m 0 = p0)
     (hq0 : nsum (fun i => qw (c0.nd i)) c0.m 0 = q0) (hu0 : nsum c0.cU c0.W c0.off = u0)
@@ -1436,7 +1482,7 @@ theorem equal_lin (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d) (hP : ∀
     rw [eqF_ok _ _ (allR_ok _ _ _ hC l (Nat.zero_le _) (by omega))]
     unfold Cert.fb
     rw [hn]
-  rw [h0.eval E d hd hE hP hL σ hσ, h1.eval E d hd hE hP hL σ (hb ▸ hσ), Cert.U_length,
+  rw [h0.eval E d hd hE hP hL hm0 σ hσ, h1.eval E d hd hE hP hL hm1 σ (hb ▸ hσ), Cert.U_length,
     Cert.U_length, hp0, hq0, hu0, hp1, hq1, hu1, hs0, hs1]
   by_cases h : c0.BC d σ
   · rw [ite_eq_left_of_eq_true _ _ (eq_true h), ite_eq_left_of_eq_true _ _ (eq_true (hBC.1 h))]
@@ -1457,6 +1503,20 @@ theorem equal_lin (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d) (hP : ∀
   · rw [ite_eq_right_of_eq_false _ _ (eq_false h),
       ite_eq_right_of_eq_false _ _ (eq_false fun h' => h (hBC.2 h'))]
     ring
+
+/-- `equal_linM` for certificates over the integers. -/
+theorem equal_lin (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d) (hP : ∀ k, E.phase 0 k = 0)
+    (hL : ∀ l, labDim E l = d) (c0 c1 : Cert) (N0 N1 : Net) (h0 : c0.OK N0) (h1 : c1.OK N1)
+    (hn : c0.nb = c1.nb) (hC : allR (fun l => eqF (c0.C l) (c1.C l)) c0.nb 0 = true)
+    (p0 q0 u0 p1 q1 u1 : ℕ) (hp0 : nsum (fun i => pw (c0.nd i)) c0.m 0 = p0)
+    (hq0 : nsum (fun i => qw (c0.nd i)) c0.m 0 = q0) (hu0 : nsum c0.cU c0.W c0.off = u0)
+    (hp1 : nsum (fun i => pw (c1.nd i)) c1.m 0 = p1)
+    (hq1 : nsum (fun i => qw (c1.nd i)) c1.m 0 = q1) (hu1 : nsum c1.cU c1.W c1.off = u1)
+    (s0 s1 : ℂ) (a0 a1 : ℕ) (hs0 : s0 = rt d ^ a0) (hs1 : s1 = rt d ^ a1)
+    (hs : a0 + p0 + 2 * u0 + q1 = a1 + p1 + 2 * u1 + q0) (z0 : c0.md = 0 := by rfl)
+    (z1 : c1.md = 0 := by rfl) : Equal E s0 N0 s1 N1 :=
+  equal_linM E d hd hE hP hL c0 c1 N0 N1 (by simp [z0]) (by simp [z1]) h0 h1 hn hC p0 q0 u0 p1 q1 u1
+    hp0 hq0 hu0 hp1 hq1 hu1 s0 s1 a0 a1 hs0 hs1 hs
 
 /-- The equality of two networks from the one with both scalars times one power `d ^ b`. -/
 theorem equal_lin_div (E : Env) (d b : ℕ) (hd : 0 < d) {N0 N1 : Net} (s0 s1 t0 t1 : ℂ)

@@ -24,6 +24,7 @@ from archytaszx.semantics.lean_lin import (
     _LONG_RE,
     LIN_RUN,
     LIN_WORK,
+    _combine,
     _exponent,
     _runs,
     _scaled,
@@ -51,6 +52,17 @@ def test_different_boundary_equations_have_no_certificate() -> None:
     assert lin_certs([boxes, (four, (2, 3, 4), (0, 1))]) is None
 
 
+def test_equations_that_agree_modulo_the_dimension_only() -> None:
+    boxes = ([("F", (2,), (0,), 0, 0), ("F", (1,), (2,), 0, 0)], (2,), (0, 1))
+    four = [("F", (y,), (x,), 0, 0) for x, y in ((0, 2), (2, 3), (3, 4), (4, 1))]
+    nets = [boxes, (four, (2, 3, 4), (0, 1))]
+    certs = lin_certs(nets, 2)
+    assert certs is not None
+    assert [c.mod for c in certs] == [2, 2]
+    assert all(c in (0, -1) for f in certs[0].rows.values() for c in f.values())
+    assert lin_certs(nets, 3) is None
+
+
 def test_tied_boundary_labels_are_certified_behind_fourier_boxes() -> None:
     whole = ([("Z", (0, 1), (2,), 0, 0)], (), (0, 1, 2))
     split = ([("Z", (0, 5), (2,), 0, 0), ("Z", (1,), (5,), 0, 0)], (5,), (0, 1, 2))
@@ -72,6 +84,13 @@ def test_different_ties_have_no_certificate() -> None:
     part = ([("Z", (0,), (2,), 0, 0), ("X", (1,), (), 0, 0)], (), (0, 1, 2))
     assert lin_certs([whole, other]) is None
     assert lin_certs([whole, part]) is None
+
+
+def test_forms_are_reduced_to_least_absolute_values() -> None:
+    parts = [(1, {0: 5, 1: 4, 2: -2}), (2, {0: 1, 1: 1})]
+    assert _combine(parts) == {0: 7, 1: 6, 2: -2}
+    assert _combine(parts, 4) == {0: -1, 1: -2, 2: -2}
+    assert _combine(parts, 3) == {0: 1, 2: 1}
 
 
 def _export(
@@ -170,3 +189,27 @@ def test_a_proof_of_several_steps_goes_by_linear_forms_first(
     assert "equal_lin" in _export(tmp_path, 2, "iceberg_family/encoding", 3)
     monkeypatch.setattr(lean_net, "STEPS_LIN_MIN", 33)
     assert "equal_lin" not in _export(tmp_path, 2, "iceberg_family/encoding", 3)
+
+
+def test_a_code_over_two_levels_goes_by_forms_modulo_two(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "equal_linM" not in _export(tmp_path, 2, "steane_code/encoding", 1)
+    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+    assert "equal_linM" in _export(tmp_path, 2, "steane_code/encoding", 1)
+
+
+@pytest.mark.skipif(
+    not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
+    reason="the ArchytasZX Lean project has no Mathlib",
+)
+def test_lean_checks_forms_modulo_two_and_rejects_another_modulus(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+    source = _export(tmp_path, 2, "steane_code/encoding", 1)
+    ok, output = check(source, f"{tmp_path}/good.lean")
+    assert ok, output
+    for m in (0, 3):
+        ok, _ = check(source.replace("mkCertM 2 ", f"mkCertM {m} "), f"{tmp_path}/bad.lean")
+        assert not ok, m

@@ -31,7 +31,8 @@ _LONG_RE = re.compile(r"\A((?:/--(?:(?!-/).)*-/\s*)?)def (?=D\w*[nw]_\d+ : List 
 """The chunk definition of a diagram's node or wire list, up to its name."""
 
 LIN_MIN = 512
-"""Pairs of networks with at least this many nodes together are tried by linear forms."""
+"""Pairs of networks with at least this many nodes together are tried by linear forms, and by
+linear forms modulo a literal dimension."""
 LIN_RUN = 1024
 """Nodes or labels per checked theorem."""
 LIN_WORK = 16384
@@ -46,7 +47,8 @@ EXP_THRESHOLD = 256
 class LinNet:
     """A network's certificate: label kinds, ranks, defining nodes and forms; rows of the free
     x-labels; ranks, rows and boundary forms of the free z-labels; ``core`` the nodes and the
-    number of summed labels of the network behind two Fourier boxes at each boundary label."""
+    number of summed labels of the network behind two Fourier boxes at each boundary label; the
+    rows and boundary forms hold modulo ``mod`` when it is not 0."""
 
     nodes: Sequence[tuple[Any, ...]]
     nb: int
@@ -62,6 +64,7 @@ class LinNet:
     du: dict[int, int] = field(default_factory=dict)
     ends: dict[int, Form] = field(default_factory=dict)
     core: tuple[Sequence[tuple[Any, ...]], int] | None = None
+    mod: int = 0
 
 
 def _types(nodes: Sequence[tuple[Any, ...]], nb: int) -> dict[int, bool] | None:
@@ -91,17 +94,23 @@ def _types(nodes: Sequence[tuple[Any, ...]], nb: int) -> dict[int, bool] | None:
     return ty if all(x in ty for x in at) else None
 
 
-def _combine(parts: Iterable[tuple[int, Form]]) -> Form:
+def _combine(parts: Iterable[tuple[int, Form]], mod: int = 0) -> Form:
+    """The sum of the forms times their coefficients, reduced to least absolute values modulo
+    ``mod`` when it is not 0."""
     out: Counter[int] = Counter()
     for c, f in parts:
         for x, a in f.items():
             out[x] += c * a
+    if mod:
+        half = mod // 2
+        return {x: (a + half) % mod - half for x, a in out.items() if a % mod}
     return {x: a for x, a in out.items() if a}
 
 
 def _propagate(
     rows: Sequence[Sequence[tuple[int, int]]],
     seeds: Iterable[int],
+    mod: int = 0,
 ) -> tuple[dict[int, Form], dict[int, int], dict[int, int], list[int]]:
     """Forms, ranks and defining rows of the labels of ``rows`` (labels with coefficients, each
     row zero) by solving a row for its last unknown label with a unit coefficient, the first
@@ -135,7 +144,7 @@ def _propagate(
                 continue
             x, c = open_[0]
             by[x] = i
-            put(x, _combine((-c * a, form[y]) for y, a in rows[i] if y != x))
+            put(x, _combine(((-c * a, form[y]) for y, a in rows[i] if y != x), mod))
 
     drain()
     for x in seeds:
@@ -146,8 +155,8 @@ def _propagate(
     return form, rank, by, free
 
 
-def _vanish(row: Iterable[tuple[int, int]], form: dict[int, Form]) -> bool:
-    return not _combine((c, form[x]) for x, c in row)
+def _vanish(row: Iterable[tuple[int, int]], form: dict[int, Form], mod: int = 0) -> bool:
+    return not _combine(((c, form[x]) for x, c in row), mod)
 
 
 def _first(nodes: Sequence[tuple[Any, ...]], nb: int, off: int, width: int) -> LinNet | None:
@@ -191,13 +200,13 @@ def _first(nodes: Sequence[tuple[Any, ...]], nb: int, off: int, width: int) -> L
 
 
 def _second(net: LinNet, seeds: Iterable[int]) -> list[int] | None:
-    """Solves the rows of ``net`` from the boundary labels ``seeds``; the free boundary labels, or
-    None when a row is left over."""
+    """Solves the rows of ``net`` modulo its ``mod`` from the boundary labels ``seeds``; the free
+    boundary labels, or None when a row is left over."""
     keys = sorted(net.rows)
     rows = [sorted(net.rows[u].items()) for u in keys]
     inner = [x for x in range(net.off, net.off + net.width) if net.kd[x] == 3]
-    form, rank, by, free = _propagate(rows, [*seeds, *range(net.nb), *inner])
-    if any(x >= net.nb for x in free) or not all(_vanish(r, form) for r in rows):
+    form, rank, by, free = _propagate(rows, [*seeds, *range(net.nb), *inner], net.mod)
+    if any(x >= net.nb for x in free) or not all(_vanish(r, form, net.mod) for r in rows):
         return None
     net.ends, net.rk2 = form, rank
     net.du = {x: keys[i] for x, i in by.items()}
@@ -220,9 +229,10 @@ def _boxed(nodes: Sequence[tuple[Any, ...]], nb: int, top: int) -> list[tuple[An
 
 def lin_certs(
     nets: Sequence[tuple[Sequence[tuple[Any, ...]], Sequence[int], Sequence[int]]],
+    mod: int = 0,
 ) -> tuple[LinNet, LinNet] | None:
     """The certificates of two networks (nodes, summed and boundary labels) with the same boundary
-    equations, or None."""
+    equations, tried over the integers and then modulo ``mod`` when it is not 0, or None."""
     parts = []
     for nodes, summed, bnd in nets:
         nb = len(bnd)
@@ -239,23 +249,30 @@ def lin_certs(
         parts.append((nodes, nb, off, len(summed)))
     if parts[0][1] != parts[1][1]:
         return None
-    found = _solved([_first(*p) for p in parts])
+    plain = [_first(*p) for p in parts]
+    found = _solved(plain)
     if found is not None:
         return found
-    found = _solved(
-        [_first(_boxed(p, nb, off + w), nb, off, w + 2 * nb) for p, nb, off, w in parts]
-    )
-    if found is not None:
-        for net, (nodes, _, _, w) in zip(found, parts, strict=True):
+    boxed = [_first(_boxed(p, nb, off + w), nb, off, w + 2 * nb) for p, nb, off, w in parts]
+    for net, (nodes, _, _, w) in zip(boxed, parts, strict=True):
+        if net is not None:
             net.core = (nodes, w)
+    found = _solved(boxed)
+    if found is None and mod:
+        found = _solved(plain, mod) or _solved(boxed, mod)
     return found
 
 
-def _solved(firsts: Sequence[LinNet | None]) -> tuple[LinNet, LinNet] | None:
-    """The two certificates completed with the same boundary equations, or None."""
+def _solved(firsts: Sequence[LinNet | None], mod: int = 0) -> tuple[LinNet, LinNet] | None:
+    """The two certificates completed with the same boundary equations, modulo ``mod`` when it is
+    not 0, or None."""
     a, b = firsts
     if a is None or b is None:
         return None
+    if mod:
+        for net in (a, b):
+            net.mod = mod
+            net.rows = {u: _combine([(1, f)], mod) for u, f in net.rows.items()}
     for x, y in ((b, a), (a, b)):
         for order in (range(x.nb - 1, -1, -1), range(x.nb)):
             free = _second(x, order)
@@ -418,6 +435,7 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
     for i, (kind, os, is_, *_) in enumerate(net.nodes if net.core is None else net.core[0]):
         nodes += [i, "ZXF".index(kind), len(os), len(is_), *os, *is_]
     m, lc = len(net.nodes), f"LC{t}"
+    make = f"mkCertM {net.mod}" if net.mod else "mkCert"
     sizes = f"{m} {net.nb} {net.off} {net.width}"
     decls = [
         _packed("labs", f"LL{t}", labs),
@@ -429,7 +447,7 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
         decls += [
             (
                 f"/-- The certificate of {name}. -/\nnoncomputable def {lc} : Cert :=\n"
-                f"  mkCert {sizes} LN{t} LL{t} LF{t} LR{t}"
+                f"  {make} {sizes} LN{t} LL{t} LF{t} LR{t}"
             ),
             f"{doc}noncomputable def {name} : Net := {lc}.net",
         ]
@@ -443,7 +461,7 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
             f"{doc}noncomputable def {name} : Net := {lc}.net",
             (
                 f"/-- The tables of {name} behind Fourier boxes. -/\n"
-                f"noncomputable def LK{t} : Cert :=\n  mkCert {sizes} .e LL{t} LF{t} LR{t}"
+                f"noncomputable def LK{t} : Cert :=\n  {make} {sizes} .e LL{t} LF{t} LR{t}"
             ),
             (
                 f"/-- The certificate of {name} behind Fourier boxes. -/\n"
@@ -529,7 +547,8 @@ def lin_source(ex: _SymExport, name: str, least: int | None = None) -> str | Non
     if ex.mults or ex.constraints or ex.common is not None or out.sc.opaques or out.family:
         return None
     least = LIN_MIN if least is None else least
-    if sum(len(n.nodes) for n in pair) < least or ex.a.name == ex.b.name:
+    size = sum(len(n.nodes) for n in pair)
+    if size < least or ex.a.name == ex.b.name:
         return None
     if len(out.dims) != 1 or any(out.labs.values()) or ex.pt[0] or ex.rules[0] is not None:
         return None
@@ -537,7 +556,8 @@ def lin_source(ex: _SymExport, name: str, least: int | None = None) -> str | Non
     k0, k1 = _exponent(ex.m0, d), _exponent(ex.m1, d)
     if k0 is None or k1 is None:
         return None
-    certs = lin_certs([ex.net(n) for n in pair])
+    mod = int(d) if d.is_Integer and d > 1 and size >= LIN_MIN else 0
+    certs = lin_certs([ex.net(n) for n in pair], mod)
     if certs is None:
         return None
     (p0, q0, u0), (p1, q1, u1) = map(_powers, certs)
@@ -591,6 +611,9 @@ def lin_source(ex: _SymExport, name: str, least: int | None = None) -> str | Non
             f"(b0 := {b0}) (c1 := LK{B[1:]}) (b1 := {b1}) (by decide +kernel) "
             f"(by decide +kernel) rfl\n    {c0}_ok {c1}_ok <|\n  "
         )
+    thm, over = "equal_lin", ""
+    if certs[0].mod:
+        thm, over = "equal_linM", " ⟨1, by rfl⟩ ⟨1, by rfl⟩"
     top = max(k0, k1, 2 * shift) // 2 if lit else 0
     power = f"set_option exponentiation.threshold {top} in\n" if top > EXP_THRESHOLD else ""
     decls += [
@@ -598,8 +621,8 @@ def lin_source(ex: _SymExport, name: str, least: int | None = None) -> str | Non
         (
             f"{power}/-- The diagrams are equal for every value of their dimensions and "
             f"phases. -/\ntheorem {name} {ex.bh} :\n    Equal {env} {s0} {A} {s1} {B} :=\n"
-            f"  {lead}equal_lin {env} ({dt}) {pos} rfl (fun _ => rfl)\n"
-            f"    {dims} {c0} {c1} {M0} {M1}\n"
+            f"  {lead}{thm} {env} ({dt}) {pos} rfl (fun _ => rfl)\n"
+            f"    {dims} {c0} {c1} {M0} {M1}{over}\n"
             f"    {c0}_ok {c1}_ok rfl linC\n"
             f"    {p0} {q0} {u0} {p1} {q1} {u1} {c0}_node.pw {c0}_node.qw {c0}_lab.cU\n    "
             f"{c1}_node.pw {c1}_node.qw {c1}_lab.cU\n"

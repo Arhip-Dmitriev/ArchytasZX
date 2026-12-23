@@ -62,6 +62,10 @@ noncomputable def mkCert (m nb off W : ℕ) (nt : Tr Node) (lt : Tr LabE) (ft : 
   tu l := (rt.lk ⟨[], []⟩ l).tu
   R l := (rt.lk ⟨[], []⟩ l).R
 
+/-- `mkCert` with the rows checked modulo `md`. -/
+noncomputable def mkCertM (md m nb off W : ℕ) (nt : Tr Node) (lt : Tr LabE) (ft : Tr FreeE)
+    (rt : Tr RowE) : Cert := { mkCert m nb off W nt lt ft rt with md := md }
+
 /-- `len` fields of `w` bits of `n`, lowest first. -/
 def unpkL (w : ℕ) : ℕ → ℕ → List ℕ
   | 0, _ => []
