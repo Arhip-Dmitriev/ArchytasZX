@@ -30,7 +30,7 @@ Form = dict[int, int]
 _LONG_RE = re.compile(r"\A((?:/--(?:(?!-/).)*-/\s*)?)def (?=D\w*[nw]_\d+ : List )", re.DOTALL)
 """The chunk definition of a diagram's node or wire list, up to its name."""
 
-LIN_MIN = 2048
+LIN_MIN = 512
 """Pairs of networks with at least this many nodes together are tried by linear forms."""
 LIN_RUN = 1024
 """Nodes or labels per checked theorem."""
