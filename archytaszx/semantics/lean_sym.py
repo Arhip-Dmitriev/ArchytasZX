@@ -8420,6 +8420,28 @@ def export_symbolic(
         _clear_caches(memos=True)
 
 
+def export_linear(
+    left: Diagram, right: Diagram, name: str, describe: Callable[[Diagram], str] | None, least: int
+) -> str | None:
+    """The proof by linear forms (:func:`~archytaszx.semantics.lean_lin.lin_source`) of two
+    phase-free diagrams with at least ``least`` nodes together, or None."""
+    from archytaszx.semantics.decide import dimension_floors
+
+    if len(left.nodes) + len(right.nodes) < least:
+        return None
+    if any(x.phase is not None for d in (left, right) for x in d.nodes.values()):
+        return None
+    _clear_caches(memos=True)
+    try:
+        ex = _SymExport(left, right, describe, dimension_floors(left, right))
+        source = lin_source(ex, name, least)
+        return None if source is None else batched(source, 1)
+    except (NetUnsupported, ScalarUnsupported):
+        return None
+    finally:
+        _clear_caches(memos=True)
+
+
 def _joinable(t: Any) -> list[Any] | None:
     """The contraction inferences of ``t``, a tree of transitivity and symmetry over
     contractions and phase-table steps; None for any other tree."""

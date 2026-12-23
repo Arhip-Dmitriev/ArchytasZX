@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import sympy as sp  # type: ignore[import-untyped]
 
-from archytaszx.semantics import lean_lin
+from archytaszx.semantics import lean_lin, lean_net
 from archytaszx.semantics.lean_lin import (
     _LONG_RE,
     LIN_RUN,
@@ -74,11 +74,13 @@ def test_different_ties_have_no_certificate() -> None:
     assert lin_certs([whole, part]) is None
 
 
-def _export(tmp_path: object, d: int) -> str:
-    insts = subject.instances([s for s in subject.catalogue() if s.id == "repetition_code"])
-    inst = next(i for i in insts if i.id == "repetition_code/syndrome")
+def _export(
+    tmp_path: object, d: int, equation: str = "repetition_code/syndrome", n: int = 4
+) -> str:
+    insts = subject.instances([s for s in subject.catalogue() if s.id == equation.split("/")[0]])
+    inst = next(i for i in insts if i.id == equation)
     run = stages.new_run()
-    stages.decide_stage(run, subject.script(inst, 4, d).text)
+    stages.decide_stage(run, subject.script(inst, n, d).text)
     path = Path(f"{tmp_path}/syndrome.lean")
     stages.lean_export_stage(run, path)
     return path.read_text(encoding="utf-8")
@@ -159,3 +161,12 @@ def test_only_list_chunks_of_diagrams_become_long_literals() -> None:
         "/-- A. -/\nlit_def D0n_3 : List DNode := []"
     )
     assert sub("def D0 : Diagram := x") == "def D0 : Diagram := x"
+
+
+def test_a_proof_of_several_steps_goes_by_linear_forms_first(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lean_net, "STEPS_LIN_MIN", 32)
+    assert "equal_lin" in _export(tmp_path, 2, "iceberg_family/encoding", 3)
+    monkeypatch.setattr(lean_net, "STEPS_LIN_MIN", 33)
+    assert "equal_lin" not in _export(tmp_path, 2, "iceberg_family/encoding", 3)

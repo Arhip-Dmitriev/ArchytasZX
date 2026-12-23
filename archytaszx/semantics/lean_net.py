@@ -116,6 +116,10 @@ BRIDGE_MIN = 1024
 """Diagrams of at least this many nodes have their bridge checked in parts."""
 BRIDGE_RUN = 2048
 """Nodes per theorem of a bridge checked in parts."""
+STEPS_LIN_MIN = 32
+"""Proofs of several steps between phase-free diagrams with at least this many nodes together are
+tried by linear forms before their steps are exported."""
+
 BATCH_MIN = 2048
 """Exports of at least this many declarations are written in runs."""
 BATCH_RUN = 200
@@ -8727,6 +8731,17 @@ def export(
             except (NetUnsupported, ScalarUnsupported):
                 return digits
             return sym if diagram_level(sym) else digits
+    elif (
+        original is None
+        and not theorem.assumptions
+        and not theorem.domain
+        and not theorem.variables
+    ):
+        from archytaszx.semantics.lean_sym import export_linear
+
+        linear = export_linear(theorem.lhs, theorem.rhs, name, describe, STEPS_LIN_MIN)
+        if linear is not None:
+            return linear
 
     def run(everything: bool, linked: set[str] | None = None) -> tuple[str, _Export]:
         out = _Export(describe or (lambda d: f"a diagram of {len(d.nodes)} nodes"))
