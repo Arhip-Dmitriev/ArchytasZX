@@ -304,6 +304,8 @@ def mixed_sum(diagram: Diagram) -> PathSum:
         name = node.generator_type.name
         legs = _legs(node_id, node)
         d = _dim(diagram, legs[0][0])
+        if d == 1:
+            continue
         if name == Z_SPIDER.name:
             zs = {kind: var_of[uf.find(("z", node_id, kind))] for kind in _KINDS.get(d, ())}
             if d == 2:

@@ -16,6 +16,7 @@ triangle legs are one variable against their entries."""
 
 from __future__ import annotations
 
+import cmath
 import random
 from fractions import Fraction
 from itertools import product
@@ -314,3 +315,40 @@ def test_decide_reads_a_table_with_one_digit_fixed() -> None:
     for symbolic in (True, False):
         assert decide_equal(_digit_fixed(0), d, use_symbolic=symbolic).claims_equal
         assert decide_equal(_digit_fixed(1), d, use_symbolic=symbolic).claims_unequal
+
+
+def _qudit(
+    phase: dict[Any, int],
+    constraint: dict[Any, int],
+    path: set[int],
+    atoms: list[Any] | None = None,
+) -> P.QuditPathSum:
+    """A sum on Z_3 over ``path`` with one constraint, variable 0 the boundary."""
+    poly = P.ModPoly
+    return P.QuditPathSum(
+        3, (0,), path, poly(3, phase), P.Cyclo.rational(1), [poly(3, constraint)], [], atoms or []
+    )
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        _qudit({}, {((0, 1),): 2, ((1, 1),): 1}, {1}),
+        _qudit({((1, 1), (2, 1)): 1}, {((0, 1),): 2, ((1, 1),): 1}, {1, 2}),
+        _qudit({((1, 2),): 1}, {((0, 1),): 2, ((1, 1),): 1}, {1}),
+        _qudit({((0, 1), (1, 1)): 1}, {((0, 1),): 2, ((1, 1),): 1}, {1}),
+        _qudit({((1, 1), (2, 1), (3, 1)): 1}, {((0, 1),): 2, ((1, 1),): 1}, {1, 2, 3}),
+    ],
+    ids=["elim", "hh_pivot", "gauss", "hh_constraint", "hh_atom"],
+)
+def test_a_qudit_variable_read_by_a_constraint_is_kept(raw: P.QuditPathSum) -> None:
+    red = P.reduce_qudit(raw)
+    assert P.canonical_qudit(red) is None or not red.path
+    for b in range(3):
+        want = 0j
+        for at in product(range(3), repeat=len(raw.path)):
+            point = {0: b, **dict(zip(sorted(raw.path), at, strict=True))}
+            if not any(c.value(point) for c in raw.constraints):
+                want += cmath.exp(2j * cmath.pi * raw.phase.value(point) / 3)
+        got = P.entry_enumerated_qudit(raw, {0: b}, 3)
+        assert got is not None and abs(got.to_complex() - want) < 1e-9

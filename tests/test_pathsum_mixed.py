@@ -23,7 +23,13 @@ import pytest
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import entry_enumerated, reduce, zero_indicators
 from archytaszx.algebra.phase import Phase, PhaseVector
-from archytaszx.diagram.generators import DIM_SPLITTER, FOURIER_BOX, Z_SPIDER
+from archytaszx.diagram.generators import (
+    DIM_SPLITTER,
+    FOURIER_BOX,
+    X_SPIDER,
+    Z_SPIDER,
+    GeneratorType,
+)
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.repl.commands import Session, run
 from archytaszx.semantics.contract_numeric import contract
@@ -125,3 +131,18 @@ def test_a_digit_whose_indicators_cancel_is_solved_for() -> None:
         assert abs(value.to_complex() - complex(tensor[bits])) < 1e-9
     assert decide_equal(diagram, _through_fourier(Fraction(1, 4))).claims_equal
     assert decide_equal(diagram, _through_fourier(Fraction(1, 3))).claims_unequal
+
+
+@pytest.mark.parametrize("box", [X_SPIDER, FOURIER_BOX])
+def test_a_dimension_one_loop_is_one(box: GeneratorType) -> None:
+    plain, looped = _through_fourier(Fraction(1, 4)), _through_fourier(Fraction(1, 4))
+    n = looped.add_node(box, [Dim(1)], [Dim(1)])
+    looped.add_wire(PortRef(n, Direction.OUTPUT, 0), PortRef(n, Direction.INPUT, 0))
+    tensor = contract(looped).tensor
+    raw = mixed_sum(looped)
+    for bits in product((0, 1), repeat=3):
+        value = entry_enumerated(raw, dict(enumerate(bits)), 8)
+        assert value is not None
+        assert abs(value.to_complex() - complex(tensor[bits])) < 1e-9
+    assert decide_equal(looped, plain).claims_equal
+    assert decide_equal(looped, _through_fourier(Fraction(1, 3))).claims_unequal

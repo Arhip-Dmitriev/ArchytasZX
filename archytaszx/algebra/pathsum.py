@@ -2958,6 +2958,10 @@ class QuditPathSum:
             v for args, _t in self.katoms for a in args for v in a.variables()
         }
 
+    def constraint_vars(self) -> set[int]:
+        """Every variable some constraint reads."""
+        return {v for c in self.constraints for v in c.variables()}
+
     @property
     def is_zero(self) -> bool:
         """Whether the constant is zero or a constraint is a nonzero constant."""
@@ -3015,7 +3019,7 @@ def _q_fold_atoms(ps: QuditPathSum) -> None:
 
 
 def _q_try_elim(ps: QuditPathSum) -> bool:
-    used = ps.phase.variables() | ps.atom_vars()
+    used = ps.phase.variables() | ps.atom_vars() | ps.constraint_vars()
     for y in sorted(ps.path):
         if y not in used:
             ps.path.discard(y)
@@ -3026,8 +3030,7 @@ def _q_try_elim(ps: QuditPathSum) -> bool:
 
 
 def _q_try_hh_pivot(ps: QuditPathSum) -> bool:
-    in_atoms = ps.atom_vars()
-    for y in sorted(ps.path - in_atoms):
+    for y in sorted(ps.path - ps.atom_vars() - ps.constraint_vars()):
         if ps.phase.degree_in(y) != 1:
             continue
         q = ps.phase.coefficient(y, 1)
@@ -3051,7 +3054,7 @@ def _q_try_hh_pivot(ps: QuditPathSum) -> bool:
 
 
 def _q_try_gauss(ps: QuditPathSum) -> bool:
-    for y in sorted(ps.path - ps.atom_vars()):
+    for y in sorted(ps.path - ps.atom_vars() - ps.constraint_vars()):
         if ps.phase.degree_in(y) != 2:
             continue
         sq = ps.phase.coefficient(y, 2)
@@ -3068,7 +3071,7 @@ def _q_try_gauss(ps: QuditPathSum) -> bool:
 
 
 def _q_try_hh_constraint(ps: QuditPathSum) -> bool:
-    for y in sorted(ps.path - ps.atom_vars()):
+    for y in sorted(ps.path - ps.atom_vars() - ps.constraint_vars()):
         if ps.phase.degree_in(y) != 1:
             continue
         q = ps.phase.coefficient(y, 1)
@@ -3094,7 +3097,7 @@ def dft_table(table: Sequence[Cyclo], p: int) -> tuple[Cyclo, ...]:
 def _q_try_fourier(ps: QuditPathSum) -> bool:
     """[Fourier]: y of degree at most one in the phase, y Q, and in one atom f(a y + c), a a
     unit constant: Sum_y omega^(y Q) f(a y + c) = omega^(-Q c / a) f^(Q / a), f^ the DFT of f."""
-    cons_vars = {v for c in ps.constraints for v in c.variables()}
+    cons_vars = ps.constraint_vars()
     kvars = {v for args, _t in ps.katoms for a in args for v in a.variables()}
     for y in sorted(ps.path - cons_vars - kvars):
         if ps.phase.degree_in(y) > 1:
@@ -3126,7 +3129,7 @@ def _q_try_hh_atom(ps: QuditPathSum) -> bool:
     atom: Sum_y omega^(y Q) = p delta(Q), the atom (Q, delta)."""
     p = ps.p
     delta = tuple(Cyclo.rational(1 if t == 0 else 0) for t in range(p))
-    for y in sorted(ps.path - ps.atom_vars()):
+    for y in sorted(ps.path - ps.atom_vars() - ps.constraint_vars()):
         if ps.phase.degree_in(y) != 1:
             continue
         q = ps.phase.coefficient(y, 1)
@@ -3146,7 +3149,7 @@ def _q_try_convolve(ps: QuditPathSum) -> bool:
     x alone (product A, the phase terms absorbed) and at most one atom g(a x + M), a a unit
     constant: Sum_x A(x) g(a x + M) = H(M), H(m) = Sum_v A(v) g(a v + m)."""
     p = ps.p
-    cons_vars = {v for c in ps.constraints for v in c.variables()}
+    cons_vars = ps.constraint_vars()
     kvars = {v for args, _t in ps.katoms for a in args for v in a.variables()}
     for x in sorted(ps.path - cons_vars - kvars):
         mixed = [m for m in ps.phase.terms if any(v == x for v, _e in m) and len(m) > 1]
@@ -3237,7 +3240,7 @@ def _q_try_kfourier(ps: QuditPathSum) -> bool:
     """[Fourier] along one component of a k-ary atom: y of degree at most one in the phase,
     in no constraint or unary atom, in one component a y + c."""
     p = ps.p
-    cons_vars = {v for c in ps.constraints for v in c.variables()}
+    cons_vars = ps.constraint_vars()
     unary = {v for a, _t in ps.atoms for v in a.variables()}
     for y in sorted(ps.path - cons_vars - unary):
         if ps.phase.degree_in(y) > 1:
@@ -3271,7 +3274,7 @@ def _q_try_kconvolve(ps: QuditPathSum) -> bool:
     """[Convolve] along one component of a k-ary atom: x in no constraint, in the phase only
     through terms in x alone, in unary atoms on x alone and in one component a x + M."""
     p = ps.p
-    cons_vars = {v for c in ps.constraints for v in c.variables()}
+    cons_vars = ps.constraint_vars()
     for x in sorted(ps.path - cons_vars):
         if any(any(v == x for v, _e in m) and len(m) > 1 for m in ps.phase.terms):
             continue
@@ -3313,7 +3316,8 @@ def _q_try_kconvolve(ps: QuditPathSum) -> bool:
 def reduce_qudit(ps: QuditPathSum) -> QuditPathSum:
     """``ps`` with [Elim], [HH] on a path pivot (z := -Q'/a), [Gauss], [HH] on a boundary
     constraint, [Fourier], [HH] into an atom and [Convolve] applied to a fixpoint over Z_p, in
-    that order, the lowest variable first; variables in an atom take only the last three."""
+    that order, the lowest variable first; variables in an atom take only the last three, and a
+    variable a constraint reads is never summed."""
     out = ps.copy()
     _q_fold_atoms(out)
     while out.path and not out.is_zero:
@@ -3768,8 +3772,6 @@ def entry_at_qudit(ps: QuditPathSum, values: Mapping[int, int]) -> Cyclo:
     at.constraints = [c.assign(values) for c in at.constraints]
     at.atoms = [(a.assign(values), t) for a, t in at.atoms]
     at.katoms = [(tuple(c.assign(values) for c in a), t) for a, t in at.katoms]
-    if any(c.terms for c in at.constraints):
-        return Cyclo.rational(0)
     at = reduce_qudit(at)
     if at.is_zero:
         return Cyclo.rational(0)
