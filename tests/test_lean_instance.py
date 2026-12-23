@@ -44,6 +44,24 @@ def test_the_family_and_the_instance_are_both_in_the_file(tmp_path: object) -> N
     assert K.diagram_level(source)
 
 
+def test_the_instance_past_the_factor_limit_is_opaque(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    insts = subject.instances([s for s in subject.catalogue() if s.id == "repetition_code"])
+    inst = next(i for i in insts if i.id == "repetition_code/syndrome")
+    run = stages.new_run()
+    stages.decide_stage(run, subject.script(inst, 4, 3).text)
+    path = Path(f"{tmp_path}/syndrome.lean")
+    stages.lean_export_stage(run, path)
+    source = path.read_text(encoding="utf-8")
+    count = len(re.findall(r"^(?:noncomputable )?def N\d+F\d+ : ", source, re.MULTILINE))
+    assert count > 0 and f"namespace {K.OPAQUE_NS}" not in source
+    for limit, opaque in ((count, False), (count - 1, True)):
+        monkeypatch.setattr(K, "CONCRETE_FACTORS", limit)
+        stages.lean_export_stage(run, path)
+        assert (f"namespace {K.OPAQUE_NS}" in path.read_text(encoding="utf-8")) is opaque
+
+
 def _mathlib() -> bool:
     return os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib"))
 

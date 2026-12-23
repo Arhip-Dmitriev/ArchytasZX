@@ -80,6 +80,10 @@ class NetUnsupported(Exception):
     """A theorem or diagram outside the tensor-network export."""
 
 
+class NetTooLarge(NetUnsupported):
+    """A proof over the caller's size limit."""
+
+
 class WorkCap(Exception):
     """A substitution plan whose dense residue leaf entries reached its cap."""
 

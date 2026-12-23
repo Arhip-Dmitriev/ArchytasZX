@@ -2913,11 +2913,14 @@ def _path_sum_export(theorem: Theorem, name: str) -> str | None:
     return found.source if name == "main" else _renamed(found.source, name)
 
 
-def _semantic_pair(x: Diagram, y: Diagram, diagrams: bool = False) -> str | None:
+def _semantic_pair(
+    x: Diagram, y: Diagram, diagrams: bool = False, factors: int | None = None
+) -> str | None:
     """Lean source whose theorem ``main`` proves ``x`` and ``y`` equal over their networks: the
     normaliser of symbolic sums, else the qubit or odd-prime path-sum network proof, else the
     normaliser's pass left out by ``brief``, with
-    ``diagrams`` ending in ``main_diagrams`` over the diagrams; None when none applies."""
+    ``diagrams`` ending in ``main_diagrams`` over the diagrams; None when none applies or the
+    normaliser's proof holds more than ``factors`` factors."""
     from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics.lean_pathsum import export_net, export_qudit_net
 
@@ -2925,7 +2928,7 @@ def _semantic_pair(x: Diagram, y: Diagram, diagrams: bool = False) -> str | None
     if first is not None:
         return first
     builders: tuple[Callable[[], str], ...] = (
-        lambda: lean_sym.export_symbolic(x, y, "main", brief=True),
+        lambda: lean_sym.export_symbolic(x, y, "main", brief=True, factors=factors),
         lambda: export_net(x, y, diagrams=diagrams),
         lambda: export_qudit_net(x, y, diagrams=diagrams),
     )
@@ -2935,11 +2938,13 @@ def _semantic_pair(x: Diagram, y: Diagram, diagrams: bool = False) -> str | None
             return build()
         except lean_sym.Expansion:
             late = True
+        except lean_net.NetTooLarge:
+            return None
         except (lean_net.NetUnsupported, ScalarUnsupported, PathSumError, ValueError):
             continue
     if late:
         try:
-            return lean_sym.export_symbolic(x, y, "main")
+            return lean_sym.export_symbolic(x, y, "main", factors=factors)
         except (lean_net.NetUnsupported, ScalarUnsupported, PathSumError, ValueError):
             pass
     return None
@@ -3045,7 +3050,9 @@ def _lean_restricted(
         return concrete
     if family:
         if semantic and _OPAQUE_AXIOM.search(source):
-            concrete = _chain_export(theorem, text) or _concrete_export(theorem, text)
+            concrete = _chain_export(theorem, text) or _concrete_export(
+                theorem, text, CONCRETE_FACTORS
+            )
             if concrete is not None:
                 return concrete
         source = header(source, f"restricted to {text}: the family theorem, then {_RESTRICTED}")
@@ -3107,11 +3114,15 @@ CONCRETE_NODES = 1 << 13
 """The most nodes of both instantiated sides for which :func:`_concrete_export` writes the
 network proof; its size grows as the square of the node count (about N^2 / 2 bytes)."""
 
+CONCRETE_FACTORS = 14229
+"""The most factors in the stated sums of the normaliser's network proof for which it replaces an
+opaque family export; its Lean time and memory grow about with their number."""
 
-def _concrete_export(theorem: Theorem, text: str) -> str | None:
+
+def _concrete_export(theorem: Theorem, text: str, factors: int | None = None) -> str | None:
     """The network proof of a restricted theorem's :func:`instantiated` sides when they have
-    no free multiplicity and no bang box and at most :data:`CONCRETE_NODES` nodes, with the
-    restriction in its header; else None."""
+    no free multiplicity and no bang box and at most :data:`CONCRETE_NODES` nodes and, by the
+    normaliser, at most ``factors`` factors, with the restriction in its header; else None."""
     lhs, rhs = theorem.lhs, theorem.rhs
     if theorem.variables or lhs.bang_boxes or rhs.bang_boxes:
         if theorem.origin is not None:
@@ -3122,7 +3133,7 @@ def _concrete_export(theorem: Theorem, text: str) -> str | None:
             lhs, rhs = instantiated(theorem)
         except _INDUCTION_ERRORS:
             return None
-    return _concrete_sides(lhs, rhs, text)
+    return _concrete_sides(lhs, rhs, text, factors=factors)
 
 
 CHAIN_NODES = 1 << 8
@@ -3206,7 +3217,11 @@ DOUBLED_NOTE = "over the doubled (CPM) diagrams"
 
 
 def _concrete_sides(
-    lhs: Diagram, rhs: Diagram, text: str, over: str = "over its networks"
+    lhs: Diagram,
+    rhs: Diagram,
+    text: str,
+    over: str = "over its networks",
+    factors: int | None = None,
 ) -> str | None:
     """:func:`_concrete_export` on the instantiated sides ``lhs`` and ``rhs``, ``over`` in the
     header note."""
@@ -3218,7 +3233,7 @@ def _concrete_sides(
         return None
     if _wide_rule(lhs) or _wide_rule(rhs) or _stuck_path_sums(lhs, rhs):
         return None
-    source = _semantic_pair(lhs, rhs, diagrams=True)
+    source = _semantic_pair(lhs, rhs, diagrams=True, factors=factors)
     if source is None:
         return None
     return header(source, f"restricted to {text}: the instantiated pair {over}")

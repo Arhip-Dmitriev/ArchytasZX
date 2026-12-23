@@ -48,6 +48,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_lin import lin_source
 from archytaszx.semantics.lean_net import (
+    NetTooLarge,
     NetUnsupported,
     _Export,
     _join,
@@ -4475,6 +4476,39 @@ def tr_steps(
     return out, norms
 
 
+def step_factors(
+    fl: Sequence[int],
+    dt: Callable[[int], DMon],
+    pt: Callable[[int], Sequence[tuple[int, CMon]]],
+    labs: dict[int, int],
+    nodes: Sequence[tuple[str, Sequence[int], Sequence[int], int, int]],
+    internal: Sequence[int],
+    limit: int,
+    memo: StepMemo,
+) -> int:
+    """The distinct factors in the expressions of :func:`tr_steps` at every ``BLOCK_MAX``-th
+    node, counted up to the first count over ``limit``, a step of ``BLOCK_TERMS`` terms or a
+    step without expression."""
+    opens = _first_met(nodes, internal)
+    b = _ONE_EX
+    seen: set[Fac] = set()
+    for k in range(len(nodes) - 1, -1, -1):
+        a = tr_node(dt, pt, OFF + k, *nodes[k])
+        if a is None or len(a) * len(b) >= BLOCK_TERMS:
+            break
+        first = tuple((lab, lab_dm(dt, labs, lab)) for lab in opens.get(k, ()))
+        got = _tr_step(fl, a, first, b, memo)
+        if got is None:
+            break
+        b = got[0]
+        if k % BLOCK_MAX == 0:
+            for t in b:
+                seen.update(t[2], t[3])
+            if len(seen) > limit:
+                break
+    return len(seen)
+
+
 def canon_hint(t: STm) -> int:
     """The hint ``canonTmH`` takes for ``t``: the mask of the pivot steps that change a
     factor."""
@@ -5337,6 +5371,7 @@ class _SymExport:
         self.shift: tuple[str, int] | None = None
         self.shifted: Any = None
         self.fixed: Sequence[tuple[str, int] | tuple[str, int, bool]] | None = None
+        self.factors: int | None = None
         self.fixed_steps: Any = None
         self.q: Any = None
         self.fz: list[tuple[int, FZCert]] = []
@@ -5591,11 +5626,25 @@ class _SymExport:
         self.rx, self.dg = [], []
         return bool(sym_check(fl, dtf, ptf, labs, ix, n0, n1, s0, s1, None, None, None, self.dg))
 
+    def room(self, limit: int) -> None:
+        """:class:`NetTooLarge` when the stated sums of both networks hold more than ``limit``
+        factors."""
+        labs, count = dict(self.out.labs), 0
+        for net in (self.a.net,) if self.a.name == self.b.name else (self.a.net, self.b.net):
+            nodes, internal, _ = self.net(net)
+            count += step_factors(
+                self.fl, self.dtf, self.ptf, labs, nodes, internal, limit - count, self.step_memo
+            )
+            if count > limit:
+                raise NetTooLarge(f"over {limit} factors in the stated sums")
+
     def check(self) -> bool:
         if not self.mults:
             assert self.s0 is not None and self.s1 is not None
             if self.q_plan():
                 return True
+            if self.factors is not None and not any(self.pt):
+                self.room(self.factors)
             self.fz = []
             self.rg = []
             self.dg = []
@@ -8012,6 +8061,7 @@ class _SymExport:
         texts_e: dict[str, str] = {}
         nets_ok: dict[str, str] = {}
         self.step_memo.clear()
+        count = 0
         for tag, (text, lnet) in own.items():
             st = steps.pop(tag)
             nt = _paren(text)
@@ -8045,6 +8095,9 @@ class _SymExport:
 
             stated = [_lean_ex(st[k], fac_name) for k in marks]
             del st, hints, table
+            count += len(fac_names)
+            if self.factors is not None and count > self.factors:
+                raise NetTooLarge(f"over {self.factors} factors in the stated sums")
             out += [f"def {n} : ArchytasZX.Sym.Fac := {_lean_fac(f)}" for f, n in fac_names.items()]
             for k, text in zip(marks, stated, strict=True):
                 out.append(f"def {tag}E{k} : List STm := {text}")
@@ -8229,6 +8282,7 @@ def export_symbolic(
     original: tuple[dict[str, int], list[tuple[Diagram, Diagram]]] | None = None,
     fixed: Sequence[tuple[str, int] | tuple[str, int, bool]] | None = None,
     brief: bool = False,
+    factors: int | None = None,
 ) -> str:
     """Lean 4 source proving ``left = right`` for every value of the dimensions and phases by
     the verified normaliser, at ``n + c`` for every ``n`` when ``shift`` is ``(n, c)``, at
@@ -8237,7 +8291,8 @@ def export_symbolic(
     :func:`~archytaszx.semantics.lean_net.export`;
     :class:`NetUnsupported` when the normaliser does not reach it, with ``brief`` its subclass
     :class:`Expansion` in place of the compact check's normalising pass on a product of more
-    than ``NORM_TERMS`` terms."""
+    than ``NORM_TERMS`` terms, and its subclass :class:`NetTooLarge` when the stated sums hold
+    more than ``factors`` factors."""
     from archytaszx.semantics.decide import dimension_floors
 
     floors = floors if floors is not None else dimension_floors(left, right)
@@ -8245,14 +8300,25 @@ def export_symbolic(
     try:
         try:
             return _export_symbolic(
-                left, right, name, describe, floors, shift, original, fixed, brief=brief
+                left,
+                right,
+                name,
+                describe,
+                floors,
+                shift,
+                original,
+                fixed,
+                brief=brief,
+                factors=factors,
             )
-        except Expansion:
+        except (Expansion, NetTooLarge):
             raise
         except NetUnsupported:
             if not any(isinstance(x, sp.exp) for d in (left, right) for x in _scalar_parts(d)):
                 raise
-        return _export_symbolic(left, right, name, describe, floors, shift, original, fixed, True)
+        return _export_symbolic(
+            left, right, name, describe, floors, shift, original, fixed, True, factors=factors
+        )
     finally:
         _clear_caches(memos=True)
 
@@ -8332,6 +8398,7 @@ def _export_symbolic(
     fixed: Sequence[tuple[str, int] | tuple[str, int, bool]] | None,
     roots: bool = False,
     brief: bool = False,
+    factors: int | None = None,
 ) -> str:
     """:func:`export_symbolic` with ``floors`` given; with ``roots``, scalar roots of unity of
     symbolic order as constant phase factors (:meth:`_SymExport.with_roots`)."""
@@ -8348,6 +8415,7 @@ def _export_symbolic(
     ex.brief = brief
     ex.shift = shift
     ex.fixed = fixed
+    ex.factors = factors
     ex.out.original = original
     if shift is None and fixed is None and (mct := ex.mct_source(name)) is not None:
         return mct
@@ -8360,7 +8428,7 @@ def _export_symbolic(
         try:
             ok = ex.check()
             why = getattr(ex, "why", "the normal forms of the two networks differ")
-        except Expansion:
+        except (Expansion, NetTooLarge):
             raise
         except (NetUnsupported, ScalarUnsupported) as exc:
             if memo is not None and key is not None:
