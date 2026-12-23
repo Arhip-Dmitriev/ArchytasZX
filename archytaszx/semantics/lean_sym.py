@@ -5220,6 +5220,7 @@ class _SymExport:
     rx: list[RxCert]
     fold: bool = False
     brief: bool = False
+    joined: bool = False
 
     def __init__(
         self,
