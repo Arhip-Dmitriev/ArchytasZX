@@ -53,10 +53,11 @@ def _mathlib() -> bool:
 
 
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
-def test_lean_proves_the_teleportation_family_and_rejects_a_tampered_copy(
-    tmp_path: object,
+@pytest.mark.parametrize("sid", ["teleportation_chain", "repeater_chain"])
+def test_lean_proves_the_closed_chain_family_and_rejects_a_tampered_copy(
+    sid: str, tmp_path: object
 ) -> None:
-    source = _export("teleportation_chain", 1000000, tmp_path)
+    source = _export(sid, 1000000, tmp_path)
     ok, output = L.check(source, f"{tmp_path}/tc.lean")
     assert ok, output
     node, other = "⟨1, .F, 0, 0, [0], [0]⟩", "⟨1, .X, 0, 0, [0], [0]⟩"
