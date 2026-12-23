@@ -129,9 +129,11 @@ from archytaszx.semantics.decide import (
     DecisionMethod,
     EqualityVerdict,
     decide_equal,
+    refuted_pair,
     sample_grid,
 )
 from archytaszx.semantics.denote import DenoteError
+from archytaszx.semantics.discard_sizes import size_restrictions
 from archytaszx.semantics.induction import (
     DEFAULT_MAX_STEPS,
     InductionError,
@@ -146,6 +148,7 @@ from archytaszx.semantics.interop import (
     check_sheet_step,
 )
 from archytaszx.semantics.lean_imports import named_imports
+from archytaszx.semantics.lean_restrict import header
 from archytaszx.semantics.prove import (
     InductionProof,
     ProofCertificate,
@@ -292,7 +295,7 @@ class ErrorDetail:
 
 ProofArtefact: TypeAlias = (
     "Certificate | ProofCertificate | InductionProof | kernel.Theorem | kernel.Refutation"
-    " | kernel.Symbolic | kernel.RestrictedProof | kernel.FiniteProof"
+    " | kernel.Symbolic | kernel.RestrictedProof | kernel.FiniteProof | kernel.SizesProof"
 )
 
 
@@ -334,6 +337,7 @@ class Session:
         | None
     ) = None
     no_proof: str | None = None
+    channels: bool = False
     induct_pair: tuple[Diagram, Diagram] | None = None
     induct_restriction: tuple[Restriction, Diagram, Diagram, bool] | None = None
     last_detail: object | None = None
@@ -626,6 +630,7 @@ def _cmd_load(session: Session, args: str) -> Outcome:
     session.results = []
     session.last_proof = None
     session.no_proof = None
+    session.channels = False
     session.certificate, session.certificate_witness = None, None
     return _ok("load", [Text(f"loaded {origin}"), State(diagram)], diagram, True)
 
@@ -939,6 +944,7 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
     )
     session.certificate, session.certificate_witness = None, None
     session.no_proof = None
+    session.channels = decision.doubled is not None
     proof_pair = (left, right) if decision.doubled is None else decision.doubled
     if restricted and not decision.family_holds and decision.restricted_pair is not None:
         proof_pair = decision.restricted_pair if decision.doubled is None else decision.doubled
@@ -953,6 +959,10 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
             )
         if decision.doubled is not None and decision.inner_method is not None:
             blocks.append(Text("proof: of the doubled diagrams (DOUBLED)"))
+        for size, one in decision.sizes:
+            blocks.append(
+                Text(f"proof: of the diagrams at {size.text()}, without a discard: {one.reason}")
+            )
         evidence = decision.proof
         session.last_proof = evidence  # type: ignore[assignment]
         if evidence is None:
@@ -1038,17 +1048,25 @@ def _refutation(
     pinned: bool = False,
 ) -> kernel.Refutation | None:
     """The refutation of ``left = right`` at ``point`` with its Lean export (``source`` when
-    given), pinned to ``point`` when ``pinned``, or None when it has none."""
+    given), pinned to ``point`` when ``pinned``, or None when it has none; a mixed pair's over
+    its doubles, or over the pair at ``point``'s size without a discard."""
+    note = ""
     if not (is_pure(left) and is_pure(right)):
-        left, right = double(left), double(right)
-    if source:
-        return kernel.Refutation(left, right, dict(point or {}), source, pinned)
-    ref = kernel.Refutation(left, right, dict(point or {}), pinned=pinned)
-    try:
-        source = kernel.lean(ref, describe=lambda d: _math(d, True))
-    except kernel.KernelError:
-        return None
-    return kernel.Refutation(left, right, ref.point, source, pinned)
+        given = dict(point or {})
+        left, right, point, sized = refuted_pair(left, right, point)
+        fixed = {k: v for k, v in given.items() if k not in (point or {})}
+        note = kernel.CHANNELS_REFUTED
+        if sized:
+            note = f"the diagrams at {_assignment_text(fixed)}, where neither side has a discard"
+    if not source:
+        ref = kernel.Refutation(left, right, dict(point or {}), pinned=pinned)
+        try:
+            source = kernel.lean(ref, describe=lambda d: _math(d, True))
+        except kernel.KernelError:
+            return None
+    if note:
+        source = _channel_noted(source, note)
+    return kernel.Refutation(left, right, dict(point or {}), source, pinned)
 
 
 def _disproof(ref: kernel.Refutation | None, method: str) -> Text:
@@ -1131,6 +1149,7 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
     )
     session.last_proof = outcome
     session.certificate, session.certificate_witness = None, None
+    session.channels = outcome.mixed is not None
     payload = _Pair("prove", left, right, outcome)
     head = (
         f"prove: {outcome.status.value}{_for_text(outcome.restriction, family_first)}: "
@@ -1158,6 +1177,9 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
                 session.last_proof = kernel.RestrictedProof(  # type: ignore[assignment]
                     artefact, outcome.restriction, left, right, outcome.family_holds
                 )
+        sized = _sizes_proof(outcome, left, right)
+        if sized is not None:
+            session.last_proof = sized  # type: ignore[assignment]
         blocks.append(Text(f"proof by {kind}; certificate emits it"))
         return _ok("prove", blocks, payload)
     point = outcome.counterexample
@@ -1197,12 +1219,43 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
     return _fail("prove", blocks, payload)
 
 
+def _sizes_proof(outcome: ProofOutcome, left: Diagram, right: Diagram) -> kernel.SizesProof | None:
+    """The proofs of a mixed ``outcome`` over the doubled diagrams and at each size without a
+    discard, or None without such a size."""
+    base = outcome.certificate if outcome.certificate is not None else outcome.induction
+    if not outcome.sizes or base is None:
+        return None
+    sizes: list[kernel.RestrictedProof] = []
+    for size, one in outcome.sizes:
+        held = one.certificate if one.certificate is not None else one.induction
+        sizes.append(kernel.RestrictedProof(held, size, left, right, False))
+    rr = outcome.restriction
+    channels: object = base
+    if rr is not None:
+        channels = kernel.RestrictedProof(base, rr, left, right, outcome.family_holds)
+    return kernel.SizesProof(channels, tuple(sizes), left, right)
+
+
+def _size_failure(left: Diagram, right: Diagram, restriction: Restriction | None) -> str | None:
+    """The first size of a mixed pair under ``restriction`` without a discard at which decide
+    does not give EQUAL, with its reason; None when there is none."""
+    sizes = size_restrictions(left, right, restriction)
+    if sizes is None:
+        return "at the sizes without a discard, which are not determined"
+    for size in sizes:
+        one = decide_equal(left, right, restrict=size, family_first=False)
+        if not one.claims_equal:
+            return f"at {size.text()}, without a discard: {one.reason}"
+    return None
+
+
 def _cmd_induct(session: Session, args: str) -> Outcome:
     args, restriction, family_first = _split_for(args)
     head, target = _split_against(args)
     index, supplied = _options(head, allow_on=True)
-    left, right = _pair(session, target)
-    if not (is_pure(left) and is_pure(right)):
+    left, right = given = _pair(session, target)
+    mixed = not (is_pure(left) and is_pure(right))
+    if mixed:
         left, right = double(left), double(right)
     _check_supplied(supplied, (left, right))
     if index is not None and index in supplied:
@@ -1237,6 +1290,7 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
     )
     session.last_proof = result
     session.certificate, session.certificate_witness = None, None
+    session.channels = mixed
     session.induct_pair = (left, right)
     session.induct_restriction = None
     rr = result.restriction if isinstance(result.restriction, Restriction) else None
@@ -1259,6 +1313,12 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
     blocks: list[Block] = [Text(line), Text(f"witness: {_assignment_text(result.witness)}")]
     if rr is not None and result.family_holds and result.proved:
         blocks.append(Text(f"induct: holds for every {_every(rr)} (family proof specialised)"))
+    if result.proved and mixed:
+        blocks.append(Text(f"induct: {kernel.CHANNELS_NOTE}"))
+        differs = _size_failure(*given, rr)
+        if differs is not None:
+            blocks.append(Text(f"induct: not proved for the diagrams {differs}"))
+            return _fail("induct", blocks, payload)
     if result.proved:
         blocks.append(
             Text(
@@ -1320,6 +1380,7 @@ def _emit(
             kernel.Symbolic,
             kernel.RestrictedProof,
             kernel.FiniteProof,
+            kernel.SizesProof,
         ),
     ):
         return proof, None
@@ -1342,6 +1403,7 @@ def _emit(
             f"{session.no_proof}; certificate derivation exports the session derivation"
         )
     if which in ("", "derivation"):
+        session.channels = False
         return _session_certificate(session), None
     if which == "induction" and isinstance(proof, InductionResult) and proof.proved:
         raise CommandDomainError(f"the last induct built no certificate: {proof.reason}")
@@ -1363,6 +1425,10 @@ def _artefact_line(artefact: ProofArtefact) -> str:
         return f"certificate: refutation at {point}"
     if isinstance(artefact, kernel.Symbolic):
         return "certificate: normal form of symbolic sums"
+    if isinstance(artefact, kernel.SizesProof):
+        at = "; ".join(size.restriction.text() for size in artefact.sizes)
+        channels = _artefact_line(artefact.channels).removeprefix("certificate: ")  # type: ignore[arg-type]
+        return f"certificate: {channels}, as channels; as diagrams at {at}"
     if isinstance(artefact, kernel.FiniteProof):
         return (
             f"certificate: restricted proof for {artefact.restriction.text()}, "
@@ -1442,7 +1508,7 @@ def proof_text(proof: ProofArtefact, *, unicode: bool = False) -> str:
         left, right = proof.initial, proof.final
     elif isinstance(proof, (ProofCertificate, InductionProof)):
         left, right = proof.start, proof.goal
-    elif isinstance(proof, (kernel.RestrictedProof, kernel.FiniteProof)):
+    elif isinstance(proof, (kernel.RestrictedProof, kernel.FiniteProof, kernel.SizesProof)):
         left, right = proof.left, proof.right
     else:
         left, right = proof.lhs, proof.rhs
@@ -1486,6 +1552,13 @@ def _proof_body(proof: ProofArtefact, u: bool, depth: int = 0) -> list[str]:
             lines += _proof_body(Certificate(child), u, depth + 2)[1:] or [
                 f"{pad}{_INDENT * 2}(no rewrite steps)"
             ]
+        return lines
+    if isinstance(proof, kernel.SizesProof):
+        lines = [f"{pad}Proof. As channels:"]
+        lines += _proof_body(proof.channels, u, depth + 1)  # type: ignore[arg-type]
+        for size in proof.sizes:
+            lines.append(f"{pad}At {size.restriction.text()}, without a discard:")
+            lines += _proof_body(size, u, depth + 1)
         return lines
     if isinstance(proof, kernel.FiniteProof):
         lines = [f"{pad}Proof by cases on {proof.restriction.text()}."]
@@ -1625,7 +1698,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
     if isinstance(session.certificate, kernel.Refutation):
         return _kernel_refutation(session.certificate, action, path, blocks)
     if isinstance(session.certificate, kernel.Symbolic):
-        return _kernel_symbolic(session.certificate, action, path, blocks)
+        return _kernel_symbolic(session.certificate, action, path, blocks, session.channels)
     if isinstance(session.certificate, kernel.RestrictedProof) and isinstance(
         session.certificate.proof, kernel.Symbolic
     ):
@@ -1634,14 +1707,18 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         except kernel.KernelError as exc:
             text = f"kernel: rejected: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
-        return _kernel_symbolic(restricted, action, path, blocks)
-    if isinstance(session.certificate, kernel.FiniteProof):
+        return _kernel_symbolic(restricted, action, path, blocks, session.channels)
+    if isinstance(session.certificate, (kernel.FiniteProof, kernel.SizesProof)):
+        sized = isinstance(session.certificate, kernel.SizesProof)
         try:
-            combined = kernel.finite_symbolic(session.certificate, lambda d: _math(d, True))
+            combined = (kernel.sizes_symbolic if sized else kernel.finite_symbolic)(
+                session.certificate,  # type: ignore[arg-type]
+                lambda d: _math(d, True),
+            )
         except (kernel.KernelError, *_ORACLE_ERRORS) as exc:  # type: ignore[misc]
             text = f"kernel: rejected: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
-        return _kernel_symbolic(combined, action, path, blocks)
+        return _kernel_symbolic(combined, action, path, blocks, session.channels)
     try:
         theorem = kernel.check(session.certificate)
     except (kernel.KernelError, *_ORACLE_ERRORS) as exc:  # type: ignore[misc]
@@ -1656,7 +1733,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
                     )
                 )
                 session.certificate = sym
-                return _kernel_symbolic(sym, action, path, blocks)
+                return _kernel_symbolic(sym, action, path, blocks, session.channels)
             text = f"kernel: rejected: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
         theorem = rederived
@@ -1675,7 +1752,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
                     "(docs/manual, Mixed States)"
                 )
             )
-            return _kernel_symbolic(sym, action, path, blocks)
+            return _kernel_symbolic(sym, action, path, blocks, True)
     left, right = _math(theorem.lhs, False), _math(theorem.rhs, False)
     names = ", ".join(dict.fromkeys(theorem.axioms())) or "none"
     stated = theorem.statement()
@@ -1685,20 +1762,18 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
     extra = f" ({substs} subst)" if substs else ""
     blocks.append(Text(f"  {_count(theorem.size(), 'inference')}{extra}; rules: {names}"))
     blocks += [Text(f"  assumes {a}") for a in theorem.assumptions]
+    channels = session.channels or not (is_pure(theorem.lhs) and is_pure(theorem.rhs))
+    if channels:
+        blocks.append(Text(f"  {kernel.CHANNELS_NOTE}"))
     if action == "lean":
-        source = named_imports(kernel.lean(theorem, describe=lambda d: _math(d, True)))
+        source = kernel.lean(theorem, describe=lambda d: _math(d, True))
+        source = named_imports(_channel_noted(source) if channels else source)
         if "verified normaliser" in _head(source):
             blocks.append(
                 Text("lean: tensor-network semantics, the normal form computed by the Lean kernel")
             )
         elif f"namespace {kernel.OPAQUE_NS}" in source:
-            proved = source.count("\naxiom net")
-            blocks.append(
-                Text(
-                    "lean: opaque diagrams, every step an axiom but "
-                    f"{_count(proved, 'symbolic contraction')} proved over networks"
-                )
-            )
+            blocks.append(Text(f"lean: {_opaque_how(source)}"))
         elif "import ArchytasZX" in source:
             unproved = source.count("\naxiom unproved_")
             note = f"{unproved} unproved step(s)" if unproved else "every step proved"
@@ -1738,6 +1813,15 @@ def _count_subst(theorem: kernel.Theorem) -> int:
     return own + sum(_count_subst(p) for p in theorem.inference.premises)
 
 
+def _opaque_how(source: str) -> str:
+    """The proof kind of an export over opaque diagrams, for the lean line."""
+    proved = source.count("\naxiom net")
+    return (
+        "opaque diagrams, every step an axiom but "
+        f"{_count(proved, 'symbolic contraction')} proved over networks"
+    )
+
+
 _PATH_SUM_HEAD = re.compile(r"path-sum proof|path sum|qudit network proof", re.IGNORECASE)
 
 
@@ -1750,18 +1834,31 @@ def _symbolic_how(source: str) -> tuple[str, str]:
     return "proved over the networks", "over the networks"
 
 
-def _kernel_symbolic(sym: kernel.Symbolic, action: str, path: str, blocks: list[Block]) -> Outcome:
-    """``certificate kernel`` states the equality; ``certificate lean`` exports its proof."""
+def _channel_noted(source: str, note: str = kernel.CHANNELS_NOTE) -> str:
+    """``source`` with ``note`` in its header, once."""
+    return source if note in _head(source) else header(source, note)
+
+
+def _kernel_symbolic(
+    sym: kernel.Symbolic, action: str, path: str, blocks: list[Block], channels: bool = False
+) -> Outcome:
+    """``certificate kernel`` states the equality, of the channels when ``channels``;
+    ``certificate lean`` exports its proof."""
     left, right = _math(sym.lhs, False), _math(sym.rhs, False)
     claim = f"{sym.statement()}," if sym.domain else "for every dimension and phase,"
-    blocks.append(Text(f"kernel: {left} = {right} {claim} by the normal form of symbolic sums"))
+    opaque = f"namespace {kernel.OPAQUE_NS}" in sym.source
+    by = "the proof kernel" if opaque else "the normal form of symbolic sums"
+    blocks.append(Text(f"kernel: {left} = {right} {claim} by {by}"))
+    if channels:
+        blocks.append(Text(f"  {kernel.CHANNELS_NOTE}"))
     blocks += [Text(f"  assumes {a}") for a in sym.assumptions]
     condition = _symbolic_condition(sym)
     if condition:
         blocks.append(Text(f"  assumes {condition}"))
     if action == "lean":
-        source = named_imports(sym.source)
-        blocks.append(Text(f"lean: tensor-network semantics, {_symbolic_how(source)[0]}"))
+        source = named_imports(_channel_noted(sym.source) if channels else sym.source)
+        how = f"tensor-network semantics, {_symbolic_how(source)[0]}"
+        blocks.append(Text(f"lean: {_opaque_how(source) if opaque else how}"))
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
         if kernel.UNLINKED in _head(source):
@@ -1825,6 +1922,7 @@ def _proof_blocks(artefact: ProofArtefact) -> list[Block]:
             kernel.Symbolic,
             kernel.RestrictedProof,
             kernel.FiniteProof,
+            kernel.SizesProof,
         ),
     ):
         return [Text(_artefact_line(artefact))]
@@ -1862,6 +1960,14 @@ def _verify(session: Session, args: str) -> Outcome:
         return _verify_refutation(artefact, blocks)
     if isinstance(artefact, kernel.Symbolic):
         text = f"verify: verified: certificate lean proves it {_symbolic_how(artefact.source)[1]}"
+        return _ok("certificate", [*blocks, Text(text)], artefact)
+    if isinstance(artefact, kernel.SizesProof):
+        try:
+            kernel.sizes_symbolic(artefact)
+        except (kernel.KernelError, *_ORACLE_ERRORS) as exc:  # type: ignore[misc]
+            text = f"verify: failed: {_one_line(exc)}"
+            return _fail("certificate", [*blocks, Text(text)], Text(text))
+        text = "verify: verified: as channels, and as diagrams at every size without a discard"
         return _ok("certificate", [*blocks, Text(text)], artefact)
     if isinstance(artefact, kernel.FiniteProof):
         try:

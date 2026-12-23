@@ -943,6 +943,9 @@ class ProofOutcome:
     counterexample_original: Mapping[str, CheckAssignmentValue] | None = None
     refutation: str | None = None
     instances: tuple[tuple[str, ProofOutcome], ...] = ()
+    sizes: tuple[tuple[Restriction, ProofOutcome], ...] = ()
+    """The sizes of a mixed proof at which neither side has a discard, each with the proof of
+    the pair at that size."""
 
     def __post_init__(self) -> None:
         """Validate every field's type, in declaration order."""
@@ -973,6 +976,62 @@ class ProofOutcome:
         return self.status is ProofStatus.PROVED
 
 
+def _settle_sizes(
+    outcome: ProofOutcome,
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction | None,
+    run: Callable[..., ProofOutcome],
+) -> ProofOutcome:
+    """The mixed ``outcome`` joined with ``run`` on the pair at each size of ``restriction``
+    where neither side has a discard: REFUTED when one of them is, no PROVED when one is not
+    proved or the sizes are not found."""
+    from archytaszx.semantics.discard_sizes import size_restrictions
+
+    if outcome.status is ProofStatus.REFUTED:
+        return outcome
+    sizes = size_restrictions(left, right, restriction)
+    if sizes is None:
+        return _unsettled(outcome, "the sizes without a discard are not determined")
+    held: list[tuple[Restriction, ProofOutcome]] = []
+    for size in sizes:
+        one = _pair_only(left, right, size, run, None)
+        where = f"at {size.text()}, where neither side has a discard"
+        if one.status is ProofStatus.REFUTED:
+            point = one.counterexample_original or {c.symbol: c.c for c in size.clauses}
+            return replace(
+                one,
+                reason=f"{where}: {one.reason}",
+                restriction=restriction,
+                restricted_pair=None,
+                counterexample=point,
+                counterexample_original=None if restriction is None else point,
+            )
+        if not one.proved:
+            return _unsettled(outcome, f"{where}: {one.reason}")
+        held.append((size, one))
+    if not outcome.proved or not held:
+        return outcome
+    settled = "; ".join(size.text() for size, _one in held)
+    return replace(
+        outcome,
+        reason=f"{outcome.reason}; without a discard, proved as diagrams at {settled}",
+        sizes=tuple(held),
+    )
+
+
+def _unsettled(outcome: ProofOutcome, why: str) -> ProofOutcome:
+    """``outcome``, NOT_FOUND for the reason ``why`` when it was PROVED."""
+    if not outcome.proved:
+        return outcome
+    return ProofOutcome(
+        ProofStatus.NOT_FOUND,
+        f"proved as channels ({outcome.reason}); not proved {why}",
+        search=outcome.search,
+        restriction=outcome.restriction,
+    )
+
+
 def restricted_outcome(
     left: Diagram,
     right: Diagram,
@@ -980,6 +1039,50 @@ def restricted_outcome(
     run: Callable[..., ProofOutcome],
     samples: Sequence[Mapping[str, CheckAssignmentValue]] | None = None,
     family_first: bool = True,
+) -> ProofOutcome:
+    """:func:`_restricted_steps`, a mixed pair's joined with its sizes without a discard
+    (:func:`_settle_sizes`); on the restricted pair alone when that has none."""
+
+    def steps(first: bool) -> ProofOutcome:
+        return _restricted_steps(left, right, restrict, run, samples, first)
+
+    return _sized(left, right, restrict, run, family_first, steps)
+
+
+def _sized(
+    left: Diagram,
+    right: Diagram,
+    restrict: Restriction | str | Mapping[str, str],
+    run: Callable[..., ProofOutcome],
+    family_first: bool,
+    steps: Callable[[bool], ProofOutcome],
+) -> ProofOutcome:
+    """``steps`` with ``family_first``, joined with the sizes without a discard of a mixed pair
+    under ``restrict``."""
+    from archytaszx.semantics.decide import DecideGrammarError
+    from archytaszx.semantics.discard_sizes import size_restrictions
+    from archytaszx.semantics.restrict import parse_restriction, validate
+
+    if is_pure(left) and is_pure(right):
+        return steps(family_first)
+    try:
+        restriction = validate(parse_restriction(restrict), left, right)
+        sizes = size_restrictions(left, right, restriction)
+    except DecideGrammarError as exc:
+        raise ProveGrammarError(str(exc)) from exc
+    if sizes is not None and not restriction.empty and restriction in sizes:
+        return steps(False)
+    out = steps(family_first)
+    return _settle_sizes(out, left, right, None if restriction.empty else restriction, run)
+
+
+def _restricted_steps(
+    left: Diagram,
+    right: Diagram,
+    restrict: Restriction | str | Mapping[str, str],
+    run: Callable[..., ProofOutcome],
+    samples: Sequence[Mapping[str, CheckAssignmentValue]] | None,
+    family_first: bool,
 ) -> ProofOutcome:
     """The three steps of a restricted proof: ``run`` on the family, kept when it proves the
     claim or refutes it in range; otherwise ``run`` on the restricted pair, ``samples`` read
@@ -1140,6 +1243,24 @@ def _restricted_exhaustive(
     samples: Sequence[Mapping[str, CheckAssignmentValue]] | None,
     on_layer: Callable[[LayerReport], None] | None,
     family_first: bool = True,
+) -> ProofOutcome:
+    """:func:`_exhaustive_steps`, joined with a mixed pair's sizes as in
+    :func:`restricted_outcome`."""
+
+    def steps(first: bool) -> ProofOutcome:
+        return _exhaustive_steps(left, right, restrict, run, samples, on_layer, first)
+
+    return _sized(left, right, restrict, run, family_first, steps)
+
+
+def _exhaustive_steps(
+    left: Diagram,
+    right: Diagram,
+    restrict: Restriction | str | Mapping[str, str],
+    run: Callable[..., ProofOutcome],
+    samples: Sequence[Mapping[str, CheckAssignmentValue]] | None,
+    on_layer: Callable[[LayerReport], None] | None,
+    family_first: bool,
 ) -> ProofOutcome:
     """The restricted exhaustive proof: the family search and the restricted pair's search run
     side by side in two threads, time-sliced; the family's PROVED or in-range REFUTED wins,
@@ -1400,6 +1521,7 @@ def prove(
     family_first: bool = True,
     enumerate_residual: bool = False,
     max_residual_paths: int = 6,
+    channels: bool = False,
 ) -> ProofOutcome:
     """Prove ``start`` equal to ``goal`` by the module docstring's order: interface, oracle,
     search, certification and check, then induction over a free multiplicity when search
@@ -1407,7 +1529,8 @@ def prove(
     ``restrict``, by :func:`restricted_outcome`, the family skipped when ``family_first`` is
     False. With ``enumerate_residual``, an unrestricted pure pair left NOT_FOUND is REFUTED
     when the path-sum comparison with residual enumeration (at most ``max_residual_paths``
-    path variables) finds a differing entry."""
+    path variables) finds a differing entry. A mixed pair is also proved at each size where
+    neither side has a discard, on the pair at that size, unless ``channels``."""
     if not isinstance(family_first, bool):
         raise ProveGrammarError(f"family_first must be a bool, got {family_first!r}")
     if not isinstance(enumerate_residual, bool):
@@ -1436,6 +1559,7 @@ def prove(
             induction_depth=induction_depth,
             restrict=restrict,
             family_first=family_first,
+            channels=channels,
         )
         if outcome.status is not ProofStatus.NOT_FOUND or restrict is not None:
             return outcome
@@ -1456,6 +1580,7 @@ def prove(
                 tolerance=tolerance,
                 max_elements=max_elements,
                 induction_depth=induction_depth,
+                channels=True,
             ),
             samples,
             family_first,
@@ -1488,6 +1613,19 @@ def prove(
         if invalid is not None:
             raise ProveGrammarError(f"{name} {invalid}")
     if not (is_pure(start) and is_pure(goal)):
+        again = functools.partial(
+            prove,
+            moves=moves,
+            limits=limits,
+            bidirectional=bidirectional,
+            cache=cache,
+            refute=refute,
+            samples=samples,
+            max_samples=max_samples,
+            tolerance=tolerance,
+            max_elements=max_elements,
+            induction_depth=induction_depth,
+        )
         native = _native_outcome(
             start,
             goal,
@@ -1500,25 +1638,8 @@ def prove(
             tolerance,
             max_elements,
         )
-        if native is not None:
-            return native
-        return _doubled_outcome(
-            start,
-            goal,
-            functools.partial(
-                prove,
-                moves=moves,
-                limits=limits,
-                bidirectional=bidirectional,
-                cache=cache,
-                refute=refute,
-                samples=samples,
-                max_samples=max_samples,
-                tolerance=tolerance,
-                max_elements=max_elements,
-                induction_depth=induction_depth,
-            ),
-        )
+        outcome = native if native is not None else _doubled_outcome(start, goal, again)
+        return outcome if channels else _settle_sizes(outcome, start, goal, None, again)
 
     interface = interface_reason(start, goal)
     if interface is not None:
@@ -1607,12 +1728,13 @@ def prove_exhaustive(
     algebraic: bool = False,
     restrict: Restriction | str | Mapping[str, str] | None = None,
     family_first: bool = True,
+    channels: bool = False,
 ) -> ProofOutcome:
     """Prove ``start`` equal to ``goal`` by :func:`~archytaszx.rewrite.exhaustive.exhaustive_search`
     (or, with ``algebraic``, :func:`~archytaszx.rewrite.exhaustive.algebraic_search`) over every
     registered rule, after the interface and oracle refutation rungs of :func:`prove`; no limit
     bounds the search; under ``restrict``, by :func:`restricted_outcome`, the family skipped
-    when ``family_first`` is False."""
+    when ``family_first`` is False; the sizes without a discard as in :func:`prove`."""
     if not isinstance(family_first, bool):
         raise ProveGrammarError(f"family_first must be a bool, got {family_first!r}")
     if restrict is not None:
@@ -1627,6 +1749,7 @@ def prove_exhaustive(
                 tolerance=tolerance,
                 max_elements=max_elements,
                 algebraic=algebraic,
+                channels=True,
             ),
             samples,
             on_layer,
@@ -1640,20 +1763,18 @@ def prove_exhaustive(
             raise ProveGrammarError(f"{name} {invalid}")
     _check_oracle_args(samples, max_samples, tolerance, max_elements)
     if not (is_pure(start) and is_pure(goal)):
-        return _doubled_outcome(
-            start,
-            goal,
-            functools.partial(
-                prove_exhaustive,
-                refute=refute,
-                samples=samples,
-                max_samples=max_samples,
-                tolerance=tolerance,
-                max_elements=max_elements,
-                on_layer=on_layer,
-                algebraic=algebraic,
-            ),
+        again = functools.partial(
+            prove_exhaustive,
+            refute=refute,
+            samples=samples,
+            max_samples=max_samples,
+            tolerance=tolerance,
+            max_elements=max_elements,
+            on_layer=on_layer,
+            algebraic=algebraic,
         )
+        outcome = _doubled_outcome(start, goal, again)
+        return outcome if channels else _settle_sizes(outcome, start, goal, None, again)
     interface = interface_reason(start, goal)
     if interface is not None:
         return ProofOutcome(ProofStatus.REFUTED, f"interfaces never agree: {interface}")

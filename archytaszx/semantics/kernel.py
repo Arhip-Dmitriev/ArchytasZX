@@ -1264,6 +1264,13 @@ def _offset_shift(
 
 
 @_trace.traced("kernel.subst")
+def _states(lhs: Diagram, rhs: Diagram) -> bool:
+    """Whether neither side has a discard."""
+    from archytaszx.diagram.mixed import is_pure
+
+    return is_pure(lhs) and is_pure(rhs)
+
+
 def subst(
     t: Theorem, clause: Clause, lhs: Diagram | None = None, rhs: Diagram | None = None
 ) -> Theorem:
@@ -1272,7 +1279,7 @@ def subst(
     with ``lhs`` and ``rhs`` when stated. A multiplicity shift ``n = s - c`` (``c > 0``) holds
     for ``s >= c``: the clause is kept with that ``fresh_domain`` and substituted into
     phases and leg dimensions too. A premise clause whose fresh range holds every value of
-    ``clause`` does not block it."""
+    ``clause`` does not block it. A theorem with a discard has no instance without one."""
     from dataclasses import replace
 
     from archytaszx.semantics.restrict import MULTIPLICITY, Domain, _all_symbols, apply_clause
@@ -1293,6 +1300,11 @@ def subst(
         new_r = apply_clause(t.rhs, clause, everywhere=wide)
     except _INDUCTION_ERRORS as exc:
         raise KernelError(f"subst raised {type(exc).__name__}: {exc}") from exc
+    if not _states(t.lhs, t.rhs) and _states(new_l, new_r):
+        raise KernelError(
+            f"subst: the theorem is about channels and neither side has a discard at "
+            f"{clause.text()}"
+        )
     for stated, computed in ((lhs, new_l), (rhs, new_r)):
         if stated is not None and not _same(stated, computed):
             raise KernelError(f"subst: a stated side is not the theorem's side at {clause.text()}")
@@ -1454,6 +1466,87 @@ class FiniteProof:
     restriction: Restriction
     left: Diagram
     right: Diagram
+
+
+CHANNELS_NOTE = (
+    "the equality of both sides as channels (of their doubled diagrams), a global phase left out"
+)
+"""The header note of an export about a mixed pair with a discard."""
+
+
+CHANNELS_REFUTED = "both sides differ as channels (their doubled diagrams)"
+"""The header note of a refutation of a mixed pair with a discard."""
+
+
+@dataclass(frozen=True, eq=False)
+class SizesProof:
+    """A proof of ``left = right`` for a mixed pair: ``channels`` proves its doubles equal, and
+    ``sizes`` the pair itself at each size at which neither side has a discard."""
+
+    channels: object
+    sizes: tuple[RestrictedProof, ...]
+    left: Diagram
+    right: Diagram
+
+
+def _source_of(proof: object, describe: Callable[[Diagram], str] | None) -> str:
+    """The Lean export of a proof; of a theorem with a discard, of its doubles."""
+    from archytaszx.diagram.mixed import double
+
+    if isinstance(proof, Symbolic):
+        return proof.source
+    if isinstance(proof, FiniteProof):
+        return finite_symbolic(proof, describe).source
+    if isinstance(proof, RestrictedProof) and isinstance(proof.proof, Symbolic):
+        return restricted_symbolic(proof, describe).source
+    theorem = check(proof)
+    if not _states(theorem.lhs, theorem.rhs):
+        try:
+            return symbolic(double(theorem.lhs), double(theorem.rhs), describe=describe).source
+        except KernelError:
+            return lean(theorem, describe=describe)
+    return lean(theorem, describe=describe)
+
+
+def sizes_symbolic(proof: SizesProof, describe: Callable[[Diagram], str] | None = None) -> Symbolic:
+    """The Lean proof of a :class:`SizesProof`: the theorem over the doubled diagrams, then in
+    the namespace ``Size0``, ``Size1``, ... the theorem over the pair at each size; raises
+    KernelError when the sizes are not those of
+    :func:`~archytaszx.semantics.discard_sizes.size_restrictions`."""
+    from archytaszx.semantics.discard_sizes import size_restrictions
+    from archytaszx.semantics.lean_restrict import header
+
+    channels = proof.channels
+    base = channels.restriction if isinstance(channels, (RestrictedProof, FiniteProof)) else None
+    wanted = size_restrictions(proof.left, proof.right, base)
+    if wanted is None or tuple(s.restriction for s in proof.sizes) != wanted:
+        raise KernelError("the sizes are not those without a discard")
+    bodies: list[str] = []
+    imports: list[str] = []
+    notes = [CHANNELS_NOTE]
+    for k, size in enumerate(proof.sizes):
+        if size.family or not (_same(size.left, proof.left) and _same(size.right, proof.right)):
+            raise KernelError("a size is not proved on the pair at that size")
+        body, more, space = _nest(_source_of(size, describe), f"Size{k}")
+        bodies.append(body)
+        imports += more
+        notes.append(
+            f"{space}: at {size.restriction.text()}, where neither side has a discard, the "
+            "equality of the diagrams themselves"
+        )
+    source = _source_of(channels, describe)
+    if "\nimport " not in source:
+        source = re.sub(
+            r"^(namespace|end) ArchytasZX$", rf"\1 {OPAQUE_NS}", source, flags=re.MULTILINE
+        )
+    have = {ln for ln in source.splitlines() if ln.startswith("import ")}
+    missing = [ln for ln in dict.fromkeys(imports) if ln not in have]
+    source = header(source, "\n".join(notes))
+    if missing:
+        at = source.index("-/\n") + 3
+        source = source[:at] + "\n".join(missing) + "\n" + source[at:]
+    domain = () if base is None else base.clauses
+    return Symbolic(proof.left, proof.right, "\n\n".join([source.rstrip(), *bodies]) + "\n", domain)
 
 
 def finite_symbolic(

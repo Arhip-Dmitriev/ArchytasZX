@@ -34,7 +34,10 @@
    multiplicity index.
 
 Mixed operands (a discard on either side, or ``mixed=True``) are ``DOUBLED``: the ladder runs
-unchanged on both doubled diagrams, the settling rung recorded as ``inner_method``.
+unchanged on both doubled diagrams, the settling rung recorded as ``inner_method``. Without
+``mixed=True``, the sizes at which neither side has a discard are decided on the pair at that
+size: ``UNEQUAL`` when one is unequal there, ``EQUAL`` only when all are equal, each kept in
+:attr:`Decision.sizes`.
 
 ``EQUAL`` comes only from rungs 2, 4, 5 (symbolic contraction or path sum) and 6; ``UNEQUAL`` only
 from rung 1, an oracle counterexample or a symbolic witness; every other outcome is
@@ -224,6 +227,9 @@ class Decision:
     instances: tuple[tuple[Mapping[str, Fraction], Decision], ...] = ()
     """Each finite-clause value combination of a restricted decision decided instance by
     instance, with its equal decision."""
+    sizes: tuple[tuple[Restriction, Decision], ...] = ()
+    """The sizes of a doubled decision at which neither side has a discard, each with the equal
+    decision of the pair at that size."""
 
     def __post_init__(self) -> None:
         """Validate the enum and text fields' types."""
@@ -1727,7 +1733,78 @@ def _decide_rewritten(
             )
             return _certify(decision, left, right, describe, prove_equal) if certify else decision
     decision = _decide(left, right, floors=None, **options)  # type: ignore[arg-type]
+    decision = _settle_sizes(decision, left, right, None, options)
     return _certify(decision, left, right, describe, prove_equal) if certify else decision
+
+
+def _settle_sizes(
+    decision: Decision,
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction | None,
+    options: dict[str, object],
+) -> Decision:
+    """The doubled ``decision`` of a mixed pair joined with the decisions at the sizes of
+    ``restriction`` where neither side has a discard: UNEQUAL when one of them is, no EQUAL when
+    one is undecided or the sizes are not found."""
+    from archytaszx.semantics.discard_sizes import size_restrictions
+    from archytaszx.semantics.restrict import to_original
+
+    if options.get("mixed") or (is_pure(left) and is_pure(right)) or decision.claims_unequal:
+        return decision
+    with _trace.span("decide.sizes"):
+        sizes = size_restrictions(left, right, restriction)
+        held: list[tuple[Restriction, Decision]] = []
+        why = "" if sizes is not None else "the sizes without a discard are not determined"
+        for size in sizes or ():
+            one = decide_restricted(left, right, size, family_first=False, **options)
+            where = f"at {size.text()}, where neither side has a discard"
+            if one.claims_unequal:
+                point = MappingProxyType(to_original(size, one.counterexample or {}))
+                return replace(
+                    one,
+                    reason=f"{where}: {one.reason}",
+                    restriction=restriction,
+                    restricted_pair=None,
+                    counterexample=point,
+                    counterexample_original=None if restriction is None else point,
+                )
+            if not one.claims_equal:
+                why = f"{where}: {one.reason}"
+                break
+            held.append((size, one))
+    if not decision.claims_equal or not (why or held):
+        return decision
+    if why:
+        return replace(
+            decision,
+            verdict=EqualityVerdict.UNKNOWN,
+            method=DecisionMethod.NONE,
+            reason=f"equal as channels ({decision.reason}); undecided {why}",
+        )
+    settled = "; ".join(f"at {size.text()} by {one.method.value}" for size, one in held)
+    loose = any(one.verdict is EqualityVerdict.EQUAL_UNCERTIFIED for _size, one in held)
+    return replace(
+        decision,
+        verdict=EqualityVerdict.EQUAL_UNCERTIFIED if loose else decision.verdict,
+        reason=f"{decision.reason}; without a discard, equal as diagrams {settled}",
+        sizes=tuple(held),
+    )
+
+
+def refuted_pair(
+    left: Diagram, right: Diagram, point: Mapping[str, CheckAssignmentValue] | None
+) -> tuple[Diagram, Diagram, Mapping[str, CheckAssignmentValue] | None, bool]:
+    """The pure pair a refutation at ``point`` is about, ``point`` over its symbols, and whether
+    it is the mixed pair at a size without a discard; else the pair or its doubles."""
+    from archytaszx.semantics.discard_sizes import point_pair
+
+    if is_pure(left) and is_pure(right):
+        return left, right, point, False
+    sized = point_pair(left, right, point)
+    if sized is not None:
+        return (*sized, True)
+    return double(left), double(right), point, False
 
 
 def lean_refutation(
@@ -1739,14 +1816,17 @@ def lean_refutation(
     pinned: bool = False,
 ) -> str:
     """The Lean refutation of ``left = right`` at ``point`` (or a default sample point), over
-    the doubled diagrams when either side has a discard, the boundary values ``index`` tried
+    the pair at ``point``'s size when neither side has a discard there and the doubled diagrams
+    when either family has one, the boundary values ``index`` tried
     first, of the pair with ``point`` substituted when ``pinned``; raises
     :class:`~archytaszx.semantics.lean_net.NetUnsupported` when there is none."""
     from archytaszx.semantics.lean_net import NetUnsupported
     from archytaszx.semantics.lean_refute import export_refutation
 
-    if not (is_pure(left) and is_pure(right)):
-        left, right = double(left), double(right)
+    left, right, point, sized = refuted_pair(left, right, point)
+    if sized and index is not None:
+        ports = len(left.boundary_inputs) + len(left.boundary_outputs)
+        index = index if len(index) == ports else None
     try:
         return export_refutation(
             left, right, dict(point or {}), describe=describe, index=index, pinned=pinned
@@ -1845,6 +1925,32 @@ def decide_restricted(
     family_first: bool = True,
     **options: object,
 ) -> Decision:
+    """:func:`_restricted_ladder`, a mixed pair's joined with its sizes without a discard
+    (:func:`_settle_sizes`); on the restricted pair alone when that has none."""
+    if not isinstance(family_first, bool):
+        raise DecideGrammarError(f"family_first must be a bool, got {family_first!r}")
+    mixed = not options.get("mixed") and not (is_pure(left) and is_pure(right))
+    if mixed and not restriction.finite:
+        from archytaszx.semantics.discard_sizes import size_restrictions
+
+        sizes = size_restrictions(left, right, restriction)
+        if sizes is not None and any(size == restriction for size in sizes):
+            return _restricted_ladder(left, right, restriction, family_first=False, **options)
+        decision = _restricted_ladder(
+            left, right, restriction, family_first=family_first, **options
+        )
+        return _settle_sizes(decision, left, right, restriction, options)
+    return _restricted_ladder(left, right, restriction, family_first=family_first, **options)
+
+
+def _restricted_ladder(
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction,
+    *,
+    family_first: bool,
+    **options: object,
+) -> Decision:
     """The restricted decision: the family decided first, its EQUAL kept and an in-range
     counterexample kept, otherwise the ladder on the restricted pair under the restriction's
     floors; ``family_first=False``, or a point claim whose restricted pair the oracle refutes
@@ -1859,9 +1965,6 @@ def decide_restricted(
         to_original,
         vanishes_on_range,
     )
-
-    if not isinstance(family_first, bool):
-        raise DecideGrammarError(f"family_first must be a bool, got {family_first!r}")
 
     def finish(d: Decision) -> Decision:
         if restriction.certifiable:

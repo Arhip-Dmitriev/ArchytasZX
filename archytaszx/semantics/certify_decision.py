@@ -43,6 +43,7 @@ EqualProof = (
     | kernel.Symbolic
     | kernel.RestrictedProof
     | kernel.FiniteProof
+    | kernel.SizesProof
 )
 
 
@@ -52,8 +53,29 @@ def decision_proof(
     right: Diagram,
     describe: Callable[[Diagram], str] | None = None,
 ) -> tuple[EqualProof | None, str]:
-    """The proof of an EQUAL ``decision`` of ``left = right`` over the pair it is about, or
-    None and the reasons each builder gave."""
+    """The proof of an EQUAL ``decision`` of ``left = right`` over the pair it is about, with
+    the proof at each of its sizes without a discard, or None and the reasons each builder
+    gave."""
+    proof, why = _channel_proof(decision, left, right, describe)
+    if proof is None or not decision.sizes:
+        return proof, why
+    sizes: list[kernel.RestrictedProof] = []
+    for size, one in decision.sizes:
+        with _trace.span("decide.proof.size"):
+            held, why = restricted_proof(one, left, right, describe)
+        if held is None:
+            return None, f"at {size.text()}, without a discard: {why}"
+        sizes.append(held)
+    return kernel.SizesProof(proof, tuple(sizes), left, right), ""
+
+
+def _channel_proof(
+    decision: Decision,
+    left: Diagram,
+    right: Diagram,
+    describe: Callable[[Diagram], str] | None = None,
+) -> tuple[EqualProof | None, str]:
+    """:func:`decision_proof` without the sizes."""
     if decision.restriction is not None and decision.instances:
         return finite_proof(decision, left, right, describe)
     if decision.restriction is not None:
@@ -261,6 +283,9 @@ def finite_proof(
     missing: list[str] = []
     for at, one in decision.instances:
         label = ", ".join(f"{k} = {v}" for k, v in at.items())
+        if one.sizes:
+            missing.append(f"{label} (its sizes without a discard are proved apart)")
+            continue
         try:
             with _trace.span("decide.proof.instance"):
                 proof, why = restricted_proof(one, left, right, describe)

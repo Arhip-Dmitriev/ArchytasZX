@@ -34,8 +34,9 @@ whole tensor. A recovered ``lambda`` with ``|lambda| != 1`` is a non-match: a re
 match each other; one zero and one nonzero never match. ``UP_TO_POSITIVE_SCALAR`` recovers
 ``lambda`` the same way and requires it to be a positive real.
 
-Mixed operands. :func:`compare` on a diagram with a discard compares the doubled diagrams of
-both sides; there ``UP_TO_GLOBAL_PHASE`` is run as ``EXACT``, the two coinciding on CPMs.
+Mixed operands. :func:`compare` compares the doubled diagrams of both sides when either has a
+discard at ``assignment``; there ``UP_TO_GLOBAL_PHASE`` is run as ``EXACT``, the two coinciding
+on CPMs.
 
 Tolerance is a single explicit parameter defaulting to ``1e-9``, an absolute entrywise
 bound, with no path that silently loosens it.
@@ -462,10 +463,15 @@ def compare(
     from archytaszx.diagram.mixed import double, is_pure  # local: mixed imports bangbox
 
     if not (is_pure(diagram_a) and is_pure(diagram_b)):
+        at_a, at_b = instantiate(diagram_a, assignment), instantiate(diagram_b, assignment)
+        if is_pure(at_a) and is_pure(at_b):
+            return compare(
+                at_a, at_b, {}, mode=mode, tolerance=tolerance, max_elements=max_elements
+            )
         exact = mode is EqualityMode.UP_TO_GLOBAL_PHASE
         result = compare(
-            double(instantiate(diagram_a, assignment)),
-            double(instantiate(diagram_b, assignment)),
+            double(at_a),
+            double(at_b),
             {},
             mode=EqualityMode.EXACT if exact else mode,
             tolerance=tolerance,
