@@ -249,6 +249,45 @@ def test_decide_refutes_the_merged_digits() -> None:
     assert decide_equal(left, _qubit([1, 1], 16)).verdict is EqualityVerdict.EQUAL
 
 
+def _tied(turns: dict[int, Fraction], weights: dict[int, int], out: int, tie: int) -> Diagram:
+    """A phase table on three qubits, qubit ``out`` open and ``tie`` shared with the first qubit
+    of a CZ state with these weights, the others summed, beside 16 identity wires."""
+    d = Diagram()
+    a = d.add_node(
+        Z_SPIDER, [], [Dim(8)], PhaseVector(Dim(8), {k: Phase(t) for k, t in turns.items()})
+    )
+    b = d.add_node(
+        Z_SPIDER,
+        [],
+        [Dim(4)],
+        PhaseVector(Dim(4), {3: Phase(_HALF)}, weights={k: Scalar(w) for k, w in weights.items()}),
+    )
+    whole = d.add_node(DIM_SPLITTER, [Dim(8)], [Dim(4), Dim(2)])
+    high = d.add_node(DIM_SPLITTER, [Dim(4)], [Dim(2), Dim(2)])
+    pair = d.add_node(DIM_SPLITTER, [Dim(4)], [Dim(2), Dim(2)])
+    digits = [_out(high, 0), _out(high, 1), _out(whole, 1)]
+    held = d.add_node(Z_SPIDER, [Dim(2)], [Dim(2)])
+    joint = d.add_node(Z_SPIDER, [Dim(2), Dim(2)], [])
+    free = [d.add_node(Z_SPIDER, [Dim(2)], []) for _ in range(2)]
+    wires = [(_out(a), _in(whole)), (_out(whole, 0), _in(high)), (_out(b), _in(pair))]
+    wires += [
+        (digits[out], _in(held)),
+        (digits[tie], _in(joint, 0)),
+        (_out(pair, 0), _in(joint, 1)),
+    ]
+    wires += [(digits[3 - out - tie], _in(free[0])), (_out(pair, 1), _in(free[1]))]
+    for x, y in wires:
+        d.add_wire(x, y)
+    return _wires(d, _out(held), 16)
+
+
+def test_decide_separates_two_tied_phase_tables() -> None:
+    quarter, three = Fraction(1, 4), Fraction(3, 4)
+    left = _tied({2: quarter, 4: quarter, 5: three, 6: quarter}, {2: 0}, 1, 0)
+    right = _tied({4: quarter, 7: three}, {}, 0, 2)
+    assert decide_equal(left, right).verdict is EqualityVerdict.UNEQUAL
+
+
 def _fourier(turns: Fraction) -> Diagram:
     """F on dimension 8 with its output digits summed, the lowest one under this phase, beside
     16 identity wires."""
