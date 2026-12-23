@@ -97,7 +97,7 @@ def _equal_source(left: Diagram, right: Diagram, describe: Callable[[Diagram], s
 
     token = _NESTED.set(False)
     try:
-        decision = decide_equal(left, right, describe=describe)
+        decision = decide_equal(left, right, describe=describe, value_check=False)
     finally:
         _NESTED.reset(token)
     proof = decision.proof

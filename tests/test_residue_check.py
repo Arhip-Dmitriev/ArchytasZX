@@ -21,7 +21,6 @@ import math
 import random
 from fractions import Fraction
 from itertools import pairwise
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -50,8 +49,6 @@ from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.residue_check import residue_check
 from benchmarks import stages, subject
-
-_PACKAGE = Path(module.__file__).resolve().parent.parent
 
 
 def _out(node, index=0):
@@ -493,7 +490,7 @@ def test_catalogue_layouts_match_the_expansion(name, monkeypatch):
 def test_reports_what_was_not_run():
     boxed = _boxed_chain()
     assert residue_check(boxed, boxed, {"m": 1}).status == "not run"
-    assert "time" in residue_check(boxed, boxed, {"n": 3, "m": 1}, seconds=0.0).reason
+    assert "work" in residue_check(boxed, boxed, {"n": 3, "m": 1}, work=100).reason
     wide = residue_check(boxed, boxed, {"n": 3, "m": 1}, max_elements=2)
     assert wide.status == "not run" and "entries" in wide.reason
 
@@ -503,12 +500,3 @@ def test_a_seed_repeats_the_run():
     again = residue_check(_wires(4), _wires(4), seed=first.seed)
     assert (first.primes, first.residues) == (again.primes, again.residues)
     assert first.bound is not None and first.bound < 1e-30
-
-
-def test_nothing_in_the_engine_imports_it():
-    users = [
-        path
-        for path in _PACKAGE.rglob("*.py")
-        if "residue_check" in path.read_text() and path.name != "residue_check.py"
-    ]
-    assert users == []

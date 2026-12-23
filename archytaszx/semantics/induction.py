@@ -3339,7 +3339,7 @@ def lemma_decision(left: Diagram, right: Diagram) -> object | None:
 
     token = _LEMMA_DEPTH.set(depth + 1)
     try:
-        decision = decide_equal(left, right, samples=[])
+        decision = decide_equal(left, right, samples=[], value_check=False)
     except (DecideError, InductionError, BangBoxError, ValidateError):
         return None
     finally:

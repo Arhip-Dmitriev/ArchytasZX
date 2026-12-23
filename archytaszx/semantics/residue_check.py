@@ -17,20 +17,21 @@
 leg, contracts each side to one residue and compares. Numbers go through a ring homomorphism from
 the cyclotomic integers (a random primitive root of unity modulo a random prime), so there is no
 rounding. The module reads the stored fields of a :class:`~archytaszx.diagram.graph.Diagram` and
-calls no expansion, substitution, contraction or scalar normalisation of the engine; nothing in
-the engine imports it.
+calls no expansion, substitution, contraction or scalar normalisation of the engine.
+:mod:`archytaszx.semantics.decision_check` runs it on the pairs behind an EQUAL.
 
 A result is ``pass`` (with an upper bound on the chance that an unequal pair passes),
-``mismatch``, or ``not run`` with what stopped it.
+``mismatch``, or ``not run`` with what stopped it. The limits count operations and elements, and
+the seed is a hash of the pair, so a run repeats exactly on any machine.
 """
 
 from __future__ import annotations
 
+import contextvars
+import hashlib
 import heapq
 import math
 import random
-import secrets
-import time
 from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -42,8 +43,11 @@ import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 
-__all__ = ["ResidueCheck", "residue_check"]
+__all__ = ["WORK_LIMIT", "ResidueCheck", "residue_check"]
 
+WORK_LIMIT = 4_000_000
+"""The default work of one check, one unit being about a microsecond on a laptop."""
+_MAX_BYTES = 1 << 29
 _PRIME_BITS = 62
 _MAX_SUM_TERMS = 1 << 14
 _MAX_GAUSS_PRIME = 1 << 16
@@ -60,6 +64,33 @@ class _NotRun(Exception):
     """The check cannot be carried out, as the message says."""
 
 
+class _WorkLimit(_NotRun):
+    """The work of the check is used up."""
+
+
+@dataclass(slots=True)
+class _Budget:
+    """The work done so far, in units, and its limit."""
+
+    limit: int
+    spent: int = 0
+
+
+_BUDGET: contextvars.ContextVar[_Budget | None] = contextvars.ContextVar(
+    "residue_check_budget", default=None
+)
+
+
+def _spend(units: int) -> None:
+    """Count ``units`` of work; raise at the limit."""
+    budget = _BUDGET.get()
+    if budget is None:
+        return
+    budget.spent += units
+    if budget.spent > budget.limit:
+        raise _WorkLimit(f"over {budget.limit} units of work")
+
+
 @dataclass(frozen=True, slots=True)
 class ResidueCheck:
     """The outcome of one :func:`residue_check`."""
@@ -74,7 +105,8 @@ class ResidueCheck:
     primes: tuple[int, ...] = ()
     residues: tuple[tuple[int, int], ...] = ()
     """Per prime, the residues of the two sides."""
-    seconds: float = 0.0
+    work: int = 0
+    """The units of work counted, at most the limit plus one step."""
 
 
 # -- integer and phase polynomials ----------------------------------------------------------
@@ -103,6 +135,7 @@ def _poly_add(a: Poly, b: Poly) -> Poly:
 def _poly_mul(a: Poly, b: Poly) -> Poly:
     """The product, with powers of the letter ``I`` reduced by ``I**2 == -1``."""
     out: Poly = {}
+    _spend(4 * len(a) * len(b))
     for m1, c1 in a.items():
         for m2, c2 in b.items():
             powers = dict(m1)
@@ -182,6 +215,7 @@ def _integer_function(expr: sp.Basic, env: Env) -> int | None:
 def _poly(expr: sp.Basic, env: Env) -> Poly:
     """``expr`` at ``env`` as a rational polynomial in its other symbols and the letters ``I``
     and ``pi``."""
+    _spend(4)
     if expr.is_Rational:
         value = Fraction(int(expr.p), int(expr.q))
         return {(): value} if value else {}
@@ -293,6 +327,7 @@ class _Floats:
         self.mp.prec = _FLOAT_BITS
 
     def const(self, value: Fraction) -> Any:
+        _spend(40)
         return self.mp.mpf(value.numerator) / value.denominator
 
     def add(self, parts: Sequence[Any]) -> Any:
@@ -307,6 +342,7 @@ class _Floats:
     def turn(self, turns: Poly, conj: bool) -> Any:
         if any(turns.keys() - {()}):
             raise _NotRun("a root of a number with free phases")
+        _spend(400)
         angle = 2 * self.const(turns.get((), Fraction(0)))
         return self.mp.expjpi(-angle if conj else angle)
 
@@ -327,11 +363,13 @@ class _Residues:
         large = sorted(sizes.radicands)
         if any(math.gcd(q, n * math.prod(large[:i])) > 1 for i, q in enumerate(large)):
             raise _NotRun("a large factor under two roots or under a root and in a phase")
+        factors = _prime_factors(n)
+        bits = _PRIME_BITS + n.bit_length()
         while True:
+            _spend(10 + bits**3 // 1_000_000)
             p = rng.randrange(1 << _PRIME_BITS, 1 << (_PRIME_BITS + 1)) * n + 1
             if sp.isprime(p) and all(pow(q, (p - 1) // 2, p) == 1 for q in large):
                 break
-        factors = list(sp.factorint(n))
         while True:
             root = pow(rng.randrange(2, p - 1), (p - 1) // n, p)
             if all(pow(root, n // q, p) != 1 for q in factors):
@@ -386,6 +424,7 @@ class _Residues:
                     value = eighth + pow(eighth, -1, self.p)
                 else:
                     step = pow(self.root, self.order // q, self.p)
+                    _spend(q)
                     value, power = 0, 1
                     squares = {x * x % q for x in range(1, q)}
                     for a in range(1, q):
@@ -399,6 +438,22 @@ class _Residues:
 
     def free(self, name: str, conj: bool) -> int:
         return self.unit(("scalar", name, conj))
+
+
+def _prime_factors(n: int) -> list[int]:
+    """The primes dividing ``n``, at most one of them above :data:`_MAX_GAUSS_PRIME`."""
+    out = []
+    _spend(1000)
+    for q in _SMALL_PRIMES:
+        if n % q == 0:
+            out.append(q)
+            while n % q == 0:
+                n //= q
+    if n > 1:
+        if not sp.isprime(n):
+            raise _NotRun("a root of unity of an order with large factors")
+        out.append(n)
+    return out
 
 
 Ring = _Sizes | _Residues | _Floats
@@ -418,6 +473,7 @@ def _turns_of(expr: sp.Basic, env: Env) -> Poly:
 def _square_root(ring: Ring, value: Fraction) -> Any:
     """The positive square root of a positive rational, factors above :data:`_MAX_GAUSS_PRIME`
     taken together."""
+    _spend(50)
     rest, square, primes = value.numerator * value.denominator, 1, []
     for q in _SMALL_PRIMES:
         if rest == 1:
@@ -450,6 +506,7 @@ def _cosine_root(ring: Ring, base: sp.Basic, env: Env, conj: bool) -> Any:
     for parts in (1, 8, 16, 10, 12, 24, 32):
         for a in range((parts + 1) // 2):
             ratio = size / (1 + mp.cospi(mp.mpf(2 * a) / parts))
+            _spend(2000)
             r = _close_fraction(ratio)
             if r is None:
                 continue
@@ -482,6 +539,7 @@ def _close_fraction(value: Any) -> Fraction | None:
 
 def _number(ring: Ring, expr: sp.Basic, env: Env, conj: bool) -> Any:
     """The number ``expr`` at ``env`` in ``ring``, or its complex conjugate."""
+    _spend(4)
     if expr.is_Rational:
         return ring.const(Fraction(int(expr.p), int(expr.q)))
     if expr is sp.I:
@@ -716,6 +774,7 @@ class _Layout:
             for ctx, env in self.contexts(self.parents[key]).items():
                 tags = []
                 for tag, names in self.copies(key, env):
+                    _spend(4)
                     if any(n in env for n in names):
                         raise _NotRun(f"the index names {sorted(names)} are used twice")
                     tags.append(tag)
@@ -759,6 +818,7 @@ class _Layout:
 
     def leg(self, port: Port, ctx: Context) -> int:
         """A new leg of ``port`` in context ``ctx``."""
+        _spend(12)
         v = self.net.new(self.dim(port, ctx))
         self.legs.setdefault((port[0], ctx), {}).setdefault(port[1:], []).append(v)
         return v
@@ -1079,6 +1139,7 @@ class _Layout:
         for node_id, node in self.nodes.items():
             path = self.path(node_id)
             for ctx, env in self.contexts(path[-1] if path else None).items():
+                _spend(20)
                 legs = self.legs.get((node_id, ctx), {})
                 kind = node.generator_type.name
                 if kind not in ("Z", "X"):
@@ -1160,6 +1221,7 @@ class _Factors:
 
     def put(self, variables: Sequence[int], entries: Any) -> None:
         """Add a factor, taking the diagonal over repeated variables."""
+        _spend(5)
         seen = list(variables)
         array = entries
         for v in sorted(set(seen)):
@@ -1175,6 +1237,7 @@ class _Factors:
         """The array of ``entry(index)`` over ``shape``."""
         if math.prod(shape) > self.cap:
             raise _NotRun(f"a node with more than {self.cap} entries")
+        _spend(20 + 4 * math.prod(shape))
         array = np.empty(tuple(shape), dtype=object)
         for index in np.ndindex(*shape):
             array[index] = entry(*index)
@@ -1231,11 +1294,15 @@ class _Factors:
 
     def _fourier(self, dim: int, conj: bool) -> Any:
         sign = -1 if conj else 1
-        return self.constant(
-            ("F", dim, conj),
-            (dim, dim),
-            lambda j, k: self.ring.turn({(): Fraction(sign * j * k % dim, dim)}, False),
-        )
+        powers: dict[int, Any] = {}
+
+        def entry(j: int, k: int) -> Any:
+            e = sign * j * k % dim
+            if e not in powers:
+                powers[e] = self.ring.turn({(): Fraction(e, dim)}, False)
+            return powers[e]
+
+        return self.constant(("F", dim, conj), (dim, dim), entry)
 
     def _normalise(self, dim: int, count: int) -> None:
         """Multiply in ``dim ** (-count / 2)``."""
@@ -1259,10 +1326,9 @@ class _Factors:
         self._normalise(t.dim, 1)
 
     def small(self, name: str, shape: Sequence[int], entry: Any) -> Any:
-        """A table of small integers."""
-        return self.constant(
-            (name, *shape), shape, lambda *i: self.ring.const(Fraction(int(entry(*i))))
-        )
+        """A table of the integers -1, 0 and 1."""
+        known = {v: self.ring.const(Fraction(v)) for v in (-1, 0, 1)}
+        return self.constant((name, *shape), shape, lambda *i: known[int(entry(*i))])
 
     def _t(self, t: _Tensor) -> None:
         self.put(self.legs(t), self.small("T", (t.dim, t.dim), lambda o, i: o in (0, i)))
@@ -1350,6 +1416,7 @@ def _order(
         if v not in near or current[v] != c:
             continue
         others = near.pop(v)
+        _spend(10 + 4 * len(others) + len(others) ** 2 // 2)
         size = dims[v] * math.prod(dims[u] for u in others)
         peak, work = max(peak, size), work + size
         order.append(v)
@@ -1362,12 +1429,12 @@ def _order(
     return peak, work, order
 
 
-def _best_order(factors: _Factors, deadline: float) -> list[int]:
+def _best_order(factors: _Factors) -> list[int]:
     """The best of several orders; raise when each has an intermediate result over the limit."""
     items = [names for names, _ in factors.items]
     best = _order(factors.dims, factors.live, items, 0.0, 0)
     for trial in range(1, 40):
-        if best[0] <= 1 << 12 or time.monotonic() > deadline:
+        if best[0] <= 1 << 12 or (trial > 6 and best[0] > factors.cap << 10):
             break
         noise = 0.1 * (1 + trial % 6)
         best = min(best, _order(factors.dims, factors.live, items, noise, trial))
@@ -1378,7 +1445,7 @@ def _best_order(factors: _Factors, deadline: float) -> list[int]:
     return best[2]
 
 
-def _contract(factors: _Factors, scalar: int, p: int, order: Sequence[int], deadline: float) -> int:
+def _contract(factors: _Factors, scalar: int, p: int, order: Sequence[int]) -> int:
     """The sum over every variable of the product of the factors, in the given order."""
     dims = factors.dims
     table: dict[int, Factor] = dict(enumerate(factors.items))
@@ -1388,9 +1455,11 @@ def _contract(factors: _Factors, scalar: int, p: int, order: Sequence[int], dead
             where[v].add(i)
     total = scalar
     fresh = len(factors.items)
+    words = 1 + p.bit_length() // 64
+    cost = 1 + words * words // 8
+    held_bytes, entry_bytes = 0, 40 + 8 * words
     for v in order:
-        if time.monotonic() > deadline:
-            raise _NotRun("time limit")
+        _spend(20)
         held = sorted(where.pop(v), key=lambda i: (table[i][1].size, i))
         if not held:
             total = total * dims[v] % p
@@ -1402,18 +1471,27 @@ def _contract(factors: _Factors, scalar: int, p: int, order: Sequence[int], dead
             left = array.reshape(array.shape + (1,) * (len(union) - len(names)))
             axes = sorted(range(len(others)), key=lambda j: union.index(others[j]))
             sizes = [dims[u] if u in others else 1 for u in union]
+            size = math.prod(dims[u] for u in union)
+            _spend(5 + size * cost // 4)
+            if held_bytes + 3 * size * entry_bytes > _MAX_BYTES:
+                raise _NotRun("over the memory limit")
             array = left * more.transpose(axes).reshape(sizes) % p
             names = union
+        _spend(5 + array.size // 8)
         array = array.sum(axis=names.index(v)) % p
         names = tuple(u for u in names if u != v)
         for i in held:
-            for u in table.pop(i)[0]:
+            gone, freed = table.pop(i)
+            if i >= len(factors.items):
+                held_bytes -= freed.size * entry_bytes
+            for u in gone:
                 if u != v:
                     where[u].discard(i)
         if not names:
             total = total * int(array) % p
             continue
         table[fresh] = (names, array)
+        held_bytes += array.size * entry_bytes
         for u in names:
             where[u].add(fresh)
         fresh += 1
@@ -1423,9 +1501,7 @@ def _contract(factors: _Factors, scalar: int, p: int, order: Sequence[int], dead
 # -- the check ------------------------------------------------------------------------------
 
 
-def _sizes(
-    net: _Net, sizes: _Sizes, max_elements: int, deadline: float
-) -> tuple[float, Fraction, list[int]]:
+def _sizes(net: _Net, sizes: _Sizes, max_elements: int) -> tuple[float, Fraction, list[int]]:
     """Height and degree bounds of every entry of ``net``, its root order recorded, and an order
     of contraction."""
     factors = _Factors(net, sizes, max_elements)
@@ -1439,7 +1515,7 @@ def _sizes(
         height += seen[id(array)][0]
         degree += seen[id(array)][1]
     height += sum(math.log2(factors.dims[v]) for v in factors.live)
-    return height, degree, _best_order(factors, deadline)
+    return height, degree, _best_order(factors)
 
 
 def _side(
@@ -1448,14 +1524,50 @@ def _side(
     vectors: list[list[int]],
     order: Sequence[int],
     max_elements: int,
-    deadline: float,
 ) -> int:
     """The residue of ``net`` with ``vectors`` on its boundary legs."""
     factors = _Factors(net, ring, max_elements)
     for v, vector in zip((*net.outs, *net.ins), vectors, strict=True):
         factors.put([net.find(v)], np.array(vector, dtype=object))
     scalar: Any = factors.scalar
-    return _contract(factors, int(scalar), ring.p, order, deadline)
+    return _contract(factors, int(scalar), ring.p, order)
+
+
+def _pair_seed(nets: Sequence[_Net]) -> int:
+    """A hash of the numbered legs, the tensors and the scalars of ``nets``."""
+    texts: dict[Any, str] = {}
+
+    def text(value: Any, read: Any) -> str:
+        if value not in texts:
+            texts[value] = read()
+            _spend(20 + len(texts[value]))
+        return texts[value]
+
+    def phase_text(phase: Any) -> str:
+        if phase is None:
+            return ""
+        if hasattr(phase, "pair"):
+            return str(sp.srepr(phase.pair.to_sympy_turns()))
+        parts = [f"{k}:{sp.srepr(v.to_sympy_turns())}" for k, v in sorted(phase._entries.items())]
+        parts += [f"{k}*{sp.srepr(v.to_sympy())}" for k, v in sorted(phase._weights.items())]
+        rule, weight = phase.stored_rule, phase._weight_rule
+        parts.append("-" if rule is None else sp.srepr(rule.to_sympy_turns()))
+        parts.append("-" if weight is None else sp.srepr(weight.to_sympy()))
+        return ";".join(parts)
+
+    digest = hashlib.sha256()
+    for net in nets:
+        roots = [net.find(v) for v in range(len(net.up))]
+        _spend(len(roots) + 4 * (len(net.tensors) + len(net.scalars)))
+        digest.update(repr((net.dims, roots, net.outs, net.ins)).encode())
+        for t in net.tensors:
+            label = text(("phase", t.phase), lambda t=t: phase_text(t.phase))
+            row = (t.kind, t.outs, t.ins, label, sorted(t.env.items()), t.dim, t.conj)
+            digest.update(repr(row).encode())
+        for expr, env, conj in net.scalars:
+            label = text(("scalar", expr), lambda expr=expr: sp.srepr(expr))
+            digest.update(repr((label, sorted(env.items()), conj)).encode())
+    return int.from_bytes(digest.digest()[:8], "big") >> 1
 
 
 def residue_check(
@@ -1464,35 +1576,54 @@ def residue_check(
     values: Mapping[str, int] | None = None,
     *,
     seed: int | None = None,
-    max_elements: int = 1 << 22,
+    work: int = WORK_LIMIT,
+    max_elements: int = 1 << 20,
     max_nodes: int = 20_000,
-    seconds: float = 60.0,
+    channels: bool = False,
 ) -> ResidueCheck:
     """Compare two diagrams at the counts and dimensions ``values``, modulo two random primes.
 
-    Free phases and free scalar symbols become random units. ``seed`` repeats an earlier run.
-    A diagram with a discard is compared through its doubled form.
+    Free phases and free scalar symbols become random units. ``seed`` replaces the hash of the
+    pair the random choices start from; ``work`` limits the counted operations. A diagram with a
+    discard is compared through its doubled form, and with ``channels`` every diagram.
     """
-    start = time.monotonic()
-    seed = secrets.randbits(63) if seed is None else seed
+    budget = _Budget(work)
+    token = _BUDGET.set(budget)
+    try:
+        return _residue_check(left, right, values, seed, budget, max_elements, max_nodes, channels)
+    finally:
+        _BUDGET.reset(token)
+
+
+def _residue_check(
+    left: Diagram,
+    right: Diagram,
+    values: Mapping[str, int] | None,
+    seed: int | None,
+    budget: _Budget,
+    max_elements: int,
+    max_nodes: int,
+    channels: bool,
+) -> ResidueCheck:
+    """:func:`residue_check` counting into ``budget``."""
     env = {str(k): int(v) for k, v in (values or {}).items()}
     legs = 0
-    deadline = start + seconds
     try:
         nets = [_Layout(side, env, max_nodes).net for side in (left, right)]
-        if any(net.grounds for net in nets):
+        if channels or any(net.grounds for net in nets):
             nets = [_doubled(net) for net in nets]
         nets = [_joined(net) for net in nets]
+        seed = _pair_seed(nets) if seed is None else seed
         shapes = [
             [[net.dims[net.find(v)] for v in part] for part in (net.outs, net.ins)] for net in nets
         ]
         legs = len(nets[0].outs) + len(nets[0].ins)
         if shapes[0] != shapes[1]:
             return ResidueCheck(
-                "mismatch", "the boundary legs differ", None, legs, seed, (), (), 0.0
+                "mismatch", "the boundary legs differ", None, legs, seed, (), (), budget.spent
             )
         sizes = _Sizes()
-        bounds = [_sizes(net, sizes, max_elements, deadline) for net in nets]
+        bounds = [_sizes(net, sizes, max_elements) for net in nets]
         height = bounds[0][0] + bounds[1][0] + 1
         share = math.lcm(1, *sizes.shares.values())
         degree = legs + 2 * float((bounds[0][1] + bounds[1][1]) * share)
@@ -1503,9 +1634,10 @@ def residue_check(
         for _ in range(2):
             ring = _Residues(sizes, rng)
             dims = [d for part in shapes[0] for d in part]
+            _spend(sum(dims))
             vectors = [[rng.randrange(ring.p) for _ in range(d)] for d in dims]
             a, b = (
-                _side(net, ring, vectors, plan[2], max_elements, deadline)
+                _side(net, ring, vectors, plan[2], max_elements)
                 for net, plan in zip(nets, bounds, strict=True)
             )
             primes.append(ring.p)
@@ -1515,10 +1647,8 @@ def residue_check(
             if a != b:
                 break
     except _NotRun as exc:
-        spent = time.monotonic() - start
-        return ResidueCheck("not run", str(exc), None, legs, seed, (), (), spent)
-    spent = time.monotonic() - start
-    found = (tuple(primes), tuple(residues), spent)
+        return ResidueCheck("not run", str(exc), None, legs, seed or 0, (), (), budget.spent)
+    found = (tuple(primes), tuple(residues), budget.spent)
     if residues[-1][0] != residues[-1][1]:
         return ResidueCheck("mismatch", "the residues differ", None, legs, seed, *found)
     return ResidueCheck("pass", "", bound, legs, seed, *found)

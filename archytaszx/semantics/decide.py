@@ -135,6 +135,7 @@ from archytaszx.semantics.induction import (
 from archytaszx.semantics.pathsum_diagram import PathSumComparison
 
 if TYPE_CHECKING:
+    from archytaszx.semantics.decision_check import ValueCheck
     from archytaszx.semantics.kernel import Theorem
     from archytaszx.semantics.restrict import Restriction
     from archytaszx.semantics.valuecount import Generalised
@@ -230,6 +231,9 @@ class Decision:
     sizes: tuple[tuple[Restriction, Decision], ...] = ()
     """The sizes of a doubled decision at which neither side has a discard, each with the equal
     decision of the pair at that size."""
+    checks: tuple[ValueCheck, ...] = ()
+    """The residue checks of a claimed equality: the pair, then each unproved leaf of its
+    proof."""
 
     def __post_init__(self) -> None:
         """Validate the enum and text fields' types."""
@@ -1528,6 +1532,8 @@ def decide_equal(
     family_first: bool = True,
     enumerate_residual: bool = False,
     max_residual_paths: int = 6,
+    value_check: bool = True,
+    check_seed: int | None = None,
 ) -> Decision:
     """Decide whether ``left`` and ``right`` are equal for every value of their free symbols,
     or for the values ``restrict`` covers; ``describe`` gives the Lean refutation's and the
@@ -1543,8 +1549,16 @@ def decide_equal(
     ``use_path_sum=False`` turns the path-sum rung off; ``family_first=False`` decides a
     restricted claim on the restricted pair alone; ``enumerate_residual=True`` lets the
     path-sum rung evaluate residual sums of at most ``max_residual_paths`` path variables
-    exactly at boundary points, for an UNEQUAL only.
+    exactly at boundary points, for an UNEQUAL only. A claimed equality is compared at random
+    values (:mod:`~archytaszx.semantics.decision_check`) and becomes UNKNOWN when its sides
+    differ; ``value_check=False`` turns this off and ``check_seed`` replaces its seed.
     """
+    from archytaszx.semantics import decision_check
+
+    if not isinstance(value_check, bool):
+        raise DecideGrammarError(f"value_check must be a bool, got {value_check!r}")
+    if check_seed is not None and (isinstance(check_seed, bool) or not isinstance(check_seed, int)):
+        raise DecideGrammarError(f"check_seed must be an int, got {check_seed!r}")
     if not isinstance(family_first, bool):
         raise DecideGrammarError(f"family_first must be a bool, got {family_first!r}")
     if not isinstance(prove_equal, bool):
@@ -1564,29 +1578,39 @@ def decide_equal(
     token = _USE_PATH_SUM.set(use_path_sum)
     residual = _RESIDUAL_PATHS.set(max_residual_paths if enumerate_residual else None)
     try:
-        return _decide_equal(
-            left,
-            right,
-            rules=rules,
-            guard=guard,
-            samples=samples,
-            max_samples=max_samples,
-            use_symbolic=use_symbolic,
-            use_induction=use_induction,
-            max_depth=max_depth,
-            tolerance=tolerance,
-            max_elements=max_elements,
-            use_saturation=use_saturation,
-            saturation_limits=saturation_limits,
-            mixed=mixed,
-            restrict=restrict,
-            describe=describe,
-            prove_equal=prove_equal,
-            family_first=family_first,
-        )
+        with decision_check.suspended():
+            decision = _decide_equal(
+                left,
+                right,
+                rules=rules,
+                guard=guard,
+                samples=samples,
+                max_samples=max_samples,
+                use_symbolic=use_symbolic,
+                use_induction=use_induction,
+                max_depth=max_depth,
+                tolerance=tolerance,
+                max_elements=max_elements,
+                use_saturation=use_saturation,
+                saturation_limits=saturation_limits,
+                mixed=mixed,
+                restrict=restrict,
+                describe=describe,
+                prove_equal=prove_equal,
+                family_first=family_first,
+            )
     finally:
         _RESIDUAL_PATHS.reset(residual)
         _USE_PATH_SUM.reset(token)
+    if not value_check:
+        return decision
+    seeded = decision_check.SEED.set(
+        decision_check.SEED.get() if check_seed is None else check_seed
+    )
+    try:
+        return decision_check.checked(decision, left, right, channels=mixed)
+    finally:
+        decision_check.SEED.reset(seeded)
 
 
 def _extended(diagram: Diagram) -> bool:

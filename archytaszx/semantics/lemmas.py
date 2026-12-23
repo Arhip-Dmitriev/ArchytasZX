@@ -798,7 +798,7 @@ def proved(entry: Lemma) -> object:
             if entry.prove is not None:
                 _PROVED[entry.name] = entry.prove(left, right, entry.symbol)
             else:
-                decision = decide_equal(left, right, samples=[])
+                decision = decide_equal(left, right, samples=[], value_check=False)
                 if decision.verdict is not EqualityVerdict.EQUAL:
                     raise LemmaError(f"lemma {entry.name} is not proved: {decision.verdict.value}")
                 _PROVED[entry.name] = kernel.from_decision(decision, left, right)
@@ -885,7 +885,7 @@ def instance(entry: Lemma, value: sp.Expr) -> object:
         )
         if renamed is not None:
             return renamed
-        decision = decide_equal(left, right, samples=[])
+        decision = decide_equal(left, right, samples=[], value_check=False)
         if decision.verdict is not EqualityVerdict.EQUAL:
             raise LemmaError(f"lemma {entry.name} at {value}: {exc}") from exc
         try:
@@ -1644,7 +1644,7 @@ def induct_by_copies(left: Diagram, right: Diagram, index: str) -> Theorem:
             step = kernel.trans(kernel.iso(replaced, moved.rhs), kernel.symm(moved))
             if base is None:
                 at_left, at_right = induction_base(left, index), induction_base(right, index)
-                decision = decide_equal(at_left, at_right, samples=[])
+                decision = decide_equal(at_left, at_right, samples=[], value_check=False)
                 if decision.verdict is not EqualityVerdict.EQUAL:
                     raise LemmaError(f"base: {decision.verdict.value}")
                 base = kernel.from_decision(decision, at_left, at_right)

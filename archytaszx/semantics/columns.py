@@ -134,7 +134,7 @@ def _decided(left: Diagram, right: Diagram) -> Theorem:
     from archytaszx.semantics import kernel
     from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
-    decision = decide_equal(left, right, samples=[])
+    decision = decide_equal(left, right, samples=[], value_check=False)
     if decision.verdict is not EqualityVerdict.EQUAL:
         raise ColumnsError(f"{decision.verdict.value}: {decision.reason}")
     return kernel.from_decision(decision, left, right)

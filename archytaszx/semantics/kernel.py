@@ -1623,11 +1623,33 @@ def _discharged(clause: Clause, restriction: Restriction) -> bool:
 @_trace.traced("proof.kernel_check")
 def check(artefact: object) -> Theorem:
     """The theorem a certificate, proof certificate, induction proof or restricted proof
+    establishes; KernelError when its sides, or those of a leaf recomputed by contraction or
+    path sum, differ at random values (:mod:`~archytaszx.semantics.decision_check`)."""
+    from archytaszx.semantics.decision_check import suspended
+
+    with suspended():
+        theorem = _check(artefact)
+    check_values(theorem)
+    return theorem
+
+
+def check_values(claim: Theorem | Symbolic) -> None:
+    """KernelError when the sides of ``claim``, or of a recomputed leaf below it, differ at random
+    values."""
+    from archytaszx.semantics.decision_check import mismatch_of, theorem_checks
+
+    bad = mismatch_of(theorem_checks(claim))
+    if bad is not None:
+        raise KernelError(f"value check, {bad.text()}")
+
+
+def _check(artefact: object) -> Theorem:
+    """The theorem a certificate, proof certificate, induction proof or restricted proof
     establishes."""
     if isinstance(artefact, Theorem):
         return artefact
     if isinstance(artefact, RestrictedProof):
-        inner = check(artefact.proof)
+        inner = _check(artefact.proof)
         if not artefact.family:
             return restricted(
                 inner, artefact.left, artefact.right, artefact.restriction, artefact.floors_used
@@ -1659,8 +1681,8 @@ def check(artefact: object) -> Theorem:
         for half, end in ((artefact.forward, artefact.start), (artefact.backward, artefact.goal)):
             if not _same(half.initial, end):
                 raise KernelError("a proof half does not begin at its end of the goal")
-        forward = check(artefact.forward)
-        backward = check(artefact.backward)
+        forward = _check(artefact.forward)
+        backward = _check(artefact.backward)
         try:
             meet = iso(forward.rhs, backward.rhs)
         except KernelError as exc:
@@ -1675,11 +1697,11 @@ def check(artefact: object) -> Theorem:
             artefact.goal,
             artefact.index,
             artefact.step_symbol,
-            check(artefact.base),
+            _check(artefact.base),
             artefact.side,
-            check(artefact.expose),
+            _check(artefact.expose),
             artefact.region,
-            check(artefact.step),
+            _check(artefact.step),
         )
     raise KernelError(f"cannot check a {type(artefact).__name__}")
 
@@ -1899,11 +1921,11 @@ def from_decision(decision: object, left: Diagram, right: Diagram) -> Theorem:
                     raise KernelError("the doubled pair is not the doubling of left and right")
         return from_decision(replace(decision, method=inner, inner_method=None), *pair)
     if decision.method is DecisionMethod.INDUCTION and decision.induction_proof is not None:
-        proved = check(decision.induction_proof)
+        proved = _check(decision.induction_proof)
         _remember_induction(proved)
         return trans(trans(iso(left, proved.lhs), proved), iso(proved.rhs, right))
     if decision.method is DecisionMethod.NORMAL_FORM and len(decision.certificates) == 2:
-        to_l, to_r = (check(c) for c in decision.certificates)
+        to_l, to_r = (_check(c) for c in decision.certificates)
         return trans(
             trans(iso(left, to_l.lhs), to_l),
             trans(iso(to_l.rhs, to_r.rhs), trans(symm(to_r), iso(to_r.lhs, right))),
@@ -1911,7 +1933,7 @@ def from_decision(decision: object, left: Diagram, right: Diagram) -> Theorem:
     if decision.method is DecisionMethod.SATURATION:
         out = refl(left)
         for certificate in decision.certificates:
-            edge = check(certificate)
+            edge = _check(certificate)
             cur = out.rhs
             if views_isomorphic(comparison_view(cur), comparison_view(edge.lhs)):
                 out = trans(out, trans(iso(cur, edge.lhs), edge))
@@ -1921,7 +1943,7 @@ def from_decision(decision: object, left: Diagram, right: Diagram) -> Theorem:
                 raise KernelError("a saturation edge does not continue the path")
         return trans(out, iso(out.rhs, right))
     if decision.method is DecisionMethod.SYMBOLIC_CONTRACTION:
-        return contraction(left, right, contracted=decision.contracted)
+        return contraction(left, right)
     if decision.method is DecisionMethod.PATH_SUM:
         return path_sum(left, right)
     raise KernelError(f"a {decision.method.value} verdict carries no re-checkable proof")

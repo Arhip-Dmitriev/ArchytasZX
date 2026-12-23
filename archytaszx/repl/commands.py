@@ -132,6 +132,7 @@ from archytaszx.semantics.decide import (
     refuted_pair,
     sample_grid,
 )
+from archytaszx.semantics.decision_check import ValueCheck
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.discard_sizes import size_restrictions
 from archytaszx.semantics.induction import (
@@ -915,6 +916,23 @@ def _verdict_text(verdict: EqualityVerdict) -> str:
     return str(verdict.value)
 
 
+def _check_line(checks: Sequence[ValueCheck]) -> str:
+    """The value check's outcome on the pair and, counted, on the proof's leaves."""
+    pair, leaves = checks[0], checks[1:]
+    if pair.status == "pass":
+        where = pair.where()
+        line = f"check: the sides agree at random values{f' for {where}' if where else ''}"
+    else:
+        line = f"check: the pair was not run ({_one_line(pair.reason)})"
+    if leaves:
+        passed = sum(c.status == "pass" for c in leaves)
+        line += f"; proof leaves: {passed} of {len(leaves)} agree"
+        missing = next((c for c in leaves if c.status != "pass"), None)
+        if missing is not None:
+            line += f", {len(leaves) - passed} not run ({_one_line(missing.reason)})"
+    return line
+
+
 def _cmd_decide(session: Session, args: str) -> Outcome:
     text, restriction, family_first = _split_for(args)
     left, right = _pair_args(session, text)
@@ -981,6 +999,8 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
         if decision.floors_used:
             floors = ", ".join(f"{d} >= {c}" for d, c in decision.floors_used.items())
             blocks.append(Text(f"proof: assumes the dimension floor(s) {floors}"))
+        if decision.checks:
+            blocks.append(Text(_check_line(decision.checks)))
         if decision.assumptions:
             blocks.append(
                 Text(
@@ -1844,6 +1864,11 @@ def _kernel_symbolic(
 ) -> Outcome:
     """``certificate kernel`` states the equality, of the channels when ``channels``;
     ``certificate lean`` exports its proof."""
+    try:
+        kernel.check_values(sym)
+    except kernel.KernelError as exc:
+        text = f"kernel: rejected: {_one_line(exc)}"
+        return _fail("certificate", [*blocks, Text(text)], Text(text))
     left, right = _math(sym.lhs, False), _math(sym.rhs, False)
     claim = f"{sym.statement()}," if sym.domain else "for every dimension and phase,"
     opaque = f"namespace {kernel.OPAQUE_NS}" in sym.source
