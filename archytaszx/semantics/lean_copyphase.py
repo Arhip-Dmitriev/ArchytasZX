@@ -291,8 +291,9 @@ def export_copy_phase(
     """The normaliser's family theorem of the gadget pair (:func:`gadget`), restated as
     ``main_diagrams_original`` over the engine's diagrams as linked diagrams: ``x`` at copy
     ``t`` reads phase index ``Nat.pair P t``, the phase table ``Ψ`` reading it as ``s t k / d``
-    above the family's phases (``LDiagram.evalL_eq_of_gad``). Raises :class:`NetUnsupported`
-    where :func:`gadget` or the normaliser declines."""
+    above the family's phases, equal as ``LDiagram.DEqualL``
+    (``LDiagram.evalL_eq_of_gad``). Raises :class:`NetUnsupported` where :func:`gadget` or the
+    normaliser declines."""
     from archytaszx.semantics import lean_sym
 
     ga, gb = gadget(left), gadget(right)
@@ -326,12 +327,7 @@ def export_copy_phase(
     def sgn(v: int) -> str:
         return "(1 : ℝ)" if v > 0 else "(-1 : ℝ)"
 
-    body = (
-        f"(∀ i (hi : i < L0.base.bnd.length), ∀ t ∈ cidx {ks} (L0.base.legChain L0.base.bnd[i]),\n"
-        f"        σ i t < {env}.dimv (L0.base.portDim L0.base.bnd[i])) →\n"
-        f"      {s0} * L0.evalL {er} {ks} σ =\n"
-        f"        {s1} * L1.evalL {er} {ks} σ"
-    )
+    body = f"LDiagram.DEqualL {er} {ks} {s0} L0 {s1} L1"
     desc = (lambda d: "") if describe is None else describe
     extra = (
         "\n/-- The phase table of the engine's diagrams: the family's below "
@@ -383,8 +379,8 @@ def export_copy_phase(
         "/-- The family theorem on the engine's diagrams with their copy-indexed phases, through "
         "`LDiagram.evalL_eq_of_gad`. -/\n"
         "theorem main_diagrams_original :\n"
-        f"    ∀ {m['binders']} (σ : ℕ → List ℕ → ℕ),\n      {body} := by\n"
-        f"  intro {intro} σ hσ\n"
+        f"    ∀ {m['binders']},\n      {body} := by\n"
+        f"  intro {intro}\n  refine ⟨CPs.2.2.2, fun σ hσ => ?_⟩\n"
         f"  have hE : Equal {env} {s0} (D0.toNetB {o0}) {s1} (D1.toNetB {o1}) :=\n"
         f"    {m['eq']}\n"
         f"  exact LDiagram.evalL_eq_of_gad (F := {fcall}) {ks} {s0} {s1} G0 G1 W0 W1\n"

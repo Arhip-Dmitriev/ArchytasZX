@@ -807,6 +807,14 @@ theorem Gad.base {L : LDiagram} {G : Diagram} {x : DNode} {f z i : ℕ} (h : Gad
   rcases h with h | h
   exacts [h.1, h.1]
 
+/-- `s₁ • L₁` and `s₂ • L₂` are the same tensor over digits: equal boundary data and equal
+linked digit sums at every slot digits in range. -/
+def DEqualL (E : Env) (ks : ℕ → ℕ) (s₁ : ℂ) (L₁ : LDiagram) (s₂ : ℂ) (L₂ : LDiagram) : Prop :=
+  L₁.base.bndData = L₂.base.bndData ∧ ∀ σ : ℕ → List ℕ → ℕ,
+    (∀ i (hi : i < L₁.base.bnd.length), ∀ t ∈ cidx ks (L₁.base.legChain L₁.base.bnd[i]),
+      σ i t < E.dimv (L₁.base.portDim L₁.base.bnd[i])) →
+    s₁ * L₁.evalL E ks σ = s₂ * L₂.evalL E ks σ
+
 /-- Equal family networks of two gadget diagrams give equal linked digit sums at every slot
 digits in range. -/
 theorem evalL_eq_of_gad {F : Fam} {L₁ L₂ : LDiagram} {G₁ G₂ : Diagram} {o₁ o₂ : ℕ}

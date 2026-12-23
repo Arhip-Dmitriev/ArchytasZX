@@ -24,6 +24,7 @@ import pytest
 
 from archytaszx.semantics import lean_net as L
 from benchmarks import stages, subject
+from benchmarks.lean import statement_level
 
 
 def _export(n: int, tmp_path: object) -> str:
@@ -43,7 +44,8 @@ def test_the_point_export_is_the_gadget_family_and_its_corollary(tmp_path: objec
         assert "theorem main_diagrams_original :" in source
         assert "LDiagram.evalL_eq_of_gad" in source
         assert "cph := [(" in source
-    assert "main_diagrams_original (490 : ℕ) (by norm_num) (1000000 : ℕ) σ" in large
+        assert statement_level(source) == "diagram"
+    assert "main_diagrams_original (490 : ℕ) (by norm_num) (1000000 : ℕ)" in large
     assert re.sub(r"1000000|1000", "N", small) == re.sub(r"1000000|1000", "N", large)
 
 
@@ -59,4 +61,26 @@ def test_lean_proves_the_copy_phase_family_and_rejects_a_tampered_copy(tmp_path:
     bad = source.replace("((Nat.unpair p).2 : ℝ)", "((Nat.unpair p).2 + 1 : ℝ)", 1)
     assert bad != source
     ok, _ = L.check(bad, f"{tmp_path}/bvs_bad.lean")
+    assert not ok
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("⟨0, .X, 0, 0, [0], []⟩", "⟨0, .Z, 0, 0, [0], []⟩"),
+        (
+            "(⟨0, true, 0⟩, ⟨1, false, 0⟩), (⟨1, true, 0⟩, ⟨6, false, 0⟩)",
+            "(⟨0, true, 0⟩, ⟨6, false, 0⟩), (⟨1, true, 0⟩, ⟨1, false, 0⟩)",
+        ),
+    ],
+    ids=["node", "wires"],
+)
+def test_lean_refuses_a_changed_node_and_two_swapped_wires(
+    old: str, new: str, tmp_path: object
+) -> None:
+    source = _export(60, tmp_path)
+    at = source.index("def L0 : LDiagram :=")
+    assert old in source[at:]
+    ok, _ = L.check(source[:at] + source[at:].replace(old, new, 1), f"{tmp_path}/bvs_wrong.lean")
     assert not ok
