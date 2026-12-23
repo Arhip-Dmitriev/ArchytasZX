@@ -189,6 +189,8 @@ def _poly(expr: sp.Basic, env: Env) -> Poly:
         name = str(expr.name)
         if name in env:
             return {(): Fraction(env[name])} if env[name] else {}
+        if expr.is_integer:
+            raise _NotRun(f"no value for the integer {name}")
         return {((name, 1),): Fraction(1)}
     if expr is sp.I or expr is sp.pi:
         return {(("I" if expr is sp.I else "pi", 1),): Fraction(1)}
@@ -487,6 +489,8 @@ def _number(ring: Ring, expr: sp.Basic, env: Env, conj: bool) -> Any:
     if expr.is_Symbol:
         if str(expr.name) in env:
             return ring.const(Fraction(env[str(expr.name)]))
+        if expr.is_integer:
+            raise _NotRun(f"no value for the integer {expr.name}")
         return ring.free(str(expr.name), conj and expr.is_real is not True)
     if expr.is_Add:
         return ring.add([_number(ring, a, env, conj) for a in expr.args])

@@ -312,6 +312,22 @@ def test_free_phases():
     assert residue_check(state(third, third), state(3 * third)).status == "mismatch"
 
 
+def test_an_integer_symbol_needs_a_value():
+    """A phase of an integer number of turns is trivial for integers only."""
+    count = sp.Symbol("k", integer=True, nonnegative=True)
+
+    def state(phase):
+        d = Diagram()
+        node = d.add_node(Z_SPIDER, [], [Dim(2)], PhaseVector(Dim(2), {1: phase}))
+        d.set_boundary_outputs([_out(node)])
+        return d
+
+    left, right = state(Phase(count / 3)), state(Phase(4 * count / 3))
+    assert residue_check(left, right).status == "not run"
+    assert residue_check(left, right, {"k": 5}).status == "pass"
+    assert residue_check(left, state(Phase(2 * count / 3)), {"k": 5}).status == "mismatch"
+
+
 def test_discards_are_compared_doubled():
     """A phase before a discard is lost, a weight is not."""
 
