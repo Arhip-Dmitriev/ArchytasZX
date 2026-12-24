@@ -17,16 +17,24 @@
 from __future__ import annotations
 
 import os
+import re
 from fractions import Fraction
 
 import pytest
 
-from archytaszx.algebra.pathsum import PathSum, PathSumUnsupported
+from archytaszx.algebra.pathsum import (
+    Cyclo,
+    PathSum,
+    PathSumUnsupported,
+    PhasePoly,
+    reduce,
+    zero_indicators,
+)
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics.lean_pathsum import export_net
+from archytaszx.semantics.lean_pathsum import _shared_order, export_net
 from archytaszx.semantics.pathsum_diagram import from_diagram
 
 PAIR = """t = T(literal 2)
@@ -35,11 +43,44 @@ wire t.out0 -- u.in0
 inputs t.in0
 outputs u.out0"""
 WIRE = "z = Z(1 -> 1, literal 2)"
+SIGN = """z = Z(2 -> 1, literal 2)
+t = T(literal 2)
+p = Z(1 -> 1, literal 2) phase {k: k/2}
+u = T(literal 2)
+w = Z(1 -> 0, literal 2) phase {k: k/4}
+wire z.out0 -- t.in0
+wire t.out0 -- p.in0
+wire p.out0 -- u.in0
+wire u.out0 -- z.in1
+inputs z.in0, w.in0"""
+SIGNED = """z = Z(1 -> 0, literal 2) phase {k: k/%d}
+w = Z(1 -> 0, literal 2) phase {k: k/%d}
+inputs z.in0, w.in0"""
 SHIFT = "s = X(1 -> 1, literal 4096) phase {k: -k/4096}"
 
 
 def _pair(kind: str = "Ti") -> tuple[Diagram, Diagram]:
     return parse_dsl(PAIR.format(kind=kind)), parse_dsl(WIRE)
+
+
+def _right_phases(source: str, turns: tuple[int, int]) -> str:
+    """The export of :data:`SIGN` with ``turns``, in quarters, for the two phases (2, 1) of its
+    right side, in the phase table and in the fragments."""
+    head, mark, tail = source.partition("def ownR ")
+    for x, (old, new) in enumerate(zip((2, 1), turns)):
+        row = f"  | {x + 3} => fun v => (([0, %d]"
+        assert row % old in head and f"[([{x}], {old})] ([0, {old}]" in tail
+        head = head.replace(row % old, row % new)
+        tail = tail.replace(f"[([{x}], {old})] ([0, {old}]", f"[([{x}], {new})] ([0, {new}]")
+        tail = tail.replace(f"[([{x}], {old})]", f"[([{x}], {new})]")
+    return head + mark + tail
+
+
+def _main_lines(source: str) -> range:
+    """The line numbers of the theorem ``main``."""
+    lines = source.splitlines()
+    start = lines.index("theorem main : Equal E (1) NL (1) NR := by") + 1
+    return range(start, lines.index("", start) + 1)
 
 
 def _mathlib() -> bool:
@@ -56,6 +97,40 @@ def test_a_triangle_and_its_inverse_cancel_by_one_indicator_step() -> None:
 def test_two_triangles_are_refused_as_a_wire() -> None:
     with pytest.raises(PathSumUnsupported):
         export_net(*_pair("T"))
+
+
+def test_the_indicator_sign_is_a_phase_only_in_a_scope_with_signs() -> None:
+    """T, Z(1/2), T in a loop on a wire x is (-1)^x: an atom of base -1, or the phase x / 2."""
+    raw = from_diagram(parse_dsl(SIGN), w_nodes=True, triangles=True)
+    assert isinstance(raw, PathSum)
+    with zero_indicators():
+        atom = reduce(raw)
+    with zero_indicators(signs=True):
+        sign = reduce(raw)
+    x = frozenset({0})
+    assert len(atom.amps) == 1 and x not in atom.phase.terms
+    assert not sign.amps and not sign.path and sign.phase.terms[x] == Fraction(1, 2)
+
+
+def test_a_sign_exports_and_a_wrong_sign_is_refused() -> None:
+    left = parse_dsl(SIGN)
+    source = export_net(left, parse_dsl(SIGNED % (2, 4)), diagrams=True)
+    assert ".indic" in source and kernel.diagram_level(source)
+    for wrong in ((1, 4), (4, 2), (2, 2)):
+        with pytest.raises(PathSumUnsupported):
+            export_net(left, parse_dsl(SIGNED % wrong), diagrams=True)
+
+
+def test_two_sides_share_their_pivots() -> None:
+    """Pivots 0 then 1 leave x0 x1 + x2 unsolved on one side only; 1 then 0 solves both."""
+
+    def side(*rows: tuple[tuple[int, ...], ...]) -> PathSum:
+        constraints = [frozenset(map(frozenset, row)) for row in rows]
+        return PathSum((0, 1, 2), set(), PhasePoly(), Cyclo.rational(1), constraints=constraints)
+
+    left = side(((1,), ()), ((0, 1), (2,)))
+    assert _shared_order(left, side(((1,), ()), ((0,), (2,)))) == [1, 0]
+    assert _shared_order(left, side(((1,), ()), ((0,), (2,), ()))) is None
 
 
 def test_a_linear_phase_rule_is_read_without_its_table() -> None:
@@ -87,3 +162,17 @@ def test_lean_checks_the_triangle_pair_and_rejects_another_step(tmp_path: object
     assert ok, output
     ok, _output = L.check(source.replace(".indic", ".hhCons"), f"{tmp_path}/tribad.lean")
     assert not ok
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_checks_the_sign_and_rejects_wrong_ones(tmp_path: object) -> None:
+    source = export_net(parse_dsl(SIGN), parse_dsl(SIGNED % (2, 4)), diagrams=True)
+    ok, output = L.check(source, f"{tmp_path}/sign.lean")
+    assert ok, output
+    for wrong in ((0, 1), (1, 2)):
+        bad = _right_phases(source, wrong)
+        ok, output = L.check(bad, f"{tmp_path}/signbad.lean")
+        assert not ok
+        assert {int(x) for x in re.findall(r"signbad\.lean:(\d+):\d+: error", output)} <= set(
+            _main_lines(bad)
+        ), output

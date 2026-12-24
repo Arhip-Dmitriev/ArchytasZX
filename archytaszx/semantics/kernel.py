@@ -3217,7 +3217,7 @@ def _lean_restricted(
         source = lean(unpaired, name, describe, semantic=semantic)
         if semantic and _OPAQUE_AXIOM.search(source):
             concrete = _point_export(theorem, held)
-            if concrete is not None and len(concrete) <= RANGED_BYTES:
+            if concrete is not None and (len(concrete) <= RANGED_BYTES or ".indic" in concrete):
                 return concrete
         source = header(source, f"restricted to {held}: the family theorem, then {_RESTRICTED}")
         try:
@@ -3344,7 +3344,8 @@ the chain proof; at 25,287 nodes the Lean check takes 9.3 GB and 497 s."""
 
 RANGED_BYTES = 180_000
 """The most characters of the concrete export of a theorem held under a range of its family,
-the size to which Lean accepts it within 750 s."""
+the size to which Lean accepts it within 750 s; a proof with [Indicator] steps is instead held
+to the limits of lean_pathsum.export_net."""
 
 
 def _point_export(theorem: Theorem, text: str) -> str | None:

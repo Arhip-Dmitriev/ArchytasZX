@@ -294,6 +294,8 @@ def _steps(raw: PathSum, ps: PathSum, order: Sequence[int], boolean: bool) -> li
             texts.remove(".norm")
         normal = step.rule == "pin"
         out += texts
+    if out[-1:] == [".indic"] and not order and ps.phase.terms:
+        out.append(".norm")
     if boolean:
         return [*out, ".gather", *(f".bcanon {v}" for v in order), ".pdrop"]
     return out + [f".canon {v}" for v in order]
@@ -340,14 +342,15 @@ def _fac_lines(side: str, steps: Sequence[str], m: int, text: str) -> list[str]:
     return [*lines, "  ring", ""]
 
 
-def _const_turn(ps: PathSum, m: int, boolean: bool) -> int:
-    """The constant phase term of the canonical form of a reduced sum, in units of 1 / m."""
+def _const_turn(ps: PathSum, m: int, boolean: bool, pivots: Sequence[int] | None = None) -> int:
+    """The constant phase term of the canonical form of a reduced sum over ``pivots`` (default
+    the boundary), in units of 1 / m."""
     from archytaszx.algebra.pathsum import boolean_eliminate, eliminate
 
     rows = (
         boolean_eliminate(ps.constraints, ps.boundary)[0]
         if boolean
-        else eliminate(ps.constraints, ps.boundary)
+        else eliminate(ps.constraints, ps.boundary if pivots is None else sorted(pivots))
     )
     phase = ps.phase.copy()
     for pivot, rest in cast(list[tuple[int, frozenset[frozenset[int]]]], rows or []):
@@ -538,6 +541,20 @@ TRIANGLE_CHARS = 1_200_000
 million characters (incrementer/main at n = 39)."""
 
 
+SIGN_CHARS = 210_000
+"""The longest proof text when :func:`_signed` holds for a side; Lean takes 117 s and 5.1 GB at
+202 thousand characters (coined_quantum_walk/main at n = 8) and over 9.6 GB at 235 thousand."""
+
+
+def _signed(raw: PathSum) -> bool:
+    """Whether [Indicator] without signs in the phase leaves an atom or a path variable."""
+    from archytaszx.algebra.pathsum import zero_indicators
+
+    with zero_indicators():
+        red = reduce(raw)
+    return bool(red.amps or red.path)
+
+
 def _monomials(raw: PathSum) -> int:
     """The monomials of the phase, the constraints and the atom exponents of ``raw``."""
     held = [*raw.constraints, *(f for _a, f in raw.amps)]
@@ -545,7 +562,8 @@ def _monomials(raw: PathSum) -> int:
 
 
 def _reduce_held(raw: PathSum) -> PathSum:
-    """``raw``, its zero-base atoms read as constraints, reduced with [Indicator]; raises
+    """``raw``, its zero-base atoms read as constraints, reduced with [Indicator], again with its
+    signs in the phase when an atom or a path variable is left; raises
     :class:`PathSumUnsupported` above :data:`TRIANGLE_TERMS`, when an atom is left or when the
     constant changes."""
     from archytaszx.algebra.pathsum import zero_indicators
@@ -556,6 +574,9 @@ def _reduce_held(raw: PathSum) -> PathSum:
         raise PathSumUnsupported("the triangles' path sum is above TRIANGLE_TERMS monomials")
     with zero_indicators():
         red = reduce(raw)
+    if red.amps or red.path:
+        with zero_indicators(signs=True):
+            red = reduce(raw)
     if (
         red.amps
         or red.const != raw.const
@@ -563,6 +584,45 @@ def _reduce_held(raw: PathSum) -> PathSum:
     ):
         raise PathSumUnsupported("the triangles' constraints leave an amplitude atom")
     return red
+
+
+def _replays(constraints: Sequence[frozenset[frozenset[int]]], order: Sequence[int]) -> bool:
+    """Whether each variable of ``order`` in turn is a degree-one pivot and none is left over."""
+    from archytaszx.algebra.pathsum import f2_substitute
+
+    work = [c for c in constraints if c]
+    for v in order:
+        single = frozenset({v})
+        hit = next(
+            (c for c in work if single in c and not any(v in m for m in c if m != single)), None
+        )
+        if hit is None:
+            return False
+        work.remove(hit)
+        work = [r for c in work if (r := f2_substitute(c, v, frozenset(hit - {single})))]
+    return not work
+
+
+def _shared_order(red_l: PathSum, red_r: PathSum) -> list[int] | None:
+    """One side's pivots, in an order both sides' eliminations take, on which the canonical forms
+    are the same; None without one."""
+    from archytaszx.algebra.pathsum import eliminate
+
+    for a, b in ((red_l, red_r), (red_r, red_l)):
+        rows = eliminate(b.constraints, b.boundary)
+        if not rows or rows[0] is None:
+            continue
+        pivots = [r[0] for r in rows if r is not None]
+        for order in (
+            _elimination_order(a.constraints, pivots),
+            _elimination_order(b.constraints, pivots),
+        ):
+            if not all(_replays(x.constraints, order) for x in (a, b)):
+                continue
+            can_a, can_b = canonical(a, pivots=order), canonical(b, pivots=order)
+            if can_a is not None and can_b is not None and can_a.same(can_b):
+                return order
+    return None
 
 
 def _plan(
@@ -585,8 +645,13 @@ def _plan(
         can_l, can_r = canonical(red_l), canonical(red_r)
     except PathSumUnsupported as e:
         raise _LiftRaises(red_l, red_r) from e
-    if can_l is None or can_r is None or not can_l.same(can_r) or can_l.zero:
+    if can_l is None or can_r is None or can_l.zero or can_r.zero:
         raise PathSumUnsupported("the path sums do not reduce to one canonical form")
+    shared = None
+    if not can_l.same(can_r):
+        shared = _shared_order(red_l, red_r) if raw_l.amps or raw_r.amps else None
+        if shared is None:
+            raise PathSumUnsupported("the path sums do not reduce to one canonical form")
     m = math.lcm(4, m_min)
     for ps in (raw_l, raw_r):
         for c in ps.phase.terms.values():
@@ -595,7 +660,9 @@ def _plan(
         m = math.lcm(m, 8)
     from archytaszx.algebra.pathsum import boolean_eliminate, eliminate
 
-    boolean = any(eliminate(red.constraints, red.boundary) is None for red in (red_l, red_r))
+    boolean = shared is None and any(
+        eliminate(red.constraints, red.boundary) is None for red in (red_l, red_r)
+    )
     for known in ends if boolean and not raw_l.amps and not raw_r.amps else ():
         try:
             dir_l, dir_r = _directed(raw_l, known), _directed(raw_r, known)
@@ -614,7 +681,7 @@ def _plan(
         if g_l != g_r or (g_l != ONE and not support) or order != [v for v, _r in rows_r]:
             raise PathSumUnsupported("the Boolean eliminations differ or leave a support")
     else:
-        order = _elimination_order(red_l.constraints, red_l.boundary)
+        order = shared or _elimination_order(red_l.constraints, red_l.boundary)
     steps_l = _steps(raw_l, red_l, order, boolean)
     steps_r = _steps(raw_r, red_r, order, boolean)
     return red_l, red_r, order, boolean, m, steps_l, steps_r
@@ -2564,7 +2631,7 @@ def net_body(
     )
     try:
         try:
-            red_l, red_r, _order, boolean, m, steps_l, steps_r = _plan(
+            red_l, red_r, order, boolean, m, steps_l, steps_r = _plan(
                 raw_l, raw_r, m_min, support=True, ends=_ends(left, raw_l.boundary)
             )
         except _LiftRaises as held:
@@ -2577,6 +2644,7 @@ def net_body(
         if zero is None:
             raise
         return _zero_body(left, right, name, phases, coefs, zero)
+    pivots = None if boolean or parity is not None else order
     truths: list[_Truth | None] = [None, None]
     if batch and parity is None:
         truths = _truths(left, (raw_l, raw_r), (red_l, red_r), boolean)
@@ -2586,12 +2654,13 @@ def net_body(
         )
         if all(truths):
             raw_l, raw_r = red_l, red_r = new_l, new_r
-            boolean, steps_l, steps_r = False, [], []
+            boolean, steps_l, steps_r, pivots = False, [], [], None
         elif any(truths):
             try:
                 plan = _plan(new_l, new_r, m, support=True, ends=_ends(left, raw_l.boundary))
                 raw_l, raw_r = new_l, new_r
-                red_l, red_r, _order, boolean, m, steps_l, steps_r = plan
+                red_l, red_r, order, boolean, m, steps_l, steps_r = plan
+                pivots = None if boolean else order
             except (PathSumUnsupported, _LiftRaises):
                 truths = [None, None]
     side_l, _ = _net_side(left, m, phases, 1 << 16, coefs, prefer=prefer)
@@ -2611,10 +2680,11 @@ def net_body(
     b_l, b_r = (2**side.summed_at_once for side in (side_l, side_r))
     f_l, f_r = _fac_model(side_l.steps, m), _fac_model(side_r.steps, m)
     if parity is None:
-        k_l, k_r = _const_turn(red_l, m, boolean), _const_turn(red_r, m, boolean)
+        k_l, k_r = (_const_turn(red, m, boolean, pivots) for red in (red_l, red_r))
+        lemma = "finalS_sound" if pivots is None and _leftover(red_l) else "final_sound"
         final = [
             (
-                f"  apply {'finalS_sound' if _leftover(red_l) else 'final_sound'} {m} "
+                f"  apply {lemma} {m} "
                 f"(by norm_num) _ _ _ _ _ {k_l} {k_r} (by decide +kernel) (by decide +kernel)"
             ),
             "    (by decide +kernel)",
@@ -3487,6 +3557,8 @@ def export_net(
     text = lean_cucc.rewrite(text) or text
     if any(r.amps for r in pss) and len(text) > TRIANGLE_CHARS:
         raise PathSumUnsupported("the proof over triangles is above TRIANGLE_CHARS")
+    if len(text) > SIGN_CHARS and any(r.amps and _signed(r) for r in pss):
+        raise PathSumUnsupported("the proof over triangles with signs is above SIGN_CHARS")
     return text
 
 

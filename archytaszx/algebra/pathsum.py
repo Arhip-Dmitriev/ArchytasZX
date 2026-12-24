@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 import weakref
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -1704,15 +1704,19 @@ def _try_average_half(ps: PathSum) -> bool:
 _INDICATORS: ContextVar[bool] = ContextVar("pathsum_indicators", default=False)
 """Whether :func:`reduce` may take :func:`_try_indicator`."""
 
+_SIGNS: ContextVar[bool] = ContextVar("pathsum_signs", default=False)
+"""Whether :func:`_try_indicator` writes its sign into the phase, not as an atom."""
+
 
 @contextmanager
-def zero_indicators() -> Iterator[None]:
+def zero_indicators(signs: bool = False) -> Iterator[None]:
     """A scope in which :func:`reduce` sums path variables of zero-base atoms by
-    :func:`_try_indicator`."""
-    token = _INDICATORS.set(True)
+    :func:`_try_indicator`, with ``signs`` its sign ``(-1)^F`` as the phase ``F / 2``."""
+    token, held = _INDICATORS.set(True), _SIGNS.set(signs)
     try:
         yield
     finally:
+        _SIGNS.reset(held)
         _INDICATORS.reset(token)
 
 
@@ -1752,8 +1756,13 @@ def _try_indicator(ps: PathSum) -> bool:
         ps.amps += [
             (Cyclo.rational(0), _f2_or((f2_mul(big_r, big_q), f2_mul(both, big_l)))),
             (Cyclo.rational(2), f2_mul(both, f2_add(ONE, big_l))),
-            (Cyclo.rational(-1), f2_mul(f2_mul(big_r, f2_add(ONE, big_q)), big_l)),
         ]
+        sign = f2_mul(f2_mul(big_r, f2_add(ONE, big_q)), big_l)
+        if _SIGNS.get():
+            for m in sign:
+                ps.phase.add(m, Fraction(1, 2))
+        else:
+            ps.amps.append((Cyclo.rational(-1), sign))
         ps.path.discard(y)
         ps.trace.append(Step("indicator", y, None, big_l))
         _fold_amps(ps)
@@ -2334,12 +2343,15 @@ def _zero_canon(boundary: tuple[int, ...]) -> Canon:
     return Canon(True, (), (), Cyclo.rational(0), boundary)
 
 
-def canonical(ps: PathSum, parity: bool = False) -> Canon | None:
-    """The canonical form of a reduced path sum; None when a path variable remains. Constraints
-    without a degree-one pivot go through boolean_eliminate; atoms of one base on complementary
-    exponents go into the constant, and phase monomials zero on the support are dropped. With
-    ``parity``, once a pivot's XOR lift raises, every term on that pivot or a later one is kept
-    unsubstituted as a parity term, and so is an atom whose lift raises."""
+def canonical(
+    ps: PathSum, parity: bool = False, pivots: Collection[int] | None = None
+) -> Canon | None:
+    """The canonical form of a reduced path sum, solved for variables of ``pivots`` (default the
+    boundary); None when a path variable remains. Constraints without a degree-one pivot go
+    through boolean_eliminate; atoms of one base on complementary exponents go into the
+    constant, and phase monomials zero on the support are dropped. With ``parity``, once a
+    pivot's XOR lift raises, every term on that pivot or a later one is kept unsubstituted as a
+    parity term, and so is an atom whose lift raises."""
     if ps.is_zero:
         return _zero_canon(ps.boundary)
     if ps.path:
@@ -2349,7 +2361,7 @@ def canonical(ps: PathSum, parity: bool = False) -> Canon | None:
         _fold_amps(ps)
         if ps.is_zero:
             return _zero_canon(ps.boundary)
-    rows = eliminate(ps.constraints, ps.boundary)
+    rows = eliminate(ps.constraints, ps.boundary if pivots is None else sorted(pivots))
     support: F2Poly = ONE
     if rows is None:
         rows, support = boolean_eliminate(ps.constraints, ps.boundary)
@@ -2357,23 +2369,23 @@ def canonical(ps: PathSum, parity: bool = False) -> Canon | None:
             return _zero_canon(ps.boundary)
     if rows and rows[0] is None:
         return _zero_canon(ps.boundary)
-    pivots = cast(list[tuple[int, F2Poly]], rows)
+    solved = cast(list[tuple[int, F2Poly]], rows)
 
     phase = ps.phase.copy()
     held: dict[F2Poly, Fraction] = {}
-    for i, (pivot, rest) in enumerate(pivots):
+    for i, (pivot, rest) in enumerate(solved):
         if not parity:
             phase.substitute(pivot, rest)
             continue
         try:
             phase.substitute(pivot, rest)
         except PathSumUnsupported:
-            raw = {p for p, _r in pivots[i:]}
+            raw = {p for p, _r in solved[i:]}
             for m, c in [(m, c) for m, c in phase.terms.items() if m & raw]:
                 del phase.terms[m]
                 _parity_add(held, frozenset({m}), c)
             break
-    amps = list(zip((a for a, _f in ps.amps), _f2_substitute_all([f for _a, f in ps.amps], pivots)))
+    amps = list(zip((a for a, _f in ps.amps), _f2_substitute_all([f for _a, f in ps.amps], solved)))
     const = with_sqrt2(ps.const, ps.sqrt2)
     merged: dict[F2Poly, Cyclo] = {}
     for a, f in amps:
@@ -2418,7 +2430,7 @@ def canonical(ps: PathSum, parity: bool = False) -> Canon | None:
     )
     return Canon(
         False,
-        tuple((p, tuple(sorted(tuple(sorted(m)) for m in rest))) for p, rest in pivots),
+        tuple((p, tuple(sorted(tuple(sorted(m)) for m in rest))) for p, rest in solved),
         tuple(sorted(((tuple(sorted(m)), c) for m, c in phase.terms.items()))),
         const,
         ps.boundary,

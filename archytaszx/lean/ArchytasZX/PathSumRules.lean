@@ -2077,24 +2077,53 @@ def lowF (y : ℕ) (C : List F2) : F2 := allZ ((consIn y C).map fun q => (splitA
 def highF (y : ℕ) (C : List F2) : F2 :=
   allZ ((consIn y C).map fun q => (splitAt y q).1 ++ (splitAt y q).2)
 
+/-- `S / 2` as a phase in units of `1 / M`. -/
+def halfP (M : ℕ) (S : F2) : Poly := S.map fun m => (m, M / 2)
+
+theorem ex_halfP (M : ℕ) (hM : 0 < M) (h2 : M % 2 = 0) (τ : ℕ → ZMod 2) (S : F2) :
+    ex ((pn τ (halfP M S) : ℝ) / M) = if fz τ S = 0 then 1 else -1 := by
+  have hall : ∀ t ∈ halfP M S, 2 * t.2 = M := by
+    intro t ht
+    simp only [halfP, List.mem_map] at ht
+    obtain ⟨m, _, rfl⟩ := ht
+    show 2 * (M / 2) = M
+    omega
+  have h := pn_allhalf τ M (halfP M S) hall
+  have hs : ((halfP M S).map fun t => zq (mz τ t.1)) = S.map fun m => zq (mz τ m) := by
+    simp [halfP, List.map_map, Function.comp_def]
+  rw [hs] at h
+  set N := (S.map fun m => zq (mz τ m)).sum with hN
+  have hM' : (M : ℝ) ≠ 0 := by exact_mod_cast hM.ne'
+  have e : ((pn τ (halfP M S) : ℤ) : ℝ) / M = (N : ℝ) / 2 := by
+    have h' : (2 : ℝ) * (pn τ (halfP M S) : ℝ) = (M : ℝ) * (N : ℝ) := by exact_mod_cast h
+    rw [div_eq_div_iff hM' two_ne_zero]
+    linear_combination h'
+  rw [e, ex_halfN, hN, zsum_mz]
+
+/-- `(1 + A) B L`, `A` and `B` the values of `lowF` and `highF`: 1 where only `y = 1` holds and
+its term is -1. -/
+def signF (y : ℕ) (s : Data) : F2 :=
+  normF (mulF (mulF ([] :: lowF y s.cons) (highF y s.cons)) (quot y s.phase))
+
 /-- Whether the head variable `y` carries only half coefficients, `y L / 2`, is in no row and
-not in the tail, and with `A`, `B` the values of `lowF`, `highF`, `A B (1 + L)` and
-`(1 + A) B L` are 0. -/
+not in the tail, `M` is even, and with `A`, `B` the values of `lowF`, `highF`, `A B (1 + L)`
+is 0. -/
 def indicOK (M : ℕ) (s : Data) : Bool :=
   match s.path with
   | [] => false
   | y :: ys => decide (0 < M) && !decide (y ∈ ys) && halfOK M y s.phase &&
       !decide (y ∈ fvars s.rows) &&
       decide (normF (mulF (mulF (lowF y s.cons) (highF y s.cons)) ([] :: quot y s.phase)) = []) &&
-      decide (normF (mulF (mulF ([] :: lowF y s.cons) (highF y s.cons)) (quot y s.phase)) = [])
+      decide (M % 2 = 0)
 
-/-- The head variable summed: the constraints with it become `1 + A + B`. -/
-def indicS (s : Data) : Data :=
+/-- The head variable summed: the constraints with it become `1 + A + B`, the phase gains
+`(1 + A) B L / 2`. -/
+def indicS (M : ℕ) (s : Data) : Data :=
   match s.path with
   | [] => s
   | y :: ys =>
     { path := ys
-      phase := rest y s.phase
+      phase := rest y s.phase ++ halfP M (signF y s)
       cons := normF ([] :: (lowF y s.cons ++ highF y s.cons)) :: consOut y s.cons
       rows := s.rows }
 
@@ -2138,21 +2167,21 @@ theorem holds_consIn (τ : ℕ → ZMod 2) (y : ℕ) (b : ZMod 2) (C R : List F2
 theorem indic_pair (a b C : Prop) (l : ZMod 2) [Decidable a] [Decidable b] [Decidable (a ∧ C)]
     [Decidable (b ∧ C)] (c e : ℂ)
     [Decidable ((1 : ZMod 2) + ((if a then 1 else 0) + if b then 1 else 0) = 0 ∧ C)]
-    (h1 : (0 : ZMod 2) = (if a then 1 else 0) * (if b then 1 else 0) * (1 + l))
-    (h2 : (0 : ZMod 2) = (1 + if a then 1 else 0) * (if b then 1 else 0) * l) :
+    (h1 : (0 : ZMod 2) = (if a then 1 else 0) * (if b then 1 else 0) * (1 + l)) :
     (if a ∧ C then c * ((if 0 * l = 0 then 1 else -1) * e) else 0) +
         (if b ∧ C then c * ((if 1 * l = 0 then 1 else -1) * e) else 0) =
-      if (1 : ZMod 2) + ((if a then 1 else 0) + if b then 1 else 0) = 0 ∧ C then c * e
+      if (1 : ZMod 2) + ((if a then 1 else 0) + if b then 1 else 0) = 0 ∧ C then
+        c * (e * if (1 + if a then 1 else 0) * (if b then 1 else 0) * l = 0 then 1 else -1)
         else 0 := by
   have h11 : (1 : ZMod 2) + 1 = 0 := by decide
   by_cases hC : C <;> by_cases ha : a <;> by_cases hb : b <;>
     rcases z2_cases l with hl | hl <;> subst hl <;>
     first
-    | (exfalso; revert h1 h2; simp [ha, hb, h11]; done)
+    | (exfalso; revert h1; simp [ha, hb, h11]; done)
     | simp [hC, ha, hb, h11]
 
 theorem indic_sound (M : ℕ) (c : ℂ) (s : Data) (σ : ℕ → ZMod 2) (h : indicOK M s = true) :
-    val M c s σ = val M c (indicS s) σ := by
+    val M c s σ = val M c (indicS M s) σ := by
   unfold val
   rcases hp : s.path with _ | ⟨y, ys⟩
   · simp [indicOK, hp] at h
@@ -2164,9 +2193,7 @@ theorem indic_sound (M : ℕ) (c : ℂ) (s : Data) (σ : ℕ → ZMod 2) (h : in
     apply bsum_congr
     intro τ
     have k1 := fz_normF τ (mulF (mulF (lowF y s.cons) (highF y s.cons)) ([] :: quot y s.phase))
-    have k2 := fz_normF τ (mulF (mulF ([] :: lowF y s.cons) (highF y s.cons)) (quot y s.phase))
     rw [e1, fz_mulF, fz_mulF, fz_one_cons] at k1
-    rw [e2, fz_mulF, fz_mulF, fz_one_cons] at k2
     have hA : fz τ (lowF y s.cons) =
         if ∀ q ∈ consIn y s.cons, fz (Function.update τ y 0) q = 0 then 1 else 0 := by
       rw [lowF, fz_allZ]
@@ -2179,9 +2206,10 @@ theorem indic_sound (M : ℕ) (c : ℂ) (s : Data) (σ : ℕ → ZMod 2) (h : in
     dsimp only
     simp only [holds_consIn τ y _ _ _ hr, List.cons_append, List.forall_mem_cons]
     rw [pn_half M hM τ y 0 s.phase hh, pn_half M hM τ y 1 s.phase hh, ex_add, ex_add, ex_zqN,
-      ex_zqN, zsum_mz, fz_normF, fz_one_cons, fz_append, hA, hB]
-    rw [hA, hB] at k1 k2
-    exact indic_pair _ _ _ _ c _ k1 k2
+      ex_zqN, zsum_mz, fz_normF, fz_one_cons, fz_append, pn_append, Int.cast_add, add_div,
+      ex_add, ex_halfP M hM e2, signF, fz_normF, fz_mulF, fz_mulF, fz_one_cons, hA, hB]
+    rw [hA, hB] at k1
+    exact indic_pair _ _ _ _ c _ k1
 
 /-! ## Step lists -/
 
@@ -2255,7 +2283,7 @@ def stepS (M : ℕ) : Step → Data → Data
   | .front x, s => frontS x s
   | .canonH v, s => canonHS v s
   | .columns ds, s => columnsS M ds s
-  | .indic, s => indicS s
+  | .indic, s => indicS M s
 
 /-- The factor a step multiplies the constant by. -/
 noncomputable def fac : Step → ℂ
