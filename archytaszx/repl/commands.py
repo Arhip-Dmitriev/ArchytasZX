@@ -162,7 +162,7 @@ from archytaszx.semantics.interop import (
 )
 from archytaszx.semantics.lean_imports import named_imports
 from archytaszx.semantics.lean_restrict import header
-from archytaszx.semantics.lean_text import STATED, UNREAD, TextUnread, with_text
+from archytaszx.semantics.lean_text import UNREAD, TextUnread, stated, with_text
 from archytaszx.semantics.prove import (
     InductionProof,
     ProofCertificate,
@@ -325,13 +325,22 @@ class _Snapshot:
     sheet_steps: tuple[SheetStep, ...]
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _Sides:
+    """The two sides that ``proof`` is about, as they were given."""
+
+    proof: object
+    left: Diagram
+    right: Diagram
+
+
 @dataclass(slots=True)
 class Session:
     """REPL state: the current diagram, the derivation start and its replayable results, named
     diagrams, the scalable form and its sheet steps, the stored certificate (and the witness an
-    induction certificate verifies at), the latest proof and the pair it compares, the latest
-    detail payload, the undo stack, the directory relative FILE paths resolve against, and
-    whether decide evaluates stuck residual path sums (``tgateenum``)."""
+    induction certificate verifies at) and the latest proof, each with the sides it is about,
+    the latest detail payload, the undo stack, the directory relative FILE paths resolve
+    against, and whether decide evaluates stuck residual path sums (``tgateenum``)."""
 
     current: Diagram | None = None
     start: Diagram | None = None
@@ -350,7 +359,8 @@ class Session:
         | kernel.Symbolic
         | None
     ) = None
-    compared: tuple[Diagram, Diagram] | None = None
+    compared: _Sides | None = None
+    certified: _Sides | None = None
     no_proof: str | None = None
     channels: bool = False
     induct_pair: tuple[Diagram, Diagram] | None = None
@@ -359,6 +369,21 @@ class Session:
     undo_stack: list[_Snapshot] = field(default_factory=list)
     base: str = ""
     tgateenum: bool = False
+
+    def hold(self, proof: object, sides: tuple[Diagram, Diagram]) -> None:
+        """Sets the latest proof together with the sides it is about."""
+        self.last_proof = proof  # type: ignore[assignment]
+        self.compared = _Sides(proof, *sides) if proof is not None else None
+
+    def emit(self, which: str) -> ProofArtefact:
+        """Stores the certificate ``which`` selects, with its sides when it is the latest
+        proof's."""
+        artefact, witness, proved = _emit(self, which)
+        self.certificate, self.certificate_witness, self.certified = artefact, witness, None
+        held = self.compared
+        if proved and held is not None and held.proof is self.last_proof:
+            self.certified = _Sides(artefact, held.left, held.right)
+        return artefact
 
     def _snapshot(self, command: str) -> _Snapshot:
         return _Snapshot(
@@ -832,9 +857,10 @@ def _check(
 ) -> Outcome:
     """The samples of ``left`` and ``right`` with ``supplied`` fixed, compared numerically."""
     where = said.text if said is not None else ""
+    sides = _given(left, right, said)
     if said is not None and said.apart is not None:
         refuted = _refutation(left, right, supplied, pinned=bool(supplied))
-        session.last_proof, session.compared = refuted, (left, right)
+        session.hold(refuted, sides)
         session.no_proof = "the check built no Lean refutation"
         session.certificate, session.certificate_witness = None, None
         head = f"check: mismatch{where}: {said.apart}"
@@ -859,7 +885,7 @@ def _check(
                 "check", left, right, _Checked(_comparison_text(sample, result), sample)
             )
             refuted = _refutation(left, right, sample)
-            session.last_proof, session.compared = refuted, (left, right)
+            session.hold(refuted, sides)
             session.no_proof = "the check built no Lean refutation"
             session.certificate, session.certificate_witness = None, None
             blocks = [
@@ -979,6 +1005,11 @@ class _Said:
     apart: str | None
 
 
+def _given(left: Diagram, right: Diagram, said: _Said | None) -> tuple[Diagram, Diagram]:
+    """The sides as the texts give them."""
+    return (left, right) if said is None else (said.left, said.right)
+
+
 _PROOF_STATE = (
     "last_proof",
     "compared",
@@ -986,6 +1017,7 @@ _PROOF_STATE = (
     "channels",
     "certificate",
     "certificate_witness",
+    "certified",
     "induct_pair",
     "induct_restriction",
 )
@@ -1091,8 +1123,6 @@ def _as_written(
         session.no_proof = f"the sides as written were not decided: {failed}"
         head = Text(f"{general.command}: unknown{said.text}: {failed}")
         return _fail(general.command, [head, line], Text(head.text))
-    if session.compared is not None:
-        session.compared = said.left, said.right
     blocks = list(one.blocks)
     if holds and sizes.loose and isinstance(blocks[0], Text):
         blocks[0] = Text(blocks[0].text.replace(" as written (", " at (", 1))
@@ -1155,7 +1185,7 @@ def _decide(
     command: str = "decide",
 ) -> Outcome:
     """The decision of ``left = right`` under ``restriction``, printed as ``said`` states it."""
-    session.compared = left, right
+    sides = _given(left, right, said)
     described: dict[int, tuple[Diagram, str]] = {}
 
     def describe(d: Diagram) -> str:
@@ -1181,7 +1211,7 @@ def _decide(
         f"{decision.method.value}: {decision.reason}"
     )
     session.certificate, session.certificate_witness = None, None
-    session.last_proof, session.no_proof = None, None
+    session.last_proof, session.compared, session.no_proof = None, None, None
     session.channels = decision.doubled is not None
     proof_pair = (left, right) if decision.doubled is None else decision.doubled
     if restricted and not decision.family_holds and decision.restricted_pair is not None:
@@ -1204,7 +1234,7 @@ def _decide(
         evidence = decision.proof
         if said is not None and said.whole and isinstance(evidence, kernel.RestrictedProof):
             evidence = evidence.proof
-        session.last_proof = evidence  # type: ignore[assignment]
+        session.hold(evidence, sides)
         if evidence is None:
             session.no_proof = f"the decide built no proof: it rests on {decision.method.value}"
             blocks.append(
@@ -1247,7 +1277,7 @@ def _decide(
         point = to_original(decision.restriction, {}) or None
     if decision.verdict is EqualityVerdict.UNEQUAL:
         refuted = _refutation(left, right, point, decision.refutation, restricted)
-        session.last_proof = refuted
+        session.hold(refuted, sides)
         if refuted is None:
             session.no_proof = "the decide built no Lean refutation"
         blocks.append(_disproof(refuted, decision.method.value))
@@ -1403,7 +1433,8 @@ def _prove(
             enumerate_residual=session.tgateenum,
         )
     )
-    session.last_proof, session.compared = outcome, (left, right)
+    sides = _given(left, right, said)
+    session.hold(outcome, sides)
     session.no_proof = f"the last prove built no certificate: {_one_line(outcome.reason)}"
     session.certificate, session.certificate_witness = None, None
     session.channels = outcome.mixed is not None
@@ -1433,12 +1464,13 @@ def _prove(
                 )
             whole = said is not None and said.whole
             if artefact is not None and outcome.mixed is None and not whole:
-                session.last_proof = kernel.RestrictedProof(  # type: ignore[assignment]
+                restricted = kernel.RestrictedProof(
                     artefact, outcome.restriction, left, right, outcome.family_holds
                 )
+                session.hold(restricted, sides)
         sized = _sizes_proof(outcome, left, right)
         if sized is not None:
-            session.last_proof = sized  # type: ignore[assignment]
+            session.hold(sized, sides)
         blocks.append(Text(f"proof by {kind}; certificate emits it"))
         return _ok("prove", blocks, payload)
     point = outcome.counterexample
@@ -1456,7 +1488,7 @@ def _prove(
         if outcome.check is not None and outcome.check.comparison is not None:
             reason = outcome.check.comparison.reason
         if outcome.status is ProofStatus.REFUTED:
-            session.last_proof = refuted if refuted is not None else outcome
+            session.hold(refuted if refuted is not None else outcome, sides)
             session.certificate, session.certificate_witness = None, None
             blocks.append(_disproof(refuted, "the oracle"))
         line = _counterexample_line(point, reason)
@@ -1565,7 +1597,7 @@ def _induct(
     result = prove_by_induction(
         left, right, index=index, witness=witness, restrict=restriction, family_first=family_first
     )
-    session.last_proof, session.compared = result, (left, right)
+    session.hold(result, given)
     session.no_proof = None
     if target is not None or not result.proved:
         session.no_proof = f"the last induct built no certificate: {_one_line(result.reason)}"
@@ -1621,7 +1653,7 @@ def _induct(
     relation = "!=" if refuted is not None or plain else "?="
     blocks += _dirac_outcome(left, right, relation)
     if result.counterexample is not None:
-        session.last_proof = refuted if refuted is not None else result
+        session.hold(refuted if refuted is not None else result, given)
         session.certificate, session.certificate_witness = None, None
         blocks.append(_disproof(refuted, "the boundaries" if boundary else "the oracle"))
         if rr is not None and result.counterexample_original is not None:
@@ -1651,9 +1683,10 @@ def _session_certificate(session: Session) -> Certificate:
 
 def _emit(
     session: Session, which: str
-) -> tuple[ProofArtefact, dict[str, CheckAssignmentValue] | None]:
+) -> tuple[ProofArtefact, dict[str, CheckAssignmentValue] | None, bool]:
     """The certificate ``which`` selects: ``derivation``, ``induction``, ``proof``, or ``""``
-    for the latest proof artefact falling back to the session derivation."""
+    for the latest proof artefact falling back to the session derivation; and whether
+    it is the latest proof's."""
     proof = session.last_proof
     if which in ("", "proof") and isinstance(
         proof,
@@ -1667,11 +1700,11 @@ def _emit(
             kernel.SizesProof,
         ),
     ):
-        return proof, None
+        return proof, None, True
     if which in ("", "proof") and isinstance(proof, ProofOutcome) and proof.proved:
         artefact = proof.certificate if proof.certificate is not None else proof.induction
         if artefact is not None:
-            return artefact, None
+            return artefact, None, True
     if (
         which in ("", "induction")
         and isinstance(proof, InductionResult)
@@ -1679,16 +1712,16 @@ def _emit(
         and proof.derivation is not None
     ):
         certificate = Certificate(proof.derivation, CheckMethod.INDUCTION)
-        return certificate, dict(proof.witness)
+        return certificate, dict(proof.witness), True
     if which == "induction" and isinstance(proof, ProofOutcome) and proof.induction is not None:
-        return proof.induction, None
+        return proof.induction, None, True
     if which == "" and session.no_proof is not None:
         raise CommandDomainError(
             f"{session.no_proof}; certificate emit derivation exports the session derivation"
         )
     if which in ("", "derivation"):
         session.channels = False
-        return _session_certificate(session), None
+        return _session_certificate(session), None, False
     if which == "induction" and isinstance(proof, InductionResult) and proof.proved:
         raise CommandDomainError(f"the last induct built no certificate: {proof.reason}")
     raise CommandDomainError(f"no {which} certificate; prove or induct first")
@@ -1884,8 +1917,7 @@ def _cmd_certificate(session: Session, args: str) -> Outcome:
         which = rest.strip()
         if which not in ("", "derivation", "induction", "proof"):
             raise CommandGrammarError("certificate emit [derivation|induction|proof]")
-        artefact, witness = _emit(session, which)
-        session.certificate, session.certificate_witness = artefact, witness
+        artefact = session.emit(which)
         return _ok("certificate", _proof_blocks(artefact), artefact)
     if action == "show":
         if rest.strip():
@@ -1971,16 +2003,17 @@ def _texted(session: Session, source: str, blocks: list[Block]) -> str:
     """``source`` ending over the texts of the compared pair, or as it is; ``blocks`` gets the
     line that says which."""
     try:
-        if session.compared is None:
-            raise TextUnread("no compared pair is held")
-        texted = with_text(source, *session.compared)
+        sides = session.certified
+        if sides is None or sides.proof is not session.certificate:
+            raise TextUnread("the certificate is not of a compared pair")
+        texted = with_text(source, sides.left, sides.right)
     except TextUnread as exc:
         blocks.append(Text(f"lean: {UNREAD}: {_one_line(exc)}"))
         return source
     except (LookupError, ValueError, RecursionError, ParseError) as exc:
         blocks.append(Text(f"lean: {UNREAD}: no match of text and proof ({type(exc).__name__})"))
         return source
-    blocks.append(Text(f"lean: {STATED}"))
+    blocks.append(Text(f"lean: {stated(texted) or 'the export has a main_text'}"))
     return texted
 
 
@@ -1997,8 +2030,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         path = os.path.join(session.base, path)
     blocks: list[Block] = []
     if session.certificate is None:
-        artefact, witness = _emit(session, "")
-        session.certificate, session.certificate_witness = artefact, witness
+        session.certificate = session.emit("")
         blocks.append(Text(f"emitted {_artefact_line(session.certificate)}"))
     if isinstance(session.certificate, kernel.Refutation):
         if read is not None:
@@ -2039,6 +2071,8 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
                         "symbolic sums instead"
                     )
                 )
+                if session.certified is not None:
+                    session.certified = replace(session.certified, proof=sym)
                 session.certificate = sym
                 return _kernel_symbolic(sym, action, path, blocks, session.channels, read)
             text = f"kernel: rejected: {_one_line(exc)}"
@@ -2268,11 +2302,10 @@ def _verify_refutation(artefact: kernel.Refutation, blocks: list[Block]) -> Outc
 def _verify(session: Session, args: str) -> Outcome:
     _on, supplied = _options(args, allow_on=False)
     blocks: list[Block] = []
-    if session.certificate is None:
-        artefact, witness = _emit(session, "")
-        session.certificate, session.certificate_witness = artefact, witness
-        blocks.append(Text(f"emitted {_artefact_line(artefact)}"))
     artefact = session.certificate
+    if artefact is None:
+        artefact = session.emit("")
+        blocks.append(Text(f"emitted {_artefact_line(artefact)}"))
     blocks.append(Text(f"verifying {_artefact_line(artefact)}"))
     if isinstance(artefact, kernel.Theorem):
         text = "verify: verified: the proof kernel built it; certificate lean exports it"

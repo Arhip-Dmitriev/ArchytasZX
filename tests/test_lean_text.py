@@ -76,7 +76,7 @@ def _literal(source: str, name: str) -> str:
 
 def test_the_typed_texts_are_the_ones_stated() -> None:
     source, lines = _export(_decided(GHZ, GHZ_STATE), "certificate lean")
-    assert lines[0] == f"lean: {lean_text.STATED}"
+    assert lines[0] == f"lean: {lean_text.stated(source)}"
     assert "theorem main_text : Same T0 T1 :=" in source
     assert _literal(source, "T0") == GHZ + "\n"
     assert _literal(source, "T1") == GHZ_STATE + "\n"
@@ -95,7 +95,7 @@ def test_the_typed_texts_are_the_ones_stated() -> None:
 )
 def test_texts_equal_only_at_their_sizes_are_stated_as_typed(left: str, right: str) -> None:
     source, lines = _export(_decided(left, right), "certificate lean")
-    assert lines[0] == f"lean: {lean_text.STATED}"
+    assert lines[0] == f"lean: {lean_text.stated(source)}"
     assert _literal(source, "T0") == left + "\n"
     assert _literal(source, "T1") == right + "\n"
 
@@ -158,3 +158,98 @@ def test_a_refutation_says_that_the_texts_are_not_read() -> None:
     run(session, "decide against @rhs")
     _, lines = _export(session, "certificate lean")
     assert lines[0].startswith(f"lean: {lean_text.UNREAD}: ")
+
+
+HALVES = """dim d = 3
+a = Z(1 -> 1, d) phase{1: 1/6}
+b = Z(1 -> 1, d) phase{1: 1/6}
+wire a.out0 -- b.in0
+inputs a.in0
+outputs b.out0"""
+
+
+def _turned(phase: str) -> str:
+    return f"dim d = 3\na = Z(1 -> 1, d) phase{{1: {phase}}}"
+
+
+def _held() -> Session:
+    session = _decided(HALVES, _turned("1/3"))
+    session.names["same"] = parse_dsl(_turned("4/3"))
+    session.names["other"] = parse_dsl(_turned("2/3"))
+    return session
+
+
+@pytest.mark.parametrize("command", ["decide", "prove"])
+@pytest.mark.parametrize("name", ["same", "other"])
+def test_a_comparison_that_fails_keeps_the_texts_of_the_held_proof(command: str, name: str) -> None:
+    session = _held()
+    assert not run(session, f"{command} against @{name} for q = 3").ok
+    source, _ = _export(session, "certificate lean")
+    assert _literal(source, "T0") == HALVES + "\n"
+    assert _literal(source, "T1") == _turned("1/3") + "\n"
+
+
+@pytest.mark.parametrize(
+    "before", ["decide against @rhs", "decide against @other", "check against @other"]
+)
+def test_a_session_derivation_has_no_texts(before: str) -> None:
+    session = _held()
+    run(session, before)
+    assert run(session, "certificate emit derivation").ok
+    source, lines = _export(session, "certificate lean")
+    assert "main_text" not in source
+    assert f"lean: {lean_text.UNREAD}: the certificate is not of a compared pair" in lines
+
+
+def test_renaming_rewriting_and_undo_leave_the_texts_with_the_proof() -> None:
+    session = _held()
+    for command in ("name rhs", "apply spider_fusion", "undo"):
+        assert run(session, command).ok
+    source, _ = _export(session, "certificate lean")
+    assert _literal(source, "T0") == HALVES + "\n"
+    assert _literal(source, "T1") == _turned("1/3") + "\n"
+
+
+def test_loading_drops_the_proof_and_its_texts() -> None:
+    session = _held()
+    assert run(session, "load @other").ok
+    source, _ = _export(session, "certificate lean")
+    assert "main_text" not in source
+
+
+def test_an_export_says_where_its_texts_come_from() -> None:
+    noted = _turned("1/3") + "  # a third"
+    source, lines = _export(_decided(HALVES, noted), "certificate lean")
+    assert "T0 is as typed; T1 is as typed without its comments" in lines[0]
+    assert "/-- The text of side 1, as typed without its comments. -/" in source
+    session = Session()
+    session.names["rhs"] = parse_dsl("a = Z(1 -> 1, 2)")
+    assert run(session, "load sum_{k=0}^{2-1} |k><k|").ok
+    assert run(session, "decide against @rhs").ok
+    _, lines = _export(session, "certificate lean")
+    assert "T0 is written by ArchytasZX; T1 is as typed;" in lines[0]
+
+
+def test_texts_with_a_discard_are_said_to_be_the_same_channel() -> None:
+    text = "dim d = 2\na = Z(1 -> 2, d)%s\nt = G(1 -> 0, d)\nwire a.out1 -- t.in0\n"
+    text += "inputs a.in0\noutputs a.out0"
+    source, lines = _export(_decided(text % " phase{1: 1/2}", text % ""), "certificate lean")
+    assert "main_text : Same T0 T1" in source
+    assert any("are the same channel;" in line for line in lines)
+
+
+def test_the_line_claims_nothing_without_a_known_theorem() -> None:
+    assert lean_text.stated("theorem main : A = B :=\n") is None
+    assert lean_text.stated("theorem main_text : Other T0 T1 :=\n") is None
+
+
+@pytest.mark.parametrize("name", ["T0", "Nat", "SameAt", "Same", "Read", "mult"])
+def test_a_name_of_lean_in_a_text_stays_out_of_the_text_theorems(name: str) -> None:
+    left, right = (
+        t.replace("count n", f"count {name}").replace("repeat n", f"repeat {name}")
+        for t in (GHZ, GHZ_STATE)
+    )
+    source, lines = _export(_decided(left, right), "certificate lean")
+    assert lines[0] == f"lean: {lean_text.stated(source)}"
+    theorems = [t.split(":=")[0] for t in source.split("## The texts")[1].split("theorem ")[1:]]
+    assert not any(f"({name} : ℕ)" in t for t in theorems)

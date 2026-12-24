@@ -41,10 +41,24 @@ PIECE = 2_048
 
 UNREAD = "the diagram texts were not read by Lean"
 
-STATED = (
-    "main_text states the equality of the two diagram texts; "
-    "certificate lean notexts leaves this part out and needs less time and memory"
-)
+_NOTEXTS = "certificate lean notexts leaves this part out and needs less time and memory"
+
+
+def stated(source: str) -> str | None:
+    """What the ``main_text`` of ``source`` says and where its texts come from, or None when it
+    has none of a known form."""
+    if not re.search(r"^theorem main_text : Same T0 T1 :=$", source, re.MULTILINE):
+        return None
+    origins = [
+        re.search(rf"^/-- The text of side {i}, ([^.:]*)[.:]", source, re.MULTILINE) for i in (0, 1)
+    ]
+    texts = "; ".join(f"T{i} is {m[1]}" for i, m in enumerate(origins) if m is not None)
+    what = "channel" if "(cls% true T0 " in source else "tensor"
+    return (
+        "main_text states that the diagram texts T0 and T1, at the sizes they give, are the same "
+        f"{what}; {texts}; {_NOTEXTS}"
+    )
+
 
 _ENDINGS = ("main_at", "main_diagrams")
 
@@ -650,10 +664,12 @@ def with_text(source: str, left: Diagram, right: Diagram) -> str:
     )
     values = {s: v for s, v in {**given_l, **given_r}.items() if v == given_r.get(s, v)}
     ending = _ending(source, values)
-    texts = []
+    texts, origins = [], []
     for side in (left, right):
         try:
-            texts.append(_plain(source_text(side)))
+            text = source_text(side)
+            texts.append(_plain(text))
+            origins.append(_origin(side, text, texts[-1]))
         except BlockTextError as exc:
             raise TextUnread(str(exc)) from exc
     held = [bool(discards(side)) for side in (left, right)]
@@ -682,6 +698,10 @@ def with_text(source: str, left: Diagram, right: Diagram) -> str:
         out.append(_read(i, text, source, ending, (any(held), held[i]), phase))
         if form == "expandKs":
             keyed.append(f"T{i}_keys")
+    for i, origin in enumerate(origins):
+        mark = f"/-- The text of side {i}"
+        at = next(k for k, part in enumerate(out) if mark in part)
+        out[at] = out[at].replace(mark, f"{mark}, {origin}", 1)
     out.append("\n/-- The export at the texts' values. -/\ntheorem main_here :\n")
     out.append(f"    {ending.stated} :=\n  {ending.proof}\n")
     proof = "main_here"
@@ -720,6 +740,13 @@ def _plain(text: str) -> str:
         raise TextUnread("the text has characters that Lean does not read")
     rows = [row.split("#", 1)[0].rstrip() for row in text.split("\n")]
     return "\n".join(rows).rstrip("\n") + "\n"
+
+
+def _origin(side: Diagram, text: str, plain: str) -> str:
+    """Where ``plain``, the stated form of ``side``'s ``text``, comes from."""
+    if text != side.source:
+        return "written by ArchytasZX"
+    return "as typed" if text.rstrip("\n") + "\n" == plain else "as typed without its comments"
 
 
 _UNREAD_WORDS = ("tree", "pairs", "align", "left", "right", "let")
