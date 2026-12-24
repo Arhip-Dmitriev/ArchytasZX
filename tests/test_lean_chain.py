@@ -491,8 +491,8 @@ def test_an_instance_past_the_diagram_size_is_linked_by_a_tree_relabelling(
     monkeypatch.setattr(C, "DIAGRAM_NODES", 10)
     source = _open_ends(40)
     assert "DEqual" not in source and "ChainDiag" not in source
-    assert "def πT : RenT := .node" in source
-    assert "RenT.app_injective πT πU" in source
+    assert "def πT : MapT := .node" in source
+    assert "MapT.app_injective πT πU" in source
     assert "prod_perIdx" in source
 
 

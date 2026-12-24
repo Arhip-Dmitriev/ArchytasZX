@@ -187,7 +187,7 @@ theorem linkWires_eq (h : D.ChainFit c) (k : ℕ) {l : Port × Port} (hl : l ∈
   obtain ⟨P, hP⟩ := Option.isSome_iff_exists.1 h1
   obtain ⟨Q, hQ⟩ := Option.isSome_iff_exists.1 h2
   unfold linkWires linkAt linkIn linkOut
-  simp only [hP, hQ, Option.getD_some]
+  simp only [hP, hQ, Option.getD_some, h.closed.chainEnd]
   cases k with
   | zero => simp
   | succ k =>

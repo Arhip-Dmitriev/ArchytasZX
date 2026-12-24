@@ -626,9 +626,11 @@ class Program:
         given = " ".join(f"{k}={v}" for k, v in values.items())
         return self._pair(f"check {given}".strip(), left, right)
 
-    def lean(self, path: str | None = None) -> Result:
-        """Exports the latest proof to Lean 4, written to ``path`` or printed."""
-        return self._run("certificate lean" + (f" {path}" if path else ""))
+    def lean(self, path: str | None = None, *, texts: bool = True) -> Result:
+        """Exports the latest proof to Lean 4, stated over the diagram texts with ``texts``,
+        written to ``path`` or printed."""
+        words = ["certificate lean", *([] if texts else ["notexts"]), *([path] if path else [])]
+        return self._run(" ".join(words))
 
     def kernel(self) -> Result:
         """Re-checks the latest proof in the proof kernel."""

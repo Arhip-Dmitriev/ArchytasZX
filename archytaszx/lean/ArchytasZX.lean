@@ -186,3 +186,6 @@ import ArchytasZX.Lit
 import ArchytasZX.LinTab
 import ArchytasZX.Detach
 import ArchytasZX.BridgeChunk
+import ArchytasZX.ReadPage
+import ArchytasZX.ReadTest
+import ArchytasZX.ReadChainEnd

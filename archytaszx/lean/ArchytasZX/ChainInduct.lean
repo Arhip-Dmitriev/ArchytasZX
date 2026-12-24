@@ -11,7 +11,7 @@ import ArchytasZX.Bundle
 `k = 0`, and at `k + 1` copy `k` (`copy k` shifted by `k W`) plugged onto the network at `k`
 through the labels `cut` shifted by `k W`, which become summed. `chain_equal` proves both
 families equal at every `k` from the base case and the equation of each copy pair, the scalars
-multiplied over the copies; `perIdx` reads copy `i` from a table of period `|tab|`. `RenT.app` is a
+multiplied over the copies; `perIdx` reads copy `i` from a table of period `|tab|`. `MapT.app` is a
 relabelling read from a search tree.
 -/
 
@@ -333,57 +333,57 @@ theorem chain_equal (E : Env) (W : ℕ) (cut : List ℕ) (bO : Net) (cO : ℕ �
       (by rw [Finset.prod_range_succ]; ring) (by rw [Finset.prod_range_succ]; ring)
 
 /-- A search tree of relabelling pairs. -/
-inductive RenT
+inductive MapT
   | nil
-  | node (l : RenT) (k v : ℕ) (r : RenT)
+  | node (l : MapT) (k v : ℕ) (r : MapT)
 
 /-- The value at a key. -/
-def RenT.get : RenT → ℕ → Option ℕ
+def MapT.get : MapT → ℕ → Option ℕ
   | .nil, _ => none
   | .node l k v r, x => bif x.blt k then l.get x else bif k.blt x then r.get x else some v
 
 /-- The relabelling of a tree, a label without a pair kept. -/
-def RenT.app (t : RenT) (x : ℕ) : ℕ := (t.get x).getD x
+def MapT.app (t : MapT) (x : ℕ) : ℕ := (t.get x).getD x
 
 /-- Every pair satisfies `p`. -/
-def RenT.all (p : ℕ → ℕ → Bool) : RenT → Bool
+def MapT.all (p : ℕ → ℕ → Bool) : MapT → Bool
   | .nil => true
   | .node l k v r => p k v && (l.all p && r.all p)
 
-theorem RenT.all_get {p : ℕ → ℕ → Bool} {t : RenT} (h : t.all p = true) {x v : ℕ}
+theorem MapT.all_get {p : ℕ → ℕ → Bool} {t : MapT} (h : t.all p = true) {x v : ℕ}
     (hx : t.get x = some v) : p x v = true := by
   induction t with
-  | nil => simp [RenT.get] at hx
+  | nil => simp [MapT.get] at hx
   | node l k w r ihl ihr =>
-    simp only [RenT.all, Bool.and_eq_true] at h
+    simp only [MapT.all, Bool.and_eq_true] at h
     by_cases h1 : x < k
     · have e : x.blt k = true := by simpa [Nat.blt_eq] using h1
-      simp only [RenT.get, e, Bool.cond_true] at hx
+      simp only [MapT.get, e, Bool.cond_true] at hx
       exact ihl h.2.1 hx
     · have e : x.blt k = false := by simpa [← Bool.not_eq_true, Nat.blt_eq] using h1
       by_cases h2 : k < x
       · have e' : k.blt x = true := by simpa [Nat.blt_eq] using h2
-        simp only [RenT.get, e, e', Bool.cond_true, Bool.cond_false] at hx
+        simp only [MapT.get, e, e', Bool.cond_true, Bool.cond_false] at hx
         exact ihr h.2.2 hx
       · have e' : k.blt x = false := by simpa [← Bool.not_eq_true, Nat.blt_eq] using h2
-        simp only [RenT.get, e, e', Bool.cond_false, Option.some.injEq] at hx
+        simp only [MapT.get, e, e', Bool.cond_false, Option.some.injEq] at hx
         obtain rfl : x = k := by omega
         exact hx ▸ h.1
 
 /-- A tree relabelling is injective when `u` maps each value back and has keys of `t` only. -/
-theorem RenT.app_injective (t u : RenT) (h : t.all (fun a b => u.app b == a) = true)
+theorem MapT.app_injective (t u : MapT) (h : t.all (fun a b => u.app b == a) = true)
     (h' : u.all (fun b _ => (t.get b).isSome) = true) : Function.Injective t.app := by
   have key : ∀ x, u.app (t.app x) = x := by
     intro x
     rcases hx : t.get x with _ | b
-    · have e : t.app x = x := by simp [RenT.app, hx]
+    · have e : t.app x = x := by simp [MapT.app, hx]
       rcases hu : u.get x with _ | c
       · rw [e]
-        simp [RenT.app, hu]
-      · have := RenT.all_get h' hu
+        simp [MapT.app, hu]
+      · have := MapT.all_get h' hu
         simp [hx] at this
-    · have e : t.app x = b := by simp [RenT.app, hx]
-      simpa [e] using RenT.all_get h hx
+    · have e : t.app x = b := by simp [MapT.app, hx]
+      simpa [e] using MapT.all_get h hx
   exact Function.LeftInverse.injective key
 
 /-! ## The boundary in one pass -/

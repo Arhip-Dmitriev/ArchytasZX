@@ -217,7 +217,8 @@ theorem wires1 {n : ℕ} (hn : 0 < n) :
       ⟨⟨2, false, 0⟩, ⟨2, true, 0⟩, ⟨8, true, 0⟩, ⟨3, false, 0⟩⟩,
       ⟨⟨6, false, 0⟩, ⟨6, true, 0⟩, ⟨9, true, 0⟩, ⟨7, false, 0⟩⟩] := rfl
   simp only [hL, List.flatMap_cons, List.flatMap_nil, List.append_nil]
-  simp only [FamDiagram.linkWires, show n ≠ 0 by omega, ite_false, mv1, at1]
+  simp only [FamDiagram.linkWires, show n ≠ 0 by omega, ite_false,
+    FamDiagram.endX_zero, mv1, at1]
   have b0 : ∀ j < n, D1.cp n 1 j = bid 0 j := fun j hj => cp1_b (c := 0) (by omega) hj
   have b1 : ∀ j < n, D1.cp n 5 j = bid 1 j := fun j hj => cp1_b (c := 1) (by omega) hj
   have s0 : ∀ j < n, D1.cp n 2 j = sid n 0 j := fun j hj => cp1_s (c := 0) (by omega) hj

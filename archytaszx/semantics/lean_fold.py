@@ -303,8 +303,15 @@ def _link_wires(F: FamFold, k: int, cp: Mapping[tuple[int, int], int]) -> list[t
     def at(j: int, q: LPort) -> LPort:
         return (cp[(q[0], j)], q[1], q[2])
 
+    box = set(F.box)
+    fan = {p for w in F.base.wires for p, q in (w, w[::-1]) if p[0] not in box and q[0] in box}
+
+    def end(q: LPort) -> LPort:
+        return (q[0], q[1], q[2] + (k - 1) * sum((q[0], q[1], i) in fan for i in range(q[2])))
+
     out: list[tuple[LPort, LPort]] = []
-    for l1, l2, e1, e2 in F.links:
+    for l1, l2, *es in F.links:
+        e1, e2 = map(end, es)
         out.append((e2, at(0, l2)))
         out += [(at(j, l1), at(j + 1, l2)) for j in range(k - 1)]
         out.append((at(k - 1, l1), e1))

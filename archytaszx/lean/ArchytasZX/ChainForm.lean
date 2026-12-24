@@ -18,10 +18,6 @@ namespace ArchytasZX
 
 namespace Diagram
 
-/-- `D` without the wires at the link ports of `c`. -/
-def chainBase (D : Diagram) (c : DChain) : Diagram :=
-  { D with wires := D.wires.filter fun w => !onLink c w }
-
 /-- `c`'s box is `D`'s only box, has no port scope, holds no boundary port, and every wire off the
 link ports has both ends in it or both out of it. -/
 structure ClosedChain (D : Diagram) (c : DChain) : Prop where
@@ -84,6 +80,13 @@ theorem ClosedChain.nimg_out (h : ClosedChain D c) (k : ℕ) (p : Port) (hp : p.
   simp only [nimg, inS, decide_eq_true_eq, hp, decide_false, Bool.false_eq_true, ite_false,
     growImg, h.cross p hp]
   simp [shiftPos, hc]
+
+theorem ClosedChain.chainEnd (h : ClosedChain D c) (k : ℕ) (p : Port) : D.chainEnd c k p = p := by
+  have hc : ∀ i, (D.chainBase c).crossP c.box ⟨p.node, p.out, i⟩ = false := fun i => by
+    by_cases hp : p.node ∈ c.box.nodes
+    · simp [crossP, inS, hp]
+    · exact h.cross ⟨p.node, p.out, i⟩ hp
+  simp [Diagram.chainEnd, shiftPos, hc]
 
 theorem chNimg_in (k : ℕ) (p : Port) (hp : p.node ∈ c.box.nodes) :
     (D.chainBase c).nimg c.box k p = (List.range k).map fun j => D.cpPort c.box j p := by

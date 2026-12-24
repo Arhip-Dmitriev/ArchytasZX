@@ -101,6 +101,21 @@ theorem mem_places_bnd {q : Port} (hq : q ∈ F.base.bnd) : q ∈ F.places :=
 theorem places_nodup (h : F.FamFit) : F.places.Nodup :=
   h.2.2.1.nodup_iff.2 (DBridge.legs_nodup _ h.1)
 
+theorem endX_flat (h : F.base.Flat) (n : ℕ) (q : Port) : F.endX n q = q := by
+  have hc : ∀ i, (F.base.boxes.any fun b =>
+      F.base.crossP b ⟨q.node, q.out, i⟩ || b.ports.contains ⟨q.node, q.out, i⟩) = false := fun i => by
+    refine List.any_eq_false.2 fun b hb => ?_
+    have hs := fun w hw => (h.2.2.1 w hw).2 b hb
+    rw [(h.1 b hb).1.2.1]
+    simp only [crossP, inS, List.contains_nil, Bool.or_false, Bool.and_eq_true, Bool.not_eq_true',
+      decide_eq_false_iff_not, List.any_eq_true, Bool.or_eq_true, decide_eq_true_eq, not_and,
+      not_exists]
+    rintro h1 w hw (⟨e, h2⟩ | ⟨e, h2⟩)
+    · exact h1 (by have := (hs w hw).2 h2; rwa [e] at this)
+    · exact h1 (by have := (hs w hw).1 h2; rwa [e] at this)
+  simp only [endX, shiftPos, hc]
+  simp
+
 /-- The nodes, wires and slots of the family diagram under one naming of the copies. -/
 theorem fam_named (h : F.FamFit) (n : ℕ) : ∃ f, F.Named n f ∧
     (F.famExpand n).nodes = (F.base.nodes.flatMap fun x => (cps n (F.base.boxed x.id)).map fun j =>
@@ -214,6 +229,7 @@ theorem fam_named (h : F.FamFit) (n : ℕ) : ∃ f, F.Named n f ∧
         have a1 := hat l.l1 (m _ (by simp)) b1
         have a2 := hat l.l2 (m _ (by simp)) b2
         unfold linkWires linkPiece
+        rw [endX_flat hF, endX_flat hF]
         cases n with
         | zero => simp [e1, e2]
         | succ k =>

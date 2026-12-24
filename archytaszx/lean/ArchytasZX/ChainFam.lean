@@ -69,12 +69,12 @@ theorem ChainFamOK.lw_mem (h : ChainFamOK D c W) (k t : ℕ) (ht : t < c.links.l
   obtain ⟨P, Q, e1, e2, -⟩ := h.link t ht
   refine ⟨P, Q, e1, e2, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun j hj => ?_⟩
   · subst hk
-    simp [linkWires, e1, e2]
-  · simp only [linkWires, e1, e2, if_neg (show k ≠ 0 by omega)]
+    simp [linkWires, e1, e2, h.closed.chainEnd]
+  · simp only [linkWires, e1, e2, h.closed.chainEnd, if_neg (show k ≠ 0 by omega)]
     exact List.mem_cons_self
-  · simp only [linkWires, e1, e2, if_neg (show k ≠ 0 by omega)]
+  · simp only [linkWires, e1, e2, h.closed.chainEnd, if_neg (show k ≠ 0 by omega)]
     exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_singleton_self _))
-  · simp only [linkWires, e1, e2, if_neg (show k ≠ 0 by omega)]
+  · simp only [linkWires, e1, e2, h.closed.chainEnd, if_neg (show k ≠ 0 by omega)]
     exact List.mem_cons_of_mem _ (List.mem_append_left _
       (List.mem_map.2 ⟨j, List.mem_range.2 (by omega), rfl⟩))
 
@@ -101,7 +101,7 @@ theorem ChainFamOK.link_labels (h : ChainFamOK D c W) (k t : ℕ) (ht : t < c.li
         ((List.range (k - 1)).map fun j =>
           (D.cpPort c.box j c.links[t].1, D.cpPort c.box (j + 1) c.links[t].2)) ++
         [(D.cpPort c.box (k - 1) c.links[t].1, P)] := by
-    simp [linkWires, e1, e2]
+    simp [linkWires, e1, e2, h.closed.chainEnd]
   rw [hlw]
   rcases k with _ | k
   · rw [if_pos rfl]

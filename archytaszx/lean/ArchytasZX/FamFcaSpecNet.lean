@@ -130,7 +130,8 @@ theorem wires1 {n : ℕ} (hn : 0 < n) : (D1.famExpand n).wires = W1 n ++ W2 n :=
   have hL : D1.links = [⟨⟨1, true, 0⟩, ⟨1, false, 0⟩, ⟨2, false, 0⟩, ⟨0, true, 0⟩⟩,
       ⟨⟨3, false, 0⟩, ⟨3, true, 0⟩, ⟨2, true, 0⟩, ⟨4, false, 0⟩⟩] := rfl
   simp only [hL, List.flatMap_cons, List.flatMap_nil, List.append_nil]
-  simp only [FamDiagram.linkWires, show n ≠ 0 by omega, ite_false, mv1, at1]
+  simp only [FamDiagram.linkWires, show n ≠ 0 by omega, ite_false,
+    FamDiagram.endX_zero, mv1, at1]
   have h1 : ∀ j < n, (D1.cp n 1 j) = 5 + j := fun j hj => cp1_1 hj
   have h3 : ∀ j < n, (D1.cp n 3 j) = n + 5 + j := fun j hj => cp1_3 hj
   simp only [W1, W2]

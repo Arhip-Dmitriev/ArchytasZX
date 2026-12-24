@@ -1688,7 +1688,7 @@ def _power_lines(
 
 
 def _tree_text(pairs: Sequence[tuple[int, int]]) -> str:
-    """The balanced ``RenT`` of pairs in increasing order of their first entries."""
+    """The balanced ``MapT`` of pairs in increasing order of their first entries."""
     if not pairs:
         return ".nil"
     mid = len(pairs) // 2
@@ -1782,7 +1782,7 @@ def _diagram_lines(
         *out,
         f"/-- D{tag}'s boundary, packed. -/\ndef BK{tag} : ℕ := 0x{slots:x}",
         *by_chunk,
-        f"{kw} t{tag} : RenT := {_tree_text(sorted(at.items()))}",
+        f"{kw} t{tag} : MapT := {_tree_text(sorted(at.items()))}",
         f"theorem br{tag} : DBridge.TreeBr {width} {bits} {size} WS{tag} BK{tag} {nb} {nb} {m}",
         f"    {bound} C{tag} t{tag} D{tag} :=",
         f"  ⟨{dec}, {dec}, by decide, by decide, D{tag}_w, {dec}, {dec}, {dec}, {dec}, {dec},",
@@ -1978,9 +1978,9 @@ def _link_lines(
             pi, nets = _shared_relabel(sides)
             back = sorted((b, a) for a, b in pi)
             out += [
-                f"def πT : RenT := {_tree_text(sorted(pi))}",
+                f"def πT : MapT := {_tree_text(sorted(pi))}",
                 "",
-                f"def πU : RenT := {_tree_text(back)}",
+                f"def πU : MapT := {_tree_text(back)}",
                 "",
             ]
             for tag, net in zip(("L", "R"), nets, strict=True):
@@ -2106,7 +2106,7 @@ def _link_lines(
                     if as_diagrams
                     else [
                         "  have h := Equal.mapL E πT.app",
-                        f"    (RenT.app_injective πT πU (by {dec}) (by {dec})) (fun _ => hD _ _) m",
+                        f"    (MapT.app_injective πT πU (by {dec}) (by {dec})) (fun _ => hD _ _) m",
                     ]
                     if treed
                     else [

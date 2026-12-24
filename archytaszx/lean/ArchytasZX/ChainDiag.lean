@@ -24,38 +24,38 @@ open KRec
 /-! ## Trees -/
 
 /-- `t.get x`. -/
-noncomputable def getT (t : RenT) (x : ℕ) : Option ℕ :=
-  RenT.rec (motive := fun _ => Option ℕ) none
+noncomputable def getT (t : MapT) (x : ℕ) : Option ℕ :=
+  MapT.rec (motive := fun _ => Option ℕ) none
     (fun _ k v _ il ir => ifK (Nat.blt x k) il (ifK (Nat.blt k x) ir (some v))) t
 
-theorem getT_eq (t : RenT) (x : ℕ) : getT t x = t.get x := by
+theorem getT_eq (t : MapT) (x : ℕ) : getT t x = t.get x := by
   induction t with
   | nil => rfl
   | node l k v r il ir =>
-    rw [RenT.get, ← il, ← ir, ← ifK_eq, ← ifK_eq]
+    rw [MapT.get, ← il, ← ir, ← ifK_eq, ← ifK_eq]
     rfl
 
 /-- The keys in order. -/
-def keysT : RenT → List ℕ
+def keysT : MapT → List ℕ
   | .nil => []
   | .node l k _ r => keysT l ++ k :: keysT r
 
 /-- The number of keys. -/
-noncomputable def sizeT (t : RenT) : ℕ :=
-  RenT.rec (motive := fun _ => ℕ) 0 (fun _ _ _ _ il ir => Nat.succ (Nat.add il ir)) t
+noncomputable def sizeT (t : MapT) : ℕ :=
+  MapT.rec (motive := fun _ => ℕ) 0 (fun _ _ _ _ il ir => Nat.succ (Nat.add il ir)) t
 
-theorem sizeT_eq (t : RenT) : sizeT t = (keysT t).length := by
+theorem sizeT_eq (t : MapT) : sizeT t = (keysT t).length := by
   induction t with
   | nil => rfl
   | node l k v r il ir =>
     rw [keysT, List.length_append, List.length_cons, ← il, ← ir]
     rfl
 
-theorem mem_keysT {t : RenT} {x v : ℕ} (h : t.get x = some v) : x ∈ keysT t := by
+theorem mem_keysT {t : MapT} {x v : ℕ} (h : t.get x = some v) : x ∈ keysT t := by
   induction t with
-  | nil => simp [RenT.get] at h
+  | nil => simp [MapT.get] at h
   | node l k w r il ir =>
-    rw [RenT.get] at h
+    rw [MapT.get] at h
     rw [keysT, List.mem_append, List.mem_cons]
     cases h1 : x.blt k with
     | true => rw [h1, Bool.cond_true] at h; exact .inl (il h)
@@ -68,10 +68,10 @@ theorem mem_keysT {t : RenT} {x v : ℕ} (h : t.get x = some v) : x ∈ keysT t 
         exact .inr (.inl (by omega))
 
 /-- `f` at the value of `x`, false off the keys. -/
-noncomputable def atT (t : RenT) (x : ℕ) (f : ℕ → Bool) : Bool :=
+noncomputable def atT (t : MapT) (x : ℕ) (f : ℕ → Bool) : Bool :=
   Option.rec false (fun v => f v) (getT t x)
 
-theorem atT_ok {t : RenT} {x : ℕ} {f : ℕ → Bool} (h : atT t x f = true) :
+theorem atT_ok {t : MapT} {x : ℕ} {f : ℕ → Bool} (h : atT t x f = true) :
     x ∈ keysT t ∧ f (t.app x) = true := by
   unfold atT at h
   rw [getT_eq] at h
@@ -79,7 +79,7 @@ theorem atT_ok {t : RenT} {x : ℕ} {f : ℕ → Bool} (h : atT t x f = true) :
   | none => rw [e] at h; exact absurd h Bool.false_ne_true
   | some v =>
     rw [e] at h
-    exact ⟨mem_keysT e, by rw [RenT.app, e]; exact h⟩
+    exact ⟨mem_keysT e, by rw [MapT.app, e]; exact h⟩
 
 /-! ## The checks -/
 
@@ -135,11 +135,11 @@ theorem goS_ok : ∀ (ns : List DNode) (s : ℕ), goS ns s = true →
     omega
 
 /-- The labels are at `a, a + 1, …` up to `b`. -/
-noncomputable def goI (t : RenT) (b : ℕ) (ls : List ℕ) : ℕ → Bool :=
+noncomputable def goI (t : MapT) (b : ℕ) (ls : List ℕ) : ℕ → Bool :=
   List.rec (motive := fun _ => ℕ → Bool) (fun a => Nat.beq a b)
     (fun l _ ih a => andK (atT t l fun v => Nat.beq v a) (forceK (Nat.succ a) ih)) ls
 
-theorem goI_ok (t : RenT) (b : ℕ) : ∀ (ls : List ℕ) (a : ℕ), goI t b ls a = true →
+theorem goI_ok (t : MapT) (b : ℕ) : ∀ (ls : List ℕ) (a : ℕ), goI t b ls a = true →
     a + ls.length = b ∧ (∀ l ∈ ls, l ∈ keysT t) ∧ ls.map t.app = List.range' a ls.length
   | [], a, h => by
     have : Nat.beq a b = true := h
@@ -158,12 +158,12 @@ theorem goI_ok (t : RenT) (b : ℕ) : ∀ (ls : List ℕ) (a : ℕ), goI t b ls 
     · rw [List.map_cons, List.length_cons, List.range'_succ, j2, i3]
 
 /-- The labels are at distinct slots below `nb`, none in the mask `m`. -/
-noncomputable def goV (t : RenT) (nb : ℕ) (ls : List ℕ) : ℕ → Bool :=
+noncomputable def goV (t : MapT) (nb : ℕ) (ls : List ℕ) : ℕ → Bool :=
   List.rec (motive := fun _ => ℕ → Bool) (fun _ => true)
     (fun l _ ih m => atT t l fun v => andK (Nat.blt v nb) (andK (notK (Nat.testBit m v))
       (forceK (m ||| 2 ^ v) ih))) ls
 
-theorem goV_ok (t : RenT) (nb : ℕ) : ∀ (ls : List ℕ) (m : ℕ), goV t nb ls m = true →
+theorem goV_ok (t : MapT) (nb : ℕ) : ∀ (ls : List ℕ) (m : ℕ), goV t nb ls m = true →
     (∀ l ∈ ls, l ∈ keysT t ∧ t.app l < nb ∧ m.testBit (t.app l) = false) ∧ (ls.map t.app).Nodup
   | [], _, _ => ⟨by simp, List.nodup_nil⟩
   | l :: ls, m, h => by
@@ -187,9 +187,9 @@ theorem goV_ok (t : RenT) (nb : ℕ) : ∀ (ls : List ℕ) (m : ℕ), goV t nb l
       simp at c
 
 /-- `f` at a label's value. -/
-noncomputable def treeL (t : RenT) (f : ℕ → ℕ → Bool) (l q : ℕ) : Bool := atT t l fun v => f v q
+noncomputable def treeL (t : MapT) (f : ℕ → ℕ → Bool) (l q : ℕ) : Bool := atT t l fun v => f v q
 
-theorem legsL_tree (t : RenT) (f : ℕ → ℕ → Bool) : ∀ (q : ℕ) (ds ls : List ℕ),
+theorem legsL_tree (t : MapT) (f : ℕ → ℕ → Bool) : ∀ (q : ℕ) (ds ls : List ℕ),
     legsL (treeL t f) q ds ls = true →
       (∀ l ∈ ls, l ∈ keysT t) ∧ legsL f q ds (ls.map t.app) = true
   | _, [], [], _ => ⟨by simp, rfl⟩
@@ -206,7 +206,7 @@ theorem legsL_tree (t : RenT) (f : ℕ → ℕ → Bool) : ∀ (q : ℕ) (ds ls 
     · rw [List.map_cons, legsL_cons, h.1, j2, i2]
       rfl
 
-theorem nodeL_tree {P : ℕ} {t : RenT} {f : ℕ → ℕ → Bool} {n : DNode} {m : Node}
+theorem nodeL_tree {P : ℕ} {t : MapT} {f : ℕ → ℕ → Bool} {n : DNode} {m : Node}
     (h : nodeL P (treeL t f) n m = true) :
     (∀ l ∈ m.labels, l ∈ keysT t) ∧ nodeL P f n (m.rename t.app) = true := by
   simp only [nodeL, andK_eq, Bool.and_eq_true] at h
@@ -223,7 +223,7 @@ theorem nodeL_tree {P : ℕ} {t : RenT} {f : ℕ → ℕ → Bool} {n : DNode} {
 /-! ## The bridge -/
 
 /-- `D` is `C` with its labels read through `t`. -/
-structure TreeBr (P K B : ℕ) (cs : List ℕ) (BK off nb W M : ℕ) (C : Net) (t : RenT)
+structure TreeBr (P K B : ℕ) (cs : List ℕ) (BK off nb W M : ℕ) (C : Net) (t : MapT)
     (D : Diagram) : Prop where
   slots : goB P K D.bnd BK = true
   nbnd : D.bnd.length = nb
@@ -261,10 +261,10 @@ theorem bridgeN_ok (P K b off WB T : ℕ) (D : Diagram) (N : Net) (L : List (ℕ
   simp only [hoff, nodupB_of _ 0 hid (by simp), hP', hk, nodupB_of _ 0 hnk (by simp), hW, hc, hl,
     hi, hb, hlen, hn, decide_true, beq_self_eq_true, Bool.and_self]
 
-variable {P K B BK off nb W M : ℕ} {cs : List ℕ} {C : Net} {t : RenT} {D : Diagram}
+variable {P K B BK off nb W M : ℕ} {cs : List ℕ} {C : Net} {t : MapT} {D : Diagram}
 
 /-- The network `D` is read as. -/
-def treeN (off nb W : ℕ) (C : Net) (t : RenT) : Net :=
+def treeN (off nb W : ℕ) (C : Net) (t : MapT) : Net :=
   ⟨C.nodes.map (Node.rename t.app), (List.range W).map (off + ·), List.range nb⟩
 
 theorem TreeBr.toNet (h : TreeBr P K B cs BK off nb W M C t D) :
@@ -379,7 +379,7 @@ theorem TreeBr.mapL (h : TreeBr P K B cs BK off nb W M C t D) :
     List.map_congr_left fun l hl => extF_mem (List.mem_append_right C.int hl)]
 
 /-- Two equal networks have equal diagrams, the boundary labels at the same slots of both. -/
-theorem chain_diagrams {P' K' B' BK' off' nb' W' : ℕ} {cs' : List ℕ} {A : Net} {t' : RenT}
+theorem chain_diagrams {P' K' B' BK' off' nb' W' : ℕ} {cs' : List ℕ} {A : Net} {t' : MapT}
     {D' : Diagram} {E : Env} {s s' : ℂ} (h : Equal E s C s' A)
     (hL : ∀ l, labDim E l = E.dimv 0) (b : TreeBr P K B cs BK off nb W M C t D)
     (b' : TreeBr P' K' B' cs' BK' off' nb' W' M A t' D')

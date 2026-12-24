@@ -332,7 +332,8 @@ theorem cp1 (j : ℕ) (b : Bool) (q : ℕ) :
   simp [cpPort, cpId, fresh, DL]; omega
 
 theorem links_closed (k : ℕ) : cL.links.flatMap (DL.linkWires cL k) = (List.range (k + 1)).map (wL k) := by
-  simp only [cL, List.flatMap_cons, List.flatMap_nil, List.append_nil, linkWires, partner1, partner2]
+  simp only [cL, List.flatMap_cons, List.flatMap_nil, List.append_nil, linkWires, partner1, partner2,
+    chainEnd_zero]
   cases k with
   | zero => simp [wL]
   | succ k =>

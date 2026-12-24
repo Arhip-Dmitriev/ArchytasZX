@@ -17,7 +17,8 @@ boxed node, `c = k - j` on the node of the pair `(j, k)`, `c = 0` outside the bo
   read by `ph`, `dim`, `legs` at `(n, j)`, and each pair box's `left` leg grown to `n - 1 - j`
   legs and `right` leg to `j` legs in place (`cnt`, `growC`, `posC`);
 * a link `l`: copy `j`'s `l1` wired to copy `j + 1`'s `l2`, `e2` to copy `0`'s `l2`, copy
-  `n - 1`'s `l1` to `e1`, and `e2` to `e1` at `n = 0`;
+  `n - 1`'s `l1` to `e1`, and `e2` to `e1` at `n = 0`, `e1` and `e2` at their places in the
+  expansion (`endX`);
 * the pair `(j, k)`, `j < k`, of each pair box: a copy of its node, input wired to copy `j`'s
   grown `left` leg `k - j - 1`, output to copy `k`'s grown `right` leg `j`.
 
@@ -95,12 +96,21 @@ def node (y : DNode) : DNode :=
   { y with ph := ixAt n F.ph o.1 o.2 y.ph, dim := ixAt n F.dim o.1 o.2 y.dim,
            outs := F.side n o.1 o.2 true y.outs, ins := F.side n o.1 o.2 false y.ins }
 
+/-- The place in `X` of the port `q` outside the boxes: the legs before it that a box fans out count
+`n` each. -/
+def endX (q : Port) : Port :=
+  ⟨q.node, q.out, Diagram.shiftPos
+    (fun p => F.base.boxes.any fun b => F.base.crossP b p || b.ports.contains p) n q⟩
+
+theorem endX_zero (x : ℕ) (o : Bool) : F.endX n ⟨x, o, 0⟩ = ⟨x, o, 0⟩ := by
+  simp [endX, Diagram.shiftPos]
+
 /-- The wires of the link `l`. -/
 def linkWires (l : FLink) : List (Port × Port) :=
-  if n = 0 then [(F.mv n l.e2, F.mv n l.e1)]
-  else (F.mv n l.e2, F.at_ n 0 l.l2) ::
+  if n = 0 then [(F.mv n (F.endX n l.e2), F.mv n (F.endX n l.e1))]
+  else (F.mv n (F.endX n l.e2), F.at_ n 0 l.l2) ::
     ((List.range (n - 1)).map fun j => (F.at_ n j l.l1, F.at_ n (j + 1) l.l2)) ++
-    [(F.at_ n (n - 1) l.l1, F.mv n l.e1)]
+    [(F.at_ n (n - 1) l.l1, F.mv n (F.endX n l.e1))]
 
 /-- The pairs `(j, k)`, `j < k < n`. -/
 def jk : List (ℕ × ℕ) := (List.range n).flatMap fun j => (Diagram.later n j).map (j, ·)

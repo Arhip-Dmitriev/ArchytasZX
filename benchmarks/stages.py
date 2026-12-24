@@ -271,13 +271,14 @@ def _kinds(t: Any) -> dict[str, int]:
 
 
 def lean_export_stage(run_: Run, path: Path) -> dict[str, Any]:
-    """``certificate lean PATH``: the file's bytes and lines, the shell's semantics line and
+    """``certificate lean notexts PATH``, the export without ``main_text``, as in the recorded
+    times: the file's bytes and lines, the shell's semantics line and
     ``lean_encoding_only`` (the final theorem not over the diagrams) and ``lean_point`` (the
     point a pinned refutation names, else None)."""
     from archytaszx.semantics.kernel import ENCODING_ONLY_LINE
     from archytaszx.semantics.lean_refute import pinned_point
 
-    out = execute(run_, f"certificate lean {path}")
+    out = execute(run_, f"certificate lean notexts {path}")
     if not out.ok:
         raise RuntimeError(text_of(out)[-300:])
     lines = [t for t in text_of(out).splitlines() if t.startswith("lean: ")]

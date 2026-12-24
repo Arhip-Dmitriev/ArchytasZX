@@ -162,6 +162,7 @@ from archytaszx.semantics.interop import (
 )
 from archytaszx.semantics.lean_imports import named_imports
 from archytaszx.semantics.lean_restrict import header
+from archytaszx.semantics.lean_text import STATED, UNREAD, TextUnread, with_text
 from archytaszx.semantics.prove import (
     InductionProof,
     ProofCertificate,
@@ -328,9 +329,9 @@ class _Snapshot:
 class Session:
     """REPL state: the current diagram, the derivation start and its replayable results, named
     diagrams, the scalable form and its sheet steps, the stored certificate (and the witness an
-    induction certificate verifies at), the latest proof, the latest detail payload, the
-    undo stack, the directory relative FILE paths resolve against, and whether decide
-    evaluates stuck residual path sums (``tgateenum``)."""
+    induction certificate verifies at), the latest proof and the pair it compares, the latest
+    detail payload, the undo stack, the directory relative FILE paths resolve against, and
+    whether decide evaluates stuck residual path sums (``tgateenum``)."""
 
     current: Diagram | None = None
     start: Diagram | None = None
@@ -349,6 +350,7 @@ class Session:
         | kernel.Symbolic
         | None
     ) = None
+    compared: tuple[Diagram, Diagram] | None = None
     no_proof: str | None = None
     channels: bool = False
     induct_pair: tuple[Diagram, Diagram] | None = None
@@ -655,7 +657,7 @@ def _cmd_load(session: Session, args: str) -> Outcome:
     session.current = diagram
     session.start = diagram
     session.results = []
-    session.last_proof = None
+    session.last_proof, session.compared = None, None
     session.no_proof = None
     session.channels = False
     session.certificate, session.certificate_witness = None, None
@@ -832,7 +834,8 @@ def _check(
     where = said.text if said is not None else ""
     if said is not None and said.apart is not None:
         refuted = _refutation(left, right, supplied, pinned=bool(supplied))
-        session.last_proof, session.no_proof = refuted, "the check built no Lean refutation"
+        session.last_proof, session.compared = refuted, (left, right)
+        session.no_proof = "the check built no Lean refutation"
         session.certificate, session.certificate_witness = None, None
         head = f"check: mismatch{where}: {said.apart}"
         body = [*_dirac_outcome(left, right, "!=", said), _disproof(refuted, "the boundaries")]
@@ -856,7 +859,7 @@ def _check(
                 "check", left, right, _Checked(_comparison_text(sample, result), sample)
             )
             refuted = _refutation(left, right, sample)
-            session.last_proof = refuted
+            session.last_proof, session.compared = refuted, (left, right)
             session.no_proof = "the check built no Lean refutation"
             session.certificate, session.certificate_witness = None, None
             blocks = [
@@ -867,7 +870,7 @@ def _check(
             ]
             return _fail("check", blocks, payload)
     if target is not None:
-        session.last_proof = None
+        session.last_proof, session.compared = None, None
         session.no_proof = "the last check compared samples and built no certificate"
         session.certificate, session.certificate_witness = None, None
     names = sorted(set().union(*(set(s) for s in samples)))
@@ -978,6 +981,7 @@ class _Said:
 
 _PROOF_STATE = (
     "last_proof",
+    "compared",
     "no_proof",
     "channels",
     "certificate",
@@ -1082,10 +1086,13 @@ def _as_written(
         tail = Text(found + (f" ({failed})" if failed else ""))
         return _fail(general.command, [head, *general.blocks[1:], tail], detail)
     if one is None:
-        session.last_proof, session.certificate, session.certificate_witness = None, None, None
+        session.last_proof, session.compared = None, None
+        session.certificate, session.certificate_witness = None, None
         session.no_proof = f"the sides as written were not decided: {failed}"
         head = Text(f"{general.command}: unknown{said.text}: {failed}")
         return _fail(general.command, [head, line], Text(head.text))
+    if session.compared is not None:
+        session.compared = said.left, said.right
     blocks = list(one.blocks)
     if holds and sizes.loose and isinstance(blocks[0], Text):
         blocks[0] = Text(blocks[0].text.replace(" as written (", " at (", 1))
@@ -1148,6 +1155,7 @@ def _decide(
     command: str = "decide",
 ) -> Outcome:
     """The decision of ``left = right`` under ``restriction``, printed as ``said`` states it."""
+    session.compared = left, right
     described: dict[int, tuple[Diagram, str]] = {}
 
     def describe(d: Diagram) -> str:
@@ -1395,7 +1403,7 @@ def _prove(
             enumerate_residual=session.tgateenum,
         )
     )
-    session.last_proof = outcome
+    session.last_proof, session.compared = outcome, (left, right)
     session.no_proof = f"the last prove built no certificate: {_one_line(outcome.reason)}"
     session.certificate, session.certificate_witness = None, None
     session.channels = outcome.mixed is not None
@@ -1557,7 +1565,7 @@ def _induct(
     result = prove_by_induction(
         left, right, index=index, witness=witness, restrict=restriction, family_first=family_first
     )
-    session.last_proof = result
+    session.last_proof, session.compared = result, (left, right)
     session.no_proof = None
     if target is not None or not result.proved:
         session.no_proof = f"the last induct built no certificate: {_one_line(result.reason)}"
@@ -1959,11 +1967,32 @@ def _rederive(session: Session) -> kernel.Theorem | None:
         return None
 
 
+def _texted(session: Session, source: str, blocks: list[Block]) -> str:
+    """``source`` ending over the texts of the compared pair, or as it is; ``blocks`` gets the
+    line that says which."""
+    try:
+        if session.compared is None:
+            raise TextUnread("no compared pair is held")
+        texted = with_text(source, *session.compared)
+    except TextUnread as exc:
+        blocks.append(Text(f"lean: {UNREAD}: {_one_line(exc)}"))
+        return source
+    except (LookupError, ValueError, RecursionError, ParseError) as exc:
+        blocks.append(Text(f"lean: {UNREAD}: no match of text and proof ({type(exc).__name__})"))
+        return source
+    blocks.append(Text(f"lean: {STATED}"))
+    return texted
+
+
 def _kernel(session: Session, action: str, path: str) -> Outcome:
     """``certificate kernel`` checks the certificate in the proof kernel; ``certificate lean
-    [FILE]`` also prints its Lean 4 export, or writes it to FILE."""
+    [notexts] [FILE]`` also prints its Lean 4 export, stated over the diagram texts unless
+    ``notexts`` is given, or writes it to FILE."""
     if action == "kernel" and path:
         raise CommandGrammarError("certificate kernel takes no arguments")
+    read = session if action == "lean" else None
+    if read is not None and re.match(r"notexts(\s|$)", path):
+        read, path = None, path[len("notexts") :].strip()
     if path and session.base and not os.path.isabs(path):
         path = os.path.join(session.base, path)
     blocks: list[Block] = []
@@ -1972,9 +2001,11 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         session.certificate, session.certificate_witness = artefact, witness
         blocks.append(Text(f"emitted {_artefact_line(session.certificate)}"))
     if isinstance(session.certificate, kernel.Refutation):
+        if read is not None:
+            blocks.append(Text(f"lean: {UNREAD}: the certificate is a refutation"))
         return _kernel_refutation(session.certificate, action, path, blocks)
     if isinstance(session.certificate, kernel.Symbolic):
-        return _kernel_symbolic(session.certificate, action, path, blocks, session.channels)
+        return _kernel_symbolic(session.certificate, action, path, blocks, session.channels, read)
     if isinstance(session.certificate, kernel.RestrictedProof) and isinstance(
         session.certificate.proof, kernel.Symbolic
     ):
@@ -1983,7 +2014,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         except kernel.KernelError as exc:
             text = f"kernel: rejected: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
-        return _kernel_symbolic(restricted, action, path, blocks, session.channels)
+        return _kernel_symbolic(restricted, action, path, blocks, session.channels, read)
     if isinstance(session.certificate, (kernel.FiniteProof, kernel.SizesProof)):
         sized = isinstance(session.certificate, kernel.SizesProof)
         try:
@@ -1994,7 +2025,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         except (kernel.KernelError, *_ORACLE_ERRORS) as exc:  # type: ignore[misc]
             text = f"kernel: rejected: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
-        return _kernel_symbolic(combined, action, path, blocks, session.channels)
+        return _kernel_symbolic(combined, action, path, blocks, session.channels, read)
     try:
         theorem = kernel.check(session.certificate)
     except (kernel.KernelError, *_ORACLE_ERRORS) as exc:  # type: ignore[misc]
@@ -2009,7 +2040,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
                     )
                 )
                 session.certificate = sym
-                return _kernel_symbolic(sym, action, path, blocks, session.channels)
+                return _kernel_symbolic(sym, action, path, blocks, session.channels, read)
             text = f"kernel: rejected: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
         theorem = rederived
@@ -2028,7 +2059,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
                     "(docs/manual, Mixed States)"
                 )
             )
-            return _kernel_symbolic(sym, action, path, blocks, True)
+            return _kernel_symbolic(sym, action, path, blocks, True, read)
     left, right = _math(theorem.lhs, False), _math(theorem.rhs, False)
     names = ", ".join(dict.fromkeys(theorem.axioms())) or "none"
     stated = theorem.statement()
@@ -2043,6 +2074,8 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         blocks.append(Text(f"  {kernel.CHANNELS_NOTE}"))
     if action == "lean":
         source = kernel.lean(theorem, describe=lambda d: _math(d, True))
+        if read is not None:
+            source = _texted(read, source, blocks)
         source = named_imports(_channel_noted(source) if channels else source)
         if "verified normaliser" in _head(source):
             blocks.append(
@@ -2116,10 +2149,15 @@ def _channel_noted(source: str, note: str = kernel.CHANNELS_NOTE) -> str:
 
 
 def _kernel_symbolic(
-    sym: kernel.Symbolic, action: str, path: str, blocks: list[Block], channels: bool = False
+    sym: kernel.Symbolic,
+    action: str,
+    path: str,
+    blocks: list[Block],
+    channels: bool = False,
+    read: Session | None = None,
 ) -> Outcome:
     """``certificate kernel`` states the equality, of the channels when ``channels``;
-    ``certificate lean`` exports its proof."""
+    ``certificate lean`` exports its proof, over the texts of ``read``'s pair when given."""
     try:
         kernel.check_values(sym)
     except kernel.KernelError as exc:
@@ -2137,7 +2175,10 @@ def _kernel_symbolic(
     if condition:
         blocks.append(Text(f"  assumes {condition}"))
     if action == "lean":
-        source = named_imports(_channel_noted(sym.source) if channels else sym.source)
+        source = sym.source
+        if read is not None:
+            source = _texted(read, source, blocks)
+        source = named_imports(_channel_noted(source) if channels else source)
         how = f"tensor-network semantics, {_symbolic_how(source)[0]}"
         blocks.append(Text(f"lean: {_opaque_how(source) if opaque else how}"))
         if not kernel.diagram_level(source):

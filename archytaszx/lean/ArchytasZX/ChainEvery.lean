@@ -57,7 +57,7 @@ theorem expand_closed (k : ℕ) : D.expandChain c (k + 1) = closedK k := by
         wires := (D0.copyNodes c.box (k + 1)).wires ++ c.links.flatMap (D.linkWires c (k + 1)) } :=
     rfl
   rw [hX]
-  simp [copyNodes, D0_eq, closedK, nodesK, wiresK, linkWires, partner, cpPort, D, c, cpId, fresh,
+  simp [copyNodes, D0_eq, closedK, nodesK, wiresK, linkWires, chainEnd_zero, partner, cpPort, D, c, cpId, fresh,
     spliceN, nimg, inS, growImg, growSide, crossP, shiftPos]
   have hf : List.findIdx (inS ⟨0, 0, none, [1], []⟩)
       [(⟨1, true, 1⟩ : Port), ⟨2, true, 0⟩] = 0 := by decide

@@ -3028,8 +3028,8 @@ ENCODING_ONLY_LINE = (
 
 
 def diagram_level(source: str) -> bool:
-    """Whether the final theorem of a Lean export is over the diagrams: opaque diagrams or a
-    ``DEqual`` statement."""
+    """Whether the final theorem of a Lean export is over the diagrams: opaque diagrams, a
+    ``DEqual`` statement or ``Same`` over their texts."""
     if "import ArchytasZX" not in source or f"namespace {OPAQUE_NS}" in source:
         return True
     starts = [m.start() for m in _FINAL_DECL.finditer(source)]
@@ -3037,7 +3037,7 @@ def diagram_level(source: str) -> bool:
         return False
     end = source.find(":=", starts[-1])
     stmt = source[starts[-1] : end if end >= 0 else None]
-    return re.search(r"\bDEqual\w*\b", stmt) is not None
+    return re.search(r"\bDEqual\w*\b|\bSame\b", stmt) is not None
 
 
 def _cucc_net(x: Diagram, y: Diagram, name: str = "main") -> str | None:
