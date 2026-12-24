@@ -476,7 +476,7 @@ def test_catalogue_layouts_match_the_expansion(name: str, monkeypatch: pytest.Mo
         sides[:] = [left, right]
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(commands, "decide_equal", keep)
+    monkeypatch.setattr(commands, "decide_general", keep)
     size = max(2, instance.subject.domain.n_min)
     dimension = 2 if instance.subject.general_d else int(instance.subject.dimension)
     script = subject.script(instance, size, dimension).text

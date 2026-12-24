@@ -13,7 +13,7 @@
 
 """Sound, incomplete decision of diagram equality as families over every free symbol.
 
-:func:`decide_equal` climbs a ladder and stops at the first rung that settles:
+:func:`decide_general` climbs a ladder and stops at the first rung that settles:
 
 1. ``INTERFACE``: boundary arity differs as a polynomial in the free multiplicities, or a
    boundary dimension pair has no solution.
@@ -41,7 +41,7 @@ size: ``UNEQUAL`` when one is unequal there, ``EQUAL`` only when all are equal, 
 
 ``EQUAL`` comes only from rungs 2, 4, 5 (symbolic contraction or path sum) and 6; ``UNEQUAL`` only
 from rung 1, an oracle counterexample or a symbolic witness; every other outcome is
-``UNKNOWN``. :func:`decide_equal` reports an ``UNEQUAL`` not settled by rung 1 only with its
+``UNKNOWN``. :func:`decide_general` reports an ``UNEQUAL`` not settled by rung 1 only with its
 Lean refutation
 (:attr:`Decision.refutation`, :func:`lean_refutation`), else ``UNEQUAL_UNCERTIFIED``, and an
 ``EQUAL`` only with its proof (:attr:`Decision.proof`), else ``EQUAL_UNCERTIFIED``. A
@@ -57,6 +57,9 @@ from base 0. The parameter environment never enters a verdict;
 :attr:`Decision.parameters_agree` reports it. :func:`interface_reason`,
 :func:`refute_by_oracle` and :func:`refute_by_symbolic_witness` run rung 1, rung 3 and the
 witness search alone.
+
+:func:`decide_equal` is :func:`decide_general` joined with the decision at the sizes the sides are
+written with (:mod:`~archytaszx.semantics.as_written`).
 """
 
 from __future__ import annotations
@@ -135,6 +138,7 @@ from archytaszx.semantics.induction import (
 from archytaszx.semantics.pathsum_diagram import PathSumComparison
 
 if TYPE_CHECKING:
+    from archytaszx.semantics.as_written import Written
     from archytaszx.semantics.decision_check import ValueCheck
     from archytaszx.semantics.kernel import Theorem
     from archytaszx.semantics.restrict import Restriction
@@ -150,7 +154,7 @@ class DecideGrammarError(DecideError):
 
 
 class EqualityVerdict(enum.Enum):
-    """What :func:`decide_equal` established; the uncertified verdicts carry no proof or Lean
+    """What :func:`decide_general` established; the uncertified verdicts carry no proof or Lean
     refutation."""
 
     EQUAL = "equal"
@@ -231,6 +235,10 @@ class Decision:
     sizes: tuple[tuple[Restriction, Decision], ...] = ()
     """The sizes of a doubled decision at which neither side has a discard, each with the equal
     decision of the pair at that size."""
+    general: Decision | None = None
+    """The decision of the general forms, when this one is about the written sizes."""
+    written: Written | None = None
+    """The written sizes this decision is about, None for the general forms."""
     checks: tuple[ValueCheck, ...] = ()
     """The residue checks of a claimed equality: the pair, then each unproved leaf of its
     proof."""
@@ -295,7 +303,7 @@ _NESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("decide_nested", 
 _PHASE_TABLES: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "decide_phase_tables", default=os.environ.get("ARCHYTASZX_PHASE_TABLES") != "0"
 )
-"""Whether :func:`decide_equal` rewrites bilinear phase tables first
+"""Whether :func:`decide_general` rewrites bilinear phase tables first
 (:func:`~archytaszx.rewrite.phase_table.rewrite_phase_tables`); on unless the environment sets
 ``ARCHYTASZX_PHASE_TABLES=0``."""
 _POINT_FAMILY: contextvars.ContextVar[
@@ -309,7 +317,7 @@ _USE_PATH_SUM: contextvars.ContextVar[bool] = contextvars.ContextVar(
 _RESIDUAL_PATHS: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "decide_residual_paths", default=None
 )
-"""True inside an induction base case's :func:`decide_equal`, which is not certified."""
+"""True inside an induction base case's :func:`decide_general`, which is not certified."""
 _STEP_LADDER: tuple[StepDischarge, ...] = (
     StepDischarge.UNIFORM_REWRITE,
     StepDischarge.INDUCTION_REWRITE,
@@ -552,7 +560,7 @@ def _check_args(
     use_saturation: object,
     saturation_limits: object,
 ) -> None:
-    """Raise DecideGrammarError on any malformed :func:`decide_equal` argument."""
+    """Raise DecideGrammarError on any malformed :func:`decide_general` argument."""
     for name, value in (("left", left), ("right", right)):
         if not isinstance(value, Diagram):
             raise DecideGrammarError(f"{name} must be a Diagram, got {type(value).__name__}")
@@ -1372,7 +1380,7 @@ def _base_witness(
     return {}
 
 
-def decide_equal(
+def decide_general(
     left: Diagram,
     right: Diagram,
     *,
@@ -1476,6 +1484,32 @@ def decide_equal(
         decision_check.SEED.reset(seeded)
 
 
+def decide_equal(
+    left: Diagram,
+    right: Diagram,
+    *,
+    restrict: Restriction | str | Mapping[str, str] | None = None,
+    **options: Any,
+) -> Decision:
+    """Decide whether ``left`` and ``right`` are equal at the sizes they are written with: the
+    :func:`decide_general` decision, with its options, when it settles these, else the
+    decision at them with the first one as :attr:`Decision.general`."""
+    from archytaszx.semantics import as_written
+    from archytaszx.semantics.restrict import parse_restriction
+
+    general = decide_general(left, right, restrict=restrict, **options)
+    options.pop("family_first", None)
+    if options.get("samples"):
+        del options["samples"]
+    return as_written.decided(
+        left,
+        right,
+        None if restrict is None else parse_restriction(restrict),
+        general,
+        lambda a, b, at: decide_general(a, b, restrict=at, family_first=False, **options),
+    )
+
+
 def _extended(diagram: Diagram) -> bool:
     """Whether ``diagram`` holds a chain, indexed or copy-scalar bang box."""
     return any(box.is_extended for box in diagram.bang_boxes.values())
@@ -1502,7 +1536,7 @@ def _decide_equal(
     prove_equal: bool,
     family_first: bool = True,
 ) -> Decision:
-    """:func:`decide_equal` after its own argument checks."""
+    """:func:`decide_general` after its own argument checks."""
     _check_args(
         left,
         right,
@@ -1644,7 +1678,9 @@ def _settle_sizes(
         held: list[tuple[Restriction, Decision]] = []
         why = "" if sizes is not None else "the sizes without a discard are not determined"
         for size in sizes or ():
-            one = decide_restricted(left, right, size, family_first=False, **options)
+            one = decide_restricted(
+                _family(left), _family(right), size, family_first=False, **options
+            )
             where = f"at {size.text()}, where neither side has a discard"
             if one.claims_unequal:
                 point = MappingProxyType(to_original(size, one.counterexample or {}))
@@ -2314,7 +2350,7 @@ def _decide(
     mixed: bool,
     floors: Mapping[str, int] | None,
 ) -> Decision:
-    """The ladder of :func:`decide_equal`, sampling and contracting under ``floors``."""
+    """The ladder of :func:`decide_general`, sampling and contracting under ``floors``."""
     if mixed or not (is_pure(left) and is_pure(right)):
         doubled = (double(left), double(right))
         withheld = _doubled_order_withheld(*doubled)
@@ -3069,7 +3105,7 @@ def _induction_rung(
         token = _NESTED.set(True)
         try:
             base_decision = (
-                decide_equal(pair[0], pair[1], **base_options)  # type: ignore[arg-type]
+                decide_general(pair[0], pair[1], **base_options)  # type: ignore[arg-type]
                 if floors is None
                 else _decide(pair[0], pair[1], mixed=False, floors=floors, **base_options)  # type: ignore[arg-type]
             )
@@ -3531,7 +3567,7 @@ def _decide_periodic(
                 _instantiate_index(left, index, value),
                 _instantiate_index(right, index, value),
             )
-            base = decide_equal(
+            base = decide_general(
                 *pair,
                 rules=rules,
                 guard=guard,
@@ -3626,7 +3662,7 @@ def _decide_carry_open(
         _verdict, _method, inner_reason, evidence = inner
         token = _NESTED.set(True)
         try:
-            closing = decide_equal(
+            closing = decide_general(
                 carry.closed,
                 second,
                 rules=rules,
@@ -3744,7 +3780,7 @@ def _decide_open_ends(
     token = _NESTED.set(True)
     try:
         sides = [
-            decide_equal(
+            decide_general(
                 a,
                 b,
                 rules=rules,

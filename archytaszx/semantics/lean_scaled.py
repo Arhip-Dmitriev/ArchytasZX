@@ -91,14 +91,15 @@ def scalar_ratio(left: Diagram, right: Diagram) -> sp.Rational | None:
 
 
 def _equal_source(left: Diagram, right: Diagram, describe: Callable[[Diagram], str] | None) -> str:
-    """The Lean proof of ``left = right`` from :func:`~archytaszx.semantics.decide.decide_equal`."""
+    """The Lean proof of ``left = right`` from
+    :func:`~archytaszx.semantics.decide.decide_general`."""
     from archytaszx.semantics import kernel
-    from archytaszx.semantics.decide import _NESTED, EqualityVerdict, decide_equal
+    from archytaszx.semantics.decide import _NESTED, EqualityVerdict, decide_general
     from archytaszx.semantics.prove import ProofCertificate, ProofOutcome
 
     token = _NESTED.set(False)
     try:
-        decision = decide_equal(left, right, describe=describe, value_check=False)
+        decision = decide_general(left, right, describe=describe, value_check=False)
     finally:
         _NESTED.reset(token)
     proof = decision.proof

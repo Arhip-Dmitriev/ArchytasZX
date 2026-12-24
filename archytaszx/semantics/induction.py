@@ -3330,18 +3330,18 @@ _MAX_LEMMA_DEPTH = 2
 
 def lemma_decision(left: Diagram, right: Diagram) -> object | None:
     """The EQUAL decision of ``left`` against ``right``, both carrying a live bang box, by
-    :func:`~archytaszx.semantics.decide.decide_equal` with no oracle sample, at most
+    :func:`~archytaszx.semantics.decide.decide_general` with no oracle sample, at most
     ``_MAX_LEMMA_DEPTH`` such decisions deep; else None."""
     if not (free_mult_symbols(left) and free_mult_symbols(right)):
         return None
     depth = _LEMMA_DEPTH.get()
     if depth >= _MAX_LEMMA_DEPTH:
         return None
-    from archytaszx.semantics.decide import DecideError, EqualityVerdict, decide_equal
+    from archytaszx.semantics.decide import DecideError, EqualityVerdict, decide_general
 
     token = _LEMMA_DEPTH.set(depth + 1)
     try:
-        decision = decide_equal(left, right, samples=[], value_check=False)
+        decision = decide_general(left, right, samples=[], value_check=False)
     except (DecideError, InductionError, BangBoxError, ValidateError):
         return None
     finally:
@@ -3645,11 +3645,11 @@ def _exact_base(
 ) -> tuple[Verdict, str | None]:
     """``verdict`` when the base pair is decided EQUAL; else REFUTED (EXACT ``mode`` and an
     UNEQUAL base) or INCONCLUSIVE, with why."""
-    from archytaszx.semantics.decide import _NESTED, EqualityVerdict, decide_equal
+    from archytaszx.semantics.decide import _NESTED, EqualityVerdict, decide_general
 
     token = _NESTED.set(True)
     try:
-        decision = decide_equal(
+        decision = decide_general(
             obligation.left_at_base,
             obligation.right_at_base,
             rules=rules,
@@ -3734,7 +3734,7 @@ def prove_by_induction(
     kept when proved or refuted in range, otherwise the restricted pair inducted over the fresh
     symbol of the index's clause from 0; ``family_first=False`` inducts the restricted pair
     only. The base case is compared numerically, then proved by
-    :func:`~archytaszx.semantics.decide.decide_equal`, a proved verdict needing its EQUAL;
+    :func:`~archytaszx.semantics.decide.decide_general`, a proved verdict needing its EQUAL;
     ``proved_base`` (no ``restrict``) is the pair at ``base``, every other symbol free, and its
     EQUAL decision, taken instead; ``formal`` then holds every symbol ``witness`` leaves out."""
     if not isinstance(family_first, bool):

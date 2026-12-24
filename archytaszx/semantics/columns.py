@@ -132,9 +132,9 @@ def _flat(diagram: Diagram) -> Diagram:
 def _decided(left: Diagram, right: Diagram) -> Theorem:
     """``left = right`` from a decision with no oracle sample."""
     from archytaszx.semantics import kernel
-    from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+    from archytaszx.semantics.decide import EqualityVerdict, decide_general
 
-    decision = decide_equal(left, right, samples=[], value_check=False)
+    decision = decide_general(left, right, samples=[], value_check=False)
     if decision.verdict is not EqualityVerdict.EQUAL:
         raise ColumnsError(f"{decision.verdict.value}: {decision.reason}")
     return kernel.from_decision(decision, left, right)

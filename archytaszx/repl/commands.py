@@ -111,7 +111,16 @@ from archytaszx.rewrite.sheet import (
 )
 from archytaszx.rewrite.tactics import DEFAULT_SEARCH_LIMITS
 from archytaszx.semantics import kernel
-from archytaszx.semantics.as_written import at_differing, at_written, bound, written
+from archytaszx.semantics.as_written import (
+    Written,
+    answer,
+    bound,
+    decision_claim,
+    heavy,
+    proof_claim,
+    searchable,
+    written,
+)
 from archytaszx.semantics.certificate import (
     Certificate,
     CertificateError,
@@ -138,8 +147,8 @@ from archytaszx.semantics.decide import (
     Decision,
     DecisionMethod,
     EqualityVerdict,
-    decide_equal,
-    interface_reason,
+    _family,
+    decide_general,
     refuted_pair,
     sample_grid,
 )
@@ -171,8 +180,8 @@ from archytaszx.semantics.prove import (
     ProofStatus,
     ProveError,
     check_proof,
-    prove,
-    prove_exhaustive,
+    prove_exhaustive_general,
+    prove_general,
 )
 from archytaszx.semantics.restrict import Restriction, parse_restriction
 
@@ -836,7 +845,7 @@ def _cmd_check(session: Session, args: str) -> Outcome:
         fixed = {c.symbol: c.c for c in at.clauses} if at is not None else {}
         return _check(session, target, {**supplied, **fixed}, left, right, said)
 
-    return _as_written(session, pair, None, general, again, supplied)
+    return _as_written(session, pair, None, general, again, supplied, counts_open=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -859,7 +868,7 @@ def _check(
     where = said.text if said is not None else ""
     sides = _given(left, right, said)
     if said is not None and said.apart is not None:
-        refuted = _refutation(left, right, supplied, pinned=bool(supplied))
+        refuted = _refutation(left, right, supplied, pinned=bool(supplied), late=said.late)
         session.hold(refuted, sides)
         session.no_proof = "the check built no Lean refutation"
         session.certificate, session.certificate_witness = None, None
@@ -996,13 +1005,14 @@ class _Said:
     """How a comparison at written sizes prints: the words after its verdict and both sides,
     their parameters bound to those sizes;
     ``whole`` when its restriction only states those sizes, ``apart`` why the interfaces differ
-    there."""
+    there, ``late`` when a Lean refutation is written only on request."""
 
     text: str
     left: Diagram
     right: Diagram
     whole: bool
     apart: str | None
+    late: bool
 
 
 def _given(left: Diagram, right: Diagram, said: _Said | None) -> tuple[Diagram, Diagram]:
@@ -1029,18 +1039,10 @@ def _claim(outcome: Outcome) -> tuple[bool | None, Mapping[str, object] | None, 
     result = outcome.detail.payload if isinstance(outcome.detail, _Pair) else None
     point: Mapping[str, object] | None = None
     if isinstance(result, Decision):
-        point = result.counterexample_original or result.counterexample
-        induced = result.induction
-        if point is None and induced is not None and induced.counterexample is not None:
-            point = {**dict(induced.witness), induced.index: induced.counterexample}
-        if result.claims_equal:
-            return True, None, f"{_verdict_text(result.verdict)} by {result.method.value}"
-        return (False if result.claims_unequal else None), point, result.reason
+        how = f"{_verdict_text(result.verdict)} by {result.method.value}"
+        return *decision_claim(result), how if result.claims_equal else result.reason
     if isinstance(result, ProofOutcome):
-        point = result.counterexample_original or result.counterexample
-        if result.proved:
-            return True, None, "proved"
-        return (False if result.status is ProofStatus.REFUTED else None), point, result.reason
+        return *proof_claim(result), "proved" if result.proved else result.reason
     if isinstance(result, InductionResult):
         if result.counterexample is not None:
             point = {**dict(result.witness), result.index: result.counterexample}
@@ -1079,53 +1081,67 @@ def _as_written(
     general: Outcome,
     again: Again,
     given: Iterable[str] = (),
+    counts_open: bool = True,
 ) -> Outcome:
-    """``general``, or the outcome of ``again`` at the sizes both texts give when these differ
-    or when ``general`` finds a difference only at other sizes."""
+    """``general``, or the outcome of ``again`` at the sizes both texts give when ``general``
+    does not settle these."""
     left, right = pair
     clauses = restriction.clauses if restriction is not None else ()
     sizes = written(left, right, set(given), {c.symbol for c in clauses})
+    kept = Restriction(tuple(c for c in clauses if c.symbol not in sizes.differing))
+    state = {name: getattr(session, name) for name in _PROOF_STATE}
+
+    def run_at(
+        a: Diagram, b: Diagram, at: Restriction | None, _step: Written, apart: str | None
+    ) -> Outcome:
+        text = f" as written ({sizes.text()}){_for_text(kept)}"
+        late = bool(apart and heavy(left, right, sizes))
+        said = _Said(text, *bound(left, right, sizes), kept.empty, apart, late)
+        with _trace.span("output.bound_values"):
+            return again(a, b, at, said)
+
     equal, point, _how = _claim(general)
-    if not sizes.differing and (
-        equal is not False or not sizes.fixed or sizes.holds_at(point or {})
-    ):
-        return general
-    apart = interface_reason(*at_written(left, right, sizes))
-    if not sizes.differing and point is None and apart is not None:
+    found = answer(
+        left,
+        right,
+        restriction,
+        (equal, point),
+        run_at,
+        lambda outcome: _claim(outcome)[:2],
+        _ENGINE_ERRORS,
+        set(given),
+        counts_open,
+    )
+    if found is None:
         return general
     line = _general_line(left, right, restriction, general)
-    kept = Restriction(tuple(c for c in clauses if c.symbol not in sizes.differing))
-    at = Restriction((*kept.clauses, *sizes.clauses().clauses))
-    text = f" as written ({sizes.text()}){_for_text(kept)}"
-    said = _Said(text, *bound(left, right, sizes), kept.empty, apart)
-    state = {name: getattr(session, name) for name in _PROOF_STATE}
-    one: Outcome | None = None
-    failed = ""
-    try:
-        with _trace.span("output.bound_values"):
-            one = again(*at_differing(left, right, sizes), None if at.empty else at, said)
-    except _ENGINE_ERRORS as exc:
-        failed = _one_line(exc)
-    holds = _claim(one)[0] if one is not None else None
+    one, holds, failed = found.result, found.equal, found.failed
     if not sizes.differing and (holds is None or (holds and sizes.loose)):
         for name, value in state.items():
             setattr(session, name, value)
-        found = (
+        said_at = (
             f"at {sizes.text()}: equal" if holds else f"as written ({sizes.text()}): not decided"
         )
+        tail = Text(said_at + (f" ({failed})" if failed else ""))
+        if equal is None:
+            return replace(general, blocks=(*general.blocks, tail))
         detail = one.detail if one is not None and not holds else general.detail
         head = Text(f"{general.command}: {line.text.removeprefix('general form: ')}")
-        tail = Text(found + (f" ({failed})" if failed else ""))
         return _fail(general.command, [head, *general.blocks[1:], tail], detail)
     if one is None:
         session.last_proof, session.compared = None, None
         session.certificate, session.certificate_witness = None, None
         session.no_proof = f"the sides as written were not decided: {failed}"
-        head = Text(f"{general.command}: unknown{said.text}: {failed}")
+        head = Text(
+            f"{general.command}: unknown as written ({sizes.text()}){_for_text(kept)}: {failed}"
+        )
         return _fail(general.command, [head, line], Text(head.text))
     blocks = list(one.blocks)
     if holds and sizes.loose and isinstance(blocks[0], Text):
         blocks[0] = Text(blocks[0].text.replace(" as written (", " at (", 1))
+    if holds and found.at is not found.sizes:
+        free = ", ".join(s for s in sizes.shared if s not in found.at.shared)
+        blocks.append(Text(f"the proof holds for every {free} at {found.at.text()}"))
     return replace(one, blocks=(*blocks, line))
 
 
@@ -1195,7 +1211,7 @@ def _decide(
             seen = described[id(d)] = (d, _math(d, True))
         return seen[1]
 
-    decision = decide_equal(
+    decision = decide_general(
         left,
         right,
         restrict=restriction,
@@ -1276,7 +1292,8 @@ def _decide(
 
         point = to_original(decision.restriction, {}) or None
     if decision.verdict is EqualityVerdict.UNEQUAL:
-        refuted = _refutation(left, right, point, decision.refutation, restricted)
+        late = said is not None and said.late
+        refuted = _refutation(left, right, point, decision.refutation, restricted, late)
         session.hold(refuted, sides)
         if refuted is None:
             session.no_proof = "the decide built no Lean refutation"
@@ -1314,10 +1331,12 @@ def _refutation(
     point: Mapping[str, CheckAssignmentValue] | None,
     source: str | None = None,
     pinned: bool = False,
+    late: bool = False,
 ) -> kernel.Refutation | None:
     """The refutation of ``left = right`` at ``point`` with its Lean export (``source`` when
-    given), pinned to ``point`` when ``pinned``, or None when it has none; a mixed pair's over
-    its doubles, or over the pair at ``point``'s size without a discard."""
+    given, none yet when ``late``), pinned to ``point`` when ``pinned``, or None when it has
+    none; a mixed pair's over its doubles, or over the pair at ``point``'s size without a
+    discard."""
     note = ""
     if not (is_pure(left) and is_pure(right)):
         given = dict(point or {})
@@ -1328,6 +1347,8 @@ def _refutation(
             note = f"the diagrams at {_assignment_text(fixed)}, where neither side has a discard"
     if not source:
         ref = kernel.Refutation(left, right, dict(point or {}), pinned=pinned)
+        if late and not note:
+            return ref
         try:
             source = kernel.lean(ref, describe=lambda d: _math(d, True))
         except kernel.KernelError:
@@ -1403,9 +1424,24 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
     args, restriction, family_first = _split_for(args)
     pair = _pair_args(session, args)
     general = _prove(session, exhaustive, algebraic, *pair, restriction, None, family_first)
-    return _as_written(
-        session, pair, restriction, general, partial(_prove, session, exhaustive, algebraic)
-    )
+
+    def again(a: Diagram, b: Diagram, at: Restriction | None, said: _Said) -> Outcome:
+        search = partial(_prove, session, exhaustive, algebraic, a, b, at, said)
+        if said.apart is not None:
+            return search()
+        settled = _decide_at(session, "prove", a, b, at, said)
+        found = settled.detail.payload if isinstance(settled.detail, _Pair) else None
+        if exhaustive or not isinstance(found, Decision) or not searchable(found):
+            return settled
+        state = {name: getattr(session, name) for name in _PROOF_STATE}
+        searched = search()
+        if _claim(searched)[0] is not None:
+            return searched
+        for name, value in state.items():
+            setattr(session, name, value)
+        return settled
+
+    return _as_written(session, pair, restriction, general, again)
 
 
 def _prove(
@@ -1421,11 +1457,11 @@ def _prove(
     """The proof search for ``left = right`` under ``restriction``, printed as ``said`` states
     it."""
     outcome = (
-        prove_exhaustive(
+        prove_exhaustive_general(
             left, right, algebraic=algebraic, restrict=restriction, family_first=family_first
         )
         if exhaustive
-        else prove(
+        else prove_general(
             left,
             right,
             restrict=restriction,
@@ -1516,6 +1552,7 @@ def _sizes_proof(outcome: ProofOutcome, left: Diagram, right: Diagram) -> kernel
     base = outcome.certificate if outcome.certificate is not None else outcome.induction
     if not outcome.sizes or base is None:
         return None
+    left, right = _family(left), _family(right)
     sizes: list[kernel.RestrictedProof] = []
     for size, one in outcome.sizes:
         held = one.certificate if one.certificate is not None else one.induction
@@ -1534,7 +1571,7 @@ def _size_failure(left: Diagram, right: Diagram, restriction: Restriction | None
     if sizes is None:
         return "at the sizes without a discard, which are not determined"
     for size in sizes:
-        one = decide_equal(left, right, restrict=size, family_first=False)
+        one = decide_general(left, right, restrict=size, family_first=False)
         if not one.claims_equal:
             return f"at {size.text()}, without a discard: {one.reason}"
     return None
@@ -1986,7 +2023,7 @@ def _rederive(session: Session) -> kernel.Theorem | None:
         return None
     if session.certificate.check_method is not CheckMethod.INDUCTION:
         return None
-    outcome = prove(*session.induct_pair)
+    outcome = prove_general(*session.induct_pair)
     artefact = outcome.certificate if outcome.certificate is not None else outcome.induction
     if not outcome.proved or artefact is None:
         return None

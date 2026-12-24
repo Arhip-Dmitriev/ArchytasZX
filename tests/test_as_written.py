@@ -16,12 +16,27 @@ those sizes, and the general form has its own line."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
+from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Outcome, Session, format_outcome, run
 from archytaszx.repl.embed import Program
+from archytaszx.repl.parser import parse_diagram
 from archytaszx.repl.printer import NotationMode
+from archytaszx.semantics import decide as decide_module
 from archytaszx.semantics import kernel
+from archytaszx.semantics.as_written import LEG_LIMIT, NODE_LIMIT
+from archytaszx.semantics.decide import (
+    Decision,
+    DecisionMethod,
+    EqualityVerdict,
+    decide_equal,
+    decide_general,
+)
+from archytaszx.semantics.prove import ProofStatus, prove, prove_exhaustive, prove_general
+from archytaszx.semantics.residue_check import residue_check
 
 FOURIER2 = "a = F({0}); b = F({0}); wire a.out0 -- b.in0; inputs a.in0; outputs b.out0"
 SCALED = "dim d = 2; a = Z(1 -> 1, d); scalar {0}"
@@ -49,7 +64,7 @@ def compared(left: str, right: str, command: str = "decide", tail: str = "") -> 
         (
             "sum_{k=0}^{3-1} |k,k>",
             "sum_{k=0}^{2-1} |k,k>",
-            "unequal as written (d = 3 vs d = 2) by interface",
+            "unequal as written (left: d = 3; right: d = 2) by interface",
             "general form: equal for every d by normal_form",
         ),
         (
@@ -73,25 +88,25 @@ def compared(left: str, right: str, command: str = "decide", tail: str = "") -> 
         (
             A3B2,
             B2A3,
-            "equal as written (d = 3 vs d = 2, d1 = 2 vs d1 = 3) by",
+            "equal as written (left: d = 3, d1 = 2; right: d = 2, d1 = 3) by",
             "general form: not equal for every d, d1: they differ at",
         ),
         (
             A3B2,
             A2B3,
-            "unequal as written (d = 3 vs d = 2, d1 = 2 vs d1 = 3) by interface",
+            "unequal as written (left: d = 3, d1 = 2; right: d = 2, d1 = 3) by interface",
             "general form: equal for every d, d1 by",
         ),
         (
             LEGS.format(3),
             LEGS.format(2),
-            "unequal as written (n = 3 vs n = 2) by interface",
+            "unequal as written (left: n = 3; right: n = 2) by interface",
             "general form: equal for every d, n by",
         ),
         (
             UNUSED.format(3),
             UNUSED.format(2),
-            "equal as written (n = 3 vs n = 2) by",
+            "equal as written (left: n = 3; right: n = 2) by",
             "general form: equal for every d, n by",
         ),
         (LEGS.format(3), "a = Z(0 -> 3, d)", "equal as written (n = 3) by", "general form: not"),
@@ -132,10 +147,10 @@ def test_a_refutation_is_pinned_at_the_written_sizes() -> None:
 @pytest.mark.parametrize(
     ("command", "tail", "head"),
     [
-        ("prove", "", "prove: refuted as written (d = 3 vs d = 2)"),
-        ("prove", " for d >= 2", "prove: refuted as written (d = 3 vs d = 2)"),
-        ("decide", " for d >= 2", "decide: unequal as written (d = 3 vs d = 2)"),
-        ("check", "", "check: mismatch as written (d = 3 vs d = 2)"),
+        ("prove", "", "prove: refuted as written (left: d = 3; right: d = 2)"),
+        ("prove", " for d >= 2", "prove: refuted as written (left: d = 3; right: d = 2)"),
+        ("decide", " for d >= 2", "decide: unequal as written (left: d = 3; right: d = 2)"),
+        ("check", "", "check: mismatch as written (left: d = 3; right: d = 2)"),
         ("check d=4", "", "check: no mismatch in 1 sample"),
     ],
 )
@@ -161,7 +176,7 @@ def test_induct_answers_as_written() -> None:
         "box p x n nodes a, b"
     )
     _session, text = compared(fused.format(3), boxed.format(2), "induct d=2")
-    assert text.startswith("induct: unequal as written (n = 3 vs n = 2)")
+    assert text.startswith("induct: unequal as written (left: n = 3; right: n = 2)")
     assert "general form: proved for every d, n by induction" in text
     _session, text = compared(fused.format(3), boxed.format(3), "induct d=2")
     assert text.startswith("induct: proved_induction")
@@ -173,3 +188,124 @@ def test_the_python_program_and_named_diagrams() -> None:
     azx("@r = sum_{k=0}^{2-1} |k,k>")
     assert azx.decide("@l", "@r").verdict == "unequal"
     assert azx.decide("@l", "@l").verdict == "equal"
+
+
+BOXED = (
+    "count n = {0}; a = F(2); b = F(2); wire a.out0 -- b.in0; box p x n nodes a, b; "
+    "inputs a.in0; outputs b.out0; scalar {1}"
+)
+WIRES = "count n = {0}; a = Z(1 -> 1, 2); box p x n nodes a; scalar {1}"
+GROUND = "a = Z(1 -> 1, 2); g = G(1 -> 0, 3); inputs a.in0, g.in0; outputs a.out0; scalar {0}"
+SWAPPED = "g = G(1 -> 0, 3); a = Z(1 -> 1, 2); inputs a.in0, g.in0; outputs a.out0"
+MEASURED = (
+    "count n = {0}; a = Z(1 -> 1, 2); g = G(1 -> 0, 2); wire a.out0 -- g.in0; box p x n nodes a, g"
+)
+GROUNDS = "count n = {0}; g = G(1 -> 0, 2); box p x n nodes g"
+
+
+def test_the_python_calls_answer_for_the_written_sizes() -> None:
+    left, right = parse_diagram(FOURIER2.format(2)), parse_diagram("a = Z(1 -> 1, 2)")
+    decision = decide_equal(left, right)
+    assert decision.verdict is EqualityVerdict.EQUAL
+    assert decision.reason.startswith("as written (d = 2): ")
+    assert decision.proof is not None
+    assert decision.written is not None
+    assert dict(decision.written.shared) == {"d": 2}
+    assert decision.general is not None
+    assert decision.general.verdict is EqualityVerdict.UNEQUAL
+    general = decide_general(left, right)
+    assert general.verdict is EqualityVerdict.UNEQUAL
+    assert general.general is None
+    three, two = (parse_diagram(f"sum_{{k=0}}^{{{d}-1}} |k,k>") for d in (3, 2))
+    assert decide_equal(three, two).verdict is EqualityVerdict.UNEQUAL
+    assert decide_general(three, two).verdict is EqualityVerdict.EQUAL
+    assert decide_equal(three, three).general is None
+
+
+def test_the_python_searches_answer_for_the_written_sizes() -> None:
+    left, right = parse_diagram(FOURIER2.format(2)), parse_diagram("a = Z(1 -> 1, 2)")
+    for search in (prove, prove_exhaustive):
+        outcome = search(left, right)
+        assert outcome.proved
+        assert outcome.decision is not None
+        assert outcome.decision.proof is not None
+        assert outcome.general is not None
+        assert outcome.general.status is ProofStatus.REFUTED
+    three, two = (parse_diagram(f"sum_{{k=0}}^{{{d}-1}} |k,k>") for d in (3, 2))
+    assert prove(three, two).status is ProofStatus.REFUTED
+    assert prove_general(three, two).proved
+
+
+def test_prove_uses_the_decision_at_the_written_sizes() -> None:
+    session, text = compared(FOURIER2.format(2), "a = Z(1 -> 1, 2)", "prove")
+    assert text.startswith("prove: equal as written (d = 2) by")
+    assert "general form: not equal for every d" in text
+    assert "theorem main" in format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
+
+
+def test_an_unknown_general_form_is_tried_at_the_written_sizes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    whole = decide_module._decide_equal
+
+    def open_general(left: Diagram, right: Diagram, **options: Any) -> Decision:
+        found = whole(left, right, **options)
+        if options["restrict"] is None and not decide_module._NESTED.get():
+            return Decision(EqualityVerdict.UNKNOWN, DecisionMethod.NONE, "left open")
+        return found
+
+    monkeypatch.setattr(decide_module, "_decide_equal", open_general)
+    _session, text = compared(FOURIER2.format(2), "a = Z(1 -> 1, 2)")
+    assert text.startswith("decide: equal as written (d = 2) by")
+    assert text.splitlines()[-1] == "general form: not decided for every d"
+    _session, text = compared(FOURIER2.format(3), "a = Z(1 -> 1, 3)")
+    assert text.startswith("decide: unequal as written (d = 3) by")
+
+
+def test_the_value_check_gives_a_symbol_one_value_on_both_sides() -> None:
+    left = "dim q = 2; a = Z(1 -> 1, q); scalar d"
+    right = "dim q = 2; let d = 2; a = Z(1 -> 1, q); scalar {0}*d/2"
+    _session, text = compared(left, right.format(2))
+    assert text.startswith("decide: equal by")
+    assert "the sides agree at random values" in text
+    sides = [parse_diagram(t) for t in (left, right.format(2), right.format(3))]
+    assert residue_check(sides[0], sides[1], {"q": 2}).status == "pass"
+    assert residue_check(sides[0], sides[2], {"q": 2}).status == "mismatch"
+
+
+def test_large_counts_are_proved_with_the_count_open() -> None:
+    _session, text = compared(BOXED.format(10**6, 1), WIRES.format(10**6, 1))
+    assert text.startswith("decide: equal as written (d = 2, n = 1000000) by")
+    assert "the proof holds for every n at d = 2" in text
+
+
+def test_above_the_limits_nothing_is_claimed() -> None:
+    count = NODE_LIMIT
+    _session, text = compared(BOXED.format(count, "n"), WIRES.format(count, count))
+    assert text.startswith("decide: not equal for every d, n")
+    assert text.splitlines()[-1].startswith(f"as written (d = 2, n = {count}): not decided (")
+    legs = LEG_LIMIT + 1
+    _session, text = compared(LEGS.format(legs), f"a = Z(0 -> {legs}, d)")
+    assert text.splitlines()[-1].startswith(f"as written (n = {legs}): not decided (")
+    session, text = compared(LEGS.format(legs), LEGS.format(legs - 1))
+    assert text.startswith(f"decide: unequal as written (left: n = {legs}; right: n = {legs - 1})")
+    assert isinstance(session.last_proof, kernel.Refutation)
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "command", "head"),
+    [
+        (GROUND.format(1), SWAPPED, "decide", "decide: equal as written (left: d = 2, d1 = 3; "),
+        (GROUND.format(2), SWAPPED, "decide", "decide: unequal as written (left: d = 2, d1 = 3"),
+        (GROUND.format(2), GROUND.format(1), "decide", "decide: unequal as written (d = 2, d1"),
+        (MEASURED.format(3), GROUNDS.format(2), "decide", "decide: unequal as written (left: n"),
+        (MEASURED.format(3), GROUNDS.format(3), "decide", "decide: equal by doubled"),
+        (MEASURED.format(3), GROUNDS.format(3), "prove", "prove: proved"),
+        (GROUND.format(1), SWAPPED, "prove", "prove: "),
+    ],
+)
+def test_mixed_diagrams_at_written_sizes(left: str, right: str, command: str, head: str) -> None:
+    session, text = compared(left, right, command)
+    assert text.startswith(head)
+    out = format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
+    assert "theorem main" in out

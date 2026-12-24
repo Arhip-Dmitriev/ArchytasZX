@@ -29,7 +29,12 @@ from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
 from archytaszx.rewrite.engine import apply
 from archytaszx.rewrite.normal_form import normal_form, same_normal_form
 from archytaszx.rewrite.rules_library import BIALGEBRA
-from archytaszx.semantics.decide import DecisionMethod, EqualityVerdict, decide_equal
+from archytaszx.semantics.decide import (
+    DecisionMethod,
+    EqualityVerdict,
+    decide_equal,
+    decide_general,
+)
 
 from . import test_decide as TD
 from . import test_phase8_oracle as T8
@@ -223,7 +228,7 @@ def check(
 ) -> None:
     """Decide the pair, assert the verdict and rung, and cross-check against the oracle."""
     left, right = left_right
-    decision = decide_equal(left, right, **options)  # type: ignore[arg-type]
+    decision = decide_general(left, right, **options)  # type: ignore[arg-type]
     assert decision.verdict is verdict, decision.reason
     assert decision.method is method, decision.reason
     TD.assert_oracle_agrees(left, right, decision)

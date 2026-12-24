@@ -1082,7 +1082,7 @@ def _cut_alike(left: _Split, right: _Split) -> list[_Split]:
     """A two-ended and a one-ended split, both started one copy later, the one-ended side's
     copies cut at the first wire where its base and its copy equal the other side's; raises
     :class:`PathSumUnsupported` when no wire does."""
-    from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+    from archytaszx.semantics.decide import EqualityVerdict, decide_general
 
     if bool(left.tail) == bool(right.tail):
         raise PathSumUnsupported("not one two-ended and one one-ended chain")
@@ -1093,7 +1093,7 @@ def _cut_alike(left: _Split, right: _Split) -> list[_Split]:
             try:
                 cut = _advanced(one, ends)
                 pairs = ((two.base, cut.base), (two.copies[0], cut.copies[0]))
-                if all(decide_equal(a, b).verdict is EqualityVerdict.EQUAL for a, b in pairs):
+                if all(decide_general(a, b).verdict is EqualityVerdict.EQUAL for a, b in pairs):
                     return [two, cut] if left.tail else [cut, two]
             except PathSumUnsupported:
                 continue

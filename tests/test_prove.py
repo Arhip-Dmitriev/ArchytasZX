@@ -526,7 +526,7 @@ class TestValidation:
     def test_bad_moves_are_rejected_before_an_interface_refutation(self) -> None:
         start, goal = TD.UNEQUAL_INTERFACE["arity"]()
         with pytest.raises(ProveGrammarError):
-            prove(start, goal, moves=["x"])  # type: ignore[list-item]
+            prove(start, goal, moves=["x"])
 
     @pytest.mark.parametrize(
         "kwargs",

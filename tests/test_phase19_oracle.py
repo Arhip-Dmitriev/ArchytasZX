@@ -33,9 +33,9 @@ from archytaszx.repl import commands as C
 from archytaszx.repl.printer import NotationMode, recognize, render_graph
 from archytaszx.repl.shell import Shell
 from archytaszx.semantics.check import compare
-from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.decide import decide_general
 from archytaszx.semantics.induction import InductionResult
-from archytaszx.semantics.prove import ProofCertificate, prove
+from archytaszx.semantics.prove import ProofCertificate, prove_general
 
 from .helpers import build_ghz_with_copy
 
@@ -636,9 +636,9 @@ class TestFailureReports:
         self, mode: NotationMode, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         patched = functools.partial(
-            decide_equal, samples=[], use_symbolic=False, use_induction=False
+            decide_general, samples=[], use_symbolic=False, use_induction=False
         )
-        monkeypatch.setattr(C, "decide_equal", patched)
+        monkeypatch.setattr(C, "decide_general", patched)
         shell = Shell(listing=True, mode=mode)
         shell.run_line("Z_{0->3}[d]")
         out = shell.run_line("decide against X_{0->3}[d]")
@@ -653,7 +653,9 @@ class TestFailureReports:
     def test_not_found_prove_shows_simplified_state_and_bound(
         self, mode: NotationMode, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(C, "prove", functools.partial(prove, refute=False, moves=()))
+        monkeypatch.setattr(
+            C, "prove_general", functools.partial(prove_general, refute=False, moves=())
+        )
         shell = Shell(listing=True, mode=mode)
         shell.run_line(EXAMPLE)
         out = shell.run_line("prove against sum_{k=0}^{d-1} |k>^{n} |k> |k>")

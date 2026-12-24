@@ -1649,14 +1649,28 @@ def _cached_template(
     return memo[key]
 
 
-_VIEW_SCOPE: list[dict[int, tuple[Diagram, Diagram]]] = []
-"""The resolved-view memo of the innermost :func:`resolved_view_scope`, keyed by diagram id."""
+_VIEW_SCOPE: list[dict[int, tuple[Diagram, object, Diagram]]] = []
+"""The resolved-view memo of the innermost :func:`resolved_view_scope`, keyed by diagram id,
+each view with the :func:`_contents` it was made of."""
+
+
+def _contents(diagram: Diagram) -> object:
+    """The parts of ``diagram`` its view copies."""
+    return (
+        tuple(diagram.nodes.items()),
+        diagram.wires,
+        diagram.boundary_inputs,
+        diagram.boundary_outputs,
+        tuple(diagram.bang_boxes.items()),
+        diagram.scalar,
+        tuple(diagram.parameters.items()),
+    )
 
 
 @contextlib.contextmanager
 def resolved_view_scope() -> Iterator[None]:
-    """A scope in which :func:`resolved_view` returns one view per diagram object; the
-    diagrams matched inside it are not mutated."""
+    """A scope in which :func:`resolved_view` returns one view per diagram object until it is
+    mutated."""
     _VIEW_SCOPE.append({})
     try:
         yield
@@ -1673,10 +1687,11 @@ def resolved_view(diagram: Diagram) -> Diagram:
     if _VIEW_SCOPE:
         memo = _VIEW_SCOPE[-1]
         hit = memo.get(id(diagram))
-        if hit is not None and hit[0] is diagram:
-            return hit[1]
+        contents = _contents(diagram)
+        if hit is not None and hit[0] is diagram and hit[1] == contents:
+            return hit[2]
         view = _resolved_view(diagram)
-        memo[id(diagram)] = (diagram, view)
+        memo[id(diagram)] = (diagram, contents, view)
         return view
     return _resolved_view(diagram)
 

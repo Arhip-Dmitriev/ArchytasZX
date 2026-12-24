@@ -36,7 +36,13 @@ from archytaszx.rewrite.tactics import SearchLimits, SearchStatus
 from archytaszx.semantics.certificate import Certificate, replay, verify
 from archytaszx.semantics.check import compare
 from archytaszx.semantics.decide import sample_grid
-from archytaszx.semantics.prove import ProofOutcome, ProofStatus, check_proof, prove
+from archytaszx.semantics.prove import (
+    ProofOutcome,
+    ProofStatus,
+    check_proof,
+    prove,
+    prove_general,
+)
 
 from . import test_decide as TD
 from . import test_phase8_oracle as T8
@@ -342,7 +348,7 @@ class TestInduction:
 
     def test_a_false_family_is_not_proved_without_the_oracle(self) -> None:
         start, goal = T8._build_false_near_identity()
-        outcome = prove(start, goal, refute=False)
+        outcome = prove_general(start, goal, refute=False)
         assert outcome.status is not ProofStatus.PROVED, outcome.reason
 
 
@@ -360,7 +366,7 @@ class TestUnequalCatalogue:
     @pytest.mark.parametrize("name", sorted(UNEQUAL_ORACLE))
     def test_oracle_refutes(self, name: str) -> None:
         start, goal = UNEQUAL_ORACLE[name]()
-        outcome = prove(start, goal)
+        outcome = prove_general(start, goal)
         assert outcome.status is ProofStatus.REFUTED, outcome.reason
         assert outcome.search is None and outcome.certificate is None
         assert outcome.counterexample is not None

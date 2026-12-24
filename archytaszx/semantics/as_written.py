@@ -17,14 +17,18 @@ A side's written values are its parameters that name a free symbol of it. :func:
 splits them into the symbols the two sides give different values and the shared ones,
 :func:`at_differing` substitutes the first kind side by side, :func:`at_written` both kinds,
 and :meth:`Written.clauses` states the second kind as a
-:class:`~archytaszx.semantics.restrict.Restriction`.
+:class:`~archytaszx.semantics.restrict.Restriction`. :func:`answer` runs a comparison again at
+those sizes when its answer for the general forms does not settle them, by the runs of
+:func:`tries`; :func:`decided` and :func:`proved` apply it to a decision and a proof search.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Generic, TypeVar
 
+from archytaszx.diagram.bangbox import free_mult_symbols
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.restrict import (
     Restriction,
@@ -33,6 +37,23 @@ from archytaszx.semantics.restrict import (
     subst_one,
     validate,
 )
+
+if TYPE_CHECKING:
+    from archytaszx.semantics.decide import Decision
+    from archytaszx.semantics.prove import ProofOutcome
+
+SMALL = 32
+"""The copied nodes up to which the first run takes every written value."""
+NODE_LIMIT = 256
+LEG_LIMIT = 4096
+"""The most copied nodes and legs of a pair run at every written value."""
+INTERFACE_LIMIT = 20_000
+"""The most copied nodes and legs of a pair whose interfaces are compared there."""
+
+T = TypeVar("T")
+Point = Mapping[str, object]
+Claim = tuple[bool | None, Point | None]
+"""Whether a result claims equality (None when open), and the point it differs at."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,13 +67,15 @@ class Written:
     loose: frozenset[str]
 
     def text(self) -> str:
-        """``d = 3 vs d = 2, n = 4``."""
-        return ", ".join(
-            [
-                *(f"{s} = {a} vs {s} = {b}" for s, (a, b) in self.differing.items()),
-                *(f"{s} = {v}" for s, v in self.shared.items()),
-            ]
-        )
+        """``left: d = 3, d1 = 2; right: d = 2, d1 = 3; both: n = 4``, or ``d = 2``."""
+        both = ", ".join(f"{s} = {v}" for s, v in self.shared.items())
+        if not self.differing:
+            return both
+        sides = [
+            f"{name}: " + ", ".join(f"{s} = {v[k]}" for s, v in self.differing.items())
+            for k, name in enumerate(("left", "right"))
+        ]
+        return "; ".join([*sides, *([f"both: {both}"] if both else [])])
 
     def clauses(self) -> Restriction:
         """The shared values as ``= v`` clauses."""
@@ -124,3 +147,264 @@ def bound(left: Diagram, right: Diagram, sizes: Written) -> tuple[Diagram, Diagr
         copy.set_parameters({s: v for s, v in values.items() if s in free})
         out.append(copy)
     return out[0], out[1]
+
+
+def _copies(diagram: Diagram, values: Mapping[str, int]) -> tuple[int, int]:
+    """The copied nodes and copied legs of ``diagram`` at ``values``, a count left open taken
+    as 1."""
+    count: dict[object, int] = {}
+    for key, box in diagram.bang_boxes.items():
+        over = diagram.bang_boxes[box.pair_of] if box.pair_of is not None else box
+        expr = over.multiplicity.to_sympy()
+        expr = expr.subs({s: values[s.name] for s in expr.free_symbols if s.name in values})
+        k = max(int(expr), 0) if expr.is_Integer else 1
+        count[key] = k * (k - 1) // 2 if box.pair_of is not None else k
+    nodes = 0
+    for node in diagram.nodes:
+        here = 1
+        for key, box in diagram.bang_boxes.items():
+            if node in box.node_scope:
+                here *= count[key]
+        nodes += here
+    legs = sum(count[key] * len(box.port_scope) for key, box in diagram.bang_boxes.items())
+    return nodes, legs
+
+
+def _load(left: Diagram, right: Diagram, sizes: Written) -> tuple[int, int]:
+    """The copied nodes and legs of both sides at ``sizes``."""
+    each = [
+        _copies(side, {**sizes.shared, **{s: v[k] for s, v in sizes.differing.items()}})
+        for k, side in enumerate((left, right))
+    ]
+    return each[0][0] + each[1][0], each[0][1] + each[1][1]
+
+
+def heavy(left: Diagram, right: Diagram, sizes: Written) -> str:
+    """Which limit the pair is above at ``sizes``, or an empty text."""
+    nodes, legs = _load(left, right, sizes)
+    if nodes > NODE_LIMIT:
+        return f"{nodes} copied nodes, above the limit of {NODE_LIMIT}"
+    if legs > LEG_LIMIT:
+        return f"{legs} copied legs, above the limit of {LEG_LIMIT}"
+    return ""
+
+
+def tries(left: Diagram, right: Diagram, sizes: Written) -> tuple[Written, ...]:
+    """The sizes to run at, in order: every written value; above :data:`SMALL` copied nodes
+    first the dimensions with the shared counts open; no pair above a limit."""
+    over = heavy(left, right, sizes)
+    if not over and _load(left, right, sizes)[0] <= SMALL:
+        return (sizes,)
+    counts = free_mult_symbols(left) | free_mult_symbols(right)
+    dims = {s: v for s, v in sizes.shared.items() if s not in counts}
+    first = replace(sizes, shared=dims, loose=sizes.loose & set(dims))
+    some = bool(dims) and len(dims) < len(sizes.shared) and not heavy(left, right, first)
+    return (*((first,) if some else ()), *(() if over else (sizes,)))
+
+
+@dataclass(frozen=True, slots=True)
+class Answer(Generic[T]):
+    """The run at written sizes: ``result`` at ``at`` (part of ``sizes`` when the counts stay
+    open), None with ``failed`` saying why; ``equal`` is its claim, ``apart`` why the
+    interfaces differ there."""
+
+    sizes: Written
+    at: Written
+    result: T | None
+    equal: bool | None
+    apart: str | None
+    failed: str = ""
+
+
+Again = Callable[[Diagram, Diagram, Restriction | None, Written, str | None], T]
+
+
+def answer(
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction | None,
+    general: Claim,
+    again: Again[T],
+    claim: Callable[[T], Claim],
+    errors: tuple[type[Exception], ...],
+    given: Collection[str] = (),
+    counts_open: bool = True,
+) -> Answer[T] | None:
+    """The first run ``again`` of :func:`tries` that settles the pair at its written sizes, else
+    the last one; None when ``general`` answers for them. Without ``counts_open`` every run is
+    at all of them."""
+    from archytaszx.semantics.decide import interface_reason
+
+    clauses = restriction.clauses if restriction is not None else ()
+    sizes = written(left, right, given, {c.symbol for c in clauses})
+    equal, point = general
+    if not sizes.differing and (
+        equal is True or not sizes.fixed or (equal is False and sizes.holds_at(point or {}))
+    ):
+        return None
+    small = sum(_load(left, right, sizes)) <= INTERFACE_LIMIT
+    apart = interface_reason(*at_written(left, right, sizes)) if small else None
+    if not sizes.differing and equal is False and point is None and apart is not None:
+        return None
+    kept = tuple(c for c in clauses if c.symbol not in sizes.differing)
+    found = Answer[T](sizes, sizes, None, None, apart, heavy(left, right, sizes))
+    runs = (sizes,) if apart is not None else tries(left, right, sizes)
+    for at in runs if counts_open else [at for at in runs if at is sizes]:
+        clause = Restriction((*kept, *at.clauses().clauses))
+        try:
+            result = again(
+                *at_differing(left, right, sizes), None if clause.empty else clause, at, apart
+            )
+        except errors as exc:
+            found = Answer(sizes, at, None, None, apart, " ".join(str(exc).split()))
+            continue
+        said, where = claim(result)
+        if said is False and at is not sizes and not sizes.holds_at({**at.shared, **(where or {})}):
+            continue
+        found = Answer(sizes, at, result, said, apart)
+        if said is not None:
+            break
+    return found
+
+
+def _errors() -> tuple[type[Exception], ...]:
+    """The errors of a run that leave its pair undecided."""
+    from archytaszx.algebra.dimension import DimensionError
+    from archytaszx.algebra.phase import PhaseError
+    from archytaszx.algebra.scalar import ScalarError
+    from archytaszx.diagram.bangbox import BangBoxError
+    from archytaszx.diagram.generators import GeneratorError
+    from archytaszx.diagram.graph import GraphError
+    from archytaszx.rewrite.rule import RewriteError
+    from archytaszx.semantics.certificate import CertificateError
+    from archytaszx.semantics.check import CheckError
+    from archytaszx.semantics.contract_numeric import ContractError
+    from archytaszx.semantics.contract_symbolic import SymbolicContractionError
+    from archytaszx.semantics.decide import DecideError
+    from archytaszx.semantics.denote import DenoteError
+    from archytaszx.semantics.induction import InductionError
+    from archytaszx.semantics.prove import ProveError
+
+    return (
+        BangBoxError,
+        CertificateError,
+        CheckError,
+        ContractError,
+        DecideError,
+        DenoteError,
+        DimensionError,
+        GeneratorError,
+        GraphError,
+        InductionError,
+        PhaseError,
+        ProveError,
+        RewriteError,
+        ScalarError,
+        SymbolicContractionError,
+    )
+
+
+def decision_claim(decision: Decision) -> Claim:
+    """The claim of a decision."""
+    if decision.claims_equal:
+        return True, None
+    point: Point | None = decision.counterexample_original or decision.counterexample
+    induced = decision.induction
+    if point is None and induced is not None and induced.counterexample is not None:
+        point = {**dict(induced.witness), induced.index: induced.counterexample}
+    return (False if decision.claims_unequal else None), point
+
+
+def searchable(decision: Decision) -> bool:
+    """Whether a search may settle what ``decision`` says: an open verdict, or one by the
+    interfaces, the oracle or normal forms."""
+    from archytaszx.semantics.decide import DecisionMethod as By
+
+    method = decision.inner_method or decision.method
+    known = decision.claims_equal or decision.claims_unequal
+    return not known or method in (By.INTERFACE, By.ORACLE_COUNTEREXAMPLE, By.NORMAL_FORM)
+
+
+def proof_claim(outcome: ProofOutcome) -> Claim:
+    """The claim of a proof search."""
+    from archytaszx.semantics.prove import ProofStatus
+
+    if outcome.proved:
+        return True, None
+    point = outcome.counterexample_original or outcome.counterexample
+    return (False if outcome.status is ProofStatus.REFUTED else None), point
+
+
+def decided(
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction | None,
+    general: Decision,
+    again: Callable[[Diagram, Diagram, Restriction | None], Decision],
+) -> Decision:
+    """``general``, or the decision of ``again`` at the written sizes with ``general`` as its
+    :attr:`~archytaszx.semantics.decide.Decision.general`."""
+    from archytaszx.semantics.decide import Decision, DecisionMethod, EqualityVerdict
+
+    found = answer(
+        left,
+        right,
+        restriction,
+        decision_claim(general),
+        lambda a, b, at, _sizes, _apart: again(a, b, at),
+        decision_claim,
+        _errors(),
+    )
+    if found is None:
+        return general
+    text = found.sizes.text()
+    if found.equal and found.sizes.loose:
+        return replace(general, reason=f"{general.reason}; at {text}: equal")
+    if found.result is not None and found.equal is not None:
+        reason = f"as written ({text}): {found.result.reason}"
+        return replace(found.result, reason=reason, general=general, written=found.sizes)
+    why = found.failed or (found.result.reason if found.result is not None else "no run")
+    return Decision(
+        EqualityVerdict.UNKNOWN,
+        DecisionMethod.NONE,
+        f"as written ({text}): not decided: {why}",
+        general=general,
+        written=found.sizes,
+    )
+
+
+def proved(
+    start: Diagram,
+    goal: Diagram,
+    restriction: Restriction | None,
+    general: ProofOutcome,
+    again: Callable[[Diagram, Diagram, Restriction | None], ProofOutcome],
+) -> ProofOutcome:
+    """``general``, or the outcome of ``again`` at the written sizes with ``general`` as its
+    :attr:`~archytaszx.semantics.prove.ProofOutcome.general`."""
+    from archytaszx.semantics.prove import ProofOutcome, ProofStatus
+
+    found = answer(
+        start,
+        goal,
+        restriction,
+        proof_claim(general),
+        lambda a, b, at, _sizes, _apart: again(a, b, at),
+        proof_claim,
+        _errors(),
+    )
+    if found is None:
+        return general
+    text = found.sizes.text()
+    if found.equal and found.sizes.loose:
+        return replace(general, reason=f"{general.reason}; at {text}: equal")
+    if found.result is not None and found.equal is not None:
+        reason = f"as written ({text}): {found.result.reason}"
+        return replace(found.result, reason=reason, general=general, written=found.sizes)
+    why = found.failed or (found.result.reason if found.result is not None else "no run")
+    return ProofOutcome(
+        ProofStatus.NOT_FOUND,
+        f"as written ({text}): not decided: {why}",
+        general=general,
+        written=found.sizes,
+    )

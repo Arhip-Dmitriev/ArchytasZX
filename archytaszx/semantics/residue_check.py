@@ -676,7 +676,7 @@ class _Layout:
 
     def __init__(self, diagram: Diagram, env: Env, max_nodes: int) -> None:
         self.net = _Net()
-        self.env = {**{str(k): int(v) for k, v in diagram.parameters.items()}, **env}
+        self.env = dict(env)
         self.nodes: Mapping[Any, Any] = diagram.nodes
         for box in diagram.bang_boxes.values():
             for name in (box.index, box.pair_index, box.level, box.position):
@@ -1583,7 +1583,8 @@ def residue_check(
 ) -> ResidueCheck:
     """Compare two diagrams at the counts and dimensions ``values``, modulo two random primes.
 
-    Free phases and free scalar symbols become random units. ``seed`` replaces the hash of the
+    A symbol without a value takes the one a side's parameters give, on both sides; other free
+    phases and free scalar symbols become random units. ``seed`` replaces the hash of the
     pair the random choices start from; ``work`` limits the counted operations. A diagram with a
     discard is compared through its doubled form, and with ``channels`` every diagram.
     """
@@ -1606,7 +1607,8 @@ def _residue_check(
     channels: bool,
 ) -> ResidueCheck:
     """:func:`residue_check` counting into ``budget``."""
-    env = {str(k): int(v) for k, v in (values or {}).items()}
+    given = {**right.parameters, **left.parameters, **(values or {})}
+    env = {str(k): int(v) for k, v in given.items()}
     legs = 0
     try:
         nets = [_Layout(side, env, max_nodes).net for side in (left, right)]

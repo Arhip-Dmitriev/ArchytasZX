@@ -58,6 +58,7 @@ from archytaszx.semantics.decide import (
     DecisionMethod,
     EqualityVerdict,
     decide_equal,
+    decide_general,
     dimension_floors,
     refute_by_oracle,
     refute_by_symbolic_witness,
@@ -471,7 +472,7 @@ class TestLadder:
     @pytest.mark.parametrize("name", sorted(UNEQUAL_ORACLE))
     def test_oracle_counterexample_unequal(self, name: str) -> None:
         left, right = UNEQUAL_ORACLE[name]()
-        decision = decide_equal(left, right)
+        decision = decide_general(left, right)
         assert decision.verdict is EqualityVerdict.UNEQUAL, decision.reason
         assert decision.method is DecisionMethod.ORACLE_COUNTEREXAMPLE
         assert decision.counterexample is not None
@@ -494,7 +495,7 @@ class TestLadder:
     def test_counterexample_is_the_first_grid_mismatch(
         self, name: str, counterexample: dict[str, int]
     ) -> None:
-        decision = decide_equal(*UNEQUAL_ORACLE[name]())
+        decision = decide_general(*UNEQUAL_ORACLE[name]())
         assert decision.counterexample is not None
         assert dict(decision.counterexample) == counterexample
 
@@ -535,7 +536,7 @@ class TestLadder:
 
     def test_induction_depth_zero_gives_unknown(self) -> None:
         left, right = T8._build_boxed_fusion_family()
-        decision = decide_equal(
+        decision = decide_general(
             left, right, guard=NO_FUSION, max_depth=0, use_saturation=False, use_symbolic=False
         )
         assert decision.verdict is EqualityVerdict.UNKNOWN
@@ -562,7 +563,7 @@ class TestUnknown:
 
     def test_empty_samples_never_yield_an_oracle_unequal(self) -> None:
         left, right = T8._build_false_near_identity()
-        decision = decide_equal(left, right, samples=[], use_induction=False)
+        decision = decide_general(left, right, samples=[], use_induction=False)
         assert decision.verdict is EqualityVerdict.UNKNOWN
         assert decision.samples_checked == 0
         assert decision.counterexample is None
@@ -752,7 +753,7 @@ class TestRegressions:
     def test_concrete_base_case_refutation_is_lifted(self) -> None:
         left, right = concrete_false_near_identity()
         assert not compare(left, right, {"n": 0}).matched
-        decision = decide_equal(left, right, samples=[{}])
+        decision = decide_general(left, right, samples=[{}])
         assert decision.samples_checked == 0
         assert decision.verdict is EqualityVerdict.UNEQUAL, decision.reason
         assert decision.method is DecisionMethod.ORACLE_COUNTEREXAMPLE
@@ -782,13 +783,13 @@ class TestRegressions:
 
     def test_caller_samples_reach_the_base_case(self, monkeypatch: pytest.MonkeyPatch) -> None:
         seen: list[object] = []
-        inner = decide_module.decide_equal
+        inner = decide_module.decide_general
 
         def spy(*args: object, **kwargs: object) -> Decision:
             seen.append(kwargs.get("samples"))
             return inner(*args, **kwargs)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(decide_module, "decide_equal", spy)
+        monkeypatch.setattr(decide_module, "decide_general", spy)
         left, right = T8._build_false_near_identity()
         samples = [{"d": 3, "n": 1}, {"d": 3, "n": 1, "e": 5}, {"d": 2, "n": 1}]
         assert all(compare(left, right, {"d": d, "n": 1}).matched for d in (2, 3))
@@ -804,13 +805,13 @@ class TestRegressions:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         seen: list[object] = []
-        inner = decide_module.decide_equal
+        inner = decide_module.decide_general
 
         def spy(*args: object, **kwargs: object) -> Decision:
             seen.append(kwargs.get("samples", "absent"))
             return inner(*args, **kwargs)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(decide_module, "decide_equal", spy)
+        monkeypatch.setattr(decide_module, "decide_general", spy)
         spy(
             *T8._build_boxed_fusion_family(),
             guard=NO_FUSION,
@@ -951,7 +952,7 @@ class TestReviewRegressions:
                 raise DimensionError("patched: no base 0")
             return inner(diagram, index, value)
 
-        outer = decide_module.decide_equal
+        outer = decide_module.decide_general
         calls = [0]
 
         def base_by_normal_form(*args: object, **kwargs: object) -> Decision:
@@ -961,7 +962,7 @@ class TestReviewRegressions:
             return outer(*args, **{**kwargs, "guard": DEFAULT_GUARD})  # type: ignore[arg-type]
 
         monkeypatch.setattr(decide_module, "_instantiate_index", no_zero)
-        monkeypatch.setattr(decide_module, "decide_equal", base_by_normal_form)
+        monkeypatch.setattr(decide_module, "decide_general", base_by_normal_form)
         left, right = T8._build_boxed_fusion_family()
         decision = base_by_normal_form(
             left, right, guard=NO_FUSION, use_saturation=False, use_symbolic=False
@@ -984,7 +985,7 @@ class TestReviewRegressions:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         constraint = deferred_constraint()
-        inner = decide_module.decide_equal
+        inner = decide_module.decide_general
         depth = [0]
 
         def spy(*args: object, **kwargs: object) -> Decision:
@@ -1002,7 +1003,7 @@ class TestReviewRegressions:
                 assumptions=(constraint, constraint),
             )
 
-        monkeypatch.setattr(decide_module, "decide_equal", spy)
+        monkeypatch.setattr(decide_module, "decide_general", spy)
         left, right = T8._build_boxed_fusion_family()
         decision = spy(left, right, guard=NO_FUSION, use_saturation=False, use_symbolic=False)
         assert decision.method is DecisionMethod.INDUCTION, decision.reason
@@ -1282,14 +1283,14 @@ class TestSaturationRung:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         seen: list[tuple[object, object]] = []
-        inner = decide_module.decide_equal
+        inner = decide_module.decide_general
 
         def spy(*args: object, **kwargs: object) -> Decision:
             seen.append((kwargs.get("use_saturation"), kwargs.get("saturation_limits")))
             return inner(*args, **kwargs)  # type: ignore[arg-type]
 
         limits = SaturationLimits(max_iterations=3)
-        monkeypatch.setattr(decide_module, "decide_equal", spy)
+        monkeypatch.setattr(decide_module, "decide_general", spy)
         left, right = T8._build_boxed_fusion_family()
         decision = spy(
             left,
@@ -1310,12 +1311,12 @@ class TestSaturationRung:
     @pytest.mark.parametrize("value", [1, 0, None, "yes"])
     def test_use_saturation_must_be_a_bool(self, value: object) -> None:
         with pytest.raises(DecideGrammarError, match="use_saturation"):
-            decide_equal(*ghz_pair(D), use_saturation=value)  # type: ignore[arg-type]
+            decide_equal(*ghz_pair(D), use_saturation=value)
 
     @pytest.mark.parametrize("value", [None, 4, {}, (4, 256, 4096, 4)])
     def test_saturation_limits_must_be_saturation_limits(self, value: object) -> None:
         with pytest.raises(DecideGrammarError, match="saturation_limits"):
-            decide_equal(*ghz_pair(D), saturation_limits=value)  # type: ignore[arg-type]
+            decide_equal(*ghz_pair(D), saturation_limits=value)
 
 
 def _phased_cap(phase: PhaseVector | None) -> Diagram:

@@ -31,9 +31,9 @@ from archytaszx.semantics import (
     lean_pairs,
     lean_sym,
 )
-from archytaszx.semantics.decide import Decision, DecisionMethod, dimension_floors
+from archytaszx.semantics.decide import Decision, DecisionMethod, _family, dimension_floors
 from archytaszx.semantics.lean_scalar import ScalarUnsupported
-from archytaszx.semantics.prove import ProofCertificate, ProofOutcome, prove
+from archytaszx.semantics.prove import ProofCertificate, ProofOutcome, prove_general
 from archytaszx.semantics.restrict import Restriction
 
 EqualProof = (
@@ -59,6 +59,7 @@ def decision_proof(
     proof, why = _channel_proof(decision, left, right, describe)
     if proof is None or not decision.sizes:
         return proof, why
+    left, right = _family(left), _family(right)
     sizes: list[kernel.RestrictedProof] = []
     for size, one in decision.sizes:
         with _trace.span("decide.proof.size"):
@@ -141,7 +142,7 @@ def pair_proof(
             return found, ""
         why_symbolic += f"; {why_path}"
     with _trace.span("decide.proof.search"):
-        outcome = prove(left, right)
+        outcome = prove_general(left, right)
     if outcome.proved:
         return outcome, ""
     return None, f"kernel: {why_kernel}; normaliser: {why_symbolic}; search: {outcome.reason}"

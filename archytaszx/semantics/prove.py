@@ -13,7 +13,7 @@
 
 """Goal-directed proving: search for a derivation between two diagrams, certify it, check it.
 
-:func:`prove` settles a goal in order: an interface that can never agree
+:func:`prove_general` settles a goal in order: an interface that can never agree
 (:func:`~archytaszx.semantics.decide.interface_reason`) is ``REFUTED``; when ``refute`` is set,
 an oracle counterexample (:func:`~archytaszx.semantics.decide.refute_by_oracle`) is ``REFUTED``
 with its Lean refutation (:func:`~archytaszx.semantics.decide.lean_refutation`), else
@@ -30,26 +30,30 @@ isomorphic :func:`~archytaszx.rewrite.normal_form.comparison_view`; (d) the orac
 counterexample between ``start`` and ``goal``. Zero evaluated samples passes (d), noted in its
 reason.
 
-:func:`prove` raises :class:`ProveGrammarError` when ``start`` or ``goal`` fails validation.
+:func:`prove_general` raises :class:`ProveGrammarError` when ``start`` or ``goal`` fails
+validation.
 A ``PROVED`` outcome whose steps recorded ``DEFERRED`` dimension constraints is conditional on
 them; they are listed in :attr:`ProofOutcome.assumptions`.
 
-When search finds no path and a multiplicity is free, :func:`prove` tries an
+When search finds no path and a multiplicity is free, :func:`prove_general` tries an
 :class:`InductionProof`: the base case at 0 is proved the same way; for the step, one side's
 peeled successor at ``k + 1`` is searched until a union of its regions is that side at ``k``,
 the hypothesis replaces it by the other side at ``k``, and the result is proved against the
 other side's peeled successor. :func:`check_proof` rebuilds and re-checks every piece.
 
-Mixed operands (a discard on either side). :func:`prove` first searches with the discard rules
-added (:func:`~archytaszx.rewrite.tactics.mixed_moves`) and returns a :class:`MixedCertificate`
-of kind ``NATIVE`` holding the checked single-sheet proof. Otherwise, and in
-:func:`prove_exhaustive`, it proves the doubled diagrams of both sides with the pure
+Mixed operands (a discard on either side). :func:`prove_general` first searches with the discard
+rules added (:func:`~archytaszx.rewrite.tactics.mixed_moves`) and returns a
+:class:`MixedCertificate` of kind ``NATIVE`` holding the checked single-sheet proof. Otherwise,
+and in :func:`prove_exhaustive_general`, it proves the doubled diagrams of both sides with the pure
 machinery and returns a :class:`MixedCertificate` of kind ``DOUBLED`` in
 :attr:`ProofOutcome.mixed`: both mixed diagrams, their doubled diagrams with the origin of
 every node, and the inner pure proof, which is also
 :attr:`ProofOutcome.certificate` or :attr:`ProofOutcome.induction`. :func:`check_mixed`
 re-doubles both sides, requires them identical id for id to the stored doubled diagrams, and
 checks the inner proof.
+
+:func:`prove` and :func:`prove_exhaustive` join these with the outcome at the sizes the sides are
+written with (:mod:`~archytaszx.semantics.as_written`).
 """
 
 from __future__ import annotations
@@ -61,7 +65,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -146,6 +150,8 @@ _INDUCTION_ERRORS: tuple[type[Exception], ...] = (*_CHECK_ERRORS, InductionError
 
 
 if TYPE_CHECKING:
+    from archytaszx.semantics.as_written import Written
+    from archytaszx.semantics.decide import Decision
     from archytaszx.semantics.restrict import Restriction
 
 
@@ -943,6 +949,12 @@ class ProofOutcome:
     counterexample_original: Mapping[str, CheckAssignmentValue] | None = None
     refutation: str | None = None
     instances: tuple[tuple[str, ProofOutcome], ...] = ()
+    general: ProofOutcome | None = None
+    """The outcome of the general forms, when this one is about the written sizes."""
+    written: Written | None = None
+    """The written sizes this outcome is about, None for the general forms."""
+    decision: Decision | None = None
+    """The decision behind an outcome at the written sizes that no search settled."""
     sizes: tuple[tuple[Restriction, ProofOutcome], ...] = ()
     """The sizes of a mixed proof at which neither side has a discard, each with the proof of
     the pair at that size."""
@@ -986,16 +998,18 @@ def _settle_sizes(
     """The mixed ``outcome`` joined with ``run`` on the pair at each size of ``restriction``
     where neither side has a discard: REFUTED when one of them is, no PROVED when one is not
     proved or the sizes are not found."""
+    from archytaszx.semantics.decide import _family
     from archytaszx.semantics.discard_sizes import size_restrictions
 
     if outcome.status is ProofStatus.REFUTED:
         return outcome
+    sides = _family(left), _family(right)
     sizes = size_restrictions(left, right, restriction)
     if sizes is None:
         return _unsettled(outcome, "the sizes without a discard are not determined")
     held: list[tuple[Restriction, ProofOutcome]] = []
     for size in sizes:
-        one = _pair_only(left, right, size, run, None)
+        one = _pair_only(*sides, size, run, None)
         where = f"at {size.text()}, where neither side has a discard"
         if one.status is ProofStatus.REFUTED:
             point = one.counterexample_original or {c.symbol: c.c for c in size.clauses}
@@ -1503,7 +1517,7 @@ def _residual_refuted(
     )
 
 
-def prove(
+def prove_general(
     start: Diagram,
     goal: Diagram,
     *,
@@ -1544,7 +1558,7 @@ def prove(
             f"max_residual_paths must be a nonnegative int, got {max_residual_paths!r}"
         )
     if enumerate_residual:
-        outcome = prove(
+        outcome = prove_general(
             start,
             goal,
             moves=moves,
@@ -1570,7 +1584,7 @@ def prove(
             goal,
             restrict,
             functools.partial(
-                prove,
+                prove_general,
                 moves=moves,
                 limits=limits,
                 bidirectional=bidirectional,
@@ -1614,7 +1628,7 @@ def prove(
             raise ProveGrammarError(f"{name} {invalid}")
     if not (is_pure(start) and is_pure(goal)):
         again = functools.partial(
-            prove,
+            prove_general,
             moves=moves,
             limits=limits,
             bidirectional=bidirectional,
@@ -1715,7 +1729,7 @@ def prove(
     )
 
 
-def prove_exhaustive(
+def prove_exhaustive_general(
     start: Diagram,
     goal: Diagram,
     *,
@@ -1732,9 +1746,10 @@ def prove_exhaustive(
 ) -> ProofOutcome:
     """Prove ``start`` equal to ``goal`` by :func:`~archytaszx.rewrite.exhaustive.exhaustive_search`
     (or, with ``algebraic``, :func:`~archytaszx.rewrite.exhaustive.algebraic_search`) over every
-    registered rule, after the interface and oracle refutation rungs of :func:`prove`; no limit
-    bounds the search; under ``restrict``, by :func:`restricted_outcome`, the family skipped
-    when ``family_first`` is False; the sizes without a discard as in :func:`prove`."""
+    registered rule, after the interface and oracle refutation rungs of :func:`prove_general`;
+    no limit bounds the search; under ``restrict``, by :func:`restricted_outcome`, the family
+    skipped when ``family_first`` is False; the sizes without a discard as in
+    :func:`prove_general`."""
     if not isinstance(family_first, bool):
         raise ProveGrammarError(f"family_first must be a bool, got {family_first!r}")
     if restrict is not None:
@@ -1743,7 +1758,7 @@ def prove_exhaustive(
             goal,
             restrict,
             functools.partial(
-                prove_exhaustive,
+                prove_exhaustive_general,
                 refute=refute,
                 max_samples=max_samples,
                 tolerance=tolerance,
@@ -1764,7 +1779,7 @@ def prove_exhaustive(
     _check_oracle_args(samples, max_samples, tolerance, max_elements)
     if not (is_pure(start) and is_pure(goal)):
         again = functools.partial(
-            prove_exhaustive,
+            prove_exhaustive_general,
             refute=refute,
             samples=samples,
             max_samples=max_samples,
@@ -1823,4 +1838,94 @@ def prove_exhaustive(
         certificate=certificate,
         check=check,
         assumptions=certificate.assumptions,
+    )
+
+
+def _settled(
+    search_at: Callable[[], ProofOutcome] | None,
+    left: Diagram,
+    right: Diagram,
+    at: Restriction | None,
+    refute: bool,
+) -> ProofOutcome:
+    """The outcome of deciding ``left = right`` under ``at``, or of ``search_at`` when that is
+    settled and the decision is :func:`~archytaszx.semantics.as_written.searchable`."""
+    from archytaszx.semantics.as_written import searchable
+    from archytaszx.semantics.decide import EqualityVerdict, decide_general
+
+    decision = decide_general(left, right, restrict=at, family_first=False)
+    if search_at is not None and searchable(decision):
+        searched = search_at()
+        if searched.status in (ProofStatus.PROVED, ProofStatus.REFUTED):
+            return searched
+    status = {
+        EqualityVerdict.EQUAL: ProofStatus.PROVED,
+        EqualityVerdict.UNEQUAL: ProofStatus.REFUTED if refute else ProofStatus.NOT_FOUND,
+    }.get(decision.verdict, ProofStatus.NOT_FOUND)
+    found = status is ProofStatus.REFUTED
+    return ProofOutcome(
+        status,
+        f"decided {decision.verdict.value} by {decision.method.value}: {decision.reason}",
+        counterexample=decision.counterexample if found else None,
+        counterexample_original=decision.counterexample_original if found else None,
+        refutation=decision.refutation if found else None,
+        restriction=decision.restriction,
+        decision=decision,
+    )
+
+
+def prove(
+    start: Diagram,
+    goal: Diagram,
+    *,
+    restrict: Restriction | str | Mapping[str, str] | None = None,
+    **options: Any,
+) -> ProofOutcome:
+    """Prove ``start`` equal to ``goal`` at the sizes they are written with: the
+    :func:`prove_general` outcome, with its options, when it settles these, else a proof or
+    decision at them with the first outcome as :attr:`ProofOutcome.general`."""
+    from archytaszx.semantics import as_written
+    from archytaszx.semantics.restrict import parse_restriction
+
+    general = prove_general(start, goal, restrict=restrict, **options)
+    options.pop("family_first", None)
+    if options.get("samples"):
+        del options["samples"]
+    whole = options.get("moves") is None and not options.get("channels", False)
+
+    def again(a: Diagram, b: Diagram, at: Restriction | None) -> ProofOutcome:
+        search_at = functools.partial(
+            prove_general, a, b, restrict=at, family_first=False, **options
+        )
+        if not whole:
+            return search_at()
+        return _settled(search_at, a, b, at, options.get("refute", True))
+
+    clauses = None if restrict is None else parse_restriction(restrict)
+    return as_written.proved(start, goal, clauses, general, again)
+
+
+def prove_exhaustive(
+    start: Diagram,
+    goal: Diagram,
+    *,
+    restrict: Restriction | str | Mapping[str, str] | None = None,
+    **options: Any,
+) -> ProofOutcome:
+    """Prove ``start`` equal to ``goal`` at the sizes they are written with: the
+    :func:`prove_exhaustive_general` outcome, with its options, when it settles these, else a
+    decision at them with the first outcome as :attr:`ProofOutcome.general`."""
+    from archytaszx.semantics import as_written
+    from archytaszx.semantics.restrict import parse_restriction
+
+    general = prove_exhaustive_general(start, goal, restrict=restrict, **options)
+    if options.get("channels", False):
+        return general
+    clauses = None if restrict is None else parse_restriction(restrict)
+    return as_written.proved(
+        start,
+        goal,
+        clauses,
+        general,
+        lambda a, b, at: _settled(None, a, b, at, options.get("refute", True)),
     )

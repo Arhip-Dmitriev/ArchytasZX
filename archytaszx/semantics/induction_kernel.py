@@ -80,7 +80,7 @@ from archytaszx.semantics.prove import (
     induction_successor,
     offset_symbol,
     peels_shifted,
-    prove,
+    prove_general,
 )
 
 
@@ -165,7 +165,7 @@ def _base(
     try:
         theorem = kernel.from_decision(decision, *pair)
     except kernel.KernelError as exc:
-        outcome = prove(*pair)
+        outcome = prove_general(*pair)
         artefact = (
             None
             if not outcome.proved
@@ -727,7 +727,7 @@ def copy_derivation(
         return tuple(r.step for r in nf_l.results), tuple(r.step for r in nf_r.results)
     except (RewriteError, kernel.KernelError) as exc:
         reasons.append(f"normal forms: {exc}")
-    outcome = prove(left, right)
+    outcome = prove_general(left, right)
     if outcome.proved and outcome.certificate is not None:
         return outcome.certificate.forward.steps, outcome.certificate.backward.steps
     reasons.append(f"search: {outcome.reason}")

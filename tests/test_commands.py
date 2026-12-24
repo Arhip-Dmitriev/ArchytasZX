@@ -62,7 +62,7 @@ from archytaszx.semantics.certificate import (
     verify,
 )
 from archytaszx.semantics.check import compare
-from archytaszx.semantics.decide import decide_equal, sample_grid
+from archytaszx.semantics.decide import decide_general, sample_grid
 from archytaszx.semantics.induction import InductionResult
 from archytaszx.semantics.interop import RoundTripReport, SheetCheck
 from archytaszx.semantics.lean_net import check, lean_project
@@ -335,8 +335,8 @@ def payloads() -> list[tuple[str, Outcome]]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
             C,
-            "decide_equal",
-            functools.partial(decide_equal, use_symbolic=False, use_induction=False),
+            "decide_general",
+            functools.partial(decide_general, use_symbolic=False, use_induction=False),
         )
         for line in lines:
             collected.append((line, run(s, line)))
@@ -681,7 +681,8 @@ class TestCheck:
         outcome = failed(s, f"check against {UNEQUAL}")
         lines = texts(outcome)
         assert lines[0] == (
-            "check: mismatch as written (n = 29 vs n = 30, d = 3): boundary output count 31 != 30"
+            "check: mismatch as written (left: n = 29; right: n = 30; both: d = 3): "
+            "boundary output count 31 != 30"
         )
         assert lines[1] == "dirac outcome: left != right"
         assert lines[2] == "  left:  sum_{k=0}^{3-1} |k>^{29} |k, k>"
@@ -758,7 +759,8 @@ class TestDecide:
         s = session(WORKED, "apply spider_fusion")
         lines = texts(failed(s, f"decide against {UNEQUAL}"))
         assert lines[0] == (
-            "decide: unequal as written (n = 29 vs n = 30, d = 3) by interface: "
+            "decide: unequal as written (left: n = 29; right: n = 30; both: d = 3) "
+            "by interface: "
             "boundary output count 31 != 30"
         )
         assert lines[1] == "dirac outcome: left != right"
@@ -774,8 +776,8 @@ class TestDecide:
     ) -> None:
         monkeypatch.setattr(
             C,
-            "decide_equal",
-            functools.partial(decide_equal, use_symbolic=False, use_induction=False),
+            "decide_general",
+            functools.partial(decide_general, use_symbolic=False, use_induction=False),
         )
         left, right = boxed_state_copy()
         s = Session()
@@ -837,7 +839,8 @@ class TestProve:
         s = session(WORKED, "apply spider_fusion")
         lines = texts(failed(s, f"prove against {UNEQUAL}"))
         assert lines[0] == (
-            "prove: refuted as written (n = 29 vs n = 30, d = 3): interfaces never agree: "
+            "prove: refuted as written (left: n = 29; right: n = 30; both: d = 3): "
+            "interfaces never agree: "
             "boundary output count 31 != 30"
         )
         assert lines[1] == "dirac outcome: left != right"
@@ -958,7 +961,7 @@ class TestDecisionProofs:
     def _boxed_symbolic(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
         """The Lean file of a boxed family decided by symbolic contraction."""
         monkeypatch.setattr(
-            C, "decide_equal", functools.partial(decide_equal, rules=(), use_saturation=False)
+            C, "decide_general", functools.partial(decide_general, rules=(), use_saturation=False)
         )
         left, right = BUILT[name]()
         s = Session()
