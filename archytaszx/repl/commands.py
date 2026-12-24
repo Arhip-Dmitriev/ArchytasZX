@@ -119,7 +119,13 @@ from archytaszx.semantics.certificate import (
     compare_structure,
     verify,
 )
-from archytaszx.semantics.check import CheckAssignmentValue, CheckError, ComparisonResult, compare
+from archytaszx.semantics.check import (
+    DEFAULT_TOLERANCE,
+    CheckAssignmentValue,
+    CheckError,
+    ComparisonResult,
+    compare,
+)
 from archytaszx.semantics.contract_numeric import ContractError
 from archytaszx.semantics.contract_symbolic import SymbolicContractionError
 from archytaszx.semantics.decide import (
@@ -803,7 +809,8 @@ def _cmd_check(session: Session, args: str) -> Outcome:
         session.certificate, session.certificate_witness = None, None
     names = sorted(set().union(*(set(s) for s in samples)))
     over = f" over {', '.join(names)}" if names else ""
-    lines = [f"check: no mismatch in {_count(evaluated, 'sample')}{over}"]
+    counted = f"check: no mismatch in {_count(evaluated, 'sample')}{over}"
+    lines = [f"{counted} (numeric, {_TOLERANCE_TEXT}; not a proof)"]
     if refusals:
         lines.append(f"{_count(len(refusals), 'sample')} refused, first at {refusals[0]}")
     payload = _Pair("check", left, right, Text("\n".join(lines)))
@@ -812,6 +819,10 @@ def _cmd_check(session: Session, args: str) -> Outcome:
             "check", [Text("check: no sample could be evaluated"), *map(Text, lines)], payload
         )
     return _ok("check", [Text(line) for line in lines], payload)
+
+
+_TOLERANCE_TEXT = f"tolerance {DEFAULT_TOLERANCE:.0e}".replace("e-0", "e-")
+"""The absolute tolerance of the numeric comparisons, as printed."""
 
 
 def _comparison_text(sample: Mapping[str, object], result: ComparisonResult) -> str:
@@ -927,9 +938,10 @@ def _check_line(checks: Sequence[ValueCheck]) -> str:
     pair, leaves = checks[0], checks[1:]
     if pair.status == "pass":
         where = pair.where()
-        line = f"check: the sides agree at random values{f' for {where}' if where else ''}"
+        line = "residue check: the sides agree at random values modulo two primes"
+        line += f" for {where}" if where else ""
     else:
-        line = f"check: the pair was not run ({_one_line(pair.reason)})"
+        line = f"residue check: the pair was not run ({_one_line(pair.reason)})"
     if leaves:
         passed = sum(c.status == "pass" for c in leaves)
         line += f"; proof leaves: {passed} of {len(leaves)} agree"
@@ -2070,9 +2082,12 @@ def _verify(session: Session, args: str) -> Outcome:
         if report is None:
             text = f"verify: no point evaluated{note}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
-        blocks.append(
-            Text(f"verify: verified at {_count(evaluated, 'point')}: {report.reason}{note}")
+        cases = "base and successor cases" if report.child_comparisons else "both ends"
+        text = (
+            f"verify: steps replayed exactly; {cases} agree numerically at "
+            f"{_count(evaluated, 'point')} ({_TOLERANCE_TEXT}){note}"
         )
+        blocks.append(Text(text))
         return _ok("certificate", blocks, report)
     left, right = artefact.start, artefact.goal
     _check_supplied(supplied, (left, right))
@@ -2358,8 +2373,8 @@ HELP: Mapping[str, str] = MappingProxyType(
             "apply RULE [at INT | at nI, nJ] [with NAME = VALUE, ...] -- rewrite the current "
             "diagram at a match, a template rule's free values set"
         ),
-        "check": "check [NAME=VALUE ...] [against TARGET] -- oracle check of start vs current "
-        "(or current vs TARGET) at the sample grid, supplied values overriding",
+        "check": "check [NAME=VALUE ...] [against TARGET] -- numeric check of start vs current "
+        "(or current vs TARGET) at the sample grid, supplied values overriding; not a proof",
         "normalize": "normalize -- reduce the current diagram to normal form",
         "decide": "decide [against] [TARGET] [[only] for CLAUSE, ...] -- decide equality of "
         "start vs current (or current vs TARGET), restricted to the clauses when given",

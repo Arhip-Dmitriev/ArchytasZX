@@ -654,18 +654,24 @@ class TestCheck:
     def test_no_args(self) -> None:
         s = session(WORKED, "apply spider_fusion")
         outcome = ok(s, "check")
-        assert texts(outcome) == ["check: no mismatch in 16 samples over d, n"]
+        assert texts(outcome) == [
+            "check: no mismatch in 16 samples over d, n (numeric, tolerance 1e-9; not a proof)"
+        ]
         assert not outcome.changed
 
     def test_partial(self) -> None:
         lines = texts(ok(session(WORKED, "apply spider_fusion"), "check n=2"))
-        assert re.fullmatch(r"check: no mismatch in \d+ samples over d, n", lines[0])
+        assert re.fullmatch(
+            r"check: no mismatch in \d+ samples over d, n \(numeric, .*\)", lines[0]
+        )
         assert int(lines[0].split()[4]) < 16
 
     @pytest.mark.parametrize("line", ["check d=2 n=3", "check d = 2, n = 3", "check n=3,d=2"])
     def test_full(self, line: str) -> None:
         lines = texts(ok(session(WORKED, "apply spider_fusion"), line))
-        assert lines == ["check: no mismatch in 1 sample over d, n"]
+        assert lines == [
+            "check: no mismatch in 1 sample over d, n (numeric, tolerance 1e-9; not a proof)"
+        ]
 
     def test_against_equal(self) -> None:
         ok(session(WORKED, "apply spider_fusion"), "check against @start")
@@ -1068,8 +1074,15 @@ class TestDecisionProofs:
         not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
         reason="the ArchytasZX Lean project has no Mathlib",
     )
-    @pytest.mark.parametrize("name", ["state_copy", "bialgebra_once", "bialgebra_4"])
-    def test_decide_equal_lean_checks(self, name: str, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("name", "how"),
+        [
+            ("state_copy", "every step proved"),
+            ("bialgebra_once", "every step proved"),
+            ("bialgebra_4", "the normal form computed by the Lean kernel"),
+        ],
+    )
+    def test_decide_equal_lean_checks(self, name: str, how: str, tmp_path: Path) -> None:
         left, right = PROVED[name]()
         s = Session()
         s.names.update(l=left, r=right)
@@ -1077,7 +1090,7 @@ class TestDecisionProofs:
         ok(s, "decide against @r")
         target = tmp_path / "decide.lean"
         lines = texts(ok(s, f"certificate lean {target}"))
-        assert "lean: tensor-network semantics, every step proved" in lines
+        assert f"lean: tensor-network semantics, {how}" in lines
         passed, message = check(target.read_text(encoding="utf-8"), str(target))
         assert passed, message
 
@@ -1103,9 +1116,12 @@ class TestCertificate:
         s = session(WORKED, "apply spider_fusion", "certificate emit")
         outcome = ok(s, "certificate verify")
         assert isinstance(outcome.detail, VerificationReport) and outcome.detail.verified
-        assert texts(outcome)[-1].startswith("verify: verified at 16 points: ")
+        assert texts(outcome)[-1] == (
+            "verify: steps replayed exactly; both ends agree numerically at 16 points "
+            "(tolerance 1e-9)"
+        )
         lines = texts(ok(s, "certificate verify d=2 n=1"))
-        assert lines[-1].startswith("verify: verified at 1 point: ")
+        assert lines[-1].endswith("both ends agree numerically at 1 point (tolerance 1e-9)")
 
     def test_verify_emits_first(self) -> None:
         s = session(WORKED, "apply spider_fusion")

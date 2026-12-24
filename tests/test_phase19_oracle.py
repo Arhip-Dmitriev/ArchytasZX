@@ -186,8 +186,10 @@ class TestWorkedExample:
     def test_checks_find_no_mismatch(self, worked: Worked, mode: NotationMode) -> None:
         _, records = worked[mode]
         assert record(records, "check").output.startswith("check: no mismatch in ")
-        assert record(records, "check").output.endswith("over d, n")
-        assert record(records, "check d=2 n=1").output == "check: no mismatch in 1 sample over d, n"
+        assert " over d, n (numeric, " in record(records, "check").output
+        assert record(records, "check d=2 n=1").output.startswith(
+            "check: no mismatch in 1 sample over d, n (numeric, "
+        )
 
     def test_induct_proves_for_all_n(self, worked: Worked, mode: NotationMode) -> None:
         _, records = worked[mode]
@@ -205,7 +207,7 @@ class TestWorkedExample:
             "certificate: numeric_oracle, step_sequence, 1 step"
         )
         verify = record(records, "certificate verify").output
-        assert "verify: verified at " in verify
+        assert "ends agree numerically at " in verify
 
     def test_prove_and_proof_certificate_verify(self, worked: Worked, mode: NotationMode) -> None:
         shell, records = worked[mode]
@@ -273,7 +275,7 @@ class TestDslWorkedExample:
         current = got(shell.session.current)
         assert recognize(current) == "GHZ_{3}"
         assert "verify: verified" in record(records, "certificate verify d=2").output
-        assert "verify: verified at " in record(records, "certificate verify").output
+        assert "ends agree numerically at " in record(records, "certificate verify").output
         for d in (2, 3, 4):
             assert compare(got(shell.session.start), current, {"d": d}).matched
             assert compare(current, hand_ghz3(), {"d": d}).matched

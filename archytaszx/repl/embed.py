@@ -613,7 +613,8 @@ class Program:
     def check(
         self, left: Piece | str | Diagram, right: Piece | str | Diagram, **values: object
     ) -> Result:
-        """Compares ``left`` and ``right`` with the numeric oracle, at ``values`` when given."""
+        """Compares ``left`` and ``right`` numerically, not a proof, at ``values`` when given;
+        true when no sample differs."""
         given = " ".join(f"{k}={v}" for k, v in values.items())
         return self._pair(f"check {given}".strip(), left, right)
 
