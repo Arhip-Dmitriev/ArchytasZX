@@ -29,7 +29,17 @@ from archytaszx.semantics.lean_net import LNet, LNode
 from archytaszx.semantics.lean_numeric import export_numeric_refutation
 from archytaszx.semantics.lean_refute import _Refuter, export_refutation
 from archytaszx.semantics.lean_scalar import Inv, Rt
-from archytaszx.semantics.lean_subst import State, _acoef, _aleg, _gsolve, lin, lnorm, ninv
+from archytaszx.semantics.lean_subst import (
+    State,
+    _acoef,
+    _aleg,
+    _gsolve,
+    ev,
+    lin,
+    lnorm,
+    ninv,
+    residues,
+)
 
 CASES: dict[str, tuple[str, str]] = {
     "colour": ("a = Z(0 -> 1, d)", "a = X(0 -> 1, d)"),
@@ -657,3 +667,12 @@ def test_constraints_solve_for_a_unit_coefficient() -> None:
     e2 = ("add", ("mul", 3, ("v", 0)), ("v", 1))
     assert _gsolve(10, e2, 0, lambda _: 10) == ("mod", ("mul", 3, ("v", 1)), 10)
     assert _gsolve(10, ("mul", 2, ("v", 0)), 0, lambda _: 10) is None
+
+
+def test_residues_are_the_values_of_the_expression() -> None:
+    e = ("add", ("neg", ("v", 0), 6), ("mul", 5, ("add", ("v", 1), ("c", 4))))
+    for expr in (e, ("mod", e, 3), ("mod", e, 4), ("div", e, 2)):
+        want = [ev(expr, (a, b).__getitem__) % 3 for b in range(3) for a in range(3)]
+        assert residues(expr, (0, 1), 3) == want
+    with pytest.raises(L.NetUnsupported):
+        residues(e, (0, 1), 1 << 13)

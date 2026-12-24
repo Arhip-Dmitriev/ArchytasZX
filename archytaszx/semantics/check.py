@@ -1645,6 +1645,47 @@ def _pin(delta: ModDelta, pins: Mapping[sp.Symbol, int]) -> tuple[sp.Symbol, int
     return symbol, int(-rest * coefficient) % int(modulus)
 
 
+@dataclass
+class _LinearForm:
+    """An integer-linear delta argument: its unpinned coefficients, the rest and the modulus."""
+
+    coeffs: dict[sp.Symbol, int]
+    rest: int
+    modulus: int
+
+
+def _linear_form(delta: ModDelta) -> _LinearForm | None:
+    """``delta`` as a :class:`_LinearForm`, None when its argument is of another form."""
+    argument, modulus = delta.args
+    if not modulus.is_Integer:
+        return None
+    coeffs: dict[sp.Symbol, int] = {}
+    rest = 0
+    for term in sp.Add.make_args(sp.expand(argument)):
+        c, factor = term.as_coeff_Mul()
+        if not c.is_Integer:
+            return None
+        if factor == 1:
+            rest += int(c)
+        elif factor.is_Symbol:
+            coeffs[factor] = coeffs.get(factor, 0) + int(c)
+        else:
+            return None
+    return _LinearForm(coeffs, rest, int(modulus))
+
+
+def _pin_form(form: _LinearForm, pins: Mapping[sp.Symbol, int]) -> tuple[sp.Symbol, int] | None:
+    """:func:`_pin` on a :class:`_LinearForm`, whose pinned indices move into its rest."""
+    for symbol in [s for s in form.coeffs if s in pins]:
+        form.rest += form.coeffs.pop(symbol) * pins[symbol]
+    if len(form.coeffs) != 1:
+        return None
+    ((symbol, coefficient),) = form.coeffs.items()
+    if coefficient not in (1, -1):
+        return None
+    return symbol, -form.rest * coefficient % form.modulus
+
+
 def _solve_radix(
     argument: sp.Expr,
     modulus: int,
@@ -1690,9 +1731,15 @@ def _solve_deltas(
     solved for it; else the delta with fewest unpinned indices by :func:`_solve_radix`."""
     pins: dict[sp.Symbol, int] = {}
     tried: set[int] = set()
+    forms = [_linear_form(delta) for delta in deltas]
     while True:
         pinned = next(
-            (p for delta in deltas if (p := _pin(delta, pins)) is not None and p[0] not in pins),
+            (
+                p
+                for delta, form in zip(deltas, forms, strict=True)
+                if (p := _pin(delta, pins) if form is None else _pin_form(form, pins)) is not None
+                and p[0] not in pins
+            ),
             None,
         )
         if pinned is not None:
@@ -1730,11 +1777,12 @@ def support_points(
     for term in terms:
         deltas = [factor for factor in sp.Mul.make_args(term) if isinstance(factor, ModDelta)]
         pins: dict[sp.Symbol, int] = {}
+        forms = [_linear_form(delta) for delta in deltas]
         progress = True
         while progress:
             progress = False
-            for delta in deltas:
-                pinned = _pin(delta, pins)
+            for delta, form in zip(deltas, forms, strict=True):
+                pinned = _pin(delta, pins) if form is None else _pin_form(form, pins)
                 if pinned is not None and pinned[0] not in pins:
                     pins[pinned[0]] = pinned[1]
                     progress = True

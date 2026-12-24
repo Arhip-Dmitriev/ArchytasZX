@@ -45,6 +45,8 @@ MAX_XSTEP = 4096
 X_COMBO_MIN = 50_000
 # Dimension squared times the order `M` above which a phase-free X node takes an X step.
 X_WORK_MAX = 1 << 33
+# Most entries of a table over the labels of one linear form.
+RESIDUES_MAX = 1 << 24
 # Residue elimination entry sums above which a plan with shift steps on every shift X node is tried.
 XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
@@ -212,6 +214,59 @@ def _sdiv(a: Ex, k: int) -> Ex:
         m, x, r = a[2][1], a[2][2], a[1]
         return _sadd(_sdiv0(r, k), x) if m == k and k > 0 else ("div", a, k)
     return ("div", a, k)
+
+
+def _linear(e: Ex, m: int) -> tuple[dict[int, int], int] | None:
+    """The coefficients and constant of ``e`` modulo ``m``, None for a quotient or a residue
+    whose modulus is no multiple of ``m``."""
+    h = e[0]
+    if h == "v":
+        return {e[1]: 1}, 0
+    if h == "c":
+        return {}, int(e[1]) % m
+    if h == "add":
+        a, b = _linear(e[1], m), _linear(e[2], m)
+        if a is None or b is None:
+            return None
+        out = dict(a[0])
+        for x, c in b[0].items():
+            out[x] = (out.get(x, 0) + c) % m
+        return out, (a[1] + b[1]) % m
+    if h == "div":
+        return None
+    if h == "mul":
+        k, inner = int(e[1]), _linear(e[2], m)
+    elif e[2] % m:
+        return None
+    else:
+        k, inner = 1 if h == "mod" or not e[2] else -1, _linear(e[1], m)
+        if h != "mod" and not e[2]:
+            return {}, 0
+    if inner is None:
+        return None
+    return {x: k * c % m for x, c in inner[0].items()}, k * inner[1] % m
+
+
+def residues(e: Ex, scope: Sequence[int], m: int) -> list[int]:
+    """``e`` modulo ``m`` at every value below ``m`` of the labels ``scope``, the first label
+    fastest; NetUnsupported above `RESIDUES_MAX` values."""
+    if m ** len(scope) > RESIDUES_MAX:
+        raise NetUnsupported(f"a table of {m}^{len(scope)} entries")
+    form = _linear(e, m)
+    if form is not None and form[0].keys() <= set(scope):
+        vals = [form[1]]
+        for x in scope:
+            c = form[0].get(x, 0)
+            vals = [(v + c * t) % m for t in range(m) for v in vals]
+        return vals
+    out = []
+    for idx in range(m ** len(scope)):
+        tau: dict[int, int] = {}
+        rest = idx
+        for x in scope:
+            tau[x], rest = rest % m, rest // m
+        out.append(ev(e, tau.__getitem__) % m)
+    return out
 
 
 def lnorm(e: Ex, u: Sequence[int] | set[int], sigma: Mapping[int, int]) -> Ex:
@@ -1466,13 +1521,7 @@ def _finish(
             ce = lnorm(_xexpr(st, n0, dn), u, sigma)
             tab = [refuter.tensor_res(n0.kind, dn, n0.ph, [s], []) for s in range(dn)]
             combos[gi] = (ce, dn, tab)
-            dense = []
-            for idx in range(math.prod(d(x) for x in sc)):
-                tau: dict[int, int] = {}
-                rest = idx
-                for x in sc:
-                    tau[x], rest = rest % dn, rest // dn
-                dense.append(tab[ev(ce, tau.__getitem__) % dn])
+            dense = [tab[v] for v in residues(ce, sc, dn)]
             leaves.append((tuple(sc), dense))
             continue
         if (
@@ -1493,15 +1542,10 @@ def _finish(
                 for b in range(dn)
             ]
             combos[gi] = (("pair", e1, e2), dn, ftab)
-            fdense = []
-            for idx in range(math.prod(d(x) for x in sc)):
-                ftau: dict[int, int] = {}
-                rest = idx
-                for x in sc:
-                    ftau[x], rest = rest % dn, rest // dn
-                fdense.append(
-                    ftab[ev(e1, ftau.__getitem__) % dn * dn + ev(e2, ftau.__getitem__) % dn]
-                )
+            fdense = [
+                ftab[a * dn + b]
+                for a, b in zip(residues(e1, sc, dn), residues(e2, sc, dn), strict=True)
+            ]
             leaves.append((tuple(sc), fdense))
             continue
         legs_of = [(net.nodes[i], [(x, st.texpr(x)) for x in _legs(net, i)]) for i in reversed(g)]
@@ -1530,13 +1574,7 @@ def _finish(
             ce = lnorm(e, u, sigma)
             tab = [1] + [0] * (nq - 1)
             combos[len(groups) + len(cscopes) - 1] = (ce, nq, tab)
-            dense = []
-            for idx in range(math.prod(d(x) for x in sc)):
-                qtau: dict[int, int] = {}
-                rest = idx
-                for x in sc:
-                    qtau[x], rest = rest % nq, rest // nq
-                dense.append(tab[ev(ce, qtau.__getitem__) % nq])
+            dense = [tab[v] for v in residues(ce, sc, nq)]
             leaves.append((tuple(sc), dense))
             continue
         leaves.append(_reduce(sc, table(sc, cons_entry), d))

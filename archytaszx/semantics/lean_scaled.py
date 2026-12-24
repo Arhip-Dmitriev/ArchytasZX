@@ -47,9 +47,7 @@ _EXPORT = re.compile(r"\bArchytasZX\.Export\b")
 _MACRO = re.compile(r"set_option hygiene false in\n/--[^\n]*-/\nmacro \"(\w+)\"[^\n]*\n")
 _EQ_STMT = re.compile(r"theorem main_diagrams :\s*DEqual E (.+?) D0 (.+?) D1 :=")
 _NE_STMT = re.compile(r"theorem main_diagrams :\s*¬ DEqual E (.+?) D0 (.+?) (D[01]) :=")
-_LABS = re.compile(
-    r"^(?:noncomputable )?def labs : List \(ℕ × ℕ\) := \[([^\]]*)\]$", re.MULTILINE
-)
+_LABS = re.compile(r"^(?:noncomputable )?def labs : List \(ℕ × ℕ\) := \[([^\]]*)\]$", re.MULTILINE)
 _PAIR = re.compile(r"\((\d+), (\d+)\)")
 _E_DEF = re.compile(r"noncomputable def E : Env := \{([^}]*)\}")
 

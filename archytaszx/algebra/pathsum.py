@@ -302,11 +302,15 @@ def with_sqrt2(c: Cyclo, k: int) -> Cyclo:
     return out.scale(Fraction(2) ** half)
 
 
+GAUSS_TERMS = 1 << 20
+"""Most terms of the product of the quadratic Gauss sums that write a square root."""
+
+
 def _sqrt_integer(n: int) -> tuple[Cyclo, int]:
     """sqrt(n) as (cyclotomic number, power of sqrt 2): odd primes by their quadratic Gauss
-    sums."""
+    sums; PathSumUnsupported when their product has more than `GAUSS_TERMS` terms."""
     out, k = Cyclo.rational(1), 0
-    m, p = n, 2
+    m, p, terms = n, 2, 1
     while m > 1:
         e = 0
         while m % p == 0:
@@ -318,6 +322,9 @@ def _sqrt_integer(n: int) -> tuple[Cyclo, int]:
                 if p == 2:
                     k += 1
                 else:
+                    terms *= p - 1
+                    if terms > GAUSS_TERMS:
+                        raise PathSumUnsupported(f"the Gauss sums of sqrt({n}) are too long")
                     g = Cyclo(
                         p,
                         {
