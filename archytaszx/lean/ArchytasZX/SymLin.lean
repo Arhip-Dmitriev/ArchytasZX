@@ -252,6 +252,16 @@ theorem eqM_ok (m : ℕ) (f g : LF) (h : eqM m f g = true) (π : ℕ → ℤ) :
     rw [eqF_ok _ _ h, sub_self]
     exact dvd_zero _
 
+/-- Equality of forms, or of their coefficients modulo `m`. -/
+noncomputable def eqV (m : ℕ) (f g : LF) : Bool := orK (eqF f g) (eqM m f g)
+
+theorem eqV_ok (m : ℕ) (f g : LF) (h : eqV m f g = true) (π : ℕ → ℤ) :
+    (m : ℤ) ∣ lv π f - lv π g := by
+  rw [eqV, orK_eq, Bool.or_eq_true] at h
+  rcases h with h | h
+  · rw [eqF_ok _ _ h, sub_self]; exact dvd_zero _
+  · exact eqM_ok m f g h π
+
 /-- A unit. -/
 def unitB : ℤ → Bool
   | .ofNat 1 => true
@@ -580,12 +590,185 @@ theorem sum_char (D : ℕ → ℕ) (d : ℕ) (hd : 0 < d) (a : ℕ → ℤ) : �
       (pow_succ' (d : ℂ) us.length) rfl, ite_and_mul]
     ring
 
+/-! ## Labels defined by a combination of rows -/
+
+/-- The label `key`: its part `A` over the combined labels; for a combined label (`cb = 1`) the
+part `P` of its row and the combination `Q` of such rows that gives it; `ly` is the leg of its
+row at a Z spider. -/
+structure CombE where
+  key : ℕ
+  cb : ℕ
+  ly : ℕ
+  A : LF
+  P : LF
+  Q : LF
+
+/-- The keys of `f` are combined labels in `g`. -/
+noncomputable def keyB (e : ℕ → CombE) (g : ℕ → Bool) (f : LF) : Bool :=
+  allK (fun p => andK (Nat.beq (e p.1).cb 1) (g p.1)) f
+
+/-- The rows of the combination of `x` add up to `x` modulo `m`. -/
+noncomputable def combB (m : ℕ) (e : ℕ → CombE) (g : ℕ → Bool) (x : ℕ) : Bool :=
+  andK (keyB e g (e x).Q) (eqM m (subst (fun p => (e p).P) (e x).Q) [(x, 1)])
+
+theorem keyB_ok (e : ℕ → CombE) (g : ℕ → Bool) (f : LF) (h : keyB e g f = true) :
+    ∀ p ∈ f, g p.1 = true ∧ (e p.1).cb = 1 := by
+  simp only [keyB, allK_eq, andK_eq, List.all_eq_true, Bool.and_eq_true, Nat.beq_eq] at h
+  exact fun p hp => (h p hp).symm
+
+theorem combB_ok (m : ℕ) (e : ℕ → CombE) (g : ℕ → Bool) (x : ℕ) (h : combB m e g x = true) :
+    (∀ p ∈ (e x).Q, g p.1 = true ∧ (e p.1).cb = 1) ∧
+      ∀ π, (m : ℤ) ∣ lv (fun p => lv π (e p).P) (e x).Q - π x := by
+  simp only [combB, andK_eq, Bool.and_eq_true] at h
+  refine ⟨keyB_ok e g _ h.1, fun π => ?_⟩
+  have := eqM_ok _ _ _ h.2 π
+  rwa [lv_subst, lv_cons, lv_nil, one_mul, add_zero] at this
+
+/-- `solve` with labels defined by a combination of rows. -/
+theorem solveC (d : ℤ) (δ : ℕ → ℤ) (OK : ℕ → Prop) (rk : ℕ → ℕ) (e : ℕ → CombE)
+    (hA : ∀ x, OK x → ∀ p ∈ (e x).A, OK p.1 ∧ (e p.1).cb = 1)
+    (h1 : ∀ x, OK x → (d ∣ δ x ∧ (e x).A = []) ∨ (e x).A = [(x, 1)] ∨
+      ∃ r : LF, (∀ p ∈ r, OK p.1) ∧ d ∣ lv δ r ∧ d ∣ lv (fun y => lv δ (e y).A) r ∧
+        defB rk (rk x) x false r = true)
+    (h2 : ∀ x, OK x → (e x).cb = 1 →
+      (∃ r : LF, (∀ p ∈ r, OK p.1) ∧ d ∣ lv δ r ∧
+        d ∣ lv (fun y => lv δ (e y).A) r - lv δ (e x).P) ∧
+      (∀ p ∈ (e x).Q, OK p.1 ∧ (e p.1).cb = 1) ∧
+      d ∣ lv (fun p => lv δ (e p).P) (e x).Q - δ x) : ∀ x, OK x → d ∣ δ x := by
+  have s1 : ∀ x, OK x → d ∣ δ x - lv δ (e x).A := by
+    refine solve d (fun x => δ x - lv δ (e x).A) OK rk fun x hx => ?_
+    rcases h1 x hx with ⟨h, ha⟩ | ha | ⟨r, hr, h, ha, hb⟩
+    · left; simpa [ha] using h
+    · left; simp [ha]
+    · exact .inr ⟨r, hr, by rw [lv_sub]; exact dvd_sub h ha, hb⟩
+  have s2 : ∀ x, OK x → (e x).cb = 1 → d ∣ lv δ (e x).P := by
+    intro x hx hc
+    obtain ⟨r, hr, h, hp⟩ := (h2 x hx hc).1
+    have h3 := lv_dvd d (fun x => δ x - lv δ (e x).A) r fun p hp => s1 _ (hr p hp)
+    rw [lv_sub] at h3
+    have h4 : d ∣ lv (fun y => lv δ (e y).A) r := by simpa using dvd_sub h h3
+    simpa using dvd_sub h4 hp
+  have s3 : ∀ x, OK x → (e x).cb = 1 → d ∣ δ x := by
+    intro x hx hc
+    obtain ⟨-, hq, h⟩ := h2 x hx hc
+    have h3 := lv_dvd d (fun p => lv δ (e p).P) (e x).Q fun p hp => s2 _ (hq p hp).1 (hq p hp).2
+    simpa using dvd_sub h3 h
+  intro x hx
+  have h3 := lv_dvd d δ (e x).A fun p hp => s3 _ (hA x hx p hp).1 (hA x hx p hp).2
+  simpa using dvd_add (s1 x hx) h3
+
+/-- The node's rows vanish on the forms `A` modulo `m`. -/
+noncomputable def rowsA (m : ℕ) (A : ℕ → LF) (n : Node) : Bool :=
+  Node.rec (fun k os is _ _ => zxf k
+    (List.rec true (fun x xs _ => allK (fun y => eqV m (A x) (A y)) xs) (appK os is))
+    (eqV m (sumF A os) (sumF A is)) true true) n
+
+/-- The node's row, at a Z spider the one of the leg `y`, is `P` on the forms `A` modulo `m`. -/
+noncomputable def rowA (m : ℕ) (A : ℕ → LF) (y : ℕ) (P : LF) (n : Node) : Bool :=
+  Node.rec (fun k os is _ _ => zxf k
+    (List.rec false (fun x xs _ => andK (anyK (fun z => Nat.beq z y) xs)
+      (eqM m (mrg (A x) (scl (-1) (A y))) P)) (appK os is))
+    (eqM m (mrg (sumF A os) (scl (-1) (sumF A is))) P) false false) n
+
+theorem rowsA_ok (m : ℕ) (A : ℕ → LF) (n : Node) (h : rowsA m A n = true) (π : ℕ → ℤ) :
+    ∀ r ∈ nrows n, (m : ℤ) ∣ lv (fun x => lv π (A x)) r := by
+  obtain ⟨k, os, is, dm, ph⟩ := n
+  intro r hr
+  cases k <;> try (simp [nrows] at hr; done)
+  · have h : (List.rec true (fun x xs _ => allK (fun y => eqV m (A x) (A y)) xs)
+      (appK os is) : Bool) = true := h
+    rw [appK_eq] at h
+    simp only [nrows] at hr
+    cases hL : os ++ is with
+    | nil => rw [hL] at hr; simp [rowsZ] at hr
+    | cons x xs =>
+      rw [hL] at hr h
+      simp only [allK_eq, List.all_eq_true] at h
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hr
+      have := eqV_ok _ _ _ (h y hy) π
+      simp only [lv_cons, lv_nil]
+      convert this using 1
+      ring
+  · have h : eqV m (sumF A os) (sumF A is) = true := h
+    obtain rfl : r = rowX os is := by simpa [nrows] using hr
+    rw [lv_rowX, ← lv_sumF, ← lv_sumF]
+    exact eqV_ok _ _ _ h π
+
+/-- The node's row, at a Z spider the one of the leg `y`. -/
+def nrow (y : ℕ) (n : Node) : LF :=
+  match n.kind, n.outs ++ n.ins with
+  | .Z, x :: _ => [(x, 1), (y, -1)]
+  | .X, _ => rowX n.outs n.ins
+  | _, _ => []
+
+/-- `nrow y n` gives `x` from labels of rank below `k`. -/
+noncomputable def defA (rk : ℕ → ℕ) (k x y : ℕ) (n : Node) : Bool :=
+  Node.rec (fun kd os is _ _ => zxf kd
+    (List.rec false (fun z _ _ => defK rk k x [(z, 1), (y, -1)] false) (appK os is))
+    (defX rk k x (appK os is) false) false false) n
+
+theorem defA_ok (rk : ℕ → ℕ) (k x y : ℕ) (n : Node) (h : defA rk k x y n = true) :
+    defB rk k x false (nrow y n) = true := by
+  obtain ⟨kd, os, is, dm, ph⟩ := n
+  cases kd <;> try exact absurd h Bool.false_ne_true
+  · have h : (List.rec false (fun z _ _ => defK rk k x [(z, 1), (y, -1)] false)
+      (appK os is) : Bool) = true := h
+    rw [appK_eq] at h
+    cases hL : os ++ is with
+    | nil => rw [hL] at h; exact absurd h Bool.false_ne_true
+    | cons z zs =>
+      rw [hL] at h
+      simp only [nrow, hL]
+      rw [← defK_eq]
+      exact h
+  · have h : defX rk k x (appK os is) false = true := h
+    have e : nrow y ⟨.X, os, is, dm, ph⟩ = rowX os is := by simp [nrow]
+    rw [e, ← defX_eq]
+    · rw [appK_eq] at h
+      simpa [rowX, Function.comp_def] using h
+    · intro p hp
+      simp only [rowX, List.mem_append, List.mem_map] at hp
+      rcases hp with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+
+theorem rowA_ok (m : ℕ) (A : ℕ → LF) (y : ℕ) (P : LF) (n : Node) (h : rowA m A y P n = true) :
+    nrow y n ∈ nrows n ∧
+      ∀ π, (m : ℤ) ∣ lv (fun x => lv π (A x)) (nrow y n) - lv π P := by
+  obtain ⟨k, os, is, dm, ph⟩ := n
+  cases k <;> try exact absurd h Bool.false_ne_true
+  · have h : (List.rec false (fun x xs _ => andK (anyK (fun z => Nat.beq z y) xs)
+      (eqM m (mrg (A x) (scl (-1) (A y))) P)) (appK os is) : Bool) = true := h
+    rw [appK_eq] at h
+    simp only [nrows]
+    cases hL : os ++ is with
+    | nil => rw [hL] at h; exact absurd h Bool.false_ne_true
+    | cons x xs =>
+      rw [hL] at h
+      simp only [andK_eq, anyK_eq, Bool.and_eq_true, List.any_eq_true, Nat.beq_eq] at h
+      obtain ⟨⟨z, hz, rfl⟩, h⟩ := h
+      simp only [nrow, hL]
+      refine ⟨List.mem_map.2 ⟨z, hz, rfl⟩, fun π => ?_⟩
+      have := eqM_ok _ _ _ h π
+      rw [lv_mrg, lv_scl] at this
+      simp only [lv_cons, lv_nil]
+      convert this using 1
+      ring
+  · have h : eqM m (mrg (sumF A os) (scl (-1) (sumF A is))) P = true := h
+    have e : nrow y ⟨.X, os, is, dm, ph⟩ = rowX os is := by simp [nrow]
+    rw [e]
+    refine ⟨by simp [nrows], fun π => ?_⟩
+    have := eqM_ok _ _ _ h π
+    rw [lv_mrg, lv_scl, lv_sumF, lv_sumF] at this
+    rw [lv_rowX]
+    convert this using 1
+    ring
+
 /-! ## The certificate -/
 
 /-- Nodes `nd` below `m`, boundary labels below `nb`, summed labels `off + j` for `j < W`; per
 label its kind (`1` free x, `0` solved x, `3` free z, `2` solved z), rank, defining node and form
 over free labels; per free z-label its rank, row and form over the boundary; per free x-label the
-Fourier boxes reading it with coefficients, and its row. -/
+Fourier boxes reading it with coefficients, and its row; with `cf ≠ 0` the labels `c1` and the free
+z-labels `c2` defined by combinations of rows. -/
 structure Cert where
   m : ℕ
   nb : ℕ
@@ -602,6 +785,9 @@ structure Cert where
   tu : ℕ → LF
   R : ℕ → LF
   md : ℕ := 0
+  cf : ℕ := 0
+  c1 : ℕ → CombE := fun _ => ⟨0, 0, 0, [], [], []⟩
+  c2 : ℕ → CombE := fun _ => ⟨0, 0, 0, [], [], []⟩
 
 namespace Cert
 
@@ -634,16 +820,16 @@ noncomputable def nodeB (c : Cert) (i : ℕ) : Bool :=
     andK (Nat.beq dm 0) (andK (Nat.beq ph 0) (andK (allK c.inL os) (andK (allK c.inL is)
       (zxf k
         (andK (c.homo (appK os is))
-          (List.rec false (fun x xs _ => allK (fun y => eqF (c.V x) (c.V y)) xs) (appK os is)))
-        (andK (c.homo (appK os is)) (eqF (sumF c.V os) (sumF c.V is)))
+          (List.rec false (fun x xs _ => allK (fun y => eqV c.md (c.V x) (c.V y)) xs) (appK os is)))
+        (andK (c.homo (appK os is)) (eqV c.md (sumF c.V os) (sumF c.V is)))
         (andK (shape ⟨.F, os, is, 0, 0⟩) (ifK (c.isX (hdK os)) (notK (c.isX (hdK is)))
           (c.isX (hdK is))))
         false))))) (c.nd i)
 
-/-- The free z-label `l` is defined by its row. -/
+/-- The free z-label `l` is defined by its row, with `cf ≠ 0` left to `comB`. -/
 noncomputable def zB (c : Cert) (l : ℕ) : Bool :=
-  andK (c.inI (c.du l)) (andK (Nat.beq (c.kd (c.du l)) 1)
-    (defK c.rk2 (c.rk2 l) l (c.R (c.du l)) false))
+  ifK (Nat.beq c.cf 0) (andK (c.inI (c.du l))
+    (andK (Nat.beq (c.kd (c.du l)) 1) (defK c.rk2 (c.rk2 l) l (c.R (c.du l)) false))) true
 
 /-- The free x-label `u`: its Fourier boxes, its row, the row's vanishing on `C`, modulo `md`. -/
 noncomputable def uB (c : Cert) (u : ℕ) : Bool :=
@@ -658,11 +844,45 @@ noncomputable def uB (c : Cert) (u : ℕ) : Bool :=
 noncomputable def labB (c : Cert) (l : ℕ) : Bool :=
   ifK (Nat.beq (c.kd l) 1) (andK (eqF (c.V l) [(l, 1)]) (c.uB l))
     (ifK (Nat.beq (c.kd l) 3) (andK (eqF (c.V l) [(l, 1)]) (c.zB l))
-      (andK (Nat.blt (c.df l) c.m) (defN c.rk (c.rk l) l (c.nd (c.df l)))))
+      (ifK (Nat.beq c.cf 0) (andK (Nat.blt (c.df l) c.m) (defN c.rk (c.rk l) l (c.nd (c.df l))))
+        true))
 
 /-- The boundary label `l`. -/
 noncomputable def bndB (c : Cert) (l : ℕ) : Bool :=
   andK (Nat.beq (c.kd l) 3) (andK (eqF (c.V l) [(l, 1)]) (orK (eqF (c.C l) [(l, 1)]) (c.zB l)))
+
+/-- A free z-label. -/
+noncomputable def isZ (c : Cert) (l : ℕ) : Bool := andK (Nat.beq (c.kd l) 3) (c.inL l)
+
+/-- The label `l` is free, defined by its node or combined. -/
+noncomputable def com1 (c : Cert) (l : ℕ) : Bool :=
+  ifK (orK (Nat.beq (c.kd l) 1) (Nat.beq (c.kd l) 3))
+    (andK (notK (Nat.beq (c.c1 l).cb 1)) (eqF (c.c1 l).A []))
+    (andK (Nat.blt (c.df l) c.m) (andK (keyB c.c1 c.inL (c.c1 l).A)
+      (ifK (Nat.beq (c.c1 l).cb 1)
+        (andK (eqF (c.c1 l).A [(l, 1)])
+          (andK (rowA c.md (fun x => (c.c1 x).A) (c.c1 l).ly (c.c1 l).P (c.nd (c.df l)))
+            (combB c.md c.c1 c.inL l)))
+        (orK (andK (defN c.rk (c.rk l) l (c.nd (c.df l)))
+            (rowsA c.md (fun x => (c.c1 x).A) (c.nd (c.df l))))
+          (andK (defA c.rk (c.rk l) l (c.c1 l).ly (c.nd (c.df l)))
+            (rowA c.md (fun x => (c.c1 x).A) (c.c1 l).ly [] (c.nd (c.df l))))))))
+
+/-- The free z-label `l` is a free boundary label, defined by its row or combined. -/
+noncomputable def com2 (c : Cert) (l : ℕ) : Bool :=
+  orK (andK (notK (Nat.beq (c.c2 l).cb 1)) (andK (eqF (c.c2 l).A [])
+      (andK (Nat.blt l c.nb) (eqF (c.C l) [(l, 1)]))))
+    (andK (c.inI (c.du l)) (andK (Nat.beq (c.kd (c.du l)) 1) (andK (keyB c.c2 c.isZ (c.c2 l).A)
+      (ifK (Nat.beq (c.c2 l).cb 1)
+        (andK (eqF (c.c2 l).A [(l, 1)])
+          (andK (eqM c.md (subst (fun x => (c.c2 x).A) (c.R (c.du l))) (c.c2 l).P)
+            (combB c.md c.c2 c.isZ l)))
+        (andK (defK c.rk2 (c.rk2 l) l (c.R (c.du l)) false)
+          (eqM c.md (subst (fun x => (c.c2 x).A) (c.R (c.du l))) []))))))
+
+/-- `com1` and, at a free z-label, `com2`. -/
+noncomputable def comB (c : Cert) (l : ℕ) : Bool :=
+  andK (c.com1 l) (ifK (Nat.beq (c.kd l) 3) (c.com2 l) true)
 
 /-- The entries read at Fourier box `i`. -/
 noncomputable def cA (c : Cert) (i : ℕ) : ℕ :=
@@ -795,6 +1015,10 @@ theorem Cert.LR.cat {c : Cert} {a b j k n r u r' u' x y : ℕ} (h : c.LR a j r u
   ⟨allR_cat _ a b n j k hb hn h.lab g.lab, nsum_cat _ a b n j k _ _ _ hb hn hx h.cB g.cB,
     nsum_cat _ a b n j k _ _ _ hb hn hy h.cU g.cU⟩
 
+/-- With `cf ≠ 0` every label passes `comB`. -/
+def Cert.Com (c : Cert) : Prop :=
+  c.cf = 0 ∨ allR c.comB c.W c.off = true ∧ allR c.comB c.nb 0 = true
+
 /-- The certificate's checks for the network `N`. -/
 structure Cert.OK (c : Cert) (N : Net) : Prop where
   nodes : N.nodes = (List.range' 0 c.m).map c.nd
@@ -805,6 +1029,7 @@ structure Cert.OK (c : Cert) (N : Net) : Prop where
   lab : allR c.labB c.W c.off = true
   bn : allR c.bndB c.nb 0 = true
   cnt : nsum c.cA c.m 0 = nsum c.cB c.W c.off
+  com : c.Com
 
 namespace Cert
 
@@ -824,23 +1049,22 @@ def e1 (c : Cert) (ν : ℕ → ℤ) (x : ℕ) : ℤ :=
   lv (if c.isX x = true then c.fx ν else c.fz ν) (c.V x)
 
 theorem row_zero (c : Cert) (ν : ℕ → ℤ) (L : List ℕ) (hL : c.homo L = true) (r : LF)
-    (hr : ∀ p ∈ r, p.1 ∈ L) (h : ∀ π, lv (fun x => lv π (c.V x)) r = 0) : lv (c.e1 ν) r = 0 := by
+    (hr : ∀ p ∈ r, p.1 ∈ L) (h : ∀ π, (c.md : ℤ) ∣ lv (fun x => lv π (c.V x)) r) :
+    (c.md : ℤ) ∣ lv (c.e1 ν) r := by
   cases L with
   | nil => simp [homo] at hL
   | cons x xs =>
     simp only [homo, ifK_eq, allK_eq, notK_eq] at hL
     cases hx : c.isX x
     · rw [hx, Bool.cond_false, List.all_eq_true] at hL
-      rw [← h (c.fz ν)]
-      refine lv_congr _ _ _ fun p hp => ?_
+      refine (lv_congr _ _ _ fun p hp => ?_) ▸ h (c.fz ν)
       have : c.isX p.1 = false := by
         rcases List.mem_cons.1 (hr p hp) with e | e
         · rw [e, hx]
         · simpa using hL _ e
       simp [e1, this]
     · rw [hx, Bool.cond_true, List.all_eq_true] at hL
-      rw [← h (c.fx ν)]
-      refine lv_congr _ _ _ fun p hp => ?_
+      refine (lv_congr _ _ _ fun p hp => ?_) ▸ h (c.fx ν)
       have : c.isX p.1 = true := by
         rcases List.mem_cons.1 (hr p hp) with e | e
         · rw [e, hx]
@@ -868,7 +1092,7 @@ structure NodeOK (c : Cert) (ν : ℕ → ℤ) (n : Node) : Prop where
   ph : n.ph = 0
   sh : shape n = true
   labs : ∀ l ∈ n.outs ++ n.ins, c.inL l = true
-  rows : ∀ r ∈ nrows n, (∀ p ∈ r, c.inL p.1 = true) ∧ lv (c.e1 ν) r = 0
+  rows : ∀ r ∈ nrows n, (∀ p ∈ r, c.inL p.1 = true) ∧ (c.md : ℤ) ∣ lv (c.e1 ν) r
   four : isF n = true → c.inL (c.xe n) = true ∧ c.inL (c.ze n) = true ∧
     c.isX (c.xe n) = true ∧ c.isX (c.ze n) = false ∧ phn ν n = ν (c.xe n) * ν (c.ze n)
   zero : isF n = false → phn ν n = 0
@@ -882,8 +1106,8 @@ theorem nodeB_ok (c : Cert) (ν : ℕ → ℤ) (i : ℕ) (h : c.nodeB i = true) 
   have h4 : ∀ l ∈ os ++ is, c.inL l = true := fun l hl =>
     (List.mem_append.1 hl).elim (h3 l) (h3' l)
   have mk : ∀ L r, c.homo L = true → (∀ l ∈ L, c.inL l = true) → (∀ p ∈ r, p.1 ∈ L) →
-      (∀ π, lv (fun x => lv π (c.V x)) r = 0) →
-        (∀ p ∈ r, c.inL p.1 = true) ∧ lv (c.e1 ν) r = 0 :=
+      (∀ π, (c.md : ℤ) ∣ lv (fun x => lv π (c.V x)) r) →
+        (∀ p ∈ r, c.inL p.1 = true) ∧ (c.md : ℤ) ∣ lv (c.e1 ν) r :=
     fun L r a b e f => ⟨fun p hp => b _ (e p hp), c.row_zero ν L a r e f⟩
   cases k <;> try exact absurd h5 Bool.false_ne_true
   · simp only [zxf, Bool.and_eq_true] at h5
@@ -896,14 +1120,16 @@ theorem nodeB_ok (c : Cert) (ν : ℕ → ℤ) (i : ℕ) (h : c.nodeB i = true) 
     | cons x xs =>
       rw [hL] at hr h5
       obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hr
-      have := eqF_ok _ _ (List.all_eq_true.1 h5.2 y hy)
-      simp only [lv_cons, lv_nil, this]
+      have := eqV_ok _ _ _ (List.all_eq_true.1 h5.2 y hy) π
+      simp only [lv_cons, lv_nil]
+      convert this using 1
       ring
   · simp only [zxf, Bool.and_eq_true] at h5
     refine ⟨h1, h2, rfl, h4, fun r hr => ?_, by simp [isF, zxf], fun _ => rfl⟩
     obtain rfl : r = rowX os is := by simpa [nrows] using hr
     refine mk _ _ h5.1 h4 (rowX_mem os is) fun π => ?_
-    rw [lv_rowX, ← lv_sumF, ← lv_sumF, eqF_ok _ _ h5.2, sub_self]
+    rw [lv_rowX, ← lv_sumF, ← lv_sumF]
+    exact eqV_ok _ _ _ h5.2 π
   · simp only [zxf, Bool.and_eq_true] at h5
     match os, is, h5 with
     | [a], [b], h5 =>
@@ -938,7 +1164,8 @@ theorem OK.nodeOK (h : c.OK N) (ν : ℕ → ℤ) (i : ℕ) (hi : i < c.m) : c.N
 
 theorem OK.free (h : c.OK N) (l : ℕ) (hl : c.inL l = true) :
     ((c.kd l = 1 ∨ c.kd l = 3) ∧ c.V l = [(l, 1)]) ∨ ((c.kd l ≠ 1 ∧ c.kd l ≠ 3) ∧ c.off ≤ l ∧
-      c.df l < c.m ∧ ∃ r ∈ nrows (c.nd (c.df l)), defB c.rk (c.rk l) l false r = true) := by
+      (c.cf = 0 → c.df l < c.m ∧
+        ∃ r ∈ nrows (c.nd (c.df l)), defB c.rk (c.rk l) l false r = true)) := by
   rcases c.inL_cases l hl with hl | hl
   · have hb := allR_ok _ _ _ h.bn l (Nat.zero_le _) (by omega)
     simp only [bndB, andK_eq, Bool.and_eq_true, Nat.beq_eq] at hb
@@ -948,32 +1175,97 @@ theorem OK.free (h : c.OK N) (l : ℕ) (hl : c.inL l = true) :
     cases h1 : Nat.beq (c.kd l) 1
     · rw [h1, Bool.cond_false] at hb
       cases h3 : Nat.beq (c.kd l) 3
-      · rw [h3, Bool.cond_false, andK_eq, Bool.and_eq_true, Nat.blt_eq] at hb
-        exact .inr ⟨⟨fun e => by simp [e] at h1, fun e => by simp [e] at h3⟩, hl.1, hb.1,
-          defN_ok _ _ _ _ hb.2⟩
+      · refine .inr ⟨⟨fun e => by simp [e] at h1, fun e => by simp [e] at h3⟩, hl.1, fun hf => ?_⟩
+        rw [h3, Bool.cond_false, hf] at hb
+        have hb : andK (Nat.blt (c.df l) c.m) (defN c.rk (c.rk l) l (c.nd (c.df l))) = true := hb
+        rw [andK_eq, Bool.and_eq_true, Nat.blt_eq] at hb
+        exact ⟨hb.1, defN_ok _ _ _ _ hb.2⟩
       · rw [h3, Bool.cond_true, andK_eq, Bool.and_eq_true] at hb
         exact .inl ⟨.inr (Nat.eq_of_beq_eq_true h3), eqF_ok _ _ hb.1⟩
     · rw [h1, Bool.cond_true, andK_eq, Bool.and_eq_true] at hb
       exact .inl ⟨.inl (Nat.eq_of_beq_eq_true h1), eqF_ok _ _ hb.1⟩
 
+/-- Every label passes `comB` when `cf ≠ 0`. -/
+theorem OK.comb (h : c.OK N) (hf : c.cf ≠ 0) (l : ℕ) (hl : c.inL l = true) : c.comB l = true := by
+  obtain ⟨h1, h2⟩ := h.com.resolve_left hf
+  rcases c.inL_cases l hl with hl | hl
+  · exact allR_ok _ _ _ h2 l (Nat.zero_le _) (by omega)
+  · exact allR_ok _ _ _ h1 l hl.1 hl.2
+
 /-- Where every row holds, each label has the value of its form. -/
-theorem OK.forms (h : c.OK N) (d : ℤ) (ν : ℕ → ℤ)
+theorem OK.forms (h : c.OK N) (d : ℤ) (hm : d ∣ (c.md : ℤ)) (ν : ℕ → ℤ)
     (hr : ∀ i < c.m, ∀ r ∈ nrows (c.nd i), d ∣ lv ν r) :
     ∀ l, c.inL l = true → d ∣ ν l - c.e1 ν l := by
-  refine solve d (fun l => ν l - c.e1 ν l) (fun l => c.inL l = true) c.rk fun l hl => ?_
-  rcases h.free l hl with ⟨hk, hV⟩ | ⟨-, -, hd, r, hrm, hb⟩
-  · left; rw [c.e1_free ν l hk hV]; simp
-  · obtain ⟨h1, h2⟩ := (h.nodeOK ν _ hd).rows r hrm
-    exact .inr ⟨r, h1, by rw [lv_sub, h2, sub_zero]; exact hr _ hd r hrm, hb⟩
+  have hz : ∀ i < c.m, ∀ r ∈ nrows (c.nd i), d ∣ lv (fun l => ν l - c.e1 ν l) r := by
+    intro i hi r hrm
+    rw [lv_sub]
+    exact dvd_sub (hr _ hi r hrm) (hm.trans ((h.nodeOK ν _ hi).rows r hrm).2)
+  by_cases hf : c.cf = 0
+  · refine solve d (fun l => ν l - c.e1 ν l) (fun l => c.inL l = true) c.rk fun l hl => ?_
+    rcases h.free l hl with ⟨hk, hV⟩ | ⟨-, -, hd⟩
+    · left; rw [c.e1_free ν l hk hV]; simp
+    · obtain ⟨hd, r, hrm, hb⟩ := hd hf
+      exact .inr ⟨r, ((h.nodeOK ν _ hd).rows r hrm).1, hz _ hd r hrm, hb⟩
+  · have key : ∀ l, c.inL l = true →
+        ((c.kd l = 1 ∨ c.kd l = 3) ∧ (c.c1 l).cb ≠ 1 ∧ (c.c1 l).A = []) ∨
+        c.df l < c.m ∧ keyB c.c1 c.inL (c.c1 l).A = true ∧
+          (((c.c1 l).cb = 1 ∧ (c.c1 l).A = [(l, 1)] ∧
+            rowA c.md (fun x => (c.c1 x).A) (c.c1 l).ly (c.c1 l).P (c.nd (c.df l)) = true ∧
+              combB c.md c.c1 c.inL l = true) ∨
+          ((c.c1 l).cb ≠ 1 ∧ ∃ r ∈ nrows (c.nd (c.df l)), defB c.rk (c.rk l) l false r = true ∧
+            ∀ π, (c.md : ℤ) ∣ lv (fun x => lv π (c.c1 x).A) r)) := by
+      intro l hl
+      have hb := h.comb hf l hl
+      simp only [comB, andK_eq, Bool.and_eq_true] at hb
+      have hb := hb.1
+      simp only [com1, ifK_eq, orK_eq, andK_eq] at hb
+      cases hk : (Nat.beq (c.kd l) 1 || Nat.beq (c.kd l) 3)
+      · rw [hk, Bool.cond_false, Bool.and_eq_true, Bool.and_eq_true, Nat.blt_eq] at hb
+        refine .inr ⟨hb.1, hb.2.1, ?_⟩
+        have hb := hb.2.2
+        cases hc : Nat.beq (c.c1 l).cb 1
+        · rw [hc, Bool.cond_false, Bool.or_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hb
+          refine .inr ⟨fun e => by simp [e] at hc, ?_⟩
+          rcases hb with ⟨hn, ha⟩ | ⟨hn, ha⟩
+          · obtain ⟨r, hr, hb⟩ := defN_ok _ _ _ _ hn
+            exact ⟨r, hr, hb, fun π => rowsA_ok _ _ _ ha π r hr⟩
+          · obtain ⟨h1, h2⟩ := rowA_ok _ _ _ _ _ ha
+            exact ⟨_, h1, defA_ok _ _ _ _ _ hn, fun π => by simpa using h2 π⟩
+        · rw [hc, Bool.cond_true, Bool.and_eq_true, Bool.and_eq_true] at hb
+          exact .inl ⟨Nat.eq_of_beq_eq_true hc, eqF_ok _ _ hb.1, hb.2⟩
+      · rw [hk, Bool.cond_true] at hb
+        simp only [Bool.or_eq_true, Nat.beq_eq] at hk
+        rw [notK_eq, Bool.and_eq_true, Bool.not_eq_true'] at hb
+        exact .inl ⟨hk, fun e => by simp [e] at hb, eqF_ok _ _ hb.2⟩
+    refine solveC d (fun l => ν l - c.e1 ν l) (fun l => c.inL l = true) c.rk c.c1
+      (fun l hl => ?_) (fun l hl => ?_) fun l hl hc => ?_
+    · rcases key l hl with ⟨-, -, ha⟩ | ⟨-, ha, -⟩
+      · simp [ha]
+      · exact keyB_ok _ _ _ ha
+    · rcases key l hl with ⟨hk, -, ha⟩ | ⟨hd, -, ⟨-, ha, -⟩ | ⟨-, r, hrm, hb, ha⟩⟩
+      · rcases h.free l hl with ⟨-, hV⟩ | ⟨hk', -⟩
+        · exact .inl ⟨by rw [c.e1_free ν l hk hV]; simp, ha⟩
+        · exact absurd hk (by simpa using hk')
+      · exact .inr (.inl ha)
+      · exact .inr (.inr ⟨r, ((h.nodeOK ν _ hd).rows r hrm).1, hz _ hd r hrm,
+          hm.trans (ha _), hb⟩)
+    · rcases key l hl with ⟨-, hn, -⟩ | ⟨hd, -, ⟨-, -, hp, hq⟩ | ⟨hn, -⟩⟩
+      · exact absurd hc hn
+      · obtain ⟨hrm, hp⟩ := rowA_ok _ _ _ _ _ hp
+        obtain ⟨h1, h2⟩ := combB_ok _ _ _ _ hq
+        exact ⟨⟨_, ((h.nodeOK ν _ hd).rows _ hrm).1, hz _ hd _ hrm, hm.trans (hp _)⟩, h1,
+          hm.trans (h2 _)⟩
+      · exact absurd hc hn
 
 /-- Where each label has the value of its form, every row holds. -/
-theorem OK.rows (h : c.OK N) (d : ℤ) (ν : ℕ → ℤ)
+theorem OK.rows (h : c.OK N) (d : ℤ) (hm : d ∣ (c.md : ℤ)) (ν : ℕ → ℤ)
     (hl : ∀ l, c.inL l = true → d ∣ ν l - c.e1 ν l) :
     ∀ i < c.m, ∀ r ∈ nrows (c.nd i), d ∣ lv ν r := by
   intro i hi r hr
   obtain ⟨h1, h2⟩ := (h.nodeOK ν i hi).rows r hr
   have := lv_dvd d (fun l => ν l - c.e1 ν l) r fun p hp => hl _ (h1 p hp)
-  rwa [lv_sub, h2, sub_zero] at this
+  rw [lv_sub] at this
+  simpa using dvd_add this (hm.trans h2)
 
 /-- The summed labels. -/
 def I (c : Cert) : List ℕ := (List.range c.W).map (c.off + ·)
@@ -1165,27 +1457,82 @@ theorem OK.second (h : c.OK N) (d : ℤ) (hm : d ∣ (c.md : ℤ)) (ν : ℕ →
     exact hm.trans (h2 (c.fb ν))
   constructor
   · intro hu
-    have := solve d (fun l => ν l - lv (c.fb ν) (c.C l)) (fun l => c.inL l = true ∧ c.kd l = 3)
-      c.rk2 fun l hl => ?_
-    · exact fun l h1 h2 => this l ⟨h1, h2⟩
-    · have key : c.zB l = true → ∃ r : LF, (∀ p ∈ r, c.inL p.1 = true ∧ c.kd p.1 = 3) ∧
-          d ∣ lv (fun l => ν l - lv (c.fb ν) (c.C l)) r ∧ defB c.rk2 (c.rk2 l) l false r = true := by
-        intro hz
-        simp only [zB, andK_eq, defK_eq, Bool.and_eq_true, Nat.beq_eq, inI, Nat.ble_eq,
-          Nat.blt_eq] at hz
-        have hU : c.du l ∈ c.U := List.mem_filter.2 ⟨(mem_I _).2 hz.1, by simpa using hz.2.1⟩
-        obtain ⟨-, -, -, h1, -⟩ := uB_ok _ (h.u _ hU)
-        exact ⟨c.R (c.du l), fun p hp => (h1 p hp).symm,
-          (dvd_iff_dvd_of_dvd_sub (hR _ hU)).2 (hu _ hU), hz.2.2⟩
-      rcases c.inL_cases l hl.1 with hb | hb
-      · have hb' := allR_ok _ _ _ h.bn l (Nat.zero_le _) (by omega)
-        simp only [bndB, andK_eq, orK_eq, Bool.and_eq_true, Bool.or_eq_true] at hb'
-        rcases hb'.2.2 with hc | hz
-        · left; rw [eqF_ok _ _ hc]; simp [fb, hb]
-        · exact .inr (key hz)
-      · have hb' := allR_ok _ _ _ h.lab l hb.1 hb.2
-        simp only [labB, hl.2, ifK_eq, andK_eq] at hb'
-        exact .inr (key (Bool.and_eq_true _ _ ▸ hb').2)
+    by_cases hf : c.cf = 0
+    · have := solve d (fun l => ν l - lv (c.fb ν) (c.C l)) (fun l => c.inL l = true ∧ c.kd l = 3)
+        c.rk2 fun l hl => ?_
+      · exact fun l h1 h2 => this l ⟨h1, h2⟩
+      · have key : c.zB l = true → ∃ r : LF, (∀ p ∈ r, c.inL p.1 = true ∧ c.kd p.1 = 3) ∧
+            d ∣ lv (fun l => ν l - lv (c.fb ν) (c.C l)) r ∧
+              defB c.rk2 (c.rk2 l) l false r = true := by
+          intro hz
+          rw [zB, hf] at hz
+          have hz : andK (c.inI (c.du l)) (andK (Nat.beq (c.kd (c.du l)) 1)
+            (defK c.rk2 (c.rk2 l) l (c.R (c.du l)) false)) = true := hz
+          simp only [andK_eq, defK_eq, Bool.and_eq_true, Nat.beq_eq, inI, Nat.ble_eq,
+            Nat.blt_eq] at hz
+          have hU : c.du l ∈ c.U := List.mem_filter.2 ⟨(mem_I _).2 hz.1, by simpa using hz.2.1⟩
+          obtain ⟨-, -, -, h1, -⟩ := uB_ok _ (h.u _ hU)
+          exact ⟨c.R (c.du l), fun p hp => (h1 p hp).symm,
+            (dvd_iff_dvd_of_dvd_sub (hR _ hU)).2 (hu _ hU), hz.2.2⟩
+        rcases c.inL_cases l hl.1 with hb | hb
+        · have hb' := allR_ok _ _ _ h.bn l (Nat.zero_le _) (by omega)
+          simp only [bndB, andK_eq, orK_eq, Bool.and_eq_true, Bool.or_eq_true] at hb'
+          rcases hb'.2.2 with hc | hz
+          · left; rw [eqF_ok _ _ hc]; simp [fb, hb]
+          · exact .inr (key hz)
+        · have hb' := allR_ok _ _ _ h.lab l hb.1 hb.2
+          simp only [labB, hl.2, ifK_eq, andK_eq] at hb'
+          exact .inr (key (Bool.and_eq_true _ _ ▸ hb').2)
+    · have key : ∀ l, c.inL l = true ∧ c.kd l = 3 →
+          ((c.c2 l).cb ≠ 1 ∧ (c.c2 l).A = [] ∧ l < c.nb ∧ c.C l = [(l, 1)]) ∨
+          (c.du l ∈ c.U ∧ keyB c.c2 c.isZ (c.c2 l).A = true ∧
+            (((c.c2 l).cb = 1 ∧ (c.c2 l).A = [(l, 1)] ∧
+              eqM c.md (subst (fun x => (c.c2 x).A) (c.R (c.du l))) (c.c2 l).P = true ∧
+                combB c.md c.c2 c.isZ l = true) ∨
+            ((c.c2 l).cb ≠ 1 ∧ defB c.rk2 (c.rk2 l) l false (c.R (c.du l)) = true ∧
+              eqM c.md (subst (fun x => (c.c2 x).A) (c.R (c.du l))) [] = true))) := by
+        intro l hl
+        have hb := h.comb hf l hl.1
+        simp only [comB, andK_eq, ifK_eq, hl.2, Bool.and_eq_true] at hb
+        have hb : c.com2 l = true := hb.2
+        simp only [com2, ifK_eq, orK_eq, andK_eq, notK_eq, defK_eq, Bool.or_eq_true,
+          Bool.and_eq_true, Nat.blt_eq, Nat.beq_eq, inI, Nat.ble_eq] at hb
+        rcases hb with ⟨h0, h1, h2, h3⟩ | ⟨h1, h2, h3, hb⟩
+        · exact .inl ⟨fun e => by simp [e] at h0, eqF_ok _ _ h1, h2, eqF_ok _ _ h3⟩
+        · refine .inr ⟨List.mem_filter.2 ⟨(mem_I _).2 h1, by simpa using h2⟩, h3, ?_⟩
+          cases hc : Nat.beq (c.c2 l).cb 1
+          · rw [hc, Bool.cond_false, Bool.and_eq_true] at hb
+            exact .inr ⟨fun e => by simp [e] at hc, hb⟩
+          · rw [hc, Bool.cond_true, Bool.and_eq_true, Bool.and_eq_true] at hb
+            exact .inl ⟨Nat.eq_of_beq_eq_true hc, eqF_ok _ _ hb.1, hb.2⟩
+      have hZ : ∀ x, c.isZ x = true → c.inL x = true ∧ c.kd x = 3 := fun x hx => by
+        simp only [isZ, andK_eq, Bool.and_eq_true, Nat.beq_eq] at hx
+        exact hx.symm
+      have hrow : ∀ u ∈ c.U, (∀ p ∈ c.R u, c.inL p.1 = true ∧ c.kd p.1 = 3) ∧
+          d ∣ lv (fun l => ν l - lv (c.fb ν) (c.C l)) (c.R u) := fun u hU =>
+        ⟨fun p hp => ((uB_ok u (h.u u hU)).2.2.2.1 p hp).symm,
+          (dvd_iff_dvd_of_dvd_sub (hR _ hU)).2 (hu _ hU)⟩
+      have := solveC d (fun l => ν l - lv (c.fb ν) (c.C l))
+        (fun l => c.inL l = true ∧ c.kd l = 3) c.rk2 c.c2
+        (fun l hl => ?_) (fun l hl => ?_) fun l hl hc => ?_
+      · exact fun l h1 h2 => this l ⟨h1, h2⟩
+      · rcases key l hl with ⟨-, ha, -⟩ | ⟨-, ha, -⟩
+        · simp [ha]
+        · exact fun p hp => ⟨hZ _ (keyB_ok _ _ _ ha p hp).1, (keyB_ok _ _ _ ha p hp).2⟩
+      · rcases key l hl with ⟨-, ha, hb, hc⟩ | ⟨hU, -, ⟨-, ha, -⟩ | ⟨-, hd, ha⟩⟩
+        · exact .inl ⟨by rw [hc]; simp [fb, hb], ha⟩
+        · exact .inr (.inl ha)
+        · refine .inr (.inr ⟨_, (hrow _ hU).1, (hrow _ hU).2, hm.trans ?_, hd⟩)
+          have := eqM_ok _ _ _ ha fun l => ν l - lv (c.fb ν) (c.C l)
+          rwa [lv_subst, lv_nil, sub_zero] at this
+      · rcases key l hl with ⟨hn, -⟩ | ⟨hU, -, ⟨-, -, hp, hq⟩ | ⟨hn, -⟩⟩
+        · exact absurd hc hn
+        · obtain ⟨h1, h2⟩ := combB_ok _ _ _ _ hq
+          have := eqM_ok _ _ _ hp fun l => ν l - lv (c.fb ν) (c.C l)
+          rw [lv_subst] at this
+          exact ⟨⟨_, (hrow _ hU).1, (hrow _ hU).2, hm.trans this⟩,
+            fun p hp => ⟨hZ _ (h1 p hp).1, (h1 p hp).2⟩, hm.trans (h2 _)⟩
+        · exact absurd hc hn
   · intro hl u hu
     refine (dvd_iff_dvd_of_dvd_sub (hR u hu)).1 ?_
     exact lv_dvd _ _ _ fun p hp => hl _ ((uB_ok u (h.u u hu)).2.2.2.1 p hp).2
@@ -1278,7 +1625,7 @@ theorem OK.sumS (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
   have hnd : c.S.Nodup := nodup_I.filter _
   rw [sumOver_at (labDim E) c.S hnd _ τ τ0 h0 (fun l hl => by rw [hL]; exact h0r l (hS l hl)),
     hprod τ0 h0r]
-  · have hrows := h.rows d (fun x => (τ0 x : ℤ)) h0f
+  · have hrows := h.rows d hm (fun x => (τ0 x : ℤ)) h0f
     have hall : ∀ n ∈ N.nodes, ∀ r ∈ nrows n, (d : ℤ) ∣ lv (fun x => (τ0 x : ℤ)) r := by
       intro n hn r hr
       obtain ⟨i, hi, rfl⟩ := hmem n hn
@@ -1301,7 +1648,7 @@ theorem OK.sumS (h : c.OK N) (E : Env) (d : ℕ) (hd : 0 < d) (hE : E.dimv 0 = d
     have hall : ∀ n ∈ N.nodes, ∀ r ∈ nrows n, (d : ℤ) ∣ lv (fun x => (τ' x : ℤ)) r := by
       by_contra hc
       exact hne (by rw [ite_eq_right_of_eq_false _ _ (eq_false hc)]; ring)
-    have hf := h.forms d (fun x => (τ' x : ℤ)) (fun i hi r hr => hall _ (by
+    have hf := h.forms d hm (fun x => (τ' x : ℤ)) (fun i hi r hr => hall _ (by
       rw [h.nodes]; exact List.mem_map.2 ⟨i, by simpa using hi, rfl⟩) r hr) l (hS l hl)
     rw [(hfree τ' h1).2.2] at hf
     have h3 := (emod_val d hd (c.e1 ν l)).2
@@ -1456,9 +1803,9 @@ theorem rt_sq_one {d s : ℕ} (h : d = s ^ 2) : rt d = s := by
 
 /-- The checks of the certificate's own network from its runs. -/
 theorem Cert.ok_net (c : Cert) {p q r u : ℕ} (le : Nat.ble c.nb c.off = true)
-    (hn : c.NR 0 c.m p q r) (hl : c.LR c.off c.W r u) (hb : allR c.bndB c.nb 0 = true) :
-    c.OK c.net :=
-  ⟨rfl, rfl, rfl, by simpa using le, hn.node, hl.lab, hb, hn.cA.trans hl.cB.symm⟩
+    (hn : c.NR 0 c.m p q r) (hl : c.LR c.off c.W r u) (hb : allR c.bndB c.nb 0 = true)
+    (hc : c.Com := by exact .inl rfl) : c.OK c.net :=
+  ⟨rfl, rfl, rfl, by simpa using le, hn.node, hl.lab, hb, hn.cA.trans hl.cB.symm, hc⟩
 
 /-- Two certified networks with the same boundary equations are equal up to their powers of
 `√d`. -/

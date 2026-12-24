@@ -44,11 +44,25 @@ EXP_THRESHOLD = 256
 
 
 @dataclass
+class Comb:
+    """A label's part over the combined labels and the leg of its row at a Z spider that a combined
+    label uses; for a combined label (``own``) also the part of its row, and the combination of
+    such rows, by their labels, that gives it."""
+
+    part: Form
+    own: bool = False
+    leg: int = 0
+    row: Form = field(default_factory=dict)
+    mix: Form = field(default_factory=dict)
+
+
+@dataclass
 class LinNet:
     """A network's certificate: label kinds, ranks, defining nodes and forms; rows of the free
     x-labels; ranks, rows and boundary forms of the free z-labels; ``core`` the nodes and the
     number of summed labels of the network behind two Fourier boxes at each boundary label; the
-    rows and boundary forms hold modulo ``mod`` when it is not 0."""
+    rows and boundary forms hold modulo ``mod`` when it is not 0; with ``mixed`` also the forms,
+    and ``comb`` and ``comb2`` are the labels and free z-labels over the combined ones."""
 
     nodes: Sequence[tuple[Any, ...]]
     nb: int
@@ -65,6 +79,9 @@ class LinNet:
     ends: dict[int, Form] = field(default_factory=dict)
     core: tuple[Sequence[tuple[Any, ...]], int] | None = None
     mod: int = 0
+    mixed: bool = False
+    comb: dict[int, Comb] = field(default_factory=dict)
+    comb2: dict[int, Comb] = field(default_factory=dict)
 
 
 def _types(nodes: Sequence[tuple[Any, ...]], nb: int) -> dict[int, bool] | None:
@@ -159,8 +176,58 @@ def _vanish(row: Iterable[tuple[int, int]], form: dict[int, Form], mod: int = 0)
     return not _combine(((c, form[x]) for x, c in row), mod)
 
 
-def _first(nodes: Sequence[tuple[Any, ...]], nb: int, off: int, width: int) -> LinNet | None:
-    """The certificate up to the rows of the free x-labels, or None."""
+def _mixed(
+    rows: Sequence[Sequence[tuple[int, int]]],
+    seeds: Iterable[int],
+    mod: int,
+) -> tuple[dict[int, Form], dict[int, int], dict[int, int], list[int], dict[int, Comb]]:
+    """`_propagate` modulo the prime ``mod``, with the rows left over solved for the free labels
+    made last; and the labels over those combined ones."""
+    form, rank, by, free = _propagate(rows, seeds, mod)
+    place = {x: i for i, x in enumerate(free)}
+    used = set(by.values())
+    lead: dict[int, Form] = {}
+    mix: dict[int, Form] = {}
+    own: dict[int, tuple[int, Form]] = {}
+    for i, r in enumerate(rows):
+        f = {} if i in used else _combine(((c, form[x]) for x, c in r), mod)
+        start, m = f, {i: 1}
+        while hit := [x for x in f if x in lead]:
+            u = max(hit, key=place.__getitem__)
+            c = -f[u]
+            f = _combine(((1, f), (c, lead[u])), mod)
+            m = _combine(((1, m), (c, mix[u])), mod)
+        if f:
+            u = max(f, key=place.__getitem__)
+            c = pow(f[u], -1, mod)
+            lead[u], mix[u] = _combine([(c, f)], mod), _combine([(c, m)], mod)
+            own[u] = (i, start)
+    if not lead:
+        return form, rank, by, free, {}
+    label = {i: u for u, (i, _) in own.items()}
+    value: dict[int, Form] = {}
+    for u in sorted(lead, key=place.__getitem__):
+        rest = [(-c, x) for x, c in lead[u].items() if x != u]
+        value[u] = _combine(((c, value.get(x, {x: 1})) for c, x in rest), mod)
+        mix[u] = _combine([(1, mix[u]), *((c, mix[x]) for c, x in rest if x in lead)], mod)
+    comb = {}
+    for x, f in form.items():
+        part = {u: c for u, c in f.items() if u in lead}
+        if part:
+            comb[x] = Comb(part)
+            form[x] = _combine(((c, value.get(u, {u: 1})) for u, c in f.items()), mod)
+    for u, (i, start) in own.items():
+        by[u] = i
+        row = {x: c for x, c in start.items() if x in lead}
+        comb[u] = Comb({u: 1}, True, 0, row, {label[j]: c for j, c in mix[u].items()})
+    return form, rank, by, [x for x in free if x not in lead], comb
+
+
+def _first(
+    nodes: Sequence[tuple[Any, ...]], nb: int, off: int, width: int, mod: int = 0
+) -> LinNet | None:
+    """The certificate up to the rows of the free x-labels, or None; modulo the prime ``mod``
+    with combined labels when it is not 0."""
     ty = _types(nodes, nb)
     if ty is None or any(x not in ty for x in range(off, off + width)):
         return None
@@ -181,10 +248,18 @@ def _first(nodes: Sequence[tuple[Any, ...]], nb: int, off: int, width: int) -> L
             rows.append([(x, 1) for x in os] + [(x, -1) for x in is_])
             owner.append(i)
     seeds = [*range(nb), *(a for _, a, _ in four), *(b for _, _, b in four), *sorted(ty)]
-    form, rank, by, free = _propagate(rows, seeds)
-    if not all(x in free for x in range(nb)) or not all(_vanish(r, form) for r in rows):
+    comb: dict[int, Comb] = {}
+    if mod:
+        form, rank, by, free, comb = _mixed(rows, seeds, mod)
+        shared = {owner[by[x]] for x, e in comb.items() if e.own}
+        for x, i in by.items():
+            if owner[i] in shared and nodes[owner[i]][0] == "Z":
+                comb.setdefault(x, Comb({})).leg = rows[i][1][0]
+    else:
+        form, rank, by, free = _propagate(rows, seeds)
+    if not all(x in free for x in range(nb)) or not all(_vanish(r, form, mod) for r in rows):
         return None
-    net = LinNet(nodes, nb, off, width, rk=rank, forms=form)
+    net = LinNet(nodes, nb, off, width, rk=rank, forms=form, mod=mod, mixed=mod > 0, comb=comb)
     is_free = set(free)
     for x, t in ty.items():
         net.kd[x] = (1 if t else 3) if x in is_free else (0 if t else 2)
@@ -195,7 +270,7 @@ def _first(nodes: Sequence[tuple[Any, ...]], nb: int, off: int, width: int) -> L
         for u, c in form[a].items():
             net.tu[u][i] = c
             parts[u].append((c, form[b]))
-    net.rows = {u: _combine(p) for u, p in parts.items()}
+    net.rows = {u: _combine(p, mod) for u, p in parts.items()}
     return net
 
 
@@ -205,7 +280,11 @@ def _second(net: LinNet, seeds: Iterable[int]) -> list[int] | None:
     keys = sorted(net.rows)
     rows = [sorted(net.rows[u].items()) for u in keys]
     inner = [x for x in range(net.off, net.off + net.width) if net.kd[x] == 3]
-    form, rank, by, free = _propagate(rows, [*seeds, *range(net.nb), *inner], net.mod)
+    order = [*seeds, *range(net.nb), *inner]
+    if net.mixed:
+        form, rank, by, free, net.comb2 = _mixed(rows, order, net.mod)
+    else:
+        form, rank, by, free = _propagate(rows, order, net.mod)
     if any(x >= net.nb for x in free) or not all(_vanish(r, form, net.mod) for r in rows):
         return None
     net.ends, net.rk2 = form, rank
@@ -232,7 +311,8 @@ def lin_certs(
     mod: int = 0,
 ) -> tuple[LinNet, LinNet] | None:
     """The certificates of two networks (nodes, summed and boundary labels) with the same boundary
-    equations, tried over the integers and then modulo ``mod`` when it is not 0, or None."""
+    equations, tried over the integers, then modulo ``mod`` when it is not 0 and with combined
+    labels when it is prime, or None."""
     parts = []
     for nodes, summed, bnd in nets:
         nb = len(bnd)
@@ -253,13 +333,22 @@ def lin_certs(
     found = _solved(plain)
     if found is not None:
         return found
-    boxed = [_first(_boxed(p, nb, off + w), nb, off, w + 2 * nb) for p, nb, off, w in parts]
-    for net, (nodes, _, _, w) in zip(boxed, parts, strict=True):
-        if net is not None:
-            net.core = (nodes, w)
+
+    def behind(mod: int = 0) -> list[LinNet | None]:
+        nets = []
+        for nodes, nb, off, w in parts:
+            net = _first(_boxed(nodes, nb, off + w), nb, off, w + 2 * nb, mod)
+            if net is not None:
+                net.core = (nodes, w)
+            nets.append(net)
+        return nets
+
+    boxed = behind()
     found = _solved(boxed)
     if found is None and mod:
         found = _solved(plain, mod) or _solved(boxed, mod)
+        if found is None and sp.isprime(mod):
+            found = _solved([_first(*p, mod) for p in parts], mod) or _solved(behind(mod), mod)
     return found
 
 
@@ -405,8 +494,10 @@ def _runs(
     return decls, total
 
 
-def _all_runs(name: str, fn: str, start: int, count: int) -> list[str]:
-    """Theorem ``name`` that ``allR fn count start`` is true."""
+def _all_runs(
+    name: str, fn: str, start: int, count: int, work: Callable[[int], int] | None = None
+) -> list[str]:
+    """Theorem ``name`` that ``allR fn count start`` is true, in runs by ``work``."""
     return _runs(
         name,
         start,
@@ -414,7 +505,16 @@ def _all_runs(name: str, fn: str, start: int, count: int) -> list[str]:
         f"allR {fn} {{k}} {{a}} = true",
         "by decide +kernel",
         "allR_cat _ {a} {b} {n} {j} {k} rfl rfl {p} {q}",
+        work=work,
     )[0]
+
+
+def _comb_fields(comb: dict[int, Comb]) -> list[int]:
+    """The fields of ``lin_comb``."""
+    out: list[int] = []
+    for x, e in sorted(comb.items()):
+        out += [x, int(e.own), e.leg, *_fields(e.part), *_fields(e.row), *_fields(e.mix)]
+    return out
 
 
 def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
@@ -437,17 +537,25 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
     m, lc = len(net.nodes), f"LC{t}"
     make = f"mkCertM {net.mod}" if net.mod else "mkCert"
     sizes = f"{m} {net.nb} {net.off} {net.width}"
+    tabs = f"LL{t} LF{t} LR{t}"
+    if net.mixed:
+        make, tabs = f"mkCertC {net.mod}", f"{tabs} LX{t} LY{t}"
     decls = [
         _packed("labs", f"LL{t}", labs),
         _packed("free", f"LF{t}", ends),
         _packed("rows", f"LR{t}", rows),
         _packed("net", f"LN{t}", nodes),
     ]
+    if net.mixed:
+        decls += [
+            _packed("comb", f"LX{t}", _comb_fields(net.comb)),
+            _packed("comb", f"LY{t}", _comb_fields(net.comb2)),
+        ]
     if net.core is None:
         decls += [
             (
                 f"/-- The certificate of {name}. -/\nnoncomputable def {lc} : Cert :=\n"
-                f"  {make} {sizes} LN{t} LL{t} LF{t} LR{t}"
+                f"  {make} {sizes} LN{t} {tabs}"
             ),
             f"{doc}noncomputable def {name} : Net := {lc}.net",
         ]
@@ -461,7 +569,7 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
             f"{doc}noncomputable def {name} : Net := {lc}.net",
             (
                 f"/-- The tables of {name} behind Fourier boxes. -/\n"
-                f"noncomputable def LK{t} : Cert :=\n  {make} {sizes} .e LL{t} LF{t} LR{t}"
+                f"noncomputable def LK{t} : Cert :=\n  {make} {sizes} .e {tabs}"
             ),
             (
                 f"/-- The certificate of {name} behind Fourier boxes. -/\n"
@@ -517,9 +625,28 @@ def _net_decls(net: LinNet, name: str, doc: str) -> list[str]:
     if r != r1:
         raise ValueError("the Fourier boxes' entries are not those of the free labels")
     decls += _all_runs(f"{lc}_bnd", f"{lc}.bndB", 0, net.nb)
+    com = ""
+    if net.mixed:
+
+        def mixing(x: int) -> int:
+            e, g = net.comb.get(x), net.comb2.get(x)
+            out = sum(len(net.comb[u].row) for u in e.mix) if e else 0
+            if x in net.df:
+                _, os, is_, *_ = net.nodes[net.df[x]]
+                out += sum(len(net.comb[y].part) for y in (*os, *is_) if y in net.comb)
+            if g:
+                out += sum(len(net.comb2[u].row) for u in g.mix)
+            if x in net.du:
+                row = net.rows[net.du[x]]
+                out += sum(len(net.comb2[y].part) for y in row if y in net.comb2)
+            return out
+
+        decls += _all_runs(f"{lc}_com", f"{lc}.comB", net.off, net.width, mixing)
+        decls += _all_runs(f"{lc}_cob", f"{lc}.comB", 0, net.nb, mixing)
+        com = f" (.inr ⟨{lc}_com, {lc}_cob⟩)"
     decls.append(
         f"theorem {lc}_ok : {lc}.OK {name} :=\n"
-        f"  Cert.ok_net {lc} (by decide) {lc}_node {lc}_lab {lc}_bnd"
+        f"  Cert.ok_net {lc} (by decide) {lc}_node {lc}_lab {lc}_bnd{com}"
     )
     return decls
 

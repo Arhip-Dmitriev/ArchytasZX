@@ -66,6 +66,18 @@ noncomputable def mkCert (m nb off W : ℕ) (nt : Tr Node) (lt : Tr LabE) (ft : 
 noncomputable def mkCertM (md m nb off W : ℕ) (nt : Tr Node) (lt : Tr LabE) (ft : Tr FreeE)
     (rt : Tr RowE) : Cert := { mkCert m nb off W nt lt ft rt with md := md }
 
+/-- The entry of `l`, empty where the trie has none. -/
+noncomputable def Tr.comb (t : Tr CombE) (l : ℕ) : CombE :=
+  (fun e : CombE => KRec.ifK (Nat.beq e.key l) e ⟨l, 0, 0, [], [], []⟩) (t.lk ⟨0, 0, 0, [], [], []⟩ l)
+
+/-- `mkCertM` with labels `c1` and free z-labels `c2` defined by combinations of rows. -/
+noncomputable def mkCertC (md m nb off W : ℕ) (nt : Tr Node) (lt : Tr LabE) (ft : Tr FreeE)
+    (rt : Tr RowE) (c1 c2 : Tr CombE) : Cert :=
+  { mkCertM md m nb off W nt lt ft rt with
+    cf := 1
+    c1 := c1.comb
+    c2 := c2.comb }
+
 /-- `len` fields of `w` bits of `n`, lowest first. -/
 def unpkL (w : ℕ) : ℕ → ℕ → List ℕ
   | 0, _ => []
@@ -135,6 +147,10 @@ syntax "lin_rows " ident num num num "[" num,* "]" : command
 kind `k` (Z, X, F) with `a` outputs and `b` inputs, of dimension and phase index `0`. -/
 syntax "lin_net " ident num num num "[" num,* "]" : command
 
+/-- `lin_comb n w per len [cs]` defines `n : Tr CombE` from the fields
+`l cb ly k (i z)ᵏ j (i z)ʲ h (i z)ʰ`. -/
+syntax "lin_comb " ident num num num "[" num,* "]" : command
+
 open Lean Elab Command in
 /-- Defines `n : Tr ty` from the entries that `f` reads off the packed fields. -/
 def addTr (n : Name) (ty : Name) (w per len : ℕ) (cs : List ℕ)
@@ -174,6 +190,18 @@ elab_rules : command
           let (g, r) := formE j r
           some ((l, mkApp2 (mkConst ``RowE.mk) f g), r)
         | _ => none
+      | _ => none
+  | `(lin_comb $n $w $per $len [$cs,*]) =>
+    addTr n.getId ``CombE w.getNat per.getNat len.getNat (cs.getElems.toList.map (·.getNat))
+      fun
+      | l :: cb :: ly :: k :: r => do
+        let (a, r) := formE k r
+        let j :: r := r | none
+        let (p, r) := formE j r
+        let h :: r := r | none
+        let (q, r) := formE h r
+        let nat := mkRawNatLit
+        some ((l, mkApp6 (mkConst ``CombE.mk) (nat l) (nat cb) (nat ly) a p q), r)
       | _ => none
   | `(lin_net $n $w $per $len [$cs,*]) =>
     addTr n.getId ``Node w.getNat per.getNat len.getNat (cs.getElems.toList.map (·.getNat))

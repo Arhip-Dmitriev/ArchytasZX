@@ -26,6 +26,7 @@ from archytaszx.semantics.lean_lin import (
     LIN_WORK,
     _combine,
     _exponent,
+    _mixed,
     _runs,
     _scaled,
     lin_certs,
@@ -61,6 +62,16 @@ def test_equations_that_agree_modulo_the_dimension_only() -> None:
     assert [c.mod for c in certs] == [2, 2]
     assert all(c in (0, -1) for f in certs[0].rows.values() for c in f.values())
     assert lin_certs(nets, 3) is None
+
+
+def test_labels_fixed_by_two_rows_together_modulo_three() -> None:
+    rows = [[(2, 1), (3, 1), (0, -1)], [(2, 1), (3, -1), (1, -1)]]
+    form, _, by, free, comb = _mixed(rows, [0, 1, 2, 3], 3)
+    assert free == [0, 1]
+    assert (form[2], form[3]) == ({0: -1, 1: -1}, {0: -1, 1: 1})
+    assert by == {3: 0, 2: 1}
+    assert (comb[2].own, comb[2].row, comb[2].mix) == (True, {2: -1}, {2: -1})
+    assert (comb[3].own, comb[3].part) == (False, {2: -1})
 
 
 def test_tied_boundary_labels_are_certified_behind_fourier_boxes() -> None:
@@ -213,3 +224,29 @@ def test_lean_checks_forms_modulo_two_and_rejects_another_modulus(
     for m in (0, 3):
         ok, _ = check(source.replace("mkCertM 2 ", f"mkCertM {m} "), f"{tmp_path}/bad.lean")
         assert not ok, m
+
+
+def test_a_code_with_labels_fixed_by_several_spiders(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "mkCertC" not in _export(tmp_path, 2, "quantum_hamming_family/encoding", 4)
+    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+    assert "mkCertC 2 " in _export(tmp_path, 2, "quantum_hamming_family/encoding", 4)
+
+
+@pytest.mark.skipif(
+    not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
+    reason="the ArchytasZX Lean project has no Mathlib",
+)
+def test_lean_checks_combined_labels_and_rejects_a_wrong_combination(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+    source = _export(tmp_path, 2, "quantum_hamming_family/encoding", 4)
+    ok, output = check(source, f"{tmp_path}/good.lean")
+    assert ok, output
+    wrong = (("mkCertC 2 ", "mkCertC 3 "), (" LX0 LY0", " .e LY0"), (" LX0 LY0", " LX0 .e"))
+    for old, new in wrong:
+        assert old in source
+        ok, _ = check(source.replace(old, new), f"{tmp_path}/bad.lean")
+        assert not ok, old
