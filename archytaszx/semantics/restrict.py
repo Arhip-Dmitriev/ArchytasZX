@@ -22,8 +22,8 @@ A :class:`Restriction` is a set of :class:`Clause` values, at most one per symbo
 * ``d >= c``: a floor on ``d``, the diagrams unchanged.
 
 :func:`apply_clause` substitutes one clause into a diagram: a concrete multiplicity expands
-its boxes, an affine one is substituted into every box and scalar carrying the symbol (asked,
-into phases and leg dimensions too) and each box whose multiplicity keeps a constant term
+its boxes, an affine one is substituted into every box, scalar, phase, leg dimension and copy
+scalar carrying the symbol, and each box whose multiplicity keeps a constant term
 ``c >= 1`` is peeled ``c`` times. :func:`subst_pair`
 applies every clause, in order, to both sides.
 
@@ -53,6 +53,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.algebra.scalar import Scalar, ScalarGrammarError, poly_coeffs
 from archytaszx.diagram.bangbox import (
+    BangBoxGrammarError,
     Mult,
     expand_concrete_boxes,
     free_mult_symbols,
@@ -1137,20 +1138,29 @@ def _constant(multiplicity: Mult) -> int:
 
 def _settle(diagram: Diagram) -> Diagram:
     """``diagram`` with concrete boxes expanded and every box whose symbolic multiplicity has a
-    constant term ``c >= 1`` peeled until it has none, least box id first."""
+    constant term ``c >= 1`` peeled until it has none, least box id first; a box
+    :func:`~archytaszx.diagram.bangbox.peel_one` refuses keeps its multiplicity."""
     working = expand_concrete_boxes(diagram)
+    whole: set[int] = set()
     while True:
         target = next(
             (
                 box_id
                 for box_id, box in sorted(working.bang_boxes.items())
-                if not box.multiplicity.is_concrete and _constant(box.multiplicity) >= 1
+                if box_id not in whole
+                and not box.multiplicity.is_concrete
+                and _constant(box.multiplicity) >= 1
             ),
             None,
         )
         if target is None:
             return working
-        working = expand_concrete_boxes(peel_one(working, target).diagram)
+        try:
+            peeled = peel_one(working, target).diagram
+        except BangBoxGrammarError:
+            whole.add(target)
+            continue
+        working = expand_concrete_boxes(peeled)
 
 
 def _drop_parameter(diagram: Diagram, name: str) -> Diagram:
@@ -1161,10 +1171,8 @@ def _drop_parameter(diagram: Diagram, name: str) -> Diagram:
     return out
 
 
-def apply_clause(diagram: Diagram, clause: Clause, *, everywhere: bool = False) -> Diagram:
-    """``diagram`` with one clause substituted (see the module docstring); a new Diagram. With
-    ``everywhere`` an affine multiplicity clause also goes into phases, leg dimensions and copy
-    scalars."""
+def apply_clause(diagram: Diagram, clause: Clause) -> Diagram:
+    """``diagram`` with one clause substituted (see the module docstring); a new Diagram."""
     if clause.form == FINITE:
         raise DecideGrammarError(
             f"clause {clause.text()!r}: {clause.symbol} takes finitely many values; the claim is "
@@ -1196,12 +1204,11 @@ def apply_clause(diagram: Diagram, clause: Clause, *, everywhere: bool = False) 
             working.set_bang_box_multiplicity(box_id, Mult._from_expr(expr))
     if clause.symbol in working.scalar.free_symbols:
         working.set_scalar(working.scalar.substitute({clause.symbol: Scalar(value)}))
-    if everywhere and clause.symbol in _all_symbols(working):
+    if clause.symbol in _all_symbols(working):
         working = _substitute_rest(working, clause.symbol, value)
     if clause.symbol in _all_symbols(working):
         raise DecideGrammarError(
-            f"clause {clause.text()!r}: {clause.symbol} occurs outside the bang boxes and the "
-            "scalar"
+            f"clause {clause.text()!r}: {clause.symbol} occurs where it cannot be substituted"
         )
     return _settle(working)
 

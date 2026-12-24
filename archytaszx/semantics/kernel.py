@@ -1315,9 +1315,9 @@ def subst(
     """``lhs' = rhs'`` from ``t`` and one clause ``n = e`` or ``d = v``: both sides recomputed
     from ``t``'s by :func:`~archytaszx.semantics.restrict.apply_clause` and compared id for id
     with ``lhs`` and ``rhs`` when stated. A multiplicity shift ``n = s - c`` (``c > 0``) holds
-    for ``s >= c``: the clause is kept with that ``fresh_domain`` and substituted into
-    phases and leg dimensions too. A premise clause whose fresh range holds every value of
-    ``clause`` does not block it. A theorem with a discard has no instance without one."""
+    for ``s >= c``: the clause is kept with that ``fresh_domain``. A premise clause whose
+    fresh range holds every value of ``clause`` does not block it. A theorem with a discard has
+    no instance without one."""
     from dataclasses import replace
 
     from archytaszx.semantics.restrict import MULTIPLICITY, Domain, _all_symbols, apply_clause
@@ -1333,9 +1333,8 @@ def subst(
         if clause.c < 0:
             clause = replace(clause, fresh_domain=Domain(lo=Fraction(-clause.c), q=1))
     try:
-        wide = clause.c < 0
-        new_l = apply_clause(t.lhs, clause, everywhere=wide)
-        new_r = apply_clause(t.rhs, clause, everywhere=wide)
+        new_l = apply_clause(t.lhs, clause)
+        new_r = apply_clause(t.rhs, clause)
     except _INDUCTION_ERRORS as exc:
         raise KernelError(f"subst raised {type(exc).__name__}: {exc}") from exc
     if not _states(t.lhs, t.rhs) and _states(new_l, new_r):
@@ -1763,9 +1762,8 @@ def instantiated(theorem: Theorem) -> tuple[Diagram, Diagram]:
     left, right = theorem.origin
     for c in theorem.domain:
         if c.substitutes:
-            wide = c.c < 0
-            left = apply_clause(left, c, everywhere=wide)
-            right = apply_clause(right, c, everywhere=wide)
+            left = apply_clause(left, c)
+            right = apply_clause(right, c)
     return left, right
 
 
@@ -3279,8 +3277,8 @@ def _with_concrete(family: str, left: Diagram, right: Diagram, clauses: Sequence
     try:
         for c in clauses:
             if c.substitutes:
-                left = apply_clause(left, c, everywhere=c.c < 0)
-                right = apply_clause(right, c, everywhere=c.c < 0)
+                left = apply_clause(left, c)
+                right = apply_clause(right, c)
     except _INDUCTION_ERRORS:
         return family
     text = ", ".join(c.text() for c in clauses)
