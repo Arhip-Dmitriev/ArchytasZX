@@ -21,6 +21,7 @@ window, or a symbolic contraction) until one settles or all decline.
 from __future__ import annotations
 
 import enum
+import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -63,7 +64,7 @@ from archytaszx.rewrite.match_hypothesis import (
 )
 from archytaszx.rewrite.rule import BuildResult, Match, Quantifiers, RewriteDomainError, Rule
 from archytaszx.rewrite.rules_library import SPIDER_FUSION
-from archytaszx.semantics.boundary import counts_at, mismatch
+from archytaszx.semantics.boundary import counts_at, first_difference, mismatch
 from archytaszx.semantics.certificate import (
     Derivation,
     DerivationKind,
@@ -3779,6 +3780,12 @@ def prove_by_induction(
         obligation.left_at_base, obligation.right_at_base, conditional=formal
     )
     if differs is not None:
+        at = first_difference(
+            left, right, obligation.index, obligation.base_value, obligation.witness
+        )
+        comparison = (
+            None if at is None else ComparisonResult(mode, False, at[1], max_abs_deviation=math.inf)
+        )
         return InductionResult(
             verdict=Verdict.REFUTED,
             index=obligation.index,
@@ -3786,6 +3793,8 @@ def prove_by_induction(
             reason=f"the two sides have different boundaries: {differs}",
             obligation=obligation,
             witness=obligation.witness,
+            comparison=comparison,
+            counterexample=None if at is None else at[0],
         )
     base_comparison = (
         None

@@ -1359,20 +1359,21 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
         )
         return _ok("induct", blocks, payload)
     refuted = None
+    boundary = result.verdict is Verdict.REFUTED and result.base is None and not result.tiers
     if result.counterexample is not None:
         point = {**dict(result.witness), result.index: result.counterexample}
         if result.counterexample_original is not None:
             point = dict(result.counterexample_original)
         refuted = _refutation(left, right, point, pinned=rr is not None)
-        if refuted is None:
+        if refuted is None and not boundary:
             blocks[0] = Text(f"{line}; not reported refuted: no Lean refutation")
-    plain = result.verdict is Verdict.REFUTED and result.counterexample is None
+    plain = boundary or (result.verdict is Verdict.REFUTED and result.counterexample is None)
     relation = "!=" if refuted is not None or plain else "?="
     blocks += _dirac_outcome(left, right, relation)
     if result.counterexample is not None:
         session.last_proof = refuted if refuted is not None else result
         session.certificate, session.certificate_witness = None, None
-        blocks.append(_disproof(refuted, "the oracle"))
+        blocks.append(_disproof(refuted, "the boundaries" if boundary else "the oracle"))
         if rr is not None and result.counterexample_original is not None:
             blocks.append(_counterexample_line(point, None))
         else:

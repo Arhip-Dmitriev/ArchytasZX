@@ -206,6 +206,38 @@ def counts_at(left: Diagram, right: Diagram, values: Mapping[str, object]) -> st
     return None
 
 
+SIZES_TRIED = 8
+"""How many values of the index :func:`first_difference` tries."""
+
+
+def first_difference(
+    left: Diagram, right: Diagram, index: str, start: int, values: Mapping[str, object]
+) -> tuple[int, str] | None:
+    """The least value of ``index`` from ``start``, of :data:`SIZES_TRIED`, at which both sides
+    instantiated at ``values`` have different boundary dimensions, with those shapes (outputs,
+    then inputs); None when there is none or ``values`` leaves a symbol free."""
+    from archytaszx.semantics.check import CheckError, instantiate
+
+    errors: tuple[type[Exception], ...] = (CheckError, *DOMAIN_ERRORS)
+    for k in range(start, start + SIZES_TRIED):
+        shapes = []
+        for side in (left, right):
+            try:
+                at = instantiate(side, {**values, index: k})
+            except errors:
+                return None
+            dims = _boundary_dims(at, (*at.boundary_outputs, *at.boundary_inputs))
+            if dims is None or not all(dim.is_concrete for dim in dims):
+                return None
+            shapes.append((len(at.boundary_outputs), tuple(dim.to_int() for dim in dims)))
+        if shapes[0] != shapes[1]:
+            (outs_l, shape_l), (outs_r, shape_r) = shapes
+            if shape_l != shape_r:
+                return k, f"shape mismatch: {shape_l} vs {shape_r}"
+            return k, f"output count mismatch: {outs_l} vs {outs_r}"
+    return None
+
+
 def mismatch(left: Diagram, right: Diagram, conditional: bool = False) -> str | None:
     """Why ``left = right`` compares different boundaries, or None: input and output counts,
     then the dimension at each position, or the ports of each dimension when a boundary port is

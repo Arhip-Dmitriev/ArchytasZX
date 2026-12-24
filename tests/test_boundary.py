@@ -155,6 +155,37 @@ def test_induct_refuses_other_boundaries(d: int, a: tuple[int, int], b: tuple[in
             assert not ok and " built no " in text
 
 
+@pytest.mark.parametrize(("d", "a", "b"), PAIRS)
+def test_induct_names_where_the_counts_differ(
+    d: int, a: tuple[int, int], b: tuple[int, int]
+) -> None:
+    """The first size at which the output counts of one tensor shape differ."""
+    x, y = _spider(d, a, boxed=True), _spider(d, b, boxed=True)
+    assert prove_by_induction(x, y).counterexample == 0
+    ok, text = _said(_session(x, y), "induct against @r")
+    assert not ok and "not reported refuted" not in text
+    assert f"counterexample: n = 0: output count mismatch: {a[1]} vs {b[1]}" in text
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "says"),
+    [
+        ("{n}", "{n+1}", "n = 0 with d = 2: shape mismatch: (2, 2) vs (2, 2, 2)"),
+        ("{n+1}", "{2^n}", "n = 2 with d = 2: shape mismatch: "),
+    ],
+)
+def test_induct_names_the_first_size_that_differs(left: str, right: str, says: str) -> None:
+    """Counts that differ at every size, and counts that agree at 0 and 1."""
+    session = Session()
+    for name, power in (("l", left), ("r", right)):
+        assert run(session, f"sum_{{k=0}}^{{d-1}} |k>^{power} |k, k>").ok
+        assert run(session, f"name {name}").ok
+    assert run(session, "load @l").ok
+    ok, text = _said(session, "induct d=2 against @r")
+    assert not ok and text.startswith("induct: refuted")
+    assert f"counterexample: {says}" in text
+
+
 @pytest.mark.parametrize("d", [2, 3])
 @pytest.mark.parametrize("change", ["1e-12 turns", "1e-10 turns", "scalar"])
 def test_nearly_equal(d: int, change: str) -> None:
