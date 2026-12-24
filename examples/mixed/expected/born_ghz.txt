@@ -5,8 +5,10 @@ Tr_env[ (1/d) sum_{k0,q1=0}^{d-1} d^{-1/2} w_{d}^{q1 (-k0)} |k0, k0, k0> ], env 
 decide: equal by doubled: doubled, symbolic_contraction: symbolic contractions agree: entries are exactly equal with d formal
 proof: of the doubled diagrams (DOUBLED)
 proof: re-checkable; certificate kernel / certificate lean
+residue check: the sides agree at random values modulo two primes for d = 2; d = 3; d = 4
 loaded dsl input
 Tr_env[ (1/d) sum_{k0=0}^{d-1} sum_{k2[i0]=0, i0=1..n}^{d-1} sum_{q1=0}^{d-1} d^{-1/2} w_{d}^{q1 (-k0)} prod_{i0=1}^{n}( [k0 = k2[i0]] ) |k0> (x)_{i0=1}^{n}( |k2[i0]> ) ], env = outputs 1, 2
 induct: proved_induction over n from 0 via symbolic_contraction: successor case closed by symbolic contraction with every symbol formal; the verdict stands and no certificate was built: at k=0: no applicable rule
 witness: d = 3
+induct: the equality of both sides as channels (of their doubled diagrams), a global phase left out
 no induction certificate was built

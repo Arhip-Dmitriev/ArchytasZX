@@ -3,11 +3,13 @@ Tr_env[ (1/sqrt(d)) sum_{k=0}^{d-1} |k, k> ], env = output 2
 decide: equal by doubled: doubled, normal_form: normal forms agree; no oracle mismatch in 4 sample(s)
 proof: of the doubled diagrams (DOUBLED)
 proof: re-checkable; certificate kernel / certificate lean
+residue check: the sides agree at random values modulo two primes for d = 2; d = 3; d = 4
 prove: proved: native: proved in 1 step(s), 1 forward and 0 backward; both halves replay and meet; no oracle mismatch in 4 sample(s)
 proof by search with the discard rules (NATIVE); certificate emits it
 emitted certificate: proof, 1 step
 lean: the doubled diagrams' equality, which is the CPMs' (docs/manual, Mixed States)
 kernel: (1/d) sum_{k0,k1=0}^{d-1} [k0 = k1] |k0, k1> = (1/d) sum_{k=0}^{d-1} |k, k> for every dimension and phase, by the normal form of symbolic sums
+  the equality of both sides as channels (of their doubled diagrams), a global phase left out
 lean: tensor-network semantics, the normal form computed by the Lean kernel
 lean: wrote partial_trace_bell.lean
 loaded dsl input
@@ -15,10 +17,12 @@ Tr_env[ (1/sqrt(d)) sum_{k=0}^{d-1} |k, k, k, k> ], env = outputs 2, 3, 4
 decide: equal by doubled: doubled, symbolic_contraction: symbolic contractions agree: entries are exactly equal with d formal
 proof: of the doubled diagrams (DOUBLED)
 proof: re-checkable; certificate kernel / certificate lean
+residue check: the sides agree at random values modulo two primes for d = 2; d = 3; d = 4
 prove: proved: native: proved in 1 step(s), 1 forward and 0 backward; both halves replay and meet; no oracle mismatch in 4 sample(s)
 proof by search with the discard rules (NATIVE); certificate emits it
 loaded dsl input
 Tr_env[ (1/sqrt(d)) sum_{k0=0}^{d-1} sum_{k1[i0]=0, i0=1..n}^{d-1} prod_{i0=1}^{n}( [k0 = k1[i0]] ) |k0, k0> (x)_{i0=1}^{n}( |k1[i0]> ) ], env = outputs 2, 3
 induct: proved_induction over n from 0 via symbolic_contraction: successor case closed by symbolic contraction with every symbol formal; the verdict stands and no certificate was built: at k=0: no applicable rule
 witness: d = 3
+induct: the equality of both sides as channels (of their doubled diagrams), a global phase left out
 no induction certificate was built

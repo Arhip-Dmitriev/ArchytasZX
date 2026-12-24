@@ -11,6 +11,7 @@ counterexample: d = 1: max abs deviation 1.0 exceeds tolerance 1e-09
 decide: equal for d >= 2 by symbolic_contraction: symbolic contractions agree: entries are exactly equal with d formal, given d >= 2
 proof: re-checkable; certificate kernel / certificate lean
 proof: assumes the dimension floor(s) d >= 2
+residue check: the sides agree at random values modulo two primes for d = 2; d = 3; d = 4
 emitted certificate: restricted proof for d >= 2, the restricted pair
 kernel: Z_{0->0}(k: k/d) = sum_{k=0}^{d-1} e^{2 pi i ((k/d))} = 0 for d >= 2, by the normal form of symbolic sums
   assumes 2 <= d
