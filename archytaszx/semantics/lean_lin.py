@@ -31,8 +31,10 @@ _LONG_RE = re.compile(r"\A((?:/--(?:(?!-/).)*-/\s*)?)def (?=D\w*[nw]_\d+ : List 
 """The chunk definition of a diagram's node or wire list, up to its name."""
 
 LIN_MIN = 512
-"""Pairs of networks with at least this many nodes together are tried by linear forms, and by
-linear forms modulo a literal dimension."""
+"""Pairs of networks with at least this many nodes together are tried by linear forms."""
+LIN_MOD_MIN = 128
+"""Pairs of networks with at least this many nodes together are tried by linear forms modulo a
+literal dimension."""
 LIN_RUN = 1024
 """Nodes or labels per checked theorem."""
 LIN_WORK = 16384
@@ -668,14 +670,15 @@ def _drop_net(decls: list[str], name: str) -> str:
 
 def lin_source(ex: _SymExport, name: str, least: int | None = None) -> str | None:
     """The proof by ``SymLin.equal_lin``, or None when the networks have fewer than ``least``
-    nodes together (`LIN_MIN` by default) or are not in reach."""
+    nodes together (`LIN_MIN` by default), those with `LIN_MOD_MIN` modulo a literal dimension
+    excepted, or are not in reach."""
     out = ex.out
     pair = (ex.a.net, ex.b.net)
     if ex.mults or ex.constraints or ex.common is not None or out.sc.opaques or out.family:
         return None
     least = LIN_MIN if least is None else least
     size = sum(len(n.nodes) for n in pair)
-    if size < least or ex.a.name == ex.b.name:
+    if size < min(least, LIN_MOD_MIN) or ex.a.name == ex.b.name:
         return None
     if len(out.dims) != 1 or any(out.labs.values()) or ex.pt[0] or ex.rules[0] is not None:
         return None
@@ -683,9 +686,11 @@ def lin_source(ex: _SymExport, name: str, least: int | None = None) -> str | Non
     k0, k1 = _exponent(ex.m0, d), _exponent(ex.m1, d)
     if k0 is None or k1 is None:
         return None
-    mod = int(d) if d.is_Integer and d > 1 and size >= LIN_MIN else 0
+    mod = int(d) if d.is_Integer and d > 1 and size >= LIN_MOD_MIN else 0
+    if size < least and not mod:
+        return None
     certs = lin_certs([ex.net(n) for n in pair], mod)
-    if certs is None:
+    if certs is None or (size < least and not certs[0].mod):
         return None
     (p0, q0, u0), (p1, q1, u1) = map(_powers, certs)
     excess = (k0 + p0 + 2 * u0 + q1) - (k1 + p1 + 2 * u1 + q0)

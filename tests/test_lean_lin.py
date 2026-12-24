@@ -206,7 +206,7 @@ def test_a_code_over_two_levels_goes_by_forms_modulo_two(
     tmp_path: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert "equal_linM" not in _export(tmp_path, 2, "steane_code/encoding", 1)
-    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+    monkeypatch.setattr(lean_lin, "LIN_MOD_MIN", 0)
     assert "equal_linM" in _export(tmp_path, 2, "steane_code/encoding", 1)
 
 
@@ -217,7 +217,7 @@ def test_a_code_over_two_levels_goes_by_forms_modulo_two(
 def test_lean_checks_forms_modulo_two_and_rejects_another_modulus(
     tmp_path: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+    monkeypatch.setattr(lean_lin, "LIN_MOD_MIN", 0)
     source = _export(tmp_path, 2, "steane_code/encoding", 1)
     ok, output = check(source, f"{tmp_path}/good.lean")
     assert ok, output
@@ -229,19 +229,16 @@ def test_lean_checks_forms_modulo_two_and_rejects_another_modulus(
 def test_a_code_with_labels_fixed_by_several_spiders(
     tmp_path: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert "mkCertC" not in _export(tmp_path, 2, "quantum_hamming_family/encoding", 4)
-    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
     assert "mkCertC 2 " in _export(tmp_path, 2, "quantum_hamming_family/encoding", 4)
+    monkeypatch.setattr(lean_lin, "LIN_MOD_MIN", 131)
+    assert "mkCertC" not in _export(tmp_path, 2, "quantum_hamming_family/encoding", 4)
 
 
 @pytest.mark.skipif(
     not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
     reason="the ArchytasZX Lean project has no Mathlib",
 )
-def test_lean_checks_combined_labels_and_rejects_a_wrong_combination(
-    tmp_path: object, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(lean_lin, "LIN_MIN", 0)
+def test_lean_checks_combined_labels_and_rejects_a_wrong_combination(tmp_path: object) -> None:
     source = _export(tmp_path, 2, "quantum_hamming_family/encoding", 4)
     ok, output = check(source, f"{tmp_path}/good.lean")
     assert ok, output
