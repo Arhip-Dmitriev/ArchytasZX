@@ -72,6 +72,7 @@ from archytaszx.algebra.branch import (
     powsimp,
     replaced,
     retaken,
+    settle_sums,
 )
 from archytaszx.algebra.dimension import Dim, DimensionError
 from archytaszx.algebra.phase import Phase
@@ -242,14 +243,21 @@ def _normalize(expr: sp.Expr) -> sp.Expr:
 
     Before any of that: an expression containing an ``sp.Float`` atom anywhere in its
     tree (not just at the top level) is rejected outright, since this module tracks
-    scalars exactly, never approximately.
+    scalars exactly, never approximately. Sums under nested roots are written out
+    (:func:`archytaszx.algebra.branch.settle_sums`).
     """
     hit = _NORMALIZED.get(expr)
     if hit is not None:
         return hit
     if _has_outside_flat(expr, sp.Float):
         raise ScalarGrammarError(f"Scalar requires an exact expression, got a float in {expr!r}")
-    normalized = _rename_indices(_powsimp(_expand(cyclotomic_trig(expr))))
+    settled = expr
+    if _has_outside_flat(expr, sp.Sum):
+        try:
+            settled = settle_sums(expr)
+        except UnsettledBranch as exc:
+            raise ScalarGrammarError(str(exc)) from exc
+    normalized = _rename_indices(_powsimp(_expand(cyclotomic_trig(settled))))
     _check_scalar_domain(normalized)
     if len(_NORMALIZED) >= _MEMO_CAP:
         _NORMALIZED.clear()

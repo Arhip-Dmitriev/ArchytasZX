@@ -28,7 +28,8 @@ from archytaszx.diagram.mixed import double
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.kernel import Theorem, lean
-from archytaszx.semantics.lean_refute import _close_scalar
+from archytaszx.semantics.lean_chainnode import export_chain_node
+from archytaszx.semantics.lean_refute import _close_scalar, _close_weights
 
 Q = cmath.sqrt
 CASES = [
@@ -288,3 +289,67 @@ def test_a_refutation_keeps_the_diagram_scalar() -> None:
     want = diagram.scalar.to_complex()
     _close_scalar(diagram)
     assert abs(diagram.scalar.to_complex() - want) < 1e-12
+
+
+def test_a_refutation_keeps_a_weight() -> None:
+    text = "1/(exp(-2*pi*I/3)+(-1+I)^(1/2)*exp(-2*pi*I/3)/(-1-I)^(1/2))"
+    diagram = parse_dsl(f"a = Z(0 -> 1, literal 2) weight{{1: {text}}}")
+
+    def weight() -> complex:
+        (node,) = diagram.nodes.values()
+        assert node.phase is not None
+        return node.phase.weights()[1].to_complex()
+
+    want = weight()
+    _close_weights(diagram)
+    assert abs(weight() - want) < 1e-12
+
+
+UNLIKE_ONE = "I/(1+(-1-I)^(1/2)*(1+I)^(1/2))"
+"""(-1 + 2i)/5, which sympy.simplify takes to 1."""
+
+START = """dim d
+count n
+a = Z(1 -> 1, d)
+b = Z(1 -> 1, d)
+repeat n as c: a, b
+chain c: b.out0 -> b.in0
+inputs b.in0, a.in0
+outputs a.out0, b.out0
+scalar """
+
+GOAL = """dim d
+count n
+a = Z(1 -> 1, d)
+b = Z(1 -> 1, d)
+repeat n as c: b
+inputs a.in0, b.in0
+outputs b.out0, a.out0
+scalar """
+
+
+def test_the_chain_node_theorem_needs_scalar_one() -> None:
+    one = "(1+I)^(1/2)*(1-I)^(1/2)/2^(1/2)"
+    assert export_chain_node(parse_dsl(START + one), parse_dsl(GOAL + one)) is not None
+    assert export_chain_node(parse_dsl(START + UNLIKE_ONE), parse_dsl(GOAL + UNLIKE_ONE)) is None
+
+
+def test_a_nested_root_of_a_sum() -> None:
+    k = sp.Symbol("_k0", integer=True, nonnegative=True)
+    turn = sp.exp(2 * sp.pi * sp.I * k / 3)
+
+    def nested(total: sp.Expr) -> sp.Expr:
+        inner = sp.Pow(total, sp.Rational(3, 2), evaluate=False)
+        return sp.Pow(inner, sp.Rational(1, 2), evaluate=False)
+
+    for tiny in (0, sp.I / 10**12, -sp.I / 10**12, sp.I):
+        total = sp.Sum(turn - 1 + tiny, (k, 0, 3))
+        found = Scalar(nested(total))
+        want = cmath.sqrt(value(total.doit()) ** 1.5)
+        assert abs(found.to_complex() - want) < 1e-9
+        assert abs(found.conjugate().to_complex() - want.conjugate()) < 1e-9
+    d = sp.Symbol("d", integer=True, positive=True)
+    for total in (sp.Sum(-turn, (k, 0, d - 1)), sp.Sum(turn - 1, (k, 0, 5000))):
+        with pytest.raises(ScalarGrammarError, match="is not settled"):
+            Scalar(nested(total))
+        Scalar(sp.sqrt(total))

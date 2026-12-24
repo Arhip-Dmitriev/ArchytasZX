@@ -357,7 +357,37 @@ def _summed(value: sp.Expr) -> sp.Expr:
             if not (low.is_Integer and high.is_Integer):
                 return value
             terms *= max(int(high - low) + 1, 1)
-    return cast(sp.Expr, value.doit()) if 1 < terms <= _MAX_TERMS else value
+    return cast(sp.Expr, value.doit()) if value.has(sp.Sum) and terms <= _MAX_TERMS else value
+
+
+def settle_sums(expr: sp.Expr) -> sp.Expr:
+    """``expr`` with the sums in ``b`` of each ``(... b^e ...)^f`` written out as numbers, ``f``
+    not an integer and ``e`` neither an integer nor in ``(-1, 1)``; raises
+    :class:`UnsettledBranch` for a sum there with a free symbol or more than
+    :data:`_MAX_TERMS` terms."""
+    if not expr.args or not expr.has(sp.Sum):
+        return expr
+
+    def factor(node: sp.Expr) -> sp.Expr:
+        if node.is_Mul:
+            return cast(sp.Expr, node.func(*(factor(a) for a in node.args)))
+        if not node.is_Pow or _principal(node.base, node.exp) or not node.base.has(sp.Sum):
+            return settle_sums(node)
+        base = factor(node.base)
+        if not (node.exp.is_Rational and abs(node.exp) < 1):
+            base = _summed(base)
+            if base.has(sp.Sum):
+                raise UnsettledBranch(
+                    f"a root of {node} is not settled: a sum there needs constant terms, at most "
+                    f"{_MAX_TERMS} of them"
+                )
+        return cast(sp.Expr, sp.Pow(base, node.exp, evaluate=base != node.base))
+
+    if expr.is_Pow and not _principal(expr.base, expr.exp):
+        base = factor(expr.base)
+        return expr if base == expr.base else cast(sp.Expr, sp.Pow(base, expr.exp))
+    args = tuple(settle_sums(a) if isinstance(a, sp.Expr) else a for a in expr.args)
+    return expr if args == expr.args else cast(sp.Expr, expr.func(*args))
 
 
 def _on_negative_axis(base: sp.Expr) -> bool | None:
