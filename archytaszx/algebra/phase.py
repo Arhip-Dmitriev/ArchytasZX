@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Union, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 
 if TYPE_CHECKING:
@@ -153,9 +154,9 @@ def _real_turns(expr: sp.Expr) -> sp.Expr:
             return expr
     real, imaginary = sp.expand_complex(expr).as_real_imag()
     if imaginary != 0:
-        imaginary = sp.simplify(imaginary)
+        imaginary = simplify(imaginary)
     if imaginary == 0:
-        return cast(sp.Expr, sp.simplify(real))
+        return cast(sp.Expr, simplify(real))
     if _shown_nonzero(imaginary):
         raise refusal
     return expr

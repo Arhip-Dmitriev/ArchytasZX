@@ -84,6 +84,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx import trace as _trace
 from archytaszx.algebra import numfield
 from archytaszx.algebra.algebraic import NotAlgebraicError
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import free_mult_symbols, index_symbols
@@ -1208,7 +1209,7 @@ def periodic(start: Diagram, goal: Diagram, index: str, bases: Sequence[Theorem]
         raise KernelError(f"periodic: {exc}") from exc
     except _INDUCTION_ERRORS as exc:
         raise KernelError(f"rebuilding a base raised {type(exc).__name__}: {exc}") from exc
-    if sp.simplify(ratios[0] - ratios[1]) != 0:
+    if simplify(ratios[0] - ratios[1]) != 0:
         raise KernelError(f"periodic: the sides scale by {ratios[0]} and {ratios[1]}")
     data: dict[str, object] = {"index": index, "step": step, "ratio": ratios[0]}
     assumptions = _merge(*(b.assumptions for b in bases))

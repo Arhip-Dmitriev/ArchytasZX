@@ -51,6 +51,7 @@ from typing import cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.scalar import Scalar, ScalarGrammarError, poly_coeffs
 from archytaszx.diagram.bangbox import (
     BangBoxGrammarError,
@@ -936,7 +937,7 @@ def _vanishes_on_ranges(restriction: Restriction, expr: sp.Expr) -> str | None:
                 if part == 0:
                     continue
                 resolved = _without_abs(sp.sympify(part), domains)
-                if resolved is None or sp.simplify(resolved) != 0:
+                if resolved is None or simplify(resolved) != 0:
                     return None
     except (NotImplementedError, TypeError, ValueError, sp.PolynomialError):
         return None
@@ -1043,7 +1044,7 @@ def _ranges_point(restriction: Restriction, expr: sp.Expr) -> dict[str, sp.Ratio
         for chosen in itertools.product(*choices):
             point = dict(zip(names, chosen, strict=True))
             for coeff in coeffs:
-                if sp.simplify(sp.sympify(coeff).xreplace(point)) != 0:
+                if simplify(sp.sympify(coeff).xreplace(point)) != 0:
                     return {str(x): v for x, v in point.items()}
     except (NotImplementedError, TypeError, ValueError, sp.PolynomialError):
         return None

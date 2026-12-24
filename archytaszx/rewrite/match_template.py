@@ -53,6 +53,7 @@ from typing import cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
@@ -211,9 +212,9 @@ def _vector(value: object) -> PhaseVector:
 
 def _congruent(a: sp.Expr, b: sp.Expr, dim: Dim) -> bool:
     if dim.is_concrete:
-        diff = sp.simplify(a - b)
+        diff = simplify(a - b)
         return bool(diff.is_Integer and int(diff) % dim.to_int() == 0)
-    return bool(sp.simplify(a - b) == 0)
+    return bool(simplify(a - b) == 0)
 
 
 def k_vector(j: sp.Expr | int, dim: Dim) -> PhaseVector | None:
@@ -267,7 +268,7 @@ def kj_index(phase: PhaseVector | None, dim: Dim) -> sp.Expr | None:
     if phase.entries() or phase.rule is None:
         return None
     turns = phase.rule.to_sympy_turns()
-    j = sp.simplify(turns * dim.to_sympy() / INDEX)
+    j = simplify(turns * dim.to_sympy() / INDEX)
     if INDEX in j.free_symbols or not (j.is_integer or j.is_Integer):
         return None
     return j if k_vector(j, dim) == phase else None
@@ -300,7 +301,7 @@ def _same_entry(left: PhaseVector, right: PhaseVector, k: int, weighted: bool) -
             return True
         if ta.is_Rational and tb.is_Rational:
             return False
-        return sp.simplify(ta - tb).is_integer is True
+        return simplify(ta - tb).is_integer is True
     ca, cb = left.coefficient(k), right.coefficient(k)
     if ca == cb:
         return True
@@ -312,7 +313,7 @@ def _same_entry(left: PhaseVector, right: PhaseVector, k: int, weighted: bool) -
             return with_sqrt2(*constant(a)) == with_sqrt2(*constant(b))
         except PathSumUnsupported:
             pass
-    return bool(sp.simplify(a - b) == 0)
+    return bool(simplify(a - b) == 0)
 
 
 @dataclass(frozen=True)

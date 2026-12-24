@@ -76,6 +76,7 @@ import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx import trace as _trace
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import DimensionError
 from archytaszx.algebra.pathsum import PathSumError
 from archytaszx.algebra.scalar import Scalar
@@ -3518,7 +3519,7 @@ def _decide_periodic(
         ratios = [scaling(side, index, step) for side in (left, right)]
     except PeriodicError as exc:
         return str(exc)
-    if sp.simplify(ratios[0] - ratios[1]) != 0:
+    if simplify(ratios[0] - ratios[1]) != 0:
         return (
             f"the two sides scale by {ratios[0]} and {ratios[1]} from {index} to {index} + {step}"
         )

@@ -46,7 +46,6 @@ layer, where :class:`~archytaszx.semantics.check.EqualityMode` now carries it, n
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import itertools
 import math
@@ -65,6 +64,7 @@ from sympy.polys.polyutils import (  # type: ignore[import-untyped]
     dict_from_expr,
 )
 
+from archytaszx.algebra.branch import powsimp
 from archytaszx.algebra.dimension import Dim, DimensionError
 from archytaszx.algebra.phase import Phase
 
@@ -222,11 +222,9 @@ def _normalize(expr: sp.Expr) -> sp.Expr:
 
     Three steps, in this order: ``sympy.expand`` distributes products over sums (folding
     concrete rational and Gaussian-rational arithmetic along the way), then
-    ``sympy.powsimp(..., force=True)`` recombines products of same-base exponentials
-    (e.g. ``exp(a) * exp(b) -> exp(a + b)``) into one canonical exponential term. Both
-    steps are exact identities for complex exponentials (``e^a * e^b = e^{a+b}`` holds
-    unconditionally, with no branch-cut subtlety, since ``exp`` is entire) -- this is
-    not the kind of number-theoretic reasoning about a symbolic ``d`` that
+    :func:`archytaszx.algebra.branch.powsimp` recombines products of same-base exponentials
+    (e.g. ``exp(a) * exp(b) -> exp(a + b)``) and of powers of one exponent, on the principal
+    branch. This is not the kind of number-theoretic reasoning about a symbolic ``d`` that
     :meth:`Scalar.simplify` performs. Finally :func:`_rename_indices` gives every bound
     summation index a name fixed by its binder depth, so two scalars differing only in a
     bound name are the same object here.
@@ -367,17 +365,11 @@ def _expand(expr: sp.Expr) -> sp.Expr:
     return cast(sp.Expr, sp.expand(expr))
 
 
-@functools.lru_cache(maxsize=1 << 16)
-def _powsimp_term(term: sp.Expr) -> sp.Expr:
-    """``sympy.powsimp(term, force=True)``."""
-    return cast(sp.Expr, sp.powsimp(term, force=True))
-
-
 def _powsimp(expr: sp.Expr) -> sp.Expr:
-    """``sympy.powsimp(expr, force=True)``, term by term over a sum."""
+    """:func:`branch.powsimp` of ``expr``, term by term over a sum."""
     if expr.is_Add:
-        return cast(sp.Expr, sp.Add(*(_powsimp_term(t) for t in expr.args)))
-    return _powsimp_term(expr)
+        return cast(sp.Expr, sp.Add(*(powsimp(t) for t in expr.args)))
+    return powsimp(expr)
 
 
 def _outside_flat(expr: sp.Expr, test: Callable[[sp.Expr], bool]) -> bool:
@@ -1415,7 +1407,7 @@ def _expand_delta(
             characters = sp.Add(
                 *(sp.exp(2 * sp.pi * sp.I * j * sp.expand(frequency) / m) for j in range(m))
             )
-            expanded = sp.expand(sp.powsimp(sp.expand(weight * characters / m), force=True))
+            expanded = sp.expand(powsimp(sp.expand(weight * characters / m)))
             closed = sp.Add(
                 *(
                     _reduce_term(cast(sp.Expr, piece), limits, ranges)[0]
@@ -1448,7 +1440,7 @@ def _radix_step(term: sp.Expr, limits: list[_Limit]) -> tuple[sp.Expr, list[_Lim
             if size_b.is_Integer or a in size_b.free_symbols or b in size_a.free_symbols:
                 continue
             u = _fresh_index(whole)
-            merged = sp.powsimp(sp.expand(term.xreplace({b: u - a * size_b})), force=True)
+            merged = powsimp(sp.expand(term.xreplace({b: u - a * size_b})))
             if a in merged.free_symbols:
                 continue
             rest = [limit for k, limit in enumerate(limits) if k not in (i, j)]
@@ -1925,7 +1917,7 @@ def _case_step(
             case_term = cast(sp.Expr, term.xreplace({symbol: value}))
             case_limits = [(v, lo, sp.expand(up.xreplace({symbol: value}))) for v, lo, up in limits]
             case_ranges = {v: sp.expand(r.xreplace({symbol: value})) for v, r in ranges.items()}
-            body = sp.expand(sp.powsimp(sp.expand(case_term), force=True))
+            body = sp.expand(powsimp(sp.expand(case_term)))
             reduced = []
             for piece in sp.Add.make_args(body):
                 closed, changed = _reduce_term(cast(sp.Expr, piece), case_limits, case_ranges)
@@ -2324,7 +2316,7 @@ def _reduce_term_once(
     if step is None:
         return cast(sp.Expr, sp.Sum(term, *limits)), False
     closed, remaining = step
-    body = sp.expand(sp.powsimp(sp.expand(closed), force=True))
+    body = sp.expand(powsimp(sp.expand(closed)))
     pieces = [
         _reduce_term(cast(sp.Expr, piece), remaining, ranges)[0] for piece in sp.Add.make_args(body)
     ]
@@ -2338,7 +2330,7 @@ def _close_sum(node: sp.Sum, ranges: Mapping[sp.Symbol, sp.Expr]) -> sp.Expr | N
     """Close what the identities reach of one Sum node, else enumerate one concrete index when
     enumeration is on."""
     limits: list[_Limit] = list(node.limits)
-    body = sp.expand(sp.powsimp(sp.expand(node.function), force=True))
+    body = sp.expand(powsimp(sp.expand(node.function)))
     pieces: list[sp.Expr] = []
     changed = False
     for term in sp.Add.make_args(body):

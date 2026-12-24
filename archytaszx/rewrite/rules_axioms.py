@@ -33,6 +33,7 @@ from dataclasses import replace
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
@@ -165,7 +166,7 @@ def _shifted_vector(pv: PhaseVector | None, j: int, dim: Dim) -> PhaseVector | N
     r = dim.to_int()
     values = coefficients(pv, dim)
     pivot = values[(-j) % r]
-    if pivot.is_zero or sp.simplify(pivot.to_sympy()) == 0:
+    if pivot.is_zero or simplify(pivot.to_sympy()) == 0:
         raise RewriteDomainError("k_j(a) needs a_{-j} != 0")
     inverse = pivot**-1
     out = [values[(k - j) % r] * inverse for k in range(r)]
@@ -191,7 +192,7 @@ def _coefficient(pv: object, index: int, dim: Dim) -> Scalar:
 
 
 def _nonzero(value: Scalar) -> bool:
-    return not value.is_zero and sp.simplify(value.to_sympy()) != 0
+    return not value.is_zero and simplify(value.to_sympy()) != 0
 
 
 # -- parameters ----------------------------------------------------------------------------
@@ -209,15 +210,14 @@ class LastEntry(Param):
         r = dim.to_int()
         values = coefficients(phase, dim)
         if any(
-            not values[k].is_zero and sp.simplify(values[k].to_sympy()) != 0
-            for k in range(1, r - 1)
+            not values[k].is_zero and simplify(values[k].to_sympy()) != 0 for k in range(1, r - 1)
         ):
             return None
         x = values[r - 1]
         if self.name in bindings:
             known = bindings[self.name]
             assert isinstance(known, Scalar)
-            return bindings if sp.simplify(known.to_sympy() - x.to_sympy()) == 0 else None
+            return bindings if simplify(known.to_sympy() - x.to_sympy()) == 0 else None
         return {**bindings, self.name: x}
 
     def build(self, dim: Dim, bindings: Bindings) -> PhaseVector | None:
@@ -3492,7 +3492,7 @@ def _zero(expr: sp.Expr) -> bool:
                 return False
         except (TypeError, ValueError, ArithmeticError):
             pass
-    return bool(sp.simplify(expr) == 0)
+    return bool(simplify(expr) == 0)
 
 
 def _single_entry_splits(dim: Dim, b: Bindings) -> list[Bindings]:
@@ -3504,7 +3504,7 @@ def _single_entry_splits(dim: Dim, b: Bindings) -> list[Bindings]:
         return _swapped_default(dim, b)
     d = dim.to_int()
     coef = {k: c.coefficient(k) for k in range(1, d)}
-    ks = [k for k in range(1, d) if sp.simplify(coef[k].to_sympy() - 1) != 0]
+    ks = [k for k in range(1, d) if simplify(coef[k].to_sympy() - 1) != 0]
     out: list[Bindings] = _swapped_default(dim, b)
     if len(ks) < 2:
         return out
@@ -3582,7 +3582,7 @@ class UnitIndex(Param):
             return None
         r = dim.to_int()
         values = coefficients(phase, dim)
-        ones = [k for k in range(1, r) if sp.simplify(values[k].to_sympy() - 1) == 0]
+        ones = [k for k in range(1, r) if simplify(values[k].to_sympy() - 1) == 0]
         zeros = [k for k in range(1, r) if values[k].is_zero]
         if len(zeros) + len(ones) != r - 1 or len(ones) > 1:
             return None
@@ -3635,8 +3635,7 @@ def _zv_converse_left(r: int) -> Template:
 def _constant(dim: Dim, b: Bindings) -> bool:
     values = coefficients(_vec(b["c"]), dim)
     return all(
-        sp.simplify(values[k].to_sympy() - values[1].to_sympy()) == 0
-        for k in range(1, dim.to_int())
+        simplify(values[k].to_sympy() - values[1].to_sympy()) == 0 for k in range(1, dim.to_int())
     )
 
 
@@ -3804,15 +3803,15 @@ def _phase_of_weight(value: Scalar) -> Phase:
     """The phase t with ``value = e^{2 pi i t}``: read off ``exp(2 pi i t)``, else t rational."""
     expr = value.to_sympy()
     if isinstance(expr, sp.exp):
-        turns = sp.simplify(expr.args[0] / (2 * sp.pi * sp.I))
+        turns = simplify(expr.args[0] / (2 * sp.pi * sp.I))
         if turns.is_real:
             return Phase(turns)
-    if sp.simplify(sp.Abs(expr) - 1) != 0:
+    if simplify(sp.Abs(expr) - 1) != 0:
         raise RewriteDomainError(f"{value} is not a unit complex number")
     turns = exact(sp.arg(expr) / (2 * sp.pi))
     if not turns.is_Rational:
         raise RewriteDomainError(f"{value} is not a rational root of unity")
-    if sp.simplify(sp.exp(2 * sp.pi * sp.I * turns) - expr) != 0:
+    if simplify(sp.exp(2 * sp.pi * sp.I * turns) - expr) != 0:
         raise RewriteDomainError(f"{value} is not e^(2 pi i {turns})")
     return Phase(turns)
 

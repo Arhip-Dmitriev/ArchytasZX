@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.diagram.bangbox import Mult
 from archytaszx.diagram.graph import Diagram
 
@@ -78,14 +79,14 @@ def shift_ratio(diagram: Diagram, index: str, step: int) -> sp.Expr:
         return sp.Integer(1)
     shifted = scalar.xreplace({symbol: symbol + step})
     for point in range(6):
-        at = sp.simplify(scalar.xreplace({symbol: point}))
+        at = simplify(scalar.xreplace({symbol: point}))
         if at != 0:
-            ratio = sp.simplify(shifted.xreplace({symbol: point}) / at)
+            ratio = simplify(shifted.xreplace({symbol: point}) / at)
             break
     else:
         raise PeriodicError("the scalar vanishes at index 0 .. 5")
     gap = sp.expand(shifted - ratio * scalar, power_exp=True, power_base=True)
-    if sp.simplify(gap) != 0:
+    if simplify(gap) != 0:
         raise PeriodicError(f"the scalar at {index} + {step} is not a constant times the scalar")
     return ratio
 
@@ -101,4 +102,4 @@ def scaling(diagram: Diagram, index: str, step: int) -> sp.Expr:
     period, c = found
     if step % period:
         raise PeriodicError(f"{step} is not a multiple of the chain's period {period}")
-    return sp.simplify(ratio * c ** (step // period))
+    return simplify(ratio * c ** (step // period))

@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp, simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.algebra.scalar import Scalar, ScalarBudgetError
@@ -2390,9 +2391,7 @@ def _phase_symbols(diagram: Diagram) -> frozenset[str]:
 def _mapped_phase(phase: PhaseVector, name: str, value: sp.Expr) -> PhaseVector:
     """``phase`` with ``name`` replaced by ``value``, each turns expression expanded and its
     powers combined."""
-    return _phase_map(
-        phase.substitute({name: value}), lambda e: sp.powsimp(sp.expand(e), force=True)
-    )
+    return _phase_map(phase.substitute({name: value}), lambda e: powsimp(sp.expand(e)))
 
 
 def _phase_map(moved: PhaseVector, f: Callable[[sp.Expr], sp.Expr]) -> PhaseVector:
@@ -2530,17 +2529,15 @@ def parameter_value(
             slope = sp.expand(moved.diff(fresh))
             if slope == 0 or fresh in slope.free_symbols:
                 return None
-            solved = sp.powsimp(
-                sp.expand(sp.simplify((target - moved.xreplace({fresh: 0})) / slope)), force=True
-            )
+            solved = powsimp(sp.expand(simplify((target - moved.xreplace({fresh: 0})) / slope)))
             names = {str(s) for s in solved.free_symbols}
             if names & avoid or solved.free_symbols & {INDEX, INDEX2}:
                 return None
             if found is None:
                 found = solved
-            elif sp.simplify(found - solved) != 0:
+            elif simplify(found - solved) != 0:
                 return None
-    if found is None or sp.simplify(found - a) == 0 or not found.is_real:
+    if found is None or simplify(found - a) == 0 or not found.is_real:
         return None
     return found
 
@@ -3078,10 +3075,10 @@ def _w_body(
     ratios: list[sp.Expr] = []
     for j in range(dim.to_int()):
         values = [j if i == 0 else 0 for i in range(len(outs))] + [j]
-        ratios.append(sp.simplify(entry.xreplace(dict(zip(axes, values, strict=True)))))
+        ratios.append(simplify(entry.xreplace(dict(zip(axes, values, strict=True)))))
     if ratios[0] == 0:
         return None
-    weights = {j: Scalar(sp.simplify(ratios[j] / ratios[0])) for j in range(1, len(ratios))}
+    weights = {j: Scalar(simplify(ratios[j] / ratios[0])) for j in range(1, len(ratios))}
     weights = {j: w for j, w in weights.items() if w != Scalar.one()}
     candidate = _w_with_weights(dim, len(outs), weights, Scalar(ratios[0]))
     try:

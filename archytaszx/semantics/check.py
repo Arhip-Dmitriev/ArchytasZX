@@ -72,6 +72,7 @@ from typing import TypeAlias, cast
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.scalar import (
@@ -1068,7 +1069,7 @@ def _real_nonnegative_uw(x: sp.Expr) -> bool:
         bound = exact(sp.expand(bound))
         if (
             bound.free_symbols <= {u}
-            and not sp.simplify(bound.subs(u, 1)) < 0
+            and not simplify(bound.subs(u, 1)) < 0
             and sp.solveset(bound < 0, u, sp.Interval(1, sp.oo)) is sp.S.EmptySet
         ):
             return True
@@ -1089,11 +1090,11 @@ def _shifted_nonnegative(product: sp.Expr, u: sp.Symbol, w: sp.Symbol, period: i
             return False
         for c in coefficients:
             v = complex(sp.N(c, 50))
-            if v.imag and sp.simplify(sp.im(sp.expand_complex(c))) != 0:
+            if v.imag and simplify(sp.im(sp.expand_complex(c))) != 0:
                 return False
             if v.real < -1e-30:
                 return False
-            if v.real < 1e-30 and sp.simplify(sp.expand_complex(c)) != 0:
+            if v.real < 1e-30 and simplify(sp.expand_complex(c)) != 0:
                 return False
     return True
 
@@ -1153,7 +1154,7 @@ def _lower_bound(x: sp.Expr) -> sp.Expr | None:
         if sup is None:
             return None
         bound -= sup
-    return sp.simplify(bound)
+    return simplify(bound)
 
 
 def _case_index(expr: sp.Expr, ranges: Mapping[str, Dim]) -> tuple[sp.Symbol, int] | None:

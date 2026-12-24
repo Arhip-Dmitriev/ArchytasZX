@@ -45,6 +45,7 @@ from typing import Any, TypeAlias, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp, simplify, split_bases
 from archytaszx.algebra.dimension import Dim, DimSubstituteValue, DimSymbolKey, format_count
 from archytaszx.algebra.phase import INDEX, PairPhase, PhaseVector
 from archytaszx.algebra.scalar import (
@@ -1437,7 +1438,7 @@ def _closed_product(expr: sp.Expr, count: sp.Expr) -> sp.Expr | None:
     ``count``, exponentials and powers of constant bases through a closed sum of their
     exponents, anything else through sympy's product; None when one stays unevaluated."""
     out: sp.Expr = sp.Integer(1)
-    for factor in sp.Mul.make_args(sp.powsimp(sp.expand_power_base(expr, force=True))):
+    for factor in sp.Mul.make_args(powsimp(split_bases(expr))):
         if _COPY not in factor.free_symbols:
             out = out * sp.Pow(factor, count)
             continue
@@ -1503,7 +1504,7 @@ def _carries_copy(entry: sp.Expr, p: sp.Symbol, q: sp.Symbol, dim: Dim, max_step
     """Whether ``entry`` is ``delta(p - q)`` times ``entry`` at ``p = q``."""
     modulus = dim.to_sympy()
     for arg in sp.Mul.make_args(entry):
-        if isinstance(arg, ModDelta) and sp.simplify(arg.args[1] - modulus) == 0:
+        if isinstance(arg, ModDelta) and simplify(arg.args[1] - modulus) == 0:
             gap = sp.expand(arg.args[0])
             if sp.expand(gap - (p - q)) == 0 or sp.expand(gap + (p - q)) == 0:
                 return True
@@ -1592,7 +1593,7 @@ def chain_period(diagram: Diagram, box_id: BangBoxId, max_steps: int = 64) -> tu
     transfer = sp.Matrix(
         size,
         size,
-        lambda i, j: sp.simplify(
+        lambda i, j: simplify(
             entry.xreplace(
                 {
                     **{axis_of[p]: v for p, v in zip(outs, values[i], strict=True)},
@@ -2847,7 +2848,7 @@ def _parity_pair(expr: sp.Expr) -> sp.Expr:
     if not isinstance(expr, sp.Add) or len(expr.args) != 2:
         return expr
     first, second = expr.args
-    ratio = sp.powsimp(second / first, force=True)
+    ratio = powsimp(second / first)
     if not isinstance(ratio, sp.exp):
         return expr
     turns = sp.expand(ratio.args[0] / (sp.I * sp.pi))
