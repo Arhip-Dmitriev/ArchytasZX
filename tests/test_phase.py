@@ -20,11 +20,17 @@ import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import (
+    INDEX,
+    INDEX2,
+    PairPhase,
     Phase,
     PhaseDomainError,
     PhaseGrammarError,
+    PhaseRealError,
     PhaseVector,
 )
+from archytaszx.diagram.graph import NodeId
+from archytaszx.repl.parser import ParseDomainError, parse_dsl
 
 
 class TestPhaseConstruction:
@@ -370,3 +376,52 @@ class TestPhaseVectorEqualityAndHashing:
         pv1 = PhaseVector(Dim.concrete(3), {})
         pv2 = PhaseVector(Dim.concrete(4), {})
         assert pv1 != pv2
+
+
+class TestRealPhases:
+    @pytest.mark.parametrize(
+        "turns",
+        ["(-1)^(1/3)", "(-8)^(1/3)", "sqrt(-2)", "exp(I*pi/3)", "I*x", "(-1)^(1/3)*x", "(-1)^pi"],
+    )
+    def test_listing_of_a_non_real_phase_names_the_node(self, turns: str) -> None:
+        with pytest.raises(ParseDomainError, match="node a: phase .* is not real"):
+            parse_dsl(f"a = Z(0 -> 1, 2) phase {{1: {turns}}}\noutputs a.out0")
+
+    @pytest.mark.parametrize(
+        "turns, same",
+        [
+            ("(-1)^(1/3) + (-1)^(-1/3)", "0"),
+            ("(1+I)*(1-I)/8", "1/4"),
+            ("exp(I*pi/3) + exp(-I*pi/3)", "0"),
+            ("(x+I)*(x-I)", "x^2"),
+        ],
+    )
+    def test_real_phase_written_with_complex_numbers(self, turns: str, same: str) -> None:
+        phases = [
+            parse_dsl(f"a = Z(0 -> 1, 2) phase {{1: {t}}}\noutputs a.out0").nodes[NodeId(0)].phase
+            for t in (turns, same)
+        ]
+        assert phases[0] == phases[1]
+
+    def test_non_real_rule_is_refused(self) -> None:
+        for dim in ("literal 4", "4", "d"):
+            with pytest.raises(ParseDomainError, match="is not real"):
+                parse_dsl(f"a = Z(0 -> 1, {dim}) phase {{k: (-1)^(k/3)}}\noutputs a.out0")
+
+    def test_value_that_makes_a_phase_non_real(self) -> None:
+        diagram = parse_dsl("a = Z(0 -> 1, 2) phase {1: sqrt(x)}\noutputs a.out0")
+        assert diagram.substitute({"x": 4}).nodes
+        with pytest.raises(PhaseRealError, match="node n0: phase I is not real"):
+            diagram.substitute({"x": -1})
+
+    def test_constructors(self) -> None:
+        with pytest.raises(PhaseRealError):
+            Phase(sp.acos(2))
+        with pytest.raises(PhaseRealError):
+            Phase(sp.root(-1, 3))
+        with pytest.raises(PhaseRealError):
+            Phase(sp.Symbol("x", real=True) / 2).substitute({"x": sp.I})
+        with pytest.raises(PhaseRealError):
+            PairPhase(
+                Dim.concrete(3), Dim.concrete(3), Phase((-1) ** (INDEX * INDEX2 / sp.Integer(3)))
+            )

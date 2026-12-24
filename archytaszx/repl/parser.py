@@ -55,7 +55,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx import trace as _trace
 from archytaszx.algebra.dimension import Dim, DimensionDomainError, DimensionError, format_count
-from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, Phase, PhaseVector
+from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, Phase, PhaseRealError, PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import BangBoxError, Mult, abstract_port_count
 from archytaszx.diagram.generators import (
@@ -934,11 +934,16 @@ def _phase_expr(node: _Expr, table: Mapping[str, sp.Symbol]) -> sp.Expr:
     return _check_finite(_sympy_of(node, resolve), "phase")
 
 
+class _NotReal(ParseDomainError):
+    """A parsed phase that is certainly not real."""
+
+
 def _phase_value(expr: sp.Expr) -> Phase:
     _check_terms(expr, "phase")
-    if expr.has(sp.I):
-        raise ParseDomainError(f"phase {expr} is not real")
-    return Phase(expr)
+    try:
+        return Phase(expr)
+    except PhaseRealError as exc:
+        raise _NotReal(str(exc)) from exc
 
 
 def _phase_of(node: _Expr, table: Mapping[str, sp.Symbol]) -> Phase:
@@ -1201,20 +1206,49 @@ def _pair_phase_of(draft: _NodeDraft, table: Mapping[str, sp.Symbol]) -> PairPha
     return PairPhase(legs[0], legs[1], turns)
 
 
+@contextlib.contextmanager
+def _at_node(name: str) -> Iterator[None]:
+    """Non-real phase errors raised inside, prefixed with the node ``name``."""
+    try:
+        yield
+    except (_NotReal, PhaseRealError) as exc:
+        raise ParseDomainError(f"node {name}: {exc}") from exc
+
+
 def _set_phases(
-    diagram: Diagram, drafts: Mapping[int, _NodeDraft], table: Mapping[str, sp.Symbol]
+    diagram: Diagram,
+    drafts: Mapping[int, _NodeDraft],
+    table: Mapping[str, sp.Symbol],
+    names: Sequence[str] = (),
 ) -> None:
     for i, draft in sorted(drafts.items()):
-        if draft.generator.phase_schema is PhaseSchema.PAIR:
-            diagram.set_phase(NodeId(i), _pair_phase_of(draft, table))
+        with _at_node(names[i] if i < len(names) else f"n{i}"):
+            if draft.generator.phase_schema is PhaseSchema.PAIR:
+                diagram.set_phase(NodeId(i), _pair_phase_of(draft, table))
+            elif draft.phase_dim is not None:
+                diagram.set_phase(
+                    NodeId(i),
+                    _phase_vector_of(
+                        draft.phase_dim, draft.phase_entries or "", draft.weight_entries, table
+                    ),
+                )
+
+
+def _check_bound_phases(diagram: Diagram, names: Sequence[str] = ()) -> None:
+    """Substitute the parameter values into every phase not provably real, refusing a
+    non-real result."""
+    values = diagram.parameters
+    for i, node in sorted(diagram.nodes.items()):
+        phase = node.phase
+        if phase is None or not (bound := values.keys() & phase.free_symbols):
             continue
-        if draft.phase_dim is not None:
-            diagram.set_phase(
-                NodeId(i),
-                _phase_vector_of(
-                    draft.phase_dim, draft.phase_entries or "", draft.weight_entries, table
-                ),
-            )
+        turns = [*phase.entries().values(), phase.stored_rule]
+        if isinstance(phase, PairPhase):
+            turns.append(phase.pair)
+        if all(t is None or t.to_sympy_turns().is_real for t in turns):
+            continue
+        with _at_node(names[i] if i < len(names) else f"n{i}"):
+            phase.substitute({name: values[name] for name in bound})
 
 
 # -- form 1: graph listing -----------------------------------------------------------------
@@ -1516,6 +1550,7 @@ def parse_listing(source: str) -> Diagram:
     _set_phases(diagram, drafts, _role_table(_draft_dims(drafts), box_mults, seeds=seeds))
     table = _role_table(_draft_dims(drafts), box_mults, _phases(diagram), seeds)
     diagram.set_scalar(_diagram_scalar(diagram, scalar_text, table))
+    _check_bound_phases(diagram)
     box_symbols = [
         Mult.symbol(name)
         for box in boxes.values()
@@ -2211,7 +2246,7 @@ class _Dsl:
                 if name is not None
             ),
         ]
-        _set_phases(diagram, drafts, _role_table(dims, mults))
+        _set_phases(diagram, drafts, _role_table(dims, mults), list(self.nodes))
         if self.scalar is not None:
             table = _role_table(dims, mults, _phases(diagram))
             diagram.set_scalar(_diagram_scalar(diagram, self.scalar, table))
@@ -2225,6 +2260,7 @@ class _Dsl:
         if uncarried:
             raise ParseDomainError(f"binding(s) {uncarried} name no symbol the diagram carries")
         diagram.set_parameters({**self.abstraction.bindings, **self.bindings})
+        _check_bound_phases(diagram, list(self.nodes))
         return diagram
 
 
@@ -3099,11 +3135,12 @@ class _Dirac:
             assert dim is not None
             dim = _with_mults(dim, names)
             if node.phase is not None:
-                entries = {
-                    value: _phase_value(sp.Add(*(_phase_expr(t, table) for t in terms)))
-                    for value, terms in node.phase.items()
-                }
-                diagram.set_phase(node_id, PhaseVector(dim, entries))
+                with _at_node(f"n{node_id}"):
+                    entries = {
+                        value: _phase_value(sp.Add(*(_phase_expr(t, table) for t in terms)))
+                        for value, terms in node.phase.items()
+                    }
+                    diagram.set_phase(node_id, PhaseVector(dim, entries))
             elif not node.inputs and not node.outputs:
                 diagram.set_phase(node_id, PhaseVector(dim))
         if piece.scalars:
@@ -3111,6 +3148,7 @@ class _Dirac:
             product = _product([_scalar_expr(ast, table) for ast in piece.scalars])
             diagram.set_scalar(Scalar(_check_terms(product, "scalar")))
         diagram.set_parameters(self.abstraction.bindings)
+        _check_bound_phases(diagram)
         return diagram
 
 

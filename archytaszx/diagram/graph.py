@@ -68,7 +68,13 @@ from typing import TYPE_CHECKING, NewType, cast
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.dimension import Dim, DimensionError, DimSubstituteValue, DimSymbolKey
-from archytaszx.algebra.phase import Phase, PhaseSubstituteValue, PhaseSymbolKey, PhaseVector
+from archytaszx.algebra.phase import (
+    Phase,
+    PhaseRealError,
+    PhaseSubstituteValue,
+    PhaseSymbolKey,
+    PhaseVector,
+)
 from archytaszx.algebra.scalar import Scalar, ScalarSubstituteValue, ScalarSymbolKey
 from archytaszx.diagram.generators import GeneratorType
 
@@ -310,6 +316,15 @@ class Node:
             outputs=self.outputs,
             phase=phase,
         )
+
+
+def _substituted(node: Node, mapping: Mapping[PhaseSymbolKey, PhaseSubstituteValue]) -> PhaseVector:
+    """The node's phase after ``mapping``, a non-real error prefixed with the node."""
+    assert node.phase is not None
+    try:
+        return node.phase.substitute(mapping)
+    except PhaseRealError as exc:
+        raise PhaseRealError(f"node n{node.id}: {exc}") from exc
 
 
 class Diagram:
@@ -834,9 +849,7 @@ class Diagram:
                 outputs=tuple(
                     Port(port.dim.substitute(typed_dim_mapping)) for port in node.outputs
                 ),
-                phase=(
-                    node.phase.substitute(typed_phase_mapping) if node.phase is not None else None
-                ),
+                phase=(_substituted(node, typed_phase_mapping) if node.phase is not None else None),
             )
             for node_id, node in self._nodes.items()
         }

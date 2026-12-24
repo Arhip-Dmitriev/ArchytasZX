@@ -44,6 +44,7 @@ and must not be anticipated by this module or by :mod:`archytaszx.algebra.scalar
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 from collections.abc import Mapping
 from fractions import Fraction
@@ -69,6 +70,10 @@ class PhaseDomainError(PhaseError):
     two vectors over mismatched dimensions, and a substitution assigning a dimension symbol
     a value that is not an exact integer.
     """
+
+
+class PhaseRealError(PhaseDomainError):
+    """A phase that is certainly not real."""
 
 
 class PhaseGrammarError(PhaseError):
@@ -98,6 +103,50 @@ def _turns_symbol(name: str) -> sp.Symbol:
     return sp.Symbol(name, real=True)
 
 
+def _suspect(node: sp.Basic) -> bool:
+    """True iff ``node`` is I, a function, or a fractional power of a base of unknown sign."""
+    if node.is_Pow:
+        return not node.exp.is_integer and not node.base.is_nonnegative
+    return node is sp.I or bool(node.is_Function)
+
+
+def _nonreal_number(node: sp.Basic) -> bool:
+    """True iff ``node`` has no free symbol and is not real."""
+    return not node.free_symbols and (node is sp.I or node.is_real is False)
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _real_turns(expr: sp.Expr) -> sp.Expr:
+    """``expr``, without I where it is real; PhaseRealError where it is certainly not."""
+    if not any(map(_suspect, sp.preorder_traversal(expr))):
+        return expr
+    if expr.is_real and not expr.has(sp.I):
+        return expr
+    refusal = PhaseRealError(f"phase {expr} is not real")
+    if expr.free_symbols:
+        if expr.is_real is False:
+            raise refusal
+        if not any(map(_nonreal_number, sp.preorder_traversal(expr))):
+            return expr
+    real, imaginary = sp.expand_complex(expr).as_real_imag()
+    if imaginary != 0:
+        imaginary = sp.simplify(imaginary)
+    if imaginary == 0:
+        return cast(sp.Expr, sp.simplify(real))
+    if expr.free_symbols or abs(sp.N(imaginary, 50)) > sp.Float("1e-30"):
+        raise refusal
+    return expr
+
+
+_REAL_CHECK_MAX = 1 << 16
+"""The number of indices or index pairs read by the reality check."""
+
+
+def _checked_size(dim: Dim) -> int:
+    """The index range of the reality check: ``dim``, or 2 when it is symbolic."""
+    return min(dim.to_int(), _REAL_CHECK_MAX) if dim.is_concrete else 2
+
+
 def _normalize_turns(expr: sp.Expr) -> sp.Expr:
     """Reduce a turns-expression's additive rational constant mod one turn.
 
@@ -108,7 +157,8 @@ def _normalize_turns(expr: sp.Expr) -> sp.Expr:
     passes through unchanged.
 
     An expression carrying an ``sp.Float`` atom anywhere in its tree is rejected first.
-    A concrete Rational is reduced directly.
+    A concrete Rational is reduced directly. A turns-expression that is certainly not real
+    raises PhaseRealError.
     """
     if isinstance(expr, sp.Rational):
         return sp.Rational(expr.p % expr.q, expr.q)
@@ -118,6 +168,9 @@ def _normalize_turns(expr: sp.Expr) -> sp.Expr:
         )
     if expr.atoms(sp.zoo, sp.oo, sp.nan):
         raise PhaseGrammarError(f"Phase requires a finite turns-expression, got {expr!r}")
+    expr = _real_turns(expr)
+    if isinstance(expr, sp.Rational):
+        return sp.Rational(expr.p % expr.q, expr.q)
     constant, rest = expr.as_coeff_Add()
     if not constant.is_Rational or constant == 0:
         return expr
@@ -427,6 +480,9 @@ class PhaseVector:
                 raise PhaseDomainError("a phase-vector rule must be zero at index 0")
             if rule.is_zero:
                 rule = None
+            elif not rule.to_sympy_turns().is_real:
+                for index in range(1, _checked_size(dim)):
+                    rule.at(index)
         self._entries = cleaned
         self._rule = rule
         self._lazy_rule = rule is not None and dim.is_concrete and expand
@@ -869,6 +925,10 @@ class PairPhase(PhaseVector):
             raise PhaseGrammarError(f"pair phase must be a Phase, got {pair!r}")
         self._dim2 = dim2
         self._pair = pair
+        if not pair.to_sympy_turns().is_real:
+            values = itertools.product(range(_checked_size(dim)), range(_checked_size(dim2)))
+            for x, y in itertools.islice(values, _REAL_CHECK_MAX):
+                Phase(self.at_pair(sp.Integer(x), sp.Integer(y)))
 
     @property
     def dim2(self) -> Dim:
