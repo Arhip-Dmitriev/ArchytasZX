@@ -197,16 +197,24 @@ def _env_proof(eq: dict[str, str], ne: dict[str, str]) -> str:
     top = max((len(row) for row in rows), default=0)
     if rows != _phase_rows(ne["phase"]) or top > ENV_ENTRIES:
         raise NetUnsupported("the two parts' phase vectors differ")
-    cases = " | ".join(["_"] * (len(rows) - 1) + ["i"])
-    return (
-        "by\n    have h : {eq}.Φ = {ne}.Φ := by\n      funext i k\n"
-        f"      rcases i with {cases}\n"
-        f"      all_goals rcases Nat.lt_or_ge k {top} with hk | hk\n"
-        "      all_goals first\n        | rfl\n"
-        "        | (interval_cases k <;> norm_num [{eq}.Φ, {ne}.Φ])\n"
-        "        | (simp only [{eq}.Φ, {ne}.Φ]; split_ifs <;> first | omega | norm_num)\n"
-        "    simp only [{eq}.E, {ne}.E, h]\n    rfl"
-    )
+    both = eq["phase"] + ne["phase"]
+    tests = sorted(set(re.findall(r"if (k [=<] \d+) then", both)), key=lambda t: int(t.split()[2]))
+    top = max([top, *(int(t.split()[2]) for t in tests if "<" in t)])
+    past = "".join(f", ite_eq_right (show ¬ {t} by omega)" for t in tests)
+    lines = ["by", "    have h : {eq}.Φ = {ne}.Φ := by", "      funext i k", "      match i with"]
+    for i, row in enumerate(rows):
+        last = i == len(rows) - 1
+        lines.append(f"      | {f'_ + {i}' if last else i} =>")
+        if not row:
+            lines.append("        rfl")
+            continue
+        lines += [
+            f"        rcases Nat.lt_or_ge k {top} with hk | hk",
+            "        · interval_cases k <;> norm_num [{eq}.Φ, {ne}.Φ]",
+            f"        · simp only [{{eq}}.Φ, {{ne}}.Φ{past}]",
+            "          try norm_num",
+        ]
+    return "\n".join([*lines, "    simp only [{eq}.E, {ne}.E, h]", "    rfl"])
 
 
 def _drop_macros(source: str, known: dict[str, str]) -> str:
@@ -302,6 +310,7 @@ def joined(
     head = eq_src.split("-/\n", 1)[0].removeprefix("/-\n")
     final = (
         f"namespace ArchytasZX.Export\n\nopen ArchytasZX\n\n{LEMMAS}\n"
+        "set_option maxHeartbeats 0 in\n"
         f"/-- `{a} • L ≠ {b} • R`: `{a} • L = {c} • M` ({eq_ns}), `{c} • M ≠ {b} • R` "
         f"({ne_ns}). -/\n"
         f"theorem {name}_diagrams :\n"
