@@ -1905,7 +1905,8 @@ class _Refuter:
         return None
 
     def gauss(self, p: int, emit: bool = True) -> tuple[sp.Expr, str]:
-        """√p for an odd prime p as a quadratic Gauss sum in ζ, with its Lean proof."""
+        """√p for an odd prime p as a quadratic Gauss sum in ζ, with its Lean proof; raises
+        before the sum is squared when :meth:`phi` does."""
         from archytaszx.semantics.lean_numeric import ball_tree
 
         M = self.M
@@ -1914,6 +1915,8 @@ class _Refuter:
             h = _Z ** (M // 4) * g if p % 4 == 3 else g
             val = complex(sp.N(h.xreplace({_Z: sp.exp(2 * sp.pi * sp.I / M)}), 30))
             return sp.expand(-h if val.real < 0 else h), ""
+        if not self.big_field():
+            self.phi()
         g = sum(sp.legendre_symbol(a, p) * _Z ** (a * (M // p)) for a in range(1, p))
         h = _Z ** (M // 4) * g if p % 4 == 3 else g
         val = complex(sp.N(h.xreplace({_Z: sp.exp(2 * sp.pi * sp.I / M)}), 30))
