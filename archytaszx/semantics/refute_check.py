@@ -101,7 +101,7 @@ def recheck_residue(
     ``f₀(w) r₀ ≠ f₁(w) r₁`` mod ``p`` at the assignment ``found.sigma``, with ``found``'s
     order, prime and root; with an adjoined ``√found.root`` also its residues
     ``found.residues2`` at ``p - found.u``; else what failed."""
-    from archytaszx.semantics.lean_refute import _coeff_list, _kw, _Refuter, _root_factor
+    from archytaszx.semantics.lean_refute import _coeff_terms, _kw, _Refuter, _root_factor
 
     if found.arity:
         sizes = [len(d.boundary_outputs) + len(d.boundary_inputs) for d in (left, right)]
@@ -135,7 +135,7 @@ def recheck_residue(
             fresh.lmul = _root_factor([s0 * k0, s1 * k1])
         fs = [fresh.poly(fresh.lmul * s0 * k0), fresh.poly(fresh.lmul * s1 * k1)]
         lcd = math.lcm(*(int(sp.Rational(c).q) for f in fs for c in f.coeffs()))
-        fr = [sum(c * pow(w, i, p) for i, c in enumerate(_coeff_list(f, lcd))) % p for f in fs]
+        fr = [sum(c * pow(w, i, p) for i, c in _coeff_terms(f, lcd)) % p for f in fs]
         if root:
             fresh.set_root(u)
         res = [_net_residue(fresh, net, sigma) for net in (a, b)]

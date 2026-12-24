@@ -2639,6 +2639,33 @@ theorem tmv_tneg (p w : ℕ) (t : Terms) : tmv p w (tneg t) = -tmv p w t := by
     push_cast
     ring
 
+/-- `refute_resW` with `L s K` written as the formal sums `f₁`, `f₂`. -/
+theorem refute_resT {E : Env} {s₁ s₂ : ℂ} {N₁ N₂ : Net} (σ : ℕ → ℕ) (hin : InRange E N₁.bnd σ)
+    (M p w : ℕ) [Fact p.Prime] (hM : 0 < M) (hw : IsPrimitiveRoot (w : ZMod p) M)
+    (K₁ K₂ : ℂ) (T₁ T₂ : Terms) (r₁ r₂ : ℕ)
+    (h₁ : eval E N₁ σ = K₁ * tv (om M) [] T₁ ∧ tmv p w T₁ = r₁)
+    (h₂ : eval E N₂ σ = K₂ * tv (om M) [] T₂ ∧ tmv p w T₂ = r₂)
+    (he : Equal E s₁ N₁ s₂ N₂) (L : ℂ) (f₁ f₂ : Terms)
+    (hf₁ : L * (s₁ * K₁) = tv (om M) [] f₁) (hf₂ : L * (s₂ * K₂) = tv (om M) [] f₂)
+    (hne : tmN p w M f₁ * r₁ % p ≠ tmN p w M f₂ * r₂ % p) : False := by
+  have hp0 : p ≠ 0 := (Fact.out : p.Prime).ne_zero
+  have hwM : (w : ZMod p) ^ M = 1 := hw.pow_eq_one
+  have h0 := he.2 σ hin
+  simp only [h₁.1, h₂.1] at h0
+  have hnil : ∀ x ∈ ([] : List ℂ), x ≠ 0 := by simp
+  have hR : tv (om M) [] (tmul f₁ T₁ ++ tneg (tmul f₂ T₂)) = 0 := by
+    simp only [tv_append, tv_tneg, tv_mul _ _ hnil]
+    linear_combination L * h0 - tv (om M) [] T₁ * hf₁ + tv (om M) [] T₂ * hf₂
+  have hz := tmv_eq_zero p w M hM hw _ hR
+  simp only [tmv_append, tmv_tneg, tmv_mul] at hz
+  simp only [h₁.2, h₂.2] at hz
+  simp only [← tmN_castW p w M hp0 hwM hM f₁, ← tmN_castW p w M hp0 hwM hM f₂]
+    at hz
+  apply hne
+  rw [← ZMod.natCast_eq_natCast_iff']
+  push_cast
+  linear_combination hz
+
 /-- `refute_res` for every `M`. -/
 theorem refute_resW {E : Env} {s₁ s₂ : ℂ} {N₁ N₂ : Net} (σ : ℕ → ℕ) (hin : InRange E N₁.bnd σ)
     (M p w : ℕ) [Fact p.Prime] (hM : 0 < M) (hw : IsPrimitiveRoot (w : ZMod p) M)
@@ -2647,24 +2674,9 @@ theorem refute_resW {E : Env} {s₁ s₂ : ℂ} {N₁ N₂ : Net} (σ : ℕ → 
     (h₂ : eval E N₂ σ = K₂ * tv (om M) [] T₂ ∧ tmv p w T₂ = r₂)
     (he : Equal E s₁ N₁ s₂ N₂) (L : ℂ) (f₁ f₂ : List ℤ)
     (hf₁ : L * (s₁ * K₁) = cvz (om M) f₁) (hf₂ : L * (s₂ * K₂) = cvz (om M) f₂)
-    (hne : tmN p w M (vterms f₁) * r₁ % p ≠ tmN p w M (vterms f₂) * r₂ % p) : False := by
-  have hp0 : p ≠ 0 := (Fact.out : p.Prime).ne_zero
-  have hwM : (w : ZMod p) ^ M = 1 := hw.pow_eq_one
-  have h0 := he.2 σ hin
-  simp only [h₁.1, h₂.1] at h0
-  have hnil : ∀ x ∈ ([] : List ℂ), x ≠ 0 := by simp
-  have hR : tv (om M) [] (tmul (vterms f₁) T₁ ++ tneg (tmul (vterms f₂) T₂)) = 0 := by
-    simp only [tv_append, tv_tneg, tv_mul _ _ hnil, tv_vterms]
-    linear_combination L * h0 - tv (om M) [] T₁ * hf₁ + tv (om M) [] T₂ * hf₂
-  have hz := tmv_eq_zero p w M hM hw _ hR
-  simp only [tmv_append, tmv_tneg, tmv_mul] at hz
-  simp only [h₁.2, h₂.2] at hz
-  simp only [← tmN_castW p w M hp0 hwM hM (vterms f₁), ← tmN_castW p w M hp0 hwM hM (vterms f₂)]
-    at hz
-  apply hne
-  rw [← ZMod.natCast_eq_natCast_iff']
-  push_cast
-  linear_combination hz
+    (hne : tmN p w M (vterms f₁) * r₁ % p ≠ tmN p w M (vterms f₂) * r₂ % p) : False :=
+  refute_resT σ hin M p w hM hw K₁ K₂ T₁ T₂ r₁ r₂ h₁ h₂ he L (vterms f₁) (vterms f₂)
+    (hf₁.trans (tv_vterms _ _).symm) (hf₂.trans (tv_vterms _ _).symm) hne
 
 /-- Two scaled networks whose entries at `σ` are `K` times formal sums with residues `r₁`,
 `r₂` are not equal when `L s K` are the integer vectors `f₁`, `f₂` and

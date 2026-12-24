@@ -444,6 +444,32 @@ def test_lean_checks_a_pinned_weight(n: int, root: int, tmp_path: Path) -> None:
         assert not L.check(wrong, str(tmp_path / f"pinned{n}_{i}.lean"))[0]
 
 
+def _high_power() -> str:
+    """A turn of 1/7 on a node of dimension 211: the entry is the 211th power of om 1477."""
+    node = "a = Z(0 -> 1, literal 211) phase{1: 1/211}"
+    pair = [parse_diagram(t) for t in (f"{node}; scalar exp(2*pi*I/7)", node)]
+    return export_refutation(pair[0], pair[1], {})
+
+
+def test_a_high_power_is_one_term() -> None:
+    source = _high_power()
+    assert "refute_resT" in source and "([(1, 211, [])] : Terms)" in source
+    assert "tv, List.sum_cons" in source and "0, 0, 0, 0" not in source
+    assert K.diagram_level(source)
+
+
+@pytest.mark.slow
+@needs_lean
+def test_lean_checks_a_high_power(tmp_path: Path) -> None:
+    source = _high_power()
+    passed, message = L.check(source, str(tmp_path / "power.lean"))
+    assert passed, message
+    for i, (old, new) in enumerate(((", 211, [])]", ", 210, [])]"), ("⟨0, .Z,", "⟨0, .X,"))):
+        wrong = source.replace(old, new, 1)
+        assert wrong != source
+        assert not L.check(wrong, str(tmp_path / f"power{i}.lean"))[0]
+
+
 def test_pi_is_stated_not_quantified() -> None:
     assert "¬ Equal E (Real.pi : ℂ) N0 1 N0" in _numeric("pi_scalar")
 

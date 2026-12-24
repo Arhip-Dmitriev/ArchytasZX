@@ -332,6 +332,10 @@ list literals."""
 
 RESIDUE_BUDGET = 20_000
 
+VECTOR_MAX = 200
+"""Longest coefficient vector of a scaled entry written entry by entry in a refutation; a longer
+one is a formal sum of its nonzero terms (``refute_resT``)."""
+
 
 def _lean_cost(
     left: Diagram,
@@ -458,10 +462,6 @@ def export_interface_refutation(
         names = {s: _lean_name(str(s)) for s in syms}
 
         def text(legs: list[tuple[sp.Expr, sp.Expr]], names: dict[sp.Symbol, str] = names) -> str:
-            parts = [f"List.replicate {_nat(n, names)} {_nat(dim, names)}" for dim, n in legs]
-            return " ++ ".join(parts) if parts else "([] : List ℕ)"
-
-        dims = sorted({s for dim, _ in (*ll, *lr) for s in dim.free_symbols}, key=str)
             if len(legs) > SEGMENTS_MAX:
                 parts = []
                 for one, run in itertools.groupby(legs, key=lambda leg: leg[1] == 1):
@@ -474,6 +474,10 @@ def export_interface_refutation(
                             f"List.replicate {_nat(n, names)} {_nat(d, names)}" for d, n in run
                         ]
                 return " ++ ".join(parts)
+            parts = [f"List.replicate {_nat(n, names)} {_nat(dim, names)}" for dim, n in legs]
+            return " ++ ".join(parts) if parts else "([] : List ℕ)"
+
+        dims = sorted({s for dim, _ in (*ll, *lr) for s in dim.free_symbols}, key=str)
         binders = " ".join(f"({names[s]} : ℕ)" for s in syms)
         hyps = " ".join(f"(h_{names[s]} : 0 < {names[s]})" for s in dims)
         args = " ".join(str(int(vals[s])) for s in syms)
@@ -2283,7 +2287,7 @@ class _Refuter:
             self.lmul = lm
         f0, f1 = self.poly(self.lmul * s0 * k0), self.poly(self.lmul * s1 * k1)
         lcd = math.lcm(*(int(sp.Rational(c).q) for f in (f0, f1) for c in f.coeffs()))
-        vecs = [_coeff_list(f, lcd) for f in (f0, f1)]
+        vecs = [_coeff_terms(f, lcd) for f in (f0, f1)]
         found: tuple[Any, ...] | None = None
         primes: Iterator[tuple[int, int]] = _primes(self.M)
         if self.root:
@@ -2294,7 +2298,7 @@ class _Refuter:
             )
         for p, w in itertools.islice(primes, MAX_PRIMES):
             self.p, self.w = p, w
-            fr = [sum(c * pow(w, i, p) for i, c in enumerate(v)) % p for v in vecs]
+            fr = [sum(c * pow(w, i, p) for i, c in v) % p for v in vecs]
             if self.root:
                 self.set_root(int(sp.sqrt_mod(self.root, p)))
                 found = self.root_sigma(fr)
@@ -2315,7 +2319,7 @@ class _Refuter:
         hfs = []
         for s, k, v in ((s0, k0, vecs[0]), (s1, k1, vecs[1])):
             goal = lcd * self.symbolize(self.lmul * s) * self.symbolize(k) - sum(
-                c * _Z**i for i, c in enumerate(v)
+                c * _Z**i for i, c in v
             )
             hfs.append(self.combination(sp.expand(goal), []))
         return self.source_res(name, sigma, sq0, sq1, plans, lcd, vecs, hfs)
@@ -3190,11 +3194,14 @@ class _Refuter:
         sq1: list[tuple[int, int, int, int]],
         plans: list[Any],
         lcd: int,
-        vecs: list[list[int]],
+        vecs: list[list[tuple[int, int]]],
         hfs: list[str],
     ) -> str:
         out = self.out
         head = self.statement()
+        summed = not self.root and any(v[-1][0] >= VECTOR_MAX for v in vecs if v)
+        f0, f1 = (_terms_text(v) if summed else _ints(_dense(v)) for v in vecs)
+        value = "tv, List.sum_cons, List.sum_nil, mono_nil, add_zero" if summed else "cvz"
         params = [
             (raw, n, ty)
             for raw, (n, ty) in out.sym.params.items()
@@ -3392,14 +3399,15 @@ class _Refuter:
                 f"  refine refute_resA σ0 (inRange_of _ _ _ {K}) {M} {p} {w} (by norm_num) hw "
                 f"{self.out.sc.text(Rt(self.root))} (({self.root} : ℕ) : ℤ) ha {self.u} "
                 f"{p - self.u} hu hu0 hu' _ _ _ _ _ _ _ _ {pair[0]} {pair[1]} he "
-                f"{self.l_text(lcd)} {_ints(vecs[0])} {_ints(vecs[1])} ?_ ?_ {K} {K}"
+                f"{self.l_text(lcd)} {f0} {f1} ?_ ?_ {K} {K}"
             )
         else:
+            lemma = "refute_resT" if summed else wide(M, "refute_res")
             body.append(
-                f"  refine {wide(M, 'refute_res')} σ0 (inRange_of _ _ _ {K}) {M} {p} {w} "
-                f"(by norm_num) {bound(M)}hw "
-                f"_ _ _ _ _ _ ⟨e0, r0⟩ ⟨e{two}, r{two}⟩ he {self.l_text(lcd)} {_ints(vecs[0])} "
-                f"{_ints(vecs[1])} ?_ ?_ {K}"
+                f"  refine {lemma} σ0 (inRange_of _ _ _ {K}) {M} {p} {w} "
+                f"(by norm_num) {'' if summed else bound(M)}hw "
+                f"_ _ _ _ _ _ ⟨e0, r0⟩ ⟨e{two}, r{two}⟩ he {self.l_text(lcd)} {f0} "
+                f"{f1} ?_ ?_ {K}"
             )
         for (tag, sq, _plan), hf in zip([nets[0], nets[-1]], hfs, strict=True):
             o, den = _kw_nf(sq)
@@ -3410,8 +3418,8 @@ class _Refuter:
                 ),
                 (
                     "    simp only [rtInv, List.map_cons, List.map_nil, List.prod_cons, "
-                    "List.prod_nil, cvz, pow_zero, pow_one, mul_one, Nat.cast_one, inv_one] <;> "
-                    f"(try push_cast) <;> {hf}"
+                    f"List.prod_nil, {value}, pow_zero, pow_one, mul_one, Nat.cast_one, "
+                    f"inv_one] <;> (try push_cast) <;> {hf}"
                 ),
             ]
         theorem = (
@@ -4271,13 +4279,27 @@ def _kw_val(nf: tuple[list[int], int]) -> sp.Expr:
     return sp.Mul(*(Inv(Rt(d)) for d in nf[0])) * sp.Rational(1, nf[1])
 
 
+def _coeff_terms(f: sp.Poly, scale: int) -> list[tuple[int, int]]:
+    """The nonzero coefficients of scale f as integers with their powers, lowest first."""
+    return sorted((int(e), int(sp.Rational(c) * scale)) for (e,), c in f.terms() if c)
+
+
+def _dense(terms: Sequence[tuple[int, int]]) -> list[int]:
+    """The coefficient vector of ``terms``, constant first."""
+    out = [0] * (terms[-1][0] + 1) if terms else []
+    for e, c in terms:
+        out[e] = c
+    return out
+
+
+def _terms_text(terms: Sequence[tuple[int, int]]) -> str:
+    """``terms`` as a Lean formal sum without atoms."""
+    return "([" + ", ".join(f"({c}, {e}, [])" for e, c in terms) + "] : Terms)"
+
+
 def _coeff_list(f: sp.Poly, scale: int) -> list[int]:
     """The coefficients of scale f, constant first, as integers."""
-    out = [0] * (f.degree() + 1) if not f.is_zero else []
-    for (e,), c in f.terms():
-        if c:
-            out[int(e)] = int(sp.Rational(c) * scale)
-    return out
+    return _dense(_coeff_terms(f, scale))
 
 
 def _primes(m: int) -> Iterator[tuple[int, int]]:
