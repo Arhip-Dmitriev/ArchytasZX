@@ -370,7 +370,7 @@ list literals."""
 
 RESIDUE_BUDGET = 20_000
 
-GATED_MIN = 200_000
+GATED_MIN = 2_300_000
 """Longest residue refutation kept without trying gates on the right side's legs."""
 
 VECTOR_MAX = 200
