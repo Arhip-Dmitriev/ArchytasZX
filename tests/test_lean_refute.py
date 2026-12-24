@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 
 import pytest
+import sympy as sp
 
 from archytaszx.repl.parser import parse_diagram
 from archytaszx.semantics import kernel as K
@@ -385,10 +386,19 @@ def test_a_root_times_its_inverse_takes_no_gauss_sum() -> None:
 
 def test_a_dense_run_above_the_degree_bound_keeps_the_inverse() -> None:
     r = _refuter_of_order(1400**3)
-    root = Rt(1400)
+    root = Rt(14)
     with pytest.raises(L.NetUnsupported):
-        r.combination(r.symbolize(3 * root * Inv(root) * root**2) - 4200, [])
+        r.combination(r.symbolize(3 * root * Inv(root) * root**2) - 42, [])
     assert not r.inv_of
+
+
+def test_a_root_with_a_square_factor_takes_no_gauss_sum() -> None:
+    r = _refuter_of_order(1400**3)
+    root = Rt(1400)
+    r.combination(r.symbolize(3 * root * Inv(root) * root**2) - 4200, [])
+    r.combination(r.symbolize(Inv(root) * Rt(14)) - sp.Rational(1, 10), [])
+    assert any("rt_split 1400 10 14" in f for f in r.facts)
+    assert not any("sqrt_of_sq" in f for f in r.facts) and not r.rel_lines
 
 
 WIDE = (

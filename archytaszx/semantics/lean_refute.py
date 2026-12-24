@@ -2069,19 +2069,33 @@ class _Refuter:
             return self.atom_sym[e]
         raise NetUnsupported(f"no polynomial model for {e}")
 
+    def splits(self, a: sp.Expr) -> bool:
+        """Whether ``a`` is ``√(k² s)`` or its inverse with :meth:`root_inverse`."""
+        return self.root_inverse(a.args[0] if isinstance(a, Inv) else a) is not None
+
+    def root_inverse(self, inner: sp.Expr) -> sp.Expr | None:
+        """`√s / (k s)` for ``inner = √(k² s)`` with ``k > 1`` and a prime factor of ``s`` above
+        3, else None."""
+        if not isinstance(inner, Rt):
+            return None
+        k, s = _square_split(_int(inner.args[0]))
+        return Rt(s) / (k * s) if k > 1 and _gauss_root(Rt(s)) else None
+
     def fact(self, atom: sp.Expr) -> None:
         """Declares ``h_i : atom = rhs`` for ``atom`` and every atom its right side needs."""
         if atom in self.fact_of:
             return
         if isinstance(atom, Inv):
             inner = atom.args[0]
-            for x in sp.preorder_traversal(inner):
+            f = self.root_inverse(inner)
+            for x in sp.preorder_traversal(inner) if f is None else ():
                 if (x == II or isinstance(x, (Rt, Om, Inv))) and not (
                     isinstance(x, Om) and _int(x.args[0]) == self.M
                 ):
                     self.fact(x)
-            f = self.poly(atom).as_expr()
-            goal = self.symbolize(inner) * f - 1
+            if f is None:
+                f = self.poly(atom).as_expr()
+            goal = self.symbolize(inner) * self.symbolize(f) - 1
             proof = f"inv_eq_of_mul_eq_one_right (by {self.combination(goal, [])})"
             rhs = f
         else:
@@ -2090,7 +2104,7 @@ class _Refuter:
                 return
             rhs, lemma = sub
             proof = f"by have e := {lemma}; linear_combination e"
-            for x in sp.preorder_traversal(sp.sympify(rhs)):
+            for x in () if self.splits(atom) else sp.preorder_traversal(sp.sympify(rhs)):
                 if x == II or isinstance(x, (Rt, Om, Inv)):
                     self.fact(x)
         name = f"hf{len(self.facts)}"
@@ -2108,7 +2122,10 @@ class _Refuter:
         for _ in range(64):
             rest = self.reduce_inverses(rest, terms)
             rest = self.reduce_squares(rest, terms)
-            atoms = sorted((s for s in rest.free_symbols if s != _Z and s not in free), key=str)
+            atoms = sorted(
+                (s for s in rest.free_symbols if s != _Z and s not in free),
+                key=lambda s: (not self.splits(self.sym_atom[s]), str(s)),
+            )
             if not atoms:
                 break
             s = atoms[0]
