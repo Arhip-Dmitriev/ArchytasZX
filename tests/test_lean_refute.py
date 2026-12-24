@@ -99,6 +99,76 @@ def test_an_interface_refutation_is_diagram_level_at_its_witness() -> None:
     assert K.diagram_level(source) and "h.1" not in source
 
 
+BOXED = (
+    "count n; a = Z(0 -> 2, d); box p x n ports a.out1",
+    "count n; a = Z(0 -> 1, d); box p x n ports a.out0",
+)
+NESTED = (
+    "a = Z(1 -> 1, literal 3); scalar sqrt(1/2 + sqrt(2)/4)",
+    "a = Z(1 -> 1, literal 2)",
+)
+
+
+def test_an_interface_refutation_of_a_family_is_over_its_member() -> None:
+    source = _interface(*BOXED)
+    assert "theorem main :\n    ¬ ∀ (d : ℕ) (n : ℕ) (h_d : 0 < d), (List.replicate" in source
+    assert "¬ ∀ (d : ℕ) (h_d : 0 < d), DEqual (E d) 1 DI0 1 DI1" in source
+    assert K.diagram_level(source)
+
+
+def test_an_interface_refutation_holds_for_every_value_of_an_inexact_scalar() -> None:
+    source = _interface(*NESTED)
+    assert "    ∀ opaque_1 : ℂ, ¬ DEqual E opaque_1 DI0 1 DI1 := by" in source
+    assert "opaque_1 stands for the scalar sqrt(sqrt(2)/4 + 1/2)" in source
+    assert K.diagram_level(source)
+
+
+def _many(count: int) -> str:
+    """The refutation of ``count`` qutrit spiders against as many qubit ones, beside n legs."""
+    sides = []
+    for d in (3, 2):
+        nodes = "; ".join(f"a{i} = Z(0 -> 1, literal {d})" for i in range(count))
+        sides.append(f"count n; b = Z(0 -> 1, literal 2); {nodes}; box p x n ports b.out0")
+    return _interface(sides[0], sides[1])
+
+
+def test_many_boundary_legs_are_a_list_literal() -> None:
+    source = _many(40)
+    stated = source.split("theorem main :")[1].split(":= by")[0]
+    assert stated.count("++") == 2 and stated.count("3, 3, 3") == 13
+    assert K.diagram_level(source)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_checks_many_boundary_legs(tmp_path: Path) -> None:
+    source = _many(400)
+    ok, message = L.check(source, str(tmp_path / "many.lean"))
+    assert ok, message
+    assert not L.check(source.replace("3, 3", "2, 2"), str(tmp_path / "many_wrong.lean"))[0]
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize(
+    ("pair", "old", "new"),
+    [
+        (BOXED, "outs := [⟨1, true, 0⟩, ⟨1, true, 1⟩]", "outs := [⟨1, true, 0⟩]"),
+        (NESTED, "  | 0 => (3 : ℕ)", "  | 0 => (2 : ℕ)"),
+        (NESTED, "⟨0, .Z, 0, 0, [0], [0]⟩", "⟨0, .Z, 1, 0, [1], [1]⟩"),
+    ],
+)
+def test_lean_checks_interface_refutations_and_refuses_wrong_copies(
+    pair: tuple[str, str], old: str, new: str, tmp_path: Path
+) -> None:
+    source = _interface(*pair)
+    ok, message = L.check(source, str(tmp_path / "interface.lean"))
+    assert ok, message
+    wrong = source.replace(old, new, 1)
+    assert wrong != source
+    assert not L.check(wrong, str(tmp_path / "interface_wrong.lean"))[0]
+
+
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
 def test_lean_refuses_an_interface_refutation_at_a_non_witness(tmp_path: Path) -> None:
     source = _interface("a = Z(1 -> 1, d)", "a = Z(1 -> 1, d*d)")

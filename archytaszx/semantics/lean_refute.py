@@ -323,6 +323,13 @@ def export_refutation(
     raise failed or first
 
 
+INTERFACE_LEGS = 4_000_000
+"""Most boundary legs times nodes of a diagram whose leg dimensions a refutation evaluates."""
+
+SEGMENTS_MAX = 16
+"""Most boundary legs written as one ``List.replicate`` each; above it single legs are entries of
+list literals."""
+
 RESIDUE_BUDGET = 20_000
 
 
@@ -419,12 +426,16 @@ def export_interface_refutation(
     name: str = "main",
 ) -> str:
     """Lean 4 source proving that the leg dimensions of ``left`` and ``right`` differ for some
-    parameter values, at ``point`` or a default sample point."""
+    parameter values, at ``point`` or a default sample point, then that the engine's diagrams
+    are not equal there, a family's boxes expanded at that point; the first theorem alone when
+    a diagram has no literal, or above :data:`INTERFACE_LEGS` for a family or a scalar without
+    an exact Lean form."""
     from archytaszx.semantics.decide import sample_grid
 
     ll, lr = _legs(left), _legs(right)
     syms = sorted({s for dim, n in (*ll, *lr) for e in (dim, n) for s in e.free_symbols}, key=str)
-    candidates = [dict(point)] + [dict(p) for p in sample_grid(left, right)][:MAX_POINTS]
+    grid = sorted(sample_grid(left, right)[:MAX_POINTS], key=lambda p: 0 in p.values())
+    candidates = [dict(point)] + [dict(p) for p in grid]
     for cand in candidates:
         vals = {s: point_value(cand[str(s)]) for s in syms if str(s) in cand}
         if len(vals) != len(syms):
@@ -451,6 +462,18 @@ def export_interface_refutation(
             return " ++ ".join(parts) if parts else "([] : List ℕ)"
 
         dims = sorted({s for dim, _ in (*ll, *lr) for s in dim.free_symbols}, key=str)
+            if len(legs) > SEGMENTS_MAX:
+                parts = []
+                for one, run in itertools.groupby(legs, key=lambda leg: leg[1] == 1):
+                    if one:
+                        parts.append(
+                            f"([{', '.join(_nat(dim, names) for dim, _ in run)}] : List ℕ)"
+                        )
+                    else:
+                        parts += [
+                            f"List.replicate {_nat(n, names)} {_nat(d, names)}" for d, n in run
+                        ]
+                return " ++ ".join(parts)
         binders = " ".join(f"({names[s]} : ℕ)" for s in syms)
         hyps = " ".join(f"(h_{names[s]} : 0 < {names[s]})" for s in dims)
         args = " ".join(str(int(vals[s])) for s in syms)
@@ -462,23 +485,26 @@ def export_interface_refutation(
                 f"/-- The diagrams' leg dimensions differ at {lead}. -/",
                 f"theorem {name} :",
                 f"    ¬ {quant}({text(ll)}) = ({text(lr)}) := by",
-                f"  intro h; exact absurd (h {args}) (by decide)" if syms else "  decide",
+                f"  intro h; exact absurd (h {args}) (by decide +kernel)"
+                if syms
+                else "  decide +kernel",
             ]
         )
-        if not (left.bang_boxes or right.bang_boxes):
-            try:
-                at = {**dict(point), **{str(s): v for s, v in vals.items()}}
-                refuter = _Refuter(left, right, at, None, interface=True)
-                return refutation_imports(
-                    refuter.interface_source(
-                        name,
-                        theorem,
-                        "  ArchytasZX interface refutation: the boundary leg dimensions of the "
-                        f"two\n  diagrams, outputs then inputs, differ at {lead}",
-                    )
+        with contextlib.suppress(NetUnsupported, ScalarUnsupported):
+            at = {**dict(point), **{str(s): v for s, v in vals.items()}}
+            pair = [_expanded(d, at) for d in (left, right)]
+            refuter = _Refuter(pair[0], pair[1], at, None, interface=True)
+            size = max(len(f) * len(d.nodes) for f, d in zip((fl, fr), pair, strict=True))
+            if size > INTERFACE_LEGS and (refuter.loose or left.bang_boxes or right.bang_boxes):
+                raise NetUnsupported("the boundaries are too large to evaluate")
+            return refutation_imports(
+                refuter.interface_source(
+                    name,
+                    theorem,
+                    "  ArchytasZX interface refutation: the boundary leg dimensions of the "
+                    f"two\n  diagrams, outputs then inputs, differ at {lead}",
                 )
-            except (NetUnsupported, ScalarUnsupported):
-                pass
+            )
         return "\n".join(
             [
                 "/-",
@@ -493,7 +519,9 @@ def export_interface_refutation(
                 f"/-- The diagrams' leg dimensions differ at {lead}. -/",
                 f"theorem {name} :",
                 f"    ¬ {quant}({text(ll)}) = ({text(lr)}) := by",
-                f"  intro h; exact absurd (h {args}) (by decide)" if syms else "  decide",
+                f"  intro h; exact absurd (h {args}) (by decide +kernel)"
+                if syms
+                else "  decide +kernel",
                 "",
                 "end ArchytasZX.Export",
                 "",
@@ -567,6 +595,25 @@ def _instantiated_refutation(
 
 PINNED_HEAD = "  the claim pinned at "
 """The header line of a :func:`_pinned_refutation`, before its point."""
+
+
+def _expanded(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
+    """``diagram`` with its multiplicity symbols at ``point`` and its concrete boxes expanded."""
+    from archytaszx.diagram.bangbox import (
+        BangBoxDomainError,
+        expand_concrete_boxes,
+        free_mult_symbols,
+        instantiate_symbol,
+    )
+
+    if not diagram.bang_boxes:
+        return diagram
+    try:
+        for m in sorted(free_mult_symbols(diagram)):
+            diagram = instantiate_symbol(diagram, m, int(point_value(point[m])))
+        return expand_concrete_boxes(diagram)
+    except (BangBoxDomainError, KeyError) as exc:
+        raise NetUnsupported(f"the family has no member at the point: {exc}") from exc
 
 
 def _pin(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
@@ -1001,7 +1048,10 @@ class _Refuter:
         self.out.register(right)
         self.s0 = self.out.scalar(left.scalar)
         self.s1 = self.out.scalar(right.scalar)
-        if self.out.sc.opaques and not opaque:
+        self.loose: list[str] = []
+        if self.out.sc.opaques and interface:
+            self.loose = self.take_opaques()
+        elif self.out.sc.opaques and not opaque:
             raise NetUnsupported("a diagram scalar has no exact Lean form")
         self.out.set_params()
 
@@ -3947,9 +3997,19 @@ class _Refuter:
         self.arity_diagrams(name)
         return self.out.source(lead="  refutation: the boundaries differ in size")
 
+    def take_opaques(self) -> list[str]:
+        """The Lean names of the opaque scalars, taken out of the export's parameters."""
+        sym = self.out.sym
+        found = [s for s, _ in self.out.sc.opaques.values()]
+        names = [sym.name(s, "ℂ") for s in found]
+        for s in found:
+            sym.params.pop(str(s))
+        return names
+
     def interface_source(self, name: str, theorem: str, lead: str) -> str:
         """``theorem`` then ``name_diagrams``: ``¬ DEqual`` over the engine's diagrams at the point,
-        from their boundary dimension values (``not_DEqual_of_dims``)."""
+        from their boundary dimension values (``not_DEqual_of_dims``), for every value of each
+        scalar without an exact Lean form."""
         out = self.out
         if self.a.source is None:
             raise NetUnsupported("an interface refutation of a boxed diagram")
@@ -3961,13 +4021,19 @@ class _Refuter:
             f"{_paren(self.scalar_text(self.s1))} {lb}"
         )
         head = f"¬ ∀ {binders}, {stmt}" if binders else f"¬ {stmt}"
+        self.take_opaques()
         args = self.point_args()
         apply = f"(h {args})" if args else "h"
+        if self.loose:
+            if any(re.search(rf"\b{re.escape(n)}\b", d) for n in self.loose for d in out.decls):
+                raise NetUnsupported("a table entry has no exact Lean form")
+            head = f"∀ {' '.join(self.loose)} : ℂ, {head}"
+        intro = " ".join([*self.loose, "h"])
         out.decls.append(theorem)
         out.decls.append(
             "/-- The diagrams' boundary dimension values differ at the point. -/\n"
             f"theorem {name}_diagrams :\n    {head} := by\n"
-            f"  intro h\n  exact not_DEqual_of_dims (by decide +kernel) {apply}"
+            f"  intro {intro}\n  exact not_DEqual_of_dims (by decide +kernel) {apply}"
         )
         return out.source(lead=lead)
 
