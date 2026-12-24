@@ -44,7 +44,8 @@ import difflib
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from types import MappingProxyType
 from typing import TextIO, TypeAlias
 
@@ -80,6 +81,7 @@ from archytaszx.repl.printer import (
     DEFAULT_MODE,
     NotationMode,
     PrinterError,
+    dirac,
     drawing,
     render,
     render_detail,
@@ -109,6 +111,7 @@ from archytaszx.rewrite.sheet import (
 )
 from archytaszx.rewrite.tactics import DEFAULT_SEARCH_LIMITS
 from archytaszx.semantics import kernel
+from archytaszx.semantics.as_written import at_differing, at_written, bound, written
 from archytaszx.semantics.certificate import (
     Certificate,
     CertificateError,
@@ -136,6 +139,7 @@ from archytaszx.semantics.decide import (
     DecisionMethod,
     EqualityVerdict,
     decide_equal,
+    interface_reason,
     refuted_pair,
     sample_grid,
 )
@@ -588,11 +592,25 @@ def _pair_args(session: Session, args: str) -> tuple[Diagram, Diagram]:
     return _pair(session, text or None)
 
 
-def _dirac_outcome(left: Diagram, right: Diagram, relation: str) -> list[Block]:
+def _dirac_at(diagram: Diagram) -> str:
+    """The Dirac text of ``diagram`` at its parameters."""
+    try:
+        text = dirac(diagram, bound=True).instance_text
+    except PrinterError:
+        text = None
+    return _dirac(diagram) if text is None else " ".join(text.splitlines())
+
+
+def _dirac_outcome(
+    left: Diagram, right: Diagram, relation: str, said: _Said | None = None
+) -> list[Block]:
+    sides = (_dirac(left), _dirac(right))
+    if said is not None:
+        sides = (_dirac_at(said.left), _dirac_at(said.right))
     return [
         Text(f"dirac outcome: left {relation} right"),
-        Text(f"{_INDENT}left:  {_dirac(left)}"),
-        Text(f"{_INDENT}right: {_dirac(right)}"),
+        Text(f"{_INDENT}left:  {sides[0]}"),
+        Text(f"{_INDENT}right: {sides[1]}"),
     ]
 
 
@@ -783,8 +801,42 @@ def _cmd_apply(session: Session, args: str) -> Outcome:
 def _cmd_check(session: Session, args: str) -> Outcome:
     head, target = _split_against(args)
     _on, supplied = _options(head, allow_on=False)
-    left, right = _pair(session, target)
-    _check_supplied(supplied, (left, right))
+    pair = _pair(session, target)
+    _check_supplied(supplied, pair)
+    general = _check(session, target, supplied, *pair)
+
+    def again(left: Diagram, right: Diagram, at: Restriction | None, said: _Said) -> Outcome:
+        fixed = {c.symbol: c.c for c in at.clauses} if at is not None else {}
+        return _check(session, target, {**supplied, **fixed}, left, right, said)
+
+    return _as_written(session, pair, None, general, again, supplied)
+
+
+@dataclass(frozen=True, slots=True)
+class _Checked:
+    """A numeric comparison's text and the sample its sides differ at."""
+
+    text: str
+    differs_at: Mapping[str, CheckAssignmentValue] | None = None
+
+
+def _check(
+    session: Session,
+    target: str | None,
+    supplied: Mapping[str, CheckAssignmentValue],
+    left: Diagram,
+    right: Diagram,
+    said: _Said | None = None,
+) -> Outcome:
+    """The samples of ``left`` and ``right`` with ``supplied`` fixed, compared numerically."""
+    where = said.text if said is not None else ""
+    if said is not None and said.apart is not None:
+        refuted = _refutation(left, right, supplied, pinned=bool(supplied))
+        session.last_proof, session.no_proof = refuted, "the check built no Lean refutation"
+        session.certificate, session.certificate_witness = None, None
+        head = f"check: mismatch{where}: {said.apart}"
+        body = [*_dirac_outcome(left, right, "!=", said), _disproof(refuted, "the boundaries")]
+        return _fail("check", [Text(head), *body], _Pair("check", left, right, _Checked(head, {})))
     samples = _samples(left, right, supplied)
     refusals: list[str] = []
     evaluated = 0
@@ -800,14 +852,16 @@ def _cmd_check(session: Session, args: str) -> Outcome:
             continue
         evaluated += 1
         if not result.matched:
-            payload = _Pair("check", left, right, Text(_comparison_text(sample, result)))
+            payload = _Pair(
+                "check", left, right, _Checked(_comparison_text(sample, result), sample)
+            )
             refuted = _refutation(left, right, sample)
             session.last_proof = refuted
             session.no_proof = "the check built no Lean refutation"
             session.certificate, session.certificate_witness = None, None
             blocks = [
-                Text(f"check: mismatch after {_count(evaluated, 'sample')}"),
-                *_dirac_outcome(left, right, "!="),
+                Text(f"check: mismatch{where} after {_count(evaluated, 'sample')}"),
+                *_dirac_outcome(left, right, "!=", said),
                 _disproof(refuted, "the oracle"),
                 _counterexample_line(sample, result.reason),
             ]
@@ -818,14 +872,16 @@ def _cmd_check(session: Session, args: str) -> Outcome:
         session.certificate, session.certificate_witness = None, None
     names = sorted(set().union(*(set(s) for s in samples)))
     over = f" over {', '.join(names)}" if names else ""
-    counted = f"check: no mismatch in {_count(evaluated, 'sample')}{over}"
+    counted = f"check: no mismatch{where} in {_count(evaluated, 'sample')}{over}"
     lines = [f"{counted} (numeric, {_TOLERANCE_TEXT}; not a proof)"]
     if refusals:
         lines.append(f"{_count(len(refusals), 'sample')} refused, first at {refusals[0]}")
-    payload = _Pair("check", left, right, Text("\n".join(lines)))
+    payload = _Pair("check", left, right, _Checked("\n".join(lines)))
     if evaluated == 0:
         return _fail(
-            "check", [Text("check: no sample could be evaluated"), *map(Text, lines)], payload
+            "check",
+            [Text(f"check{where}: no sample could be evaluated"), *map(Text, lines)],
+            payload,
         )
     return _ok("check", [Text(line) for line in lines], payload)
 
@@ -903,33 +959,137 @@ def _every(restriction: Restriction) -> str:
     return ", ".join(dict.fromkeys(c.symbol for c in restriction.clauses))
 
 
-@_trace.traced("output.bound_values")
-def _bound_line(left: Diagram, right: Diagram, decision: Decision) -> Text | None:
-    """The B.3 line: the instance at the session's bound counts and dimensions, decided."""
-    if decision.verdict is not EqualityVerdict.UNEQUAL:
-        return None
-    env = {**dict(right.parameters), **dict(left.parameters)}
-    _a, dims_l, mults_l = _free_symbols(left)
-    _b, dims_r, mults_r = _free_symbols(right)
-    counts = {n: env[n] for n in sorted(mults_l | mults_r) if n in env}
-    if not counts:
-        return None
-    dims = {d: env[d] for d in sorted((dims_l | dims_r) - set(counts)) if d in env}
-    bound = {**counts, **dims}
-    point = decision.counterexample_original or decision.counterexample or {}
-    if all(point.get(name) == value for name, value in bound.items()):
-        return None
-    text = ", ".join(f"{name} = {value}" for name, value in bound.items())
+Again = Callable[[Diagram, Diagram, Restriction | None, "_Said"], Outcome]
+
+
+@dataclass(frozen=True, slots=True)
+class _Said:
+    """How a comparison at written sizes prints: the words after its verdict and both sides,
+    their parameters bound to those sizes;
+    ``whole`` when its restriction only states those sizes, ``apart`` why the interfaces differ
+    there."""
+
+    text: str
+    left: Diagram
+    right: Diagram
+    whole: bool
+    apart: str | None
+
+
+_PROOF_STATE = (
+    "last_proof",
+    "no_proof",
+    "channels",
+    "certificate",
+    "certificate_witness",
+    "induct_pair",
+    "induct_restriction",
+)
+
+
+def _claim(outcome: Outcome) -> tuple[bool | None, Mapping[str, object] | None, str]:
+    """Whether ``outcome`` claims equality (None when open), the point it differs at, and how
+    or why."""
+    result = outcome.detail.payload if isinstance(outcome.detail, _Pair) else None
+    point: Mapping[str, object] | None = None
+    if isinstance(result, Decision):
+        point = result.counterexample_original or result.counterexample
+        induced = result.induction
+        if point is None and induced is not None and induced.counterexample is not None:
+            point = {**dict(induced.witness), induced.index: induced.counterexample}
+        if result.claims_equal:
+            return True, None, f"{_verdict_text(result.verdict)} by {result.method.value}"
+        return (False if result.claims_unequal else None), point, result.reason
+    if isinstance(result, ProofOutcome):
+        point = result.counterexample_original or result.counterexample
+        if result.proved:
+            return True, None, "proved"
+        return (False if result.status is ProofStatus.REFUTED else None), point, result.reason
+    if isinstance(result, InductionResult):
+        if result.counterexample is not None:
+            point = {**dict(result.witness), result.index: result.counterexample}
+            point = result.counterexample_original or point
+        if result.proved:
+            return True, None, "proved by induction"
+        return (False if result.verdict is Verdict.REFUTED else None), point, result.reason
+    if isinstance(result, _Checked):
+        return (result.differs_at is None), result.differs_at, "no sample differs"
+    return None, None, ""
+
+
+def _general_line(
+    left: Diagram, right: Diagram, restriction: Restriction | None, general: Outcome
+) -> Text:
+    """What ``general`` says of the two sides with their sizes as symbols."""
+    names = ", ".join(sorted(_free_symbols(left)[0] | _free_symbols(right)[0]))
+    over = _for_text(restriction) or f" for every {names}"
+    equal, point, how = _claim(general)
+    if equal is None:
+        return Text(f"general form: not decided{over}")
+    if equal and isinstance(general.detail, _Pair) and general.detail.title == "check":
+        return Text(f"general form: {how}")
+    if equal:
+        verb, _, by = how.partition(" by ")
+        by = f" by {by}" if by else ""
+        return Text(f"general form: {verb}{over}{by} (to certify it, write the sizes as symbols)")
+    at = f"they differ at {_assignment_text(point)}" if point else _one_line(how)
+    return Text(f"general form: not equal{over}: {at}")
+
+
+def _as_written(
+    session: Session,
+    pair: tuple[Diagram, Diagram],
+    restriction: Restriction | None,
+    general: Outcome,
+    again: Again,
+    given: Iterable[str] = (),
+) -> Outcome:
+    """``general``, or the outcome of ``again`` at the sizes both texts give when these differ
+    or when ``general`` finds a difference only at other sizes."""
+    left, right = pair
+    clauses = restriction.clauses if restriction is not None else ()
+    sizes = written(left, right, set(given), {c.symbol for c in clauses})
+    equal, point, _how = _claim(general)
+    if not sizes.differing and (
+        equal is not False or not sizes.fixed or sizes.holds_at(point or {})
+    ):
+        return general
+    apart = interface_reason(*at_written(left, right, sizes))
+    if not sizes.differing and point is None and apart is not None:
+        return general
+    line = _general_line(left, right, restriction, general)
+    kept = Restriction(tuple(c for c in clauses if c.symbol not in sizes.differing))
+    at = Restriction((*kept.clauses, *sizes.clauses().clauses))
+    text = f" as written ({sizes.text()}){_for_text(kept)}"
+    said = _Said(text, *bound(left, right, sizes), kept.empty, apart)
+    state = {name: getattr(session, name) for name in _PROOF_STATE}
+    one: Outcome | None = None
+    failed = ""
     try:
-        instance = decide_equal(left, right, restrict=text, prove_equal=False)
+        with _trace.span("output.bound_values"):
+            one = again(*at_differing(left, right, sizes), None if at.empty else at, said)
     except _ENGINE_ERRORS as exc:
-        return Text(f"at the bound {text}: not decided ({_one_line(exc)})")
-    tail = (
-        f" (decide ... for {text} to certify)" if instance.verdict is EqualityVerdict.EQUAL else ""
-    )
-    return Text(
-        f"at the bound {text}: {_verdict_text(instance.verdict)} by {instance.method.value}{tail}"
-    )
+        failed = _one_line(exc)
+    holds = _claim(one)[0] if one is not None else None
+    if not sizes.differing and (holds is None or (holds and sizes.loose)):
+        for name, value in state.items():
+            setattr(session, name, value)
+        found = (
+            f"at {sizes.text()}: equal" if holds else f"as written ({sizes.text()}): not decided"
+        )
+        detail = one.detail if one is not None and not holds else general.detail
+        head = Text(f"{general.command}: {line.text.removeprefix('general form: ')}")
+        tail = Text(found + (f" ({failed})" if failed else ""))
+        return _fail(general.command, [head, *general.blocks[1:], tail], detail)
+    if one is None:
+        session.last_proof, session.certificate, session.certificate_witness = None, None, None
+        session.no_proof = f"the sides as written were not decided: {failed}"
+        head = Text(f"{general.command}: unknown{said.text}: {failed}")
+        return _fail(general.command, [head, line], Text(head.text))
+    blocks = list(one.blocks)
+    if holds and sizes.loose and isinstance(blocks[0], Text):
+        blocks[0] = Text(blocks[0].text.replace(" as written (", " at (", 1))
+    return replace(one, blocks=(*blocks, line))
 
 
 def _verdict_text(verdict: EqualityVerdict) -> str:
@@ -962,7 +1122,32 @@ def _check_line(checks: Sequence[ValueCheck]) -> str:
 
 def _cmd_decide(session: Session, args: str) -> Outcome:
     text, restriction, family_first = _split_for(args)
-    left, right = _pair_args(session, text)
+    pair = _pair_args(session, text)
+    general = _decide(session, *pair, restriction, family_first)
+    return _as_written(session, pair, restriction, general, partial(_decide_at, session, "decide"))
+
+
+def _decide_at(
+    session: Session,
+    command: str,
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction | None,
+    said: _Said,
+) -> Outcome:
+    return _decide(session, left, right, restriction, False, said, command)
+
+
+def _decide(
+    session: Session,
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction | None,
+    family_first: bool,
+    said: _Said | None = None,
+    command: str = "decide",
+) -> Outcome:
+    """The decision of ``left = right`` under ``restriction``, printed as ``said`` states it."""
     described: dict[int, tuple[Diagram, str]] = {}
 
     def describe(d: Diagram) -> str:
@@ -981,10 +1166,10 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
         enumerate_residual=session.tgateenum,
     )
     restricted = decision.restriction is not None
-    payload = _Pair("decide", left, right, decision)
+    payload = _Pair(command, left, right, decision)
     head = (
-        f"decide: {_verdict_text(decision.verdict)}"
-        f"{_for_text(decision.restriction, family_first)} by "
+        f"{command}: {_verdict_text(decision.verdict)}"
+        f"{said.text if said is not None else _for_text(decision.restriction, family_first)} by "
         f"{decision.method.value}: {decision.reason}"
     )
     session.certificate, session.certificate_witness = None, None
@@ -998,7 +1183,7 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
         if restricted and decision.family_holds:
             blocks.append(
                 Text(
-                    f"decide: holds for every {_every(decision.restriction)} "  # type: ignore[arg-type]
+                    f"{command}: holds for every {_every(decision.restriction)} "  # type: ignore[arg-type]
                     "(family proof specialised)"
                 )
             )
@@ -1009,6 +1194,8 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
                 Text(f"proof: of the diagrams at {size.text()}, without a discard: {one.reason}")
             )
         evidence = decision.proof
+        if said is not None and said.whole and isinstance(evidence, kernel.RestrictedProof):
+            evidence = evidence.proof
         session.last_proof = evidence  # type: ignore[assignment]
         if evidence is None:
             session.no_proof = f"the decide built no proof: it rests on {decision.method.value}"
@@ -1036,13 +1223,13 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
                 )
             )
         if decision.verdict is EqualityVerdict.EQUAL:
-            return _ok("decide", blocks, payload)
-        return _fail("decide", blocks, payload)
+            return _ok(command, blocks, payload)
+        return _fail(command, blocks, payload)
     relation = {
         EqualityVerdict.UNEQUAL: "!=",
         EqualityVerdict.UNEQUAL_UNCERTIFIED: "!=?",
     }.get(decision.verdict, "?=")
-    blocks = [Text(head), *_dirac_outcome(left, right, relation)]
+    blocks = [Text(head), *_dirac_outcome(left, right, relation, said)]
     point = decision.counterexample
     if restricted and decision.counterexample_original is not None:
         point = decision.counterexample_original
@@ -1080,11 +1267,7 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
                     f"{limits.max_applications} applications)"
                 )
             )
-    if not restricted:
-        line = _bound_line(left, right, decision)
-        if line is not None:
-            blocks.append(line)
-    return _fail("decide", blocks, payload)
+    return _fail(command, blocks, payload)
 
 
 def _refutation(
@@ -1180,7 +1363,25 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
         if algebraic:
             args = more[1] if len(more) > 1 else ""
     args, restriction, family_first = _split_for(args)
-    left, right = _pair_args(session, args)
+    pair = _pair_args(session, args)
+    general = _prove(session, exhaustive, algebraic, *pair, restriction, None, family_first)
+    return _as_written(
+        session, pair, restriction, general, partial(_prove, session, exhaustive, algebraic)
+    )
+
+
+def _prove(
+    session: Session,
+    exhaustive: bool,
+    algebraic: bool,
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction | None,
+    said: _Said | None,
+    family_first: bool = False,
+) -> Outcome:
+    """The proof search for ``left = right`` under ``restriction``, printed as ``said`` states
+    it."""
     outcome = (
         prove_exhaustive(
             left, right, algebraic=algebraic, restrict=restriction, family_first=family_first
@@ -1200,7 +1401,8 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
     session.channels = outcome.mixed is not None
     payload = _Pair("prove", left, right, outcome)
     head = (
-        f"prove: {outcome.status.value}{_for_text(outcome.restriction, family_first)}: "
+        f"prove: {outcome.status.value}"
+        f"{said.text if said is not None else _for_text(outcome.restriction, family_first)}: "
         f"{outcome.reason}"
     )
     if outcome.proved:
@@ -1221,7 +1423,8 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
                         "(family proof specialised)"
                     )
                 )
-            if artefact is not None and outcome.mixed is None:
+            whole = said is not None and said.whole
+            if artefact is not None and outcome.mixed is None and not whole:
                 session.last_proof = kernel.RestrictedProof(  # type: ignore[assignment]
                     artefact, outcome.restriction, left, right, outcome.family_holds
                 )
@@ -1239,7 +1442,7 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
         refuted = _refutation(left, right, point, own, outcome.restriction is not None)
     plain = outcome.status is ProofStatus.REFUTED and point is None
     relation = "!=" if refuted is not None or plain else "?="
-    blocks = [Text(head), *_dirac_outcome(left, right, relation)]
+    blocks = [Text(head), *_dirac_outcome(left, right, relation, said)]
     if point is not None:
         reason = None
         if outcome.check is not None and outcome.check.comparison is not None:
@@ -1301,7 +1504,25 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
     args, restriction, family_first = _split_for(args)
     head, target = _split_against(args)
     index, supplied = _options(head, allow_on=True)
-    left, right = given = _pair(session, target)
+    pair = _pair(session, target)
+    general = _induct(session, *pair, target, index, supplied, restriction, family_first)
+    at = partial(_decide_at, session, "induct")
+    return _as_written(session, pair, restriction, general, at, supplied)
+
+
+def _induct(
+    session: Session,
+    left: Diagram,
+    right: Diagram,
+    target: str | None,
+    index: str | None,
+    supplied: Mapping[str, CheckAssignmentValue],
+    restriction: Restriction | None,
+    family_first: bool,
+) -> Outcome:
+    """The induction on ``index`` for ``left = right``, the symbols ``supplied`` held at their
+    values."""
+    given = left, right
     mixed = not (is_pure(left) and is_pure(right))
     if mixed:
         left, right = double(left), double(right)
@@ -3003,7 +3224,7 @@ def _detail_lines(payload: object, u: bool) -> list[str]:
     """The detail of one payload, as lines."""
     if isinstance(payload, (Diagram, ScalableDiagram)):
         return _state_lines("state", payload, u)
-    if isinstance(payload, Text):
+    if isinstance(payload, (Text, _Checked)):
         return payload.text.splitlines()
     if isinstance(payload, State):
         return _detail_lines(payload.state, u)

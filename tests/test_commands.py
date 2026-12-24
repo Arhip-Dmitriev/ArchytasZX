@@ -680,13 +680,15 @@ class TestCheck:
         s = session(WORKED, "apply spider_fusion")
         outcome = failed(s, f"check against {UNEQUAL}")
         lines = texts(outcome)
-        assert lines[0].startswith("check: mismatch after ")
+        assert lines[0] == (
+            "check: mismatch as written (n = 29 vs n = 30, d = 3): boundary output count 31 != 30"
+        )
         assert lines[1] == "dirac outcome: left != right"
-        assert lines[2] == "  left:  GHZ_{n+2} = sum_{k=0}^{d-1} |k>^{n} |k, k>"
-        assert lines[3] == "  right: Z_{0->n} = sum_{k=0}^{d-1} |k>^{n}"
+        assert lines[2] == "  left:  sum_{k=0}^{3-1} |k>^{29} |k, k>"
+        assert lines[3] == "  right: sum_{k=0}^{3-1} |k>^{30}"
         assert lines[4] == "disproof: re-checkable; certificate lean"
-        assert lines[5].startswith("counterexample: ")
-        sample = assignment_of(lines[5])
+        assert lines[5].startswith("general form: not equal for every d, n: they differ at ")
+        sample = witness_of(lines[5].replace("they differ at", "differing at"))
         assert s.current is not None
         assert not compare(s.current, parse_diagram(UNEQUAL), sample).matched
 
@@ -756,12 +758,16 @@ class TestDecide:
         s = session(WORKED, "apply spider_fusion")
         lines = texts(failed(s, f"decide against {UNEQUAL}"))
         assert lines[0] == (
-            "decide: unequal by interface: boundary output count n + 2 != n, differing at n = 0"
+            "decide: unequal as written (n = 29 vs n = 30, d = 3) by interface: "
+            "boundary output count 31 != 30"
         )
         assert lines[1] == "dirac outcome: left != right"
-        assert not [line for line in lines if line.startswith("counterexample: ")]
+        assert lines[-1] == (
+            "general form: not equal for every d, n: boundary output count n + 2 != n, "
+            "differing at n = 0"
+        )
         assert s.current is not None
-        assert not compare(s.current, parse_diagram(UNEQUAL), witness_of(lines[0])).matched
+        assert not compare(s.current, parse_diagram(UNEQUAL), witness_of(lines[-1])).matched
 
     def test_unsettled_reports_furthest_simplified_and_bound(
         self, monkeypatch: pytest.MonkeyPatch
@@ -831,12 +837,12 @@ class TestProve:
         s = session(WORKED, "apply spider_fusion")
         lines = texts(failed(s, f"prove against {UNEQUAL}"))
         assert lines[0] == (
-            "prove: refuted: interfaces never agree: boundary output count n + 2 != n, "
-            "differing at n = 0"
+            "prove: refuted as written (n = 29 vs n = 30, d = 3): interfaces never agree: "
+            "boundary output count 31 != 30"
         )
         assert lines[1] == "dirac outcome: left != right"
         assert s.current is not None
-        assert not compare(s.current, parse_diagram(UNEQUAL), witness_of(lines[0])).matched
+        assert not compare(s.current, parse_diagram(UNEQUAL), witness_of(lines[-1])).matched
 
     def test_not_found_reports_furthest_simplified_and_bound(self) -> None:
         lines = texts(failed(session(THIRD_PHASE), f"prove against {THIRD_WEIGHT}"))
