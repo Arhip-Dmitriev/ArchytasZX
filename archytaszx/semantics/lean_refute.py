@@ -227,7 +227,7 @@ def export_refutation(
     ``index``, a boundary value per slot, is the first assignment tried at ``point``. The
     candidate points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
     refuter in turn, :func:`_rooted` before it above :data:`ROOT_DEGREE`, a source above
-    :data:`GATED_MIN` characters replaced by a shorter one of
+    :func:`_gated_min` characters replaced by a shorter one of
     :func:`~archytaszx.semantics.lean_gated.export_gated_refutation` without its search; then a
     concrete pair takes that export with it; then each wide one (:meth:`_Refuter.wide`) takes the
     :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each, costs above the budget
@@ -312,7 +312,7 @@ def export_refutation(
     deferred = [i for i, c in enumerate(costs) if c > RESIDUE_BUDGET]
     for i in range(len(seen)):
         if i not in deferred and (src := residue(i)) is not None:
-            short = through_gates(False) if len(src) > GATED_MIN else None
+            short = through_gates(False) if len(src) > _gated_min(right) else None
             return short if short is not None and len(short) < len(src) else src
     if (src := through_gates(True)) is not None:
         return src
@@ -372,6 +372,20 @@ RESIDUE_BUDGET = 20_000
 
 GATED_MIN = 2_300_000
 """Longest residue refutation kept without trying gates on the right side's legs."""
+
+GATED_MIN_WIDE = 200_000
+""":data:`GATED_MIN` for a diagram with a leg of dimension :data:`GATED_DIM` or more."""
+
+GATED_DIM = 32
+"""Least leg dimension that takes :data:`GATED_MIN_WIDE`."""
+
+
+def _gated_min(diagram: Diagram) -> int:
+    """:data:`GATED_MIN_WIDE` or :data:`GATED_MIN` by the largest concrete leg dimension."""
+    legs = [leg.dim for node in diagram.nodes.values() for leg in (*node.inputs, *node.outputs)]
+    wide = any(dim.is_concrete and dim.to_int() >= GATED_DIM for dim in legs)
+    return GATED_MIN_WIDE if wide else GATED_MIN
+
 
 VECTOR_MAX = 200
 """Longest coefficient vector of a scaled entry written entry by entry in a refutation; a longer
