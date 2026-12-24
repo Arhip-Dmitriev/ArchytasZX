@@ -8952,19 +8952,23 @@ class _BoxedMirror:
         """``Diagram.keySig``."""
         bnd, no = self.bnd, len(self.outs)
 
-        def mp(i: int, o: bool) -> int:
-            return next(
-                (s for s, q in enumerate(bnd) if (s < no) == o and q[0] in self.boxes[i][3]),
-                0,
-            )
+        def held(b: int, o: bool) -> list[int]:
+            return [s for s, q in enumerate(bnd) if (s < no) == o and q[0] in self.boxes[b][3]]
 
         out = []
         for i, q in enumerate(bnd):
             bs = self.node_boxes(q[0])
-            mps = [mp(b, i < no) for b in bs]
-            r = mps.index(i) if i in mps else len(mps)
+            slots = [held(b, i < no) for b in bs]
             nb, npb = len(bs), len(self.port_boxes(q))
-            out.append((mps[:r], [*range(r, nb), *reversed(range(nb, nb + npb))]))
+            r = next(
+                (
+                    j
+                    for j, h in enumerate(slots)
+                    if h == [i] or (h[0] == i and j + 1 == nb and not npb)
+                ),
+                nb,
+            )
+            out.append(([h[0] for h in slots[:r]], [*range(r, nb), *reversed(range(nb, nb + npb))]))
         return out
 
 

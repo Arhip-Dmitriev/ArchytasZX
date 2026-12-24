@@ -9,9 +9,9 @@ import ArchytasZX.Order
 
 `expandK D ks`: the expansion with its boundary listed in key order: slot `i`'s copy `t` at the
 place of `keyOf (slotSig i) i t` among all slot copies, lexicographically, where the key reads the
-least slot of each node box of `i` (outermost first, up to the first that is `i` itself) with the
-copy index in that box, then `i`, then the remaining node-box copy indices, then the port-box copy
-indices innermost first. `eval_expandK_evalD`: its tensor entry is the digit sum with slot `i`'s copy `t`
+least slot of each node box of `i` (outermost first, up to the first box that `closes` at `i`) with
+the copy index in that box, then `i`, then the remaining node-box copy indices, then the port-box
+copy indices innermost first. `eval_expandK_evalD`: its tensor entry is the digit sum with slot `i`'s copy `t`
 read at that place.
 -/
 
@@ -26,14 +26,29 @@ def mpB (y : DBox) (o : Bool) : ℕ :=
   ((List.range D.bnd.length).filter fun s =>
     decide (decide (s < D.outs.length) = o) && decide ((D.bnd.getD s Port.dflt).node ∈ y.nodes)).headD 0
 
+/-- Whether slot `i` is the only slot on its side whose node is in the box `y`. -/
+def sole (y : DBox) (i : ℕ) : Bool :=
+  (List.range D.bnd.length).all fun s =>
+    decide (s = i) || !(decide (s < D.outs.length) = decide (i < D.outs.length) &&
+      decide ((D.bnd.getD s Port.dflt).node ∈ y.nodes))
+
+/-- Whether slot `i`'s key stops before its node box number `j`: `i` is the box's least slot, and
+its only slot or the box is `i`'s innermost box. -/
+def closes (i j : ℕ) : Bool :=
+  let q := D.bnd.getD i Port.dflt
+  let bs := D.nodeBoxes q.node
+  let y := bs.getD j ⟨0, 0, none, [], []⟩
+  decide (D.mpB y (decide (i < D.outs.length)) = i) &&
+    ((decide (j + 1 = bs.length) && (D.portBoxes q).isEmpty) || D.sole y i)
+
 /-- Slot `i`'s key data: the least slots of its node boxes, outermost first, up to the first that
-is `i`, and the copy coordinates after `i` in key order: the remaining node boxes' outermost first,
+`closes` at `i`, and the copy coordinates after `i` in key order: the remaining node boxes' outermost first,
 then the port boxes' innermost first. -/
 def slotSig (i : ℕ) : List ℕ × List ℕ :=
   let q := D.bnd.getD i Port.dflt
   let bs := D.nodeBoxes q.node
   let mps := bs.map (D.mpB · (decide (i < D.outs.length)))
-  let r := mps.findIdx (· = i)
+  let r := (List.range bs.length).findIdx (D.closes i)
   (mps.take r, List.range' r (bs.length - r) ++ (List.range' bs.length (D.portBoxes q).length).reverse)
 
 /-- Every slot's key data. -/
@@ -62,6 +77,14 @@ def expandK (ks : ℕ → ℕ) : Diagram :=
 
 /-- The slots of the expansion read in key order. -/
 def readK (ks : ℕ → ℕ) (σ'' : ℕ → ℕ) (i : ℕ) (t : List ℕ) : ℕ := σ'' ((D.SL ks).idxOf (i, t))
+
+/-- Two legs in an inner box that shares its first leg with the outer box: copy by copy, then the
+outer box's third leg. -/
+example : (⟨[⟨0, .Z, 0, 0, [2], []⟩, ⟨1, .X, 0, 0, [2], []⟩, ⟨2, .Z, 0, 0, [2], []⟩], [],
+    [⟨0, true, 0⟩, ⟨1, true, 0⟩, ⟨2, true, 0⟩], [],
+    [⟨0, 0, some 1, [0, 1], []⟩, ⟨1, 1, none, [0, 1, 2], []⟩]⟩ : Diagram).SL
+      (fun i => if i = 0 then 2 else 1) =
+    [(0, [0, 0]), (1, [0, 0]), (0, [0, 1]), (1, [0, 1]), (2, [0])] := by decide +kernel
 
 variable {D}
 

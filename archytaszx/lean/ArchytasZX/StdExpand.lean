@@ -257,6 +257,13 @@ theorem portBoxes_one (hb : D.boxes = [b]) (hq : b.ports = []) (p : Port) :
     D.portBoxes p = [] := by
   simp [portBoxes, hb, walk, hq]
 
+theorem closes_one (hb : D.boxes = [b]) (hp : b.parent = none) (hq : b.ports = []) (i : ℕ)
+    (hi : (D.bnd.getD i Port.dflt).node ∈ b.nodes) :
+    D.closes i 0 = decide (D.mpB b (decide (i < D.outs.length)) = i) := by
+  unfold closes
+  simp only [nodeBoxes_one hb hp hi, portBoxes_one hb hq, List.length_singleton, List.isEmpty_nil,
+    List.getD_cons_zero, Nat.zero_add, decide_true, Bool.true_and, Bool.true_or, Bool.and_true]
+
 /-- The key of a slot copy: its side's first slot, the copy, then the slot unless first. -/
 theorem key_box (hb : D.boxes = [b]) (hp : b.parent = none) (hq : b.ports = [])
     (hin : ∀ p ∈ D.bnd, p.node ∈ b.nodes) (i j : ℕ) (hi : i < D.bnd.length) :
@@ -290,13 +297,15 @@ theorem key_box (hb : D.boxes = [b]) (hp : b.parent = none) (hq : b.ports = [])
     simp [keySig, List.getD_eq_getElem?_getD, hi]
   rw [hs]
   unfold slotSig
-  simp only [nodeBoxes_one hb hp (hn i hi), portBoxes_one hb hq, List.map_cons, List.map_nil, hm]
+  simp only [nodeBoxes_one hb hp (hn i hi), portBoxes_one hb hq, List.map_cons, List.map_nil,
+    List.length_singleton, show List.range 1 = [0] from rfl, List.findIdx_cons, List.findIdx_nil,
+    closes_one hb hp hq i (hn i hi), hm]
   set m := if i < D.outs.length then 0 else D.outs.length
   by_cases h : i = m
   · rw [← h]
-    simp [keyOf, List.findIdx_cons]
+    simp [keyOf]
   · have h' : ¬ m = i := fun e => h e.symm
-    simp [keyOf, List.findIdx_cons, h, h']
+    simp [keyOf, h, h']
 
 /-- Outputs copy by copy, then inputs copy by copy. -/
 theorem SL_box (hb : D.boxes = [b]) (hp : b.parent = none) (hq : b.ports = [])
