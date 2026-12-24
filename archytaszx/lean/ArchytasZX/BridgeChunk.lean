@@ -20,7 +20,7 @@ namespace DBridge
 open KRec
 
 /-- Every label below `M` with dimension index `0`. -/
-def labs0 (M : ℕ) : List (ℕ × ℕ) := (List.range M).map fun l => (l, 0)
+@[irreducible] def labs0 (M : ℕ) : List (ℕ × ℕ) := (List.range M).map fun l => (l, 0)
 
 theorem labs0_fst (M : ℕ) : (labs0 M).map Prod.fst = List.range M := by
   simp [labs0, Function.comp_def]
