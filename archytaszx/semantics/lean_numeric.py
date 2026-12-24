@@ -32,6 +32,7 @@ from typing import Any
 import mpmath  # type: ignore[import-untyped]
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.phase import INDEX
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_net import NetUnsupported, _head, _join, _paren
@@ -428,7 +429,7 @@ class _NumRefuter(_Refuter):
 
     def ex_ball(self, ctx: str, theta: sp.Expr) -> tuple[str, Fraction, Fraction, Fraction]:
         """A Near fact for ``ex ctx`` where ``ctx`` is the real ``theta``."""
-        theta = sp.nsimplify(theta)
+        theta = exact(theta)
         z = int(mpmath.nint(self.realnum(theta)))
         reduced = sp.expand(theta - z)
         rt = self.rtext(reduced) if reduced != 0 else "(0 : ℝ)"
@@ -608,7 +609,7 @@ class _NumRefuter(_Refuter):
                 r,
             )
         if isinstance(e, (sp.exp, Ex)):
-            turns = sp.nsimplify(sp.expand(e.args[0] / (2 * sp.pi * sp.I)))
+            turns = exact(sp.expand(e.args[0] / (2 * sp.pi * sp.I)))
             theta = self.rtext(turns)
             arg = self.out.sc.complex_text(e.args[0])
             n, x, y, r = self.ex_ball(theta, turns)

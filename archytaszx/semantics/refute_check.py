@@ -32,6 +32,7 @@ from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.pathsum import point_value
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_net import LNet, NetUnsupported
 
@@ -287,7 +288,7 @@ def recheck_interface(left: Diagram, right: Diagram) -> str | None:
     for cand in points:
         if any(str(s) not in cand for s in syms):
             continue
-        vals = {s: sp.nsimplify(cand[str(s)]) for s in syms}
+        vals = {s: point_value(cand[str(s)]) for s in syms}
         for ls, rs in sides:
             fl, fr = _flat(ls, vals), _flat(rs, vals)
             if fl is not None and fr is not None and fl != fr:

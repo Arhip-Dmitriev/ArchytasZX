@@ -32,7 +32,7 @@ from typing import cast
 
 import sympy as sp  # type: ignore[import-untyped]
 
-from archytaszx.algebra.pathsum import PathSumUnsupported, constant
+from archytaszx.algebra.pathsum import PathSumUnsupported, constant, exact
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.semantics.lean_chain import (
@@ -282,7 +282,7 @@ def export_periodic(
     n_slots = len(bnd)
     u = [W + t for t in range(len(links))]
     bd = [W + outs_q[r] if r in outs_q else i for i, r in enumerate(bnd)]
-    c_val = sp.nsimplify(c_chain ** (p // period))
+    c_val = exact(c_chain ** (p // period))
     a_val = shift_ratio(chain_d, index, p)
     insts = [_instantiate_index(chain_d, index, r) for r in range(p + 1)]
     goals = [_instantiate_index(goal_d, index, r) for r in range(p)]

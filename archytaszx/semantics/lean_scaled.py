@@ -29,6 +29,7 @@ from collections.abc import Callable
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_net import NetUnsupported
@@ -78,7 +79,7 @@ def scalar_ratio(left: Diagram, right: Diagram) -> sp.Rational | None:
     if tl.is_variable_rank or tr.is_variable_rank or tl.dims() != tr.dims():
         return None
     try:
-        num, den = sp.nsimplify(tl.entry.to_sympy()), sp.nsimplify(tr.entry.to_sympy())
+        num, den = exact(tl.entry.to_sympy()), exact(tr.entry.to_sympy())
         if den == 0:
             return None
         ratio = sp.cancel(num / den)

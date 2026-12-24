@@ -37,6 +37,7 @@ from typing import Any, cast
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.pathsum import exact, point_value
 from archytaszx.algebra.phase import INDEX
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics.digit_poly import DigitPoly
@@ -425,7 +426,7 @@ def export_interface_refutation(
     syms = sorted({s for dim, n in (*ll, *lr) for e in (dim, n) for s in e.free_symbols}, key=str)
     candidates = [dict(point)] + [dict(p) for p in sample_grid(left, right)][:MAX_POINTS]
     for cand in candidates:
-        vals = {s: sp.nsimplify(cand[str(s)]) for s in syms if str(s) in cand}
+        vals = {s: point_value(cand[str(s)]) for s in syms if str(s) in cand}
         if len(vals) != len(syms):
             continue
 
@@ -578,7 +579,7 @@ def _pin(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
     )
 
     def value(v: object) -> Any:
-        r = sp.Rational(sp.nsimplify(v))
+        r = sp.Rational(point_value(v))
         return int(r) if r.q == 1 else r
 
     for m in sorted(free_mult_symbols(diagram)):
@@ -735,7 +736,7 @@ def _cluster_refutation(
     if keys != {"n", "d"}:
         return None
     try:
-        n, d = (int(sp.Rational(sp.nsimplify(point[k]))) for k in ("n", "d"))
+        n, d = (int(sp.Rational(point_value(point[k]))) for k in ("n", "d"))
     except (TypeError, ValueError):
         return None
     if n < 1 or d < 3 or len(left.nodes) != 11 + 5 * n or len(right.nodes) != 4 + 3 * n:
@@ -979,7 +980,7 @@ class _Refuter:
         self.out.poly_phases = True
         self.out.sc.closed = self.closed
         self.hint: tuple[int, ...] | None = None
-        self.point = {str(k): sp.nsimplify(v) for k, v in point.items()}
+        self.point = {str(k): point_value(v) for k, v in point.items()}
         for d in (left, right):
             for box in d.bang_boxes.values():
                 for s in sorted(box.multiplicity.to_sympy().free_symbols, key=str):
@@ -1014,7 +1015,7 @@ class _Refuter:
                 raise NetUnsupported(f"the counterexample gives no value for {s}")
             subs[s] = self.point[str(s)]
         value = e.xreplace(subs)
-        return value if value.is_Rational else sp.nsimplify(value)
+        return value if value.is_Rational else exact(value)
 
     def nat(self, expr: object) -> int:
         v = self.val(expr)

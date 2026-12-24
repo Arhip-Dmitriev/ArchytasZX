@@ -46,6 +46,7 @@ from archytaszx.algebra.pathsum import (
     constant,
     entry_enumerated,
     entry_enumerated_qudit,
+    exact,
     f2_add,
     f2_substitute,
     f2_sum,
@@ -289,11 +290,19 @@ def _root_square(x: object) -> tuple[Fraction | None, Fraction | None]:
     that is not."""
     import sympy as sp
 
-    square = sp.nsimplify(sp.expand(sp.expand_complex(x * sp.conjugate(x))))
-    turn = sp.nsimplify(sp.arg(x) / (2 * sp.pi))
+    square = exact(sp.expand(sp.expand_complex(x * sp.conjugate(x))))
+    turn = sp.arg(x) / (2 * sp.pi)
+    turn = turn if turn.is_Rational else sp.nsimplify(turn)
     sq = Fraction(int(square.p), int(square.q)) if square.is_Rational else None
     tu = Fraction(int(turn.p), int(turn.q)) % 1 if turn.is_Rational else None
-    return sq, tu
+    return sq, tu if tu is not None and _has_argument(x, tu) else None
+
+
+def _has_argument(x: object, turns: Fraction) -> bool:
+    """Whether ``x exp(-2 pi i turns)`` is its own conjugate and positive."""
+    turned = with_sqrt2(*constant(x)) * Cyclo.root(-turns)
+    size = float(sum(abs(v) for v in turned.c.values()))
+    return turned == turned.conj() and turned.to_complex().real > 1e-9 * size
 
 
 def _weights(

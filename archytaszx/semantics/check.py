@@ -73,6 +73,7 @@ import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.scalar import (
     DEFAULT_MAX_SIMPLIFY_STEPS,
     ModDelta,
@@ -844,8 +845,10 @@ def _grouped_zero(expr: sp.Expr) -> bool:
 def _cyclotomic_zero(expr: sp.Expr) -> bool:
     """Whether the constant ``expr``, read exactly as a cyclotomic number times a power of
     sqrt 2, is zero; False when it is not one."""
-    from archytaszx.algebra.pathsum import PathSumUnsupported, constant, with_sqrt2
+    from archytaszx.algebra.pathsum import PathSumUnsupported, apart, constant, with_sqrt2
 
+    if apart(expr):
+        return False
     try:
         value, half_powers = constant(expr)
     except (PathSumUnsupported, ValueError, TypeError, ZeroDivisionError):
@@ -1062,7 +1065,7 @@ def _real_nonnegative_uw(x: sp.Expr) -> bool:
         bound = lead * u**top - sum(
             (sp.Abs(c) * u**k for k in by_u if k != top for _j, c in by_u[k]), sp.Integer(0)
         )
-        bound = sp.nsimplify(sp.expand(bound))
+        bound = exact(sp.expand(bound))
         if (
             bound.free_symbols <= {u}
             and not sp.simplify(bound.subs(u, 1)) < 0
@@ -1086,7 +1089,7 @@ def _shifted_nonnegative(product: sp.Expr, u: sp.Symbol, w: sp.Symbol, period: i
             return False
         for c in coefficients:
             v = complex(sp.N(c, 50))
-            if abs(v.imag) > 1e-30 and sp.simplify(sp.im(sp.expand_complex(c))) != 0:
+            if v.imag and sp.simplify(sp.im(sp.expand_complex(c))) != 0:
                 return False
             if v.real < -1e-30:
                 return False

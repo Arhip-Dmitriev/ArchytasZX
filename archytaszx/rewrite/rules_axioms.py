@@ -34,6 +34,7 @@ from dataclasses import replace
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
 from archytaszx.algebra.scalar import ModDelta, Scalar
 from archytaszx.diagram.generators import (
@@ -3808,7 +3809,7 @@ def _phase_of_weight(value: Scalar) -> Phase:
             return Phase(turns)
     if sp.simplify(sp.Abs(expr) - 1) != 0:
         raise RewriteDomainError(f"{value} is not a unit complex number")
-    turns = sp.nsimplify(sp.arg(expr) / (2 * sp.pi))
+    turns = exact(sp.arg(expr) / (2 * sp.pi))
     if not turns.is_Rational:
         raise RewriteDomainError(f"{value} is not a rational root of unity")
     if sp.simplify(sp.exp(2 * sp.pi * sp.I * turns) - expr) != 0:

@@ -48,7 +48,7 @@ from typing import Any, cast
 import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.dimension import Dim
-from archytaszx.algebra.pathsum import PathSumUnsupported, constant
+from archytaszx.algebra.pathsum import PathSumUnsupported, constant, exact
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
@@ -272,7 +272,7 @@ def _split(
         here = instantiate(family, at(j) if env is None else env).scalar.to_sympy()
         if here == 0:
             raise PathSumUnsupported(f"the family at k = {j} has scalar zero")
-        copy.set_scalar(Scalar(sp.nsimplify(sp.simplify(xj.scalar.to_sympy() / here))))
+        copy.set_scalar(Scalar(exact(sp.simplify(xj.scalar.to_sympy() / here))))
         return copy, [*c_outs, *c_ins]
 
     first, c_bnd = copy_at(0)
@@ -306,7 +306,7 @@ def _split(
     if any(sp.simplify(ss[t] - ss[t % period]) != 0 for t in range(len(ss))):
         if ss[0] == 0:
             raise PathSumUnsupported("the first copy has scalar zero")
-        ratio = sp.nsimplify(sp.simplify(ss[period] / ss[0]))
+        ratio = exact(sp.simplify(ss[period] / ss[0]))
         if any(sp.simplify(ss[t + period] - ratio * ss[t]) != 0 for t in range(len(ss) - period)):
             raise PathSumUnsupported("the copy scalars are neither periodic nor geometric")
     if offset is not None:
@@ -361,7 +361,7 @@ def _joined(
         out.add_wire(_moved(a, maps[i]), _moved(b, maps[j]))
     out.set_boundary_outputs([_moved(r, maps[i]) for i, r in outs])
     out.set_boundary_inputs([_moved(r, maps[i]) for i, r in ins])
-    out.set_scalar(Scalar(sp.nsimplify(sp.simplify(scalar))))
+    out.set_scalar(Scalar(exact(sp.simplify(scalar))))
     return out, [*outs, *ins]
 
 
@@ -1180,7 +1180,7 @@ def _export_splits(
     if sp_o.shift != sp_x.shift or any(k < sp_o.shift for k in checks):
         raise PathSumUnsupported("the two sides' chains start at different k")
     period = math.lcm(len(sp_o.copies), len(sp_x.copies))
-    ratio = sp.nsimplify(sp_o.ratio ** (period // len(sp_o.copies)))
+    ratio = exact(sp_o.ratio ** (period // len(sp_o.copies)))
     if sp.simplify(ratio - sp_x.ratio ** (period // len(sp_x.copies))) != 0:
         raise PathSumUnsupported("the two sides' copy scalars grow at different rates")
     cols = tuple([_scaled(s_, j) for j in range(period)] for s_ in (sp_o, sp_x))
@@ -1431,7 +1431,7 @@ def _scaled(split: _Split, j: int) -> Diagram:
     if j < p or split.ratio == 1:
         return copy
     out = copy.copy()
-    out.set_scalar(Scalar(sp.nsimplify(copy.scalar.to_sympy() * split.ratio ** (j // p))))
+    out.set_scalar(Scalar(exact(copy.scalar.to_sympy() * split.ratio ** (j // p))))
     return out
 
 
@@ -1649,7 +1649,7 @@ def _power_lines(
 
     def closed(j: int) -> sp.Expr:
         held = Diagram()
-        held.set_scalar(Scalar(sp.nsimplify(sp.expand_complex(sp.Mul(*values)) ** j)))
+        held.set_scalar(Scalar(exact(sp.expand_complex(sp.Mul(*values)) ** j)))
         return model(held)
 
     t, t_model = f"({product(copies)})", sp.Mul(*copies)

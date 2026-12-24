@@ -54,6 +54,7 @@ from archytaszx import trace as _trace
 from archytaszx.algebra import numfield
 from archytaszx.algebra.algebraic import NotAlgebraicError
 from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import _mult_symbol
@@ -5351,7 +5352,7 @@ def _zc_terms(c: _Ctx, n: LNode, k: int) -> tuple[sp.Expr, str]:
         return (ONE if k == 0 else c.ex.coef_models[body][k]), ""
     entries, rule = c.ex.phase_specs[n.ph]
     _need(rule is None, "phases written entry by entry")
-    turns = sp.nsimplify(entries.get(k, sp.Integer(0))) if k else sp.Integer(0)
+    turns = exact(entries.get(k, sp.Integer(0))) if k else sp.Integer(0)
     _need(bool(turns.is_Rational), "a rational phase")
     m, z = int(turns.q), int(sp.floor(turns))
     p = int(turns.p) - z * m
@@ -8366,7 +8367,7 @@ def _kj_proof(c: _Ctx, ph: int, dz: int, j: int) -> str:
     _need(rule is None, "K_j phases written entry by entry")
     cases = [f"· simp [{c.ex.unfold}, Φ, ex_zero]"]
     for q in range(1, d):
-        turns = sp.nsimplify(entries.get(q, sp.Integer(0)))
+        turns = exact(entries.get(q, sp.Integer(0)))
         z = turns - sp.Rational(q * j, d)
         _need(bool(z.is_Integer), f"phase at {q} is not {q * j}/{d} turns")
         cases.append(

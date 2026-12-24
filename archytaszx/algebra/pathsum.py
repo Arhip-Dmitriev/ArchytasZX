@@ -360,9 +360,14 @@ def _cyclo_sqrt(square: Cyclo, approx: complex) -> Cyclo | None:
                             j: Fraction(b).limit_denominator(64),
                         },
                     )
-                if abs(cand.to_complex() - approx) < 1e-9 and cand * cand == square:
+                if _nearer(cand.to_complex(), approx) and cand * cand == square:
                     return cand
     return None
+
+
+def _nearer(value: complex, approx: complex) -> bool:
+    """Whether ``value`` is within 1e-6 of ``approx``, relative to ``approx``."""
+    return abs(value - approx) < 1e-6 * abs(approx)
 
 
 def _cyclo_inverse(c: Cyclo) -> Cyclo | None:
@@ -373,9 +378,56 @@ def _cyclo_inverse(c: Cyclo) -> Cyclo | None:
         return None
 
 
+def exact(expr: Any) -> Any:
+    """``expr`` in the shorter form ``nsimplify`` recognises when that form equals it exactly
+    (:func:`equal_constants`), else ``expr``: a rational, an expression with symbols and one
+    with floats are returned unchanged."""
+    import sympy as sp  # type: ignore[import-untyped]
+
+    expr = cast(Any, sp.sympify(expr))
+    if expr.is_Rational or expr.free_symbols or expr.atoms(sp.Float):
+        return expr
+    found = sp.nsimplify(expr)
+    return found if found == expr or equal_constants(expr, found) else expr
+
+
+def point_value(value: Any) -> Any:
+    """The sample value ``value`` as a sympy number, a float read by ``nsimplify``."""
+    import sympy as sp
+
+    return sp.nsimplify(value) if isinstance(value, (float, sp.Float)) else exact(value)
+
+
+def equal_constants(a: Any, b: Any) -> bool:
+    """Whether the constants ``a`` and ``b`` are equal, as cyclotomic numbers when both are
+    ones, else by ``simplify`` of their difference; False when neither shows it."""
+    import sympy as sp
+
+    difference = sp.expand(a - b)
+    if difference == 0:
+        return True
+    if apart(difference):
+        return False
+    try:
+        return with_sqrt2(*constant(difference)).is_zero
+    except (PathSumUnsupported, ValueError, TypeError, ZeroDivisionError):
+        return bool(sp.simplify(difference) == 0)
+
+
+def apart(expr: Any) -> bool:
+    """Whether the constant ``expr`` evaluates to more than 1e-40 in modulus at 60 digits."""
+    import sympy as sp
+
+    try:
+        value = sp.N(expr, 60, strict=True)
+        return bool(sp.Abs(value) > sp.Float("1e-40", 60))
+    except (sp.core.evalf.PrecisionExhausted, TypeError, ValueError, ArithmeticError):
+        return False
+
+
 def constant(expr: Any) -> tuple[Cyclo, int]:
     """A diagram scalar as (cyclotomic number, power of sqrt 2); raises when it is not one."""
-    import sympy as sp  # type: ignore[import-untyped]
+    import sympy as sp
 
     expr = cast(Any, sp.sympify(expr))
     if expr.is_Rational:
@@ -383,7 +435,7 @@ def constant(expr: Any) -> tuple[Cyclo, int]:
     if expr == sp.I:
         return Cyclo.root(Fraction(1, 4)), 0
     if isinstance(expr, sp.exp):
-        t = sp.nsimplify(expr.args[0] / (2 * sp.pi * sp.I)) if expr.args[0].is_number else None
+        t = exact(sp.expand(expr.args[0] / (2 * sp.pi * sp.I))) if expr.args[0].is_number else None
         if t is not None and t.is_Rational:
             return Cyclo.root(Fraction(int(t.p), int(t.q))), 0
     if expr.is_Mul:
