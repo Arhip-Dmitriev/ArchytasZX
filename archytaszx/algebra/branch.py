@@ -237,7 +237,11 @@ def split_bases(expr: sp.Expr) -> sp.Expr:
     """``expr`` with the power of each product written as a product of powers, where that is
     shown to keep its value."""
     split = sp.expand_power_base(expr, force=True)
-    settled = not any(_branched(t) for e in (expr, split) for t in sp.preorder_traversal(e))
+    settled = not any(
+        isinstance(t, sp.Expr) and _branched(t)
+        for e in (expr, split)
+        for t in sp.preorder_traversal(e)
+    )
     if settled or _excess(expr, split) == 0:
         return cast(sp.Expr, split)
     split = sp.expand_power_base(expr)

@@ -132,6 +132,15 @@ def test_sympy_calls() -> None:
     assert abs(value(split, t=-1 + 1j) - want) < 1e-12
 
 
+def test_split_bases_of_a_sum() -> None:
+    k, x = sp.Symbol("k", integer=True), sp.Symbol("x")
+    for body in ((2 * x) ** k, sp.sqrt(x) * sp.sqrt(-x) * k):
+        total = sp.Sum(body, (k, 0, 3))
+        found = split_bases(total)
+        point = {x: sp.Rational(-3, 7) + sp.I}
+        assert abs(sp.N((found - total).doit().subs(point))) < 1e-9
+
+
 def test_split_bases_reads_the_input() -> None:
     x, a = sp.Symbol("x"), sp.Symbol("a", real=True)
     u, v = sp.symbols("u v", negative=True)
