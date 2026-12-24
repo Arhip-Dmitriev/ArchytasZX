@@ -403,6 +403,22 @@ class TestRealPhases:
         ]
         assert phases[0] == phases[1]
 
+    def test_symbolic_conjugate_sums_are_accepted(self) -> None:
+        a, b = sp.symbols("a b", real=True)
+        n = sp.Symbol("n", integer=True, positive=True)
+        for turns in (
+            sp.I**n + (-sp.I) ** n,
+            (1 + sp.I) ** n + (1 - sp.I) ** n,
+            sp.sqrt(a + sp.I * b) + sp.sqrt(a - sp.I * b),
+            -sp.I * sp.log((1 + sp.I * a) / (1 - sp.I * a)),
+        ):
+            assert Phase(turns).free_symbols
+
+    @pytest.mark.parametrize("name", ["I*a", "I*Abs(a)", "exp(I*a)", "sqrt(3)*I*a/2"])
+    def test_symbolic_non_real_phase_is_refused(self, name: str) -> None:
+        with pytest.raises(PhaseRealError):
+            Phase(sp.sympify(name, locals={"a": sp.Symbol("a", real=True)}))
+
     def test_non_real_rule_is_refused(self) -> None:
         for dim in ("literal 4", "4", "d"):
             with pytest.raises(ParseDomainError, match="is not real"):

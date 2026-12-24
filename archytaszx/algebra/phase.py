@@ -115,6 +115,29 @@ def _nonreal_number(node: sp.Basic) -> bool:
     return not node.free_symbols and (node is sp.I or node.is_real is False)
 
 
+def _shown_nonzero(value: sp.Expr) -> bool:
+    """True iff ``value`` is shown not to vanish identically, by its factors or coefficients."""
+    if value.is_zero is False:
+        return True
+    if not value.free_symbols:
+        return bool(abs(sp.N(value, 50)) > sp.Float("1e-30"))
+    if value.is_Mul:
+        return all(map(_shown_nonzero, value.args))
+    if isinstance(value, sp.Abs) or value.is_Pow and value.exp.is_positive:
+        return _shown_nonzero(value.args[0])
+    if isinstance(value, (sp.sin, sp.cos)):
+        angle = sp.expand(value.args[0])
+        if not angle.free_symbols or any(s.is_integer for s in angle.free_symbols):
+            return False
+    elif not value.is_polynomial():
+        return False
+    else:
+        angle = value
+    return angle.is_polynomial() and any(
+        map(_shown_nonzero, sp.Poly(angle, *angle.free_symbols).coeffs())
+    )
+
+
 @functools.lru_cache(maxsize=1 << 16)
 def _real_turns(expr: sp.Expr) -> sp.Expr:
     """``expr``, without I where it is real; PhaseRealError where it is certainly not."""
@@ -133,7 +156,7 @@ def _real_turns(expr: sp.Expr) -> sp.Expr:
         imaginary = sp.simplify(imaginary)
     if imaginary == 0:
         return cast(sp.Expr, sp.simplify(real))
-    if expr.free_symbols or abs(sp.N(imaginary, 50)) > sp.Float("1e-30"):
+    if _shown_nonzero(imaginary):
         raise refusal
     return expr
 
