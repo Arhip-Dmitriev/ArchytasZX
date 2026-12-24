@@ -67,6 +67,7 @@ from archytaszx.diagram.scalable import (
 )
 from archytaszx.diagram.validate import ValidateError
 from archytaszx.repl import zxdraw
+from archytaszx.repl.blocktext import BlockTextError, source_text
 from archytaszx.repl.parser import (
     ParseError,
     ParseGrammarError,
@@ -657,6 +658,14 @@ def _cmd_show(session: Session, args: str) -> Outcome:
     if what == "start":
         start = _start(session)
         return _ok("show", [State(start)], start)
+    word, *rest = what.split(None, 1)
+    if word == "text":
+        named = _resolve(session, rest[0])[0] if rest else _require_current(session)
+        try:
+            text = source_text(named)
+        except BlockTextError as exc:
+            raise CommandDomainError(str(exc)) from exc
+        return _ok("show", [Text(text)], named)
     if what == "scalable":
         if session.scalable is None:
             raise CommandDomainError("no scalable diagram; use translate")
@@ -2361,7 +2370,8 @@ HELP: Mapping[str, str] = MappingProxyType(
     {
         "load": "load SOURCE|@NAME -- read a diagram (Dirac, DSL or listing); any non-command "
         "line is load",
-        "show": "show [derivation|start|scalable|certificate|@NAME|SOURCE] -- show a state",
+        "show": "show [derivation|start|scalable|certificate|text [@NAME|SOURCE]|@NAME|SOURCE] "
+        "-- show a state, or a diagram as DSL text",
         "double": "double [@NAME|SOURCE] -- the doubled pure diagram of a mixed one (the "
         "current diagram by default)",
         "purify": "purify [@NAME|SOURCE] -- the purification of a mixed diagram, its "

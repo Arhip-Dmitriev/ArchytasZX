@@ -42,6 +42,7 @@ from fractions import Fraction
 from archytaszx.diagram import mixed as _mixed
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl import zxdraw
+from archytaszx.repl.blocktext import BlockTextError, source_text
 from archytaszx.repl.commands import Outcome, _Pair
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.repl.printer import NotationMode, render, render_graph
@@ -520,7 +521,10 @@ class Program:
 
     def _source(self, value: Piece | str | Diagram) -> str:
         if isinstance(value, Diagram):
-            return "\n" + render_graph(value)
+            try:
+                return "\n" + source_text(value)
+            except BlockTextError:
+                return "\n" + render_graph(value)
         if isinstance(value, Piece):
             return "\n" + value.dsl()
         if isinstance(value, str):
@@ -549,6 +553,10 @@ class Program:
             self._run("@azx_target = " + self._source(right))
             right = "@azx_target"
         return self._run(f"{command} against {right}{tail}")
+
+    def text(self, value: Piece | Diagram) -> str:
+        """The DSL text of a piece or a diagram, as :meth:`load` reads it."""
+        return value.dsl() if isinstance(value, Piece) else source_text(value)
 
     def decide(
         self,

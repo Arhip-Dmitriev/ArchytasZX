@@ -331,6 +331,7 @@ class Diagram:
         "_nodes",
         "_parameters",
         "_scalar",
+        "_source",
         "_wires",
         "_wires_order",
         "_wires_view",
@@ -350,6 +351,7 @@ class Diagram:
         self._next_id: int = 0
         self._bang_boxes: dict[BangBoxId, BangBox] = {}
         self._next_bang_box_id: int = 0
+        self._source: str | None = None
 
     # -- read-only views -----------------------------------------------------------
 
@@ -376,11 +378,11 @@ class Diagram:
         return order
 
     def __getstate__(self) -> tuple[None, dict[str, object]]:
-        """The set slots without the sorted-wire cache."""
+        """The set slots without the sorted-wire cache and the source text."""
         return None, {
             name: getattr(self, name)
             for name in Diagram.__slots__
-            if name != "_wires_order" and hasattr(self, name)
+            if name not in ("_wires_order", "_source") and hasattr(self, name)
         }
 
     @property
@@ -411,6 +413,16 @@ class Diagram:
         """A read-only view of every bang box, keyed by id (Phase 7). ``BangBox`` values
         are themselves immutable."""
         return MappingProxyType(self._bang_boxes)
+
+    @property
+    def source(self) -> str | None:
+        """The DSL text this diagram, or the one it was copied from, was read from; a later
+        change of the diagram leaves it as it was."""
+        return getattr(self, "_source", None)
+
+    def set_source(self, text: str | None) -> None:
+        """Record the DSL text this diagram was read from."""
+        self._source = text
 
     def is_pure(self) -> bool:
         """True iff no node is of a generator without pure denotation (the discard G)."""
@@ -864,6 +876,7 @@ class Diagram:
         clone._next_id = self._next_id
         clone._bang_boxes = dict(self._bang_boxes)
         clone._next_bang_box_id = self._next_bang_box_id
+        clone._source = self.source
         return clone
 
 

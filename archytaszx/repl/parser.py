@@ -2306,6 +2306,7 @@ def parse_dsl(source: str) -> Diagram:
         dsl = read(pre.default_dim)
     with _trace.span("input.build"):
         built = dsl.build()
+    built.set_source(source)
     return _finish(_check_phase_range(built))
 
 
