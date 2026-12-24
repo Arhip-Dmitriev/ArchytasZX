@@ -5,13 +5,14 @@ Licensed under the Apache License, Version 2.0.
 import ArchytasZX.StdBoxes
 import ArchytasZX.StdBundle
 import ArchytasZX.StdCompose
+import ArchytasZX.StdExpand
 
 /-!
 # What the final theorems mean
 
 Reading order: the usual matrices (section 1), a diagram's matrix (2), each generator (3), wires,
-composition and side by side (4), diagrams as plain sums (5), networks (6), and the final statement
-of an export as an equation of matrices (7). Every `example` in section 1 is the full definition.
+composition and side by side (4), diagrams as plain sums (5), networks (6), the final statement of
+an export as an equation of matrices (7), and diagrams with boxes at every copy count (8). Every `example` in section 1 is the full definition.
 
 Conventions. Rows are outputs, columns are inputs, leg `0` first. Phases are in turns: `α` is
 `e^{2πiα}`. `F_{jk} = e^{+2πi jk/d}/√d`, `F` on the outputs of an X spider and `F†` on its inputs.
@@ -314,6 +315,108 @@ theorem outputs_not_compared (s : ℂ) :
     DEqual E s (box .Z 0 0 [0] [0]) s (box .Z 0 0 [0, 0] []) := by
   refine ⟨rfl, fun σ _ => ?_⟩
   rw [box_eval, box_eval]
+  rfl
+
+/-- The same for networks, the boundary labels split into `rows` and `cols`. -/
+theorem network_statement {s₁ s₂ : ℂ} {N₁ N₂ : Net} {rows cols : List ℕ}
+    (hr : N₁.bnd.Perm (rows ++ cols)) (hp : N₁.bnd.Perm N₂.bnd) (h₁ : N₁.Closed)
+    (h₂ : N₂.Closed) :
+    Equal E s₁ N₁ s₂ N₂ ↔ s₁ • netMat E N₁ rows cols = s₂ • netMat E N₂ rows cols :=
+  Equal_iff_netMat hr hp h₁ h₂
+
+/-- `rt d` in the scalars is the real square root. -/
+theorem root_scalar (d : ℕ) : rt d = ((Real.sqrt d : ℝ) : ℂ) ∧ rt d ^ 2 = d := ⟨rfl, rt_sq' d⟩
+
+/-! ## 8. Boxes at every copy count
+
+A box of multiplicity index `m` stands for `E.mult m` copies of its nodes. `Copies ks c` holds one
+copy number for each box of the chain `c`, outermost first. A wire inside boxes has one value per
+copy, any other wire one value; so has a slot. -/
+
+example (ks : ℕ → ℕ) (c : List ℕ) : Copies ks c = {t : List ℕ // t ∈ cidx ks c} := rfl
+
+theorem copy_numbers (ks : ℕ → ℕ) (c t : List ℕ) :
+    t ∈ cidx ks c ↔ List.Forall₂ (fun i m => i < ks m) t c := mem_cidx ks c t
+
+/-- The diagram at `E.mult` copies: the sum over one value per wire and copy of the product over
+every node and copy of the node's entry. Slot `i`, copy `t` stands at the place of `(i, t)` in
+`D.SL`. -/
+theorem every_count {D : Diagram} (hD : D.WFb) (σ : ℕ → ℕ)
+    (hσ : (D.expandK E.mult).InRange E σ) : (D.expandK E.mult).eval E σ =
+      ∑ x : (w : D.WireCopy E.mult) → Fin (E.dimv (D.wireDim w.1)),
+        ∏ n : Fin D.nodes.length, ∏ t : Copies E.mult (D.nodeChain D.nodes[n].id),
+          val E id (D.copyNode E.mult D.nodes[n] t.1
+            (D.copyVal (fun i t => σ ((D.SL E.mult).idxOf (i, t))) (D.wireVals x))) :=
+  expandKs_sum (WF_of_WFb hD) D.keySig E σ hσ
+
+/-- The same in the slot order of `sg`. -/
+theorem every_count_ordered {D : Diagram} (hD : D.WFb) (sg : List (List ℕ × List ℕ)) (σ : ℕ → ℕ)
+    (hσ : (D.expandKs sg E.mult).InRange E σ) : (D.expandKs sg E.mult).eval E σ =
+      ∑ x : (w : D.WireCopy E.mult) → Fin (E.dimv (D.wireDim w.1)),
+        ∏ n : Fin D.nodes.length, ∏ t : Copies E.mult (D.nodeChain D.nodes[n].id),
+          val E id (D.copyNode E.mult D.nodes[n] t.1
+            (D.copyVal (fun i t => σ ((D.SLs sg E.mult).idxOf (i, t))) (D.wireVals x))) :=
+  expandKs_sum (WF_of_WFb hD) sg E σ hσ
+
+/-- Copy `t` of a port has the value of its slot's or its wire's copy `t`. -/
+theorem copy_value (D : Diagram) (σ x : ℕ → List ℕ → ℕ) (p : Port) (t : List ℕ) :
+    D.copyVal σ x p t = D.value (fun i => σ i t) (fun j => x j t) p := rfl
+
+theorem wire_copy_value {D : Diagram} {ks : ℕ → ℕ} {b : D.WireCopy ks → ℕ}
+    (x : (w : D.WireCopy ks) → Fin (b w)) (w : D.WireCopy ks) : D.wireVals x w.1 w.2.1 = x w :=
+  wireVals_at x w.1 w.1.2 w.2.1 w.2.2
+
+/-- A node whose legs leave no further box: copy `t` reads copy `t` of each leg. -/
+theorem copy_node {D : Diagram} (ks : ℕ → ℕ) (n : DNode) (t : List ℕ) (v : Port → List ℕ → ℕ)
+    (h : ∀ out i, D.tail ⟨n.id, out, i⟩ = []) : D.copyNode ks n t v = n.node fun p => v p t := by
+  simp [copyNode, DNode.node, h, rcidx, cidx, List.map_eq_flatMap]
+
+/-- Every slot and copy once, at the dimension of the slot, sorted by key. -/
+theorem slot_order {D : Diagram} (hD : D.WFb) (sg : List (List ℕ × List ℕ)) (ks : ℕ → ℕ) :
+    (D.SLs sg ks).Perm (D.SDom ks) ∧
+      (D.expandKs sg ks).bdims = (D.SLs sg ks).map (fun x => D.bdims.getD x.1 0) ∧
+      (D.SLs sg ks).Pairwise fun x y => lexLe (keyOf (sg.getD x.1 ([], [])) x.1 x.2)
+        (keyOf (sg.getD y.1 ([], [])) y.1 y.2) = true := by
+  refine ⟨SLs_perm sg ks, (bdims_expandKs (WF_of_WFb hD) sg ks).trans ?_, ?_⟩
+  · refine List.map_congr_left fun x hx => ?_
+    obtain ⟨hi, -⟩ := (mem_SDom D ks x).1 ((SLs_perm sg ks).mem_iff.1 hx)
+    rw [List.getD_eq_getElem _ _ hi, List.getD_eq_getElem _ _ (by simpa [bdims] using hi)]
+    simp [bdims]
+  · exact sorted_SLs D sg ks
+
+/-- One box holding the whole boundary: the outputs copy by copy, then the inputs copy by copy. -/
+theorem slot_order_box {D : Diagram} {b : DBox} (hb : D.boxes = [b]) (hp : b.parent = none)
+    (hq : b.ports = []) (hin : ∀ p ∈ D.bnd, p.node ∈ b.nodes) (ks : ℕ → ℕ) : D.SL ks =
+      ((List.range (ks b.mult)).flatMap fun j => (List.range D.outs.length).map fun i => (i, [j])) ++
+        (List.range (ks b.mult)).flatMap fun j =>
+          (List.range D.ins.length).map fun i => (D.outs.length + i, [j]) :=
+  SL_box hb hp hq hin ks
+
+/-- `expand` has the nodes and wires of `expandK` and the same slots in another order. -/
+theorem expand_reordered {D : Diagram} (hD : D.WFb) (ks : ℕ → ℕ) :
+    (D.expandK ks).nodes = (D.expand ks).nodes ∧ (D.expandK ks).wires = (D.expand ks).wires ∧
+      (D.expandK ks).bnd.Perm (D.expand ks).bnd :=
+  ⟨rfl, rfl, by
+    rw [show (D.expandK ks).bnd = (D.SL ks).map fun x =>
+      (D.expand ks).bnd.getD (D.bidx ks x).1 Port.dflt from List.take_append_drop _ _]
+    exact L_perm (WF_of_WFb hD) ks⟩
+
+open Classical in
+/-- `DEqualL` compares the sums of `linked_sum` at every slot value in range. -/
+theorem linked_statement {ks : ℕ → ℕ} {s₁ s₂ : ℂ} {L₁ L₂ : LDiagram}
+    (h₁ : (L₁.base.nodes.map (·.id)).Nodup) (h₂ : (L₂.base.nodes.map (·.id)).Nodup) :
+    LDiagram.DEqualL E ks s₁ L₁ s₂ L₂ ↔ L₁.base.bndData = L₂.base.bndData ∧ ∀ σ : ℕ → List ℕ → ℕ,
+      (∀ i (hi : i < L₁.base.bnd.length), ∀ t ∈ cidx ks (L₁.base.legChain L₁.base.bnd[i]),
+        σ i t < E.dimv (L₁.base.portDim L₁.base.bnd[i])) →
+      (s₁ * ∑ x : (k : Fin (L₁.base.dlabs ks).length) →
+          Fin (E.dimv (L₁.base.portDim (dport (L₁.base.dlabs ks)[k]))),
+        if L₁.pinsL ks (onLabels (L₁.base.dlabs ks) (slotsD σ) fun k => x k) then
+          L₁.prodL E ks (onLabels (L₁.base.dlabs ks) (slotsD σ) fun k => x k) else 0) =
+      s₂ * ∑ x : (k : Fin (L₂.base.dlabs ks).length) →
+          Fin (E.dimv (L₂.base.portDim (dport (L₂.base.dlabs ks)[k]))),
+        if L₂.pinsL ks (onLabels (L₂.base.dlabs ks) (slotsD σ) fun k => x k) then
+          L₂.prodL E ks (onLabels (L₂.base.dlabs ks) (slotsD σ) fun k => x k) else 0 := by
+  simp only [← evalL_eq_sum _ h₁, ← evalL_eq_sum _ h₂]
   rfl
 
 end ArchytasZX.StdSummary
