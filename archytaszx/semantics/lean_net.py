@@ -2524,6 +2524,10 @@ class _Export:
             )
         except NetUnsupported:
             self.engine_scalars = None
+        opaque = {sym for sym, _ in self.sc.opaques.values()}
+        for value in self.engine_scalars or ():
+            for sym in sorted(value.free_symbols & opaque, key=str):
+                self.sym.name(sym, "ℂ")
         self.set_params()
         if self.family:
             self.sp_binders, self.sp_args = self.binders, self.args

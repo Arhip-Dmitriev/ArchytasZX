@@ -26,6 +26,7 @@ from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.mixed import double
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.kernel import Theorem, lean
 
 Q = cmath.sqrt
 CASES = [
@@ -159,3 +160,12 @@ def test_split_bases_reads_the_input() -> None:
 def test_decide(left: str, right: str, equal: bool) -> None:
     a, b = (parse_dsl(f"a = Z(0 -> 1, d); scalar {s}") for s in (left, right))
     assert (decide_equal(a, b).verdict is EqualityVerdict.EQUAL) is equal
+
+
+def test_export_binds_an_opaque_scalar() -> None:
+    a, b = (parse_dsl(f"a = Z(0 -> 1, d); scalar {s}") for s in ("sqrt(t)*2", "sqrt(4*t)"))
+    proof = decide_equal(a, b).proof
+    assert isinstance(proof, Theorem)
+    source = lean(proof)
+    assert "(E d opaque_1)" in source
+    assert "(E d)" not in source
