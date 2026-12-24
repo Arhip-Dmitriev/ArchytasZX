@@ -14,10 +14,11 @@
 """Lean output for a fold (:mod:`archytaszx.diagram.fold`): the folded diagram as a
 ``FamDiagram`` (its node box, each chain link an ``FLink``), the original diagram ``O`` and
 ``main : isoOK (F.famExpand k) O π po pi = true`` (``ArchytasZX/FoldIso.lean``) by
-``decide +kernel``. Both sides carry a phaseless identity ``.I`` behind every boundary port at a
-link end (:func:`with_idents`), so the theorem is about ``O`` with those identities inserted.
-The renaming ``π`` and the boundary orders ``po``, ``pi`` are read off the Lean expansion
-(:func:`expansion_probe`, evaluated by Lean) matched to ``O`` by :func:`match`.
+``decide +kernel`` on the expansion written out (``ArchytasZX/FoldFast.lean``). Both sides carry a
+phaseless identity ``.I`` behind every boundary port at a link end (:func:`with_idents`), so the
+theorem is about ``O`` with those identities inserted. The renaming ``π`` and the boundary orders
+``po``, ``pi`` are read off the Lean expansion (:func:`expansion_probe`, evaluated by Lean)
+matched to ``O`` by :func:`match`.
 """
 
 from __future__ import annotations
@@ -227,7 +228,7 @@ def _lfam(F: FamFold) -> str:
 
 def _header(ns: str, F: FamFold, O: LDiag) -> str:
     return (
-        "import ArchytasZX.FoldIso\n\n"
+        "import ArchytasZX.FoldFast\n\n"
         f"namespace ArchytasZX\n\nnamespace {ns}\n\n"
         "/-- The folded diagram. -/\n"
         f"def F : FamDiagram :=\n  {_lfam(F)}\n\n"
@@ -369,10 +370,57 @@ def _lpairs(xs: Sequence[tuple[int, int]]) -> str:
     return "[" + ", ".join(f"({a}, {b})" for a, b in xs) + "]"
 
 
+def _mask(xs: Sequence[int]) -> int:
+    """The number with the bits ``xs``."""
+    out = 0
+    for x in xs:
+        out |= 1 << x
+    return out
+
+
+def _table(b: int, pairs: Sequence[tuple[int, int]]) -> int:
+    """The number whose ``b``-bit entry ``a`` is ``c``, for each pair ``(a, c)``."""
+    out = 0
+    for a, c in pairs:
+        out |= c << (b * a)
+    return out
+
+
+def _bits(xs: Sequence[int]) -> int:
+    """The bits that hold every entry of ``xs``."""
+    return max([1, *(x.bit_length() for x in xs)])
+
+
+def _lnet(D: LDiag, off: int) -> str:
+    """``D.toNet off`` written out."""
+    at = {p: i for i, p in enumerate(D.outs + D.ins)}
+    for j, w in enumerate(D.wires):
+        for p in w:
+            at.setdefault(p, off + j)
+    nodes = ", ".join(
+        f"⟨.{n[1]}, {_ln([at[(n[0], True, i)] for i in range(len(n[4]))])}, "
+        f"{_ln([at[(n[0], False, i)] for i in range(len(n[5]))])}, {n[2]}, {n[3]}⟩"
+        for n in D.nodes
+    )
+    ints, bnd = range(off, off + len(D.wires)), range(len(D.outs) + len(D.ins))
+    return f"{{ nodes := [{nodes}],\n    int := {_ln(ints)},\n    bnd := {_ln(bnd)} }}"
+
+
+def _packed_wires(D: LDiag, P: int, K: int) -> int:
+    """``DBridge.packW P K D.wires``."""
+
+    def key(p: LPort) -> int:
+        return (2 * p[0] + (not p[1])) * P + p[2]
+
+    return sum((key(a) + (key(b) << K)) << (2 * K * j) for j, (a, b) in enumerate(D.wires))
+
+
 def theorem_file(
     ns: str,
     F: FamFold,
     O: LDiag,
+    X: LDiag,
+    org: Mapping[int, tuple[int, int]],
     k: int,
     ren_id: Mapping[int, int],
     po: Sequence[int],
@@ -381,23 +429,66 @@ def theorem_file(
 ) -> str:
     """The Lean file stating ``main : isoOK (F.famExpand k) O π po pi = true`` and ``deq``:
     ``permB po pi (F.famExpand k)`` and ``O`` are ``DEqual`` at every environment with label
-    table ``L``, by ``fold_deq``."""
-    pairs = ", ".join(f"({a}, {b})" for a, b in sorted(ren_id.items()) if a != b)
-    X = f"(Diagram.permB {_ln(po)} {_ln(pin)} (F.famExpand {k}))"
+    table ``L``. ``X`` and ``org`` are read by :func:`expansion_probe`; the expansion ``E``, its
+    link wires ``W`` and both networks ``A``, ``B`` are written out, each checked by one
+    ``decide +kernel`` (``ArchytasZX/FoldFast.lean``)."""
+    ren_sorted = sorted((a, b) for a, b in ren_id.items() if a != b)
+    links = _link_wires(F, k, {v: n for n, v in org.items()})
+    Y = replace(
+        X,
+        wires=X.wires + tuple(links),
+        outs=tuple(X.outs[t] for t in po),
+        ins=tuple(X.ins[t] for t in pin),
+    )
+    at = {b - deq.o2: a - deq.o1 for a, b in deq.ren if a < deq.o2}
+    order_w = [at[i] for i in range(len(O.wires))]
+    legs = [len(s) for D in (Y, O) for n in D.nodes for s in (n[4], n[5])]
+    P = max(legs)
+    K = _bits([(2 * n[0] + 2) * P for D in (Y, O) for n in D.nodes])
+    b = _bits([d for _, d in deq.labs])
+    bi, bn = _bits([c for _, c in ren_sorted]), _bits([c for _, c in deq.ren])
+    bi, bn = max(bi, b), max(bn, b)
+    T = _table(bn, deq.labs)
+    famX = f"(Diagram.permB {_ln(po)} {_ln(pin)} (F.famExpand {k}))"
     return _header(ns, F, O) + (
+        f"/-- The plain expansion of `F` at {k} copies. -/\n"
+        f"def E : Diagram :=\n  {_ldiag(X)}\n\n"
+        "/-- The wires of `F`'s links. -/\n"
+        "def W : List (Port × Port) := ["
+        + ", ".join(f"({_lp(p)}, {_lp(q)})" for p, q in links)
+        + "]\n\n"
+        f"theorem X_eq : F.X {k} = E := by decide +kernel\n\n"
+        f"theorem links_eq : F.links.flatMap (F.linkWires {k}) = W := by decide +kernel\n\n"
+        f"theorem expand_eq : F.famExpand {k} = {{ E with wires := E.wires ++ W }} := by\n"
+        f"  rw [F.famExpand_links {k} rfl rfl rfl rfl, links_eq, X_eq]\n\n"
         "/-- The renaming of the expansion's node ids onto `O`'s. -/\n"
-        f"def π : List (ℕ × ℕ) := [{pairs}]\n\n"
+        f"def π : List (ℕ × ℕ) := {_lpairs(ren_sorted)}\n\n"
         f"/-- `F` expanded at {k} copies is `O` up to node ids and boundary order. -/\n"
         f"theorem main : Diagram.isoOK (F.famExpand {k}) O π {_ln(po)} {_ln(pin)} = true := by\n"
-        "  decide +kernel\n\n"
+        "  rw [expand_eq]\n"
+        f"  exact Diagram.isoF_ok (p := {_ln(deq.order)})\n"
+        f"    (q := {_ln(order_w)})\n"
+        f"    (b := {bi}) (R := {_table(bi, ren_sorted)})\n"
+        f"    (M := {_mask([a for a, _ in ren_sorted])}) (by decide +kernel)\n\n"
         "/-- The label table: boundary slots, the expansion's wires, `O`'s wires. -/\n"
         f"def L : List (ℕ × ℕ) := {_lpairs(deq.labs)}\n\n"
         "/-- The wire-label renaming between the two networks. -/\n"
         f"def πN : List (ℕ × ℕ) := {_lpairs(deq.ren)}\n\n"
-        "set_option maxHeartbeats 0 in\n"
+        "/-- The expansion's network. -/\n"
+        f"def A : Net :=\n  {_lnet(Y, deq.o1)}\n\n"
+        "/-- `O`'s network. -/\n"
+        f"def B : Net :=\n  {_lnet(O, deq.o2)}\n\n"
         f"/-- `F` expanded at {k} copies, boundary read at `po`, `pi`, is `O` as a tensor. -/\n"
-        f"theorem deq (E : Env) (hL : E.labs = L) (s : ℂ) : DEqual E s {X} s O :=\n"
-        f"  fold_deq (o₁ := {deq.o1}) (o₂ := {deq.o2}) (πN := πN) (p := {_ln(deq.order)}) s hL\n"
+        f"theorem deq (E : Env) (hL : E.labs = L) (s : ℂ) : DEqual E s {famX} s O := by\n"
+        "  rw [expand_eq]\n"
+        f"  exact fold_deqF (o₁ := {deq.o1}) (o₂ := {deq.o2}) (A := A) (B := B) (πN := πN)\n"
+        f"    (p := {_ln(deq.order)})\n"
+        f"    (P := {P}) (K := {K}) (b := {bn}) (W₁ := {_packed_wires(Y, P, K)})\n"
+        f"    (W₂ := {_packed_wires(O, P, K)})\n"
+        f"    (R := {_table(bn, deq.ren)})\n"
+        f"    (M := {_mask([a for a, _ in deq.ren])}) (T := {T})\n"
+        f"    (ML := {_mask([a for a, _ in deq.labs])})\n"
+        f"    (MI := {_mask(range(deq.o1, deq.o1 + len(Y.wires)))}) s hL\n"
         "    (by decide +kernel) (by decide +kernel) (by decide +kernel)\n\n"
         f"end {ns}\n\nend ArchytasZX\n"
     )
