@@ -2110,7 +2110,10 @@ class _Refuter:
         name = f"hf{len(self.facts)}"
         self.symbolize(atom)
         self.fact_of[atom] = (name, rhs)
-        stmt = f"{self.text(atom)} = {self.text(rhs)}"
+        lhs = self.text(atom)
+        if not any(c.isalpha() for c in lhs):
+            lhs = f"({lhs} : ℂ)"
+        stmt = f"{lhs} = {self.text(rhs)}"
         self.facts.append(f"have {name} : {stmt} := {proof}")
 
     def combination(self, target: sp.Expr, hyps: Sequence[tuple[sp.Expr, str]]) -> str:

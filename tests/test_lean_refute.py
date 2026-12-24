@@ -676,3 +676,11 @@ def test_residues_are_the_values_of_the_expression() -> None:
         assert residues(expr, (0, 1), 3) == want
     with pytest.raises(L.NetUnsupported):
         residues(e, (0, 1), 1 << 13)
+
+
+def test_the_inverse_of_a_bare_number_is_complex() -> None:
+    r = _refuter_of_order(1)
+    r.fact(Inv(sp.Integer(1)))
+    assert r.facts == [
+        "have hf0 : ((1)⁻¹ : ℂ) = 1 := inv_eq_of_mul_eq_one_right (by linear_combination 0)"
+    ]
