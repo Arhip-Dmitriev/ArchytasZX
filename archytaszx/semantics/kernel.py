@@ -3232,7 +3232,11 @@ def _lean_restricted(
     try:
         source = lean(plain, name, describe, semantic=semantic)
     except KernelError:
-        concrete = _concrete_export(theorem, text, most=None) if family and semantic else None
+        concrete = None
+        if family and semantic:
+            concrete = _concrete_export(theorem, text, most=None) or _concrete_export(
+                theorem, text, most=None, stuck=True
+            )
         if concrete is None:
             raise
         return concrete
@@ -3310,12 +3314,17 @@ largest network proof the Lean check has accepted has 19.4 MB."""
 
 
 def _concrete_export(
-    theorem: Theorem, text: str, factors: int | None = None, most: int | None = CONCRETE_BYTES
+    theorem: Theorem,
+    text: str,
+    factors: int | None = None,
+    most: int | None = CONCRETE_BYTES,
+    *,
+    stuck: bool = False,
 ) -> str | None:
     """The network proof of a restricted theorem's :func:`instantiated` sides when they have
     no free multiplicity and no bang box and at most :data:`CONCRETE_NODES` nodes and, by the
     normaliser, at most ``factors`` factors, with the restriction in its header; else None,
-    also past ``most`` bytes."""
+    also past ``most`` bytes; ``stuck`` as in :func:`_concrete_sides`."""
     lhs, rhs = theorem.lhs, theorem.rhs
     if theorem.variables or lhs.bang_boxes or rhs.bang_boxes:
         if theorem.origin is not None:
@@ -3326,7 +3335,7 @@ def _concrete_export(
             lhs, rhs = instantiated(theorem)
         except _INDUCTION_ERRORS:
             return None
-    source = _concrete_sides(lhs, rhs, text, factors=factors)
+    source = _concrete_sides(lhs, rhs, text, factors=factors, stuck=stuck)
     if source is None or most is None or len(source.encode()) <= most:
         return source
     return None
@@ -3349,11 +3358,13 @@ to the limits of lean_pathsum.export_net."""
 
 def _point_export(theorem: Theorem, text: str) -> str | None:
     """:func:`_chain_export` at :data:`CHAIN_NODES` nodes or more, else :func:`_concrete_export`
-    up to :data:`CONCRETE_FACTORS` factors, else :func:`_chain_export` at any size."""
+    up to :data:`CONCRETE_FACTORS` factors, else :func:`_chain_export` at any size, else the
+    normaliser on path sums without a canonical form."""
     return (
         _chain_export(theorem, text)
         or _concrete_export(theorem, text, CONCRETE_FACTORS)
         or _chain_export(theorem, text, 0)
+        or _concrete_export(theorem, text, CONCRETE_FACTORS, stuck=True)
     )
 
 
@@ -3443,9 +3454,11 @@ def _concrete_sides(
     text: str,
     over: str = "over its networks",
     factors: int | None = None,
+    stuck: bool = False,
 ) -> str | None:
     """:func:`_concrete_export` on the instantiated sides ``lhs`` and ``rhs``, ``over`` in the
-    header note."""
+    header note; for path sums without a canonical form (:func:`_stuck_path_sums`) the proof at
+    every boundary value only; with ``stuck`` only for those, by :func:`_normaliser_export`."""
     from archytaszx.semantics.lean_restrict import header
 
     if free_mult_symbols(lhs) | free_mult_symbols(rhs) or lhs.bang_boxes or rhs.bang_boxes:
@@ -3456,13 +3469,38 @@ def _concrete_sides(
     if False in wide:
         return None
     source = None
-    if not _stuck_path_sums(lhs, rhs):
-        source = _semantic_pair(lhs, rhs, diagrams=True, factors=factors, paths=bool(wide))
-    if source is None:
-        source = _values_export(lhs, rhs)
+    unreduced = _stuck_path_sums(lhs, rhs)
+    if stuck:
+        if unreduced and not wide:
+            source = _normaliser_export(lhs, rhs, factors)
+    else:
+        if not unreduced:
+            source = _semantic_pair(lhs, rhs, diagrams=True, factors=factors, paths=bool(wide))
+        if source is None:
+            source = _values_export(lhs, rhs)
     if source is None:
         return None
     return header(source, f"restricted to {text}: the instantiated pair {over}")
+
+
+STUCK_WORK = 3_000_000
+"""The most monomials read in the normaliser's attempt on a pair whose path sums reduce to no
+canonical form; Lean takes 1015 s and 2.9 GB on the proof found in 2.72 million (dqc1/main at
+n = 30)."""
+
+
+def _normaliser_export(x: Diagram, y: Diagram, factors: int | None = None) -> str | None:
+    """The normaliser's proof of ``x = y`` found within :data:`STUCK_WORK` monomials and
+    at most ``factors`` factors, else None."""
+    with lean_sym.work_limit(STUCK_WORK):
+        for brief in (True, False):
+            try:
+                return lean_sym.export_symbolic(x, y, "main", brief=brief, factors=factors)
+            except lean_sym.Expansion:
+                continue
+            except (lean_net.NetUnsupported, ScalarUnsupported, ValueError):
+                return None
+    return None
 
 
 def _stuck_path_sums(x: Diagram, y: Diagram) -> bool:

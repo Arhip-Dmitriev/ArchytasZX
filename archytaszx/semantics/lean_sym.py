@@ -233,9 +233,23 @@ def _strict(p: IPoly) -> bool:
     return all(map(operator.lt, ms, ms[1:]))
 
 
+_WORK: list[int] | None = None
+"""The monomials left to read under :func:`work_limit`; None without a limit."""
+
+
+def _charge(monomials: int) -> None:
+    """``monomials`` off :data:`_WORK`; :class:`OutOfWork` below zero."""
+    assert _WORK is not None
+    _WORK[0] -= monomials
+    if _WORK[0] < 0:
+        raise OutOfWork("the normaliser's work exceeds its limit")
+
+
 def ip_add(p: IPoly, q: IPoly) -> IPoly:
     """``q``'s terms inserted into ``p`` by :func:`ip_ins`, last first; a merge when both
     strictly increase."""
+    if _WORK is not None:
+        _charge(len(p) + len(q))
     if len(q) < 2 or not (_strict(p) and _strict(q)):
         acc = p
         for m, c in reversed(q):
@@ -268,6 +282,8 @@ def ip_smul(k: int, p: IPoly) -> IPoly:
 
 
 def ip_mul(p: IPoly, q: IPoly) -> IPoly:
+    if _WORK is not None:
+        _charge(len(p) * len(q))
     acc: IPoly = ()
     for m, c in reversed(p):
         for m2, c2 in reversed(q):
@@ -316,6 +332,8 @@ def ip_has(x: int, p: IPoly) -> bool:
 
 
 def ip_lin(x: int, p: IPoly) -> tuple[IPoly, IPoly] | None:
+    if _WORK is not None:
+        _charge(len(p))
     if not all(m.count(x) <= 1 for m, _ in p):
         return None
     if _strict(p):
@@ -5241,6 +5259,25 @@ def mct_run_hl(src: str, n: int) -> str:
     tail = "[" + ", ".join(f"({a}, {b})" for a, b in pairs[run:]) + "]"
     src = src.replace("theorem hE :", _LK_RUN.replace("TAIL", tail) + "theorem hE :", 1)
     return src.replace("RUN", str(run))
+
+
+class OutOfWork(NetTooLarge):
+    """The monomials of :func:`work_limit` used up."""
+
+
+@contextlib.contextmanager
+def work_limit(monomials: int) -> Iterator[list[int]]:
+    """At most ``monomials`` monomials read by :func:`ip_add`, :func:`ip_mul` (each product one)
+    and :func:`ip_lin` in the block, from empty certificate memos, the number left in the list;
+    :class:`OutOfWork` past them."""
+    global _WORK
+    saved = _WORK
+    _RX_MEMO.clear()
+    _WORK = left = [monomials]
+    try:
+        yield left
+    finally:
+        _WORK = saved
 
 
 class Expansion(NetUnsupported):
