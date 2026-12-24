@@ -26,7 +26,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from types import MappingProxyType
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -38,7 +38,6 @@ from archytaszx.diagram.bangbox import (
     BangBoxError,
     Mult,
     _dim_at,
-    _port_multiplicity,
     add_box_image,
     aligned_members,
     fed_box,
@@ -48,6 +47,7 @@ from archytaszx.diagram.bangbox import (
     peel_one,
     peel_owners,
     peels_first,
+    port_multiplicity,
     substitute_index_phases,
 )
 from archytaszx.diagram.compare import isomorphic
@@ -63,6 +63,7 @@ from archytaszx.rewrite.match_hypothesis import (
 )
 from archytaszx.rewrite.rule import BuildResult, Match, Quantifiers, RewriteDomainError, Rule
 from archytaszx.rewrite.rules_library import SPIDER_FUSION
+from archytaszx.semantics.boundary import counts_at, mismatch
 from archytaszx.semantics.certificate import (
     Derivation,
     DerivationKind,
@@ -92,6 +93,9 @@ from archytaszx.semantics.contract_symbolic import (
     contract_symbolic_pair,
 )
 from archytaszx.semantics.denote import DenoteError
+
+if TYPE_CHECKING:
+    from archytaszx.semantics.decide import Decision
 
 
 class InductionError(Exception):
@@ -2916,7 +2920,7 @@ def _slot_counts(diagram: Diagram, refs: Sequence[PortRef]) -> list[object] | No
     """The expanded slot count of each boundary ref, or None when one does not resolve."""
     out: list[object] = []
     for ref in refs:
-        count = _port_multiplicity(diagram, ref)
+        count = port_multiplicity(diagram, ref)
         if count is None:
             return None
         out.append(sp.expand(count))
@@ -3613,6 +3617,99 @@ def _build_derivation(
     )
 
 
+def _check_proved_base(
+    left: Diagram,
+    right: Diagram,
+    obligation: InductionObligation,
+    proved_base: tuple[Diagram, Diagram, Decision],
+) -> None:
+    """InductionGrammarError unless ``proved_base`` is an EQUAL decision with the pair at the
+    base value."""
+    from archytaszx.semantics.decide import EqualityVerdict
+
+    *pair, decision = proved_base
+    if decision.verdict is not EqualityVerdict.EQUAL:
+        raise InductionGrammarError(f"the base decision is {decision.verdict.value}, not equal")
+    for given, side in zip(pair, (left, right), strict=True):
+        own = _at_base(side, obligation.index, obligation.base_value, {}, True)
+        same = compare_structure(own, given).identical and _same_bang_boxes(own, given)
+        if own.scalar != given.scalar or not same:
+            raise InductionGrammarError("the base decision is about another pair")
+
+
+def _exact_base(
+    obligation: InductionObligation,
+    verdict: Verdict,
+    *,
+    rules: Sequence[Rule] | None,
+    mode: EqualityMode,
+    max_elements: int,
+) -> tuple[Verdict, str | None]:
+    """``verdict`` when the base pair is decided EQUAL; else REFUTED (EXACT ``mode`` and an
+    UNEQUAL base) or INCONCLUSIVE, with why."""
+    from archytaszx.semantics.decide import _NESTED, EqualityVerdict, decide_equal
+
+    token = _NESTED.set(True)
+    try:
+        decision = decide_equal(
+            obligation.left_at_base,
+            obligation.right_at_base,
+            rules=rules,
+            max_elements=max_elements,
+        )
+    finally:
+        _NESTED.reset(token)
+    if decision.verdict is EqualityVerdict.EQUAL:
+        return verdict, None
+    at = f"the base case at {obligation.index}={obligation.base_value}"
+    if decision.verdict is EqualityVerdict.UNEQUAL and mode is EqualityMode.EXACT:
+        return Verdict.REFUTED, f"{at} does not hold: {decision.reason}"
+    return Verdict.INCONCLUSIVE, f"{at} is not proved exactly: {decision.reason}"
+
+
+def settles_step(
+    left: Diagram,
+    right: Diagram,
+    *,
+    index: str,
+    base: int,
+    ladder: Sequence[StepDischarge],
+    rules: Sequence[Rule] | None,
+    tolerance: float,
+    max_elements: int,
+    max_steps: int = DEFAULT_MAX_STEPS,
+) -> str | None:
+    """None when a proving tier of ``ladder`` settles the step case over ``index`` from
+    ``base``, every other symbol formal and the base case not looked at; else why none does."""
+    obligation = build_obligation(
+        left,
+        right,
+        index=index,
+        base=base,
+        tolerance=tolerance,
+        max_elements=max_elements,
+        base_proved=True,
+    )
+    for discharge in ladder:
+        if _VERDICT[discharge] is Verdict.SCHEMA_CHECKED:
+            continue
+        outcome = _run_tier(
+            discharge,
+            obligation,
+            rules=rules,
+            max_steps=max_steps,
+            width=DEFAULT_WINDOW_WIDTH,
+            mode=EqualityMode.EXACT,
+            tolerance=tolerance,
+            max_elements=max_elements,
+        )
+        if outcome.counterexample is not None:
+            return outcome.reason
+        if outcome.settled:
+            return None
+    return "no discharge tier settled the step case"
+
+
 def prove_by_induction(
     left: Diagram,
     right: Diagram,
@@ -3631,18 +3728,23 @@ def prove_by_induction(
     max_elements: int = DEFAULT_MAX_ELEMENTS,
     restrict: object | None = None,
     family_first: bool = True,
-    base_proved: bool = False,
+    proved_base: tuple[Diagram, Diagram, Decision] | None = None,
+    formal: bool = False,
 ) -> InductionResult:
     """Discharge an equality over one multiplicity index by running the base case then each
     discharge tier in ladder order until one settles; under ``restrict``, the family first,
     kept when proved or refuted in range, otherwise the restricted pair inducted over the fresh
     symbol of the index's clause from 0; ``family_first=False`` inducts the restricted pair
-    only. ``base_proved`` (no ``restrict``) takes the base case at ``base`` as proved by the
-    caller and holds formal every symbol ``witness`` leaves out."""
+    only. The base case is compared numerically, then proved by
+    :func:`~archytaszx.semantics.decide.decide_equal`, a proved verdict needing its EQUAL;
+    ``proved_base`` (no ``restrict``) is the pair at ``base``, every other symbol free, and its
+    EQUAL decision, taken instead; ``formal`` then holds every symbol ``witness`` leaves out."""
     if not isinstance(family_first, bool):
         raise InductionGrammarError(f"family_first must be a bool, got {family_first!r}")
-    if base_proved and restrict is not None:
+    if proved_base is not None and restrict is not None:
         raise InductionGrammarError("a proved base is not taken under a restriction")
+    if formal and proved_base is None:
+        raise InductionGrammarError("formal symbols need a proved base")
     if restrict is not None:
         options = {
             "base": base,
@@ -3669,11 +3771,25 @@ def prove_by_induction(
         mode=mode,
         tolerance=tolerance,
         max_elements=max_elements,
-        base_proved=base_proved,
+        base_proved=formal,
     )
+    if proved_base is not None:
+        _check_proved_base(left, right, obligation, proved_base)
+    differs = counts_at(left, right, obligation.witness) or mismatch(
+        obligation.left_at_base, obligation.right_at_base, conditional=formal
+    )
+    if differs is not None:
+        return InductionResult(
+            verdict=Verdict.REFUTED,
+            index=obligation.index,
+            base_value=obligation.base_value,
+            reason=f"the two sides have different boundaries: {differs}",
+            obligation=obligation,
+            witness=obligation.witness,
+        )
     base_comparison = (
         None
-        if base_proved
+        if formal
         else discharge_base(obligation, mode=mode, tolerance=tolerance, max_elements=max_elements)
     )
     if base_comparison is not None and not base_comparison.matched:
@@ -3719,6 +3835,24 @@ def prove_by_induction(
             )
         if outcome.settled:
             verdict = _VERDICT[discharge]
+            if proved_base is None and verdict is not Verdict.SCHEMA_CHECKED:
+                verdict, why = _exact_base(
+                    obligation, verdict, rules=rules, mode=mode, max_elements=max_elements
+                )
+                if why is not None:
+                    return InductionResult(
+                        verdict=verdict,
+                        index=obligation.index,
+                        base_value=obligation.base_value,
+                        reason=f"{why}; the step case: {outcome.reason}",
+                        obligation=obligation,
+                        witness=obligation.witness,
+                        base=base_comparison,
+                        tiers=tuple(tiers),
+                        counterexample=(
+                            obligation.base_value if verdict is Verdict.REFUTED else None
+                        ),
+                    )
             derivation: Derivation | None = None
             reason = outcome.reason
             if certify_proof and verdict in (

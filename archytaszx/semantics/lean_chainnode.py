@@ -31,6 +31,7 @@ from collections.abc import Callable
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
+from archytaszx.semantics.boundary import same_boundary
 
 _DL = (
     "{ nodes := [⟨0, .Z, 0, 0, [0], [0]⟩, ⟨1, .Z, 0, 0, [0], [0]⟩],\n"
@@ -102,6 +103,7 @@ def _is_goal(d: Diagram) -> str | None:
     return str(mult) if mult.is_Symbol else None
 
 
+@same_boundary(None)
 def export_chain_node(
     lhs: Diagram, rhs: Diagram, name: str = "main", var: Callable[[str], str] = lambda s: s
 ) -> str | None:

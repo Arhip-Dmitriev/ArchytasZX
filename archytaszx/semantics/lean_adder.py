@@ -30,6 +30,7 @@ from dataclasses import dataclass
 import sympy  # type: ignore[import-untyped]
 
 from archytaszx.diagram.graph import Diagram
+from archytaszx.semantics.boundary import same_boundary
 
 CHECKED = 5
 """The largest multiplicity at which export_family compares the exports."""
@@ -465,6 +466,7 @@ def _matches(lhs: Diagram, rhs: Diagram, symbol: str, fam: Family) -> str | None
     return d
 
 
+@same_boundary(None)
 def export_family(
     lhs: Diagram,
     rhs: Diagram,

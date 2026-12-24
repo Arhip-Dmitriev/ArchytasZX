@@ -48,6 +48,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
+from archytaszx.semantics.boundary import same_boundary
 
 _KINDS = {"Z": "Z", "X": "X", "F": "F", "T": "T", "Ti": "Ti", "W": "W", "B": "B", "S": "S"}
 
@@ -1025,6 +1026,7 @@ def peel_ends(
     return PeelEnds(int(shifted[0]), B, fresh, cp, ends_l, ends_r, held)
 
 
+@same_boundary(None)
 def export_peel(before: Diagram, after: Diagram) -> str | None:
     """Lean source whose ``main`` proves the linked digit sums of ``before`` and ``after`` equal,
     ``after`` peeling the last copy of one outermost node box of ``before`` (``PeelOK``), or its
@@ -1967,6 +1969,7 @@ def _link_ports_on_boundary(d: Diagram) -> list[Port]:
     return [p for p in map(_port, [*d.boundary_outputs, *d.boundary_inputs]) if p in ports]
 
 
+@same_boundary(None)
 def export_slide(before: Diagram, after: Diagram) -> str | None:
     """Lean source whose ``main`` proves the digit sums of ``before`` and ``after`` equal, each a
     linked diagram with each boundary link port the ghost of its slot, read through any layout of

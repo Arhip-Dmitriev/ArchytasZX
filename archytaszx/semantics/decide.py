@@ -76,23 +76,20 @@ import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx import trace as _trace
-from archytaszx.algebra.dimension import Dim, DimensionError, UnifyStatus
+from archytaszx.algebra.dimension import DimensionError
 from archytaszx.algebra.pathsum import PathSumError
-from archytaszx.algebra.phase import PhaseError
-from archytaszx.algebra.scalar import Scalar, ScalarError
+from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import (
     BangBoxError,
-    boundary_arity,
     expand_concrete_boxes,
     free_mult_symbols,
     index_symbols,
     instantiate_symbol,
     substitute_count,
 )
-from archytaszx.diagram.generators import GeneratorError
-from archytaszx.diagram.graph import Diagram, Direction, GraphError, PortRef
+from archytaszx.diagram.graph import Diagram, Direction
 from archytaszx.diagram.mixed import double, is_pure
-from archytaszx.diagram.validate import ValidateError, validate_or_raise
+from archytaszx.diagram.validate import validate_or_raise
 from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationReport
 from archytaszx.rewrite.engine import DEFAULT_GUARD, TerminationGuard
 from archytaszx.rewrite.normal_form import (
@@ -103,6 +100,7 @@ from archytaszx.rewrite.normal_form import (
     views_isomorphic,
 )
 from archytaszx.rewrite.rule import DimensionConstraint, RewriteError, Rule, assumed
+from archytaszx.semantics.boundary import DOMAIN_ERRORS, never_agree, symbolic_mismatch
 from archytaszx.semantics.certificate import Certificate, CertificateError, certify, replay
 from archytaszx.semantics.check import (
     DEFAULT_TOLERANCE,
@@ -131,6 +129,7 @@ from archytaszx.semantics.induction import (
     _least_offset,
     choose_index,
     prove_by_induction,
+    settles_step,
 )
 from archytaszx.semantics.pathsum_diagram import PathSumComparison
 
@@ -318,28 +317,19 @@ _STEP_LADDER: tuple[StepDischarge, ...] = (
     StepDischarge.TREE_WINDOW,
     StepDischarge.HYPOTHESIS_REWRITE,
 )
-_DOMAIN_ERRORS: tuple[type[Exception], ...] = (
-    BangBoxError,
-    DimensionError,
-    GeneratorError,
-    GraphError,
-    PhaseError,
-    ScalarError,
-    ValidateError,
-)
 _ORACLE_ERRORS: tuple[type[Exception], ...] = (
-    *_DOMAIN_ERRORS,
+    *DOMAIN_ERRORS,
     CheckError,
     ContractError,
     DenoteError,
 )
 _NORMAL_FORM_ERRORS: tuple[type[Exception], ...] = (
-    *_DOMAIN_ERRORS,
+    *DOMAIN_ERRORS,
     CertificateError,
     RewriteError,
 )
 _SYMBOLIC_ERRORS: tuple[type[Exception], ...] = (
-    *_DOMAIN_ERRORS,
+    *DOMAIN_ERRORS,
     CheckError,
     DenoteError,
     PathSumError,
@@ -543,135 +533,7 @@ def _family(diagram: Diagram) -> Diagram:
     return view
 
 
-def _in_box_scope(diagram: Diagram) -> bool:
-    """Whether any boundary port lies on a bang-boxed node or in a box's port scope."""
-    for box in diagram.bang_boxes.values():
-        for ref in (*diagram.boundary_inputs, *diagram.boundary_outputs):
-            if ref.node_id in box.node_scope or ref in box.port_scope:
-                return True
-    return False
-
-
-def _boundary_dims(diagram: Diagram, refs: Sequence[PortRef]) -> tuple[Dim, ...] | None:
-    """The dimension of each boundary port in ``refs``, or None when one does not resolve."""
-    dims: list[Dim] = []
-    for ref in refs:
-        node = diagram.nodes.get(ref.node_id)
-        if node is None:
-            return None
-        legs = node.legs(ref.direction)
-        if not 0 <= ref.index < len(legs):
-            return None
-        dims.append(legs[ref.index].dim)
-    return tuple(dims)
-
-
-def _instantiate_at(diagram: Diagram, point: Mapping[str, int]) -> Diagram:
-    """``diagram`` with every multiplicity symbol of ``point`` it carries instantiated."""
-    for name, value in point.items():
-        if name in free_mult_symbols(diagram):
-            diagram = instantiate_symbol(diagram, name, value)
-    return diagram
-
-
-def _degree_bound(expr: sp.Expr, symbol: sp.Symbol) -> int:
-    """``expr``'s degree in ``symbol``, or 3 when it is not a polynomial in it."""
-    try:
-        return int(sp.degree(expr, symbol))
-    except sp.PolynomialError:
-        return 3
-
-
-def _arity_witness(
-    left: Diagram,
-    right: Diagram,
-    arity_l: tuple[sp.Expr, sp.Expr],
-    arity_r: tuple[sp.Expr, sp.Expr],
-    counts: tuple[sp.Expr, sp.Expr],
-) -> dict[str, int] | None:
-    """The first point of the degree grid from 0, over the symbols of ``counts``, where their
-    difference is nonzero and both sides instantiate to the substituted arities, or None."""
-    difference = sp.expand(counts[0] - counts[1])
-    names = sorted(counts[0].free_symbols | counts[1].free_symbols, key=lambda symbol: symbol.name)
-    ranges = [range(_degree_bound(difference, symbol) + 1) for symbol in names]
-    for values in itertools.product(*ranges):
-        point = {symbol.name: value for symbol, value in zip(names, values, strict=True)}
-        mapping = dict(zip(names, values, strict=True))
-        if difference.subs(mapping) == 0:
-            continue
-        try:
-            instances = (_instantiate_at(left, point), _instantiate_at(right, point))
-        except _DOMAIN_ERRORS:
-            continue
-        for instance, arity in zip(instances, (arity_l, arity_r), strict=True):
-            expected = tuple(sp.expand(count.subs(mapping)) for count in arity)
-            if boundary_arity(instance) != expected:
-                return None
-        return point
-    return None
-
-
-def _arity_reason(left: Diagram, right: Diagram) -> str | None:
-    """Why the boundary counts, as multiplicity polynomials, differ at an admissible point."""
-    arity_l = boundary_arity(left)
-    arity_r = boundary_arity(right)
-    if arity_l is None or arity_r is None:
-        return None
-    for label, count_l, count_r in (
-        ("input", arity_l[0], arity_r[0]),
-        ("output", arity_l[1], arity_r[1]),
-    ):
-        difference = sp.expand(count_l - count_r)
-        if difference == 0:
-            continue
-        if not (count_l.free_symbols or count_r.free_symbols):
-            return f"boundary {label} count {count_l} != {count_r}"
-        point = _arity_witness(left, right, arity_l, arity_r, (count_l, count_r))
-        if point is None:
-            return None
-        where = ", ".join(f"{name} = {value}" for name, value in point.items())
-        return f"boundary {label} count {count_l} != {count_r}, differing at {where}"
-    return None
-
-
-@_trace.traced("decide.interface")
-def _interface_reason(left: Diagram, right: Diagram) -> str | None:
-    """Why the two interfaces can never agree, or None when they might."""
-    if _in_box_scope(left) or _in_box_scope(right):
-        return _arity_reason(left, right)
-    for label, refs_l, refs_r in (
-        ("input", left.boundary_inputs, right.boundary_inputs),
-        ("output", left.boundary_outputs, right.boundary_outputs),
-    ):
-        if len(refs_l) != len(refs_r):
-            return f"boundary {label} count {len(refs_l)} != {len(refs_r)}"
-        dims_l = _boundary_dims(left, refs_l)
-        dims_r = _boundary_dims(right, refs_r)
-        if dims_l is None or dims_r is None:
-            return None
-        for position, (dim_l, dim_r) in enumerate(zip(dims_l, dims_r, strict=True)):
-            if dim_l.unify(dim_r).status is UnifyStatus.FAILURE:
-                return f"boundary {label} {position} has dimension {dim_l} vs {dim_r}, never equal"
-    return None
-
-
-def _symbolic_interface_reason(left: Diagram, right: Diagram) -> str | None:
-    """Why the symbolic rung cannot trust a match: a boundary input/output count or
-    per-position dimension that differs; None when none applies or a side holds a tree box,
-    whose stored leaf slots stand for b^k slots."""
-    if any(box.is_tree for d in (left, right) for box in d.bang_boxes.values()):
-        return None
-    for label, refs_l, refs_r in (
-        ("input", left.boundary_inputs, right.boundary_inputs),
-        ("output", left.boundary_outputs, right.boundary_outputs),
-    ):
-        dims_l = _boundary_dims(left, refs_l)
-        dims_r = _boundary_dims(right, refs_r)
-        if dims_l is None or dims_r is None:
-            return f"a boundary {label} does not resolve"
-        if dims_l != dims_r:
-            return f"boundary {label} dimensions {dims_l} vs {dims_r}"
-    return None
+_never_agree = _trace.traced("decide.interface")(never_agree)
 
 
 def _check_args(
@@ -1035,7 +897,7 @@ def interface_reason(left: Diagram, right: Diagram) -> str | None:
     for name, value in (("left", left), ("right", right)):
         if not isinstance(value, Diagram):
             raise DecideGrammarError(f"{name} must be a Diagram, got {type(value).__name__}")
-    return _interface_reason(_family(left), _family(right))
+    return _never_agree(_family(left), _family(right))
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -1154,7 +1016,7 @@ def _symbolic_match(
 ) -> _SymbolicRun:
     """Whether both symbolic contractions agree exactly over equal boundaries, and a reason;
     with ``floors``, compared again under them when they disagree without."""
-    interface = _symbolic_interface_reason(left, right)
+    interface = symbolic_mismatch(left, right)
     if interface is not None:
         return _SymbolicRun(False, f"symbolic contraction skipped: {interface}")
     try:
@@ -2076,7 +1938,7 @@ def _restricted_ladder(
         if point is None and induced is not None and induced.counterexample is not None:
             point = {**dict(induced.witness), induced.index: induced.counterexample}
         if family.method is DecisionMethod.INTERFACE:
-            reason = _interface_reason(_family(pair[0]), _family(pair[1]))
+            reason = _never_agree(_family(pair[0]), _family(pair[1]))
             if reason is not None:
                 return finish(
                     replace(
@@ -2188,7 +2050,7 @@ def _boundary_bits(diagram: Diagram, values: Mapping[str, Any]) -> float | None:
     its covering boxes' multiplicities, a dimension that is not an integer at ``values`` taken
     as 1; infinity when the bound exceeds a float; None when a port's count is not an integer
     there or its covering boxes are not one nesting chain."""
-    from archytaszx.diagram.bangbox import _port_multiplicity
+    from archytaszx.diagram.bangbox import port_multiplicity
 
     def at(expr: sp.Expr) -> sp.Expr:
         return expr.xreplace(
@@ -2198,7 +2060,7 @@ def _boundary_bits(diagram: Diagram, values: Mapping[str, Any]) -> float | None:
     total = 0.0
     try:
         for ref in (*diagram.boundary_inputs, *diagram.boundary_outputs):
-            mult = _port_multiplicity(diagram, ref)
+            mult = port_multiplicity(diagram, ref)
             if mult is None:
                 return None
             count = at(sp.sympify(mult))
@@ -2303,7 +2165,7 @@ def _point_witness(
     if point is None or left is not point[3] or right is not point[4]:
         return None
     family_l, family_r, values = _family(point[0]), _family(point[1]), point[2]
-    if _symbolic_interface_reason(family_l, family_r) is not None:
+    if symbolic_mismatch(family_l, family_r) is not None:
         return None
     try:
         with _trace.span("decide.point_witness"):
@@ -2353,7 +2215,7 @@ def _point_refuted(
 
     if options.get("mixed") or not (is_pure(left) and is_pure(right)):
         return False
-    if _interface_reason(_family(left), _family(right)) is not None:
+    if _never_agree(_family(left), _family(right)) is not None:
         return False
     values = {c.symbol: c.c for c in restriction.clauses if c.kind in (MULTIPLICITY, DIMENSION)}
     bound = math.log2(_DEFERRED_SIZE)
@@ -2535,7 +2397,7 @@ def _decide(
     family_l = _family(left)
     family_r = _family(right)
 
-    interface = _interface_reason(family_l, family_r)
+    interface = _never_agree(family_l, family_r)
     if interface is not None:
         return Decision(
             EqualityVerdict.UNEQUAL,
@@ -3161,7 +3023,7 @@ def _induction_rung(
                 _instantiate_index(left, index, candidate),
                 _instantiate_index(right, index, candidate),
             )
-        except _DOMAIN_ERRORS:
+        except DOMAIN_ERRORS:
             continue
         base = candidate
         break
@@ -3256,7 +3118,8 @@ def _induction_rung(
                     rules=rules,
                     tolerance=tolerance,
                     max_elements=max_elements,
-                    base_proved=not held,
+                    proved_base=(*(pair[::-1] if reversed_ else pair), base_decision),
+                    formal=not held,
                 )
         except _INDUCTION_ERRORS as exc:
             reasons.append(f"step case declined: {type(exc).__name__}: {exc}")
@@ -3382,7 +3245,7 @@ def _decide_column_count(
     its rows index ``n`` renamed ``s + c``: the kernel theorem carried back by
     :func:`~archytaszx.semantics.kernel.subst` at ``s = n - c`` and by
     :func:`~archytaszx.semantics.kernel.instance` at ``m = n``; else why not."""
-    from archytaszx.diagram.bangbox import BangBoxError, Mult
+    from archytaszx.diagram.bangbox import Mult
     from archytaszx.semantics import kernel
     from archytaszx.semantics.columns import ColumnsError, generalise, induct_rows, specialised
     from archytaszx.semantics.induction import (
@@ -3495,7 +3358,6 @@ def _value_count_by_copies(
     """EQUAL when :func:`~archytaszx.semantics.lemmas.induct_by_copies` proves ``found``'s pair
     over its free count, the kernel theorem carried back at ``N = b^e``
     (:func:`~archytaszx.semantics.valuecount.specialised`); else why not."""
-    from archytaszx.diagram.bangbox import BangBoxError
     from archytaszx.semantics import kernel
     from archytaszx.semantics.lemmas import LemmaError, induct_by_copies
     from archytaszx.semantics.valuecount import specialised
@@ -3528,30 +3390,28 @@ def _value_count_step(
     left: Diagram, right: Diagram, symbol: str, options: Mapping[str, Any]
 ) -> str | None:
     """None when the step case over ``symbol`` from 0 is proved in one direction with the base
-    taken as given (:func:`prove_by_induction`, ``base_proved``, no certificate); else why
+    not looked at (:func:`~archytaszx.semantics.induction.settles_step`); else why
     neither direction proves it."""
     reasons: list[str] = []
     with _trace.span("decide.induction.value_count.step"):
         for first, second in ((left, right), (right, left)):
             try:
-                result = prove_by_induction(
+                why = settles_step(
                     first,
                     second,
                     index=symbol,
                     base=0,
                     ladder=_STEP_LADDER,
                     rules=options.get("rules"),
-                    certify_proof=False,
                     tolerance=options["tolerance"],
                     max_elements=options["max_elements"],
-                    base_proved=True,
                 )
             except _INDUCTION_ERRORS as exc:
                 reasons.append(f"step case declined: {type(exc).__name__}: {exc}")
                 continue
-            if result.proved:
+            if why is None:
                 return None
-            reasons.append(f"step case over {symbol} not proved: {result.reason}")
+            reasons.append(f"step case over {symbol} not proved: {why}")
     return "; reversed: ".join(reasons)
 
 
@@ -3683,7 +3543,7 @@ def _decide_periodic(
             if base.verdict is not EqualityVerdict.EQUAL:
                 return f"the pair at {index} = {value} is {base.verdict.value}"
             bases.append((base, pair))
-    except _DOMAIN_ERRORS as exc:
+    except DOMAIN_ERRORS as exc:
         return f"{type(exc).__name__}: {exc}"
     finally:
         _NESTED.reset(token)

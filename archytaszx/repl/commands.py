@@ -139,6 +139,7 @@ from archytaszx.semantics.induction import (
     DEFAULT_MAX_STEPS,
     InductionError,
     InductionResult,
+    Verdict,
     prove_by_induction,
 )
 from archytaszx.semantics.interop import (
@@ -787,6 +788,7 @@ def _cmd_check(session: Session, args: str) -> Outcome:
             payload = _Pair("check", left, right, Text(_comparison_text(sample, result)))
             refuted = _refutation(left, right, sample)
             session.last_proof = refuted
+            session.no_proof = "the check built no Lean refutation"
             session.certificate, session.certificate_witness = None, None
             blocks = [
                 Text(f"check: mismatch after {_count(evaluated, 'sample')}"),
@@ -795,6 +797,10 @@ def _cmd_check(session: Session, args: str) -> Outcome:
                 _counterexample_line(sample, result.reason),
             ]
             return _fail("check", blocks, payload)
+    if target is not None:
+        session.last_proof = None
+        session.no_proof = "the last check compared samples and built no certificate"
+        session.certificate, session.certificate_witness = None, None
     names = sorted(set().union(*(set(s) for s in samples)))
     over = f" over {', '.join(names)}" if names else ""
     lines = [f"check: no mismatch in {_count(evaluated, 'sample')}{over}"]
@@ -961,7 +967,7 @@ def _cmd_decide(session: Session, args: str) -> Outcome:
         f"{decision.method.value}: {decision.reason}"
     )
     session.certificate, session.certificate_witness = None, None
-    session.no_proof = None
+    session.last_proof, session.no_proof = None, None
     session.channels = decision.doubled is not None
     proof_pair = (left, right) if decision.doubled is None else decision.doubled
     if restricted and not decision.family_holds and decision.restricted_pair is not None:
@@ -1168,6 +1174,7 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
         )
     )
     session.last_proof = outcome
+    session.no_proof = f"the last prove built no certificate: {_one_line(outcome.reason)}"
     session.certificate, session.certificate_witness = None, None
     session.channels = outcome.mixed is not None
     payload = _Pair("prove", left, right, outcome)
@@ -1309,6 +1316,9 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
         left, right, index=index, witness=witness, restrict=restriction, family_first=family_first
     )
     session.last_proof = result
+    session.no_proof = None
+    if target is not None or not result.proved:
+        session.no_proof = f"the last induct built no certificate: {_one_line(result.reason)}"
     session.certificate, session.certificate_witness = None, None
     session.channels = mixed
     session.induct_pair = (left, right)
@@ -1356,7 +1366,8 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
         refuted = _refutation(left, right, point, pinned=rr is not None)
         if refuted is None:
             blocks[0] = Text(f"{line}; not reported refuted: no Lean refutation")
-    relation = "!=" if refuted is not None else "?="
+    plain = result.verdict is Verdict.REFUTED and result.counterexample is None
+    relation = "!=" if refuted is not None or plain else "?="
     blocks += _dirac_outcome(left, right, relation)
     if result.counterexample is not None:
         session.last_proof = refuted if refuted is not None else result
@@ -1366,6 +1377,8 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
             blocks.append(_counterexample_line(point, None))
         else:
             blocks.append(_induction_counterexample(result))
+    elif result.verdict is Verdict.REFUTED:
+        pass
     elif result.discharge is not None:
         blocks += [Text(f"tier {t.discharge.value}: {_one_line(t.reason)}") for t in result.tiers]
         blocks.append(
@@ -1418,9 +1431,9 @@ def _emit(
         return certificate, dict(proof.witness)
     if which == "induction" and isinstance(proof, ProofOutcome) and proof.induction is not None:
         return proof.induction, None
-    if which == "" and proof is None and session.no_proof is not None:
+    if which == "" and session.no_proof is not None:
         raise CommandDomainError(
-            f"{session.no_proof}; certificate derivation exports the session derivation"
+            f"{session.no_proof}; certificate emit derivation exports the session derivation"
         )
     if which in ("", "derivation"):
         session.channels = False

@@ -587,7 +587,7 @@ def free_mult_symbols(diagram: Diagram) -> frozenset[str]:
     return frozenset(symbols - index_symbols(diagram))
 
 
-def _port_multiplicity(diagram: Diagram, ref: PortRef) -> sp.Expr | None:
+def port_multiplicity(diagram: Diagram, ref: PortRef) -> sp.Expr | None:
     """The product of the multiplicities of every box covering ``ref``, or None when those
     boxes are not one parent chain of covering boxes with no node scope under a port scope."""
     boxes = diagram.bang_boxes
@@ -643,7 +643,7 @@ def boundary_arity(diagram: Diagram) -> tuple[sp.Expr, sp.Expr] | None:
     for refs in (diagram.boundary_inputs, diagram.boundary_outputs):
         total = sp.Integer(0)
         for ref in refs:
-            mult = _port_multiplicity(diagram, ref)
+            mult = port_multiplicity(diagram, ref)
             if mult is None:
                 return None
             total = total + mult

@@ -41,6 +41,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.diagram.bangbox import _symbol_in, aligned_members, aligned_wires
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_linked import (
     LDiag,
     LinkedUnsupported,
@@ -917,6 +918,7 @@ def _box_map(prev: XDiag, nxt: XDiag, src: int, dst: int, cp: dict[int, int]) ->
     return out
 
 
+@same_boundary(None)
 def export_split(before: Diagram, after: Diagram) -> str | None:
     """Lean source whose ``main`` proves the digit sums ``evalX`` of ``before`` and ``after``
     equal, ``after`` splitting one outermost node box of ``before`` into ``b`` boxes, the ``c``-th

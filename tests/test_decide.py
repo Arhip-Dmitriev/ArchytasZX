@@ -41,6 +41,7 @@ from archytaszx.rewrite.normal_form import (
 )
 from archytaszx.rewrite.rule import ConstraintOutcome, DimensionConstraint, RewriteGrammarError
 from archytaszx.rewrite.rules_library import BIALGEBRA, STATE_COPY, lookup_rule
+from archytaszx.semantics import boundary
 from archytaszx.semantics import decide as decide_module
 from archytaszx.semantics.certificate import (
     ReplayResult,
@@ -1079,7 +1080,7 @@ class TestReviewRegressions:
         assert_oracle_agrees(left, right, decision)
 
     def test_symbolic_interface_reason_compares_splits(self) -> None:
-        reason = decide_module._symbolic_interface_reason
+        reason = boundary.symbolic_mismatch
         assert reason(cup(Z_SPIDER, D), cup(X_SPIDER, D)) is None
         assert reason(*boxed_cup_vs_identity()) is not None
         assert reason(z_state(D), z_state(Dim("e"))) is not None

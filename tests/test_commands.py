@@ -879,6 +879,15 @@ class TestInduct:
         assert lines[1] == "witness: d = 3"
         assert lines[2] == "no induction certificate was built"
         errored(s, "certificate emit induction")
+        assert "theorem" in texts(ok(s, "certificate kernel"))[-2]
+
+    def test_no_certificate_for_a_target(self) -> None:
+        s = session(WORKED, "name w", "apply spider_fusion")
+        assert texts(ok(s, "induct against @w"))[2] == "no induction certificate was built"
+        for action in ("kernel", "lean", "verify", "emit"):
+            line = texts(errored(s, f"certificate {action}"))[0]
+            assert line.startswith("error: the last induct built no certificate")
+        ok(s, "certificate emit derivation")
 
     @pytest.mark.parametrize(
         ("source", "line", "message"),

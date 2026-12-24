@@ -38,6 +38,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.phase import INDEX, PhaseVector
 from archytaszx.diagram.generators import FOURIER_BOX
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_net import NetUnsupported
 
 
@@ -285,6 +286,7 @@ _MAIN = re.compile(
 )
 
 
+@same_boundary(NetUnsupported)
 def export_copy_phase(
     left: Diagram, right: Diagram, describe: Callable[[Diagram], str] | None = None
 ) -> str:

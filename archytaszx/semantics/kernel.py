@@ -94,6 +94,7 @@ from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
 from archytaszx.semantics import lean_adder, lean_net, lean_refute, lean_sym
+from archytaszx.semantics.boundary import mismatch
 from archytaszx.semantics.certificate import (
     Certificate,
     DerivationKind,
@@ -132,6 +133,14 @@ class KernelError(Exception):
 
 
 _TOKEN = object()
+
+
+def _same_boundary(lhs: Diagram, rhs: Diagram, conditional: bool) -> None:
+    """KernelError when the sides have a boundary
+    :func:`~archytaszx.semantics.boundary.mismatch`."""
+    reason = mismatch(lhs, rhs, conditional)
+    if reason is not None:
+        raise KernelError(f"the two sides have different boundaries: {reason}")
 
 
 @dataclass(frozen=True, eq=False)
@@ -175,6 +184,8 @@ class Theorem:
         self.assumptions = assumptions
         self.domain = _with_box_floors(lhs, rhs, domain) if floors else domain
         self.origin = origin
+        conditional = bool(assumptions or self.domain) or not floors
+        _same_boundary(lhs, rhs, conditional)
 
     def statement(self) -> str:
         """The quantifier part of the printed claim: ``for all ...`` over the free
@@ -1782,6 +1793,10 @@ class Symbolic:
     source: str
     domain: tuple[Clause, ...] = ()
     assumptions: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Compares the boundaries of the sides."""
+        _same_boundary(self.lhs, self.rhs, bool(self.domain or self.assumptions))
 
     @property
     def variables(self) -> tuple[str, ...]:

@@ -28,6 +28,7 @@ import sympy as sp  # type: ignore[import-untyped]
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_chain import _relabel
 from archytaszx.semantics.lean_chainfam import (
     _MAIN,
@@ -296,6 +297,7 @@ def _pair_text(q: sp.Expr, dsym: sp.Symbol, dname: str) -> str:
     return f"(({r})⁻¹ ^ {-p})"
 
 
+@same_boundary(PathSumUnsupported)
 def export_pair_family(left: Diagram, right: Diagram, name: str = "main") -> str:
     """Lean 4 source proving ``left = right`` at every count of their node boxes, for every value
     of the dimension: each side a pair box over the node box holding every node

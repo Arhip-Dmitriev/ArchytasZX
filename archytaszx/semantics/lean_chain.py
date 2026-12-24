@@ -52,6 +52,7 @@ from archytaszx.algebra.pathsum import PathSumUnsupported, constant
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_pathsum import (
     NET_OPTIONS,
     QNET_OPTIONS,
@@ -1098,6 +1099,7 @@ def _cut_alike(left: _Split, right: _Split) -> list[_Split]:
     raise PathSumUnsupported("no wire of the copy cuts the two chains alike")
 
 
+@same_boundary(PathSumUnsupported)
 def export_ends(
     left: Diagram,
     right: Diagram,

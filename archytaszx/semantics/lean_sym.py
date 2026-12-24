@@ -47,6 +47,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.graph import Diagram
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_lin import lin_source
 from archytaszx.semantics.lean_net import (
     NetTooLarge,
@@ -8356,6 +8357,7 @@ def memo() -> Iterator[None]:
         _MEMO.reset(token)
 
 
+@same_boundary(NetUnsupported)
 def export_symbolic(
     left: Diagram,
     right: Diagram,
@@ -8420,6 +8422,7 @@ def export_symbolic(
         _clear_caches(memos=True)
 
 
+@same_boundary(None)
 def export_linear(
     left: Diagram, right: Diagram, name: str, describe: Callable[[Diagram], str] | None, least: int
 ) -> str | None:

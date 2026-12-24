@@ -23,6 +23,7 @@ from __future__ import annotations
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_linked import (
     LDiag,
     LinkedUnsupported,
@@ -89,6 +90,7 @@ def _blocks_lean(G: list[Block]) -> str:
     return "[" + ", ".join(f"({_lnat(c)}, {_lnat(s)})" for c, s in G) + "]"
 
 
+@same_boundary(None)
 def export_regroup(new: Diagram, old: Diagram) -> str | None:
     """Lean source whose ``main`` proves the layout of ``new``'s slots a permutation of
     ``old``'s, ``lperm`` one to one and onto, and the one linked digit sum read through the

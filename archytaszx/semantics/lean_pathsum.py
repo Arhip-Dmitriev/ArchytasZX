@@ -50,6 +50,7 @@ from archytaszx.algebra.pathsum import (
     reduce_qudit,
 )
 from archytaszx.diagram.graph import Diagram
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.pathsum_diagram import from_diagram
 
 _LEMMA = {
@@ -141,6 +142,7 @@ def _qcanon_term(canon: QuditCanon, n: int) -> str:
     )
 
 
+@same_boundary(PathSumUnsupported)
 def export_pair(left: Diagram, right: Diagram, name: str = "pair") -> str:
     """The Lean file text for a pair whose path sums reduce to one canonical form; raises
     :class:`PathSumUnsupported` otherwise."""
@@ -640,6 +642,7 @@ PROOF_OPTIONS = ["set_option maxRecDepth 100000", "set_option maxHeartbeats 0"]
 """The options of an :func:`export_proof` file."""
 
 
+@same_boundary(PathSumUnsupported)
 def export_proof(left: Diagram, right: Diagram, name: str = "pair") -> str:
     """The Lean file proving that both diagrams' path sums agree at every boundary assignment;
     raises :class:`PathSumUnsupported` when they do not reduce to one canonical form or a
@@ -1000,6 +1003,7 @@ def _legendre_model(a: int, p: int, n: int) -> sp.Expr:
     )
 
 
+@same_boundary(PathSumUnsupported)
 def export_qudit_proof(left: Diagram, right: Diagram, name: str = "pair") -> str:
     """The Lean file proving that two diagrams' qudit path sums over Z_p, p an odd prime, agree
     at every boundary assignment (ArchytasZX/PathSumQudit.lean): each side's trace replayed as
@@ -3425,6 +3429,7 @@ def _tied(ps: PathSum) -> bool:
     return any(x in ps.path for con in ps.constraints for mono in con for x in mono)
 
 
+@same_boundary(PathSumUnsupported)
 def export_net(
     left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False, batch: bool = True
 ) -> str:
@@ -3916,6 +3921,7 @@ QNET_OPTIONS = [
 """The options of a qudit network proof file."""
 
 
+@same_boundary(PathSumUnsupported)
 def export_qudit_net(
     left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False
 ) -> str:
@@ -4773,6 +4779,7 @@ MIX_DIMS = "if k = 1 then 2 else k"
 """The dimension of a label's value in a mixed network proof: 2 for one bit, else itself."""
 
 
+@same_boundary(PathSumUnsupported)
 def export_mixed_net(
     left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False
 ) -> str:

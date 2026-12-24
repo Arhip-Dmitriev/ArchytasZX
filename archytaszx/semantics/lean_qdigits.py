@@ -37,6 +37,7 @@ from archytaszx.algebra.pathsum import (
     reduce_qudit,
 )
 from archytaszx.diagram.graph import Diagram
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_pathsum import (
     QNET_OPTIONS,
     QPIN_OFFSET,
@@ -446,6 +447,7 @@ def _diagram_lines(
     ]
 
 
+@same_boundary(PathSumUnsupported)
 def export_qudit_digits_net(
     left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False
 ) -> str:

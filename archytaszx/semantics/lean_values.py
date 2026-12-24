@@ -28,6 +28,7 @@ from typing import Any
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_net import LNet, NetUnsupported
 from archytaszx.semantics.lean_refute import (
     _Z,
@@ -63,6 +64,7 @@ VALUE_IMPORTS = "\n".join(
 """The imports of an export."""
 
 
+@same_boundary(NetUnsupported)
 def export_values(
     left: Diagram,
     right: Diagram,

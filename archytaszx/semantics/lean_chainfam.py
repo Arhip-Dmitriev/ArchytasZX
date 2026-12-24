@@ -30,6 +30,7 @@ from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_chain import _ints, _relabel
 
 LPort = tuple[int, bool, int]
@@ -419,6 +420,7 @@ def _piece_source(source: str, ns: str, macros: bool) -> str:
     return f"namespace {ns}\n{body}end {ns}\n"
 
 
+@same_boundary(PathSumUnsupported)
 def export_chain_family(left: Diagram, right: Diagram, name: str = "main") -> str:
     """Lean 4 source proving ``left = right`` at every count of their chain boxes, for every
     value of the dimension: each side a closed chain box (ArchytasZX/ChainBridge.lean), its

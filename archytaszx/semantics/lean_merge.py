@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
+from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_linked import (
     LinkedUnsupported,
     PairSpec,
@@ -137,6 +138,7 @@ def merge_ok(L: XDiag, R: XDiag, mults: Sequence[tuple[int, int]]) -> bool:
     )
 
 
+@same_boundary(None)
 def export_merge(before: Diagram, after: Diagram) -> str | None:
     """Lean source whose ``main`` proves the ``evalP`` digit sums of ``before`` and ``after``
     equal, ``after`` the kernel's :func:`~archytaszx.diagram.bangbox.align_merged` of one
