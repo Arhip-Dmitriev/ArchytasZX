@@ -560,6 +560,31 @@ def _mathlib() -> bool:
 needs_lean = pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
 
 
+def test_mct_raises_the_power_limit_from_256_controls() -> None:
+    assert "exponentiation.threshold" not in S.mct_env("E", 255)
+    assert "exponentiation.threshold 257 in norm_num" in S.mct_env("E", 256)
+
+
+@needs_lean
+def test_lean_proves_the_mct_phase_past_the_power_limit(tmp_path: Path) -> None:
+    source = ["import ArchytasZX.McxEvery", "namespace ArchytasZX"]
+    for n in (255, 256, 600):
+        line = next(x for x in S.mct_env("E", n).splitlines() if x.startswith("  hφ := "))
+        source += [
+            f"namespace T{n}",
+            "noncomputable def Φ : ℕ → ℕ → ℝ",
+            f"  | 3 => fun k => if k = {2 ** (n + 1) - 1} then ((1 : ℝ) / 2) else 0",
+            "  | _ => fun _ => 0",
+            "noncomputable def E : Env := { dimv := fun _ => 2, phase := Φ, labs := [] }",
+            f"theorem hφ : ∀ m, E.phase 3 m = if m = 2 ^ ({n} + 1) - 1 then 1 / 2 else 0 :=",
+            line.removeprefix("  hφ :="),
+            f"end T{n}",
+        ]
+    source.append("end ArchytasZX")
+    passed, message = L.check("\n".join(source), str(tmp_path / "mct.lean"))
+    assert passed, message
+
+
 @needs_lean
 def test_lean_decides_a_cycle_certificate(tmp_path: Path) -> None:
     got = S.fz_cert(_residual())

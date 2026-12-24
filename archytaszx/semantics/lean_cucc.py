@@ -24,6 +24,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from archytaszx.semantics.lean_scalar import raised_power
+
 Node = tuple[str, tuple[int, ...], tuple[int, ...], int, int]
 
 _NODE = re.compile(r"⟨\.([A-Za-z]+), \[([0-9, ]*)\], \[([0-9, ]*)\], (\d+), (\d+)⟩")
@@ -195,7 +197,10 @@ def _scal_eq(s: str, n: int) -> str | None:
         return None
     lemma = f"rt_pow2o {m}" if e % 2 else f"rt_pow2e {m}"
     shape = f"2 * {m} + 1" if e % 2 else f"2 * {m}"
-    return f"by rw [show (2 : ℕ) ^ ({n} - 1) = 2 ^ ({shape}) by norm_num, {lemma}]; norm_num"
+    pw = raised_power(e)
+    return (
+        f"by rw [show (2 : ℕ) ^ ({n} - 1) = 2 ^ ({shape}) by {pw}norm_num, {lemma}]; {pw}norm_num"
+    )
 
 
 def _block(
@@ -214,6 +219,7 @@ def _block(
     tab = ", ".join("[" + ", ".join(map(str, phs.get(i, ()))) + "]" for i in range(top + 1))
     pairs = ", ".join(f"({k}, {v})" for k, v in sorted(tbl.items()))
     big = _BIG
+    pw = raised_power(8 * n - 1)
     m = f"(tabF tbl {big})"
     side = [
         ("hNR", f"NR = spec {n}"),
@@ -282,7 +288,7 @@ def _block(
         f"  have h := CuccInst.inst_main {n} (by norm_num) E instT NL NR tbl {big} idx",
         "    s_hNR s_hcb s_hsp s_hpk s_hE s_hp0 s_hl s_hk s_hv s_hb s_hidx s_hA",
         "    s_hpl s_hnodes s_hint s_hd s_hbnd s_hb2 s_hreg s_h0 s_hf0 s_hf",
-        f"  rw [show (2 : ℂ) ^ (8 * {n} - 1) * rt 2 = ({s_l} : ℂ) by norm_num,",
+        f"  rw [show (2 : ℂ) ^ (8 * {n} - 1) * rt 2 = ({s_l} : ℂ) by {pw}norm_num,",
         f"    ← show ({s_r} : ℂ) = rt (2 ^ ({n} - 1)) from {s_r_proof}] at h",
         "  exact h",
         "",

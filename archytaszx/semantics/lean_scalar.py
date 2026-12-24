@@ -51,6 +51,16 @@ GS = sp.Function("GS")
 """The sum over k < D of e^{2πi θ k}: arguments D (natural) and θ (real)."""
 NC = sp.Function("NC")
 II = sp.Symbol("ii")
+EXP_THRESHOLD = 256
+"""Lean's default ``exponentiation.threshold``: its tactics evaluate no larger power."""
+
+
+def raised_power(exponent: int, end: str = " ") -> str:
+    """The option before a tactic that evaluates a power up to ``exponent``, followed by ``end``;
+    "" when Lean's default allows it."""
+    if exponent <= EXP_THRESHOLD:
+        return ""
+    return f"set_option exponentiation.threshold {exponent} in{end}"
 
 
 @dataclass

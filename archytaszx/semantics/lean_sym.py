@@ -58,7 +58,16 @@ from archytaszx.semantics.lean_net import (
     _split_list,
     batched,
 )
-from archytaszx.semantics.lean_scalar import II, NC, Ex, Inv, Om, Rt, ScalarUnsupported
+from archytaszx.semantics.lean_scalar import (
+    II,
+    NC,
+    Ex,
+    Inv,
+    Om,
+    Rt,
+    ScalarUnsupported,
+    raised_power,
+)
 
 DMon = tuple[int, tuple[int, ...]]
 IPoly = tuple[tuple[tuple[int, ...], int], ...]
@@ -96,10 +105,6 @@ TR_BLOCK_L = 4
 """TR_BLOCK on the rule-19 route (:func:`rx_cert_l`)."""
 NORM_TERMS = 1 << 14
 """The most terms :func:`sym_check` multiplies out in the unnormalised translations."""
-
-
-MCT_POWER_THRESHOLD = 256
-"""Lean's default ``exponentiation.threshold``: ``norm_num`` evaluates no larger power."""
 
 
 ID_CACHE = 1 << 17
@@ -5196,6 +5201,34 @@ theorem labs_run : labs = ((List.range' 0 RUN).map fun i => (i, 0)) ++ labsT := 
 """
 
 
+def mct_env(env: str, n: int) -> str:
+    """The theorem ``hE`` that ``env`` meets ``McxEvery.EOk`` at ``n``, with RUN for the length
+    of the leading run of ``labs``."""
+    return (
+        f"theorem hE : McxEvery.EOk {env} {n} where\n"
+        "  hdim := by intro j hj; interval_cases j <;> rfl\n"
+        "  hph := by\n    intro j hj; funext k\n"
+        "    interval_cases j <;> simp only [E, Φ, McxTof2.E, McxTof2.Φ] <;>\n"
+        "      rcases k with _ | _ | k <;> norm_num\n"
+        f"  hφ := by intro m; simp only [E, Φ]; {raised_power(n + 1)}norm_num\n"
+        "  hL := by\n    intro l hl\n"
+        f"    have hr : McxEng.rb {n} ≤ RUN := by decide\n"
+        "    simp only [labDim, E]\n"
+        "    rw [labs_run, lk_run _ RUN 0 l (Nat.zero_le _) (by omega)]\n    rfl\n"
+        "  hD := by\n"
+        "    have hT : ∀ l ∈ McxFam.P "
+        f"{n} (McxEng.rb {n}), Δ ((labsT.lookup l).getD 0) =\n"
+        f"        McxFam.pdim {n} (McxEng.rb {n}) l := by decide +kernel\n"
+        f"    have hr : RUN ≤ McxEng.rb {n} + 1 := by decide\n"
+        "    intro l hl\n"
+        "    have hge : RUN ≤ l := by\n"
+        "      simp only [McxFam.P, List.mem_range'] at hl; omega\n"
+        "    simp only [labDim, E]\n"
+        "    rw [labs_run, lk_skip _ RUN 0 l (by omega)]\n    exact hT l hl\n"
+        "  hD2 := by decide +kernel"
+    )
+
+
 def mct_run_hl(src: str, n: int) -> str:
     """``src`` with RUN set to the length of the leading ``(i, 0)`` run of ``labs`` (or its
     chunks ``labs_k``, in order), the rest ``labsT`` and the lemmas ``lk_run``, ``lk_skip``,
@@ -6434,38 +6467,11 @@ class _SymExport:
         self.cp_closed()
         out, env, A, B = self.out, self.env_at(), self.a.name, self.b.name
         s0, s1 = self.stated_s(0), self.stated_s(1)
-        exponent = 2 * n - 3
-        power = (
-            f"set_option exponentiation.threshold {exponent} in\n  "
-            if exponent > MCT_POWER_THRESHOLD
-            else ""
-        )
+        power = raised_power(2 * n - 3, "\n  ")
         decls = [
             f"theorem h{A} : {A} = McxEng.engL {n} := by decide +kernel",
             f"theorem h{B} : {B} = McxEng.engR {n} := by decide +kernel",
-            (
-                f"theorem hE : McxEvery.EOk {env} {n} where\n"
-                "  hdim := by intro j hj; interval_cases j <;> rfl\n"
-                "  hph := by\n    intro j hj; funext k\n"
-                "    interval_cases j <;> simp only [E, Φ, McxTof2.E, McxTof2.Φ] <;>\n"
-                "      rcases k with _ | _ | k <;> norm_num\n"
-                "  hφ := by intro m; simp only [E, Φ]; norm_num\n"
-                "  hL := by\n    intro l hl\n"
-                f"    have hr : McxEng.rb {n} ≤ RUN := by decide\n"
-                "    simp only [labDim, E]\n"
-                "    rw [labs_run, lk_run _ RUN 0 l (Nat.zero_le _) (by omega)]\n    rfl\n"
-                "  hD := by\n"
-                "    have hT : ∀ l ∈ McxFam.P "
-                f"{n} (McxEng.rb {n}), Δ ((labsT.lookup l).getD 0) =\n"
-                f"        McxFam.pdim {n} (McxEng.rb {n}) l := by decide +kernel\n"
-                f"    have hr : RUN ≤ McxEng.rb {n} + 1 := by decide\n"
-                "    intro l hl\n"
-                "    have hge : RUN ≤ l := by\n"
-                "      simp only [McxFam.P, List.mem_range'] at hl; omega\n"
-                "    simp only [labDim, E]\n"
-                "    rw [labs_run, lk_skip _ RUN 0 l (by omega)]\n    exact hT l hl\n"
-                "  hD2 := by decide +kernel"
-            ),
+            mct_env(env, n),
             (
                 "/-- The diagrams are equal for every value of their dimensions and "
                 f"phases. -/\ntheorem {name}  :\n    Equal {env} {s0} {A} {s1} {B} := by\n"
