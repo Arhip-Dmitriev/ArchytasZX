@@ -154,7 +154,7 @@ CAUSES: dict[str, str] = {
     "engine.exception": "an exception in an ArchytasZX stage",
     "lean.rejected": "Lean did not accept the exported file",
     "lean.crash": "Lean died of SIGABRT before a verdict on the exported file",
-    "lean.off_point": "a point claim's Lean refutation is not pinned at the claimed point",
+    "lean.off_point": "the Lean refutation is not at the claimed point or in the claimed domain",
     "harness.prepare": "an exception in the worker while preparing a rival's input",
     "harness.spec_bound": "the engine's loader refused a rival's specification script",
     "harness.driver": "an exception raised in the harness's own driver code",
@@ -422,7 +422,29 @@ def off_point(rec: dict[str, Any]) -> bool:
     return any(k in got and str(got[k]).strip() != str(rec.get(k)) for k in ("n", "d"))
 
 
-def _archytaszx(rec: dict[str, Any]) -> tuple[str, str | None, str, str]:
+def outside_domain(inst: Any, rec: dict[str, Any]) -> bool:
+    """Whether the Lean refutation of a certified unequal run is at an n or d the run left
+    symbolic and the instance's domain does not hold: the point of ``lean_point``, else of the
+    shell's semantics line."""
+    exp = (rec.get("stages") or {}).get("lean_export") or {}
+    if rec.get("tool") != "archytaszx" or rec.get("verdict") != "unequal":
+        return False
+    at = exp.get("lean_point")
+    if not isinstance(at, dict):
+        said = re.search(r"refuted (?:exactly|by ball arithmetic) at (.*)", _semantics(exp))
+        at = dict(re.findall(r"(\w+) = (\d+)", said[1])) if said else {}
+    has = {"n": inst.domain.has_n, "d": inst.domain.has_d}
+    return any(
+        rec.get(k) is None and str(at.get(k, "")).strip().isdigit() and not has[k](int(at[k]))
+        for k in has
+    )
+
+
+def _semantics(exp: dict[str, Any]) -> str:
+    return str(exp.get("lean_semantics") or "")
+
+
+def _archytaszx(rec: dict[str, Any], outside: bool = False) -> tuple[str, str | None, str, str]:
     st = rec.get("stages") or {}
     oc = rec.get("outcome") or "error"
     dec = st.get("decide") or {}
@@ -431,9 +453,10 @@ def _archytaszx(rec: dict[str, Any]) -> tuple[str, str | None, str, str]:
         if oc == "unknown":
             rungs = dec.get("rungs") or rung_codes(reason)
             return oc, "decide", "unknown." + (rungs[-1] if rungs else "none"), reason
-        if off_point(rec):
+        if outside or off_point(rec):
             oc2 = "uncertified" if oc == "ok" else "wrong (uncertified)"
-            got = (st.get("lean_export") or {}).get("lean_point")
+            exp = st.get("lean_export") or {}
+            got = exp.get("lean_point") or _semantics(exp)
             return oc2, "lean_export", "lean.off_point", f"refuted at {got}"
         return oc, "decide", f"verdict.{rec.get('verdict')}", str(dec.get("method") or "")
     s, failed = _first_failed(st)
@@ -559,7 +582,8 @@ def reclassify_record(
     free = () if inst is None else free_axes(inst, rec)
     false = falses.get(eq)
     stale = false is not None and inst is not None and mismatch(false, inst) is not None
-    return classify(rec, false, free, stale)
+    outside = inst is not None and outside_domain(inst, rec)
+    return classify(rec, false, free, stale, outside)
 
 
 def scalar_only(false: dict[str, Any]) -> bool:
@@ -604,6 +628,7 @@ def classify(
     false: dict[str, Any] | None = None,
     free: tuple[str, ...] = (),
     stale: bool = False,
+    outside: bool = False,
 ) -> dict[str, Any]:
     """``rec`` with ``outcome``, ``stage``, ``cause`` and ``cause_message`` set from its fields
     (``raw_outcome`` keeps a replaced outcome); ``false`` is the F record of an F run. When its
@@ -623,7 +648,7 @@ def classify(
         stage = "generate" if tool == "archytaszx" else "prepare"
         cause = "unsupported." + (rec.get("unsupported_code") or unsupported_code(msg))
     elif tool == "archytaszx":
-        oc2, stage, cause, msg = _archytaszx(rec)
+        oc2, stage, cause, msg = _archytaszx(rec, outside)
     else:
         oc2, stage, cause, msg = _rival(rec, tool)
     d = rec.get("d")

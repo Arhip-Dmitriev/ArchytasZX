@@ -584,7 +584,12 @@ class UnitRun:
 
     def classify(self, rec: dict[str, Any]) -> dict[str, Any]:
         """``rec`` with outcomes.classify's fields for this unit."""
-        return outcomes.classify(rec, self.unit.false, outcomes.free_axes(self.inst, rec))
+        return outcomes.classify(
+            rec,
+            self.unit.false,
+            outcomes.free_axes(self.inst, rec),
+            outside=outcomes.outside_domain(self.inst, rec),
+        )
 
     def repeats(self, point: Any, first: dict[str, Any], phase: str) -> None:
         """The repeats of a successful point."""

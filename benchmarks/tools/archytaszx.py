@@ -30,6 +30,22 @@ def supports(inst: Any, point: tuple[int | None, int | None] | None) -> str | No
     return None
 
 
+def bounded(text: str, inst: Any, nv: int | None, dv: int | None) -> str:
+    """``text`` with the domain's lower bound on each symbolic n and d its last line's clauses do
+    not name."""
+    subj, dom = inst.subject, inst.domain
+    head, _, tail = text.rstrip("\n").rpartition("\n")
+    command, _, stated = tail.partition(" for ")
+    clauses = [c.strip() for c in stated.split(",") if c.strip()]
+    named = {c[0] for c in clauses}
+    boxed = inst.equation.form == "boxed" and subj.size_parameter is not None
+    if boxed and nv is None and dom.n_min > 0 and "n" not in named:
+        clauses.append(f"n >= {dom.n_min}")
+    if subj.general_d and dv is None and dom.d_min > 1 and "d" not in named:
+        clauses.append(f"d >= {dom.d_min}")
+    return f"{head}\n{command} for {', '.join(clauses)}\n" if clauses else text
+
+
 def run(inst: Any, job: dict[str, Any]) -> dict[str, Any]:
     """One run: generate, decide, certificate, lean_export, lean_check."""
     from benchmarks.worker import mark
@@ -46,9 +62,9 @@ def run(inst: Any, job: dict[str, Any]) -> dict[str, Any]:
 
         with trace.span("generate.script"):
             sc = subject.script(inst, nv, dv)
-        holder["script"] = sc
+        holder["script"] = text = bounded(sc.text, inst, nv, dv)
         return {
-            "script_bytes": len(sc.text),
+            "script_bytes": len(text),
             "naive_nodes": sc.nodes,
             "literal": sc.literal,
             "point_claim": sc.point_claim,
@@ -62,7 +78,7 @@ def run(inst: Any, job: dict[str, Any]) -> dict[str, Any]:
     if g["status"] != "ok":
         out["outcome"] = g["status"]
         return out
-    script = holder["script"].text
+    script = holder["script"]
     run_ = stages.new_run()
     mark("decide")
     dec = stages.timed(lambda: stages.decide_stage(run_, script), limit)
