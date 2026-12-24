@@ -153,10 +153,12 @@ def _ratio_gates(left: Diagram, target: SymbolicTensor, right: SymbolicTensor) -
     return (*phases, *gates)
 
 
-def gated(left: Diagram, right: Diagram) -> tuple[Diagram, tuple[Gate, ...]] | None:
+def gated(
+    left: Diagram, right: Diagram, search: bool = True
+) -> tuple[Diagram, tuple[Gate, ...]] | None:
     """``right`` with the first gates of :func:`_ratio_gates` and :func:`_gate_sets` whose
     symbolic contraction is ``left``'s, and those gates; None when none of the first
-    :data:`MAX_GATED` is."""
+    :data:`MAX_GATED` is; without ``search`` only the former are tried."""
     from archytaszx.semantics.check import compare_symbolic
     from archytaszx.semantics.contract_symbolic import contract_symbolic
     from archytaszx.semantics.decide import _SYMBOLIC_ERRORS
@@ -171,7 +173,8 @@ def gated(left: Diagram, right: Diagram) -> tuple[Diagram, tuple[Gate, ...]] | N
     except errors:
         return None
     for gates in itertools.chain(
-        [first] if first else [], itertools.islice(_gate_sets(left, slots), MAX_GATED)
+        [first] if first else [],
+        itertools.islice(_gate_sets(left, slots), MAX_GATED if search else 0),
     ):
         middle = right
         try:
@@ -198,13 +201,14 @@ def export_gated_refutation(
     name: str = "main",
     describe: Callable[[Diagram], str] | None = None,
     index: Sequence[int] | None = None,
+    search: bool = True,
 ) -> str:
     """Lean 4 source proving ``left ≠ right`` for two concrete diagrams with ``left`` equal to
     ``right`` with gates on its boundary legs (:func:`gated`), refuted first at the
     boundary values ``index``; raises NetUnsupported when no gates are found."""
 
     def build() -> str:
-        found = gated(left, right)
+        found = gated(left, right, search)
         if found is None:
             raise NetUnsupported("no gates on the right side's legs give the left side")
         middle, gates = found
