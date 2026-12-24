@@ -47,7 +47,9 @@ _EXPORT = re.compile(r"\bArchytasZX\.Export\b")
 _MACRO = re.compile(r"set_option hygiene false in\n/--[^\n]*-/\nmacro \"(\w+)\"[^\n]*\n")
 _EQ_STMT = re.compile(r"theorem main_diagrams :\s*DEqual E (.+?) D0 (.+?) D1 :=")
 _NE_STMT = re.compile(r"theorem main_diagrams :\s*¬ DEqual E (.+?) D0 (.+?) (D[01]) :=")
-_LABS = re.compile(r"^def labs : List \(ℕ × ℕ\) := \[([^\]]*)\]$", re.MULTILINE)
+_LABS = re.compile(
+    r"^(?:noncomputable )?def labs : List \(ℕ × ℕ\) := \[([^\]]*)\]$", re.MULTILINE
+)
 _PAIR = re.compile(r"\((\d+), (\d+)\)")
 _E_DEF = re.compile(r"noncomputable def E : Env := \{([^}]*)\}")
 
@@ -133,12 +135,13 @@ def _split(source: str) -> tuple[list[str], str]:
 
 
 def _block(source: str, head: str) -> str:
-    """The declaration starting with the line ``head`` up to its next blank line."""
-    at = source.find("\n" + head)
-    if at < 0:
+    """The declaration starting with the line ``head``, plain or ``noncomputable``, up to its
+    next blank line."""
+    m = re.search(rf"^(?:noncomputable )?{re.escape(head)}", source, re.MULTILINE)
+    if m is None:
         raise NetUnsupported(f"no declaration {head!r}")
-    end = source.find("\n\n", at + 1)
-    return source[at + 1 + len(head) : end if end >= 0 else len(source)]
+    end = source.find("\n\n", m.end())
+    return source[m.end() : end if end >= 0 else len(source)]
 
 
 def _env_parts(source: str) -> dict[str, str]:

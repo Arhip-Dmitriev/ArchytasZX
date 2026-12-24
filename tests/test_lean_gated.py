@@ -28,6 +28,7 @@ from archytaszx.semantics.lean_gated import (
     with_gate,
 )
 from archytaszx.semantics.lean_net import NetUnsupported
+from archytaszx.semantics.lean_scaled import _block
 
 D = 5
 
@@ -92,3 +93,10 @@ def test_a_controlled_phase_between_two_legs_is_read_off_the_ratio(boxes: int) -
     found = gated(with_gate(right, (boxes, 0, 1)), right)
     assert found is not None
     assert [kind for kind, _, _ in found[1]] == [boxes]
+
+
+def test_a_noncomputable_middle_diagram_is_read_as_a_plain_one() -> None:
+    plain = "x\ndef D1 : Diagram :=\n  { nodes := [] }\n\ny"
+    noncomputable = plain.replace("def", "noncomputable def")
+    head = "def D1 : Diagram :="
+    assert _block(noncomputable, head) == _block(plain, head) == "\n  { nodes := [] }"
