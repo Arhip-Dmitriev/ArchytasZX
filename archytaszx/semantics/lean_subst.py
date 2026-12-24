@@ -47,6 +47,8 @@ X_COMBO_MIN = 50_000
 X_WORK_MAX = 1 << 33
 # Most entries of a table over the labels of one linear form.
 RESIDUES_MAX = 1 << 24
+# Dimension squared above which a phase-free X node takes an X step.
+SQ_TABLE = 1 << 16
 # Residue elimination entry sums above which a plan with shift steps on every shift X node is tried.
 XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
@@ -788,6 +790,7 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         if "too large after substitution" not in str(exc):
             raise
         xbig = True
+        refuter.__dict__.pop("_dense_cap", None)
         if FRESH_COUNTS.get():
             refuter.__dict__["_res_entries"] = 0
         after = dict(refuter.__dict__)
@@ -901,7 +904,7 @@ def _sym_plan(
         dn = dimv(n.dim)
         if _head(n.kind) != "X" or dn <= 0 or m % dn:
             continue
-        sq = dn * dn > refuter.MAX_TABLE or m * dn * dn > X_WORK_MAX
+        sq = dn * dn > min(refuter.MAX_TABLE, SQ_TABLE) or m * dn * dn > X_WORK_MAX
         big = xwide or (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or sq
         a = _xshift(refuter, n, dn) if (sq or xa) and n.ph else 0
         if not (xa or sq or a) and n.ph and _xshift(refuter, n, dn):

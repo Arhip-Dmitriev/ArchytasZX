@@ -98,6 +98,9 @@ MAX_RES_ENTRIES = 2_000_000
 MAX_FRESH_ENTRIES = 4_000_000
 RES_PRIME_FLOOR = 1 << 20
 LEAF_X_MIN = 1 << 14
+WIDE_ORDER = 1 << 24
+"""Order `M` from which every leaf table is written in closed form, its exponents read from the
+packed residues."""
 SHARE_ROWS = True
 """Residue factor tables as `noncomputable def`s, each `RT.node` subtree met at least twice in a
 residue one shared `RT` definition."""
@@ -2672,12 +2675,13 @@ class _Refuter:
     def v_tables(
         self, net: LNet, leaves: Sequence[Any], gs: Sequence[str | None]
     ) -> list[str | None]:
-        """Per leaf without a `gs` entry whose table has at least `LEAF_GEN_MIN` entries, its
+        """Per leaf without a `gs` entry, in a table of at least `LEAF_GEN_MIN` entries or a
+        field of order at least `WIDE_ORDER`, its
         closed form `NF` (checked by `leafV`): `.z`, `.x` or `.f` with the residues at each
         value packed `b` bits each, else `.raw`; None otherwise."""
         out: list[str | None] = []
         for n, (_scope, tab), g0 in zip(net.nodes, leaves, gs, strict=True):
-            if g0 is not None or len(tab) < LEAF_GEN_MIN:
+            if g0 is not None or len(tab) < LEAF_GEN_MIN and self.M < WIDE_ORDER:
                 out.append(None)
                 continue
             out.append(self.nf_of(n))
