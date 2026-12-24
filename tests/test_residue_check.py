@@ -19,12 +19,14 @@ from __future__ import annotations
 import cmath
 import math
 import random
+from collections.abc import Callable
 from fractions import Fraction
 from itertools import pairwise
+from typing import Any, cast
 
 import numpy as np
 import pytest
-import sympy as sp
+import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import Phase, PhaseVector
@@ -41,7 +43,7 @@ from archytaszx.diagram.generators import (
     X_SPIDER,
     Z_SPIDER,
 )
-from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.diagram.mixed import double
 from archytaszx.repl import commands
 from archytaszx.semantics import residue_check as module
@@ -51,32 +53,33 @@ from archytaszx.semantics.residue_check import residue_check
 from benchmarks import stages, subject
 
 
-def _out(node, index=0):
+def _out(node: NodeId, index: int = 0) -> PortRef:
     return PortRef(node, Direction.OUTPUT, index)
 
 
-def _in(node, index=0):
+def _in(node: NodeId, index: int = 0) -> PortRef:
     return PortRef(node, Direction.INPUT, index)
 
 
-def _weights(dim, values):
+def _weights(dim: int, values: Any) -> PhaseVector:
     return PhaseVector(Dim(dim), weights={k: Scalar(sp.sympify(v)) for k, v in values.items()})
 
 
-def _turns(dim, values):
+def _turns(dim: int, values: Any) -> PhaseVector:
     return PhaseVector(Dim(dim), {k: Phase.turns(sp.Rational(v)) for k, v in values.items()})
 
 
-def _dense(diagram, values=None):
+def _dense(diagram: Diagram, values: Any = None) -> Any:
     """The tensor of ``diagram`` from the check's own factors, axes outputs then inputs."""
     return _net_dense(module._joined(module._Layout(diagram, values or {}, 1000).net))
 
 
-def _net_dense(net):
+def _net_dense(net: Any) -> Any:
     factors = module._Factors(net, module._Floats(), 1 << 16)
     legs = [net.find(v) for v in (*net.outs, *net.ins)]
     names = {v: i for i, v in enumerate(sorted(factors.live))}
-    operands, out = [np.ones(()), []], []
+    operands: list[Any] = [np.ones(()), []]
+    out: list[int] = []
     for v in factors.live:
         operands += [np.ones(factors.dims[v]), [names[v]]]
     for variables, array in factors.items:
@@ -84,10 +87,10 @@ def _net_dense(net):
     for i, v in enumerate(legs):
         operands += [np.eye(factors.dims[v]), [names[v], len(names) + i]]
         out.append(len(names) + i)
-    return np.einsum(*operands, out, optimize="greedy") * complex(factors.scalar)
+    return np.einsum(*operands, out, optimize="greedy") * complex(cast(Any, factors.scalar))
 
 
-def _random_diagram(rng):
+def _random_diagram(rng: random.Random) -> Diagram:
     """Up to six random nodes on wires of dimensions 2, 3, 4 and 6, wired at random."""
     diagram = Diagram()
     for _ in range(rng.randint(2, 6)):
@@ -132,7 +135,7 @@ def _random_diagram(rng):
 
 
 @pytest.mark.parametrize("seed", range(60))
-def test_tensors_match_the_dense_contraction(seed):
+def test_tensors_match_the_dense_contraction(seed: int) -> None:
     diagram = _random_diagram(random.Random(seed))
     if len(diagram.boundary_outputs) + len(diagram.boundary_inputs) > 9:
         return
@@ -142,14 +145,14 @@ def test_tensors_match_the_dense_contraction(seed):
 
 
 @pytest.mark.parametrize("q", [2, 3, 5, 7, 11, 13, 6, 45, 1001])
-def test_square_root_is_the_positive_one(q):
+def test_square_root_is_the_positive_one(q: int) -> None:
     """sqrt(q) written as a cosine sum has the residue of sqrt(q)."""
     sizes = module._Sizes()
     module._number(sizes, sp.sqrt(q), {}, False)
     ring = module._Residues(sizes, random.Random(q))
     root = module._number(ring, sp.sqrt(q), {}, False)
     assert root * root % ring.p == q
-    floats = 1.0
+    floats: Any = 1.0
     residue = 1
     for prime in (p for p, e in sp.factorint(q).items() if e % 2):
         terms = [Fraction(1, 8), Fraction(-1, 8)] if prime == 2 else []
@@ -180,7 +183,7 @@ def test_square_root_is_the_positive_one(q):
         "sqrt(1/2 + 2**(-129))",
     ],
 )
-def test_roots_of_real_numbers(text):
+def test_roots_of_real_numbers(text: str) -> None:
     """The square has the residue of the number under the root, and the float value agrees."""
     expr = sp.sympify(text)
     sizes = module._Sizes()
@@ -192,7 +195,7 @@ def test_roots_of_real_numbers(text):
     assert abs(complex(module._number(module._Floats(), expr, {}, False)) - complex(expr)) < 1e-9
 
 
-def _identities(diagram, first, dim, count):
+def _identities(diagram: Diagram, first: PortRef, dim: int, count: int) -> Diagram:
     """``diagram`` beside ``count`` identity wires, output ``first`` in front."""
     wires = [diagram.add_node(Z_SPIDER, [Dim(dim)], [Dim(dim)]) for _ in range(count)]
     diagram.set_boundary_outputs([first, *(_out(w) for w in wires)])
@@ -200,7 +203,7 @@ def _identities(diagram, first, dim, count):
     return diagram
 
 
-def _digit_marginal(count):
+def _digit_marginal(count: int) -> Diagram:
     """The two digits of a dimension-4 state of weights 1, 2, 2, 1 multiplied together, beside
     ``count`` wires."""
     d = Diagram()
@@ -213,21 +216,21 @@ def _digit_marginal(count):
     return _identities(d, _out(both), 2, count)
 
 
-def _qubit_state(weight, count):
+def _qubit_state(weight: Any, count: int) -> Diagram:
     d = Diagram()
     state = d.add_node(Z_SPIDER, [], [Dim(2)], _weights(2, {1: weight}))
     return _identities(d, _out(state), 2, count)
 
 
 @pytest.mark.parametrize("count", [10, 25, 100, 200])
-def test_wrong_digit_weights_with_many_legs(count):
+def test_wrong_digit_weights_with_many_legs(count: int) -> None:
     assert residue_check(_digit_marginal(count), _qubit_state(1, count)).status == "pass"
     wrong = residue_check(_digit_marginal(count), _qubit_state(2, count))
     assert wrong.status == "mismatch"
     assert wrong.legs == 2 * count + 1
 
 
-def _fourier_digit(turn, count):
+def _fourier_digit(turn: Any, count: int) -> Diagram:
     """Three qubits read as one dimension-8 value, Fourier transformed, the lowest output digit
     under the phase ``turn``, beside ``count`` wires."""
     d = Diagram()
@@ -249,13 +252,13 @@ def _fourier_digit(turn, count):
 
 
 @pytest.mark.parametrize("count", [9, 40, 100])
-def test_wrong_digit_phase_with_many_legs(count):
+def test_wrong_digit_phase_with_many_legs(count: int) -> None:
     left = _fourier_digit("1/3", count)
     assert residue_check(left, _fourier_digit("1/3", count)).status == "pass"
     assert residue_check(left, _fourier_digit("1/4", count)).status == "mismatch"
 
 
-def _all_ones_weight(count, weight):
+def _all_ones_weight(count: int, weight: Any) -> Diagram:
     """``count`` qubit wires, the all-ones value multiplied by ``1 + weight``."""
     d = Diagram()
     hub = d.add_node(Z_SPIDER, [Dim(2)] * count, [], _weights(2, {1: weight}))
@@ -269,7 +272,7 @@ def _all_ones_weight(count, weight):
     return d
 
 
-def _wires(count):
+def _wires(count: int) -> Diagram:
     d = Diagram()
     wires = [d.add_node(Z_SPIDER, [Dim(2)], [Dim(2)]) for _ in range(count)]
     d.set_boundary_outputs([_out(w) for w in wires])
@@ -278,18 +281,18 @@ def _wires(count):
 
 
 @pytest.mark.parametrize("count", [3, 50, 100, 400])
-def test_multi_controlled_z_is_not_the_identity(count):
+def test_multi_controlled_z_is_not_the_identity(count: int) -> None:
     """A pair differing in one entry of 4 ** count."""
     sign = _all_ones_weight(count, -2)
     assert residue_check(sign, _wires(count)).status == "mismatch"
     assert residue_check(_all_ones_weight(count, 0), _wires(count)).status == "pass"
 
 
-def test_free_phases():
+def test_free_phases() -> None:
     """A phase of a third of a free angle against its thirds added up, and against the angle."""
     third = Phase.symbol("alpha").to_sympy_turns() / 3
 
-    def state(*phases):
+    def state(*phases: Any) -> Diagram:
         d = Diagram()
         nodes = [
             d.add_node(
@@ -309,11 +312,11 @@ def test_free_phases():
     assert residue_check(state(third, third), state(3 * third)).status == "mismatch"
 
 
-def test_an_integer_symbol_needs_a_value():
+def test_an_integer_symbol_needs_a_value() -> None:
     """A phase of an integer number of turns is trivial for integers only."""
     count = sp.Symbol("k", integer=True, nonnegative=True)
 
-    def state(phase):
+    def state(phase: Any) -> Diagram:
         d = Diagram()
         node = d.add_node(Z_SPIDER, [], [Dim(2)], PhaseVector(Dim(2), {1: phase}))
         d.set_boundary_outputs([_out(node)])
@@ -325,10 +328,10 @@ def test_an_integer_symbol_needs_a_value():
     assert residue_check(left, state(Phase(2 * count / 3)), {"k": 5}).status == "mismatch"
 
 
-def test_discards_are_compared_doubled():
+def test_discards_are_compared_doubled() -> None:
     """A phase before a discard is lost, a weight is not."""
 
-    def traced(phase):
+    def traced(phase: Any) -> Diagram:
         d = Diagram()
         node = d.add_node(Z_SPIDER, [], [Dim(2), Dim(2)], phase)
         ground = d.add_node(DISCARD, [Dim(2)], [])
@@ -341,7 +344,7 @@ def test_discards_are_compared_doubled():
     assert residue_check(traced(_weights(2, {1: 2})), plain).status == "mismatch"
 
 
-def _boxed_chain():
+def _boxed_chain() -> Diagram:
     """A chain of n indexed phases between two boundary slots, each copy with an own output and a
     leg box of m legs."""
     d = Diagram()
@@ -371,7 +374,7 @@ def _boxed_chain():
 
 @pytest.mark.parametrize("n", [0, 1, 2, 3])
 @pytest.mark.parametrize("m", [0, 1, 2])
-def test_layout_matches_the_expansion(n, m):
+def test_layout_matches_the_expansion(n: int, m: int) -> None:
     boxed = _boxed_chain()
     values = {"n": n, "m": m}
     plain = instantiate(boxed, values)
@@ -379,7 +382,7 @@ def test_layout_matches_the_expansion(n, m):
     assert residue_check(boxed, plain, values).status == "pass"
 
 
-def _ring():
+def _ring() -> Diagram:
     """A cyclic chain of n indexed phases and Fourier boxes, each copy with an own output."""
     d = Diagram()
     index = sp.Symbol("i", integer=True, nonnegative=True)
@@ -399,7 +402,7 @@ def _ring():
     return d
 
 
-def _fed_tree():
+def _fed_tree() -> Diagram:
     """A binary tree of depth n of splitting nodes, its leaves feeding 2 ** n indexed phases."""
     d = Diagram()
     index = sp.Symbol("i", integer=True, nonnegative=True)
@@ -428,14 +431,14 @@ def _fed_tree():
 
 @pytest.mark.parametrize("build", [_ring, _fed_tree])
 @pytest.mark.parametrize("n", [0, 1, 2, 3])
-def test_cyclic_and_fed_layouts_match_the_expansion(build, n):
+def test_cyclic_and_fed_layouts_match_the_expansion(build: Callable[[], Diagram], n: int) -> None:
     boxed = build()
     plain = instantiate(boxed, {"n": n})
     assert np.allclose(_dense(boxed, {"n": n}), contract(plain).tensor)
 
 
 @pytest.mark.parametrize("n", [0, 1, 2, 3])
-def test_a_doubled_box_keeps_the_sheets_apart(n):
+def test_a_doubled_box_keeps_the_sheets_apart(n: int) -> None:
     """The engine's doubled family against the check's own doubling."""
     d = Diagram()
     node = d.add_node(Z_SPIDER, [Dim(2)], [Dim(2), Dim(2)], _turns(2, {1: "1/8"}))
@@ -465,11 +468,11 @@ CATALOGUE = [
 
 
 @pytest.mark.parametrize("name", CATALOGUE)
-def test_catalogue_layouts_match_the_expansion(name, monkeypatch):
+def test_catalogue_layouts_match_the_expansion(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     instance = next(i for i in subject.instances(list(subject.catalogue())) if i.id == name)
-    sides = []
+    sides: list[Diagram] = []
 
-    def keep(left, right, *args, **kwargs):
+    def keep(left: Diagram, right: Diagram, *args: Any, **kwargs: Any) -> Any:
         sides[:] = [left, right]
         raise KeyboardInterrupt
 
@@ -487,7 +490,7 @@ def test_catalogue_layouts_match_the_expansion(name, monkeypatch):
             assert residue_check(side, plain, values).status == "pass"
 
 
-def test_reports_what_was_not_run():
+def test_reports_what_was_not_run() -> None:
     boxed = _boxed_chain()
     assert residue_check(boxed, boxed, {"m": 1}).status == "not run"
     assert "work" in residue_check(boxed, boxed, {"n": 3, "m": 1}, work=100).reason
@@ -495,7 +498,7 @@ def test_reports_what_was_not_run():
     assert wide.status == "not run" and "entries" in wide.reason
 
 
-def test_a_seed_repeats_the_run():
+def test_a_seed_repeats_the_run() -> None:
     first = residue_check(_wires(4), _wires(4))
     again = residue_check(_wires(4), _wires(4), seed=first.seed)
     assert (first.primes, first.residues) == (again.primes, again.residues)
