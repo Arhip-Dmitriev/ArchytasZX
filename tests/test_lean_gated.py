@@ -1,0 +1,94 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""lean_gated: pairs equal up to gates on boundary legs, refuted through the gated right side."""
+
+from __future__ import annotations
+
+import pytest
+import sympy as sp
+
+from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.phase import Phase, PhaseVector
+from archytaszx.diagram.generators import Z_SPIDER
+from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.semantics.lean_gated import (
+    GATED_LINE,
+    export_gated_refutation,
+    gated,
+    with_gate,
+)
+from archytaszx.semantics.lean_net import NetUnsupported
+
+D = 5
+
+
+def _copy(phase: PhaseVector | None = None) -> Diagram:
+    out = Diagram()
+    dim = Dim(D)
+    z = out.add_node(Z_SPIDER, [dim], [dim, dim], phase)
+    out.set_boundary_inputs([PortRef(z, Direction.INPUT, 0)])
+    out.set_boundary_outputs([PortRef(z, Direction.OUTPUT, i) for i in range(2)])
+    return out
+
+
+def _phase(turns: sp.Rational) -> PhaseVector:
+    return PhaseVector(Dim(D), {1: Phase(turns)})
+
+
+def test_a_phase_gate_is_found_and_refuted() -> None:
+    left, right = _copy(_phase(sp.Rational(1, D))), _copy()
+    found = gated(left, right)
+    assert found is not None
+    assert found[1] == ((_phase(sp.Rational(1, D)), 0, -1),)
+    source = export_gated_refutation(left, right)
+    assert GATED_LINE in source
+    assert "exact through_ne" in source
+
+
+def test_antipodes_are_found() -> None:
+    right = _copy()
+    found = gated(with_gate(right, (None, 2, -1)), right)
+    assert found is not None
+    assert all(p is None for p, _, _ in found[1])
+
+
+def test_no_gate_gives_another_scalar() -> None:
+    from archytaszx.algebra.scalar import Scalar
+
+    left = _copy()
+    left.multiply_scalar(Scalar.rational(2))
+    assert gated(left, _copy()) is None
+    with pytest.raises(NetUnsupported):
+        export_gated_refutation(left, _copy())
+
+
+def test_a_phase_on_every_leg_is_read_off_the_ratio() -> None:
+    ramp = PhaseVector(Dim(D), {i: Phase(sp.Rational(i, D)) for i in range(1, D)})
+    left = right = _copy()
+    for slot in range(3):
+        left = with_gate(left, (ramp, slot, -1))
+    found = gated(left, right)
+    assert found is not None
+    assert all(isinstance(p, PhaseVector) for p, _, _ in found[1])
+
+
+@pytest.mark.parametrize("boxes", [1, 3])
+def test_a_controlled_phase_between_two_legs_is_read_off_the_ratio(boxes: int) -> None:
+    right = Diagram()
+    dim = Dim(D)
+    ids = [right.add_node(Z_SPIDER, [dim], [dim]) for _ in range(2)]
+    right.set_boundary_inputs([PortRef(z, Direction.INPUT, 0) for z in ids])
+    right.set_boundary_outputs([PortRef(z, Direction.OUTPUT, 0) for z in ids])
+    found = gated(with_gate(right, (boxes, 0, 1)), right)
+    assert found is not None
+    assert [kind for kind, _, _ in found[1]] == [boxes]

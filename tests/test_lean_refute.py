@@ -329,7 +329,10 @@ def test_large_fourier_chains_sum_by_substitution() -> None:
     assert "sym_gstep" in source and "sym_dstep" in source and "sym_final" in source
 
 
-def test_large_orders_use_sparse_phases_and_x_steps() -> None:
+def test_large_orders_use_sparse_phases_and_x_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    from archytaszx.semantics import lean_gated
+
+    monkeypatch.setattr(lean_gated, "MAX_SLOTS", 0)
     source = _refutation("tiny_phase")
     assert "| 1, k => if k = 1 then (1, []) else (0, [])" in source
     assert "sym_run" in source and "SStep.x" in source and "SStep.d" in source

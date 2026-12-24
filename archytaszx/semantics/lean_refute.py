@@ -223,7 +223,10 @@ def export_refutation(
     ``pinned`` refutes the two diagrams with ``point`` substituted (:func:`_pinned_refutation`);
     ``index``, a boundary value per slot, is the first assignment tried at ``point``. The
     candidate points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
-    refuter in turn, :func:`_rooted` before it above :data:`ROOT_DEGREE`; then each wide one (:meth:`_Refuter.wide`) takes the
+    refuter in turn, :func:`_rooted` before it above :data:`ROOT_DEGREE`, a source above
+    :data:`GATED_MIN` characters replaced by a shorter one of
+    :func:`~archytaszx.semantics.lean_gated.export_gated_refutation`; then a concrete pair takes
+    that export; then each wide one (:meth:`_Refuter.wide`) takes the
     :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each, costs above the budget
     last by cost, takes the numeric refuter; then the points above the budget take the first
     refuter and the wide ones; then a concrete pair takes
@@ -295,10 +298,21 @@ def export_refutation(
                 wide.append((candidate, refuter))
         return None
 
+    from archytaszx.semantics.lean_gated import export_gated_refutation
+
+    def through_gates() -> str | None:
+        try:
+            return export_gated_refutation(left, right, name, describe, index)
+        except (NetUnsupported, ScalarUnsupported, MemoryError):
+            return None
+
     deferred = [i for i, c in enumerate(costs) if c > RESIDUE_BUDGET]
     for i in range(len(seen)):
         if i not in deferred and (src := residue(i)) is not None:
-            return src
+            short = through_gates() if len(src) > GATED_MIN else None
+            return short if short is not None and len(short) < len(src) else src
+    if (src := through_gates()) is not None:
+        return src
     out = _wide_attempts(left, right, wide, describe, name)
     if isinstance(out, str):
         return out
@@ -352,6 +366,9 @@ SEGMENTS_MAX = 16
 list literals."""
 
 RESIDUE_BUDGET = 20_000
+
+GATED_MIN = 200_000
+"""Longest residue refutation kept without trying gates on the right side's legs."""
 
 VECTOR_MAX = 200
 """Longest coefficient vector of a scaled entry written entry by entry in a refutation; a longer
