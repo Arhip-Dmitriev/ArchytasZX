@@ -21,14 +21,16 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from benchmarks import config
+from benchmarks import aggregate, config
 
 ROOT = Path(__file__).resolve().parent.parent
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".venvs", "results", "plots", "slurm")
 
 
 def main(cfg: dict[str, Any], out: Path) -> None:
-    """Copies everything listed in the module docstring into ``out``."""
+    """Copies everything listed in the module docstring into ``out``; stops on a false set of
+    another fingerprint (aggregate.check_false_set)."""
+    aggregate.check_false_set(cfg)
     out.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ROOT / "benchmarks", out / "benchmarks", ignore=IGNORE, dirs_exist_ok=True)
     results = config.path(cfg, "results")

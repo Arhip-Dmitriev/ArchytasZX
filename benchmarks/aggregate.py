@@ -489,9 +489,22 @@ def calibration_table(results: Path) -> list[dict[str, Any]]:
     return out
 
 
-def current(cfg: dict[str, Any], recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def check_false_set(cfg: dict[str, Any]) -> None:
+    """Exits with an error naming both fingerprints when results/false_set.json exists and was
+    not written under this config's breaks.fingerprint."""
+    from benchmarks import breaks
+
+    fs = config.path(cfg, "results") / "false_set.json"
+    if not fs.exists():
+        return
+    old, key = breaks.stored_fingerprint(fs), breaks.fingerprint(cfg)
+    if old != key:
+        raise SystemExit(f"benchmarks: false set {fs} has fingerprint {old}, config needs {key}")
+
+
+def current(cfg: dict[str, Any], recs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
     """The records whose ``source`` digest matches today's sources of their instance (runs of
-    an edited or removed subject dropped)."""
+    an edited or removed subject dropped), and the number of F records dropped."""
     from benchmarks import breaks, sources, subject
 
     sc = cfg["subjects"]
@@ -509,7 +522,9 @@ def current(cfg: dict[str, Any], recs: list[dict[str, Any]]) -> list[dict[str, A
         want[iid] = sources.source_digest(inst, None, sc["catalogue"])
     for fid, (fi, rec) in falses.items():
         want[fid] = sources.source_digest(fi, rec, sc["catalogue"])
-    return [r for r in recs if want.get(r.get("equation", "")) == r.get("source")]
+    kept = [r for r in recs if want.get(r.get("equation", "")) == r.get("source")]
+    f_in, f_kept = (sum(str(r.get("equation")).endswith("!") for r in rs) for rs in (recs, kept))
+    return kept, f_in - f_kept
 
 
 def false_records(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -585,7 +600,11 @@ def main(cfg: dict[str, Any]) -> None:
     """Writes every aggregate of the config's logs."""
     results = config.path(cfg, "results")
     h = config.digest(cfg)
-    recs = [upgrade(r) for r in current(cfg, list(log.index(results, h).values()))]
+    if cfg["false_set"]["enabled"]:
+        check_false_set(cfg)
+    kept, dropped = current(cfg, list(log.index(results, h).values()))
+    print(f"aggregate: {dropped} false records dropped: source hash differs from the current one")
+    recs = [upgrade(r) for r in kept]
     recs = classified(recs, false_records(cfg), cfg["subjects"]["catalogue"])
     excluded = {
         id(r) for r in recs if r.get("outcome") == "invalid_point" or r.get("point_invalid")
