@@ -15,10 +15,10 @@
 
 A plan sums out the labels a binder, splitter, Z spider or constraint fixes (delta steps) and
 the labels shared by exactly two Fourier boxes (geometric steps), then contracts the remaining
-labels with residue tables. With the refuter's ``sparse_all`` the plan first replaces each X
-spider with zero phases by its divisibility constraint (X steps) and its bindings read the
-boundary labels from the assignment. :func:`sym_plan` builds the plan at one boundary assignment and
-:func:`sym_decls` writes its Lean declarations.
+labels with residue tables. With the refuter's ``sparse_all`` and no ``free_plan`` the plan
+first replaces each X spider with zero phases by its divisibility constraint (X steps) and its
+bindings read the boundary labels from the assignment. :func:`sym_plan` builds the plan at one
+boundary assignment and :func:`sym_decls` writes its Lean declarations.
 """
 
 from __future__ import annotations
@@ -43,6 +43,8 @@ MAX_SYM_STEPS = 4000
 MAX_XSTEP = 4096
 # Dense table size above which an X node with all labels of its dimension is a combination leaf.
 X_COMBO_MIN = 50_000
+# Dimension squared times the order `M` above which a phase-free X node takes an X step.
+X_WORK_MAX = 1 << 33
 # Residue elimination entry sums above which a plan with shift steps on every shift X node is tried.
 XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
@@ -658,7 +660,8 @@ def _fside(n: int, l: int, a: Ex, b: Ex) -> Ex | None:
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """The substitution contraction of ``net`` at the boundary assignment ``sigma``, its residue
     entries counted from 0 under `FRESH_COUNTS`; when a residue table is too large, again with an
-    X step for every phase-free X node whose dense table is above `MAX_TABLE`; when its residue
+    X step for every phase-free X node whose dense table is above `MAX_TABLE`, else with an X
+    step for every phase-free X node in the shift plan; when its residue
     eliminations take more than `XA_WORK_MIN` entry sums, the plan with a shift step on every
     shift X node instead if that takes fewer, built only when its dense residue leaf entries are
     at most the first plan's; the shift plan is compared without its states and built again
@@ -710,7 +713,17 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         xbig = True
         if FRESH_COUNTS.get():
             refuter.__dict__["_res_entries"] = 0
-        plan = _sym_plan(refuter, net, sigma, True)
+        after = dict(refuter.__dict__)
+        try:
+            plan = _sym_plan(refuter, net, sigma, True)
+        except NetUnsupported:
+            refuter.__dict__.clear()
+            refuter.__dict__.update(after)
+            plan = _sym_plan(refuter, net, sigma, False, True, xwide=True)
+            refuter.__dict__.pop("_xa_same", None)
+            refuter.__dict__.pop("_dense", None)
+            refuter.__dict__["_xa_plan"] = True
+            return plan
     same = refuter.__dict__.pop("_xa_same", False)
     dense = refuter.__dict__.pop("_dense", None)
     work = _work(refuter, plan)
@@ -740,6 +753,11 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     refuter.__dict__.clear()
     refuter.__dict__.update(after)
     return plan
+
+
+def _pinned(refuter: Any) -> bool:
+    """Whether the refuter's plans read the boundary labels from the assignment."""
+    return bool(getattr(refuter, "sparse_all", False) and not getattr(refuter, "free_plan", False))
 
 
 def _work(refuter: Any, plan: Plan) -> int:
@@ -775,11 +793,14 @@ def _sym_plan(
     xbig: bool,
     xa: bool = False,
     keep: bool = True,
+    xwide: bool = False,
 ) -> Plan:
-    """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`; X steps
-    on every phase-free X node whose dimension squared is above `MAX_TABLE`; shift steps on the
-    shift X nodes whose dimension squared is above `MAX_TABLE`, with ``xa`` on all of them; sets
-    ``_xa_same`` on ``refuter`` when the ``xa`` plan would be the same plan; `WorkCap` when its
+    """:func:`sym_plan`, with ``xbig`` the X steps over the X nodes above `MAX_TABLE`, with
+    ``xwide`` X steps over all X nodes in a plan that keeps its affine geometric steps; X steps
+    on every phase-free X node whose dimension squared is above `MAX_TABLE`, or above `X_WORK_MAX`
+    over the order `M`; shift steps on the shift X nodes of such a dimension, with ``xa`` on all
+    of them; sets ``_xa_same`` on ``refuter`` when the ``xa`` plan would be the same plan;
+    `WorkCap` when its
     dense residue leaf entries exceed ``refuter._dense_cap``, with the rest of the plan as a
     call; records them as ``refuter._dense``; with ``keep`` False its states and free lists hold
     only the last."""
@@ -794,7 +815,7 @@ def _sym_plan(
     states: list[State] = [st] if keep else _Last([st])
     frees: list[list[int]] = [list(free)] if keep else _Last([list(free)])
     steps: list[tuple[Any, ...]] = []
-    pinned = bool(getattr(refuter, "sparse_all", False))
+    pinned = _pinned(refuter)
     pu: set[int] = bset if pinned else set()
     psig: Mapping[int, int] = sigma if pinned else {}
     same = not xa
@@ -803,8 +824,8 @@ def _sym_plan(
         dn = dimv(n.dim)
         if _head(n.kind) != "X" or dn <= 0 or m % dn:
             continue
-        sq = dn * dn > refuter.MAX_TABLE
-        big = (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or sq
+        sq = dn * dn > refuter.MAX_TABLE or m * dn * dn > X_WORK_MAX
+        big = xwide or (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or sq
         a = _xshift(refuter, n, dn) if (sq or xa) and n.ph else 0
         if not (xa or sq or a) and n.ph and _xshift(refuter, n, dn):
             same = False
@@ -1880,7 +1901,7 @@ def sym_decls(
     """The declarations of ``plan`` and the term proving the network's formal entry mod `p`
     equal to its final residue."""
     M, p, w = refuter.M, refuter.p, refuter.w
-    pinned = bool(getattr(refuter, "sparse_all", False))
+    pinned = _pinned(refuter)
     net = plan.net or net
     shape = f"{env}.shape"
     dim = f"{shape}.dim"

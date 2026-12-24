@@ -538,6 +538,13 @@ def test_a_coefficient_root_outside_the_field_is_adjoined() -> None:
     assert "refute_resA" in source and "eval_resA" in source and "strip_pair" in source
 
 
+def test_a_root_of_a_field_above_the_root_degree_is_adjoined_first() -> None:
+    root = parse_diagram("a = Z(0 -> 1, literal 2) weight{1: sqrt(255)/17}")
+    plain = parse_diagram("a = Z(0 -> 1, literal 2)")
+    source = export_refutation(root, plain, decide_equal(root, plain).counterexample or {})
+    assert "import ArchytasZX.RefuteRoot" in source
+
+
 @pytest.mark.slow
 @needs_lean
 def test_lean_checks_an_adjoined_root(tmp_path: Path) -> None:

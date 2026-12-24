@@ -113,7 +113,7 @@ def recheck_residue(
     if not _order_ok(p, w, m):
         return f"{w} does not have order {m} mod the prime {p}"
     fresh = _Refuter(left, right, point, describe)
-    fresh.sparse_all = found.sparse_all
+    fresh.sparse_all, fresh.free_plan = found.sparse_all, found.free_plan
     root = getattr(found, "root", 0)
     if root:
         fresh.root = root

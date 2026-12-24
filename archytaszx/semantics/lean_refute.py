@@ -73,11 +73,16 @@ MAX_POINTS = 16
 BRUTE_LIMIT = 256
 MAX_TERMS = 200_000
 MAX_CYCLOTOMIC_DEGREE = 512
+ROOT_DEGREE = 128
+"""Cyclotomic degree above which a pair with square roots in its coefficients takes
+:func:`_rooted` first."""
 EXP_THRESHOLD = 256
 """Lean's default `exponentiation.threshold`."""
 MAX_SPARSE = 64
-SPARSE_DIM = 1024
+SPARSE_DIM = 64
 """Least dimension of a sparse phase vector outside a `sparse_all` run."""
+LUCAS_MIN = 1 << 24
+"""Least residue prime proved by Lucas's test in every run."""
 MAX_PRIMES = 4
 MAX_PINNED = 16
 SYM_FIRST = 10_000
@@ -101,7 +106,9 @@ CHUNK_DESCENT = True
 scope is read off by the chunk's labels then the eliminated one."""
 ELIM_DESCENT = True
 RT_PACK_MIN = 20_000
-"""Entries from which a packed residue factor is written as `RT.unpk`."""
+"""Entries from which a packed residue factor is written as `RT.unpk`, unless `_sparse_tree`."""
+SPARSE_TREE = 8
+"""Entries per leaf of its packed tree from which a residue factor is written as that tree."""
 UNPK_CHUNK_BITS = 16384
 """Bits per chunk of the packed number of an `RT.unpk` table."""
 ROW_CHUNK = 16
@@ -216,7 +223,7 @@ def export_refutation(
     ``pinned`` refutes the two diagrams with ``point`` substituted (:func:`_pinned_refutation`);
     ``index``, a boundary value per slot, is the first assignment tried at ``point``. The
     candidate points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
-    refuter in turn; then each wide one (:meth:`_Refuter.wide`) takes the
+    refuter in turn, :func:`_rooted` before it above :data:`ROOT_DEGREE`; then each wide one (:meth:`_Refuter.wide`) takes the
     :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each, costs above the budget
     last by cost, takes the numeric refuter; then the points above the budget take the first
     refuter and the wide ones; then a concrete pair takes
@@ -265,7 +272,16 @@ def export_refutation(
             refuter = _Refuter(left, right, candidate, describe)
             if index is not None and i == 0:
                 refuter.hint = tuple(index)
-            src = refuter.run(name)
+            refuter.root_first = True
+            try:
+                src = refuter.run(name)
+            except RootFirst:
+                rooted = _rooted(left, right, candidate, describe, name, refuter)
+                if rooted is not None:
+                    return rooted
+                hint, refuter = refuter.hint, _Refuter(left, right, candidate, describe)
+                refuter.hint = hint
+                src = refuter.run(name)
             return refutation_imports(
                 checked_residue(src, left, right, candidate, describe, refuter)
             )
@@ -324,6 +340,10 @@ def export_refutation(
     raise failed or first
 
 
+class RootFirst(NetUnsupported):
+    """A pair whose coefficients hold square roots in a cyclotomic field above `ROOT_DEGREE`."""
+
+
 INTERFACE_LEGS = 4_000_000
 """Most boundary legs times nodes of a diagram whose leg dimensions a refutation evaluates."""
 
@@ -369,7 +389,8 @@ def _wide_attempts(
     name: str,
 ) -> str | NetUnsupported | None:
     """The first wide refutation of ``wide`` (:attr:`_Refuter.sparse_all`, then
-    :func:`_rooted`), else the first failed recheck, else None."""
+    :func:`_rooted`, then :attr:`_Refuter.sparse_all` with :attr:`_Refuter.free_plan`), else
+    the first failed recheck, else None."""
     from archytaszx.semantics.refute_check import RecheckFailed, checked_residue
 
     failed: NetUnsupported | None = None
@@ -389,9 +410,18 @@ def _wide_attempts(
             failed = failed or exc
             continue
         except (ScalarUnsupported, NetUnsupported, MemoryError):
-            continue
+            src_root = None
         if src_root is not None:
             return src_root
+        big = _Refuter(left, right, candidate, describe)
+        big.hint, big.sparse_all, big.free_plan = refuter.hint, True, True
+        try:
+            src = big.run(name)
+            return refutation_imports(checked_residue(src, left, right, candidate, describe, big))
+        except RecheckFailed as exc:
+            failed = failed or exc
+        except (ScalarUnsupported, NetUnsupported, MemoryError):
+            pass
     return failed
 
 
@@ -1080,6 +1110,8 @@ class _Refuter:
 
     weights_ok = True
     sparse_all = False
+    free_plan = False
+    root_first = False
     lmul: sp.Expr = sp.Integer(1)
     root = 0
     u = 0
@@ -1671,6 +1703,8 @@ class _Refuter:
                 if c:
                     needs |= self.atom_needs(Rt(d))
         self.M = math.lcm(*needs)
+        if self.root_first and _radicands(self) and sp.totient(self.M) > ROOT_DEGREE:
+            raise RootFirst(f"square roots in a cyclotomic field above degree {ROOT_DEGREE}")
         self.ptab: dict[tuple[int, int], tuple[int, tuple[int, ...]]] = {}
         for (ph, j), t in zip(self.keys, dens, strict=True):
             self.ptab[(ph, j)] = (int((t * self.M) % self.M), ())
@@ -1834,6 +1868,11 @@ class _Refuter:
         q = _rational(e)
         if q is not None:
             return sp.Poly(q, _Z, domain="QQ")
+        rest = _unit_free(e)
+        q = _rational(rest)
+        if q is not None and self.big_field():
+            units = [f for f in sp.Mul.make_args(e) if isinstance(f.as_base_exp()[0], Om)]
+            return self.reduced(self.poly_expr(q * sp.Mul(*units)))
         return self.reduced(self.poly_expr(e))
 
     def poly_expr(self, e: sp.Expr) -> sp.Poly:
@@ -2682,7 +2721,11 @@ class _Refuter:
                     out.append(f"def {name}P : RFac := {_rfac_unpk(f, self.labdim, p)}")
                     out.extend(_rows_eq(name, f"{name}P", self.labdim(f[0][0])))
                 return name
-            if (packed or ELIM_DESCENT) and len(f[1]) >= RT_PACK_MIN:
+            if (
+                (packed or ELIM_DESCENT)
+                and len(f[1]) >= RT_PACK_MIN
+                and not _sparse_tree(f, self.labdim)
+            ):
                 out.append(f"def {name} : RFac := {_rfac_unpk(f, self.labdim, p)}")
                 return name
             if SHARE_ROWS:
@@ -3479,11 +3522,12 @@ class _Refuter:
         return f"(({lcd} : ℂ) * {self.out.sc.text(self.lmul)})"
 
     def prime_proof(self) -> str:
-        """`Nat.Prime p`: by `norm_num`, or with :attr:`sparse_all` by `prime_lucas` (by
+        """`Nat.Prime p`: by `norm_num`, or with :attr:`sparse_all` or from
+        :data:`LUCAS_MIN` on by `prime_lucas` (by
         `prime_lucasB` at the bit length of `p` when `p` is at least `2 ^ 64`) with a
         primitive root and the factorisation of `p - 1`."""
         p = self.p
-        if not self.sparse_all:
+        if not self.sparse_all and p < LUCAS_MIN:
             return "by norm_num"
         g = int(sp.primitive_root(p))
         head = f"prime_lucas {p} {g}" if p < 1 << 64 else f"prime_lucasB {p.bit_length()} {p} {g}"
@@ -4228,10 +4272,16 @@ def _rooted(
     return None
 
 
+def _unit_free(e: sp.Expr) -> sp.Expr:
+    """``e`` without its factors that are powers of a root of unity."""
+    return sp.Mul(*(f for f in sp.Mul.make_args(e) if not isinstance(f.as_base_exp()[0], Om)))
+
+
 def _root_factor(es: Sequence[sp.Expr]) -> sp.Expr:
-    """``√x`` for the squarefree ``x`` with ``√x · e`` rational for every ``e`` of ``es``, or 1
-    when there is none."""
+    """``√x`` for the squarefree ``x`` with ``√x · e`` rational times a root of unity for every
+    ``e`` of ``es``, or 1 when there is none."""
     x = 1
+    es = [_unit_free(e) for e in es]
     for e in es:
         if _rational(e) is not None:
             continue
@@ -4454,6 +4504,29 @@ def _rfac(
         return text, None
 
     return f"⟨{_ints_nat(list(scope))}, {nest(list(scope), 0, 1)[0]}⟩"
+
+
+def _sparse_tree(f: Any, dim: Callable[[int], int]) -> bool:
+    """Whether the tree `_rfac` packs has fewer than `RT_PACK_MIN` leaves and at most one per
+    `SPARSE_TREE` entries."""
+    scope, tab = f
+    level: list[Any] = list(tab)
+    leaves = [1] * len(level)
+    for x in reversed(scope):
+        d = dim(x)
+        m = len(level) // d
+        up: list[Any] = []
+        sums: list[int] = []
+        for i in range(m):
+            v = level[i]
+            if v is not None and all(level[i + k * m] == v for k in range(1, d)):
+                up.append(v)
+                sums.append(1)
+            else:
+                up.append(None)
+                sums.append(sum(leaves[i + k * m] for k in range(d)))
+        level, leaves = up, sums
+    return leaves[0] < RT_PACK_MIN and leaves[0] * SPARSE_TREE <= len(tab)
 
 
 def _share_rows(
