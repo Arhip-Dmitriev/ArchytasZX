@@ -34,11 +34,13 @@ from archytaszx.semantics.lean_subst import (
     _acoef,
     _aleg,
     _gsolve,
+    coefficients,
     ev,
     lin,
     lnorm,
     ninv,
     residues,
+    vars_,
 )
 
 CASES: dict[str, tuple[str, str]] = {
@@ -684,3 +686,12 @@ def test_the_inverse_of_a_bare_number_is_complex() -> None:
     assert r.facts == [
         "have hf0 : ((1)⁻¹ : ℂ) = 1 := inv_eq_of_mul_eq_one_right (by linear_combination 0)"
     ]
+
+
+def test_coefficients_are_those_of_each_label() -> None:
+    x, y = ("v", 0), ("v", 1)
+    e = ("add", ("mul", 3, ("add", x, y)), ("add", ("neg", y, 5), ("add", x, ("c", 2))))
+    coeffs, held = coefficients(e)
+    for l in (0, 1, 2):
+        c, rest = lin(e, l)
+        assert coeffs.get(l, 0) == c and (l in held) == (l in vars_(rest))

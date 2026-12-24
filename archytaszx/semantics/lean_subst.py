@@ -121,16 +121,18 @@ def ev(e: Ex, t: Callable[[int], int]) -> int:
 
 def vars_(e: Ex) -> list[int]:
     """Mirror of `LX.vars`."""
-    h = e[0]
-    if h == "v":
-        return [e[1]]
-    if h == "c":
-        return []
-    if h == "add":
-        return vars_(e[1]) + vars_(e[2])
-    if h == "mul":
-        return vars_(e[2])
-    return vars_(e[1])
+    out: list[int] = []
+    todo = [e]
+    while todo:
+        e = todo.pop()
+        h = e[0]
+        if h == "v":
+            out.append(e[1])
+        elif h == "add":
+            todo += (e[2], e[1])
+        elif h != "c":
+            todo.append(e[2] if h == "mul" else e[1])
+    return out
 
 
 def subst(e: Ex, l: int, r: Ex) -> Ex:
@@ -514,6 +516,26 @@ def lin(e: Ex, l: int) -> tuple[int, Ex]:
         ca, ra = lin(e[2], l)
         return int(e[1]) * ca, _smul(int(e[1]), ra)
     return 0, e
+
+
+def coefficients(e: Ex) -> tuple[dict[int, int], set[int]]:
+    """The first part of :func:`lin` for every label of ``e``, and the labels its second part
+    still holds."""
+    coeffs: dict[int, int] = {}
+    held: set[int] = set()
+    todo = [(1, e)]
+    while todo:
+        k, e = todo.pop()
+        h = e[0]
+        if h == "v":
+            coeffs[e[1]] = coeffs.get(e[1], 0) + k
+        elif h == "add":
+            todo += ((k, e[2]), (k, e[1]))
+        elif h == "mul":
+            todo.append((k * int(e[1]), e[2]))
+        elif h != "c":
+            held.update(vars_(e))
+    return coeffs, held
 
 
 def ninv(n: int, c: int) -> int:
@@ -972,11 +994,11 @@ def _sym_plan(
             out = [] if top is None else [top]
             if e[0] == "v":
                 return out
+            coeffs, held = coefficients(e)
             for x in dict.fromkeys(vars_(e)):
                 if x == top or x not in fset or s.bound(x) or d(x) != nq:
                     continue
-                c, r = lin(e, x)
-                if math.gcd(c, nq) == 1 and x not in vars_(r):
+                if math.gcd(coeffs.get(x, 0), nq) == 1 and x not in held:
                     out.append(int(x))
             return out
         pr = _spair(s, net, dimv, src, refuter.mult)
