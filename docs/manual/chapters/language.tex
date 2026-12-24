@@ -877,8 +877,29 @@ Reads the diagram and makes it both the current and the start diagram; clears th
 
 \begin{lstlisting}[style=azx]
 show [derivation | start | scalable | certificate | @NAME | SOURCE]
+show text [@NAME | SOURCE]
 \end{lstlisting}
 Without an argument, the current diagram. \code!derivation!: the session derivation as a step-sequence certificate labeled \code!session derivation!, after the line \code!derivation: N steps from the start diagram!. \code!start!: the start diagram. \code!scalable!: the scalable form (else \code!no scalable diagram; use translate!). \code!certificate!: the stored certificate (else \code!no certificate; use certificate emit!): the blocks that \code!certificate show! prints, that is, its line of \cref{tab:language-artefact-lines}, followed, for a certificate, a proof certificate, or an induction proof, by its proof text (\cref{sec:language-proof-text}). Any other argument is a diagram source, shown without loading it.
+
+\paragraph{show text.} Prints the given diagram, or the current one, as text of the spider-and-wire language that \azx!load! reads back. A diagram that was read from such text and still equals what the text says prints as it was typed. Any other diagram, such as one changed by \azx!apply! or built in Python, is written out: symbol declarations first, then node $i$ as \code!g!$i$ and !-box $i$ as \code!b!$i$ in increasing id, the wires, the !-boxes, \code!inputs!, \code!outputs!, and the scalar unless it is one. After \code!load copy[d] ; (copy[d] (x) id[d])! and \code!apply spider_fusion at n0, n2!, \azx!show text! prints the first block below, and \code!show text @start! the second.
+\begin{lstlisting}[style=azx]
+dim d
+g1 = Z(1 -> 2, d)
+g3 = Z(1 -> 2, d)
+wire g3.out0 -- g1.in0
+inputs g3.in0
+outputs g1.out0, g1.out1, g3.out1
+\end{lstlisting}
+\begin{lstlisting}[style=azx]
+dim d
+g0 = Z(1 -> 2, d)
+g1 = Z(1 -> 2, d)
+g2 = Z(1 -> 1, d)
+wire g0.out0 -- g1.in0, g0.out1 -- g2.in0
+inputs g0.in0
+outputs g1.out0, g1.out1, g2.out0
+\end{lstlisting}
+Before it is printed, the text is read back and compared with the diagram: generators, legs, phases, weights, wires, order of inputs and outputs, scalar, !-boxes, and symbol values. Ids are matched by rank, because the diagram read back numbers its nodes without gaps. A value bound to a symbol that the diagram does not contain is left out. A diagram without such text raises \code!CommandDomainError("this diagram has no block text: REASON")!: one with doubled sheets, a tree !-box with a feed, or a !-box with groups; one name used for two kinds of symbol; a symbol named like a constant or a keyword; a leg on no wire and no boundary; or a number the text cannot give exactly.
 
 \subsection{double and purify}
 
@@ -937,8 +958,8 @@ check [NAME=VALUE ...] [against TARGET]
 \end{lstlisting}
 Compares the pair with the numeric oracle \py!compare! (\cref{ch:semantics,ch:proofs}) at each sample point. A refused point, or a point at which the oracle raises an oracle error (an error of the \bbox{}, check, contraction, denotation, dimension, generator, graph, phase, scalar, or validation modules, or a \py!MemoryError!), is skipped and recorded.
 \begin{itemize}
-\item On the first mismatch: the outcome fails with the lines \code!check: mismatch after N samples!, the Dirac outcome with relation \code+!=+ (below), the disproof line (\cref{sec:language-disproof}), and \code!counterexample: ASSIGNMENT: REASON!. The refutation becomes the latest proof and the stored certificate is cleared.
-\item Otherwise: \code!check: no mismatch in N samples over a, b! (without \code! over ...! when no point has a symbol), and, when points were refused, \code!K samples refused, first at ASSIGNMENT (REASON)!. When no point was evaluated the outcome fails, with the line \code!check: no sample could be evaluated! first.
+\item On the first mismatch: the outcome fails with the lines \code!check: mismatch after N samples!, the Dirac outcome with relation \code+!=+ (below), the disproof line (\cref{sec:language-disproof}), and \code!counterexample: ASSIGNMENT: REASON!. The refutation becomes the latest proof and the stored certificate is cleared; without a Lean refutation the reason for no proof is \code!the check built no Lean refutation!.
+\item Otherwise: \code!check: no mismatch in N samples over a, b (numeric, tolerance 1e-9; not a proof)! (without \code! over ...! when no point has a symbol). The comparison is in floating point, entry by entry within the absolute tolerance $10^{-9}$. With a target, the latest proof and the stored certificate are cleared, and the reason for no proof is \code!the last check compared samples and built no certificate!. The line follows, when points were refused, \code!K samples refused, first at ASSIGNMENT (REASON)!. When no point was evaluated the outcome fails, with the line \code!check: no sample could be evaluated! first.
 \end{itemize}
 The \term{Dirac outcome} of a pair is three lines:
 \begin{lstlisting}[style=grammar]
@@ -972,7 +993,7 @@ on one line, the limits shown when the stop is not \code!saturated!. The outcome
 \begin{lstlisting}[style=azx]
 decide [against] [TARGET] [[only] for CLAUSES]
 \end{lstlisting}
-Runs the decision procedure \py!decide_equal(left, right, restrict=CLAUSES, family_first=F, enumerate_residual=session.tgateenum)! (\cref{ch:proofs}) on the pair, with the Dirac line of a diagram (no catalog name) as the description its Lean exports use. It clears the stored certificate and the reason for no proof. The first line is
+Runs the decision procedure \py!decide_equal(left, right, restrict=CLAUSES, family_first=F, enumerate_residual=session.tgateenum)! (\cref{ch:proofs}) on the pair, with the Dirac line of a diagram (no catalog name) as the description its Lean exports use. It clears the latest proof, the stored certificate and the reason for no proof. The first line is
 \begin{lstlisting}[style=grammar]
 decide: VERDICT[ for CLAUSES[ (restricted pair only)]] by METHOD: REASON
 \end{lstlisting}
@@ -983,9 +1004,11 @@ where \code!VERDICT! is \code!equal!, \code!unequal!, \code!equal (uncertified)!
 \emph{When the decision claims equality} (\texttt{EQUAL} or \texttt{EQUAL\_UNCERTIFIED}):
 \begin{enumerate}
 \item For a restricted decision that holds for the family: \code!decide: holds for every n, m (family proof specialised)!, the clause symbols in clause order without repeats.
-\item For a doubled decision with an inner method: \code!proof: of the doubled diagrams (DOUBLED)!.
+\item For a doubled decision with an inner method: \code!proof: of the doubled diagrams (DOUBLED)!; then \code!proof: of the diagrams at n = 0, without a discard: REASON! for each size at which neither side has a discard (\cref{sec:proofs-sizes}).
 \item The decision's proof becomes the latest proof. Without one: \code!proof: none the kernel re-checks; the verdict rests on METHOD!, and the reason for no proof is set. With one: \code!proof: re-checkable; certificate kernel / certificate lean!, followed by \code!proof: conditional on CONSTRAINTS! when the proof is a symbolic-sum proof whose Lean header states assumed dimension constraints.
-\item With dimension floors: \code!proof: assumes the dimension floor(s) d >= 2, ...!. With assumed dimension equations: \code!conditional on N assumed dimension equations!.
+\item With dimension floors: \code!proof: assumes the dimension floor(s) d >= 2, ...!.
+\item The residue check (\cref{sec:proofs-residue}), unless it is turned off: \code!residue check: the sides agree at random values modulo two primes for d = 2, n = 2; d = 3, n = 4; ...! with the points tried (without \code! for ...! when nothing is free), or \code!residue check: the pair was not run (REASON)!. When the proof has steps the kernel accepts on a recomputation of its own, \code!; proof leaves: K of N agree! follows, with \code!, M not run (REASON)! when some were not run. The line records a check, not a proof.
+\item With assumed dimension equations: \code!conditional on N assumed dimension equations!.
 \end{enumerate}
 The outcome succeeds exactly for \texttt{EQUAL}.
 
@@ -1009,7 +1032,7 @@ prove [exhaustive [algebraic]] [against] [TARGET] [[only] for CLAUSES]
 \end{lstlisting}
 Runs the proof search \py!prove(left, right, restrict, family_first, enumerate_residual=session.tgateenum)!, or with \code!exhaustive! the fair search \py!prove_exhaustive(left, right, algebraic=A, restrict, family_first)! with \code!A! true after \code!algebraic! (\cref{ch:proofs}). The outcome becomes the latest proof. The first line is \code!prove: STATUS[ for CLAUSES[ (restricted pair only)]]: REASON!, \code!STATUS! one of \code!proved!, \code!refuted!, \code!not_found!, \code!check_failed!.
 
-\emph{When proved}, the outcome succeeds with the lines \code!prove: instance LABEL: REASON! per instance of a finite restriction; for a restricted outcome, \code!prove: holds for every n (family proof specialised)! when the family proof holds; and \code!proof by KIND; certificate emits it!, where \code!KIND! is \code!induction! or \code!search!, followed by \code! on the doubled diagrams (DOUBLED)! or \code! with the discard rules (NATIVE)! for a mixed outcome. For a pure restricted outcome with a certificate or induction proof, the latest proof becomes a \py!RestrictedProof! of it over the restriction and the original pair.
+\emph{When proved}, the outcome succeeds with the lines \code!prove: instance LABEL: REASON! per instance of a finite restriction; for a restricted outcome, \code!prove: holds for every n (family proof specialised)! when the family proof holds; and \code!proof by KIND; certificate emits it!, where \code!KIND! is \code!induction! or \code!search!, followed by \code! on the doubled diagrams (DOUBLED)! or \code! with the discard rules (NATIVE)! for a mixed outcome. For a pure restricted outcome with a certificate or induction proof, the latest proof becomes a \py!RestrictedProof! of it over the restriction and the original pair. For a mixed outcome with sizes at which neither side has a discard, it becomes a \py!SizesProof! of the proof of the channels and the proofs at those sizes (\cref{sec:proofs-sizes}).
 
 \emph{Otherwise} the outcome fails. Let the point be the counterexample (the original-symbol one when restricted). A \texttt{refuted} outcome with a point gets a refutation (its own Lean refutation when unrestricted); the relation is \code+!=+ when there is a refutation or when the outcome is refuted without a point, else \code+?=+. The lines are the first line, the Dirac outcome, then:
 \begin{itemize}
@@ -1023,7 +1046,7 @@ Runs the proof search \py!prove(left, right, restrict, family_first, enumerate_r
 \begin{lstlisting}[style=azx]
 induct [on SYMBOL] [NAME=VALUE ...] [against TARGET] [[only] for CLAUSES]
 \end{lstlisting}
-Proves the pair by induction on one multiplicity symbol with \py!prove_by_induction! (\cref{ch:kernel}). The restriction is split off first, then the target, then the options. A mixed pair is replaced by its doubled pair.
+Proves the pair by induction on one multiplicity symbol with \py!prove_by_induction! (\cref{ch:kernel}). The restriction is split off first, then the target, then the options. A mixed pair is replaced by its doubled pair, so the induction proves the equality of the channels.
 
 \begin{algorithm}[Choosing the index and the witness]\label{alg:language-induct}
 \leavevmode
@@ -1042,7 +1065,8 @@ induct: VERDICT[ for CLAUSES[ (restricted pair only)]] over INDEX from BASE via 
 \end{lstlisting}
 where \code!VERDICT! is one of \code!proved_uniform!, \code!proved_induction!, \code!schema_checked!, \code!refuted!, \code!inconclusive!, \code!DISCHARGE! the discharge tier or \code!none!, and \code!INDEX! for a restricted result over a fresh symbol reads \code!m (n = 2*m + 1)!. The second line is \code!witness: ASSIGNMENT!.
 \begin{itemize}
-\item \emph{Proved}: for a restricted result holding for the family, \code!induct: holds for every n (family proof specialised)!; then \code!induction certificate available; certificate emits it!, or \code!no induction certificate was built! when the result has no derivation. The outcome succeeds.
+\item \emph{Proved}: for a restricted result holding for the family, \code!induct: holds for every n (family proof specialised)!; then \code!induction certificate available; certificate emits it!, or \code!no induction certificate was built! when the result has no derivation. The outcome succeeds. A mixed pair adds \code!induct: the equality of both sides as channels (of their doubled diagrams), a global phase left out!; when a size at which neither side has a discard is not decided equal, \code!induct: not proved for the diagrams at n = 0, without a discard: REASON! follows and the outcome fails.
+\item \emph{Different boundaries}: the reason is \code!the two sides have different boundaries: REASON!, and the Dirac outcome has the relation \code+!=+. The counterexample is the first of the eight values of the index from the base on at which the boundaries differ, with the reason \code!shape mismatch: (3, 3) vs (3,)! or, when only the split into inputs and outputs differs, \code!output count mismatch: 1 vs 2!. In the second case Lean has nothing to re-check and the disproof line is \code!disproof: none Lean re-checks; the verdict rests on the boundaries!. When none of the eight values shows a difference, there is no counterexample line.
 \item \emph{With a counterexample}: the refutation at the point (the witness plus the index value, or the original-symbol counterexample) becomes the latest proof and the stored certificate is cleared; without a Lean refutation the first line gains \code!; not reported refuted: no Lean refutation!. Then the Dirac outcome (\code+!=+ with a refutation, else \code+?=+), the disproof line, and the counterexample line: \code!counterexample: ASSIGNMENT! at the original-symbol counterexample of a restricted result, else \code!counterexample: n = V with WITNESS: REASON!.
 \item \emph{With a discharge tier but not proved}: one line \code!tier TIER: REASON! per tier and \code!bound: only the TIER tier settled the step; not a proof!.
 \item \emph{Otherwise}: the furthest-simplified forms, one line per tier, and \code!bound: no discharge tier settled the step (max_steps 64)!.
@@ -1050,7 +1074,7 @@ where \code!VERDICT! is one of \code!proved_uniform!, \code!proved_induction!, \
 
 \subsection{Disproof lines}\label{sec:language-disproof}
 
-The \term{refutation} of a pair at a point is a kernel \py!Refutation! of the pair (its doubled pair when either side is mixed) at the point, carrying the Lean source of the refutation (\cref{ch:kernel,ch:lean-export}); when the Lean exporter refuses, there is no refutation. The disproof line is \code!disproof: re-checkable; certificate lean! with a refutation, else \code!disproof: none Lean re-checks; the verdict rests on METHOD!, \code!METHOD! being \code!the oracle! for \azx!check!, \azx!prove!, and \azx!induct! and the decision method for \azx!decide!.
+The \term{refutation} of a pair at a point is a kernel \py!Refutation! of the pair at the point (for a mixed pair, of the doubled pair, or of the pair itself when neither side has a discard at the point's size; the Lean header says which), carrying the Lean source of the refutation (\cref{ch:kernel,ch:lean-export}); when the Lean exporter refuses, there is no refutation. The disproof line is \code!disproof: re-checkable; certificate lean! with a refutation, else \code!disproof: none Lean re-checks; the verdict rests on METHOD!, \code!METHOD! being \code!the oracle! for \azx!check!, \azx!prove!, and \azx!induct! (\code!the boundaries! for an \azx!induct! refuted by them) and the decision method for \azx!decide!.
 
 \subsection{certificate}\label{sec:language-certificate}
 
@@ -1067,11 +1091,11 @@ Without an action the action is \code!emit!. An unknown action raises \code!unkn
 \leavevmode
 For \code!emit WHICH! (\code!WHICH! empty, \code!derivation!, \code!induction!, or \code!proof!), with $P$ the latest proof:
 \begin{enumerate}
-\item \code!WHICH! empty or \code!proof!, and $P$ is a proof certificate, kernel theorem, refutation, symbolic proof, restricted proof, or finite proof: $P$.
+\item \code!WHICH! empty or \code!proof!, and $P$ is a proof certificate, kernel theorem, refutation, symbolic proof, restricted proof, finite proof, or sizes proof: $P$.
 \item \code!WHICH! empty or \code!proof!, and $P$ is a proved proof outcome with a certificate or an induction proof: that artifact.
 \item \code!WHICH! empty or \code!induction!, and $P$ is a proved induction result with a derivation: an induction certificate of that derivation, with the result's witness.
 \item \code!WHICH! is \code!induction! and $P$ is a proof outcome with an induction proof: that proof.
-\item \code!WHICH! empty, $P$ absent, and a reason for no proof recorded: \code!CommandDomainError("REASON; certificate derivation exports the session derivation")!.
+\item \code!WHICH! empty and a reason for no proof recorded: \code!CommandDomainError("REASON; certificate emit derivation exports the session derivation")!. A \azx!prove!, an \azx!induct! against a target or without a proof, and a \azx!check! against a target record such a reason (\code!the last induct built no certificate: REASON!), so \azx!certificate! never falls back to the session derivation after them.
 \item \code!WHICH! empty or \code!derivation!: the session derivation as a step-sequence certificate.
 \item \code!WHICH! is \code!induction! and $P$ is a proved induction result: \code!the last induct built no certificate: REASON!.
 \item Otherwise: \code!no WHICH certificate; prove or induct first!.
@@ -1094,6 +1118,7 @@ Artifact & Line \\
 \texttt{kernel.Symbolic} & \texttt{certificate: normal form of symbolic sums} \\
 \texttt{kernel.RestrictedProof} & \texttt{certificate: restricted proof for CLAUSES, the family proof specialised} (or \texttt{the restricted pair}) \\
 \texttt{kernel.FiniteProof} & \texttt{certificate: restricted proof for CLAUSES, N instances by cases} \\
+\texttt{kernel.SizesProof} & the line of its proof of the channels, then \texttt{, as channels; as diagrams at n = 0; ...} \\
 \bottomrule
 \end{tabularx}
 \caption{The line of each proof artifact.}
@@ -1110,8 +1135,9 @@ Artifact & Line \\
 \item a symbolic proof: \code!verify: verified: certificate lean proves it HOW!, where \code!HOW! is \code!by the normal form of symbolic sums! (the source mentions \code!verified normaliser!), \code!by a path-sum proof over the networks! (its header names a path-sum or qudit network proof), or \code!over the networks!;
 \item a refutation: the oracle compares the two sides at its point; differing gives \code!verify: verified: the diagrams differ at POINT; certificate lean proves it!, agreeing fails with \code!verify: failed: the diagrams agree at POINT!, an oracle error fails with \code!verify: no evaluation at POINT: REASON!;
 \item a finite proof: \py!kernel.finite_symbolic! combines its instances; success prints \code!verify: verified: every instance re-checked; certificate lean exports the cases!, a kernel or oracle error fails with \code!verify: failed: REASON!;
+\item a sizes proof: \py!kernel.sizes_symbolic! combines its parts; success prints \code!verify: verified: as channels, and as diagrams at every size without a discard!, an error fails as for a finite proof;
 \item a restricted proof: the proof kernel re-checks it (\py!restricted_symbolic! for a symbolic inner proof); success prints the kernel-theorem line, a kernel or oracle error fails with \code!verify: failed: REASON!;
-\item a certificate: the supplied values are checked against its initial and final diagrams. An induction certificate verifies only at its witness: a supplied value that differs raises \code!an induction certificate verifies only at its witness W; n differs!. A step-sequence certificate verifies at every sample point. At each point \py!verify(certificate, point)! (\cref{ch:proofs}) runs; refused points are recorded. The first failure fails with \code!verify: failed at POINT: REASON!, the Dirac outcome with \code+?=+, and the counterexample line when the comparison mismatched. With no point evaluated: \code!verify: no point evaluated!, failing. Otherwise \code!verify: verified at N points: REASON! with \code!; K points refused, first at ...! when some were refused;
+\item a certificate: the supplied values are checked against its initial and final diagrams. An induction certificate verifies only at its witness: a supplied value that differs raises \code!an induction certificate verifies only at its witness W; n differs!. A step-sequence certificate verifies at every sample point. At each point \py!verify(certificate, point)! (\cref{ch:proofs}) runs; refused points are recorded. The first failure fails with \code!verify: failed at POINT: REASON!, the Dirac outcome with \code+?=+, and the counterexample line when the comparison mismatched. With no point evaluated: \code!verify: no point evaluated!, failing. Otherwise \code!verify: steps replayed exactly; both ends agree numerically at N points (tolerance 1e-9)! (\code!base and successor cases! in place of \code!both ends! for an induction certificate), with \code!; K points refused, first at ...! when some were refused. The rewrite steps are replayed exactly; only the comparison of the ends is numeric;
 \item a proof certificate or induction proof: \py!check_proof! over the sample points (an induction proof without supplied values is checked piecewise, with no sample points); failure prints \code!verify: failed: REASON!, the Dirac outcome with \code+?=+, and the counterexample line; success \code!verify: verified: REASON!.
 \end{itemize}
 
@@ -1122,15 +1148,15 @@ Artifact & Line \\
 \begin{enumerate}
 \item With no stored certificate, emit the default artifact and print \code!emitted LINE!.
 \item A refutation: print \code!kernel: refutation of LEFT = RIGHT, differing at POINT!. For \code!lean!, export it (a kernel error fails with \code!lean: REASON!) and print \code!lean: tensor-network semantics, HOW!, where \code!HOW! is \code!the boundaries differ in size!, \code!the leg dimensions differ!, \code!refuted by ball arithmetic at POINT!, or \code!refuted exactly at POINT!, read from the source header; then the encoding-level line when the export is not diagram-level.
-\item A symbolic proof, or a restricted proof whose inner proof is symbolic (re-checked by \py!restricted_symbolic! first; a kernel error fails with \code!kernel: rejected: REASON!): print \code!kernel: LEFT = RIGHT STATEMENT, by the normal form of symbolic sums!, where \code!STATEMENT! is the proof's domain statement or \code!for every dimension and phase!, then \code!  assumes A! per assumption, and one line \code!  assumes CONSTRAINTS! when the Lean header assumes dimension constraints. For \code!lean!, print \code!lean: tensor-network semantics, KIND!, where \code!KIND! is \code!the normal form computed by the Lean kernel!, \code!a path-sum proof over the networks!, or \code!proved over the networks!, chosen as for \code!certificate verify!; then the encoding-level line when the export is not diagram-level, and the unlinked line when the header marks it.
-\item A finite proof: combine its instances into one symbolic proof with \py!kernel.finite_symbolic! (the Dirac lines as descriptions); a kernel or oracle error fails with \code!kernel: rejected: REASON!; otherwise continue as in step 3 with the combined proof.
-\item Otherwise, check the artifact with \py!kernel.check! (\cref{ch:kernel}). On a kernel or oracle error: when the stored certificate is an induction certificate of the latest \azx!induct!, search for a proof of that pair with \py!prove! and check it (as a restricted proof when the induct was restricted); on success print \code!kernel: REASON; re-derived a re-checkable proof by search! and continue with that theorem. Failing that, try the symbolic-sum normalizer on the artifact's pair; on success print \code!kernel: REASON; proved by the normal form of symbolic sums instead!, store the symbolic proof as the certificate, and continue as in step 3. Failing that, fail with \code!kernel: rejected: REASON!.
+\item A symbolic proof, or a restricted proof whose inner proof is symbolic (re-checked by \py!restricted_symbolic! first; a kernel error fails with \code!kernel: rejected: REASON!): compare the two sides at random values (\cref{sec:proofs-residue}; a mismatch fails with \code!kernel: rejected: value check, pair: the sides differ ...!), then print \code!kernel: LEFT = RIGHT STATEMENT, by the normal form of symbolic sums! (\code!by the proof kernel! for an opaque source), where \code!STATEMENT! is the proof's domain statement or \code!for every dimension and phase!, then \code!  assumes A! per assumption, and one line \code!  assumes CONSTRAINTS! when the Lean header assumes dimension constraints. For \code!lean!, print \code!lean: tensor-network semantics, KIND!, where \code!KIND! is \code!the normal form computed by the Lean kernel!, \code!a path-sum proof over the networks!, or \code!proved over the networks!, chosen as for \code!certificate verify!; then the encoding-level line when the export is not diagram-level, and the unlinked line when the header marks it. An opaque source prints the opaque line of step~8 instead. For a proof of the channels, the channel line below follows the \code!kernel:! line.
+\item A finite proof or a sizes proof: combine its parts into one symbolic proof with \py!kernel.finite_symbolic! or \py!kernel.sizes_symbolic! (the Dirac lines as descriptions); a kernel or oracle error fails with \code!kernel: rejected: REASON!; otherwise continue as in step 3 with the combined proof.
+\item Otherwise, check the artifact with \py!kernel.check! (\cref{ch:kernel}), which also compares the sides of the theorem and of its recomputed leaves at random values and rejects the artifact on a mismatch. On a kernel or oracle error: when the stored certificate is an induction certificate of the latest \azx!induct!, search for a proof of that pair with \py!prove! and check it (as a restricted proof when the induct was restricted); on success print \code!kernel: REASON; re-derived a re-checkable proof by search! and continue with that theorem. Failing that, try the symbolic-sum normalizer on the artifact's pair; on success print \code!kernel: REASON; proved by the normal form of symbolic sums instead!, store the symbolic proof as the certificate, and continue as in step 3. Failing that, fail with \code!kernel: rejected: REASON!.
 \item For \code!lean! with a mixed side, try the normalizer on the doubled sides; on success print \code!lean: the doubled diagrams' equality, which is the CPMs' (docs/manual, Mixed States)! and continue as in step 3.
 \item Print \code!kernel: theorem LEFT = RIGHT[ STATEMENT]! and \code!  N inferences[ (K subst)]; rules: R1, R2, ...! (the axioms used, first occurrence order, or \code!none!), then \code!  assumes A! per assumption.
 \item For \code!lean!: export the theorem with the Dirac lines as descriptions and print the kind of export: \code!lean: tensor-network semantics, the normal form computed by the Lean kernel! (a normalizer proof), \code!lean: opaque diagrams, every step an axiom but N symbolic contractions proved over networks!, \code!lean: tensor-network semantics, every step proved! or \code!..., K unproved step(s)!, with \code!, the diagrams' scalars not compared! when the header says so, or \code!lean: opaque diagrams, every step an axiom!; then the encoding-level line when the export is not diagram-level, the unlinked line when the header marks it, and \code!lean: conditional on CONSTRAINTS! when the header assumes dimension constraints.
-\item Write the source to \code!FILE! and print \code!lean: wrote FILE! (an \py!OSError! raises \code!cannot write FILE: REASON!), or print the source.
+\item Add an \lean!import! line above \lean!import ArchytasZX! for each module outside \texttt{ArchytasZX.Light} whose names the source uses (\cref{sec:lean-export-imports}). Write the source to \code!FILE! and print \code!lean: wrote FILE! (an \py!OSError! raises \code!cannot write FILE: REASON!), or print the source.
 \end{enumerate}
-An export is \term{diagram-level} (\py!kernel.diagram_level!) when it is opaque (no \code!import ArchytasZX!, or the namespace \code!ArchytasZX.Opaque!) or when the statement of its last \code!theorem! or \code!lemma! mentions \code!DEqual! (or a name starting \code!DEqual!); an \code!Equal! of \code!.toNet! networks does not count. The \term{encoding-level line} (\py!kernel.ENCODING_ONLY_LINE!) reads \code!lean: encoding-level only: the final theorem is about the exporter's encoding (network, path sum or symbolic form), not a DEqual theorem over the diagrams!. The \term{unlinked line} reads \code!lean: uncertified for the original claim: the theorem is about the restricted diagrams; its link to the original diagrams is not proved!. \code!LEFT! and \code!RIGHT! are ASCII Dirac lines without catalog names. The outcome's payload is the theorem, symbolic proof, or refutation.
+An export is \term{diagram-level} (\py!kernel.diagram_level!) when it is opaque (no \code!import ArchytasZX!, or the namespace \code!ArchytasZX.Opaque!) or when the statement of its last \code!theorem! or \code!lemma! mentions \code!DEqual! (or a name starting \code!DEqual!); an \code!Equal! of \code!.toNet! networks does not count. The \term{encoding-level line} (\py!kernel.ENCODING_ONLY_LINE!) reads \code!lean: encoding-level only: the final theorem is about the exporter's encoding (network, path sum or symbolic form), not a DEqual theorem over the diagrams!. The \term{channel line} reads \code!the equality of both sides as channels (of their doubled diagrams), a global phase left out!; it follows the statement whenever the theorem is about the doubled diagrams, and stands in the header of the Lean file. The \term{unlinked line} reads \code!lean: uncertified for the original claim: the theorem is about the restricted diagrams; its link to the original diagrams is not proved!. \code!LEFT! and \code!RIGHT! are ASCII Dirac lines without catalog names. The outcome's payload is the theorem, symbolic proof, or refutation.
 \end{algorithm}
 
 \subsection{Proof text}\label{sec:language-proof-text}
@@ -1197,7 +1223,8 @@ names
 \azx!help! prints every usage line of \py!HELP!, sorted by command, then \code!aliases: cert = certificate, list-rules = rules, normalise = normalize, save = name! and \code!any other line is load <line>!. \azx!help CMD! prints the usage line of one command or alias; an unknown word raises \code!no command 'W'; help lists them!. The usage lines are:
 \begin{lstlisting}[style=grammar]
 load SOURCE|@NAME -- read a diagram (Dirac, DSL or listing); any non-command line is load
-show [derivation|start|scalable|certificate|@NAME|SOURCE] -- show a state
+show [derivation|start|scalable|certificate|text [@NAME|SOURCE]|@NAME|SOURCE] -- show a
+  state, or a diagram as DSL text
 double [@NAME|SOURCE] -- the doubled pure diagram of a mixed one (the current diagram by default)
 purify [@NAME|SOURCE] -- the purification of a mixed diagram, its environment outputs named
 rules [RULE] -- rule names, or one rule's quantifiers, side conditions, dimension guards and
@@ -1205,8 +1232,8 @@ rules [RULE] -- rule names, or one rule's quantifiers, side conditions, dimensio
 match [RULE] -- matches in the current diagram, all rules when none
 apply RULE [at INT | at nI, nJ] [with NAME = VALUE, ...] -- rewrite the current diagram at a
   match, a template rule's free values set
-check [NAME=VALUE ...] [against TARGET] -- oracle check of start vs current (or current vs
-  TARGET) at the sample grid, supplied values overriding
+check [NAME=VALUE ...] [against TARGET] -- numeric check of start vs current (or current vs
+  TARGET) at the sample grid, supplied values overriding; not a proof
 normalize -- reduce the current diagram to normal form
 decide [against] [TARGET] [[only] for CLAUSE, ...] -- decide equality of start vs current
   (or current vs TARGET), restricted to the clauses when given

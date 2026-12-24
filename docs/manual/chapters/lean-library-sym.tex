@@ -1545,7 +1545,7 @@ From \lean|carry7_ok| through \lean|carry16_ok|, \lean|carryFac_ok|, \lean|rcSte
 \file{SymDig.lean} (imports \file{SymCarry}, \file{Cyclo}) lets an index polynomial carry dimension symbols: the index variable \lean|dvar i| $=\mathrm{DV0}+i$, $\mathrm{DV0}=3{,}000{,}000$, holds the value of dimension symbol $i$, and \lean|unitD i| is the dimension monomial $d_i$. \lean|DimsOK dv ν| holds when $\nu(\mathrm{dvar}\,i)=dv(i)$ for every $i$; \lean|withDims dv ν| is $\nu$ below $\mathrm{DV0}$ and the symbols from $\mathrm{DV0}$ on (\lean|withDims_ok|). \lean|sumsOK R s| requires the summed variables of $s$ distinct, below $\mathrm{DV0}$, and none a label of $R$.
 
 \begin{definition}[Steps on a term]\label{def:lean-sym-dgop}
-\lean|DgOp| has fourteen steps; each returns \lean|none| when its condition fails.
+\lean|DgOp| has fifteen steps; each returns \lean|none| when its condition fails.
 \begin{itemize}
 \item \lean|pin p j| (\lean|opPin|): sum $p$ is $(x,D)$ and delta $j$ has modulus $D$, $D$'s coefficient nonzero, and polynomial $s\,x+b$ with $s=\pm1$ and $\mathrm{pinVal}(s,b)$ a single variable $y\ne x$ whose range in $R$ or the sums is $D$: the sum is removed and $x$ is substituted by $y$ in every delta and phase.
 \item \lean|comb j k c| (\lean|opComb|): deltas $j\ne k$ of one modulus: delta $j$ becomes $f_j+c\,f_k$.
@@ -1561,8 +1561,9 @@ From \lean|carry7_ok| through \lean|carry16_ok|, \lean|carryFac_ok|, \lean|rcSte
 \item \lean|dsub j u| (\lean|opDsub|): delta $j$ is a parity delta as in \lean|par|, linear in the variable $u$ of range $2$: $u$ is substituted by the parity polynomial everywhere, and the delta itself is put in front.
 \item \lean|csplit j q| (\lean|opCsplit|): delta $j$ is $[M\mid P]$ with $M$ constant and even, the bounds of $q$ over the ranges lie strictly between $-2$ and $2$ (\lean|sBnd|) and every coefficient of $P-q$ is even: it becomes $[2\mid q]$ and $[M/2\mid(P-q)/2]$ is appended.
 \item \lean|prod1 j| (\lean|opProd1|): delta $j$ is $[2\mid c\pm y_1\cdots y_n]$, $c$ odd, $n\ge2$, every $y_i$ of range $2$: it is replaced by $[2\mid y_i-1]$ for each $i$.
+\item \lean|rad s m| (\lean|opRad|): when the constant square roots of the coefficient multiply to $s^2m$, they become $s\sqrt m$.
 \end{itemize}
-\lean|KeepsD ρ R t t'| holds when $t'$ and $t$ have one value at every $\nu$ with \lean|DimsOK| and the labels of $R$ in range (\lean|InR|); \lean|opPin_ok|, \lean|opComb_ok|, \lean|opMerge_ok|, \lean|opPchar_ok|, \lean|opSplit_ok|, \lean|opImpl_ok|, \lean|opPar_ok|, \lean|opBpin_ok|, \lean|opIdem_ok|, \lean|opLower_ok|, \lean|opRaise_ok|, \lean|opDsub_ok|, \lean|opCsplit_ok|, \lean|opProd1_ok|, and \lean|dgOp_ok| prove it for each step.
+\lean|KeepsD ρ R t t'| holds when $t'$ and $t$ have one value at every $\nu$ with \lean|DimsOK| and the labels of $R$ in range (\lean|InR|); \lean|opPin_ok|, \lean|opComb_ok|, \lean|opMerge_ok|, \lean|opPchar_ok|, \lean|opSplit_ok|, \lean|opImpl_ok|, \lean|opPar_ok|, \lean|opBpin_ok|, \lean|opIdem_ok|, \lean|opLower_ok|, \lean|opRaise_ok|, \lean|opDsub_ok|, \lean|opCsplit_ok|, \lean|opProd1_ok|, \lean|opRad_ok|, and \lean|dgOp_ok| prove it for each step.
 
 A \lean|DgStep| is one of:
 \begin{itemize}
@@ -1579,9 +1580,9 @@ A \lean|DgStep| is one of:
 A step certificate \lean|DgCert| is $(R,\mathit{steps})$. \lean|dgOK fl dc e| holds when every variable of $e$ is below $\mathrm{DV0}$ and \lean|dgRun fl R steps e| is the empty expression; \lean|dgOK_zero| gives value $0$ for $\nu$ with $R$ in range, and \lean|dgOK_of| gives \lean|dgOK| from a run to the empty expression. \lean|labOKD labs IX dt bnd R| requires every label of $R$ below $\mathrm{DV0}$, a boundary label, with dimension index in $IX$ and dimension monomial its range. \lean|symCheckD dc fl dt pt rl labs IX N0 N1 S0 S1| checks equal boundaries up to order, \lean|labOKD|, \lean|netChk| of both, constant scalars, the \lean|trNet| translations, \lean|exMulOK| of both products, and \lean|dgOK| of $S_0e_0-S_1e_1$. \lean|equal_symD|: under the hypotheses of \cref{thm:lean-sym-hint}, \lean|symCheckD ... = true| gives \lean|Equal E s0 N0 s1 N1|. \lean|equal_symSD| is \lean|equal_symS| with \lean|dgOK| of the unnormalized difference and \lean|labOKD| in place of the final normalizer's check.
 \end{theorem}
 
-\section{Phase-Free Networks by Linear Forms (\texttt{SymLin}, \texttt{LinTab})}\label{sec:lean-sym-lin}
+\section{Phase-Free Networks by Linear Forms (\texttt{SymLin}, \texttt{LinTab}, \texttt{Detach})}\label{sec:lean-sym-lin}
 
-\file{SymLin.lean} (namespace \lean|SymLin|; imports \file{DiagramBridge}, \file{SymNorm}, \file{Weights}) evaluates a network of phase-free Z and X spiders and Fourier boxes over one dimension $d$ from a certificate of linear equations, for every $d>0$ at once. Such a network is a sum of characters over the solutions of linear equations modulo $d$.
+\file{SymLin.lean} (namespace \lean|SymLin|; imports \file{DiagramBridge}, \file{KRec}, \file{SymNorm}, \file{Weights}) evaluates a network of phase-free Z and X spiders and Fourier boxes over one dimension $d$ from a certificate of linear equations, for every $d>0$ at once. Such a network is a sum of characters over the solutions of linear equations modulo $d$.
 
 \begin{definition}[Linear forms]\label{def:lean-sym-LF}
 \lean|LF| is a list of pairs (label, integer), with value $\mathrm{lv}(\nu,f)=\sum_{(x,c)\in f}c\,\nu(x)$. \lean|subst V r| replaces each label $x$ of the row $r$ by its form $V(x)$ and merges by label, \lean|eqF| compares two forms, and \lean|zeroB V r| says that $r$ vanishes under $V$. The rows of a Z spider are the differences of its first leg and each other one (\lean|rowsZ|); the row of an X spider is the sum of its outputs minus its inputs (\lean|rowX|).
@@ -1590,7 +1591,7 @@ A step certificate \lean|DgCert| is $(R,\mathit{steps})$. \lean|dgOK fl dc e| ho
 \begin{definition}[Certificate]\label{def:lean-sym-lincert}
 \lean|Cert| holds the nodes, the boundary labels $0,\dots,n_b-1$, the summed labels $\mathit{off},\dots,\mathit{off}+W-1$, and per label its kind (free or solved, of type x or z), its rank, the node that defines it and its form $V$ over the free labels; per free z-label a second rank, the row that defines it, and its form $C$ over the boundary; and per free x-label $u$ the Fourier boxes that read it with coefficients (\lean|tu|) and its row $R_u$. \lean|Cert.OK c N| states that the nodes and labels are those of $N$ and that these checks hold:
 \begin{itemize}
-\item \lean|nodeB|, per node: no phase, legs of one type at a spider and of two types at a Fourier box, and its rows vanish under $V$;
+\item \lean|nodeB|, per node: no phase, legs of one type at a spider and of two types at a Fourier box, and its rows vanish under $V$: the legs of a Z spider have one form, and the forms of an X spider's outputs and inputs have one sum;
 \item \lean|labB|, per summed label: a free label is its own form, and a solved one occurs with coefficient $\pm1$ in a row of its defining node whose other labels have lower rank; for a free x-label, $R_u$ is the combination of its Fourier boxes' z-ends and vanishes under $C$ (\lean|uB|); a free z-label is defined by its row in the same way in the second rank (\lean|zB|);
 \item \lean|bndB|, per boundary label: free of type z, and either its own form under $C$ or defined by a row;
 \item the number of coefficients read at the Fourier boxes equals the number listed at the free x-labels (\lean|cA|, \lean|cB|).
@@ -1603,10 +1604,14 @@ A step certificate \lean|DgCert| is $(R,\mathit{steps})$. \lean|dgOK fl dc e| ho
 \[
 \sqrt d^{\,P}\,\bigl(1/\sqrt d\bigr)^{Q}\,d^{\,|U|}\quad\text{if }\sigma(l)\equiv\mathrm{lv}(\sigma,C_l)\pmod d\text{ for every }l<n_b,\text{ and }0\text{ otherwise},
 \]
-with $P$ twice the number of X spiders, $Q$ the number of Fourier boxes plus the legs of the X spiders, and $U$ the free x-labels. \lean|equal_lin|: two certified networks with equal boundary forms, and scalars $\sqrt d^{\,a_0}$ and $\sqrt d^{\,a_1}$ with $a_0+P_0+2|U_0|+Q_1=a_1+P_1+2|U_1|+Q_0$, are \lean|Equal|. \lean|rt_pow_two| writes a scalar $d^k$ as $\sqrt d^{\,2k}$.
+with $P$ twice the number of X spiders, $Q$ the number of Fourier boxes plus the legs of the X spiders, and $U$ the free x-labels. \lean|equal_lin|: two certified networks with equal boundary forms, and scalars $\sqrt d^{\,a_0}$ and $\sqrt d^{\,a_1}$ with $a_0+P_0+2|U_0|+Q_1=a_1+P_1+2|U_1|+Q_0$, are \lean|Equal|. \lean|rt_pow_two| writes a scalar $d^k$ as $\sqrt d^{\,2k}$. \lean|equal_lin_div| allows negative powers of $\sqrt d$: both scalars are multiplied by $d^b$ first.
 \end{theorem}
 
-\file{LinTab.lean} (imports \file{SymLin} and \file{BridgeChunk}) stores a certificate as binary tries (\lean|Tr|) on the bits of the labels. The commands \lean|lin_labs|, \lean|lin_free| and \lean|lin_rows| define the tables of labels, free z-labels and free x-labels from packed numbers, \lean|lin_net| the table of a network's nodes (position, kind, leg counts and legs, with dimension and phase index $0$), and \lean|mkCert| makes the \lean|Cert|. The commands are not trusted: a wrong table fails \lean|Cert.OK|. The exporter is \module{archytaszx.semantics.lean_lin} (\cref{alg:lean-export-lin}).
+\paragraph{Forms modulo $d$.} The field \lean|Cert.md| is $0$ for exact forms, or a modulus: \lean|equal_linM| is \lean|equal_lin| for a dimension $d$ that divides it, with the rows and the boundary forms compared modulo \lean|md|. With the flag \lean|cf| the label forms hold modulo \lean|md| too, and the tables \lean|c1| and \lean|c2| let several spiders or rows fix one label together: they give a label's part over the combined labels, and for a combined label the combination of rows that determines it.
+
+\paragraph{Tied boundary labels.} The checks need every boundary label free. \file{Detach.lean} (imports \file{SymLin}) covers the other case. \lean|detach n p N| joins each boundary label of $N$ to a new one through two Fourier boxes, and its value at $\sigma$ is the value of $N$ at $-\sigma$ modulo $d$ (\lean|eval_detach|). \lean|Equal.of_detach| and \lean|equal_back| turn an equality of two such networks into the equality of the networks themselves.
+
+\file{LinTab.lean} (imports \file{SymLin} and \file{BridgeChunk}) stores a certificate as binary tries (\lean|Tr|) on the bits of the labels. The commands \lean|lin_labs|, \lean|lin_free| and \lean|lin_rows| define the tables of labels, free z-labels and free x-labels from packed numbers, \lean|lin_net| the table of a network's nodes (position, kind, leg counts and legs, with dimension and phase index $0$), and \lean|mkCert| makes the \lean|Cert| (\lean|mkCertM| with a modulus, \lean|mkCertC| with combined labels, whose tables \lean|lin_comb| writes). A lookup is one application of the recursor of \lean|Tr|. \file{KRec.lean} (imports \file{Net}) holds the Boolean and list functions used by these checks and by \file{BridgeChunk}, each written with one recursor, so that the kernel evaluates a step by one rule, and each proved equal to the library function. The commands are not trusted: a wrong table fails \lean|Cert.OK|. The exporter is \module{archytaszx.semantics.lean_lin} (\cref{alg:lean-export-lin}).
 
 \section{Python Mirrors of the Symbolic Checkers}\label{sec:lean-sym-py-sym}
 

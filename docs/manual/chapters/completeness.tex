@@ -1377,7 +1377,7 @@ with $\mathit{value}=e^{2\pi i t}$:
 \begin{enumerate}
 \item If the expression is \py!exp(x)! and $x/(2\pi i)$ simplifies to a real number $t$, return $t$.
 \item If $|\mathit{value}|-1$ does not simplify to $0$, raise \code!"{value} is not a unit complex number"!.
-\item Let $t$ be \py!nsimplify(arg(value) / (2*pi))!; if $t$ is not rational, raise
+\item Let $t$ be \py!exact(arg(value) / (2*pi))! (\cref{def:algebra-exact}); if $t$ is not rational, raise
   \code!"{value} is not a rational root of unity"!.
 \item If $e^{2\pi i t}-\mathit{value}$ does not simplify to $0$, raise
   \code!"{value} is not e^(2 pi i {t})"!; otherwise return $t$.

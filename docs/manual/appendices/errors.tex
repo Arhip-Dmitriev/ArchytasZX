@@ -72,6 +72,9 @@ Class (base classes) & Meaning \\
 \texttt{ValidateError}\newline\hspace*{1em}{\footnotesize(\texttt{Exception})} & Base of \texttt{ValidationFailedError}; not raised itself. \\
 \texttt{ValidationFailedError}\newline\hspace*{1em}{\footnotesize(\texttt{ValidateError})} & Raised in \texttt{validate.\allowbreak{}validate\_\allowbreak{}or\_\allowbreak{}raise}. \\
 \midrule
+\multicolumn{2}{@{}l}{\module{archytaszx.repl.blocktext}}\\*
+\texttt{BlockTextError}\newline\hspace*{1em}{\footnotesize(\texttt{Exception})} & Raised in \texttt{blocktext.\allowbreak{}text} for a diagram that the text syntax cannot state; \texttt{azx.\allowbreak{}text} raises it, and \azx!show text! turns it into a \texttt{CommandDomainError}. \\
+\midrule
 \multicolumn{2}{@{}l}{\module{archytaszx.repl.commands}}\\*
 \texttt{CommandError}\newline\hspace*{1em}{\footnotesize(\texttt{Exception})} & Base of \texttt{CommandDomainError}, \texttt{CommandGrammarError}; not raised itself. \\
 \texttt{CommandGrammarError}\newline\hspace*{1em}{\footnotesize(\texttt{CommandError})} & Raised in \texttt{commands.\allowbreak{}Text.\allowbreak{}\_\allowbreak{}\_\allowbreak{}post\_\allowbreak{}init\_\allowbreak{}\_\allowbreak{}}, \texttt{commands.\allowbreak{}Outcome.\allowbreak{}\_\allowbreak{}\_\allowbreak{}post\_\allowbreak{}init\_\allowbreak{}\_\allowbreak{}}, \texttt{commands.\allowbreak{}ErrorDetail.\allowbreak{}\_\allowbreak{}\_\allowbreak{}post\_\allowbreak{}init\_\allowbreak{}\_\allowbreak{}}, \texttt{commands.\allowbreak{}\_\allowbreak{}resolve}, \texttt{commands.\allowbreak{}\_\allowbreak{}value}, \texttt{commands.\allowbreak{}\_\allowbreak{}split\_\allowbreak{}against}, and 20 more. \\
@@ -175,7 +178,12 @@ Class (base classes) & Meaning \\
 \texttt{LinkedUnsupported}\newline\hspace*{1em}{\footnotesize(\texttt{Exception})} & Raised in \texttt{lean\_\allowbreak{}linked.\allowbreak{}\_\allowbreak{}readings}, \texttt{lean\_\allowbreak{}linked.\allowbreak{}\_\allowbreak{}end\_\allowbreak{}dim}, \texttt{lean\_\allowbreak{}linked.\allowbreak{}linked}, \texttt{lean\_\allowbreak{}linked.\allowbreak{}\_\allowbreak{}held}, \texttt{lean\_\allowbreak{}split.\allowbreak{}\_\allowbreak{}xlinked}. \\
 \midrule
 \multicolumn{2}{@{}l}{\module{archytaszx.semantics.lean_net}}\\*
-\texttt{NetUnsupported}\newline\hspace*{1em}{\footnotesize(\texttt{Exception})} & Base of \texttt{RecheckFailed}; raised in \texttt{decide.\allowbreak{}lean\_\allowbreak{}refutation}, \texttt{lean\_\allowbreak{}copyphase.\allowbreak{}gadget}, \texttt{lean\_\allowbreak{}copyphase.\allowbreak{}\_\allowbreak{}parse}, \texttt{lean\_\allowbreak{}copyphase.\allowbreak{}\_\allowbreak{}undo}, \texttt{lean\_\allowbreak{}copyphase.\allowbreak{}export\_\allowbreak{}copy\_\allowbreak{}phase}, \texttt{lean\_\allowbreak{}famlink.\allowbreak{}Linked.\allowbreak{}\_\allowbreak{}\_\allowbreak{}init\_\allowbreak{}\_\allowbreak{}}, and 115 more. \\
+\texttt{NetUnsupported}\newline\hspace*{1em}{\footnotesize(\texttt{Exception})} & Base of \texttt{Expansion}, \texttt{NetTooLarge}, \texttt{RecheckFailed}; raised in \texttt{decide.\allowbreak{}lean\_\allowbreak{}refutation}, \texttt{lean\_\allowbreak{}copyphase.\allowbreak{}gadget}, \texttt{lean\_\allowbreak{}copyphase.\allowbreak{}\_\allowbreak{}parse}, \texttt{lean\_\allowbreak{}copyphase.\allowbreak{}\_\allowbreak{}undo}, \texttt{lean\_\allowbreak{}copyphase.\allowbreak{}export\_\allowbreak{}copy\_\allowbreak{}phase}, \texttt{lean\_\allowbreak{}famlink.\allowbreak{}Linked.\allowbreak{}\_\allowbreak{}\_\allowbreak{}init\_\allowbreak{}\_\allowbreak{}}, and 115 more. \\
+\midrule
+\multicolumn{2}{@{}l}{\module{archytaszx.semantics.lean_sym}}\\*
+\texttt{Expansion}\newline\hspace*{1em}{\footnotesize(\texttt{NetUnsupported})} & Raised by the compact check of \texttt{lean\_\allowbreak{}sym.\allowbreak{}export\_\allowbreak{}symbolic} with \py!brief!, past \py!NORM_TERMS! terms (\cref{sec:lean-export-sym-export}). \\
+\multicolumn{2}{@{}l}{\module{archytaszx.semantics.lean_net}}\\*
+\texttt{NetTooLarge}\newline\hspace*{1em}{\footnotesize(\texttt{NetUnsupported})} & Raised by \texttt{lean\_\allowbreak{}sym.\allowbreak{}export\_\allowbreak{}symbolic} when the stated sums hold more factors than \py!factors!. \\
 \midrule
 \multicolumn{2}{@{}l}{\module{archytaszx.semantics.lean_restrict}}\\*
 \texttt{RestrictUnsupported}\newline\hspace*{1em}{\footnotesize(\texttt{Exception})} & Raised in \texttt{lean\_\allowbreak{}restrict.\allowbreak{}\_\allowbreak{}group}, \texttt{lean\_\allowbreak{}restrict.\allowbreak{}\_\allowbreak{}binders}, \texttt{lean\_\allowbreak{}restrict.\allowbreak{}\_\allowbreak{}split\_\allowbreak{}proof}, \texttt{lean\_\allowbreak{}restrict.\allowbreak{}\_\allowbreak{}final}, \texttt{lean\_\allowbreak{}restrict.\allowbreak{}shift\_\allowbreak{}corollary}, \texttt{lean\_\allowbreak{}restrict.\allowbreak{}\_\allowbreak{}step\_\allowbreak{}binders}. \\
@@ -217,6 +225,8 @@ Class & Base class & Meaning \\
 \texttt{archytaszx.\allowbreak{}rewrite.\allowbreak{}tactics.\allowbreak{}\_\allowbreak{}Limit} & \texttt{Exception} & Raised in \texttt{tactics.\allowbreak{}\_\allowbreak{}Search.\allowbreak{}\_\allowbreak{}expand\_\allowbreak{}moves}. \\
 \texttt{archytaszx.\allowbreak{}semantics.\allowbreak{}interop.\allowbreak{}\_\allowbreak{}OneSided} & \texttt{Exception} & Raised in \texttt{interop.\allowbreak{}\_\allowbreak{}oracle\_\allowbreak{}mismatch}. \\
 \texttt{archytaszx.\allowbreak{}semantics.\allowbreak{}lean\_\allowbreak{}pathsum.\allowbreak{}\_\allowbreak{}LiftRaises} & \texttt{PathSum\-Unsupported} & Raised in \texttt{lean\_\allowbreak{}pathsum.\allowbreak{}\_\allowbreak{}plan}. \\
+\texttt{archytaszx.\allowbreak{}semantics.\allowbreak{}decision\_\allowbreak{}check.\allowbreak{}\_\allowbreak{}NoValues} & \texttt{Exception} & No assignment meets the assumptions of a claim; the residue check is not run. \\
+\texttt{archytaszx.\allowbreak{}semantics.\allowbreak{}residue\_\allowbreak{}check.\allowbreak{}\_\allowbreak{}NotRun} & \texttt{Exception} & A diagram the residue check does not cover, or one past its limits; the check is not run. \\
 \texttt{archytaszx.\allowbreak{}semantics.\allowbreak{}prove.\allowbreak{}\_\allowbreak{}Stopped} & \texttt{BaseException} & Raised in \texttt{prove.\allowbreak{}\_\allowbreak{}restricted\_\allowbreak{}exhaustive}. \\
 \bottomrule
 \end{xltabular}

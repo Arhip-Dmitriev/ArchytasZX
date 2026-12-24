@@ -1451,7 +1451,9 @@ a list under \code{records}, and has the fingerprint of \code{cfg}, else \code{N
 The first 16 hexadecimal digits of SHA-256 over: the JSON (sorted keys) of the \code{subjects}
 and \code{false_set} sections; then, for every \file{*.py} of the catalogue directory (sorted,
 helpers included), its name and bytes; then the bytes of \file{ir.py}, \file{translate.py},
-\file{breaks.py}, \file{subject.py}. A stored false set is used only under its own fingerprint.
+\file{breaks.py}, \file{subject.py}. A stored false set is used only under its own fingerprint:
+\code{aggregate} and \code{anc} stop on another one with
+\code{benchmarks: false set PATH has fingerprint OLD, config needs KEY}.
 \end{definition}
 
 \subsection{The differs table}
@@ -2047,7 +2049,7 @@ limit.load\_size & The engine's parser refused a load line by a size bound (a po
 engine.exception & An exception in an ArchytasZX stage.\\
 lean.rejected & Lean did not accept the exported file.\\
 lean.crash & Lean died of \code{SIGABRT} before a verdict on the exported file.\\
-lean.off\_point & A point claim's Lean refutation is not pinned at the claimed point.\\
+lean.off\_point & The Lean refutation is not at the claimed point or in the claimed domain.\\
 harness.prepare & An exception while preparing a rival's input.\\
 harness.spec\_bound & The engine's loader refused a rival's specification script.\\
 harness.driver & An exception in the harness's own driver code.\\
@@ -2233,7 +2235,9 @@ The allocation-failure texts are \code{out of memory}, \code{Heap exhausted}, \c
 A verdict outcome has stage \code{decide}: \code{unknown} has cause \code{unknown.} plus the last
 rung code (\code{none} when there is none) and the reason as message; the others
 \code{verdict.<verdict>} with the method as message. The exception is an \code{unequal} verdict on
-a point claim whose \code{lean_point} is \code{None} or names another $n$ or $d$ than the run's: the
+a point claim whose \code{lean_point} is \code{None} or names another $n$ or $d$ than the run's, or
+on a claim whose refutation is at an $n$ or $d$ that the run left symbolic and the subject's domain
+excludes (\py!outcomes.outside_domain!): the
 outcome is \code{uncertified} (from \code{ok}) or \code{wrong (uncertified)}, the stage
 \code{lean_export}, the cause \code{lean.off_point}. Otherwise take the first engine stage whose
 status is neither \code{ok} nor \code{not_run} (none: \code{error}, \code{engine.exception}). A
@@ -2309,7 +2313,8 @@ JSON text; an empty table is an empty file.
 \begin{algorithm}[\texttt{aggregate.main}]
 \begin{enumerate}
 \item Read the log index of the hash; keep the records whose \code{source} equals today's source
-  digest of their instance (\py!current!: edited or removed subjects drop out).
+  digest of their instance (\py!current!: edited or removed subjects drop out), and print
+  \code{aggregate: K false records dropped: source hash differs from the current one}.
 \item \py!upgrade! each ArchytasZX record logged before certified verdicts (no
   \code{certified} field): \code{equal} with a rejected kernel becomes
   \code{equal_uncertified}; \code{unknown} whose reason contains \code{not reported unequal:}

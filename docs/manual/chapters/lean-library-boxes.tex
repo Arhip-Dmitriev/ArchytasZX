@@ -1161,7 +1161,11 @@ theorem ends_equal (E : Env) (W : ℕ) (cut tl : List ℕ) (dz : ℕ) (bO : Net)
       (t * ∏ i ∈ range k, b i) (endsNet W cut tl dz bX cX k)
 \end{lstlisting}
 \end{theorem}
-\noindent \Cref{thm:boxes-chain-equal} at $k$, joined with the closing identities by \lbx!Equal.join! (two equal networks stay equal when joined with the same nodes over the same summed labels); \lbx!mem_endLinks!, \lbx!chain_int_low! and \lbx!ends_off! give the disjointness. \lbx!Equal.dropLink! removes an identity between two summed labels $a$, $b$ of its dimension and reads $a$ as $b$ in the rest; \lbx!Equal.close! carries an equation along two unit-scalar equations. The exporter uses \lbx!Equal.dropLink! to compare the two-ended network with the instantiated diagram, where the last copy is wired to the base directly.
+\noindent \Cref{thm:boxes-chain-equal} at $k$, joined with the closing identities by \lbx!Equal.join! (two equal networks stay equal when joined with the same nodes over the same summed labels); \lbx!mem_endLinks!, \lbx!chain_int_low! and \lbx!ends_off! give the disjointness. \lbx!Equal.dropLink! removes an identity between two summed labels $a$, $b$ of its dimension and reads $a$ as $b$ in the rest; \lbx!Equal.close! carries an equation along two unit-scalar equations. The exporter uses \lbx!Equal.dropLink! to compare the two-ended network with the instantiated diagram, where the last copy is wired to the base directly. \lbx!Equal.dropSpider! removes a phaseless one-input, one-output Z spider between a summed label and a boundary label in the same way; it is used for a chain whose first or last link is on the open boundary.
+
+\subsection{Instances as diagrams}\label{sec:boxes-chaindiag}
+
+\file{ChainDiag.lean} (imports \file{BridgeChunk}, \file{ChainInduct}, \file{EqualLabs}) carries the equation of two chain networks at one copy count to the engine's diagrams. \lbx!DBridge.TreeBr! lists the checks that a diagram $D$ is the network $C$ with its labels read through a search tree $t$: the boundary and wires of $D$ packed, its node ids distinct, its nodes those of $C$ in order with each leg at its label's value, the summed labels at consecutive numbers, the boundary labels at distinct slots, and as many keys in $t$ as labels. \lbx!DBridge.chain_diagrams! gives \lbx!DEqual! of two diagrams from \lbx!Equal! of their networks and these checks.
 
 \subsection{A chain of spiders as one spider}\label{sec:boxes-chainfan}
 
@@ -1512,6 +1516,12 @@ with summed labels $o,\ldots,o+k$ and boundary $[0,\ldots,2k+1]$; the label lemm
 \item \lbx!val_z11!: under \lbx!hφ! a one-output, one-input Z spider on phase row $0$ has the identity's value, so \lbx!chain_z_i! replaces the $Z$ steps by identities (through \lbx!Equal.of_prod!: equal summed labels, equal boundary, and equal node products give \lbx!Equal E 1 N 1 M!). \lbx!chain_drop! removes the last identity step (\lbx!Equal.dropIdentity!), \lbx!chain_collapse! all $m$ of them, and \lbx!chain_netR! identifies \lbx!chainN o k .I 0! with \lbx!netR k!; \lbx!chain_equal_goal! composes the three.
 \end{itemize}
 
+\subsection{Chain boxes with links on the boundary}\label{sec:boxes-chainopen}
+
+\lbx!expandChain! wires a link between ports with partners and has no meaning for a link port on the boundary. \file{ChainOpen.lean} (imports \file{ChainEnds}, \file{ChainNode}, \file{FamDEqual}) defines the expansion for this case. \lbx!hold! puts a phaseless Z($1\to1$) in front of each link port on the boundary, \lbx!dropEnd! takes such a spider away again and gives its slot to the port at its other leg, and \lbx!D.expandOpen c n! expands the held diagram at $n$ copies and drops every held spider. A spider with both legs on the boundary stays, as it does at $0$ copies.
+
+\lbx!dropEnds_toNet!: the diagram before and after the drops has equal networks. \lbx!DEqual_of_heldNet! turns the equality of two held expansions' networks into \lbx!DEqual! of the two \lbx!expandOpen!. \lbx!ChainNode.cyclic_every_diagrams! is \cref{thm:boxes-cyclic-every} in this form: \lbx!DEqual E 1 (L.expandOpen cL k) 1 (DR.expand (ksOf [k]))!, where \lbx!L! is \lbx!DL! without its two identities.
+
 \section{Copy-Indexed Phases Through Pinned Gadgets}\label{sec:boxes-copyphase}
 
 A linked diagram (\lbx!LDiagram!, \cref{ch:lean-sym}) whose \lbx!cph! entry $(x,y,a,b)$ makes the phase of node $x$ read its copy index has the phase index $\mathrm{Nat.pair}(x.\mathit{ph},u)$ at copy $t$, where $u=t_{\mathrm{depth}(y,x)}+a\cdot k_b$ (\lbx!phAt!). Two modules replace that reading by a phaseless node with one more input pinned to a boundary leg.
@@ -1562,6 +1572,10 @@ G.evalD E ks ρ = (rt (E.dimv x.dim))⁻¹ ^ size ks (L.base.nodeChain x.id) * L
 \begin{theorem}[Linked equality from gadget equality]\label{thm:boxes-evalL-eq-of-gad}
 \lbx!evalL_eq_of_gad! takes two gadgets $G_1,G_2$ of $L_1,L_2$ with one zero phase row $z$, both passing \lbx!FamOK F o!, with equal boundary data, positive family dimensions, the same node chain, dimension, and \lbx!rdOf! at $x_1,x_2$, the same base boundary data, an environment $E'$ that agrees with \lbx!F.env ks! as in \cref{thm:boxes-evalL-gad} at both, and \lbx!Equal (F.env ks) s₁ (G₁.toNetB o₁) s₂ (G₂.toNetB o₂)!. It concludes \lbx!s₁ * L₁.evalL E' ks σ = s₂ * L₂.evalL E' ks σ! for every $\sigma$ in range: the gadget slot reads $\mathrm{rdU}(t)\bmod d_x$, \lbx!evalD_eq_of_checks! applies, and the common factor $(1/\sqrt{d_x})^{\mathrm{size}}$ cancels.
 \end{theorem}
+
+\lbx!LDiagram.DEqualL E ks s₀ L₀ s₁ L₁! states this conclusion for two linked diagrams: equal boundary data, and equal scaled values at every slot assignment in range.
+
+\file{PhaseReads.lean} (imports \file{CopyBridge}) proves \lbx!Equal.of_phases!: an equality of two networks in an environment that keeps only the phase vectors their nodes read holds in the full environment.
 
 \section{Pair Boxes}\label{sec:boxes-pair}
 

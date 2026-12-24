@@ -402,7 +402,7 @@ The matplotlib views show drawings and formulas as inline images on terminals th
 
 \section{Environment}\label{sec:shell-env}
 
-The shell reads these environment variables: \texttt{NO\_COLOR} (a nonempty value turns color off), \texttt{XDG\_CONFIG\_HOME} (the configuration directory), \texttt{ARCHYTASZX\_\allowbreak{}IMAGES}, \texttt{ARCHYTASZX\_\allowbreak{}IMAGE\_\allowbreak{}THEME}, \texttt{ARCHYTASZX\_\allowbreak{}IMAGE\_\allowbreak{}FG}, \texttt{COLORFGBG}, \texttt{TERM}, \texttt{TERM\_PROGRAM}, \texttt{KITTY\_WINDOW\_ID}, and \texttt{LC\_TERMINAL} (\cref{sec:shell-terminal}). It reads and writes two files: the configuration file (\cref{sec:shell-config}) and the readline history \file{~/.archytaszx_history}. Decisions made in the shell also follow \texttt{ARCHYTASZX\_\allowbreak{}PHASE\_\allowbreak{}TABLES}. \Cref{ch:install} collects the variables of the whole package.
+The shell reads these environment variables: \texttt{NO\_COLOR} (a nonempty value turns color off), \texttt{XDG\_CONFIG\_HOME} (the configuration directory), \texttt{ARCHYTASZX\_\allowbreak{}IMAGES}, \texttt{ARCHYTASZX\_\allowbreak{}IMAGE\_\allowbreak{}THEME}, \texttt{ARCHYTASZX\_\allowbreak{}IMAGE\_\allowbreak{}FG}, \texttt{COLORFGBG}, \texttt{TERM}, \texttt{TERM\_PROGRAM}, \texttt{KITTY\_WINDOW\_ID}, and \texttt{LC\_TERMINAL} (\cref{sec:shell-terminal}). It reads and writes two files: the configuration file (\cref{sec:shell-config}) and the readline history \file{~/.archytaszx_history}. Decisions made in the shell also follow \texttt{ARCHYTASZX\_\allowbreak{}PHASE\_\allowbreak{}TABLES}, \texttt{ARCHYTASZX\_\allowbreak{}VALUE\_\allowbreak{}CHECK}, and \texttt{ARCHYTASZX\_\allowbreak{}CHECK\_\allowbreak{}SEED}. \Cref{ch:install} collects the variables of the whole package.
 
 \section{Example}\label{sec:shell-example}
 
@@ -420,8 +420,10 @@ sum_{k0,k1,k2=0}^{d-1} [k0 = k1] [k0 = k2] |k1, k1, k2><k0|
 step: spider_fusion (consumed n0, n2, new n3, scalar 1)
 result:
   sum_{k1,k3=0}^{d-1} [k1 = k3] |k1, k1, k3><k3|
-check: no mismatch in 4 samples over d
+check: no mismatch in 4 samples over d (numeric, tolerance 1e-9; not a proof)
 decide: equal by normal_form: normal forms agree; no oracle mismatch in 4 sample(s)
 proof: re-checkable; certificate kernel / certificate lean
+residue check: the sides agree at random values modulo two primes for d = 2; d = 3;
+  d = 4
 \end{lstlisting}
 and exits with status~0. The sample counts depend on the sample grid of \cref{ch:proofs}. Lines can also be given with \texttt{-c} options instead of a file, for example \texttt{archytaszx -c "load copy[d]" -c "decide against id[d]"}.

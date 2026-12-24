@@ -49,12 +49,13 @@ benchmarks' \code!statement_level! \code!diagram!); otherwise \code!certificate 
 encoding-level line. Exports that end without a diagram-level theorem: the path-sum networks
 (\py!lean_pathsum.export_net!, \py!export_qudit_net!, \py!export_mixed_net! and
 \py!lean_qdigits.export_qudit_digits_net! without \py!diagrams!, or when a side has no literal;
-\py!certify_decision.path_sum_proof! and the kernel's restricted concrete route pass it), the
-restricted chain and pair families (\py!lean_chainfam!, \py!lean_pairs!: their final
-\lexlean!Equal! of the expansions' \lexlean!toNet! is over the diagrams with identities on the
-boundary link ports, not the originals), \py!lean_net.export! when no diagram literal is built, and a restricted
-corollary (\py!lean_restrict!) over a bare final theorem. The exporters never
-enumerate a path sum or a tensor contraction to produce an equality; the refutation exporters
+\py!certify_decision.path_sum_proof! and the kernel pass it), chain inductions at one size with a side
+of more than $16{,}000$ nodes or over mixed wire dimensions (\cref{sec:lean-export-chain}),
+\py!lean_net.export! when no diagram literal is built, and a restricted
+corollary (\py!lean_restrict!) over a bare final theorem. The exporters prove an equality by
+symbolic steps. Two of them compare values as a last resort, within fixed limits and only for an equality already
+decided: the tallies of two reduced path sums (\cref{sec:lean-export-tally}) and the boundary values of two
+small networks (\cref{sec:lean-export-values}). The refutation exporters
 evaluate at one point, which is their purpose.
 
 The library itself (the semantics \lexlean!Net!, \lexlean!Equal!, \lexlean!PSem!, \lexlean!QSem!, the
@@ -96,6 +97,8 @@ Diagram \azx!equal!: Z, X, F, B, S on $2^{k}$, W on 2 &
 \lexpy!export_net! & \file{ArchytasZX.PathSumNetW} (+\,\file{PathSumSupport}) & certified \lexlean!Equal!; \lexcode!certify_decision!, \lexcode!kernel! \\
 the same, $n$ cells of the \texttt{cuccaro} adder ($n\ge2$) against the two-register adder &
 \lexpy!export_net!, \lexpy!lean_cucc.rewrite! & \file{ArchytasZX.CuccInst}, \file{PathSumNetW} & certified \lexlean!Equal!; \lexcode!kernel! \\
+the same, the reduced sums compared at every boundary value &
+\lexpy!export_net! (amp, \lexpy!table_plan!) & \file{ArchytasZX.PathSumNetAmp}, \file{PathSumTable} & certified \lexlean!Equal! \\
 the same with amplitude atoms &
 \lexpy!export_net! (amp) & \file{ArchytasZX.PathSumNetAmp} & certified \lexlean!Equal! \\
 the same through [Quarter], [Turn] &
@@ -110,7 +113,11 @@ Symbolic \azx!equal! (dimensions, phases, multiplicities) &
 \lexpy!export_symbolic! & \file{ArchytasZX} (\lexlean!SymNet!, \lexlean!Sym!) & certified for every value; \lexcode!kernel!, \lexcode!certify_decision!, \lexcode!lean_net!, \lexcode!lean_chainfam!, \lexcode!lean_pairs!, \lexcode!lean_copyphase! \\
 Qubit networks of Z, X, F without phases (inside \lexpy!export_symbolic!) &
 \lexpy!q_source! & \file{ArchytasZX} (\lexlean!SymF2!, \lexlean!SymF2Bridge!) & certified \lexlean!Equal! \\
-Phase-free networks of Z, X, F on one dimension, 2048 nodes and more in all (inside \lexpy!export_symbolic!) &
+A proof by phase-table steps around one contraction &
+\lexpy!export_joined! & \file{ArchytasZX} (\lexlean!SymNet!, \lexlean!SymDig!, \lexlean!PhaseReads!) & certified for every value; \lexcode!kernel! \\
+Diagram \azx!equal! at concrete dimensions, small, any generators &
+\lexpy!export_values! & \file{ArchytasZX} (\lexlean!Values!) & certified \lexlean!DEqual!; \lexcode!kernel! \\
+Phase-free networks of Z, X, F on one dimension, 512 nodes and more in all, 128 at a literal dimension (inside \lexpy!export_symbolic!) &
 \lexpy!lin_source! & \file{ArchytasZX} (\lexlean!SymLin!, \lexlean!LinTab!) & certified for every value \\
 Diagram \azx!equal! on dimensions 2, 3 and 6 (mixed) &
 \lexpy!export_mixed_net! & \file{ArchytasZX.PathSumMixedNet}, \file{PathSumChain} (+\,\file{PathSumSupport}) & certified \lexlean!Equal!; \lexcode!certify_decision! \\
@@ -139,7 +146,7 @@ Kernel regroup step &
 Kernel power split &
 \lexpy!export_split! & \file{ArchytasZX} (\lexlean!LinkedSplit!) & certified (digit sums); \lexcode!kernel! \\
 Induction through a chain cut &
-\lexpy!export_chain! & \file{ArchytasZX.ChainInduct} (\file{ChainMixed}) & certified for every $k$; tests only \\
+\lexpy!export_chain!, \lexpy!export_ends! & \file{ArchytasZX.ChainInduct}, \file{ChainEnds} (\file{ChainMixed}), \file{ChainDiag} & certified for every $k$, \lexlean!DEqual! at the checked $k$; \lexcode!kernel! \\
 Induction through a tree window &
 \lexpy!export_tree_theorem!, \lexpy!export_tree! & \file{ArchytasZX.TreeInduct} & certified for every depth; tests only \\
 Periodic theorem &
@@ -175,6 +182,16 @@ stating what is proved, a \lexcode!namespace!, \lexcode!open! lines and \lexcode
 with \lexcode!end <namespace>!. Unless stated otherwise, a network proof file uses the options
 \lexcode!maxRecDepth 100000!, \lexcode!maxHeartbeats 4000000!, and the linters
 \lexcode!unusedSimpArgs!, \lexcode!unusedTactic! off.
+
+\paragraph{Import lines.}\label{sec:lean-export-imports} An export over the whole library is written with
+\lexcode!import ArchytasZX!. \module{archytaszx.semantics.lean_imports} then adds the modules it
+uses that \file{ArchytasZX.Light} leaves out: \lexpy!named_imports(source)! puts one line
+\lexcode!import ArchytasZX.M! above it for every module \lexcode!M! of the table
+\lexpy!OUTSIDE_LIGHT! of which the file reads a name, and for \file{ArchytasZX.Ball} also when a scalar
+theorem has a root of unity of literal order. The shell applies it in \azx!certificate lean!; \py!kernel.lean! returns the file without these lines. The lines do not
+change what the file proves, since \file{ArchytasZX} holds all these modules. They let a file be checked
+faster: with \lexcode!import ArchytasZX.Light! in place of \lexcode!import ArchytasZX!, Lean loads only
+\file{Light} and the named modules.
 
 % ---------------------------------------------------------------------------
 \section{Exact Scalars and Scalar Identity Proofs}\label{sec:lean-export-scalar}
@@ -444,7 +461,7 @@ network's value is written as its fragments' path sum, pin steps take it onto
 \lexpy!from_diagram!'s variables, and the steps of level~2 follow. \lexpy!export_mixed_net!
 (\cref{sec:lean-export-mixed}) takes a left diagram on dimensions 2, 3 and 6.
 \end{enumerate}
-No export enumerates a sum. Every unsupported input raises
+No export of these levels enumerates a sum, except the tallies of \cref{sec:lean-export-tally}. Every unsupported input raises
 \lexpy!PathSumUnsupported! (\module{archytaszx.algebra.pathsum}) with the message quoted below;
 an unprovable constant identity raises \lexpy!ScalarUnsupported!.
 
@@ -462,6 +479,18 @@ Name & Value & Meaning \\
 \lexpy!NODE_CHUNK! & 25 & node facts per chunk theorem of a network fact \\
 \lexpy!DENSE_MAX! & $2^{20}$ & most entries of one phase table of a qubit network written as a list \\
 \lexpy!EXPR_TERMS_MAX! & $2^{16}$ & most terms of a phase polynomial expanded from a phase expression \\
+\lexpy!RULE_BITS! & 10 & digits of an index from which a phase rule linear in it is read digit by digit \\
+\lexpy!TAB_BITS! & 6 & digits of an index from which a phase table is checked by one transform \\
+\lexpy!BRIDGE_WIRES! & 128 & wires from which a diagram is linked to its network by \lexlean!DBridge.bridgeD! \\
+\lexpy!PIN_TABLE! & 64 & pins above which a side's pins are one search tree \\
+\lexpy!BATCH_MIN!, \lexpy!BATCH_NEXT! & 16, 8 & fewest variables of the first and of a later round \\
+\lexpy!TRIANGLE_TERMS! & 2000 & most monomials of a path sum with triangles \\
+\lexpy!TRIANGLE_CHARS! & $1.2\cdot10^{6}$ & most characters of a proof over triangles \\
+\lexpy!SIGN_CHARS! & $210\,000$ & the same with signs written into the phase \\
+\lexpy!TRUTH_VARS! & 12 & most boundary variables of a truth table \\
+\lexpy!TRUTH_WORK! & 6000 & terms written by a side's substitutions above which truth tables are used \\
+\lexpy!TRUTH_BLOCK! & 4 & truth-table steps between two stated sums \\
+\lexpy!TABLE_BITS! & 12 & most boundary digits and left variables of a tallied side \\
 \lexpy!MIX_FRESH! & $2^{12}$ & offset of a mixed side's X-spider variables past its label base \\
 \lexpy!MIX_ENT! & $2^{13}$ & offset of a mixed side's indicator-entry variables past its label base \\
 \lexpy!MIX_SPAN! & $2^{16}$ & labels of a mixed side past its label base \\
@@ -620,7 +649,9 @@ phase-coefficient denominator of both raw sums, and also of 8 when either trace 
 Then \lexpy!boolean_eliminate! yields rows and a leftover support $g$ per side; the pivots are
 the left rows' variables; unequal supports, a support other than $1$ when \lexpy!support! is
 false, or unequal pivot lists raise \lexcode!the Boolean eliminations differ or leave a support!.
-Otherwise the pivots are \lexpy!_elimination_order! of the left side.
+Otherwise the pivots are \lexpy!_elimination_order! of the left side. Before a Boolean elimination, for each
+boundary (inputs, then outputs) try \lexpy!_directed!: [HH] first on each variable whose quotient reads that boundary's digits
+and one path variable, solved forward. The first try that needs no Boolean elimination is taken.
 \item Return both reduced sums, the pivots, the Boolean flag, $M$ and both step lists
 (\lexpy!_steps!).
 \end{enumerate}
@@ -1093,6 +1124,42 @@ with the parity plan's pivot order.
 The returned \lexpy!NetBody! holds the lines, the labels' digit counts, both scalar texts and $M$
 (fields \lexpy!head! and \lexpy!tabs! default empty).
 
+\paragraph{Large sums.} Four forms keep the proof short on large networks. Each replaces steps by one
+lemma whose side condition is one kernel evaluation.
+\begin{itemize}
+\item \emph{Pins.} A side with more than \lexpy!PIN_TABLE! pins defines \lexlean!pinsL : RenT!, a search
+tree from each variable to the root and depth of its parent chain (\lexpy!_pin_table!), proves
+\lexlean!pinsOK! of it, and renames all pinned variables at once by \lexlean!pins_sound!
+(\file{PathSumPins}).
+\item \emph{Rounds} (\lexpy!_batch!, with \lexpy!export_net(batch=True)!, the default). When at least
+\lexpy!BATCH_MIN! path variables each read exactly $[y\,z]+[y\,w]$ at coefficient $\tfrac12$, and the
+pairs $(z,w)$ form a forest, one round sums them all by \lexlean!hhs_sound! (\file{PathSumHalf}) and
+replaces each class of equal variables by its root. Later rounds need \lexpy!BATCH_NEXT! variables. When the sums after
+the rounds do not reduce to one canonical form, the proof is written without rounds.
+\item \emph{Phase tables.} The value table of a phase on $2^k$ points with $k\ge$ \lexpy!TAB_BITS! is
+computed by one transform over the $k$ digits (\lexlean!tableOK_of_tab!, \file{PathSumTab}).
+\item \emph{Truth tables} (\lexpy!_truth!). When a side's substitutions would write more than
+\lexpy!TRUTH_WORK! terms, or a Boolean elimination is needed, up to \lexpy!TRUTH_VARS! boundary variables
+are read as truth tables, written as bit masks. The phase and the constraints become polynomials in the
+other variables with masks as coefficients. The steps \lexlean!dual!, \lexlean!piv! and \lexlean!solve!
+eliminate the path variables and solve the constraints. \lexlean!truth_sound! (\file{PathSumTruth}) gives
+the side equal to the reduced constraints of the side with the fewest terms. Every phase
+coefficient must be $\tfrac12$ and the side must have no constraints of its own.
+\end{itemize}
+
+\paragraph{Triangles.} The triangles T and Ti on dimension 2 are fragments with the constraint
+$y(1+x)=0$, Ti with the phase $x(1+y)/2$ as well (\lexlean!t_frag!, \lexlean!ti_frag!). Such a side is
+reduced with the rule [Indicator], step \lexlean!.indic! (\lexlean!indic_sound!): a path variable $y$ with
+phase $yL/2$ and constraints is summed out when, with $A$ and $B$ the indicator polynomials of its
+constraints at $y=0$ and $y=1$, $AB(1+L)=0$ and $(1+A)BL=0$; its constraints become $1+A+B=0$. When an atom of base $-1$ or a path
+variable is left, the reduction runs again with the signs $(-1)^F$ written into the phase as $F/2$. When the two
+reduced sums differ only in the choice of pivots, both are eliminated on the pivots of one side
+(\lexpy!_shared_order!). Above \lexpy!TRIANGLE_TERMS! monomials, or with a proof above
+\lexpy!TRIANGLE_CHARS! or \lexpy!SIGN_CHARS! characters, this form is not used.
+
+\paragraph{Phase rules over wide indices.} A phase rule linear in the index is read digit by digit, slope times $2^j$ at digit $j$,
+from \lexpy!RULE_BITS! digits on. The proof uses \lexlean!phOK_of_expr! and no table of $2^k$ values.
+
 \paragraph{Zero plans.} \lexpy!_zero_plan(left, right, m_min)! applies when each side either has
 scalar zero (by \lexpy!sp.simplify!) or reduces to a sum containing the constraint $1=0$. For a
 side of the second kind its steps are the trace steps followed by \lexlean!.norm!; $M$ is
@@ -1116,6 +1183,18 @@ lines use \lexlean!NetPSDA! (\lexpy!_anet_lines!, fragment triples \lexlean!(Nod
 the plan's final lemma. \lexpy!_export_amp_net! wraps it under \lexlean!import ArchytasZX.PathSumNetAmp!
 (and \lexlean!ArchytasZX.PathSumSupport! when \lexlean!afinalS_perm! occurs).
 
+\paragraph{Weights with irrational squares.} A weighted spider whose weight has an irrational square,
+such as $\sqrt2-1$, is written over its least weight of the form rational times a power of $\sqrt2$ ($1$
+when there is none), and the weight becomes an amplitude atom in $\Q(\zeta_M)$. The path sums of the
+decision procedure do not read such weights; only the export does.
+
+\paragraph{Comparison of tallies.}\label{sec:lean-export-tally} When the rules leave path variables on both sides of a network
+proof with atoms, \lexpy!table_plan! compares the two reduced sums value by value: at every
+value of the boundary digits it tallies the terms of each sum, and the
+distinct pairs of tallies are proved equal as scalars. The final lemma is \lexlean!tfinal!
+(\file{PathSumTable}). Each side may have at most \lexpy!TABLE_BITS! $=12$ bits, boundary digits and left variables
+together; beyond, the export raises \lexpy!PathSumUnsupported!. A W node with both outputs on path variables has its constraint read at every value.
+
 \paragraph{Networks through [Quarter].} \lexpy!net_quarter_body! applies to atom-free networks
 whose reductions take [Quarter] or [Turn] steps or [Average] on a context: each side's pin steps run as plain
 \lexlean!Step!s (\lexlean!stepsL!, chained with \lexpy!CHAIN_BLOCK!), and its reduction runs as
@@ -1126,7 +1205,7 @@ whose reductions take [Quarter] or [Turn] steps or [Average] on a context: each 
 \lexlean!ArchytasZX.PathSumChain!.
 
 \begin{signature}
-\lexpy!export_net(left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False) -> str!
+\lexpy!export_net(left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False, batch: bool = True) -> str!
 \end{signature}
 Dispatch: atoms on either raw sum select the atom network proof; two qubit sums of which a
 reduction takes [Quarter], [Turn] or [Average] on a context select the quarter network proof; otherwise \lexpy!net_body! under
@@ -1145,7 +1224,8 @@ path-sum steps. \lexpy!_align! finds the order \lexlean!idx! of the chain's node
 the injective label table \lexlean!tbl!: node kinds, dimensions, leg counts and phase tables must agree
 entry by entry, and the scalar of the right side must be $\sqrt{2^{\,n-1}}$. The side conditions
 (\lexlean!s_hNR : NR = spec n!, \lexlean!s_hnodes!: the relabelled chain is \lexlean!NL!, and the
-label, boundary and dimension facts) are each one \lexlean!decide +kernel!. Any other text is returned
+label, boundary and dimension facts) are each one \lexlean!decide +kernel!. The file ends in \lexlean!main_diagrams!, the \lexlean!DEqual! of the
+engine's diagrams, after the network theorem \lexlean!main!. Any other text is returned
 unchanged. The kernel tries this form first for a pair with $4n+1\ge9$ boundary ports
 (\lexpy!_cucc_net!).
 
@@ -2263,6 +2343,7 @@ $Q$'s bounds lie strictly in $(-2, 2)$ and $P-Q$ has even coefficients \\
 \lexlean!prod1 j! & $[2\mid c \pm y_1\cdots y_n]$, $c$ odd, becomes $[2\mid y_1-1]\cdots[2\mid y_n-1]$ \\
 \lexlean!split k q! & the term with $[2\mid q]$ and the term with $[2\mid q+1]$ \\
 \lexlean!phsplit k j! & a phase $(-1)^{p}$ becomes $[2\mid p] - [2\mid p+1]$ \\
+\lexlean!rad s m! & a coefficient whose constant square roots multiply to $s^2m$ takes $s\sqrt m$ in their place \\
 \lexlean!bsum k p! & a bit sum in no delta whose phases have modulus 2, 4 or 8, with exponent $F$ over 4:
 $\sqrt2\,\omega_8[4\mid F-1] + \sqrt2\,\omega_8^{-1}[4\mid F+1] + 2\,[4\mid F]$ \\
 \bottomrule
@@ -2284,6 +2365,8 @@ term up to \lexpy!DG_ROUNDS! sum steps or \lexlean!csplit!, \lexlean!prod1!, a \
 bit monomial of a parity delta, or a bit step; \lexpy!nf!; then one of: a \lexlean!lower! of a sum-free phase
 to modulus 2; a \lexlean!phsplit! of a sum-free phase of modulus 2; a \lexlean!bsum!; a
 \lexlean!split! of every term on a new bit monomial of a parity delta.
+\item At the end of the second try, \lexlean!rad! on the terms left, with $m$ squarefree. The second try
+stops once it has more than \lexpy!DG_MAX_STEPS! steps.
 \end{enumerate}
 The certificate is accepted when it has at most \lexpy!DG_MAX_STEPS! steps and \lexpy!dg_run!
 (\lexlean!dgRun!) ends at the empty expression.
@@ -2341,7 +2424,7 @@ Writer & Lean text \\
 \subsection{The export}\label{sec:lean-export-sym-export}
 
 \begin{signature}
-\lexpy!export_symbolic(left, right, name="main", describe=None, floors=None, shift=None, original=None, fixed=None) -> str!
+\lexpy!export_symbolic(left, right, name="main", describe=None, floors=None, shift=None, original=None, fixed=None, brief=False, factors=None, phases=()) -> str!
 \end{signature}
 Lean source proving \lexpy!left = right! for every value of the dimensions and phases;
 \begin{itemize}
@@ -2351,7 +2434,12 @@ Lean source proving \lexpy!left = right! for every value of the dimensions and p
 \item \lexpy!fixed! is a list of clauses \lexpy!(n, c)! or \lexpy!(n, c, at)!: at $n=c$ when \lexpy!at! (the
 default), else at $n + c$;
 \item \lexpy!original! restates the theorem over the original diagrams as the network exporter
-does (\cref{ch:lean-export-net}).
+does (\cref{ch:lean-export-net});
+\item \lexpy!brief! raises \lexpy!Expansion!, a subclass of \lexpy!NetUnsupported!, in place of the compact
+check's normalizing pass when a network multiplied out has more than \lexpy!NORM_TERMS! $=2^{14}$ terms;
+\item \lexpy!factors! raises \lexpy!NetTooLarge!, another subclass, when the stated sums hold more
+factors than this;
+\item \lexpy!phases! are phase vectors that take the first phase indices, in order.
 \end{itemize}
 It calls \lexpy!_export_symbolic(..., roots=False)!; when that raises \lexpy!NetUnsupported! and
 either diagram's scalar contains an exponential (\lexpy!sp.exp! among \lexpy!_scalar_parts!), it
@@ -2386,19 +2474,23 @@ the rest \lexlean!labsT!, with the lookup lemmas \lexlean!lk_run! and \lexlean!l
 \module{archytaszx.semantics.lean_lin} proves equalities between large phase-free networks on one
 dimension by linear forms on the
 labels instead of the normalizer. It applies when the pair
-has at least \lexpy!LIN_MIN! nodes in all and two different networks; no multiplicity, constraint,
+has at least \lexpy!LIN_MIN! nodes in all, or \lexpy!LIN_MOD_MIN! at a literal dimension $d\ge2$, and two different networks; no multiplicity, constraint,
 common scalar factor, opaque scalar or family; one dimension $d$, no stored phase and no phase rule; only
 Z, X and F nodes, each with a leg; boundary labels $0,\dots,n_b-1$ and consecutive summed labels;
-and both scalars of the form $\sqrt d^{\,k}$ with $k\ge0$ (\lexpy!_exponent!). Otherwise, or when a step below
-fails, it returns \lexpy!None! and the normalizer runs.
+and both scalars of the form $\sqrt d^{\,k}$ (\lexpy!_exponent!; a negative $k$ needs a literal $d$: both sides are then multiplied by a power of $d$, \lexlean!equal_lin_div!). Otherwise, or when a step below
+fails, it returns \lexpy!None! and the normalizer runs. A proof of several steps between two phase-free
+diagrams with at least \lexpy!STEPS_LIN_MIN! $=32$ nodes together is also tried this way before its steps are
+exported (\lexpy!export_linear!).
 
 \begin{center}\small
 \begin{tabular}{@{}lll@{}}
 \toprule
 Constant & Value & Use \\
 \midrule
-\lexpy!LIN_MIN! & 2048 & least number of nodes of both networks together \\
+\lexpy!LIN_MIN! & 512 & least number of nodes of both networks together \\
+\lexpy!LIN_MOD_MIN! & 128 & the same at a literal dimension, for forms modulo it \\
 \lexpy!LIN_RUN! & 1024 & most nodes or labels per checked theorem \\
+\lexpy!LIN_WORK! & 16384 & most form entries per theorem of label checks \\
 \lexpy!PACK! & 4096 & fields per packed number of a table \\
 \bottomrule
 \end{tabular}
@@ -2423,6 +2515,14 @@ z-labels, with the boundary labels as the first free ones; the rows of the other
 from the free labels found. The attempts are the second network first, with its boundary in descending
 and then in ascending order, and then the first network first. An attempt succeeds when both networks have the same free
 boundary labels, no other free label, and the same form for every boundary label.
+\item \emph{Forms modulo $d$.} At a literal $d\ge2$, when the integer forms do not solve the pair, the rows and the
+boundary forms are solved modulo $d$ (\lexlean!equal_linM!). At a prime $d$, when this fails too, both eliminations run modulo $d$ and several
+spiders or rows may fix one label together (\lexpy!_mixed!; the tables \lexlean!c1!, \lexlean!c2! of
+the certificate). Pairs below \lexpy!LIN_MIN! nodes take this form only.
+\item \emph{Tied boundaries.} When spiders tie boundary labels to one another, the certificate is that of the network behind two
+Fourier boxes at each boundary label (\lexpy!_boxed!, \lexlean!detach!): the value there at $s$
+is the value of the network at $-s$ modulo $d$, and \lexlean!equal_back! gives the equality back
+(\file{Detach}).
 \end{enumerate}
 \end{algorithm}
 Per network \lexlean!N<t>! the source holds the tables \lexlean!LL<t>! (labels: kind, rank, defining node,
@@ -2440,7 +2540,7 @@ coefficients listed at the free x-labels and the number $u$ of these labels;
 \item \lexlean!LC<t>_bnd!: the checks of the boundary labels.
 \end{itemize}
 Each goes by \lexlean!decide +kernel! in runs of \lexpy!LIN_RUN! nodes or labels, one evaluation per run
-(\lexlean!Cert.runN_ok!, \lexlean!Cert.runL_ok!), joined in pairs by \lexlean!Cert.NR.cat!, \lexlean!Cert.LR.cat! and
+(\lexlean!Cert.runN_ok!, \lexlean!Cert.runL_ok!), a run of labels also holding at most \lexpy!LIN_WORK! form entries, joined in pairs by \lexlean!Cert.NR.cat!, \lexlean!Cert.LR.cat! and
 \lexlean!allR_cat!. \lexlean!Cert.ok_net! gives \lexlean!LC<t>_ok : LC<t>.OK N<t>! from the three. \lexlean!linC!
 compares the boundary forms, and the theorem follows by \lexlean!equal_lin! (\cref{sec:lean-sym-lin}),
 whose condition on the scalars is
@@ -2450,7 +2550,21 @@ k_0+p_0+2u_0+q_1 = k_1+p_1+2u_1+q_0,
 with $k_j$ the exponent of the scalar of side $j$, $p_j$ twice its number of X spiders, $q_j$ its number of
 Fourier boxes plus the legs of its X spiders, and $u_j$ its number of free x-labels. The header reads \lexcode!equality over symbolic dimensions by linear forms on the labels (ArchytasZX.SymLin)!,
 and the whole source passes through \lexpy!batched! with \lexpy!least=1!. The diagrams are linked to these networks by
-chunks (\cref{alg:lean-export-net-chunk-bridge}).
+chunks (\cref{alg:lean-export-net-chunk-bridge}), their long node and wire lists written by the command
+\lexlean!lit_def! (\file{Lit}), which builds the term from the text without elaboration. A network with more than $100{,}000$ labels
+is refused by Lean with \code!maximum recursion depth has been reached!.
+
+\paragraph{Phase tables around a contraction.}\label{sec:lean-export-joined}
+The function \lexpy!export_joined(theorem, name="main", describe=None)! proves a theorem whose proof tree has only transitivity and symmetry over phase-table
+steps, reflexivity and exactly one contraction. The normalizer proves the contraction as
+\lexlean!mainC! over the networks of the whole chain, in one environment, and each table step goes by
+\lexlean!phaseTablePair!; a bilinear table is proved for all its entries at once by
+\lexlean!phaseTablePair_digits!. \lexlean!Equal.mul_trans! joins them into \lexlean!main!, followed by
+\lexlean!main_diagrams!. The contraction is checked in an environment that holds only the phase
+vectors its networks read, and \lexlean!Equal.of_phases! (\file{PhaseReads}) carries it over. A theorem with
+multiplicities, dimension floors, constraints or a common scalar raises
+\lexpy!NetUnsupported!, and so does one with more than \lexpy!JOINED_ENTRIES! $=576$ nonzero phase entries, counted
+over the steps and without the tables proved by formula.
 
 \begin{algorithm}[\texttt{\_SymExport} construction]\label{alg:lean-export-sym-init}
 \lexpy!_SymExport(left, right, describe, floors, roots=False)!.
@@ -3097,6 +3211,35 @@ The list after \lexlean!netR! holds the boundary digit variables. Unlike the oth
 exports, the runs are checked by one \lexlean!decide! each, without \lexlean!qrun_chain! checkpoints.
 
 % ---------------------------------------------------------------------------
+\section{Comparison at Every Boundary Value}\label{sec:lean-export-values}
+
+\module{archytaszx.semantics.lean_values} proves an equality of two small diagrams at concrete
+dimensions by comparing them at every boundary value. The proof kernel tries it after the symbolic exporters and before the
+opaque export (\cref{alg:kernel-lean}), for equalities already decided.
+
+\begin{signature}
+\lexpy!export_values(left, right, name="main", describe=None) -> str!
+\end{signature}
+Both networks are contracted exactly over formal sums of powers of a root of unity $\zeta_M$, with
+the boundary labels left open (\lexlean!eval_veW!). The two final tables are then compared at each boundary assignment
+modulo the cyclotomic polynomial (\lexlean!equal_of_values!, \file{Values}). The file ends in the
+theorem over the networks and the one over the diagrams. \lexpy!NetUnsupported! is raised
+for a diagram with !-boxes or symbols, when a value differs, and past one of the limits:
+
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Constant & Value & Use \\
+\midrule
+\lexpy!MAX_VALUES! & 4096 & most boundary assignments \\
+\lexpy!MAX_ENTRIES! & 20\,000 & most entries of the tables \\
+\lexpy!MAX_NODES! & 200 & most nodes of one diagram \\
+\lexpy!MAX_DEGREE! & 64 & largest degree of the cyclotomic field \\
+\bottomrule
+\end{tabular}
+\end{center}
+A scalar that is a root of a closed expression with a rational value is written as the root of that value.
+
 \section{Refutations}\label{sec:lean-export-refute}
 
 A refutation states that two diagrams are \emph{not} equal for every value of their
@@ -3244,6 +3387,10 @@ under a node and label renaming that \lexlean!isoOK! checks (\lexpy!_iso! search
 applies \lexlean!ClusterRef.refute_cluster!, whose proof is for every $n$ and $d$, and additionally
 imports \lexlean!ArchytasZX.ClusterRef!. The header is
 \lexcode!refutation by ClusterRef.refute_cluster!.
+
+\paragraph{Weights in radicals.} A pinned refutation is written with the point substituted. A closed spider weight that
+holds exponentials of rational turns is then written in radicals when it has such a form (\lexpy!_close_weights!): the weight
+$\sqrt{(1-r)/(1+r)}$ with $r$ a sum of roots of unity can become $\sqrt{15}/3$, which lies in a small field.
 
 \paragraph{Rooted refutations.} When a coefficient spider holds $\sqrt x$ and the order holding
 $\sqrt x$ would make $M$ too large, \lexpy!_rooted! leaves $\sqrt x$ outside $\Q(\zeta)$: for each
@@ -3467,7 +3614,8 @@ composite $s$ and its least prime $q$ (\lexlean!rt_prod!); $\sqrt p$ for an odd 
 sum~\cite{berndt1998gauss} $h = \sum_{a<p} \left(\frac ap\right)\zeta^{aM/p}$, times
 $\zeta^{M/4}$ when $p\equiv 3\pmod 4$, negated when its numeric real part is negative, proved by
 \lexlean!sqrt_of_sq! with $h^2 = p$ and a ball showing $\mathrm{Re}\,h > 0$ (\lexpy!ball_tree!;
-failure raises \lexcode!the Gauss sum for √<p> is not separated from zero!).
+failure raises \lexcode!the Gauss sum for √<p> is not separated from zero!). When the field's degree is above
+\lexpy!MAX_CYCLOTOMIC_DEGREE! in a run that is not sparse, the attempt stops before $h$ is squared.
 
 \begin{algorithm}[\texttt{combination(target, hyps)}]\label{alg:lean-export-refute-combination}
 Returns \lexcode!linear_combination ...! proving $\mathit{target}=0$.
@@ -3654,7 +3802,8 @@ With $d$ the refuter's label dimensions, $p$ its prime, $M$ its order, the free 
 \item a fold (\lexpy{"XF"}): the same conditions with one node an X spider without inputs whose single output reads exactly $l$ and the other a Fourier box with other side $X$. The X spider becomes a Z spider on the same leg and the constraint $(d(l),l+X)$ is added; $l$ stays free;
 \item any delta step;
 \item a geometric step under controlled phases (\lexpy{"GP"}): a free unbound label $l$ read by at least three nodes and by no constraint except tautologies, $n=d(l)\mid M$, where every node reading $l$ is a Fourier box of dimension $n$ with a side congruent to $l$ modulo $n$, a Z spider of dimension $n$ with both legs $l$ and phase $k\,a/n$, a one-leg Z spider with zero phases, or part of a group: a binder of $(c,r)$ to $nc+r$, a Z spider of dimension $2n$ with phase $\pm(k\bmod n)\lfloor k/n\rfloor/n$ on it, and the splitter back to $(o,r)$. It removes them and adds, per group, the constraint $(2,c-o)$, and the constraint $(n,\sum X)$ over the Fourier sides, the $a$ and the $\pm c$;
-\item in a shift plan only, a geometric step over any number of Fourier boxes and zero-phase Z spiders on $l$ (\lexpy{"GN"}), adding $(d(l),\sum X)$.
+\item in a shift plan only, a geometric step over any number of Fourier boxes and zero-phase Z spiders on $l$ (\lexpy{"GN"}), adding $(d(l),\sum X)$;
+\item in a shift plan only, the affine form (\lexpy{"GA"}): the boxes read $l$ with coefficients $q_i$, the Z spiders read it with one coefficient on every leg, and constraints may read it when they do not change with it. It adds $(d(l),\sum q_iX_i)$, with $l=0$ in every binding.
 \end{enumerate}
 A delta step's candidates are, per remaining node in order, every ordered pair of distinct legs of a Z spider (or \lexcode{Bun m Z}) whose first leg's expression is an unbound free label (possibly under \lexcode{neg}), and the three positions of a binder or splitter; then every constraint $(N,e)$, solved for its leading free label or for any unbound free label of dimension $N$ whose coefficient in $e$ is coprime to $N$ (\lexpy{_gsolve}). A candidate on label $l$ is accepted when $l$ is free and unbound, the solution (as in \lexlean{solve}, with bare constraints allowed when pinned or after an \lexpy{XB} step) does not read $l$, reads only free or boundary labels, and has upper bound below $d(l)$; for a binder or splitter it is first simplified by \lexpy{_sdm} (mirror of \lexlean{LX.sdm}). A delta step binds $l$ and substitutes everywhere; every step that sums a geometric series multiplies the constant by $d(l)$ mod $p$.
 \item Finish (\lexpy{_finish}): each remaining node is one group with scope the labels its normalized leg expressions read; its residue table (raising \lexpy{NetUnsupported} past \lexpy{MAX_TABLE} entries) holds the refuter's node residues; each constraint's table is its divisibility indicator; the constant is the last leaf. An X leaf with more than \lexpy{X_COMBO_MIN} and at most \lexpy{MAX_TABLE} entries whose labels all have its dimension is instead a \emph{combination}: one residue per value of its linear leg expression. Other tables are reduced by dropping every coordinate they do not depend on (\lexpy{_reduce}); the refuter's eliminator orders and eliminates the remaining free labels; its final value is the plan's value.
@@ -3664,7 +3813,7 @@ A delta step's candidates are, per remaining node in order, every ordered pair o
 \lexpy{sym_plan} builds this plan and up to two variants.
 \begin{itemize}
 \item When it fails with \lexcode{a residue table is too large after substitution}, the \emph{wide} variant is built. It also removes every phase-free X spider whose dense table exceeds \lexpy{MAX_TABLE}. After the loop it removes each Z spider with zero phases whose table exceeds \lexpy{MAX_TABLE}, adding the constraints that its legs are equal (step \lexpy{"Z"}); if it removed one, it then solves constraints as long as possible, each time the label (step \lexpy{"D"}, or \lexpy{"DM"} for a solution modulo the constraint's modulus) that makes the widest remaining scope smallest. Combinations are then taken for X spiders, Fourier boxes and constraints whose dense table exceeds \lexpy{MAX_TABLE}.
-\item When the plan's eliminations sum more than \lexpy{XA_WORK_MIN} entries (table size times summed dimension, over the steps), the \emph{shift} variant applies \lexpy{"XA"} to every X spider with a shift phase, whatever its dimension, and allows \lexpy{"GN"} steps; it is given up once it has more leaf entries than the first plan and is used when it sums fewer entries.
+\item When the plan's eliminations sum more than \lexpy{XA_WORK_MIN} entries (table size times summed dimension, over the steps), the \emph{shift} variant applies \lexpy{"XA"} to every X spider with a shift phase, whatever its dimension, and allows \lexpy{"GN"} steps; it is given up once it has more leaf entries than the first plan and is used when it sums fewer entries. A first plan with more than \lexpy{XA_WORK_MIN} dense leaf entries stops before its tables are built; a shift plan with a \lexpy{"GA"} step and at most that many entry sums is then taken, and otherwise the first plan goes on.
 \end{itemize}
 With \lexpy{FRESH_COUNTS} set, the entry count starts from $0$.
 \begin{algorithm}[\texttt{sym\_decls(refuter, tag, net, plan, env, unbnd)}]\label{alg:lean-export-sym-decls}
@@ -3684,13 +3833,15 @@ Every theorem of a step, a leaf or the final sum carries \lexcode{set_option max
 \end{algorithm}
 
 \paragraph{Tree runs.} When a plan that is not pinned starts with at least \lexpy{TREE_STEPS} steps of the
-kinds \lexpy{"D"}, \lexpy{"G"} and \lexpy{"XF"}, has no combination, only groups of one node, and only final
+kinds \lexpy{"D"}, \lexpy{"G"} and \lexpy{"XF"}, or, when it holds an \lexpy{"XA"}, \lexpy{"GN"} or \lexpy{"GA"} step (\lexpy{SHIFT_KINDS}), with any number of steps of these kinds, the shift kinds and \lexpy{"X"} (\lexpy{TREE_KINDS}), has no combination, only groups of one node, and only final
 tables of fewer than \lexpy{LEAF_GEN_MIN} entries, these leading steps are one segment (\lexpy{_tree_run}).
 The definition \lexcode{run} lists them as \lexlean{RSt} terms: \lexlean{.zz l slot x y}, \lexlean{.bs l slot pos}
 and \lexlean{.cn l key} for a delta step from a spider, a binder or splitter, and a constraint;
-\lexlean{.g l s1 s2 N key c} and \lexlean{.xf l s1 s2 N key c} for the other two. A slot is a node's position in the first state, and
+\lexlean{.g l s1 s2 N key c} and \lexlean{.xf l s1 s2 N key c} for the next two; \lexlean{.xa i a q c'} for a shift step,
+and \lexlean{.gn l is zs N q c'} and \lexlean{.ga l is zs N q c'} for a geometric step over the Fourier boxes \lexcode{is} and the Z spiders \lexcode{zs}. A slot is a node's position in the first state, and
 a constraint added by the run gets the next key after the largest label. The theorem \lexcode{t0} is \lexlean{sym_prun}, which
-runs the whole list in one kernel decision on search trees and compares the result with the state after the run.
+runs the whole list in one kernel decision on search trees and compares the result with the state after the run; with shift steps it is
+\lexlean{sym_prunA}, whose list of (dimension, phase index, slope) is checked once for the run by \lexlean{shOK}.
 
 The last state of such a plan is checked by \lexlean{sym_finalT}. Its node and constraint factors are
 compared up to labels: \lexcode{xTl} (\lexlean{LTm}) and \lexcode{xTq} (\lexlean{QTm}) list the distinct
@@ -3722,7 +3873,7 @@ Step & Lemma of \file{RefuteSym} or \file{RefuteBatch} \\
 \lexpy{"G"} & \lexlean{sym_gstepE} when the next free list is \lexlean{R.erase l}, else \lexlean{sym_gstep} \\
 \lexpy{"XF"} & \lexlean{sym_xfstepE} when $l$ is in the free list, else \lexlean{sym_xfstep} \\
 \lexpy{"GP"}, \lexpy{"GN"} & \lexlean{sym_gstepp} (\lexlean{sym_gsteppC} for groups in chunks), \lexlean{sym_gstepn} \\
-tree run & \lexlean{sym_prun}; its last state by \lexlean{sym_finalT} \\
+tree run & \lexlean{sym_prun}, \lexlean{sym_prunA} with shift steps; its last state by \lexlean{sym_finalT} \\
 batch & \lexlean{sym_batch} \\
 \bottomrule
 \end{tabular}
@@ -4810,7 +4961,7 @@ networks by a label map found by search. Every unsupported input raises
 \subsection{Constants}
 
 \begin{center}
-\begin{tabular}{@{}lll@{}}
+\begin{tabular}{@{}llp{0.55\textwidth}@{}}
 \toprule
 Name & Value & Meaning \\
 \midrule
@@ -4819,8 +4970,10 @@ Name & Value & Meaning \\
 \lexpy!_BASE! & $2^{18}$ & shift of the base labels over mixed wire dimensions \\
 \lexpy!MAX_PERIOD! & 64 & longest copy period searched \\
 \lexpy!_ONE! & $1$ & ratio of copy scalars that repeat \\
-\lexpy!_COMPILED_NODES! & 5000 & most nodes of a network literal emitted as a computable
+\lexpy!_COMPILED_NODES! & 5000 & most nodes of a network literal, or entries of a label tree, emitted as a computable
 \lexlean!def! \\
+\lexpy!DIAGRAM_NODES! & 16\,000 & most nodes of a side whose instance theorem is over the diagrams \\
+\lexpy!POWER_COPIES! & 8 & copies from which the copy scalar is multiplied by squarings \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -4843,8 +4996,8 @@ one-ended chain).
 \begin{enumerate}
 \item Exactly one \bbox of the exposed successor has a multiplicity containing \lexcode!step!
 (\lexcode!no single chain box carries the step index!); it must have links and not be cyclic
-(\lexcode!the chain box is cyclic or has no links!). Its link ports map to the copy by the sorted
-node-scope correspondence; $q$ are the second ports, $p$ the first.
+(\lexcode!the chain box is cyclic or has no links!). The peeled copy must be the image of the box: the same
+generators, arities and inner wires in id order (\lexpy!_copy_map!). Its link ports map to the copy by this correspondence; $q$ are the second ports, $p$ the first.
 \item Instantiate at $k=0$ (with \lexcode!offset!: $k=0$ and offset $j$). The copy nodes must survive
 (\lexcode!the copy does not survive instantiation at k = 0!). When nothing but the copy is left
 and there is no offset, the chain starts at $k=1$: \lexpy!shift! is 1 and every $k$ below is raised
@@ -4960,7 +5113,11 @@ Each side is one chain \bbox of one
 link hung between two outside nodes (\lexcode!a side has no single chain box!,
 \lexcode!the chain box has no single index or link!), both with the same index
 (\lexcode!the two sides' boxes have different indices!), and must peel
-(\lexcode!a side's chain box does not peel!). The splits are taken with \lexcode!ends!, and the file is
+(\lexcode!a side's chain box does not peel!). An open boundary slot that holds a link port of the box gets a phaseless Z($1\to1$)
+in front of it (\lexpy!_closed_ends!), which is removed again at the instance (\lexlean!Equal.dropSpider!). When the splits then
+fail, a side with two ends is matched with one open at its top: both start one copy later, and the open side's copies
+are cut at the first wire where its base and its copy equal the other side's (\lexpy!_cut_alike!). The bodies are path sums, then path sums with
+amplitude atoms, then the symbolic normalizer (\lexpy!_end_bodies!). The splits are taken with \lexcode!ends!, and the file is
 that of \lexpy!export_chain! with \lexlean!ArchytasZX.ChainEnds! imported in place of
 \lexlean!ArchytasZX.ChainInduct!, the further definitions \lexlean!tl! (the tail labels) and
 \lexlean!dz! (the dimension index of the closing identity), and
@@ -4996,6 +5153,10 @@ boundary labels are permutations of the instance's, by \lexlean!decide!), \lexle
 \lexlean!Equal.mapL2! and \lexlean!reorderL!/\lexlean!reorder!, \lexlean!scalL!, \lexlean!scalR! (the chain
 scalar product equals the instance scalar, by \lexpy!prove!), and
 \lexlean!inst := instK.congr_scalar scalL scalR!. A shifted chain is taken at $k$ minus the shift.
+For sides of at most \lexpy!DIAGRAM_NODES! nodes and one wire dimension, \lexlean!DL! and \lexlean!DR! are
+the engine's diagrams and \lexlean!At<k>.inst! is \lexlean!DEqual! over them: each diagram is checked against its chain
+network through one tree of labels (\lexlean!DBridge.TreeBr!, \lexlean!DBridge.chain_diagrams!, \file{ChainDiag}). For larger sides
+and mixed wire dimensions it is \lexlean!Equal! over the networks.
 On a two-ended chain the networks \lexlean!C0L!, \lexlean!C0R! are the \lexlean!endsNet! networks, and
 \lexlean!hKL!, \lexlean!hKR! drop the identity at their top before the link. A network literal of more
 than \lexpy!_COMPILED_NODES! nodes is a \lexlean!noncomputable def!, which skips its compilation.
@@ -5149,7 +5310,7 @@ $(Ac)^{\lfloor k/p\rfloor}$) and \lexlean!inst!.
 \item With other than exactly one symbol, return \py!None!.
 \item For each family in order (\py!_matches!): instantiate both sides at $k=1,2,\ldots,\texttt{CHECKED},0$ (\py!CHECKED = 5!); require the scalar condition, the network texts of the network exporter's labelling equal to the mirrors at $k$, the dimension table equal to \py!eng_dims(k, d)! and the phase table to the mirror's ($d$ the first dimension at $k=1$; at $k=0$ the dimension table \code![1]!), and the listed labels of nonzero index equal to the mirror's. The first match gives $d$; an exporter exception counts as no match; none matching returns \py!None!.
 \item Write the namespace \lean!ArchytasZX.Export.<tag>! with, for $k=0,\ldots,5$, \lean!litL<k>! and \lean!litR<k>! (the exports) and \lean!engL_lit<k>!, \lean!engR_lit<k>! by \lean!decide +kernel!, and the theorem \lean!name!: for \code!FcaEng!, \lean!∀ n, Equal (FcaEng.engE d n) 1 (FcaEng.engL n) 1 (FcaEng.engR n)! by \lean!FcaEng.engFam!; for \code!DraperEng!, the same with a common scalar \lean!s : ℂ! by \lean!DraperEng.engFamS!. A symbolic $d$ adds \lean!∀ (d : ℕ), 0 < d →!; a numeric $d$ is discharged by \lean!norm_num!.
-\item Write both boxed sides as \lean!FamDiagram! literals \lean!famL!, \lean!famR! (\py!fam_literal!: node boxes, chain links, pair boxes, and the phase, dimension and leg indices, each dimension read as a power of $d$), the checks \lean!famL_eq : famL = <F>.D0! and \lean!famR_eq : famR = <F>.D1! by \lean!rfl! (\lean!<F>! is \lean!FamFca! or \lean!FamDraper!), and \lean!<name>_diagram!: \lean!∀ n, DEqual (<ns>.engE d n) 1 (famL.famExpand n) 1 (famR.famExpand n)! by \lean!FamFca.famFca! or \lean!FamDraper.famDraper! (\cref{sec:boxes-famdraper}). The corollary reader of \cref{sec:lean-export-restrict} still reads \lean!name!.
+\item Write both boxed sides as \lean!FamDiagram! literals \lean!famL!, \lean!famR! (\py!fam_literal!: node boxes, chain links, pair boxes, and the phase, dimension and leg indices, each dimension read as a power of $d$), the checks \lean!famL_eq : famL = <F>.D0! and \lean!famR_eq : famR = <F>.D1! by \lean!rfl! (\lean!<F>! is \lean!FamFca! or \lean!FamDraper!), and \lean!<name>_diagrams!: \lean!∀ n, DEqual (<ns>.engE d n) 1 (famL.famExpand n) 1 (famR.famExpand n)! (for \code!DraperEng! with the common scalar \lean!s! in place of both $1$) by \lean!FamFca.famFca! or \lean!FamDraper.famDraper! (\cref{sec:boxes-famdraper}). The corollary reader of \cref{sec:lean-export-restrict} still reads \lean!name!.
 \end{enumerate}
 \end{algorithm}
 

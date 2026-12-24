@@ -205,7 +205,7 @@ Multiplicities are instantiated before the other symbols because expansion creat
 \begin{algorithm}[Diagram comparison]\label{alg:proofs-compare}
 \leavevmode
 \begin{enumerate}
-\item \emph{Mixed operands.} If either diagram is not pure (it holds a discard $G$; \py!is_pure!, \cref{ch:mixed}), instantiate both at the assignment, double each (\py!double!, the CPM construction~\cite{selinger2007cpm,carette2019mixed}), and compare the doubled diagrams recursively at the empty assignment, with \texttt{UP\_TO\_GLOBAL\_PHASE} replaced by \texttt{EXACT}. The result's reason gains the prefix \code!doubled: ! and, after a mode replacement, the suffix \code!; on CPMs UP_TO_GLOBAL_PHASE coincides with EXACT!; \py!doubled! is set.
+\item \emph{Mixed operands.} If either diagram is not pure (it holds a discard $G$; \py!is_pure!, \cref{ch:mixed}), instantiate both at the assignment. When neither instance has a discard, compare the two instances as they are, phase included. Otherwise double each (\py!double!, the CPM construction~\cite{selinger2007cpm,carette2019mixed}), and compare the doubled diagrams recursively at the empty assignment, with \texttt{UP\_TO\_GLOBAL\_PHASE} replaced by \texttt{EXACT}. The result's reason gains the prefix \code!doubled: ! and, after a mode replacement, the suffix \code!; on CPMs UP_TO_GLOBAL_PHASE coincides with EXACT!; \py!doubled! is set.
 \item Instantiate both diagrams (\cref{alg:proofs-instantiate}) and contract both.
 \item \emph{Interface check} (\py!_interface_mismatch!). Let $o_X$ be the number of boundary outputs of contraction $X$ and $i_X$ the number of its remaining axes. If $(o_a,i_a)\neq(o_b,i_b)$, return a non-match \code!boundary arity mismatch: o output(s)/i input(s) vs ...!. Otherwise read the concrete dimension of the port behind each axis, in axis order; if the two tuples differ, return a non-match \code!boundary axis dimension mismatch: (...) vs (...)!. Both carry deviation $+\infty$.
 \item Return \py!compare_tensors! of the two arrays under the mode and tolerance.
@@ -464,6 +464,8 @@ L[n:=0]\equiv R[n:=0]\quad\text{and}\quad\bigl(L[n:=k]\equiv R[n:=k]\bigr)\Right
 \]
 the base case by a nested ladder that returned \texttt{EQUAL}, the step case by one of the exact discharges of \py!_STEP_LADDER! (\cref{ch:kernel}). A proved step from base~$1$ establishes only $n\ge1$ and is reported \texttt{UNKNOWN}. The shifted, carry-open, open-ends, periodic, value-count and column-count arguments each establish the same family claim by a combination of nested decisions and kernel rules (\py!subst!, \py!congr!, \py!instance!, \py!periodic!, \py!trans!, \py!symm!). An \texttt{UNEQUAL} from the rung is an oracle counterexample of the original pair, lifted from the base or step case and confirmed by \cref{alg:proofs-oracle-compare}.
 
+\paragraph{Mixed pairs.} An \texttt{EQUAL} with method \texttt{DOUBLED} establishes that both sides denote the same completely positive map at every size with a discard, a global phase left out, and that they are equal as diagrams at every size in \py!sizes!.
+
 \paragraph{Uncertified verdicts.} \texttt{EQUAL\_UNCERTIFIED} establishes the same claim as \texttt{EQUAL} without a re-checkable proof; \texttt{UNEQUAL\_UNCERTIFIED} the same as \texttt{UNEQUAL} without a Lean refutation. The restricted verdicts of \cref{sec:proofs-restricted} that are uncertified by construction (every finite instance equal; a difference that vanishes on a range) establish the claim on the restricted domain only.
 
 \begin{table}[H]
@@ -547,6 +549,8 @@ Field & Type (default) & Meaning \\
 \py!base_case! & \py!Decision | None! & the induction rung's base-case decision when it reached one \\
 \py!contracted! & 4-tuple or \py!None! & the pair a \texttt{SYMBOLIC\_CONTRACTION} verdict decided and its two contractions, absent when either side has parameters \\
 \py!instances! & tuple of (values, \py!Decision!) pairs (empty) & each finite-clause value combination of a restricted decision decided instance by instance, with its equal decision \\
+\py!sizes! & tuple of (\py!Restriction!, \py!Decision!) pairs (empty) & the sizes of a doubled decision at which neither side has a discard, each with the equal decision of the pair at that size (\cref{sec:proofs-sizes}) \\
+\py!checks! & tuple of \py!ValueCheck! (empty) & the residue checks of a claimed equality: the pair, then each recomputed leaf of its proof (\cref{sec:proofs-residue}) \\
 \bottomrule
 \end{xltabular}
 
@@ -594,6 +598,7 @@ Rung & Code & Condition \\
 \code!proof! & \code!no_proof! & no proof was built for an \texttt{EQUAL} \\
 \code!refutation! & \code!no_lean! & no Lean refutation was built for an \texttt{UNEQUAL} \\
 \code!refutation! & \code!recheck_failed! & the refutation's evidence, or the interface, did not hold when rechecked \\
+\code!value_check! & \code!mismatch! & the residue check found the two sides of an \texttt{EQUAL} different; the verdict became \texttt{UNKNOWN} \\
 \bottomrule
 \end{xltabular}
 
@@ -616,7 +621,8 @@ decide_equal(left: Diagram, right: Diagram, *,
     describe: Callable[[Diagram], str] | None = None,
     prove_equal: bool = True, use_path_sum: bool = True,
     family_first: bool = True, enumerate_residual: bool = False,
-    max_residual_paths: int = 6) -> Decision
+    max_residual_paths: int = 6, value_check: bool = True,
+    check_seed: int | None = None) -> Decision
 \end{lstlisting}
 \end{signature}
 
@@ -636,9 +642,10 @@ decide_equal(left: Diagram, right: Diagram, *,
 \item[\py!prove_equal!] when false, an \texttt{EQUAL} is returned unproved and unchanged.
 \item[\py!family_first!] when false, a restricted claim is decided on the restricted pair alone.
 \item[\py!enumerate_residual!, \py!max_residual_paths!] let the path-sum rung evaluate residual sums of at most \py!max_residual_paths! path variables exactly at boundary points; this can only find an \texttt{UNEQUAL}.
+\item[\py!value_check!, \py!check_seed!] run the residue check of a claimed equality (\cref{sec:proofs-residue}), and replace its seed.
 \end{description}
 
-\paragraph{Validation.} \py!decide_equal! raises \py!DecideGrammarError! when \py!family_first!, \py!prove_equal!, \py!use_path_sum! or \py!enumerate_residual! is not a \py!bool!, or \py!max_residual_paths! is a \py!bool!, not an \py!int!, or negative. \py!_check_args! then raises \py!DecideGrammarError! when: \py!left! or \py!right! is not a \py!Diagram!; \py!rules! is not \py!None! and is a string, not a sequence, or holds a non-\py!Rule!; \py!guard! is not a \py!TerminationGuard!; \py!samples! is not \py!None! and is a string, not a sequence, or holds a non-mapping; \py!max_samples! or \py!max_depth! is a \py!bool!, not an \py!int!, or below $0$, or \py!max_elements! below $1$ (message \code!NAME must be an int >= LOW, got V!); \py!use_symbolic!, \py!use_induction! or \py!use_saturation! is not a \py!bool!; \py!saturation_limits! is not a \py!SaturationLimits!; \py!tolerance! is a \py!bool!, not an \py!int! or \py!float!, or not $\ge0$ (a NaN fails).
+\paragraph{Validation.} \py!decide_equal! raises \py!DecideGrammarError! when \py!value_check! is not a \py!bool!, or \py!check_seed! is neither \py!None! nor an \py!int!. It raises \py!DecideGrammarError! when \py!family_first!, \py!prove_equal!, \py!use_path_sum! or \py!enumerate_residual! is not a \py!bool!, or \py!max_residual_paths! is a \py!bool!, not an \py!int!, or negative. \py!_check_args! then raises \py!DecideGrammarError! when: \py!left! or \py!right! is not a \py!Diagram!; \py!rules! is not \py!None! and is a string, not a sequence, or holds a non-\py!Rule!; \py!guard! is not a \py!TerminationGuard!; \py!samples! is not \py!None! and is a string, not a sequence, or holds a non-mapping; \py!max_samples! or \py!max_depth! is a \py!bool!, not an \py!int!, or below $0$, or \py!max_elements! below $1$ (message \code!NAME must be an int >= LOW, got V!); \py!use_symbolic!, \py!use_induction! or \py!use_saturation! is not a \py!bool!; \py!saturation_limits! is not a \py!SaturationLimits!; \py!tolerance! is a \py!bool!, not an \py!int! or \py!float!, or not $\ge0$ (a NaN fails).
 
 \begin{algorithm}[Top level of \texttt{decide\_equal}]\label{alg:proofs-decide-top}
 \leavevmode
@@ -648,7 +655,8 @@ decide_equal(left: Diagram, right: Diagram, *,
 \item \emph{Phase tables.} Unless the environment sets \code!ARCHYTASZX_PHASE_TABLES=0!, rewrite the bilinear phase tables of both sides (\py!rewrite_phase_tables!, \cref{sec:rewriting-phase-table}). When neither side has one, continue. Otherwise run steps~4 and~5 on the rewritten pair without certifying, and carry the result back to the original pair (\cref{alg:proofs-lift-tables}). A result that carries back is returned with the stop \code!("rewrite", "phase_table:pair")! put first and \code!; phase tables rewritten exactly: left T1; right T2! appended to the reason, $T_i$ the note of each rewritten table; otherwise continue with the original pair.
 \item If \py!restrict! is given, parse and validate it against both sides (by \py!parse_restriction! and \py!validate!); when it has clauses, run \py!decide_restricted! (\cref{sec:proofs-restricted}) and certify its result (step~6).
 \item Otherwise run the ladder \py!_decide(left, right, floors=None, ...)! (\cref{alg:proofs-decide}).
-\item Certify the decision (\cref{alg:proofs-certify}) and return it.
+\item Join the decision of a mixed pair with the sizes at which neither side has a discard (\cref{sec:proofs-sizes}), and certify the decision (\cref{alg:proofs-certify}).
+\item With \py!value_check!, compare the sides of a claimed equality at random values (\cref{sec:proofs-residue}). Return the decision.
 \end{enumerate}
 \end{algorithm}
 
@@ -700,6 +708,48 @@ A pair with a discard, or any pair when \py!mixed! is set, is decided through th
 \end{enumerate}
 \end{algorithm}
 
+\subsection{Sizes without a discard}\label{sec:proofs-sizes}
+
+A family whose discards all lie in !-boxes has sizes at which no discard is left, usually $n=0$. Two sides are compared as channels, that is through their doubled diagrams and up to a global phase, at the sizes where at least one side has a discard, and as diagrams, phase included, where neither has. The answer is therefore the same whether a size is given by \code!for n = 0! or by the diagrams themselves.
+
+\module{archytaszx.semantics.discard_sizes} finds these sizes. \py!discard_free(left, right)! puts every discard at zero copies: the zeros of each multiplicity over a discard, read when the multiplicity is a polynomial with coefficients of one sign or linear in one symbol. It lists at most $64$ sizes (\py!SIZES!) and gives \py!None! when they are not determined (a tree !-box, a multiplicity that reads a copy index, another form). \py!size_restrictions! adds each size to the restriction of the claim.
+
+\begin{algorithm}[Joining the sizes, \texttt{\_settle\_sizes}]\label{alg:proofs-sizes}
+Input: the doubled decision of a mixed pair, without \py!mixed=True! and not \texttt{UNEQUAL}.
+\begin{enumerate}
+\item Decide the pair at each size, on the restricted pair alone.
+\item A size at which the pair is unequal settles the claim: its decision is returned with that size as counterexample and the reason prefix \code!at n = 0, where neither side has a discard: !.
+\item When a size stays undecided, or the sizes are not determined, an \texttt{EQUAL} becomes \texttt{UNKNOWN}/\texttt{NONE} with reason \code!equal as channels (R); undecided WHY!.
+\item When all sizes are equal, the doubled decision stands, with \code!; without a discard, equal as diagrams at n = 0 by METHOD! appended and the decisions kept in \py!sizes!. It is \texttt{EQUAL\_UNCERTIFIED} when one of them is.
+\end{enumerate}
+\end{algorithm}
+
+The proof of such an \texttt{EQUAL} is a \py!kernel.SizesProof!: the proof of the channels and one restricted proof per size (\cref{sec:kernel-check}). \py!prove! and \py!prove_exhaustive! join their outcome in the same way: \texttt{REFUTED} at a size where the pair is refuted, \texttt{NOT\_FOUND} with \code!proved as channels (R); not proved WHY! when a size stays open, and otherwise \texttt{PROVED} with the outcomes in \py!ProofOutcome.sizes!. \py!decide_equal(mixed=True)! and \py!prove(channels=True)! compare as channels at every size.
+
+\subsection{The residue check}\label{sec:proofs-residue}
+
+An \texttt{EQUAL} or \texttt{EQUAL\_UNCERTIFIED} is compared at random values before it is returned. The check can only withdraw a verdict: a mismatch turns it into \texttt{UNKNOWN}, and a pass is recorded and proves nothing.
+
+\begin{definition}[Residue check]\label{def:proofs-residue}
+\py!residue_check(left, right, values)! of \module{archytaszx.semantics.residue_check} compares two diagrams at concrete counts and dimensions, in exact arithmetic modulo two random primes. It lays out both diagrams copy by copy, puts one random vector on each boundary leg, and contracts each side to one number. With $N$ the common order of the roots of unity in both diagrams, each prime is $p\equiv1\pmod N$ with $p>2^{62}N$, $e^{2\pi i/N}$ becomes a random primitive $N$-th root of unity modulo $p$, square roots become the matching Gauss sums, and free phases and free scalar symbols become random units. No number is rounded. A pair with a discard is compared through its doubled form. The result is \code!pass! with an upper bound on the chance that an unequal pair passes, \code!mismatch!, or \code!not run! with the reason.
+\end{definition}
+
+The module reads the stored fields of a diagram and calls no expansion, substitution, contraction or scalar routine of the engine, so an error in one of those does not hide itself.
+
+\begin{algorithm}[Checking a claimed equality, \texttt{decision\_check.checked}]\label{alg:proofs-residue}
+Input: a pair decided \py!EQUAL! or \py!EQUAL_UNCERTIFIED!.
+\begin{enumerate}
+\item \emph{Values.} Each multiplicity, dimension and integer symbol takes small values that meet its declared assumptions, the clauses of the claim and the dimension floors; $d=1$ comes last. A symbol for which no such value is found below $64$ above its least one leaves the pair not run. Other symbols stay generic.
+\item \emph{Points.} Try up to $8$ assignments until $3$ have run: every count at its third value, then counts and dimensions apart from one another, then the least values, then random ones. An assignment that does not meet the assumed dimension equations is passed over.
+\item \emph{Leaves.} Do the same for each inference of the proof that the kernel accepted on a recomputation of its own: \textsc{Contraction} and \textsc{PathSum}. A leaf with an assumption other than a dimension floor is not run.
+\item On a mismatch return \texttt{UNKNOWN} without its proof, with the stop \code!("value_check", "mismatch")! and the reason \code!R; withdrawn by the value check, pair: the sides differ at n = 0: residues A and B modulo P (seed S)!. Otherwise return the decision with every record in \py!checks!.
+\end{enumerate}
+\end{algorithm}
+
+A \py!ValueCheck! holds \py!what! (\code!pair! or the leaf's kind), \py!status!, \py!points! and \py!reason!; \py!text()! is one line. One decision spends at most $4{,}000{,}000$ counted operations (\py!WORK_LIMIT!), half of them on the pair when the proof has leaves. A single contraction holds at most $2^{20}$ entries in a table and $512$~MB in all, and a side at most $20{,}000$ nodes. What does not fit is not run, and the verdict stands. The limits count operations and not time, and the seed is a hash of the pair, so a check repeats exactly on every machine. The environment variables of \cref{ch:install} turn the check off or set the seed.
+
+\py!kernel.check! and the shell's \azx!certificate kernel! and \azx!certificate lean! run the same check on the theorem they are given and refuse it on a mismatch. A nested decision, such as the base case of an induction, is not checked by itself: the check covers the claim it serves.
+
 \subsection{Rung 1: interface}\label{sec:proofs-rung-interface}
 
 The interface rung returns a reason when the two interfaces can never agree, for any value of the symbols.
@@ -707,7 +757,7 @@ The interface rung returns a reason when the two interfaces can never agree, for
 \begin{signature}
 \py!interface_reason(left: Diagram, right: Diagram) -> str | None!
 \end{signature}
-\py!interface_reason! raises \py!DecideGrammarError! for a non-diagram argument and returns \py!_interface_reason! of the two family copies.
+\py!interface_reason! raises \py!DecideGrammarError! for a non-diagram argument and returns \py!never_agree! of \module{archytaszx.semantics.boundary} for the two family copies.
 
 \begin{algorithm}[Interface reason]\label{alg:proofs-interface}
 \leavevmode
@@ -778,7 +828,7 @@ A merge yields \texttt{EQUAL}/\allowbreak\texttt{SATURATION} with reason \code!s
 \begin{algorithm}[Symbolic match]\label{alg:proofs-symbolic-match}
 \py!_symbolic_match(L, R, floors=None)!:
 \begin{enumerate}
-\item \emph{Interface trust} (\py!_symbolic_interface_reason!): unless a side holds a tree \bbox{} (whose stored leaf slots stand for $b^k$ slots), read the boundary input and output dimension tuples of both sides; a port that does not resolve gives \code!a boundary LABEL does not resolve!, and different tuples give \code!boundary LABEL dimensions A vs B!. Such a reason returns a non-match \code!symbolic contraction skipped: REASON!.
+\item \emph{Interface trust} (\py!boundary.symbolic_mismatch!): unless a side holds a tree \bbox{} (whose stored leaf slots stand for $b^k$ slots), read the boundary input and output dimension tuples of both sides; a port that does not resolve gives \code!a boundary LABEL does not resolve!, and different tuples give \code!boundary LABEL dimensions A vs B!. Such a reason returns a non-match \code!symbolic contraction skipped: REASON!.
 \item Contract both sides symbolically and compare (\cref{alg:proofs-compare-symbolic}) with the phase-vector floors of both sides as \py!dimension_floors!.
 \item If they do not match and \py!floors! is nonempty, compare again under the merged floors (each name's maximum of the phase-vector floor and the given floor); a match there returns a match with \py!floors_used! equal to the given floors.
 \item An error of the symbolic set (domain errors, \py!CheckError!, \py!DenoteError!, \py!PathSumError!, \py!SymbolicContractionError!) returns a non-match \code!symbolic contraction declined: Error: message!.
@@ -852,7 +902,7 @@ The step ladder is the default step ladder of \module{archytaszx.semantics.induc
 \item If the base decision is \texttt{UNEQUAL} with a counterexample $a$, lift it to $a\cup\{n=b\}$ and confirm it on the original pair (\cref{alg:proofs-oracle-compare}); a confirmed mismatch returns \texttt{UNEQUAL}/\allowbreak\texttt{ORACLE\_COUNTEREXAMPLE} with reason \code!base case n=b refuted at {a}!.
 \item If the base decision is not \texttt{EQUAL}, return \code!base case n=b not proved: R! with the base decision.
 \item \emph{Witness.} The base witness is the first evaluated sample, $n$ dropped, at which \py!compare! of the original pair with $n=b$ raises no oracle error; empty when none does.
-\item \emph{Step case.} For the forward direction and then the reversed one ($R$ first), and, when the witness is nonempty and binds a phase symbol of either side (\py!_phase_symbols!), again forward and reversed with the empty witness, call \py!prove_by_induction! (\cref{ch:kernel}) on (first, second) with \py!index=n!, \py!base=b!, that attempt's witness, \py!ladder=_STEP_LADDER!, the rules, the tolerance and the element cap, and \py!base_proved! true exactly when that witness is empty. An induction-set error records \code!step case declined: Error: message!. A \texttt{REFUTED} result with counterexample $v$ lifts to the witness with $n=v$; a confirmed mismatch returns \texttt{UNEQUAL}/\allowbreak\texttt{ORACLE\_COUNTEREXAMPLE} with reason \code!induction refuted the claim at {a}!. An unproved result records \code!step case over n not proved: R!.
+\item \emph{Step case.} For the forward direction and then the reversed one ($R$ first), and, when the witness is nonempty and binds a phase symbol of either side (\py!_phase_symbols!), again forward and reversed with the empty witness, call \py!prove_by_induction! (\cref{ch:kernel}) on (first, second) with \py!index=n!, \py!base=b!, that attempt's witness, \py!ladder=_STEP_LADDER!, the rules, the tolerance and the element cap, \py!proved_base! the base pair in that direction with its decision, and \py!formal! true exactly when that witness is empty. An induction-set error records \code!step case declined: Error: message!. A \texttt{REFUTED} result with counterexample $v$ lifts to the witness with $n=v$; a confirmed mismatch returns \texttt{UNEQUAL}/\allowbreak\texttt{ORACLE\_COUNTEREXAMPLE} with reason \code!induction refuted the claim at {a}!. An unproved result records \code!step case over n not proved: R!.
 \item A proved step with $b\neq0$ returns \texttt{UNKNOWN}/\allowbreak\texttt{NONE} with reason \code!P; proved for n >= b only, n=0 does not instantiate!, where $P$ is \code!base case n=b proved by M; step case proved by D! (plus \code! with sides reversed!).
 \item A proved step with $b=0$ builds the kernel theorem by \py!induction_theorem(L, R, result, reversed, pair, base_decision, rules)! (\cref{ch:kernel}) and returns \texttt{EQUAL}/\allowbreak\texttt{INDUCTION} with reason \code!P; holds for n >= 0; kernel proof built! (or \code!no kernel proof: W!), the induction result, the direction, the assumptions (the base decision's assumptions and every dimension constraint of the result's tier steps, by \py!assumed!), the theorem and the base decision.
 \item Failing every attempt, try in order the carry-open argument (\cref{alg:proofs-carry-open}), the periodic argument (\cref{alg:proofs-periodic}), the value-count argument (\cref{alg:proofs-value-count}) and the column-count argument (\cref{alg:proofs-columns}); the first settled result is returned.
@@ -901,7 +951,7 @@ Induction proves \texttt{EQUAL} for the whole family only from base~$0$. The lad
 \py!_decide_value_count(L, R, evaluated, ...)! applies to a pair whose single power \bbox{} count $b^e$ \py!generalise! of \module{archytaszx.semantics.valuecount} replaces by a free count $N$:
 \begin{enumerate}
 \item With no such count, return \code!no single power box count!.
-\item \emph{Step first} (\py!_value_count_step!): call \py!prove_by_induction! over $N$ from $0$ in each direction with the step ladder, \py!certify_proof=False! and \py!base_proved=True!. If neither direction proves the step, try the copy argument: \py!induct_by_copies! of \cref{sec:proofs-lemmas} over $N$, the theorem carried back at $N=b^e$ by \py!specialised!; a success returns \texttt{EQUAL}/\allowbreak\texttt{INDUCTION} \code!P counted by N: induction over N with a per-copy lemma; kernel proof carried to N = P by instance!; a failure returns \code!P counted by N: S; copies: C!.
+\item \emph{Step first} (\py!_value_count_step!): ask \py!settles_step! (\cref{ch:kernel}) in each direction whether the step ladder settles the step case over $N$ from $0$, the base case not looked at. If neither direction proves the step, try the copy argument: \py!induct_by_copies! of \cref{sec:proofs-lemmas} over $N$, the theorem carried back at $N=b^e$ by \py!specialised!; a success returns \texttt{EQUAL}/\allowbreak\texttt{INDUCTION} \code!P counted by N: induction over N with a per-copy lemma; kernel proof carried to N = P by instance!; a failure returns \code!P counted by N: S; copies: C!.
 \item When the step is proved, extend every evaluated sample whose values of the symbols of $b^e$ are integers with $N=b^e$ there, and run the induction rung on the generalized pair. A string or non-\texttt{EQUAL} returns its reason labeled \code!P counted by N!; an \texttt{EQUAL} without kernel theorem returns \code!...: equal with no kernel proof: R!.
 \item Carry the theorem to $N=b^e$ by \py!specialised! (a \py!kernel.instance!); a kernel error returns \code!...: the kernel refused N = P: E!; else return \texttt{EQUAL}/\allowbreak\texttt{INDUCTION} with \code!...; kernel proof carried to N = P by instance!.
 \end{enumerate}
@@ -1238,7 +1288,7 @@ The default search limits \py!DEFAULT_SEARCH_LIMITS! are \py!SearchLimits()!: \p
 \item \emph{Residual enumeration.} With \py!enumerate_residual!, run \py!prove! with the same arguments without it. Return that outcome unless it is \texttt{NOT\_FOUND} and no restriction is given; then return \py!_residual_refuted! (below).
 \item \emph{Restriction.} With \py!restrict!, return \py!restricted_outcome! with \py!prove! as the runner (\cref{alg:proofs-restricted-outcome}).
 \item Validate: diagrams, \py!moves! (none, or a non-string sequence of \py!Tactic!), \py!limits! a \py!SearchLimits!, \py!bidirectional! and \py!refute! booleans, \py!cache! none or a \py!RewriteCache!, the oracle arguments, \py!induction_depth! a non-\py!bool! \py!int! $\ge0$; and both sides pass validation (\code!start fails validation: ...!). Each failure raises \py!ProveGrammarError!.
-\item \emph{Mixed.} If either side is not pure, try the native proof: when the interfaces can agree, search with \py!mixed_moves()! (or the given moves), certify and check; a verified check returns \texttt{PROVED} with a \texttt{NATIVE} mixed certificate and reason \code!native: proved in N step(s), F forward and B backward; C!. Otherwise prove the doubled diagrams by \py!prove! with the same options and return its outcome with reason prefixed \code!doubled: ! and, when \texttt{PROVED}, a \texttt{DOUBLED} mixed certificate.
+\item \emph{Mixed.} If either side is not pure, try the native proof: when the interfaces can agree, search with \py!mixed_moves()! (or the given moves), certify and check; a verified check returns \texttt{PROVED} with a \texttt{NATIVE} mixed certificate and reason \code!native: proved in N step(s), F forward and B backward; C!. Otherwise prove the doubled diagrams by \py!prove! with the same options and return its outcome with reason prefixed \code!doubled: ! and, when \texttt{PROVED}, a \texttt{DOUBLED} mixed certificate. Unless \py!channels! is set, join either outcome with the sizes at which neither side has a discard (\cref{sec:proofs-sizes}).
 \item \emph{Interface.} An interface reason returns \texttt{REFUTED} with \code!interfaces never agree: R!.
 \item \emph{Oracle.} With \py!refute!, run the certification oracle with \py!defer=True!. A counterexample returns \py!_oracle_refuted!: \texttt{REFUTED} with reason \code!oracle mismatch at {a}: C!, the counterexample and its Lean refutation (\py!lean_refutation!); a \py!NetUnsupported! returns \texttt{NOT\_FOUND} with \code!; not refuted: no Lean refutation (E)! appended and the counterexample kept.
 \item \emph{Search.} Run \py!search(start, goal, moves, limits, bidirectional, cache)!.
@@ -1297,11 +1347,11 @@ With \py!refute=False! step~7 is skipped, yet the check of step~10 still runs th
 \module{archytaszx.semantics.certify_decision} turns an \texttt{EQUAL} decision into a proof that the proof kernel or Lean re-checks. It tries the decision's own evidence first, then the verified normalizer of symbolic sums, then a proof search.
 
 \begin{signature}
-\py!EqualProof = ProofCertificate | ProofOutcome | kernel.Theorem | kernel.Symbolic | kernel.RestrictedProof | kernel.FiniteProof!\\
+\py!EqualProof = ProofCertificate | ProofOutcome | kernel.Theorem | kernel.Symbolic | kernel.RestrictedProof | kernel.FiniteProof | kernel.SizesProof!\\
 \py!decision_proof(decision, left, right, describe=None) -> tuple[EqualProof | None, str]!
 \end{signature}
 
-\py!decision_proof! returns a proof and an empty string, or \py!None! and the reasons each builder gave. A restricted decision with recorded \py!instances! (a finite restriction decided instance by instance) goes to \py!finite_proof!, which proves each instance by \py!restricted_proof! and combines them into a \py!kernel.FiniteProof! (\cref{ch:lean-export-net}), or returns \code!instances without a proof: L (W); ...!; any other restricted decision goes to \py!restricted_proof!. Otherwise the pair is \py!(left, right)!, or the doubled pair of a \texttt{DOUBLED} decision, whose inner method then replaces the method; the result is \py!pair_proof! of that pair.
+\py!decision_proof! returns a proof and an empty string, or \py!None! and the reasons each builder gave. A restricted decision with recorded \py!instances! (a finite restriction decided instance by instance) goes to \py!finite_proof!, which proves each instance by \py!restricted_proof! and combines them into a \py!kernel.FiniteProof! (\cref{ch:lean-export-net}), or returns \code!instances without a proof: L (W); ...!; any other restricted decision goes to \py!restricted_proof!. Otherwise the pair is \py!(left, right)!, or the doubled pair of a \texttt{DOUBLED} decision, whose inner method then replaces the method; the result is \py!pair_proof! of that pair. A decision with \py!sizes! needs a proof at each of them as well and returns a \py!kernel.SizesProof!, or the reason \code!at n = 0, without a discard: W!.
 
 \begin{algorithm}[Pair proof]\label{alg:proofs-pair-proof}
 \py!pair_proof(decision, left, right, describe=None, concrete_kernel=True)!, the pair \emph{concrete} (\py!_concrete_pair!) when neither side has parameters and the symbol table of both sides is empty:

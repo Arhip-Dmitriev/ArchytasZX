@@ -221,6 +221,8 @@ Name & Value and use \\
 \texttt{BATCH\_\allowbreak{}MIN} & 2048; a source with at least this many definitions and theorems is written in
   runs (\py!batched!, \cref{sec:lean-export-net-file}). \\
 \texttt{BATCH\_\allowbreak{}RUN} & 200; the most definitions and theorems of one run. \\
+\texttt{STEPS\_\allowbreak{}LIN\_\allowbreak{}MIN} & 32; a proof of several steps between two phase-free diagrams with at least
+  this many nodes together is tried by linear forms first (\cref{alg:lean-export-lin}). \\
 \texttt{READ\_\allowbreak{}CHUNK} & $2^{22}$; the characters read at a time from the temporary file of a drained
   source. \\
 \texttt{DOC\_\allowbreak{}MAX} & 65536; a doc comment is cut after this many characters and ends in a
@@ -2222,24 +2224,24 @@ complete Lean file as a string.
 \end{itemize}
 The start is a chain box whose node 1 carries a wire from copy to copy; the goal is the node box
 over node 1 beside one identity on the carried wire. The file holds the fixed literals
-\code!D0! (the start with the carried wire's boundary ends behind the identities 2 and 3, kind
-\lean!.I!), \code!C0 : DChain! and \code!D1!, the theorems \code!D0_eq : D0 = ChainNode.DL!,
+\code!D0! (the start), \code!C0 : DChain! and \code!D1!, the theorems \code!D0_eq : D0 = ChainNode.L!,
 \code!C0_eq : C0 = ChainNode.cL!, \code!D1_eq : D1 = ChainNode.DR! (each \code!by decide!), the
 environment \code!E! (every leg of dimension $d$, every phase zero; a parameter
-\code!(d : ℕ)! for a symbolic dimension) and
+\code!(d : ℕ)! for a symbolic dimension), and the theorem below, in which \lean!expandOpen! puts an identity in front of each
+link port on the boundary, copies the box, and removes the identities (\file{ArchytasZX/ChainOpen.lean}):
 \begin{lstlisting}[style=leannet]
 theorem main_diagrams :
     ∀ (d : ℕ) (n : ℕ),
-      Equal (E d) 1 ((D0.expandChain C0 n).toNet (2 * n + 2)) 1 ((D1.expand (ksOf [n])).toNet (2 * n + 2)) := by
+      DEqual (E d) 1 (D0.expandOpen C0 n) 1 (D1.expand (ksOf [n])) := by
   intro d n
   rw [D0_eq, C0_eq, D1_eq]
-  exact ChainNode.cyclic_every (E d) (fun _ => rfl) (fun _ => rfl) n _ le_rfl
+  exact ChainNode.cyclic_every_diagrams (E d) (fun _ _ => rfl) (fun _ => rfl) n
 \end{lstlisting}
 with the names from \py!var! (\py!kernel._var! in \py!export!). The theorem is named
 \textit{name}\code!_diagrams!; the header comment is
-\code!ArchytasZX proof export over the tensor-network semantics of the ArchytasZX Lean library: every diagram is a Net, every step proved there.!
+\code!ArchytasZX proof export over the tensor-network semantics of the ArchytasZX Lean library, every step proved there.!
 followed by
-\code!a chain box carrying one wire against a node box holding it once (ArchytasZX/ChainNode.lean, cyclic_every), for every !$n$,
+\code!a chain box carrying one wire against a node box holding it once (ArchytasZX/ChainOpen.lean, cyclic_every_diagrams), for every !$n$,
 and the file has no options and no tactic macros.
 
 \subsection{Two closed chain boxes}\label{sec:lean-export-net-chainfam}
@@ -2330,10 +2332,11 @@ theorem NAME_diagrams HYPS (n : ℕ) :
   DEqual_of_chainNet okA okB (by decide +kernel) (by decide +kernel) (by decide)
     (fun _ _ => rfl) (by decide) MULT (NAME ARGS n)
 \end{lstlisting}
-  (\lean!DEqual_of_chainNet!, \file{ArchytasZX/FamDEqual.lean}). With a Z($1\to1$) added the
-  export ends in \textit{name}, at the encoding level: Lean's \lean!expandChain! wires a link
-  only between ports with partner wires, so no Lean expansion of a diagram with a boundary link
-  port exists.
+  (\lean!DEqual_of_chainNet!, \file{ArchytasZX/FamDEqual.lean}). With a Z($1\to1$) added, the
+  export writes the engine's diagrams as \code!LA!, \code!LB!, checks
+  \code!LA.hold cA = DA! and \code!LB.hold cB = DB!, and states \textit{name}\code!_diagrams! over
+  \code!LA.expandOpen cA MULT! and \code!LB.expandOpen cB MULT! by \lean!DEqual_of_heldNet!
+  (\file{ArchytasZX/ChainOpen.lean}). At $0$ copies an identity with both legs on the boundary stays.
 \end{enumerate}
 \end{algorithm}
 
@@ -2437,9 +2440,10 @@ noncomputable def Ψ PARAMS (p : ℕ) : ℕ → ℝ :=
   \code!X1!, \code!G0!, \code!G1 : LDiagram.Gad ...!, \code!W0!, \code!W1 : WF ...!,
   \code!CPh0/1! (rows below $P$ read as the family's), \code!CPx0/1! (row
   \lean!Nat.pair X.ph u! at $k$ is $s\,u\,k/d$), \code!CPz!, \code!CPb!, \code!CPs!, and
-  \code!main_diagrams_original!: for every boundary assignment $\sigma$ in range on the copy
-  indices, $s_0\cdot$\lean!L0.evalL! $= s_1\cdot$\lean!L1.evalL! in the environment with phase
-  \leanx!Ψ!, by \lean!LDiagram.evalL_eq_of_gad!. Copy $t$ of $x$ reads row \lean!Nat.pair P t! on the left and \lean!Nat.pair (P+1) t! on the right;
+  \code!main_diagrams_original!: \lean!LDiagram.DEqualL E ks s0 L0 s1 L1! in the environment with phase
+  \leanx!Ψ!, that is, the two linked diagrams have equal boundary data and, for every boundary
+  assignment $\sigma$ in range on the copy indices, $s_0\cdot$\lean!L0.evalL! $= s_1\cdot$\lean!L1.evalL!.
+  The proof is \lean!LDiagram.evalL_eq_of_gad! (\file{ArchytasZX/CopyBridge.lean}). Copy $t$ of $x$ reads row \lean!Nat.pair P t! on the left and \lean!Nat.pair (P+1) t! on the right;
   the file holds no copy count.
 \end{enumerate}
 \end{algorithm}

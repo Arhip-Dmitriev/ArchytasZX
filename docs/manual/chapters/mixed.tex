@@ -5,7 +5,7 @@ This chapter specifies how ArchytasZX represents and reasons about mixed states 
 \item \module{archytaszx.diagram.mixed}: purity tests, conjugation, doubling, purification, channels, and the standard CPM constructions (\cref{sec:mixed-records,sec:mixed-conj,sec:mixed-double,sec:mixed-purify,sec:mixed-standard}).
 \item \module{archytaszx.rewrite.rules_discard}: the discard rules, which rewrite mixed diagrams without doubling them (\cref{sec:mixed-rules}).
 \end{itemize}
-The decision procedure decides mixed equalities on doubled diagrams (\cref{ch:proofs}); the template-rule machinery that the discard rules use is specified in \cref{ch:rules,ch:rewriting}.
+The decision procedure decides mixed equalities on doubled diagrams, and on the diagrams themselves at the sizes of a family at which neither side has a discard (\cref{sec:proofs-sizes}); the template-rule machinery that the discard rules use is specified in \cref{ch:rules,ch:rewriting}.
 
 \section{Mixed Diagrams}\label{sec:mixed-records}
 
@@ -24,7 +24,7 @@ Let $D$ be a mixed diagram with $n$ outputs and $m$ inputs, and let $T$ be the t
 \[
 \rho\;\longmapsto\;\sum_{i,i'} T[o,o',i,i']\,\rho[i,i'],
 \]
-whose Choi form is $T$. Two mixed diagrams are equal when their doublings are equal. For a pure $D$, $T[o,o',i,i']=D[o,i]\,\overline{D[o',i']}$ and the map is $\rho\mapsto D\rho D^\dagger$. A pure scalar $c$ of a diagram contributes $|c|^2$ to the map; in particular a global phase has no effect.
+whose Choi form is $T$. Two mixed diagrams are equal when their doublings are equal. For a pure $D$, $T[o,o',i,i']=D[o,i]\,\overline{D[o',i']}$ and the map is $\rho\mapsto D\rho D^\dagger$. A pure scalar $c$ of a diagram contributes $|c|^2$ to the map; in particular a global phase has no effect. The commands \azx!check!, \azx!decide! and \azx!prove! use this equality at the sizes where at least one of the two sides has a discard; where neither has, they compare the diagrams, phase included.
 \end{definition}
 
 \subsection{Errors and records}

@@ -1497,7 +1497,7 @@ $\textnormal{\texttt{val E \ensuremath{\sigma} n}} = \textnormal{\texttt{fval M 
 
 \section{Legless and weighted spiders: \texorpdfstring{\file{PathSumNetW}}{PathSumNetW}}\label{sec:lean-pathsum-netw}
 
-\file{PathSumNetW} (imports \file{PathSumW}, \file{PathSumChain}) defines
+\file{PathSumNetW} (imports \file{PathSumW}, \file{PathSumChain} and the modules of \cref{sec:lean-pathsum-large}) defines
 \textnormal{\texttt{Node.\allowbreak{}withKind n k := \{ n with kind := k \}}} and \textnormal{\texttt{Frag.\allowbreak{}scale C f := \{ f with c := C * f.\allowbreak{}c \}}}
 (\textnormal{\texttt{fval\_\allowbreak{}scale}}: the value scales by $C$).
 \begin{itemize}
@@ -1511,6 +1511,19 @@ $\textnormal{\texttt{val E \ensuremath{\sigma} n}} = \textnormal{\texttt{fval M 
   constraint $1=0$ fails everywhere); \textnormal{\texttt{val\_\allowbreak{}of\_\allowbreak{}zeroOK}}: then $\textnormal{\texttt{val M c s \ensuremath{\sigma}}} = 0$
   (\textnormal{\texttt{bsum\_\allowbreak{}zero}}).
 \end{itemize}
+
+\section{Large sums: \texorpdfstring{\file{PathSumPins}, \file{PathSumHalf}, \file{PathSumTab}, \file{PathSumTruth}}{PathSumPins, PathSumHalf, PathSumTab, PathSumTruth}}\label{sec:lean-pathsum-large}
+
+Four modules replace long lists of steps by one checked computation each. \file{PathSumNetW} imports them. The exporter uses them past
+the sizes of \cref{sec:lean-export-net}.
+\begin{itemize}
+\item \file{PathSumPins} (imports \file{PathSumChain}): \textnormal{\texttt{pinsS T s}} renames each variable in the search tree $T$ to its root in one pass, and drops these variables from the path and the constraints that become trivial. \textnormal{\texttt{pins\_\allowbreak{}sound}}: the value is unchanged when \textnormal{\texttt{pinsOK T s}} holds.
+\item \file{PathSumHalf} (imports \file{PathSumPins}): \textnormal{\texttt{hhsS U s}} sums every path variable of the tree $U$ whose phase terms all have coefficient $M/2$: the variables leave the path and the phase, and the quotient of each becomes a constraint. \textnormal{\texttt{hhs\_\allowbreak{}sound}}: under \textnormal{\texttt{hhsOK}} the constant gains the factor $2^{|U|}$.
+\item \file{PathSumTab} (imports \file{PathSumDigits}): \textnormal{\texttt{polyTab ds P}} lists the values of the polynomial $P$ at every assignment of the digits, one digit at a time: the values with the digit at $0$, then those plus the values of its cofactor. \textnormal{\texttt{tableOK\_\allowbreak{}of\_\allowbreak{}tab}}: the stated phase table is right when it agrees with this one modulo $M$.
+\item \file{PathSumTruth} (imports \file{PathSumPins}, \file{PathSumNet}): for a sum whose phase coefficients are all $M/2$, chosen free variables are read as bit masks over their assignments, so that the phase and the constraints are polynomials in the other variables with masks as coefficients. \textnormal{\texttt{mstep}} sums path variables and solves constraints on them. \textnormal{\texttt{truth\_\allowbreak{}sound}}: under \textnormal{\texttt{truthOK}} the sum equals the stated constraints alone, up to factors of $2$.
+\end{itemize}
+
+\paragraph{Triangles.} \file{PathSumW} also gives the triangles on dimension $2$ as fragments: \textnormal{\texttt{t\_\allowbreak{}frag}} has the constraint $y(1+x)=0$, and \textnormal{\texttt{ti\_\allowbreak{}frag}} the same constraint and the phase $x(1+y)/2$. The step \textnormal{\texttt{.indic}} of \file{PathSumRules} sums a variable $y$ with phase $yL/2$ that constraints read. With $A$ and $B$ the indicator polynomials of its constraints at $y=0$ and $y=1$, it needs $AB(1+L)=0$ and $(1+A)BL=0$, and leaves the constraint $1+A+B=0$ (\textnormal{\texttt{indic\_\allowbreak{}sound}}).
 
 \section{Sums with no path variable: \texorpdfstring{\file{CellEval}}{CellEval}}\label{sec:lean-pathsum-celleval}
 
@@ -1576,6 +1589,8 @@ $\textnormal{\texttt{eval E N \ensuremath{\sigma}}} = \textnormal{\texttt{valA M
 \textnormal{\texttt{valA\_\allowbreak{}agree}}: a sum with no held and no path variable, \textnormal{\texttt{varsIn vs t.\allowbreak{}s}}, and atoms reading
 only $vs$ has equal values at assignments agreeing on $vs$.
 \end{theorem}
+
+\paragraph{Leftover variables compared by value.} \file{PathSumTable} (imports \file{PathSumNetAmp}, \file{PathSumChain}) compares two sums that keep path variables. \textnormal{\texttt{tally M t S}} runs over the values of the variables that $t$ still sums, with the boundary set to $1$ on $S$ and $0$ elsewhere: each term not killed by a constraint gives its phase exponent and its atoms' indices, and equal terms are counted (\textnormal{\texttt{valA\_\allowbreak{}tally}}). \textnormal{\texttt{tfinal}}: two sums are equal when, at every boundary value, their tallies satisfy one identity between the coefficients.
 
 \section{Qudit path sums: \texorpdfstring{\file{PathSumQudit}}{PathSumQudit}}\label{sec:lean-pathsum-qudit}
 

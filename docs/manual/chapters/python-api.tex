@@ -126,7 +126,7 @@ A program owns one \py!Shell! (\cref{ch:shell}) with the given Unicode flag and 
 \end{signature}
 A \py!Result! holds a command's printed text, its success, the engine \py!Decision! behind a \azx!decide! (\cref{ch:proofs}), and the engine result of a comparison command (the payload of its pair record: a \py!Decision!, \py!ProofOutcome!, \py!InductionResult!, or the check text). Properties: \py!verdict! and \py!method! are the decision's verdict and method values (\code!"equal"!, \code!"normal_form"!, \ldots) or \py!None!; \py!restriction!, \py!family!, and \py!family_holds! read those attributes of the outcome (\py!None!, \py!None!, false when absent). \py!bool(r)! is \py!r.ok!, \py!str(r)! the text, \py!repr(r)! \code!<azx result: FIRST LINE>!.
 
-\paragraph{Diagram arguments.} A command method takes a \py!Piece!, a \py!Diagram!, DSL text, or \code!@NAME!. A piece is sent as its DSL text and a diagram as its graph listing, each on a new line after the command word; a string starting with \code!@! is sent as it is; any other string on a new line. Anything else raises \code!AzxError("not a diagram: ...")!.
+\paragraph{Diagram arguments.} A command method takes a \py!Piece!, a \py!Diagram!, DSL text, or \code!@NAME!. A piece is sent as its DSL text and a diagram as its text (\py!text! below), each on a new line after the command word, so the proof and its certificate are about that text; a diagram without such a text is sent as its graph listing; a string starting with \code!@! is sent as it is; any other string on a new line. Anything else raises \code!AzxError("not a diagram: ...")!.
 
 \begin{signature}
 \py!load(piece) -> Result!\\
@@ -134,7 +134,8 @@ A \py!Result! holds a command's printed text, its success, the engine \py!Decisi
 \py!prove(left, right=None, *, exhaustive=False, algebraic=False, where=None, family_first=True) -> Result!\\
 \py!induct(left, right=None, *, on=None, where=None, family_first=True, **values) -> Result!\\
 \py!check(left, right, **values) -> Result!\\
-\py!lean(path=None) -> Result!, \py!kernel() -> Result!
+\py!lean(path=None) -> Result!, \py!kernel() -> Result!\\
+\py!text(value: Piece | Diagram) -> str!
 \end{signature}
 
 \begin{algorithm}[A comparison from Python]\label{alg:python-api-pair}
@@ -149,7 +150,22 @@ For a command word $c$ (with its options) and the arguments \texttt{left}, \text
 \end{enumerate}
 \end{algorithm}
 
-\py!load(piece)! runs \azx!load!. \py!decide! runs \azx!decide!, with the session's \texttt{tgateenum} flag set to \texttt{enumerate\_residual} for the call and restored afterwards (a non-Boolean raises \py!AzxError!). \py!prove! runs \azx!prove!, \azx!prove exhaustive!, or, with \texttt{algebraic}, \azx!prove exhaustive algebraic!. \py!induct! runs \code!induct [on SYMBOL] NAME=VALUE ...!. \py!check! runs \code!check NAME=VALUE ...! against the right side. \py!lean(path)! runs \azx!certificate lean [path]! and \py!kernel()! \azx!certificate kernel!.
+\py!load(piece)! runs \azx!load!. \py!decide! runs \azx!decide!, with the session's \texttt{tgateenum} flag set to \texttt{enumerate\_residual} for the call and restored afterwards (a non-Boolean raises \py!AzxError!). \py!prove! runs \azx!prove!, \azx!prove exhaustive!, or, with \texttt{algebraic}, \azx!prove exhaustive algebraic!. \py!induct! runs \code!induct [on SYMBOL] NAME=VALUE ...!. \py!check! runs \code!check NAME=VALUE ...! against the right side. \py!lean(path)! runs \azx!certificate lean [path]! and \py!kernel()! \azx!certificate kernel!. The result of \py!check! is true when no sample differs; it is a numeric comparison, not a proof.
+
+\paragraph{The text of a diagram.} \py!text(value)! returns the text of the spider-and-wire language that \py!load! reads as \texttt{value}: \py!dsl()! of a \py!Piece!, and \py!source_text! of \module{archytaszx.repl.blocktext} for a \py!Diagram!. \py!source_text(d)! is the text $d$ was read from while that text still reads as $d$, and \py!block_text(d)! otherwise, which writes node $i$ as \code!g!$i$ and !-box $i$ as \code!b!$i$. Both read the text back and compare it with $d$ before they return it. A diagram that has no such text raises \py!BlockTextError!; \azx!show text! lists the cases (\cref{ch:language}). For example,
+\begin{lstlisting}[style=python]
+g = azx.Z(1, 2) | (azx.F @ azx.id)
+print(azx.text(g.diagram()))
+\end{lstlisting}
+prints
+\begin{lstlisting}[style=azx]
+v0 = F
+v1 = Z(1 -> 1)
+v2 = Z(1 -> 2)
+wire v0.out0 -- v2.in0
+inputs v0.in0, v1.in0
+outputs v2.out0, v2.out1, v1.out0
+\end{lstlisting}
 
 \subsection{Symbols}
 
@@ -256,15 +272,17 @@ Module & Principal public names \\
 \texttt{semantics.denote} & \texttt{denote}, \texttt{denote\_mixed} \\
 \texttt{semantics.check} & \texttt{compare}, \texttt{instantiate}, \texttt{ComparisonResult}, \texttt{EqualityMode} \\
 \texttt{semantics.decide} & \texttt{decide\_equal}, \texttt{Decision}, \texttt{EqualityVerdict}, \texttt{DecisionMethod}, \texttt{sample\_grid} \\
+\texttt{semantics.residue\_check} & \texttt{residue\_check}, \texttt{ResidueCheck} \\
 \texttt{semantics.prove} & \texttt{prove}, \texttt{prove\_exhaustive}, \texttt{check\_proof}, \texttt{ProofOutcome}, \texttt{ProofCertificate}, \texttt{InductionProof} \\
 \texttt{semantics.induction} & \texttt{prove\_by\_induction}, \texttt{InductionResult}, \texttt{StepDischarge} \\
 \texttt{semantics.certificate} & \texttt{certify}, \texttt{verify}, \texttt{Certificate}, \texttt{Derivation} \\
 \texttt{semantics.restrict} & \texttt{parse\_restriction}, \texttt{Restriction}, \texttt{Clause} \\
-\texttt{semantics.kernel} & \texttt{check}, \texttt{lean}, \texttt{symbolic}, \texttt{Theorem}, \texttt{Refutation}, \texttt{Symbolic}, \texttt{RestrictedProof}, \texttt{FiniteProof} \\
+\texttt{semantics.kernel} & \texttt{check}, \texttt{lean}, \texttt{symbolic}, \texttt{Theorem}, \texttt{Refutation}, \texttt{Symbolic}, \texttt{RestrictedProof}, \texttt{FiniteProof}, \texttt{SizesProof} \\
 \texttt{semantics.interop} & \texttt{check\_round\_trip}, \texttt{check\_sheet\_step} \\
 \texttt{semantics.lean\_net} & \texttt{check} (run a Lean file; \cref{ch:install}) \\
 \multicolumn{2}{@{}l}{\emph{Text and display} (\cref{ch:language,ch:shell,ch:pictorial})} \\
 \texttt{repl.parser} & \texttt{parse}, \texttt{parse\_diagram}, \texttt{parse\_dsl}, \texttt{parse\_dirac}, \texttt{parse\_listing}, \texttt{parse\_step}, \texttt{apply\_step}, \texttt{lifted\_bounds} \\
+\texttt{repl.blocktext} & \texttt{block\_text}, \texttt{source\_text}, \texttt{reads\_as}, \texttt{BlockTextError} \\
 \texttt{repl.printer} & \texttt{render}, \texttt{render\_dirac}, \texttt{render\_graph}, \texttt{dirac}, \texttt{recognize}, \texttt{NotationMode} \\
 \texttt{repl.commands} & \texttt{Session}, \texttt{run}, \texttt{execute}, \texttt{format\_outcome}, \texttt{detail\_text}, \texttt{proof\_text} \\
 \texttt{repl.shell} & \texttt{Shell}, \texttt{main} \\

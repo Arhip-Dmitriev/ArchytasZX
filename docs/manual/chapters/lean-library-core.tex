@@ -66,9 +66,10 @@ roots = ["ArchytasZX", "ArchytasZX.Light"]
   \code|.lake/packages|, \code|lakeDir| = \code|.lake|, \code|fixedToolchain| = \code|false|. It pins
   the packages of \cref{tab:lean-core-manifest}; only Mathlib is a direct requirement
   (\code|inherited| = \code|false|), the others come in through Mathlib.
-\item[\file{ArchytasZX.lean}] The root module. It consists of 175 \lean|import| lines and nothing
-  else; the imported modules and their transitive imports make up 180 of the 181 modules in
-  \file{archytaszx/lean/ArchytasZX/}, all but \texttt{Light}, the library's second root.
+\item[\file{ArchytasZX.lean}] The root module. It consists of 187 \lean|import| lines and nothing
+  else; the imported modules and their transitive imports make up 192 of the 207 modules in
+  \file{archytaszx/lean/ArchytasZX/}: all but \texttt{Light}, the library's second root, and the 14 modules
+  whose names begin with \texttt{Std}, which no exported proof needs (\cref{sec:lean-core-summary}).
 \end{description}
 
 \begin{table}[htbp]
@@ -114,7 +115,7 @@ Each package's \code|configFile| is \code|lakefile.toml|, except Mathlib's, whic
 
 \paragraph{Building.} From \file{archytaszx/lean}, \code|lake build| fetches the pinned packages
 into \file{.lake/packages}, then compiles the default target, the library \code|ArchytasZX|, that is
-its two roots \lean|ArchytasZX| and \lean|ArchytasZX.Light| and every module they import. Mathlib's command \code|lake exe cache get|
+its two roots \lean|ArchytasZX| and \lean|ArchytasZX.Light| and every module they import. \code|lake build ArchytasZX.StdSummary| adds the \texttt{Std} modules. Mathlib's command \code|lake exe cache get|
 downloads Mathlib's compiled files. An exported proof is a Lean source file whose header imports
 the modules it needs (for example \lean|import ArchytasZX| or \lean|import ArchytasZX.PathSumNetW|).
 The engine's checker \py|check(source, path, timeout=1800)| in
@@ -132,7 +133,7 @@ The engine's checker \py|check(source, path, timeout=1800)| in
 \end{enumerate}
 Each subprocess has the time limit \py|timeout| seconds. The main continuous-integration workflow
 (\file{ci.yml}) does not build the Lean library; a separate workflow (\file{lean.yml}) runs
-\code|lake exe cache get| and \code|lake build ArchytasZX| on pushes to \code|main| and \code|dev|,
+\code|lake exe cache get| and \code|lake build ArchytasZX ArchytasZX.StdSummary| on pushes to \code|main| and \code|dev|,
 and on pull requests, that change \file{archytaszx/lean}.
 
 \paragraph{File conventions.} Every module starts with the comment block
@@ -142,6 +143,10 @@ imports, then a module docstring \code|/-! ... -/| headed by a Markdown title, t
 and no namespace. Docstrings \code|/-- ... -/| state what each declaration is.
 
 \subsection{Trust base}\label{sec:lean-core-trust}
+
+A proof exported with every step proved still leaves three things to trust: Lean and Mathlib; the library's definitions, which
+\file{StdSummary.lean} ties to Mathlib's matrices (\cref{sec:lean-core-summary}); and the step from the input text to the
+Lean statement, that is, ArchytasZX's parser and exporter, which write the diagrams the final theorem is about.
 
 \begin{itemize}
 \item \textbf{No axioms, no gaps.} No module of \file{archytaszx/lean/ArchytasZX/} declares an
@@ -170,8 +175,8 @@ direct imports, its line count, its number of top-level theorems and of top-leve
 (\lean|def|, \lean|abbrev|, \lean|structure|, \lean|inductive|, \lean|instance|; \lean|partial| and
 \lean|unsafe| definitions not counted), and the chapter that specifies it.
 Imports from Mathlib are counted, not named, except in \texttt{Net}, which carries all 43
-Mathlib imports of the foundation. The library has 103{,}589 lines, 5{,}384 top-level theorems and
-3{,}227 top-level definitions. \texttt{Light} has no declarations: it imports 102 of the 115 modules outside the import cone of \texttt{Cyclo} and \texttt{NumField} (the cone counting those two modules), all but \texttt{NetRelabel}, \texttt{PhaseTable}, \texttt{McxFam}, \texttt{AdderCarry}, \texttt{ChainEnds}, \texttt{ChainEval}, \texttt{ChainFan}, \texttt{FoldIso} and its four instances, and \texttt{SymLin}, which \texttt{LinTab} imports; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
+Mathlib imports of the foundation. The library has 114{,}617 lines, 5{,}902 top-level theorems and
+3{,}510 top-level definitions. \texttt{Light} has no declarations: it imports 106 of the 124 other modules outside the import cone of \texttt{Cyclo} and \texttt{NumField} (the cone counting those two modules), all but \texttt{NetRelabel}, \texttt{McxFam}, \texttt{AdderCarry}, \texttt{ChainEnds}, \texttt{ChainEval}, \texttt{ChainFan}, \texttt{ChainDiag}, \texttt{FoldIso} and its four instances, five of the \texttt{Std} modules, and \texttt{SymLin}, which \texttt{LinTab} imports; the benchmark's Lean check tries it in place of the full library (\cref{ch:bench-pipeline}). \Cref{fig:lean-core-spine-a,fig:lean-core-spine} draw the import structure of the modules
 of this chapter.
 
 {\small
@@ -203,36 +208,39 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{BoxedBridge} & FamK, DiagramBridge & 624 & 26 & 18 & B \\
 \texttt{BoxFree} & Induct & 154 & 7 & 0 & B \\
 \texttt{Bridge} & Expand & 133 & 0 & 16 & B \\
-\texttt{BridgeChunk} & BridgeRuns & 408 & 20 & 11 & B \\
+\texttt{BridgeChunk} & BridgeRuns, KRec & 449 & 27 & 11 & B \\
 \texttt{BridgeRuns} & DiagramBridge & 167 & 10 & 3 & B \\
 \texttt{Bundle} & WZ & 1873 & 108 & 46 & B \\
 \texttt{CellEval} & PathSumSem & 37 & 2 & 0 & P \\
 \texttt{ChainBox} & Bridge & 85 & 2 & 7 & B \\
 \texttt{ChainBridge} & ChainForm, ChainLabel, PeriodicChain & 244 & 14 & 14 & B \\
-\texttt{ChainEnds} & ChainEval, Bundle, ChainLink & 155 & 7 & 2 & B \\
+\texttt{ChainDiag} & BridgeChunk, ChainInduct, EqualLabs & 408 & 19 & 13 & B \\
+\texttt{ChainEnds} & ChainEval, Bundle, ChainLink & 221 & 9 & 3 & B \\
 \texttt{ChainEval} & ChainInduct & 72 & 3 & 0 & B \\
 \texttt{ChainEvery} & ChainLink & 313 & 26 & 9 & B \\
 \texttt{ChainFam} & ChainBridge & 520 & 22 & 3 & B \\
 \texttt{ChainFan} & ChainInduct, FuseB & 144 & 5 & 3 & B \\
 \texttt{ChainForm} & ChainBox & 159 & 13 & 4 & B \\
-\texttt{ChainInduct} & Bundle & 313 & 21 & 5 & B \\
+\texttt{ChainInduct} & Bundle & 455 & 27 & 11 & B \\
 \texttt{ChainLabel} & Elim & 157 & 3 & 2 & B \\
 \texttt{ChainLink} & ChainBox, ChainInduct & 99 & 4 & 5 & B \\
 \texttt{ChainMixed} & ChainInduct & 422 & 27 & 3 & B \\
-\texttt{ChainNode} & ChainLink & 489 & 41 & 14 & B \\
+\texttt{ChainNode} & ChainLink & 496 & 41 & 14 & B \\
+\texttt{ChainOpen} & ChainEnds, ChainNode, FamDEqual & 617 & 30 & 11 & B \\
 \texttt{ChainPair} & ChainFam & 159 & 7 & 1 & B \\
 \texttt{Closed} & Rules & 152 & 17 & 1 & C \\
 \texttt{ClusterRef} & ZXRules, Cyclo & 682 & 30 & 13 & C \\
 \texttt{Completeness} & Net, Rules, WRules, Closed, ZXRules & 159 & 7 & 0 & C \\
 \texttt{Connective} & WRules & 255 & 10 & 0 & C \\
 \texttt{Contract} & Refute & 502 & 22 & 19 & C \\
-\texttt{CopyBridge} & CopyPin, Linked & 870 & 33 & 14 & B \\
+\texttt{CopyBridge} & CopyPin, Linked & 878 & 33 & 15 & B \\
 \texttt{CopyPin} & Ball, Mixed, FamK & 128 & 6 & 0 & B \\
 \texttt{CuccCell} & PathSumNetW, CellEval & 932 & 117 & 125 & B \\
 \texttt{CuccChain} & CuccCell, ChainEval, ChainPair, AdderCarry & 315 & 20 & 12 & B \\
 \texttt{CuccInst} & CuccSpec, NetRelabel & 399 & 20 & 5 & B \\
 \texttt{CuccSpec} & CuccChain, AdderFamDraper & 377 & 20 & 19 & B \\
 \texttt{Cyclo} & Bundle, 1 Mathlib & 451 & 47 & 11 & C \\
+\texttt{Detach} & SymLin & 398 & 12 & 9 & S \\
 \texttt{Diagram} & Net & 246 & 6 & 20 & C \\
 \texttt{DiagramBridge} & Diagram, Elim & 472 & 17 & 13 & B \\
 \texttt{Digits} & Elim & 196 & 13 & 12 & C \\
@@ -246,7 +254,7 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{FamDiagram} & OrderK, PairBox & 172 & 8 & 19 & B \\
 \texttt{FamDraperEq} & FamDraperWire, FamFcaEq & 335 & 21 & 1 & B \\
 \texttt{FamDraperExpand} & FamFcaExpand & 476 & 48 & 10 & B \\
-\texttt{FamDraperFam} & FamDraperSpecNet & 67 & 6 & 0 & B \\
+\texttt{FamDraperFam} & FamDraperSpecNet & 72 & 7 & 0 & B \\
 \texttt{FamDraperNet} & FamDraperExpand, FamFcaNet, AdderFamDraperEng & 239 & 19 & 5 & B \\
 \texttt{FamDraperSpec} & FamDraperExpand, FamFcaSpec & 520 & 30 & 19 & B \\
 \texttt{FamDraperSpecNet} & FamDraperSpec, FamDraperEq, FamFcaSpecNet & 679 & 64 & 9 & B \\
@@ -272,7 +280,8 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{Hopf} & Bialgebra & 245 & 10 & 0 & C \\
 \texttt{Induct} & NodeBox & 299 & 15 & 5 & B \\
 \texttt{Iso} & Net & 156 & 7 & 5 & C \\
-\texttt{Light} & Net, Iso, Rules, Closed, ZXRules, Bialgebra, Hopf, WRules, WAssoc, WFuse, Connective, WZ, Bundle, Unfuse, FuseB, SymNet, SymChunk, SymHint, SymF2, SymF2Chain, SymF2Bridge, DiagramBridge, Port, Assume, EqualLabs, Completeness, Weights, Diagram, Expand, Bridge, ChainBox, Elim, Digits, ExpandFacts, Relabel, PortBox, Gather, Split, NodeBox, Induct, BoxFree, Positional, Tower, NodeVal, NodeBridge, Pin, NetDigits, FamBridge, FamCheck, Order, OrderK, FamK, OrderKS, BoxedBridge, Linked, LinkedPeel, LinkedSlide, LinkedRegroup, LinkedSplit, LinkedForm, LinkedGhost, LinkedSplice, LinkedFirst, LinkedDropX, LinkedRead, Mixed, ChainInduct, ChainLink, ChainEvery, Periodic, PeriodicChain, ChainMixed, ChainLabel, ChainForm, ChainBridge, ChainFam, ChainPair, TreeInduct, PhaseMap, ChainNode, PairBox, PairNet, PairEval, PairFam, AdderFam, PairSum, Sym, SymCanon, SymNorm, AdderFamEnv, FamDiagram, FamDraperExpand, FamDraperSpec, FamExpandEq, FamFcaExpand, FamFcaSpec, LinkedMerge, LinkedPair, BridgeRuns, BridgeChunk, Batch, LinTab & 111 & 0 & 0 & C \\
+\texttt{KRec} & Net & 96 & 10 & 12 & S \\
+\texttt{Light} & Net, Iso, Rules, Closed, ZXRules, Bialgebra, Hopf, WRules, WAssoc, WFuse, Connective, PhaseTable, WZ, Bundle, Unfuse, FuseB, SymNet, SymChunk, SymHint, SymF2, SymF2Chain, SymF2Bridge, DiagramBridge, Port, Assume, EqualLabs, Completeness, Weights, Diagram, Expand, Bridge, ChainBox, Elim, Digits, ExpandFacts, Relabel, PortBox, Gather, Split, NodeBox, Induct, BoxFree, Positional, Tower, NodeVal, NodeBridge, Pin, NetDigits, FamBridge, FamCheck, Order, OrderK, FamK, OrderKS, BoxedBridge, Linked, LinkedPeel, LinkedSlide, LinkedRegroup, LinkedSplit, LinkedForm, LinkedGhost, LinkedSplice, LinkedFirst, LinkedDropX, LinkedRead, Mixed, ChainInduct, ChainLink, ChainEvery, Periodic, PeriodicChain, ChainMixed, ChainLabel, ChainForm, ChainBridge, ChainFam, ChainPair, TreeInduct, PhaseMap, ChainNode, PairBox, PairNet, PairEval, PairFam, AdderFam, PairSum, Sym, SymCanon, SymNorm, AdderFamEnv, FamDiagram, FamDraperExpand, FamDraperSpec, FamExpandEq, FamFcaExpand, FamFcaSpec, LinkedMerge, LinkedPair, KRec, BridgeRuns, BridgeChunk, Batch, Lit, LinTab, Detach & 115 & 0 & 0 & C \\
 \texttt{Linked} & Relabel & 515 & 10 & 23 & S \\
 \texttt{LinkedDropX} & LinkedGhost & 302 & 14 & 4 & S \\
 \texttt{LinkedFirst} & LinkedSplice & 656 & 42 & 7 & S \\
@@ -286,7 +295,8 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{LinkedSlide} & BoxFree, LinkedPeel, Weights & 576 & 45 & 6 & S \\
 \texttt{LinkedSplice} & LinkedGhost, LinkedPeel & 1267 & 58 & 24 & S \\
 \texttt{LinkedSplit} & LinkedPeel, Iso & 1812 & 86 & 15 & S \\
-\texttt{LinTab} & SymLin, BridgeChunk & 187 & 0 & 14 & S \\
+\texttt{LinTab} & SymLin, BridgeChunk & 218 & 0 & 17 & S \\
+\texttt{Lit} & Diagram, Batch & 97 & 0 & 5 & C \\
 \texttt{McxEng} & McxFam, McxTof2, McxTofR2, ChainInduct & 108 & 4 & 17 & B \\
 \texttt{McxEvery} & McxEng, McxTof, McxTofR, Weights & 1354 & 105 & 26 & B \\
 \texttt{McxFam} & Weights & 606 & 17 & 17 & B \\
@@ -315,24 +325,30 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{PathSumAmp} & PathSumRules & 1964 & 81 & 85 & P \\
 \texttt{PathSumChain} & PathSumSupport, PathSumParity & 308 & 6 & 19 & P \\
 \texttt{PathSumDigits} & PathSumNet, Positional & 1332 & 69 & 35 & P \\
+\texttt{PathSumHalf} & PathSumPins & 170 & 3 & 4 & P \\
 \texttt{PathSumMixed} & PathSumQudit, PathSumAmp & 492 & 25 & 9 & P \\
 \texttt{PathSumMixedNet} & PathSumMixed, PathSumNetAmp, PathSumQuditNet, PathSumQuditDigits & 1087 & 56 & 21 & P \\
 \texttt{PathSumNet} & PathSumRules & 675 & 43 & 20 & P \\
-\texttt{PathSumNetAmp} & PathSumNetW, PathSumAmp & 409 & 19 & 7 & P \\
-\texttt{PathSumNetW} & PathSumW, PathSumChain & 93 & 8 & 3 & P \\
+\texttt{PathSumNetAmp} & PathSumNetW, PathSumAmp & 416 & 20 & 7 & P \\
+\texttt{PathSumNetW} & PathSumW, PathSumChain, PathSumPins, PathSumHalf, PathSumTruth, PathSumTab, DiagramBridge & 98 & 8 & 3 & P \\
 \texttt{PathSumParity} & PathSumRules & 109 & 2 & 4 & P \\
+\texttt{PathSumPins} & PathSumChain & 297 & 13 & 10 & P \\
 \texttt{PathSumQudit} & PathSum, 1 Mathlib & 1138 & 68 & 55 & P \\
 \texttt{PathSumQuditChain} & PathSumChain, PathSumQudit & 103 & 3 & 5 & P \\
 \texttt{PathSumQuditDigits} & PathSumQuditNet & 636 & 28 & 12 & P \\
 \texttt{PathSumQuditNet} & PathSumQudit, PathSumDigits, GaussSign, PathSumQuditChain & 462 & 29 & 14 & P \\
-\texttt{PathSumRules} & PathSumSem & 2167 & 90 & 61 & P \\
+\texttt{PathSumRules} & PathSumSem & 2348 & 99 & 71 & P \\
 \texttt{PathSumSem} & PathSum, Ball & 2276 & 144 & 104 & P \\
 \texttt{PathSumSupport} & PathSumAmp & 58 & 2 & 1 & P \\
-\texttt{PathSumW} & PathSumDigits & 226 & 10 & 3 & P \\
+\texttt{PathSumTab} & PathSumDigits & 229 & 12 & 10 & P \\
+\texttt{PathSumTable} & PathSumNetAmp, PathSumChain & 303 & 17 & 14 & P \\
+\texttt{PathSumTruth} & PathSumPins, PathSumNet & 939 & 47 & 38 & P \\
+\texttt{PathSumW} & PathSumDigits & 298 & 15 & 5 & P \\
 \texttt{Periodic} & ChainInduct & 42 & 1 & 0 & B \\
 \texttt{PeriodicChain} & Periodic & 301 & 22 & 6 & B \\
 \texttt{PhaseMap} & Bundle & 115 & 5 & 4 & B \\
-\texttt{PhaseTable} & Connective & 141 & 4 & 0 & C \\
+\texttt{PhaseReads} & CopyBridge & 43 & 3 & 1 & B \\
+\texttt{PhaseTable} & Connective & 173 & 5 & 0 & C \\
 \texttt{Pin} & NodeBridge & 152 & 8 & 4 & C \\
 \texttt{Port} & Bundle & 1118 & 61 & 11 & B \\
 \texttt{PortBox} & Relabel, ExpandFacts & 934 & 63 & 7 & B \\
@@ -341,29 +357,44 @@ Module & Imports & Lines & Thm. & Def. & Ch. \\
 \texttt{RefuteBatch} & RefuteSym, SumSolve & 832 & 26 & 32 & C \\
 \texttt{RefuteMod} & Contract & 2682 & 145 & 88 & C \\
 \texttt{RefuteRoot} & RefuteMod & 558 & 34 & 9 & C \\
-\texttt{RefuteSym} & RefuteMod, 1 Mathlib & 6569 & 283 & 206 & C \\
+\texttt{RefuteSym} & RefuteMod, 1 Mathlib & 7458 & 304 & 220 & C \\
 \texttt{Relabel} & Digits & 135 & 4 & 4 & C \\
 \texttt{Rules} & Iso, 1 Mathlib & 324 & 19 & 0 & C \\
 \texttt{Split} & Gather & 195 & 6 & 2 & C \\
+\texttt{StdBoxes} & StdMeaning & 433 & 39 & 2 & C \\
+\texttt{StdBundle} & Linked, PortBox, StdBoxes & 130 & 8 & 2 & C \\
+\texttt{StdChain} & StdMeaning, StdExpand, NodeBox, PairNet & 386 & 19 & 9 & C \\
+\texttt{StdChainPow} & StdChain & 274 & 14 & 6 & C \\
+\texttt{StdCompose} & StdMeaning & 533 & 23 & 5 & C \\
+\texttt{StdExpand} & StdMeaning, OrderKS, CopyBridge, ChainForm, FamDraperExpand & 396 & 14 & 7 & C \\
+\texttt{StdFam} & StdFamForm & 753 & 36 & 16 & C \\
+\texttt{StdFamForm} & StdFlat, StdChainPow & 264 & 8 & 8 & C \\
+\texttt{StdFlat} & StdChain, FamExpandEq, OrderK & 471 & 14 & 7 & C \\
+\texttt{StdMatrices} & 4 Mathlib & 78 & 0 & 14 & C \\
+\texttt{StdMeaning} & StdMatrices, DiagramBridge & 294 & 19 & 10 & C \\
+\texttt{StdOpen} & StdChainPow, ChainOpen & 517 & 10 & 7 & C \\
+\texttt{StdPair} & StdBundle, StdChainPow, FamDEqual, PairSum & 80 & 4 & 0 & C \\
+\texttt{StdSummary} & StdBoxes, StdBundle, StdCompose, StdExpand, StdOpen, StdPair, StdFam, FamDraperSpec, FamFcaExpand, FamFcaSpec & 562 & 54 & 0 & C \\
 \texttt{SumSolve} & RefuteMod & 104 & 3 & 1 & C \\
 \texttt{Sym} & Closed & 1037 & 78 & 73 & S \\
 \texttt{SymCanon} & SymNorm & 890 & 37 & 47 & S \\
 \texttt{SymCarry} & SymRange & 728 & 29 & 17 & S \\
 \texttt{SymChunk} & SymNet & 283 & 19 & 16 & S \\
-\texttt{SymDig} & SymCarry, Cyclo & 2044 & 78 & 46 & S \\
+\texttt{SymDig} & SymCarry, Cyclo & 2074 & 80 & 47 & S \\
 \texttt{SymF2} & SymNet & 1425 & 100 & 68 & S \\
 \texttt{SymF2Bridge} & SymF2, DiagramBridge & 159 & 3 & 2 & S \\
 \texttt{SymF2Chain} & SymF2 & 166 & 1 & 9 & S \\
 \texttt{SymFold} & SymCarry & 1156 & 35 & 26 & S \\
 \texttt{SymFourier} & SymHint, PathSumSem & 864 & 42 & 34 & S \\
 \texttt{SymHint} & SymChunk & 795 & 30 & 28 & S \\
-\texttt{SymLin} & DiagramBridge, SymNorm, Weights & 1288 & 65 & 50 & S \\
+\texttt{SymLin} & DiagramBridge, KRec, SymNorm, Weights & 1879 & 93 & 73 & S \\
 \texttt{SymNet} & SymCanon & 1624 & 75 & 56 & S \\
 \texttt{SymNorm} & Sym, Bundle & 925 & 39 & 24 & S \\
 \texttt{SymRange} & SymFourier & 1210 & 46 & 41 & S \\
 \texttt{Tower} & Positional & 161 & 11 & 1 & C \\
 \texttt{TreeInduct} & ChainInduct & 330 & 13 & 7 & B \\
 \texttt{Unfuse} & Bundle & 221 & 12 & 0 & C \\
+\texttt{Values} & RefuteMod & 149 & 7 & 2 & C \\
 \texttt{WAssoc} & WRules & 120 & 6 & 2 & C \\
 \texttt{Weights} & Net, Rules, Closed, ZXRules, Completeness, WZ, Hopf, Connective & 9479 & 213 & 64 & C \\
 \texttt{WFuse} & WAssoc, FuseB, NodeBox, Weights & 225 & 10 & 0 & C \\
@@ -2144,6 +2175,8 @@ Two more ways to check an elimination accompany them: \lean|elimCD| (with \lean|
 
 \begin{theorem}[Tree runs]\label{thm:lean-core-treerun}
 \lean|prun_sound|: a run that succeeds keeps the sum of \lean|sval| over the summed labels. \lean|sym_prun|: from the state with nodes $ns$, no bindings, no constraints and constant $1$, a list of steps that \lean|prun| accepts and whose last trees are the state $st'$ (\lean|finS|) gives $\mathrm{sumR}(R,\mathrm{sval}(st),\sigma)=\mathrm{sumR}(R',\mathrm{sval}(st'),\sigma)$, for $\sigma$ in range on $U$.
+
+Three more steps sum labels past spiders with a phase linear in the index. \lean|.xa i a q c'| removes an X spider whose phase at $k$ is $\tfrac{M}{N}(ak\bmod N)$ and keeps its constraint under the key $q$. \lean|.gn l is zs N q c'| sums the label $l$ over the Fourier boxes $is$ and the phase-free Z spiders $zs$ at once. \lean|.ga l is zs N q c'| does the same when the boxes read $l$ with coefficients $q_i$: \lean|gastep_tree| shows that the sum over $l$ is $N$ times the constraint $N\mid\sum_iq_iP_i$, $P_i$ the other side of box $i$, with $l=0$ in every binding; the coefficients are read by \lean|LX.lcf|. \lean|shOK S M P A| checks once for a run that each phase vector in the list $A$ of (dimension, phase index, $a$) is that shift. \lean|sym_prunA| is \lean|sym_prun| with such a list; \lean|sym_prun| is its case without shifts.
 \end{theorem}
 
 \begin{theorem}[Final contraction by templates]\label{thm:lean-core-sym-finalT}
@@ -2199,7 +2232,15 @@ theorem refute_cluster {E : Env} {d : ℕ} (hE : CEnv E d) (hd3 : 3 ≤ d) (n : 
 
 \subsection{\texttt{PhaseTable}: bilinear phase tables}\label{sec:lean-core-phasetable}
 
-\file{PhaseTable.lean} (imports \file{Connective}) proves \lean|phaseTablePair|, a \lean|LocalEq| with both scalars $1$: a binder $B(s,t)$, a two-leg Z spider of dimension $st$ whose phase at $at+b$ is $c\,b\,a/m$ modulo $1$, and a splitter $S(s,t)$ equal a Z copy of the first digit, the pair phase $e^{2\pi i\,c\,y\,x/m}$ (\lean|ZP|) and a Z merge of the second digit. The table's phases are integers $f(j)$ over a common denominator $D$, and the hypothesis is the decidable $(f(at+b)\,m-c\,b\,a\,D)\bmod(Dm)=0$ for all $a<s$, $b<t$.
+\file{PhaseTable.lean} (imports \file{Connective}) proves \lean|phaseTablePair|, a \lean|LocalEq| with both scalars $1$: a binder $B(s,t)$, a two-leg Z spider of dimension $st$ whose phase at $at+b$ is $c\,b\,a/m$ modulo $1$, and a splitter $S(s,t)$ equal a Z copy of the first digit, the pair phase $e^{2\pi i\,c\,y\,x/m}$ (\lean|ZP|) and a Z merge of the second digit. The table's phases are integers $f(j)$ over a common denominator $D$, and the hypothesis is the decidable $(f(at+b)\,m-c\,b\,a\,D)\bmod(Dm)=0$ for all $a<s$, $b<t$. \lean|phaseTablePair_digits| takes a table given by the formula $f(j)=e\,\lfloor j/t\rfloor\,(j\bmod t)$ modulo $D$ and proves it for every $j$ at once, without a check per entry.
+
+\subsection{\texttt{Values}: equality at every boundary value}\label{sec:lean-core-values}
+
+\file{Values.lean} (imports \file{RefuteMod}) proves two small networks equal by comparing their values. \lean|eval_veW| gives the entry of a network, weighted spiders included, as a constant times the final factors of a checked contraction, at every boundary assignment. \lean|rowOK| checks at one assignment that the scaled difference of two final products reduces to zero by a polynomial that vanishes at $\omega_M$. \lean|equal_of_values| concludes \lean|Equal| from \lean|rowOK| at every assignment. The exporter is \module{archytaszx.semantics.lean_values} (\cref{sec:lean-export-values}).
+
+\subsection{\texttt{Lit}: long literals}\label{sec:lean-core-lit}
+
+\file{Lit.lean} (imports \file{Diagram}, \file{Batch}) defines the command \lean|lit_def n : List T := [..]| for a list of nodes (\lean|DNode|) or wires (\lean|Port × Port|) written out in full. It reads the term off the text directly, each number a raw literal, and the kernel checks it like any definition. A node kind with parameters is refused.
 
 \section{Diagrams and their meaning (\texttt{Diagram})}\label{sec:lean-core-diagram}
 
@@ -2303,6 +2344,42 @@ The exporter proves its network equation, then rewrites with \lean|DEqual_iff| (
 hypotheses by \lean|decide|) to state the final theorem over the two diagrams.
 
 %======================================================================
+\section{The meaning of the final theorems (\texttt{StdSummary})}\label{sec:lean-core-summary}
+
+\file{StdSummary.lean} states what the library's definitions mean in terms of ordinary Mathlib matrices. A reader who
+wants to know what an exported theorem says can read this one file: every definition of a usual matrix stands there in
+full, and every other statement is a theorem about them. It collects the results of the other \texttt{Std} modules. No
+exported proof imports these modules, and \code|lake build ArchytasZX.StdSummary| builds them.
+
+\paragraph{Conventions.} Rows are outputs, columns are inputs, leg $0$ first. Phases are in turns: $\alpha$ stands for $e^{2\pi i\alpha}$. The Fourier matrix is $F_{jk}=e^{+2\pi ijk/d}/\sqrt d$. An X spider is $F^{\otimes n}\,Z\,(F^{\dagger})^{\otimes m}$. No other factor is on a Z or X spider, and none on the W node. A pair $(a,b)$ of dimensions $s$, $t$ is the index $at+b$.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.33\linewidth}X@{}}
+\toprule
+Theorem & Statement \\
+\midrule
+\lean|mat_entry| & the matrix \lean|mat E D a b| of a diagram has as entry the diagram's value \lean|D.eval| with the row, then the column, on the boundary \\
+\lean|Z_spider|, \lean|X_spider|, \lean|fourier_box|, \lean|W_node|, \lean|binder|, \ldots & the matrix of each generator, weighted spiders, triangles, splitter, pair phase and discard included, is the usual one \\
+\lean|composition|, \lean|side_by_side| & running $D_1$, then $D_2$, is the matrix product; $D_1$ beside $D_2$ is the Kronecker product \\
+\lean|diagram_sum|, \lean|network_sum| & the value of a diagram (a network) is the sum over all wire (summed label) values of the product of the node entries \\
+\lean|final_statement| & for two diagrams with outputs $a$ and inputs $b$: \texttt{DEqual} of $(s_1,D_1)$ and $(s_2,D_2)$ holds exactly when $s_1\,\mathrm{mat}(D_1)=s_2\,\mathrm{mat}(D_2)$ \\
+\lean|network_statement| & the same for \lean|Equal| and networks \\
+\lean|root_scalar| & \lean|rt d| is the real square root of $d$ \\
+\lean|every_count|, \lean|slot_order| & a diagram with !-boxes at any copy counts: the sum over one value per wire and copy, and the order of its boundary legs \\
+\lean|linked_statement| & \lean|LDiagram.DEqualL| in the same terms \\
+\lean|chain_every_count| & a chain box at $k$ copies is $\operatorname{tr}(A\,M^{k})$, $M$ the matrix of one copy and $A$ of the rest \\
+\lean|chain_split| & it is $a^{\mathsf T}M^{k}b$ when $A$ splits into an end $a$ and a start $b$ \\
+\lean|open_chain_every_count| & the same with link ends on the boundary (\lean|expandOpen|) \\
+\lean|pair_every_count| & a pair box: one template entry per copy times one Fourier entry per two copies \\
+\lean|family_every_count| & \lean|famExpand| at $n$ copies: the sum over one value per wire of the product of the node entries \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{The split of the boundary.} \lean|DEqual| compares the two lists \enquote{outputs, then inputs} and does not compare the number of outputs: a wire and a bent wire are \lean|DEqual| (\lean|outputs_not_compared|). \lean|final_statement| therefore assumes that both diagrams have the shape $a$, $b$. ArchytasZX itself refuses a claim whose sides differ in their number of outputs or inputs (\cref{def:kernel-boundary}).
+
+\paragraph{Slot order at every copy count.} In \lean|expandK| and \lean|famExpand| the boundary legs of a !-box stand at the place of its first one, copy by copy, in each copy the outputs before the inputs. \lean|expandKs| puts them in a given order.
+
 \section{Expansion of \texorpdfstring{\bboxes}{!-boxes} (\texttt{Expand})}\label{sec:lean-core-expand}
 
 \lean|Diagram.expand ks D| instantiates every \bbox{}, the box $b$ at the multiplicity

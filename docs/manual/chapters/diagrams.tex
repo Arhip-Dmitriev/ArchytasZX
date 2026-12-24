@@ -114,6 +114,7 @@ Slot & Type & Content \\
 \py!_wires! & \py!set[Wire]! & every wire \\
 \py!_wires_view! & \py!frozenset[Wire] | None! & cached snapshot returned by \py!wires! \\
 \py!_wires_order! & \py!tuple[Wire, ...] | None! & cached result of \py!sorted_wires()! \\
+\py!_source! & \py!str | None! & the text the diagram, or the one it was copied from, was read from; read by \py!Diagram.source!, set by \py!set_source(text)! \\
 \py!_boundary_inputs! & \py!list[PortRef]! & the ordered boundary inputs \\
 \py!_boundary_outputs! & \py!list[PortRef]! & the ordered boundary outputs \\
 \py!_scalar! & \py!Scalar! & the exact scalar factor \\
@@ -131,7 +132,7 @@ Slot & Type & Content \\
 
 \paragraph{Wire-key cache and incidence index.} The module-level dictionary \py!WIRE_KEYS! maps every wire seen to its sort key (\cref{def:diagrams-wire-key}), computing a missing key on lookup; \py!sorted_wires()! sorts through it and empties it first when it holds more than $2^{18}=262144$ entries. \py!incident_wires(diagram)! returns, for every node id that a wire end names, the wires at that node in wire-key order (a self-loop listed once). The module keeps the last result (\py!incident_state!, a record of the sorted wire tuple, the wires by object identity, the index, the index it was updated from, and the node ids whose entries may differ from it); when the sorted wire tuple is the same object as last time, the record is returned unchanged; when more than a quarter of the wires were added or removed since, or there is no previous record, the index is rebuilt; otherwise only the entries of the nodes touched by the added and removed wires are recomputed. The result is the same in every case.
 
-\paragraph{Pickling.} \py!__getstate__! returns \py!(None, state)!, where \py!state! maps every slot name except \py!_wires_order! to its value; the sorted-wire cache is rebuilt on demand after unpickling.
+\paragraph{Pickling.} \py!__getstate__! returns \py!(None, state)!, where \py!state! maps every slot name except \py!_wires_order! and \py!_source! to its value; the sorted-wire cache is rebuilt on demand after unpickling, and the source text is not kept.
 
 \subsection{Mutation}
 
@@ -183,7 +184,7 @@ Errors raised by the algebra layer's \py!substitute! methods propagate unchanged
 
 \subsection{Copying}
 
-\py!Diagram.copy()! returns an independent copy that preserves every id: fresh node, wire, boundary, parameter, and \bbox{} containers holding the same immutable elements, the same scalar, the same id counters, and the same wire caches. Because every stored element is immutable, no element is cloned. Every operation of this chapter that returns a new diagram starts from \py!copy()!, except \py!substitute!, which builds a fresh \py!Diagram()! slot by slot, and \py!from_scalable! and \py!strip! (\cref{sec:diagrams-scalable}), which build their result from an empty diagram.
+\py!Diagram.copy()! returns an independent copy that preserves every id: fresh node, wire, boundary, parameter, and \bbox{} containers holding the same immutable elements, the same scalar, the same id counters, the same source text, and the same wire caches. Because every stored element is immutable, no element is cloned. Every operation of this chapter that returns a new diagram starts from \py!copy()!, except \py!substitute!, which builds a fresh \py!Diagram()! slot by slot, and \py!from_scalable! and \py!strip! (\cref{sec:diagrams-scalable}), which build their result from an empty diagram.
 
 \begin{example}[Building a diagram]\label{ex:diagrams-build}
 The following Python fragment builds the qudit CX of dimension~$3$, a Z spider with one input and two outputs feeding an X spider with two inputs and one output (\cref{fig:diagrams-cx}).

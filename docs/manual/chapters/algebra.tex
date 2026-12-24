@@ -853,7 +853,7 @@ Let $p_1<\cdots<p_t$ be the distinct primes of $n$ (\py!_primes!, memoized, capa
 \begin{definition}[Reading a diagram scalar, \texttt{constant(expr)}]\label{def:algebra-constant}
 \py!constant(expr)! returns a pair $(c,k)$ with $\mathit{expr}=c\cdot\sqrt2^{\,k}$, recursively on the SymPy expression:
 \begin{itemize}
-\item a rational $v$: $(v,0)$; $i$: $(\zeta_4,0)$; $\exp(x)$ with $x/(2\pi i)$ simplifying (\py!nsimplify!) to a rational $t$: $(e^{2\pi it},0)$;
+\item a rational $v$: $(v,0)$; $i$: $(\zeta_4,0)$; $\exp(x)$ with $x/(2\pi i)$ equal to a rational $t$ (\py!exact! below): $(e^{2\pi it},0)$;
 \item a product: the product of the parts and the sum of the powers; a sum: the sum of the parts, each folded by \py!with_sqrt2!, with power $0$;
 \item $b^x$ for an integer $b>2$ and a half-integer, non-integer $x$: $b^{\lfloor x\rfloor}\sqrt b$ for $x>0$ and $b^{-(1-2x)/2}\sqrt b$ for $x<0$, with $\sqrt b$ from \py!_sqrt_integer!;
 \item $2^x$ with $2x$ an integer: $(1,2x)$; $(-1)^{p/q}$: $(e^{2\pi i\,p/(2q)},0)$; $i^{p/q}$: $(e^{2\pi i\,p/(4q)},0)$; a rational to an integer power: the rational power;
@@ -861,6 +861,10 @@ Let $p_1<\cdots<p_t$ be the distinct primes of $n$ (\py!_primes!, memoized, capa
 \item $b^x$ for an integer $x\ge0$: the repeated product.
 \end{itemize}
 Every other expression raises \py!PathSumUnsupported("the scalar ... is not a cyclotomic number times a power of sqrt 2")!.
+\end{definition}
+
+\begin{definition}[Exact constants]\label{def:algebra-exact}
+A constant is never rounded. \py!exact(expr)! returns rationals, expressions with symbols and expressions with floating-point numbers unchanged. For any other constant it takes the shorter form that SymPy's \py!nsimplify! suggests, and only when \py!equal_constants! shows the two equal; otherwise it returns the constant itself. \py!equal_constants(a, b)! is false when $a-b$ exceeds $10^{-40}$ at $60$ digits (\py!apart!), and otherwise decides $a-b=0$ as a cyclotomic number, or by \py!simplify! when it is not one. A sample value given as a floating-point number is read by \py!point_value!, the one place where \py!nsimplify! alone decides.
 \end{definition}
 
 \begin{example}
@@ -1006,14 +1010,14 @@ Drop $y$'s terms and atoms, add the atoms $(0,RQ\vee NL)$, $(2,N(1+L))$ and $(-1
 \begin{enumerate}
 \item Run $\mathit{out}=$ \py!_reduce(ps, held=False)!. If $\mathit{out}$ still has path variables and is not zero, run $\mathit{alt}=$ \py!_reduce(ps, held=True)! and return $\mathit{alt}$ when it has no path variable left; otherwise return $\mathit{out}$.
 \end{enumerate}
-The two scopes \py!dyadic_columns()! and \py!zero_indicators()! are context managers that set the context variables \py!_COLUMNS! and \py!_INDICATORS! (default false) for the duration of a \py!with! block; outside them the rules [Dyadic] as constraints and [Indicator] never apply.
+With \py!zero_indicators(signs=True)!, used by the Lean export alone, [Indicator] writes its sign $(-1)^F$ into the phase as $F/2$ and adds no atom of base $-1$. The two scopes \py!dyadic_columns()! and \py!zero_indicators()! are context managers that set the context variables \py!_COLUMNS! and \py!_INDICATORS! (default false) for the duration of a \py!with! block; outside them the rules [Dyadic] as constraints and [Indicator] never apply.
 
 \py!_reduce(ps, held)! copies \code!ps!, replaces the copy's phase terms by an \emph{indexed} term map (\py!_Indexed!: a \py!dict! that keeps, per variable, its monomials in term order, a version counter per variable, the count of each denominator, and cached quotients; occurrence maps over it are live views, \py!_OccView!, that freeze a variable's list when its terms change after the view was taken), folds its atoms, and loops while path variables remain and the sum is not zero:
 \begin{enumerate}
-\item \emph{With atoms.} Let $\mathit{blocked}$ be the path variables of the amplitude exponents. Remove them from the path, run one balanced round (\py!_reduce_round!), and restore them. If the round applied a rule: when that rule was \code!hh_pivot! or \code!hh_gen!, substitute its pivot into the atoms; fold; continue. Otherwise try, in order, [Pin], [Average], [Average] through a half phase, inside \py!zero_indicators()! [Indicator], and with \code!held! [Average] on a context; continue when one applies. Otherwise try a [Turn] round; continue when it applies, else stop.
-\item \emph{Without atoms.} Run one balanced round; when it applies nothing, try a [Turn] round; stop when neither applies.
+\item \emph{With atoms, or with a constraint that reads a path variable.} Let $\mathit{blocked}$ be the path variables of the amplitude exponents and the constraints. Remove them from the path, run one balanced round (\py!_reduce_round!), and restore them. If the round applied a rule: when that rule was \code!hh_pivot! or \code!hh_gen!, substitute its pivot into the atoms; fold; continue. Otherwise try, in order, [Pin], [Average], [Average] through a half phase, inside \py!zero_indicators()! [Indicator], and with \code!held! [Average] on a context; continue when one applies. Otherwise try a [Turn] round; continue when it applies, else stop.
+\item \emph{Otherwise.} Run one balanced round; when it applies nothing, try a [Turn] round; stop when neither applies.
 \end{enumerate}
-A \emph{balanced round} recomputes $\mathrm{occ}$ for the path variables and tries the first applicable rule of: [Turn] with $S$ reading path variables (only with \code!held!), [Elim], [HH] on a path pivot, [HHgen], [$\omega$], [Dyadic] (with its low-digit rules), [Rem], [HH] on a boundary constraint, [HHnl], [Quarter]. A \emph{[Turn] round} removes the path variables of the amplitude exponents from the path for the duration of one [Turn] attempt. On exit the phase terms become a plain \py!dict! again. The indexed map and its views yield the same occurrences, in the same order, as \py!_occurrences! over a plain map; they change no rule choice.
+A \emph{balanced round} recomputes $\mathrm{occ}$ for the path variables and tries the first applicable rule of: [Turn] with $S$ reading path variables (only with \code!held!), [Elim], [HH] on a path pivot, [HHgen], [$\omega$], [Dyadic] (with its low-digit rules), [Rem], [HH] on a boundary constraint, [HHnl], [Quarter]. A \emph{[Turn] round} removes the path variables of the amplitude exponents and the constraints from the path for the duration of one [Turn] attempt. [Turn] writes a table of $2^K$ entries for a phase of denominator $2^K$, so a closed loop with a phase such as $\tfrac12+2^{-20}$ does not finish. On exit the phase terms become a plain \py!dict! again. The indexed map and its views yield the same occurrences, in the same order, as \py!_occurrences! over a plain map; they change no rule choice.
 \end{algorithm}
 
 Every rule is an identity of \cref{eq:algebra-pathsum}, so the reduced sum denotes the same function. [Dyadic] trades $K$ digits for $K$ variables whose terms all have coefficient $\tfrac12$, which the [HH] rules take next. A reduction can stop with path variables left; \py!canonical! then returns \py!None! and \py!residual_form! applies.
@@ -1091,7 +1095,8 @@ A \py!Canon! (frozen dataclass) has the fields
 It denotes $\mathit{value}(x)=0$ off the support or off a row, and otherwise $\mathit{const}\cdot\prod_{(F,a):F(x)=1}a\cdot e^{2\pi i(\sum_{m\subseteq x}c_m+\sum_{g(x)=1}c_g)}$.
 \end{definition}
 
-\begin{algorithm}[\texttt{canonical(ps, parity=False)}]\label{alg:algebra-canonical}
+\begin{algorithm}[\texttt{canonical(ps, parity=False, pivots=None)}]\label{alg:algebra-canonical}
+The constraints are solved for variables of \texttt{pivots}, by default the boundary variables.
 \begin{enumerate}
 \item A zero sum gives the zero form; a sum with path variables gives \py!None!. With atoms, fold them on a copy (zero then gives the zero form).
 \item Eliminate the constraints (\cref{alg:algebra-eliminate}); when that leaves a constraint without a pivot, use \cref{alg:algebra-boolean-eliminate} and keep its indicator as the support (an empty support gives the zero form). \py![None]! gives the zero form.
