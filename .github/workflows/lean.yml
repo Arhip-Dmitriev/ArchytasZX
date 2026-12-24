@@ -44,10 +44,10 @@ jobs:
           restore-keys: ${{ steps.keys.outputs.prefix }}
       - name: Mathlib cache
         run: lake exe cache get
-      - name: lake build ArchytasZX
+      - name: lake build ArchytasZX and the summary of definitions
         run: |
           start=$(date +%s)
-          lake build ArchytasZX
+          lake build ArchytasZX ArchytasZX.StdSummary
           echo "build wall time: $(( $(date +%s) - start )) s"
       - name: save .lake
         if: always()
