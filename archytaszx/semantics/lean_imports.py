@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import re
 
+from archytaszx.semantics.lean_literals import literal_defs
+
 FULL = "\nimport ArchytasZX\n"
 """The header line of an export over the whole library."""
 
@@ -54,7 +56,9 @@ order, proved by ``om_eq_ex`` of ArchytasZX.Ball."""
 
 def named_imports(source: str) -> str:
     """``source`` with a line ``import ArchytasZX.M`` above its line ``import ArchytasZX`` for
-    each module ``M`` whose names (:data:`_NAMES`) occur after it."""
+    each module ``M`` whose names (:data:`_NAMES`) occur after it, its long literals by
+    `literal_defs`."""
+    source = literal_defs(source)
     at = source.find(FULL, 0, source.find("\nnamespace ") + 1)
     if at < 0:
         return source

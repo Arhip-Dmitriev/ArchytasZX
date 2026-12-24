@@ -67,13 +67,63 @@ def qStepE (p : Node × List ℕ) : Option Expr := do
   return mkApp4 (mkConst ``Prod.mk [Level.zero, Level.zero]) (mkConst ``Node)
     (mkApp (mkConst ``List [Level.zero]) nat) nE (nats p.2)
 
+/-- A term with definitions unfolded and `let` values put in, down to its first constructor. -/
+partial def rVal (e : Expr) : MetaM Expr := do
+  if let .mdata _ e := e then return ← rVal e
+  if let .letE _ _ v b _ := e then return ← rVal (b.instantiate1 v)
+  let .const n _ := e | return e
+  let some (.defnInfo d) := (← getEnv).find? n | return e
+  rVal d.value
+
+/-- A numeral's value. -/
+def rNat (e : Expr) : MetaM ℕ := do
+  match e with
+  | .lit (.natVal n) => return n
+  | _ => match e.getAppFnArgs with
+    | (``OfNat.ofNat, #[_, .lit (.natVal n), _]) => return n
+    | _ => throwError "qchain: not a numeral"
+
+/-- The entries of a list written out in full, or joined from such lists. -/
+partial def rList {α : Type} (f : Expr → MetaM α) (e : Expr) (acc : Array α := #[]) :
+    MetaM (Array α) := do
+  let e ← rVal e
+  match e.getAppFnArgs with
+  | (``List.nil, _) => return acc
+  | (``List.cons, #[_, x, t]) => rList f t (acc.push (← f x))
+  | (``HAppend.hAppend, #[_, _, _, _, a, b]) => rList f b (← rList f a acc)
+  | _ => throwError "qchain: not a list literal"
+
+/-- A node literal's value. -/
+def rNode (e : Expr) : MetaM Node := do
+  match (← rVal e).getAppFnArgs with
+  | (``Node.mk, #[k, o, i, d, p]) =>
+    let k ← match k.constName? with
+      | some ``Kind.Z => pure Kind.Z
+      | some ``Kind.X => pure Kind.X
+      | some ``Kind.F => pure Kind.F
+      | _ => throwError "qchain: a node of kind not Z, X or F"
+    return ⟨k, (← rList rNat o).toList, (← rList rNat i).toList, ← rNat d, ← rNat p⟩
+  | _ => throwError "qchain: not a node literal"
+
+/-- The steps `(ordQ r N).zip H` of literals `N` and `H`. -/
+def rSteps (R : Expr) : MetaM (List (Node × List ℕ)) := do
+  match (← rVal R).getAppFnArgs with
+  | (``List.zip, #[_, _, l, H]) =>
+    let (``ordQ, #[r, N]) := l.getAppFnArgs | throwError "qchain: not an order of nodes"
+    let (``Net.mk, #[ns, _, _]) := (← rVal N).getAppFnArgs | throwError "qchain: not a network"
+    let ns := (← rList rNode ns).toList
+    let H ← rList (fun x => return (← rList rNat x).toList) H
+    return (ordQ (r.isConstOf ``Bool.true) ⟨ns, [], []⟩).zip H.toList
+  | _ => throwError "qchain: not a list of steps"
+
 /-- The states after each block of `runQ IM` over `R` from `st0`, the blocks' sizes `ks`, with
 each block's steps. -/
 unsafe def qStatesImpl (IM : ℕ) (ks : List ℕ) (R : Expr) :
     MetaM (Array (St × List (Node × List ℕ))) := do
   let stepT := mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Node)
     (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat))
-  let l ← evalExpr (List (Node × List ℕ)) (mkApp (mkConst ``List [Level.zero]) stepT) R
+  let l ← try rSteps R catch _ =>
+    evalExpr (List (Node × List ℕ)) (mkApp (mkConst ``List [Level.zero]) stepT) R
   let mut out := #[]
   let mut cur := st0
   let mut rest := l
@@ -98,7 +148,8 @@ def qNat (_e : Expr) : MetaM ℕ := pure 0
 
 /-- A list of numbers' value. -/
 unsafe def qNatsImpl (e : Expr) : MetaM (List ℕ) :=
-  evalExpr (List ℕ) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) e
+  try return (← rList rNat e).toList catch _ =>
+    evalExpr (List ℕ) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) e
 
 @[implemented_by qNatsImpl]
 def qNats (_e : Expr) : MetaM (List ℕ) := pure []

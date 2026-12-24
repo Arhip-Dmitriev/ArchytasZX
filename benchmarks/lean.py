@@ -81,7 +81,7 @@ _DECL = re.compile(r"^(?:private\s+)?(?:theorem|lemma)\s+([^\s(:{\[]+)", re.MULT
 _ANY_DECL = re.compile(
     r"^(?:(?:/--(?>[\s\S]*?-/)|set_option[^\n]*\sin)[ \t]*\n)*"
     r"(?:@\[[^\]]*\]\s*)?(?:private\s+|noncomputable\s+|protected\s+)*"
-    r"(theorem|lemma|def|abbrev|instance|example)\b\s*([^\s(:{\[]*)",
+    r"(theorem|lemma|def|lit_def|abbrev|instance|example)\b\s*([^\s(:{\[]*)",
     re.MULTILINE,
 )
 _AXIOMS = re.compile(r"'([^']+)' depends on axioms: \[([^\]]*)\]")
