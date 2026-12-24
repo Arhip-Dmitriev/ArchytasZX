@@ -420,6 +420,12 @@ theorem Held.expand (h : D.ChainFit c) {e : Port × Port} (he : D.Held e) (k : �
   rw [hd]
   exact he.1.imp (hf _) (hf _)
 
+/-- The expansion keeps the slots' dimensions, slot `i` at place `i`. -/
+theorem bdims_expandOpen (h : D.OpenFit c) (E : Env) (hφ : ∀ j, E.phase 0 j = 0) (k : ℕ) :
+    (D.expandOpen c k).bdims = ((D.hold c).expandChain c k).bdims :=
+  (eval_dropEnds E hφ (D.held c) (good_chain h.1 k) (typed_chain h.1 h.2.1 k)
+    (fun e he => (h.2.2.2 e he).expand h.1 k) h.2.2.1).bdims
+
 /-- The entry of a chain with open links: the matrix power of the held box. -/
 theorem eval_expandOpen (h : D.OpenFit c) (E : Env) (hφ : ∀ j, E.phase 0 j = 0) (σ : ℕ → ℕ)
     (k : ℕ) (hσ : (D.expandOpen c k).InRange E σ) : (D.expandOpen c k).eval E σ =
@@ -434,6 +440,77 @@ theorem eval_expandOpen (h : D.OpenFit c) (E : Env) (hφ : ∀ j, E.phase 0 j = 
   have := congrArg List.length hb
   simp only [bdims, List.length_map] at this
   omega
+
+/-- The start of `ChainNode`, a chain box with a second wire per copy: `k + 1` wires side by side. -/
+theorem eval_wires (E : Env) (hE : ∀ x y, labDim E x = E.dimv y) (hφ : ∀ j, E.phase 0 j = 0) (k : ℕ)
+    (σ : ℕ → ℕ) (hσ : (ChainNode.L.expandOpen ChainNode.cL k).InRange E σ) :
+    (ChainNode.L.expandOpen ChainNode.cL k).eval E σ =
+      if σ k = σ (k + 1) ∧ ∀ j < k, σ j = σ (k + 2 + j) then 1 else 0 := by
+  have h := ChainNode.cyclic_every_diagrams E hE hφ k
+  rw [ChainNode.expandR] at h
+  have hb : (ChainNode.closedR k).bdims.length = 2 * k + 2 := by simp [bdims, ChainNode.bnd_closedR]
+  have hr : ∀ i < k + 1, σ i < E.dimv 0 := fun i hi => by
+    have hl := congrArg List.length h.1
+    rw [hb] at hl
+    have h1 := hσ i (by rw [bdims, List.length_map] at hl; omega)
+    simp only [h.1] at h1
+    have h2 : (ChainNode.closedR k).bdims[i]'(by omega) = 0 := by
+      simp only [bdims, List.getElem_map]
+      exact portDim_of_legsZero (ChainNode.zeroR k) _
+    rwa [List.getD_eq_getElem _ _ (by omega), h2] at h1
+  have hv : ∀ τ i, i < 2 * k + 2 → (ChainNode.closedR k).value σ τ (ChainNode.bR k i) = σ i :=
+    fun τ i hi => by simp [value, ChainNode.locateR k i hi]
+  have e := h.2 σ hσ
+  rw [one_mul, one_mul] at e
+  rw [e, eval_prodAt]
+  have hu : ∀ τ, (ChainNode.closedR k).prodAt E σ τ =
+      if σ k = σ (k + 1) ∧ ∀ j < k, σ j = σ (k + 2 + j) then 1 else 0 := by
+    intro τ
+    have v0 := hv τ k (by omega)
+    have v1 := hv τ (k + 1) (by omega)
+    simp only [ChainNode.bR, lt_irrefl, ite_false, ite_true, show ¬k + 1 < k by omega,
+      show k + 1 ≠ k by omega] at v0 v1
+    have hj : ∀ j < k, val E id (DNode.node ⟨2 + j, .Z, 0, 0, [0], [0]⟩
+        ((ChainNode.closedR k).value σ τ)) = if σ j = σ (k + 2 + j) then 1 else 0 := fun j hj => by
+      have a := hv τ j (by omega)
+      have b := hv τ (k + 2 + j) (by omega)
+      simp only [ChainNode.bR, hj, ite_true] at a
+      simp only [ChainNode.bR, show ¬k + 2 + j < k by omega, show k + 2 + j ≠ k by omega,
+        show k + 2 + j ≠ k + 1 by omega, show k + 2 + j - (k + 2) = j by omega, ite_false] at b
+      rw [← a, ← b]
+      exact val_one_one E hφ (.inl rfl) 0 _ _ (by
+        show (ChainNode.closedR k).value σ τ ⟨2 + j, true, 0⟩ < _
+        rw [a]; exact hr j (by omega))
+    have hP : (ChainNode.closedR k).prodAt E σ τ =
+        val E id (DNode.node ⟨0, .Z, 0, 0, [0], [0]⟩ ((ChainNode.closedR k).value σ τ)) *
+          ((List.range k).map fun j => val E id (DNode.node ⟨2 + j, .Z, 0, 0, [0], [0]⟩
+            ((ChainNode.closedR k).value σ τ))).prod := by
+      unfold prodAt
+      show (List.map _ (_ :: List.map _ _)).prod = _
+      rw [List.map_cons, List.prod_cons, List.map_map]
+      rfl
+    rw [hP, List.map_congr_left fun j h => hj j (List.mem_range.1 h)]
+    have h0 : val E id (DNode.node ⟨0, .Z, 0, 0, [0], [0]⟩ ((ChainNode.closedR k).value σ τ)) =
+        if σ k = σ (k + 1) then 1 else 0 := by
+      rw [← v0, ← v1]
+      exact val_one_one E hφ (.inl rfl) 0 _ _ (by
+        show (ChainNode.closedR k).value σ τ ⟨0, true, 0⟩ < _
+        rw [v0]; exact hr k (by omega))
+    refine (congrArg (· * _) h0).trans ?_
+    by_cases hk : σ k = σ (k + 1)
+    · by_cases ha : ∀ j < k, σ j = σ (k + 2 + j)
+      · rw [ite_eq_left hk, ite_eq_left ⟨hk, ha⟩, one_mul]
+        refine List.prod_eq_one fun x hx => ?_
+        obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hx
+        exact ite_eq_left (ha j (List.mem_range.1 hj))
+      · rw [ite_eq_left hk, one_mul, ite_eq_right fun hh : _ ∧ _ => ha hh.2]
+        push Not at ha
+        obtain ⟨j, hj, hne⟩ := ha
+        refine List.prod_eq_zero ?_
+        exact List.mem_map.2 ⟨j, List.mem_range.2 hj, ite_eq_right hne⟩
+    · rw [ite_eq_right hk, zero_mul, ite_eq_right fun hh : _ ∧ _ => hk hh.1]
+  have : IsEmpty (Fin (ChainNode.closedR k).wires.length) := Fin.isEmpty
+  exact (Fintype.sum_unique _).trans (hu _)
 
 end Diagram
 

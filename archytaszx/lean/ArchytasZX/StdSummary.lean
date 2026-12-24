@@ -6,13 +6,21 @@ import ArchytasZX.StdBoxes
 import ArchytasZX.StdBundle
 import ArchytasZX.StdCompose
 import ArchytasZX.StdExpand
+import ArchytasZX.StdOpen
+import ArchytasZX.StdPair
+import ArchytasZX.StdFam
+import ArchytasZX.FamDraperSpec
+import ArchytasZX.FamFcaExpand
+import ArchytasZX.FamFcaSpec
 
 /-!
 # What the final theorems mean
 
 Reading order: the usual matrices (section 1), a diagram's matrix (2), each generator (3), wires,
 composition and side by side (4), diagrams as plain sums (5), networks (6), the final statement of
-an export as an equation of matrices (7), and diagrams with boxes at every copy count (8). Every `example` in section 1 is the full definition.
+an export as an equation of matrices (7), diagrams with boxes at every copy count (8), and chain
+boxes, pair boxes and families at every copy count (9). Every `example` in section 1 is the full
+definition.
 
 Conventions. Rows are outputs, columns are inputs, leg `0` first. Phases are in turns: `α` is
 `e^{2πiα}`. `F_{jk} = e^{+2πi jk/d}/√d`, `F` on the outputs of an X spider and `F†` on its inputs.
@@ -418,5 +426,137 @@ theorem linked_statement {ks : ℕ → ℕ} {s₁ s₂ : ℂ} {L₁ L₂ : LDiag
           L₂.prodL E ks (onLabels (L₂.base.dlabs ks) (slotsD σ) fun k => x k) else 0 := by
   simp only [← evalL_eq_sum _ h₁, ← evalL_eq_sum _ h₂]
   rfl
+
+/-! ## 9. Chain boxes, pair boxes and families at every copy count
+
+`ChainFit`, `OpenFit` and `FamFit` are decidable conditions on the template; the examples at the end
+check them on templates in use. -/
+
+section chain
+
+variable {D : Diagram} {c : DChain}
+
+/-- One copy of the box as a matrix: rows the links' outputs `l.1`, columns their inputs `l.2`. -/
+example : D.copyMat E c = mat E (D.body c) (D.linkDims E c) (D.linkDims E c) := rfl
+
+/-- The part outside the box at the slot values `σ`: rows the links' first ends, columns their last
+ends. -/
+example (σ : ℕ → ℕ) : D.frameMat E c σ = of fun s t => (D.frame c).eval E
+    (glue D.bnd.length σ (Diagram.slots (fun i => s i) fun i => t i)) := rfl
+
+/-- `copyMat` reads the box with the dimensions of its links. -/
+theorem copy_shape (h : D.ChainFit c) : (D.body c).HasShape E (D.linkDims E c) (D.linkDims E c) :=
+  body_shape h E
+
+/-- A chain box at `k` copies: `trace (A_σ M ^ k)`. -/
+theorem chain_every_count (h : D.ChainFit c) (σ : ℕ → ℕ) (k : ℕ) :
+    (D.expandChain c k).eval E σ = trace (D.frameMat E c σ * D.copyMat E c ^ k) :=
+  eval_expandChain h E σ k
+
+/-- An outside that splits into an end `a` and a start `b`: `a M ^ k b`. -/
+theorem chain_split (h : D.ChainFit c) (σ : ℕ → ℕ) (k : ℕ) (a b : D.LinkVals E c → ℂ)
+    (hs : ∀ s t, D.frameMat E c σ s t = a t * b s) :
+    (D.expandChain c k).eval E σ = a ⬝ᵥ (D.copyMat E c ^ k) *ᵥ b :=
+  eval_expandChain_split h E σ k a b hs
+
+/-- The slots of a chain box are the template's, in the template's order. -/
+theorem chain_slots (h : D.ChainFit c) (k : ℕ) : (D.expandChain c k).bnd = D.bnd :=
+  h.closed.bnd_expand k
+
+/-- A chain with open links: the same power for the template with a wire in front of each open
+link. -/
+theorem open_chain_every_count (h : D.OpenFit c) (hφ : ∀ j, E.phase 0 j = 0) (σ : ℕ → ℕ) (k : ℕ)
+    (hσ : (D.expandOpen c k).InRange E σ) : (D.expandOpen c k).eval E σ =
+      trace ((D.hold c).frameMat E c σ * (D.hold c).copyMat E c ^ k) :=
+  eval_expandOpen h E hφ σ k hσ
+
+/-- Its slots are the template's, in the template's order. -/
+theorem open_chain_slots (h : D.OpenFit c) (hφ : ∀ j, E.phase 0 j = 0) (k : ℕ) :
+    (D.expandOpen c k).bdims = (D.hold c).bdims := by
+  rw [bdims_expandOpen h E hφ k]
+  exact List.ext_getElem (by simp [bdims, chain_slots h.1]) fun i h1 h2 => by
+    simp only [bdims, chain_slots h.1, List.getElem_map]
+    refine chain_portDim_frame h.1 k (h.1.legs_frame (.inl ?_))
+    rw [frame_bnd]
+    exact List.mem_append_left _ (List.getElem_mem _)
+
+/-- `ChainNode`, the template in use whose box also carries a wire of its own per copy: `k + 1` wires
+side by side. -/
+theorem wires_every_count (hE : ∀ x y, labDim E x = E.dimv y) (hφ : ∀ j, E.phase 0 j = 0) (k : ℕ)
+    (σ : ℕ → ℕ) (hσ : (ChainNode.L.expandOpen ChainNode.cL k).InRange E σ) :
+    (ChainNode.L.expandOpen ChainNode.cL k).eval E σ =
+      if σ k = σ (k + 1) ∧ ∀ j < k, σ j = σ (k + 2 + j) then 1 else 0 :=
+  eval_wires E hE hφ k σ hσ
+
+end chain
+
+/-- A pair box at `K` copies: one template entry per copy times `ω^{lr}/√d` for each two copies
+`j < k`, `l` the value at copy `j`'s left slot, `r` at copy `k`'s right slot. The template has
+outputs only, one dimension on every leg; output `x` of copy `j` is slot `j m + x`, `m` outputs. -/
+theorem pair_every_count {D : Diagram} {p : DPair} {b : DBox} (h : D.PairOK p b = true)
+    (hz : D.legsZero) (hE : ∀ x, labDim E x = E.dimv 0) (K : ℕ) (cl cr : List (ℕ × ℕ))
+    (sL sR : ℕ) (hcl : D.pinOK p p.left cl sL = true) (hcr : D.pinOK p p.right cr sR = true)
+    (σ : ℕ → ℕ) (hσ : (D.expandPair p K).InRange E σ) : (D.expandPair p K).eval E σ =
+      (∏ j ∈ Finset.range K, ArchytasZX.eval E (D.tmpl p) fun x => σ (j * D.outs.length + x)) *
+        ∏ j ∈ Finset.range K, ∏ k ∈ Finset.Ioo j K,
+          fou (E.dimv 0) (σ (k * D.outs.length + sR)) (σ (j * D.outs.length + sL)) :=
+  eval_expandPair h hz E hE K cl cr sL sR hcl hcr σ hσ
+
+section family
+
+variable {F : FamDiagram}
+
+/-- The wires of a family at `n` copies: copy `j` of each template wire, the `n + 1` pieces of each
+link, the two wires at the node of each pair of copies. -/
+example (n : ℕ) : F.wireKeys n =
+    F.base.wires.flatMap (fun w => (cps n (F.base.boxed w.1.node)).map (.wire w)) ++
+      F.links.flatMap (fun l => (List.range (n + 1)).map (.link l)) ++
+      F.pairs.zipIdx.flatMap fun q => (FamDiagram.jk n).flatMap fun r =>
+        [.pairIn q.2 q.1 r.1 r.2, .pairOut q.2 q.1 r.1 r.2] := rfl
+
+/-- The legs a wire joins, `.at q j t` leg `t` of copy `j` of the template leg `q`: a link goes from
+its first end through copies `0`, `1`, … to its last end; the pair `(j, k)` has copy `j` at its
+input and copy `k` at its output. -/
+example (n : ℕ) (w : Port × Port) (l : FLink) (p : DPair) (a t j k : ℕ) :
+    FWire.ends n (.wire w j) = (.at w.1 j 0, .at w.2 j 0) ∧
+    FWire.ends n (.link l t) = (if t = 0 then .at l.e2 0 0 else .at l.l1 (t - 1) 0,
+      if t = n then .at l.e1 0 0 else .at l.l2 t 0) ∧
+    FWire.ends n (.pairIn a p j k) = (.at p.left j (k - j - 1), .pair a j k false) ∧
+    FWire.ends n (.pairOut a p j k) = (.pair a j k true, .at p.right k j) := ⟨rfl, rfl, rfl, rfl⟩
+
+/-- A leg has the value of its wire, else of its slot. -/
+example (n : ℕ) (σ : ℕ → ℕ) (v : FWire → ℕ) (l : FLeg) : F.legVal n σ v l =
+    match (F.wireKeys n).find? fun k => decide ((FWire.ends n k).1 = l ∨ (FWire.ends n k).2 = l) with
+    | some k => v k
+    | none => σ ((F.slots n).idxOf l) := rfl
+
+/-- The slot order: that of `SL` in section 8, slot `i` of copy `j` at the place of `(i, [j])`. -/
+example (n : ℕ) : F.slots n = (F.base.SL fun _ => n).map fun x =>
+    .at (F.base.bnd.getD x.1 Port.dflt) (x.2.headD 0) 0 := rfl
+
+/-- The family at `n` copies: the sum over one value per wire of the product over the copies of the
+template nodes and over the pairs of copies. -/
+theorem family_every_count (h : F.FamFit) (σ : ℕ → ℕ) (n : ℕ) : (F.famExpand n).eval E σ =
+    ∑ x : (k : {k // k ∈ F.wireKeys n}) → Fin (E.dimv (F.keyDim n k)),
+      (F.base.nodes.map fun y => ((cps n (F.base.boxed y.id)).map fun j =>
+        val E id (F.nodeAt n (F.legVal n σ (F.onKeys n E x)) j y)).prod).prod *
+      (F.pairs.zipIdx.map fun q => ((FamDiagram.jk n).map fun r =>
+        val E id (F.pairAt n (F.legVal n σ (F.onKeys n E x)) q.2 q.1 r.1 r.2)).prod).prod :=
+  FamDiagram.eval_famExpand h E σ n
+
+/-- No leg is left out: each is on a wire or a slot. -/
+theorem family_legs (h : F.FamFit) (n : ℕ) {l : FLeg} (hl : F.Valid n l) :
+    l ∈ F.slots n ∨ ∃ k ∈ F.wireKeys n, (FWire.ends n k).1 = l ∨ (FWire.ends n k).2 = l :=
+  FamDiagram.cover h hl
+
+end family
+
+example : ChainFamExample.D.ChainFit ChainFamExample.c := by decide
+
+example : (⟨[⟨1, .Z, 0, 0, [0], [0]⟩], [], [⟨1, true, 0⟩], [⟨1, false, 0⟩],
+    [⟨0, 0, none, [1], []⟩]⟩ : Diagram).OpenFit
+      ⟨⟨0, 0, none, [1], []⟩, [(⟨1, true, 0⟩, ⟨1, false, 0⟩)]⟩ := by decide
+
+example : FamDraper.D0.FamFit ∧ FamDraper.D1.FamFit ∧ FamFca.D0.FamFit ∧ FamFca.D1.FamFit := by decide
 
 end ArchytasZX.StdSummary
