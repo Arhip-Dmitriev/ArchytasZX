@@ -35,6 +35,7 @@ from dataclasses import dataclass
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.phase import INDEX, PhaseVector
 from archytaszx.diagram.generators import FOURIER_BOX
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
@@ -102,7 +103,7 @@ def gadget(d: Diagram) -> Gadget:
         raise NetUnsupported("the index phase's legs are not of one dimension symbol")
     sign = 1 if kind == "Z" else -1
     jsym = next(s for s in phase.rule.to_sympy_turns().free_symbols if str(s) == j)
-    if sp.simplify(phase.rule.to_sympy_turns() - sign * jsym * INDEX / dsym) != 0:
+    if simplify(phase.rule.to_sympy_turns() - sign * jsym * INDEX / dsym) != 0:
         raise NetUnsupported("the index phase is not s j k / d")
     g = d.copy()
     wires = [w for w in g.wires if x in (w.a.node_id, w.b.node_id)]

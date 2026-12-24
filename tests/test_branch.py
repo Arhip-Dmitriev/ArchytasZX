@@ -21,12 +21,14 @@ import random
 import pytest
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
-from archytaszx.algebra.branch import powsimp, simplify, split_bases
-from archytaszx.algebra.scalar import Scalar
+from archytaszx.algebra.branch import conjugate_powers, powsimp, radsimp, simplify, split_bases
+from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.scalar import Scalar, ScalarGrammarError
 from archytaszx.diagram.mixed import double
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.kernel import Theorem, lean
+from archytaszx.semantics.lean_refute import _close_scalar
 
 Q = cmath.sqrt
 CASES = [
@@ -178,3 +180,111 @@ def test_export_binds_an_opaque_scalar() -> None:
     source = lean(proof)
     assert "(E d opaque_1)" in source
     assert "(E d)" not in source
+
+
+CONJUGATES = [
+    ("(1+2*I)^(2/3)", (1 + 2j) ** (2 / 3)),
+    ("(-3+4*I)^(1/5)*sqrt(3)", (-3 + 4j) ** 0.2 * 3**0.5),
+    ("(-1-I/10^12)^(2/3)", (-1 - 1e-12j) ** (2 / 3)),
+    ("(-8)^(1/3)", (-8 + 0j) ** (1 / 3)),
+    ("(1-sqrt(2))^(1/3)", (1 - 2**0.5 + 0j) ** (1 / 3)),
+    ("sqrt(1+sqrt(1+2*I))", Q(1 + Q(1 + 2j))),
+    ("(1+2*I)^I", (1 + 2j) ** 1j),
+    ("(-2)^(I/3)", (-2 + 0j) ** (1j / 3)),
+]
+
+
+@pytest.mark.parametrize("text,want", CONJUGATES)
+def test_conjugate_of_a_root(text: str, want: complex) -> None:
+    found = scalar(text)
+    assert abs(found.conjugate().to_complex() - want.conjugate()) < 1e-12
+    assert abs(Scalar(conjugate_powers(found.to_sympy())).to_complex() - want.conjugate()) < 1e-12
+    doubled = double(parse_dsl(f"a = G(1 -> 0, 2); scalar {text}")).scalar
+    assert abs(doubled.to_complex() - abs(want) ** 2) < 1e-12
+
+
+def test_conjugate_of_a_symbolic_root() -> None:
+    d = Dim("d").to_sympy()
+    for base in (1 - d, 2 + sp.I * d, sp.I * d - 1):
+        found = Scalar(base ** sp.Rational(1, 3)).conjugate().to_sympy()
+        for k in (2, 3, 5):
+            want = value(base, d=k) ** (1 / 3)
+            assert abs(value(found, d=k) - want.conjugate()) < 1e-12
+    x, y = sp.symbols("x y", real=True)
+    kept = Scalar(sp.sqrt(x + sp.I * y)).conjugate().to_sympy()
+    assert kept == sp.conjugate(sp.sqrt(x + sp.I * y))
+    for at in ({"x": -1, "y": 0}, {"x": -1, "y": -1}):
+        assert abs(value(kept, **at) - Q(complex(at["x"], at["y"])).conjugate()) < 1e-12
+
+
+def test_conjugate_refused_where_the_side_is_open() -> None:
+    j, k = (sp.Symbol(f"_k{i}", integer=True, nonnegative=True) for i in range(2))
+    total = sp.Sum(sp.I * j, (j, 0, 63), (k, 0, 63))
+    with pytest.raises(ScalarGrammarError, match="negative real axis"):
+        Scalar(sp.sqrt(total)).conjugate()
+
+
+@pytest.mark.parametrize("text", ["sqrt((-2)^(d/2))", "sqrt((1-sqrt(2))^(d/2))"])
+def test_conjugate_refused_over_a_half_integer_power(text: str) -> None:
+    with pytest.raises(ScalarGrammarError, match="negative real axis"):
+        scalar(text).conjugate()
+
+
+def test_conjugate_at_a_value() -> None:
+    root = Scalar(sp.sqrt(Scalar.symbol("t").to_sympy())).conjugate()
+    at = root.substitute({"t": Scalar(1 + 2 * sp.I)})
+    assert abs(at.to_complex() - Q(1 + 2j).conjugate()) < 1e-12
+
+
+def summed(rng: random.Random) -> tuple[Scalar, complex]:
+    """A root of a sum of roots over an index, times a root."""
+    size, z, w = rng.randint(2, 4), *(rng.choice(list(ATOMS.values())) for _ in range(2))
+    p, q = (rng.choice([(1, 2), (-1, 2), (1, 3), (2, 3)]) for _ in range(2))
+    a, b = (sp.nsimplify(v) if v != 1 - 2**0.5 else 1 - sp.sqrt(2) for v in (z, w))
+    inner = Scalar.index_sum(
+        Dim(size), lambda k: Scalar((a + k.to_sympy() * sp.I) ** sp.Rational(*p) * b)
+    )
+    total = sum((z + 1j * k) ** (p[0] / p[1]) * w for k in range(size))
+    want = complex(total) ** (q[0] / q[1]) * complex(w) ** 0.5
+    return Scalar(inner.to_sympy() ** sp.Rational(*q) * sp.sqrt(b)), want
+
+
+def test_random_sums() -> None:
+    rng = random.Random(174)
+    for _ in range(25):
+        found, want = summed(rng)
+        for got, ref in (
+            (found, want),
+            (found.conjugate(), want.conjugate()),
+            (found.simplify(), want),
+        ):
+            assert abs(got.to_complex() - ref) < 1e-9 * abs(want), found
+
+
+def test_radsimp_and_simplify_keep_the_value() -> None:
+    a, b = sp.sqrt(1 + sp.I), sp.sqrt(-1 - sp.I)
+    for e in (1 / (a + sp.I * a), sp.sqrt((-1 - sp.I) * (1 - sp.sqrt(2))) * b, a / (a + b)):
+        for f in (radsimp, simplify):
+            assert abs(value(f(e)) - value(e)) < 1e-12
+    t = sp.Symbol("t", complex=True)
+    for x in (t ** sp.Rational(-3, 2), 1 / sp.sqrt(t ** sp.Rational(3, 2))):
+        for at in (sp.Rational(1, 3) - 3 * sp.I, sp.Integer(-2)):
+            assert abs(value(radsimp(x), t=at) - value(x, t=at)) < 1e-12
+
+
+def test_simplify_with_roots_of_symbols() -> None:
+    t, d = sp.Symbol("t", complex=True), sp.Symbol("d", integer=True, positive=True)
+    ratio = (d - 1) * (1 - t) ** sp.Rational(3, 2) * sp.sqrt(d - 1) / sp.sqrt(sp.I * t)
+    for x in (ratio * sp.sqrt(1 - d), sp.sqrt(t) * sp.sqrt(-t), sp.sqrt(1 - t) * sp.sqrt(t - 1)):
+        for at in (sp.Rational(-13, 10) + sp.I / 3, sp.Rational(1, 3) - 3 * sp.I, sp.Integer(-2)):
+            assert abs(value(simplify(x), t=at, d=3) - value(x, t=at, d=3)) < 1e-9
+    r = sp.sqrt(t)
+    assert simplify((t + r) / (r * (1 + r))) == 1
+
+
+def test_a_refutation_keeps_the_diagram_scalar() -> None:
+    text = "exp(-2*pi*I/3)*(-1-I)^(1/2)/((-1-I)^(1/2)+2*(1+I)^(-1/2))"
+    diagram = parse_dsl(f"a = Z(0 -> 1, 3); scalar {text}")
+    want = diagram.scalar.to_complex()
+    _close_scalar(diagram)
+    assert abs(diagram.scalar.to_complex() - want) < 1e-12

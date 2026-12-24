@@ -53,6 +53,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx import trace as _trace
 from archytaszx.algebra import numfield
 from archytaszx.algebra.algebraic import NotAlgebraicError
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, PhaseVector
@@ -2067,7 +2068,7 @@ class _Export:
 
         assert isinstance(t, Theorem)
         a, b = self.labelled(t.lhs, self.slots), self.labelled(t.rhs, self.slots)
-        if sp.simplify(t.lhs.scalar.to_sympy() - t.rhs.scalar.to_sympy()) != 0:
+        if simplify(t.lhs.scalar.to_sympy() - t.rhs.scalar.to_sympy()) != 0:
             raise NetUnsupported("the fused copies carry a scalar")
         net = a.net
         found = None
@@ -5913,7 +5914,7 @@ def _kj_antipode(c: _Ctx, a: int, b: int, d_expr: sp.Expr, j: int) -> str:
         _need(ph != 0, "K_j phases written entry by entry")
         entries, rule = c.ex.phase_specs[ph]
         _need(
-            not entries and rule is not None and sp.simplify(rule - sign * j * INDEX / d_expr) == 0,
+            not entries and rule is not None and simplify(rule - sign * j * INDEX / d_expr) == 0,
             f"phase is not K_{sign * j}",
         )
     return (
@@ -8358,7 +8359,7 @@ def _kj_proof(c: _Ctx, ph: int, dz: int, j: int) -> str:
         _need(ph != 0, "K_j phases written entry by entry")
         entries, rule = c.ex.phase_specs[ph]
         _need(
-            not entries and rule is not None and sp.simplify(rule - j * INDEX / d_expr) == 0,
+            not entries and rule is not None and simplify(rule - j * INDEX / d_expr) == 0,
             f"phase is not K_{j}",
         )
         return (

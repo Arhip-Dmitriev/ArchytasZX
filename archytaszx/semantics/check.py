@@ -72,7 +72,7 @@ from typing import TypeAlias, cast
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
-from archytaszx.algebra.branch import simplify
+from archytaszx.algebra.branch import radsimp, simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.scalar import (
@@ -862,7 +862,7 @@ def _constant_bases(expr: sp.Expr) -> sp.Expr:
     written in its simplified exact form."""
 
     def simple(base: sp.Expr) -> sp.Expr:
-        return sp.radsimp(sp.expand_complex(base.rewrite(sp.exp)))
+        return radsimp(sp.expand_complex(base.rewrite(sp.exp)))
 
     return expr.replace(
         lambda e: (

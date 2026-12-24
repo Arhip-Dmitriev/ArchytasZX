@@ -30,6 +30,7 @@ from collections.abc import Callable
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.semantics.boundary import same_boundary
 
@@ -115,7 +116,7 @@ def export_chain_node(
     dim0, dim1 = _plain_id(lhs), _plain_id(rhs)
     if dim0 is None or dim0 != dim1:
         return None
-    if sp.simplify(lhs.scalar.to_sympy() - 1) != 0 or sp.simplify(rhs.scalar.to_sympy() - 1) != 0:
+    if simplify(lhs.scalar.to_sympy() - 1) != 0 or simplify(rhs.scalar.to_sympy() - 1) != 0:
         return None
     if not (dim0.is_Symbol or (dim0.is_Integer and int(dim0) > 0)):
         return None

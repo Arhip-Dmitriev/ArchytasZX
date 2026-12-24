@@ -32,6 +32,7 @@ from typing import Any, cast
 
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.pathsum import (
     ONE,
     Canon,
@@ -2521,7 +2522,7 @@ def _zero_plan(left: Diagram, right: Diagram, m_min: int) -> _ZeroPlan | None:
             return None
         for c in raw.phase.terms.values():
             m = math.lcm(m, c.denominator)
-        if sp.simplify(d.scalar.to_sympy()) == 0:
+        if simplify(d.scalar.to_sympy()) == 0:
             steps.append(None)
             continue
         red = reduce(raw)

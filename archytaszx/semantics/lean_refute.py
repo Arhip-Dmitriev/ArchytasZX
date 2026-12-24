@@ -37,6 +37,7 @@ from typing import Any, cast
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import agrees, radsimp, simplify
 from archytaszx.algebra.pathsum import exact, point_value
 from archytaszx.algebra.phase import INDEX
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
@@ -908,10 +909,10 @@ def _close_scalar(diagram: Diagram) -> None:
     with contextlib.suppress(Exception):
         c = sp.expand(e.rewrite(sp.cos))
         if not c.has(sp.exp) and not c.has(sp.cos):
-            diagram.set_scalar(Scalar(sp.simplify(c)))
+            diagram.set_scalar(Scalar(simplify(c)))
             return
-        c = sp.simplify(e.rewrite(sp.cos))
-        if not c.has(sp.exp) and not c.has(sp.cos) and (c - e).equals(0) is True:
+        c = simplify(e.rewrite(sp.cos))
+        if not c.has(sp.exp) and not c.has(sp.cos) and agrees(c, e) and (c - e).equals(0) is True:
             diagram.set_scalar(Scalar(c))
 
 
@@ -930,7 +931,7 @@ def _closed(e: sp.Expr) -> sp.Expr:
         return out
     num, den = (sp.expand(p) for p in sp.fraction(sp.together(out)))
     bar = sp.expand(sp.conjugate(den))
-    return sp.expand(sp.radsimp(sp.expand(num * bar) / sp.expand(den * bar)))
+    return sp.expand(radsimp(sp.expand(num * bar) / sp.expand(den * bar)))
 
 
 def _close_weights(diagram: Diagram) -> None:

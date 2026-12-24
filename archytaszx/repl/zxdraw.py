@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 
 import sympy  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
 from archytaszx.repl import terminal as T
 from archytaszx.repl.printer import rule_turns, rule_weight
@@ -301,17 +302,17 @@ def _radians(turns: sympy.Expr) -> sympy.Expr:
     """``2π`` times ``turns`` with every phase symbol read as an angle already in radians."""
     turns = sympy.sympify(turns)
     swap = {x: x / (2 * sympy.pi) for x in turns.free_symbols if not x.is_integer}
-    return sympy.simplify(2 * sympy.pi * turns.xreplace(swap))
+    return simplify(2 * sympy.pi * turns.xreplace(swap))
 
 
 def _cis(weight: sympy.Expr, angle: sympy.Expr, fmt: str) -> str:
     """``weight e^{i angle}``, a multiple of π in the exponent written ``2πi p/q``."""
-    weight, angle = sympy.simplify(weight), sympy.simplify(angle)
+    weight, angle = simplify(weight), simplify(angle)
     if angle == 0:
         return _fmt(weight, fmt)
     pi = {"tex": r"\pi ", "uni": "π", "ascii": "pi*"}[fmt]
     i = "i"
-    ratio = sympy.simplify(angle / sympy.pi)
+    ratio = simplify(angle / sympy.pi)
     star = "*" if fmt == "ascii" else ""
     if not ratio.has(sympy.pi) and not ratio.is_Add:
         num, den = sympy.fraction(ratio)

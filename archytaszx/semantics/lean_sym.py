@@ -45,6 +45,7 @@ from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp, simplify
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.boundary import same_boundary
@@ -5382,7 +5383,7 @@ class _SymExport:
         varying = set(out.mult_exprs)
         m0, m1 = sp.sympify(self.m0), sp.sympify(self.m1)
         if (m0.free_symbols | m1.free_symbols) & (opaque | varying) and m1 != 0:
-            ratio = _no_negative_powers(sp.simplify(sp.powsimp(m0 / m1, force=True)))
+            ratio = _no_negative_powers(simplify(powsimp(m0 / m1)))
             if not ratio.free_symbols & (opaque | varying):
                 self.common = m1
                 self.stated = (_paren(out.text(m0)), _paren(out.text(m1)))
@@ -6497,7 +6498,7 @@ class _SymExport:
         self.texts()
         if self.bh or self.common is not None:
             return None
-        if sp.simplify(sp.sympify(self.m0) - sp.sympify(self.m1) * 8 ** (2 * n - 3)) != 0:
+        if simplify(sp.sympify(self.m0) - sp.sympify(self.m1) * 8 ** (2 * n - 3)) != 0:
             return None
         self.cp_rows = {}
         self.compact_rules()
@@ -6740,9 +6741,7 @@ class _SymExport:
             return sp.Integer(1)
         if model == 0:
             raise NetUnsupported("a zero scalar depending on a multiplicity")
-        r = sp.simplify(
-            sp.powsimp(sp.expand_power_exp(model.subs(sym, sym + 1) / model), force=True)
-        )
+        r = simplify(powsimp(sp.expand_power_exp(model.subs(sym, sym + 1) / model)))
         if r.free_symbols & set(self.out.mult_exprs):
             raise NetUnsupported("a scalar not geometric in a multiplicity")
         return r
@@ -7585,7 +7584,7 @@ class _SymExport:
             raise NetUnsupported("a port box the port step does not reach")
         mx, my, sxt, syt = sc
         al, be = self.ratio(mx, m), self.ratio(my, m)
-        if sp.simplify(al - be) != 0:
+        if simplify(al - be) != 0:
             raise NetUnsupported("a port box whose scalars grow unequally")
         alt = _paren(out.text(al))
         spc = f"(SpC {m})"

@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.scalar import Scalar
@@ -402,11 +403,11 @@ def _per_copy(s: _ChainSide, k: sp.Symbol) -> tuple[sp.Expr, sp.Expr]:
     sol = sp.solve(sp.Eq(s.mult, k), n)
     if len(sol) != 1:
         raise PathSumUnsupported("the box multiplicity is not linear")
-    at = sp.simplify(s.scalar.subs(n, sol[0]))
-    ratio = sp.simplify(at.subs(k, k + 1) / at)
+    at = simplify(s.scalar.subs(n, sol[0]))
+    ratio = simplify(at.subs(k, k + 1) / at)
     if k in ratio.free_symbols:
         raise PathSumUnsupported("the scalar does not grow by a fixed ratio per copy")
-    return sp.simplify(at.subs(k, 0)), ratio
+    return simplify(at.subs(k, 0)), ratio
 
 
 def _piece_source(source: str, ns: str, macros: bool) -> str:

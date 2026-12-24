@@ -153,7 +153,7 @@ def conj_phase_vector(phase: PhaseVector, *, reflected: bool) -> PhaseVector:
         weight_rule = (
             None
             if phase.weight_rule is None
-            else Scalar(sp.conjugate(_reflect(phase.weight_rule.to_sympy(), dim)))
+            else Scalar.conjugate_of(_reflect(phase.weight_rule.to_sympy(), dim))
         )
         return PhaseVector(
             dim, entries=entries, rule=rule, expand=False, weights=weights, weight_rule=weight_rule
@@ -173,7 +173,7 @@ def conj_phase_vector(phase: PhaseVector, *, reflected: bool) -> PhaseVector:
             base_k = base.xreplace({INDEX: sp.Integer(k)})
             expr += ModDelta(INDEX + k, dim.to_sympy()) * (w.to_sympy() - base_k)
         expr = gauge * expr + ModDelta(INDEX, dim.to_sympy())
-        weight_rule_out = Scalar(sp.conjugate(sp.expand(expr)))
+        weight_rule_out = Scalar.conjugate_of(sp.expand(expr))
     return PhaseVector(dim, rule=rule_out, expand=False, weight_rule=weight_rule_out)
 
 

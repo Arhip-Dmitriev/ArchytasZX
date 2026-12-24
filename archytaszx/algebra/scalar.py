@@ -46,6 +46,7 @@ layer, where :class:`~archytaszx.semantics.check.EqualityMode` now carries it, n
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 import math
@@ -64,7 +65,14 @@ from sympy.polys.polyutils import (  # type: ignore[import-untyped]
     dict_from_expr,
 )
 
-from archytaszx.algebra.branch import powsimp
+from archytaszx.algebra.branch import (
+    UnsettledBranch,
+    conjugate,
+    conjugate_powers,
+    powsimp,
+    replaced,
+    retaken,
+)
 from archytaszx.algebra.dimension import Dim, DimensionError
 from archytaszx.algebra.phase import Phase
 
@@ -2326,6 +2334,23 @@ def _reduce_term_once(
 _ENUMERATE: ContextVar[bool] = ContextVar("enumerate_concrete", default=True)
 
 
+def _at_index(var: sp.Symbol, value: int, expr: sp.Expr) -> sp.Expr:
+    """``expr`` at ``var = value``."""
+    return cast(sp.Expr, expr.xreplace({var: sp.Integer(value)}))
+
+
+def _unsettled(
+    take: Callable[[sp.Expr, Callable[[sp.Expr], sp.Expr]], sp.Expr],
+    expr: sp.Expr,
+    replace: Callable[[sp.Expr], sp.Expr],
+) -> sp.Expr:
+    """``take(expr, replace)``, an unsettled conjugate raised as ScalarGrammarError."""
+    try:
+        return take(expr, replace)
+    except UnsettledBranch as exc:
+        raise ScalarGrammarError(str(exc)) from exc
+
+
 def _close_sum(node: sp.Sum, ranges: Mapping[sp.Symbol, sp.Expr]) -> sp.Expr | None:
     """Close what the identities reach of one Sum node, else enumerate one concrete index when
     enumeration is on."""
@@ -2345,7 +2370,10 @@ def _close_sum(node: sp.Sum, ranges: Mapping[sp.Symbol, sp.Expr]) -> sp.Expr | N
     position = min(concrete, key=lambda i: (int(sp.expand(limits[i][2] + 1)), -i))
     var, _lower, upper = limits[position]
     enumerated = sp.Add(
-        *(node.function.xreplace({var: sp.Integer(v)}) for v in range(int(upper) + 1))
+        *(
+            _unsettled(replaced, node.function, functools.partial(_at_index, var, v))
+            for v in range(int(upper) + 1)
+        )
     )
     others = _without(limits, position)
     return cast(sp.Expr, sp.Sum(enumerated, *others) if others else enumerated)
@@ -3362,7 +3390,19 @@ class Scalar:
 
     def conjugate(self) -> Scalar:
         """Exact complex conjugate (e.g. omega_d^j -> omega_d^{-j})."""
-        return Scalar(sp.conjugate(self._expr))
+        return Scalar.conjugate_of(self._expr)
+
+    @classmethod
+    def conjugate_of(cls, expr: sp.Expr) -> Scalar:
+        """The conjugate of ``expr``: :func:`archytaszx.algebra.branch.conjugate` when that stays
+        in the grammar, else :func:`archytaszx.algebra.branch.conjugate_powers`."""
+        try:
+            try:
+                return cls(conjugate(expr))
+            except ScalarGrammarError:
+                return cls(conjugate_powers(expr))
+        except UnsettledBranch as exc:
+            raise ScalarGrammarError(str(exc)) from exc
 
     def substitute(self, mapping: Mapping[ScalarSymbolKey, ScalarSubstituteValue]) -> Scalar:
         """Return a new Scalar with symbols replaced by concrete values.
@@ -3397,7 +3437,14 @@ class Scalar:
                     f"substitution value for {name!r} must be int, sympy Rational, or Scalar, "
                     f"got {type(value).__name__}"
                 )
-        return Scalar(self._expr.subs(subs_dict))
+
+        def put(expr: sp.Expr) -> sp.Expr:
+            return cast(sp.Expr, expr.subs(subs_dict))
+
+        try:
+            return Scalar(put(self._expr))
+        except ScalarGrammarError:
+            return Scalar(_unsettled(retaken, self._expr, put))
 
     @staticmethod
     def _scalar_symbol_name(key: Scalar) -> str:

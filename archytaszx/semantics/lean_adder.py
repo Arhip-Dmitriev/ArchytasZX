@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 import sympy  # type: ignore[import-untyped]
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.boundary import same_boundary
 
@@ -449,7 +450,7 @@ def _matches(lhs: Diagram, rhs: Diagram, symbol: str, fam: Family) -> str | None
         sl, sr = left.scalar.to_sympy(), right.scalar.to_sympy()
         if fam.unit_scalar and (sl != 1 or sr != 1):
             return None
-        if not fam.unit_scalar and sympy.simplify(sl - sr) != 0:
+        if not fam.unit_scalar and simplify(sl - sr) != 0:
             return None
         ex = lean_net._Export(lambda _: "")
         a, b = ex.labelled(left), ex.labelled(right)

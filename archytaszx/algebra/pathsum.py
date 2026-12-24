@@ -403,6 +403,8 @@ def equal_constants(a: Any, b: Any) -> bool:
     ones, else by ``simplify`` of their difference; False when neither shows it."""
     import sympy as sp
 
+    from archytaszx.algebra.branch import simplify
+
     difference = sp.expand(a - b)
     if difference == 0:
         return True
@@ -411,7 +413,7 @@ def equal_constants(a: Any, b: Any) -> bool:
     try:
         return with_sqrt2(*constant(difference)).is_zero
     except (PathSumUnsupported, ValueError, TypeError, ZeroDivisionError):
-        return bool(sp.simplify(difference) == 0)
+        return bool(simplify(difference) == 0)
 
 
 def apart(expr: Any) -> bool:

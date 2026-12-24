@@ -47,6 +47,7 @@ from typing import Any, cast
 
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported, constant, exact
 from archytaszx.algebra.phase import PhaseVector
@@ -272,7 +273,7 @@ def _split(
         here = instantiate(family, at(j) if env is None else env).scalar.to_sympy()
         if here == 0:
             raise PathSumUnsupported(f"the family at k = {j} has scalar zero")
-        copy.set_scalar(Scalar(exact(sp.simplify(xj.scalar.to_sympy() / here))))
+        copy.set_scalar(Scalar(exact(simplify(xj.scalar.to_sympy() / here))))
         return copy, [*c_outs, *c_ins]
 
     first, c_bnd = copy_at(0)
@@ -303,11 +304,11 @@ def _split(
         more(len(copies))
     ss = [c.scalar.to_sympy() for c in copies]
     ratio = sp.Integer(1)
-    if any(sp.simplify(ss[t] - ss[t % period]) != 0 for t in range(len(ss))):
+    if any(simplify(ss[t] - ss[t % period]) != 0 for t in range(len(ss))):
         if ss[0] == 0:
             raise PathSumUnsupported("the first copy has scalar zero")
-        ratio = exact(sp.simplify(ss[period] / ss[0]))
-        if any(sp.simplify(ss[t + period] - ratio * ss[t]) != 0 for t in range(len(ss) - period)):
+        ratio = exact(simplify(ss[period] / ss[0]))
+        if any(simplify(ss[t + period] - ratio * ss[t]) != 0 for t in range(len(ss) - period)):
             raise PathSumUnsupported("the copy scalars are neither periodic nor geometric")
     if offset is not None:
         moved, m_bnd = copy_at(0, {step: 1, offset: 0, **values})
@@ -361,7 +362,7 @@ def _joined(
         out.add_wire(_moved(a, maps[i]), _moved(b, maps[j]))
     out.set_boundary_outputs([_moved(r, maps[i]) for i, r in outs])
     out.set_boundary_inputs([_moved(r, maps[i]) for i, r in ins])
-    out.set_scalar(Scalar(exact(sp.simplify(scalar))))
+    out.set_scalar(Scalar(exact(simplify(scalar))))
     return out, [*outs, *ins]
 
 
@@ -1181,7 +1182,7 @@ def _export_splits(
         raise PathSumUnsupported("the two sides' chains start at different k")
     period = math.lcm(len(sp_o.copies), len(sp_x.copies))
     ratio = exact(sp_o.ratio ** (period // len(sp_o.copies)))
-    if sp.simplify(ratio - sp_x.ratio ** (period // len(sp_x.copies))) != 0:
+    if simplify(ratio - sp_x.ratio ** (period // len(sp_x.copies))) != 0:
         raise PathSumUnsupported("the two sides' copy scalars grow at different rates")
     cols = tuple([_scaled(s_, j) for j in range(period)] for s_ in (sp_o, sp_x))
     pairs = [(sp_o.base, sp_x.base), *zip(cols[0], cols[1], strict=True)]
@@ -2706,7 +2707,7 @@ def _tree_side(d: Diagram, index: str, values: Mapping[str, int]) -> tuple[Diagr
     two = instantiate(d, {index: 2, **values})
     copy_ids = frozenset(one.nodes) - frozenset(base.nodes)
     count = (len(two.nodes) - len(base.nodes)) // max(len(copy_ids), 1)
-    if sp.simplify(two.scalar.to_sympy() - base.scalar.to_sympy() * each**count) != 0:
+    if simplify(two.scalar.to_sympy() - base.scalar.to_sympy() * each**count) != 0:
         raise PathSumUnsupported("the tree family's scalar is not the copy scalars' product")
     plug = [
         w.b if w.a.node_id in copy_ids else w.a
@@ -2804,11 +2805,11 @@ def _w_fan_copy(tree_copy: Diagram, dim: Dim, b: int) -> Diagram:
     for j in range(dim.to_int()):
         vals = [j if i == 0 else 0 for i in range(b)] + [j]
         value = entry.xreplace(dict(zip(axes, vals, strict=True)))
-        ratios.append(sp.simplify(sp.expand_complex(value)))
+        ratios.append(simplify(sp.expand_complex(value)))
     if ratios[0] == 0:
         raise PathSumUnsupported("the tree copy is zero on the all-zero entry")
     weights = {
-        j: Scalar(sp.simplify(sp.expand_complex(r / ratios[0]))) for j, r in enumerate(ratios) if j
+        j: Scalar(simplify(sp.expand_complex(r / ratios[0]))) for j, r in enumerate(ratios) if j
     }
     weights = {j: w for j, w in weights.items() if w != Scalar.one()}
     return _w_with_weights(dim, b, weights, Scalar(ratios[0]))

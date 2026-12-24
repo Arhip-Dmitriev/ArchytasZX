@@ -32,6 +32,7 @@ from typing import cast
 
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.pathsum import PathSumUnsupported, constant, exact
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
@@ -220,7 +221,7 @@ def export_periodic(
     chain_d, goal_d = (sides[1], sides[0]) if flipped else (sides[0], sides[1])
     period, c_chain = cast("tuple[int, sp.Expr]", periods[1 if flipped else 0])
     box = next(b for b in chain_d.bang_boxes.values() if index in b.multiplicity.free_symbols)
-    if box.copy_scalar is not None and sp.simplify(box.copy_scalar.to_sympy() - 1) != 0:
+    if box.copy_scalar is not None and simplify(box.copy_scalar.to_sympy() - 1) != 0:
         raise PathSumUnsupported("the chain box carries a copy scalar")
     scope = frozenset(box.node_scope)
     links = list(box.links)

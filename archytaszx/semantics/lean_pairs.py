@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
@@ -276,16 +277,16 @@ def _per_copy(s: _PairSide, k: sp.Symbol) -> tuple[sp.Expr, sp.Expr]:
     sol = sp.solve(sp.Eq(s.mult, k), n)
     if len(sol) != 1:
         raise PathSumUnsupported("the box multiplicity is not linear")
-    at = sp.simplify(s.scalar.subs(n, sol[0]))
-    ratio = sp.simplify(at.subs(k, k + 1) / at * s.per_copy)
+    at = simplify(s.scalar.subs(n, sol[0]))
+    ratio = simplify(at.subs(k, k + 1) / at * s.per_copy)
     if k in ratio.free_symbols:
         raise PathSumUnsupported("the scalar does not grow by a fixed ratio per copy")
-    return sp.simplify(at.subs(k, 0)), ratio
+    return simplify(at.subs(k, 0)), ratio
 
 
 def _pair_text(q: sp.Expr, dsym: sp.Symbol, dname: str) -> str:
     """The pair copy scalar ``d ^ r`` as a Lean ℂ term."""
-    if sp.simplify(q - 1) == 0:
+    if simplify(q - 1) == 0:
         return "1"
     base, ex = sp.Pow(q, 1).as_base_exp()
     if base != dsym or not ex.is_Rational or ex.q not in (1, 2):
@@ -327,9 +328,9 @@ def export_pair_family(left: Diagram, right: Diagram, name: str = "main") -> str
     k = sp.Symbol("k_pair", integer=True, nonnegative=True)
     c_a, u_a = _per_copy(sa, k)
     c_b, u_b = _per_copy(sb, k)
-    if sp.simplify(c_a - 1) != 0 or sp.simplify(c_b - 1) != 0:
+    if simplify(c_a - 1) != 0 or simplify(c_b - 1) != 0:
         raise PathSumUnsupported("a scalar other than 1 at 0 copies")
-    if sp.simplify(sa.per_pair - sb.per_pair) != 0:
+    if simplify(sa.per_pair - sb.per_pair) != 0:
         raise PathSumUnsupported("the pair copy scalars differ")
     net_a, net_b = ta.net(), tb.net()
     try:
