@@ -25,7 +25,15 @@ from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.bangbox import BangBox
 from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
-from archytaszx.diagram.graph import BangBoxId, Diagram, Node, NodeId, PortRef, Wire
+from archytaszx.diagram.graph import (
+    BangBoxId,
+    Diagram,
+    GeneralBoxError,
+    Node,
+    NodeId,
+    PortRef,
+    Wire,
+)
 
 _SYMMETRIC_GENERATORS = frozenset((Z_SPIDER.name, X_SPIDER.name))
 """The generators whose legs, within one direction, are interchangeable."""
@@ -46,6 +54,8 @@ class StructuralComparison:
 def compare_structure(a: Diagram, b: Diagram) -> StructuralComparison:
     """Compare two diagrams node id for node id, reporting the first difference in a fixed
     check order."""
+    if a.family is not None or b.family is not None:
+        return _compare_general(a, b)
     if sorted(a.nodes) != sorted(b.nodes):
         only_a = sorted(set(a.nodes) - set(b.nodes))
         only_b = sorted(set(b.nodes) - set(a.nodes))
@@ -187,6 +197,31 @@ def compare_structure(a: Diagram, b: Diagram) -> StructuralComparison:
         )
 
     return StructuralComparison(True, "identical")
+
+
+def _general_key(diagram: Diagram) -> tuple[object, ...]:
+    """The content of a diagram with general boxes, up to node and box names."""
+    assert diagram.family is not None
+    return (
+        "general",
+        diagram.family.key,
+        repr(diagram.scalar),
+        tuple(sorted(diagram.parameters.items())),
+    )
+
+
+def _compare_general(a: Diagram, b: Diagram) -> StructuralComparison:
+    """:func:`compare_structure` when a side has general boxes: the two as written."""
+    if a.family is None or b.family is None:
+        return StructuralComparison(False, "only one side has general boxes")
+    ranges = ("counts", "dimensions", "conditions on the counts", "nodes", "ranges")
+    parts = (*ranges, "boxes of nodes", "boxes of legs", "links and boundary", "digits read")
+    for what, x, y in zip(parts, a.family.key, b.family.key, strict=True):
+        if x != y:
+            return StructuralComparison(False, f"the {what} differ")
+    if _general_key(a) != _general_key(b):
+        return StructuralComparison(False, "scalar or parameters differ")
+    return StructuralComparison(True, "identical general form")
 
 
 def _digest(payload: object) -> str:
@@ -584,6 +619,8 @@ def canonical_key(diagram: Diagram, *, symmetric_legs: bool = False) -> str:
     """
     if not isinstance(diagram, Diagram):
         raise TypeError(f"canonical_key requires a Diagram, got {type(diagram).__name__}")
+    if diagram.family is not None:
+        return _digest(_general_key(diagram))
     symmetric = _symmetric(diagram, symmetric_legs)
     return _digest(_profile(diagram, _refine(diagram, symmetric), symmetric))
 
@@ -596,6 +633,8 @@ def canonical_form(
     :func:`isomorphic` (same ``symmetric_legs``) exactly when their profiles are equal."""
     if not isinstance(diagram, Diagram):
         raise TypeError(f"canonical_form requires a Diagram, got {type(diagram).__name__}")
+    if diagram.family is not None:
+        return _digest(_general_key(diagram)), None
     symmetric = _symmetric(diagram, symmetric_legs)
     colours = _refine(diagram, symmetric)
     profile = _profile(diagram, colours, symmetric)
@@ -680,12 +719,19 @@ def isomorphic(a: Diagram, b: Diagram, *, symmetric_legs: bool = False) -> bool:
 def isomorphism(
     a: Diagram, b: Diagram, *, symmetric_legs: bool = False
 ) -> dict[NodeId, NodeId] | None:
-    """The node-id renaming under which :func:`isomorphic` holds, or None."""
+    """The node-id renaming under which :func:`isomorphic` holds, or None. Two general forms
+    are compared as written; :class:`~archytaszx.diagram.graph.GeneralBoxError` when they
+    differ."""
     if not isinstance(a, Diagram) or not isinstance(b, Diagram):
         raise TypeError(
             f"isomorphic requires two Diagram instances, got {type(a).__name__} "
             f"and {type(b).__name__}"
         )
+    if a.family is not None and b.family is not None:
+        found = _compare_general(a, b)
+        if not found.identical:
+            raise GeneralBoxError(f"isomorphism of general boxes is not decided: {found.reason}")
+        return {NodeId(i): NodeId(i) for i in range(len(a.family.nodes))}
     if (
         len(a.nodes) != len(b.nodes)
         or len(a.wires) != len(b.wires)

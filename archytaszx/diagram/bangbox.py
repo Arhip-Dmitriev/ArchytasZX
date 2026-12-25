@@ -581,6 +581,7 @@ def abstract_subgraph_count(
 def free_mult_symbols(diagram: Diagram) -> frozenset[str]:
     """Every free symbol appearing in any live bang box's multiplicity expression, the boxes'
     copy, pair, level and position indices excepted."""
+    diagram = diagram.carrier
     symbols: set[str] = set()
     for box in diagram.bang_boxes.values():
         symbols |= box.multiplicity.free_symbols
@@ -954,7 +955,7 @@ def _copy_children(
 def index_symbols(diagram: Diagram) -> frozenset[str]:
     """The copy and pair index symbols of ``diagram``'s bang boxes."""
     names: set[str] = set()
-    for box in diagram.bang_boxes.values():
+    for box in diagram.carrier.bang_boxes.values():
         names |= {x for x in (box.index, box.pair_index, box.level, box.position) if x is not None}
     return frozenset(names)
 
@@ -2331,10 +2332,13 @@ def instantiate_symbol(diagram: Diagram, name: str, value: int) -> Diagram:
     of a child that also carries ``name`` are reached in turn; then :func:`substitute_count`
     fills ``value`` into the scalar, copy scalars, phases and leg dimensions. Raises
     BangBoxGrammarError if no live box carries this symbol, and BangBoxDomainError if
-    ``value`` is not a non-negative int.
+    ``value`` is not a non-negative int. A general box goes through
+    :meth:`~archytaszx.diagram.general.GeneralDiagram.at`.
     """
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise BangBoxDomainError(f"instantiate_symbol requires a non-negative int, got {value!r}")
+    if diagram.family is not None:
+        return diagram.substitute({name: value})
     working = diagram.copy()
     if not any(name in box.multiplicity.free_symbols for box in working.bang_boxes.values()):
         raise BangBoxGrammarError(f"no live bang box has multiplicity symbol {name!r}")
@@ -3180,9 +3184,12 @@ def expand_concrete_boxes(diagram: Diagram) -> Diagram:
     """Expand every bang box whose multiplicity is already a concrete number.
 
     Boxes are taken one at a time and the diagram rescanned, so a box a parent's expansion
-    copies is reached in turn. Returns a new Diagram.
+    copies is reached in turn. Returns a new Diagram; one with general boxes, whose counts are
+    symbols, unchanged.
     """
     working = diagram.copy()
+    if working.family is not None:
+        return working
     for _round in range(_MAX_INSTANTIATE_ROUNDS):
         targets = [
             box_id

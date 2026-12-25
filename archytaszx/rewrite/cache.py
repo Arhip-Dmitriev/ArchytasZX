@@ -704,7 +704,10 @@ def node_key(node: Node) -> str:
 
 
 def diagram_key(diagram: Diagram) -> str:
-    """A diagram's content key: ``fingerprint(diagram).global_key``."""
+    """A diagram's content key: ``fingerprint(diagram).global_key``, with general boxes its
+    :func:`~archytaszx.diagram.compare.canonical_key`."""
+    if _require_diagram(diagram, "diagram_key").family is not None:
+        return canonical_key(diagram)
     return _fingerprint(_require_diagram(diagram, "diagram_key")).global_key
 
 

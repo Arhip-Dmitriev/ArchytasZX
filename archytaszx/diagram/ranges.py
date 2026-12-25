@@ -318,10 +318,17 @@ def subst_term(term: Term, values: Values) -> Term:
 
 
 def subst_cond(cond: Cond, values: Values) -> Cond:
-    """``cond`` with each name of ``values`` replaced."""
-    if cond.kind in ("and", "or"):
-        return Cond(cond.kind, tuple(subst_cond(p, values) for p in cond.parts))
-    return Cond(cond.kind, term=subst(cond.term, values))
+    """``cond`` with each name of ``values`` replaced, comparisons of numbers evaluated."""
+    if cond.kind == "and":
+        parts = [subst_cond(p, values) for p in cond.parts]
+        return FALSE if FALSE in parts else both(*parts)
+    if cond.kind == "or":
+        parts = [subst_cond(p, values) for p in cond.parts]
+        return TRUE if TRUE in parts else either(*parts)
+    out = Cond(cond.kind, term=subst(cond.term, values))
+    if out.term.is_number:
+        return TRUE if holds(out, {}) else FALSE
+    return out
 
 
 def read(word: Word, at: Lin) -> Lin:

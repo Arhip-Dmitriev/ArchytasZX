@@ -81,6 +81,7 @@ from archytaszx.diagram.generators import GeneratorType
 if TYPE_CHECKING:
     # Typing only, to break the import cycle: bangbox.py imports Diagram from here.
     from archytaszx.diagram.bangbox import BangBox
+    from archytaszx.diagram.general import Family
 
 
 class GraphError(Exception):
@@ -101,6 +102,10 @@ class GraphGrammarError(GraphError):
     Raised for non-Port/non-PhaseVector arguments, and for operating on a node id or
     wire that the diagram does not currently hold.
     """
+
+
+class GeneralBoxError(Exception):
+    """A diagram with general boxes given to code that does not support them."""
 
 
 class Direction(enum.Enum):
@@ -431,6 +436,18 @@ class Diagram:
         """A read-only view of every bang box, keyed by id (Phase 7). ``BangBox`` values
         are themselves immutable."""
         return MappingProxyType(self._bang_boxes)
+
+    @property
+    def family(self) -> Family | None:
+        """The general form of a :class:`~archytaszx.diagram.general.GeneralDiagram`, whose
+        nodes, wires and bang boxes cannot be read; None on every other diagram."""
+        return None
+
+    @property
+    def carrier(self) -> Diagram:
+        """A plain diagram with the free symbols of this one: itself, unless it has general
+        boxes."""
+        return self
 
     @property
     def source(self) -> str | None:

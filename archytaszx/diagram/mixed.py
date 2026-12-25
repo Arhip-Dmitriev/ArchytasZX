@@ -113,7 +113,9 @@ class Purified:
 
 def is_pure(diagram: Diagram) -> bool:
     """True iff ``diagram`` has no node of a mixed-only generator."""
-    return not any(n.generator_type.name in MIXED_ONLY for n in diagram.nodes.values())
+    family = diagram.family
+    nodes = diagram.nodes.values() if family is None else (n for _, n in family.nodes)
+    return not any(n.generator_type.name in MIXED_ONLY for n in nodes)
 
 
 def discards(diagram: Diagram) -> tuple[NodeId, ...]:

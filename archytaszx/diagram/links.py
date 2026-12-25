@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Hashable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Generic, Literal, TypeAlias, TypeVar
 
 from archytaszx.diagram.ranges import (
@@ -43,6 +43,7 @@ from archytaszx.diagram.ranges import (
     Term,
     Values,
     Word,
+    at_most,
     both,
     conjuncts,
     equal,
@@ -53,6 +54,8 @@ from archytaszx.diagram.ranges import (
     positions,
     quotient,
     satisfiable,
+    show,
+    show_cond,
     subst,
     subst_cond,
     subst_term,
@@ -143,7 +146,7 @@ class Wires(Generic[P]):
     kind: Literal["link", "inputs", "outputs"]
     range: Range
     ends: tuple[End[P], ...]
-    text: str = ""
+    text: str = field(default="", compare=False)
 
     def given(self, values: Values) -> Wires[P]:
         """This family with counts replaced."""
@@ -296,6 +299,104 @@ def member(wires: Wires[P], end: int, u: Sequence[Term]) -> tuple[Cond, dict[str
     return both(*inverse.conds, inside, *back), sol
 
 
+# -- text --------------------------------------------------------------------------------------
+
+
+def range_text(rng: Range, parent: Range | None = None) -> str:
+    """``j<n, w in b^j when COND``: the indices ``rng`` adds to those of ``parent``."""
+    skip = 0 if parent is None else len(parent.vars)
+    seen = set(rng.names[:skip])
+    held = set() if parent is None else set(conjuncts(parent.guard))
+    left = [c for c in conjuncts(rng.guard) if c not in held]
+    own = set(rng.names)
+    items: list[str] = []
+    chain = ""
+
+    def flush() -> None:
+        nonlocal chain
+        if chain:
+            items.append(chain)
+        chain = ""
+
+    for v in rng.vars[skip:]:
+        name = _name_of(v)
+        if isinstance(v, Word):
+            flush()
+            size = show(v.size)
+            items.append(f"{name} in {show(v.base)}^{size if size.isalnum() else f'({size})'}")
+            left = [c for c in left if c != at_most(num(0), v.size)]
+            seen.add(name)
+            continue
+        opening = [c for c in left if c.kind == "le" and names_of(c) & own - seen == {name}]
+        zero = at_most(num(0), var(name))
+        if not chain.endswith(f"<{name}"):
+            flush()
+            first = next(
+                (c for c in opening if show_cond(c).endswith((f"<{name}", f"<={name}"))), zero
+            )
+            left = [c for c in left if c != first]
+            chain = "" if first == zero else show_cond(first)
+        seen.add(name)
+        for c in left:
+            head, sign, tail = show_cond(c).partition("<")
+            strict = sign == "<" and not tail.startswith("=")
+            if c.kind != "le" or head != name or not (strict or chain):
+                continue
+            fresh = names_of(c) & own - seen
+            if fresh and (tail.removeprefix("=") not in fresh or not _follows(rng, name, fresh)):
+                continue
+            chain = (chain or name) + sign + tail
+            left = [d for d in left if d != c]
+            break
+        else:
+            chain = chain or f"0<={name}"
+        if not chain.endswith(tuple(f"<{n}" for n in own - seen)):
+            flush()
+    flush()
+    text = ", ".join(items)
+    if left:
+        text += f" when {show_cond(both(*left))}"
+    return text
+
+
+def _follows(rng: Range, name: str, fresh: frozenset[str]) -> bool:
+    """Whether ``fresh`` is the one index after ``name``."""
+    after = rng.names[rng.names.index(name) + 1 :][:1]
+    return set(after) == fresh
+
+
+def end_text(name: str, terms: Sequence[Term]) -> str:
+    """``port[terms]``."""
+    return f"{name}[{', '.join(map(show, terms))}]" if terms else name
+
+
+def _bare(term: Term) -> str | None:
+    if isinstance(term, Word):
+        return None if term.steps or not term.name else term.name
+    return term.name
+
+
+def wires_text(wires: Wires[P], names: Mapping[P, str], ports: Mapping[P, Range]) -> str:
+    """The statement of ``wires``: ``link a[..] -> b[..] when COND`` or ``inputs (a, b)[..]``."""
+    own, bound = set(wires.range.names), set[str]()
+    held: set[Cond] = set()
+    for port, terms in wires.ends:
+        free = {n for t in terms if (n := _bare(t)) is not None} & own
+        if free - bound:
+            held |= set(conjuncts(ports[port].at(terms)))
+            bound |= free
+    if wires.kind == "link":
+        text = "link " + " -> ".join(end_text(names[p], terms) for p, terms in wires.ends)
+    elif len(wires.ends) == 1:
+        port, terms = wires.ends[0]
+        text = f"{wires.kind} {end_text(names[port], terms)}"
+    else:
+        block = ", ".join(names[p] for p, _ in wires.ends)
+        text = f"{wires.kind} {end_text(f'({block})', wires.ends[0][1])}"
+    left = [c for c in conjuncts(wires.range.guard) if c not in held]
+    return f"{text} when {show_cond(both(*left))}" if left else text
+
+
 # -- the check ---------------------------------------------------------------------------------
 
 
@@ -437,8 +538,9 @@ def _narrowed(rows: Sequence[Lin], names: Sequence[str], at: Point) -> dict[str,
     return box
 
 
-def copies(rng: Range, at: Point) -> Iterator[dict[str, int | tuple[int, ...]]]:
-    """Every value of the index names at the counts ``at``, in lexicographic order, with ``at``."""
+def copies(rng: Range, at: Point, first: int = 0) -> Iterator[dict[str, int | tuple[int, ...]]]:
+    """Every value of the index names from the ``first`` on at the counts and earlier indices
+    ``at``, in lexicographic order, with ``at``."""
     parts = conjuncts(rng.guard)
     rows = [p.term for p in parts if p.kind in ("le", "eq")]
     rows += [p.term * -1 for p in parts if p.kind == "eq"]
@@ -464,7 +566,7 @@ def copies(rng: Range, at: Point) -> Iterator[dict[str, int | tuple[int, ...]]]:
         for x in values:
             yield from go(i + 1, {**here, _name_of(v): x})
 
-    for point in go(0, dict(at)):
+    for point in go(first, dict(at)):
         yield dict(point)
 
 

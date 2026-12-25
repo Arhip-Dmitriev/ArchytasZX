@@ -159,6 +159,7 @@ class IssueKind(enum.Enum):
     BANGBOX_NESTING_MISMATCH = "bangbox_nesting_mismatch"
     BANGBOX_LINK_INADMISSIBLE = "bangbox_link_inadmissible"
     BANGBOX_INDEX_OUT_OF_SCOPE = "bangbox_index_out_of_scope"
+    GENERAL_BOX = "general_box"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1813,6 +1814,8 @@ def validate(diagram: Diagram) -> ValidationReport:
     :data:`_REPORTS` by the node, bang-box and scalar objects, the wires in iteration order,
     the boundaries and the parameters.
     """
+    if diagram.family is not None:
+        return _validate_general(diagram)
     held = (tuple(diagram.nodes.values()), tuple(diagram.bang_boxes.values()), diagram.scalar)
     key = (
         tuple(map(id, held[0])),
@@ -1846,6 +1849,22 @@ _REPORTS_SIZE = [0]
 
 _REPORTS_LIMIT = 1 << 20
 """The most :data:`_REPORTS_SIZE` counts; a full table is emptied before the next entry."""
+
+
+def _validate_general(diagram: Diagram) -> ValidationReport:
+    """The report of a diagram with general boxes: its nodes, symbols and parameters, and what
+    :func:`~archytaszx.diagram.general.general_issues` finds."""
+    from archytaszx.diagram.general import GeneralDiagram, general_issues
+
+    assert isinstance(diagram, GeneralDiagram)
+    issues: list[ValidationIssue] = []
+    for _, node in diagram.family.nodes:
+        issues.extend(_node_issues(node))
+    roles = _symbol_roles(diagram.carrier)
+    _check_symbol_role_collisions(diagram.carrier, issues, roles)
+    _check_parameter_environment(diagram.carrier, issues, roles)
+    issues += [ValidationIssue(IssueKind.GENERAL_BOX, text) for text in general_issues(diagram)]
+    return ValidationReport(tuple(issues))
 
 
 def _validate(diagram: Diagram) -> ValidationReport:
