@@ -205,6 +205,12 @@ class _Raw:
     ins: list[_Port]
     boxes: int
 
+    def slot_dims(self) -> list[int]:
+        """The dimension indices of the open legs and then of the wires."""
+        legs = {n[0]: n[4:6] for n in reversed(self.nodes)}
+        ports = [*self.outs, *self.ins, *(w[0] for w in self.wires)]
+        return [legs[node][0 if out else 1][at] for node, out, at in ports]
+
 
 _Port = tuple[int, bool, int]
 
@@ -1182,9 +1188,9 @@ def with_text(
         moved = [n[0] for n in raw.nodes] != sorted(n[0] for n in raw.nodes)
         phase = phase_of.replace("{}", str(_weights(text, read, source[ending.start :], raw, at)))
         if form == "" and f"theorem {name}_chk " not in "".join([source, *out]) and not moved:
-            out.append(
-                f"\ntheorem {name}_chk : {name}.check {name}.slotDims {name}.bnd.length = true"
-            )
+            slots = ", ".join(f"({k}, {v})" for k, v in enumerate(raw.slot_dims()))
+            ends = len(raw.outs) + len(raw.ins)
+            out.append(f"\ntheorem {name}_chk : {name}.check [{slots}] {ends} = true")
             out.append(" :=\n  by decide +kernel\n")
         if form == "" and not raw.boxes and (read.bang_boxes or moved):
             if any(held):
