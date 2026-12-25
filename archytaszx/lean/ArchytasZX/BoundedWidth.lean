@@ -672,17 +672,35 @@ def red (phi : List ℤ) : List ℤ → List ℤ
   | [] => []
   | a :: l => trm (kadd [a] (shft phi (red phi l)))
 
-/-- The term `v` at the exponents `k` added to a formal sum. -/
-def ins (k v : List ℤ) : El → El
-  | [] => if v = [] then [] else [(k, v)]
-  | t :: r => if t.1 = k then (k, kadd v t.2) :: r else t :: ins k v r
+/-- The empty list against an exponent list. -/
+def kpos : List ℤ → Ordering
+  | [] => .eq
+  | b :: bs => if b = 0 then kpos bs else if 0 < b then .lt else .gt
 
-/-- The sum of two formal sums. -/
-def add (a b : El) : El := a.foldr (fun t r => ins t.1 t.2 r) b
+/-- Lexicographic comparison of exponent lists, ends read as zeros. -/
+def kcmp : List ℤ → List ℤ → Ordering
+  | [], b => kpos b
+  | a :: as, [] => if a = 0 then kcmp as [] else if a < 0 then .lt else .gt
+  | a :: as, b :: bs => if a = b then kcmp as bs else if a < b then .lt else .gt
+
+/-- `x :: r` and a list merged, `f` the merge with `r`. -/
+def mergeAt (x : List ℤ × List ℤ) (r : El) (f : El → El) : El → El
+  | [] => x :: r
+  | y :: b => match kcmp x.1 y.1 with
+    | .eq => match trm (kadd x.2 y.2) with
+      | [] => f b
+      | v => (x.1, v) :: f b
+    | .lt => x :: f (y :: b)
+    | .gt => y :: mergeAt x r f b
+
+/-- The sum of two formal sums, both in increasing order of their exponents. -/
+def add : El → El → El
+  | [] => id
+  | x :: r => mergeAt x r (add r)
 
 /-- Their product. -/
 def mul (phi : List ℤ) (a b : El) : El :=
-  a.foldr (fun s r => b.foldr (fun t r => ins (ktrim (kadd s.1 t.1)) (red phi (pmul s.2 t.2)) r) r) []
+  a.foldr (fun s r => add (b.map fun t => (ktrim (kadd s.1 t.1), red phi (pmul s.2 t.2))) r) []
 
 /-- An integer multiple. -/
 def scl (c : ℤ) (a : El) : El := a.map fun t => (t.1, pscale c t.2)
@@ -734,41 +752,73 @@ theorem ev_nil : ev z xs [] = 0 := rfl
 theorem ev_cons (t : List ℤ × List ℤ) (a : El) :
     ev z xs (t :: a) = cvz z t.2 * mono xs t.1 + ev z xs a := by simp [ev]
 
-theorem ev_ins (k v : List ℤ) (a : El) :
-    ev z xs (ins k v a) = cvz z v * mono xs k + ev z xs a := by
-  induction a with
-  | nil =>
-    unfold ins
-    split_ifs with h
-    · simp [h, ev, cvz]
-    · simp [ev]
-  | cons t r ih =>
-    unfold ins
-    split_ifs with h
-    · rw [ev_cons, ev_cons, cvz_kadd, h]; ring
-    · rw [ev_cons, ih, ev_cons]; ring
+theorem mono_kpos : ∀ (b : List ℤ) (xs : List ℂ), kpos b = .eq → mono xs b = 1
+  | [], xs, _ => mono_nil xs
+  | b :: bs, xs, h => by
+    unfold kpos at h
+    split_ifs at h with hb
+    cases xs with
+    | nil => simp [mono]
+    | cons x xs => simp [mono, hb, mono_kpos bs xs h]
+
+theorem mono_kcmp : ∀ (a b : List ℤ) (xs : List ℂ), kcmp a b = .eq → mono xs a = mono xs b
+  | [], b, xs, h => by rw [mono_nil, mono_kpos b xs h]
+  | a :: as, [], xs, h => by
+    unfold kcmp at h
+    split_ifs at h with ha
+    cases xs with
+    | nil => simp [mono]
+    | cons x xs => rw [mono_nil]; simp [mono, ha, mono_kcmp as [] xs h, mono_nil]
+  | a :: as, b :: bs, xs, h => by
+    unfold kcmp at h
+    split_ifs at h with hb
+    cases xs with
+    | nil => simp [mono]
+    | cons x xs => simp [mono, hb, mono_kcmp as bs xs h]
+
+theorem ev_mergeAt (x : List ℤ × List ℤ) (r : El) (f : El → El)
+    (hf : ∀ b, ev z xs (f b) = ev z xs r + ev z xs b) (b : El) :
+    ev z xs (mergeAt x r f b) = ev z xs (x :: r) + ev z xs b := by
+  induction b with
+  | nil => simp [mergeAt, ev]
+  | cons y b ih =>
+    unfold mergeAt
+    split
+    · next h =>
+      have e := cvz_trm (z := z) (kadd x.2 y.2)
+      rw [cvz_kadd] at e
+      have hm := mono_kcmp _ _ xs h
+      split
+      · next h0 =>
+        rw [h0, cvz] at e
+        rw [hf, ev_cons, ev_cons, ← hm]
+        linear_combination (mono xs x.1) * e
+      · rw [ev_cons, hf, ev_cons, ev_cons, ← hm]
+        linear_combination (mono xs x.1) * e
+    · rw [ev_cons, hf, ev_cons, ev_cons]; ring
+    · rw [ev_cons, ih, ev_cons, ev_cons]; ring
 
 theorem ev_add (a b : El) : ev z xs (add a b) = ev z xs a + ev z xs b := by
-  induction a with
+  induction a generalizing b with
   | nil => simp [add, ev]
-  | cons t r ih => rw [add, List.foldr_cons, ev_ins, ev_cons]; unfold add at ih; rw [ih]; ring
+  | cons t r ih => rw [add, ev_mergeAt t r (add r) ih]
 
 theorem ev_mul (h : cvz z phi = 0) (hx : ∀ x ∈ xs, x ≠ 0) (a b : El) :
     ev z xs (mul phi a b) = ev z xs a * ev z xs b := by
-  have inner : ∀ (s : List ℤ × List ℤ) (b r : El), ev z xs (b.foldr (fun t r =>
-      ins (ktrim (kadd s.1 t.1)) (red phi (pmul s.2 t.2)) r) r) =
-        cvz z s.2 * mono xs s.1 * ev z xs b + ev z xs r := by
-    intro s b r
+  have inner : ∀ (s : List ℤ × List ℤ) (b : El),
+      ev z xs (b.map fun t => (ktrim (kadd s.1 t.1), red phi (pmul s.2 t.2))) =
+        cvz z s.2 * mono xs s.1 * ev z xs b := by
+    intro s b
     induction b with
     | nil => simp [ev]
     | cons t b ih =>
-      rw [List.foldr_cons, ev_ins, ih, ev_cons, mono_ktrim, mono_kadd xs hx, cvz_red h, cvz_pmul]
+      rw [List.map_cons, ev_cons, ih, ev_cons, mono_ktrim, mono_kadd xs hx, cvz_red h, cvz_pmul]
       ring
   induction a with
   | nil => simp [mul, ev]
   | cons s a ih =>
     unfold mul at ih ⊢
-    rw [List.foldr_cons, inner, ih, ev_cons]; ring
+    rw [List.foldr_cons, ev_add, inner, ih, ev_cons]; ring
 
 theorem ev_scl (c : ℤ) (a : El) : ev z xs (scl c a) = c * ev z xs a := by
   induction a with
@@ -1201,20 +1251,25 @@ theorem emb_mulC (h : cvz z phi = 0) (hx : ∀ x ∈ xs, x ≠ 0) (K : ℕ) (m t
     simp only [Function.comp_apply, ev_mul h hx, hik.1, hik.2, hb, and_self, ite_true]
   · rfl
 
-/-- A row of the certificate: a matrix per side and its pivot (left or not, row, column). -/
+/-- A row of the certificate: a matrix per side and its pivot, a sum of entries (left or not, row,
+column) each times a number; `nxt`, unless empty, gives its image by the next rows. -/
 structure Row where
   l : Mx
   r : Mx
-  piv : Bool × ℕ × ℕ
+  piv : List (El × Bool × ℕ × ℕ) := []
+  nxt : List El := []
   deriving DecidableEq
 
-/-- The entry of a pair of matrices at a pivot. -/
-def pv (P : Mx × Mx) (p : Bool × ℕ × ℕ) : El :=
-  if p.1 then at2 P.1 p.2.1 p.2.2 else at2 P.2 p.2.1 p.2.2
+/-- The value of a pivot on a pair of matrices. -/
+def pv (phi : List ℤ) (P : Mx × Mx) (p : List (El × Bool × ℕ × ℕ)) : El :=
+  sumE (p.map fun t => mul phi t.1 (at2 (if t.2.1 then P.1 else P.2) t.2.2.1 t.2.2.2))
 
-/-- `D P` is the sum of the rows, each times the entry of `P` at its pivot. -/
-def inSp (phi : List ℤ) (D : ℕ) (K K' : ℕ) (B : List Row) (P : Mx × Mx) : Bool :=
-  let cs := B.map fun r => pv P r.piv
+/-- The coefficients `l` over the rows `B`, or, for an empty `l`, the values of the pivots on `P`. -/
+def coefs (phi : List ℤ) (B : List Row) (l : List El) (P : Mx × Mx) : List El :=
+  if l.isEmpty then B.map fun r => pv phi P r.piv else l
+
+/-- `D P` is the sum of the rows times the coefficients `cs`. -/
+def inSp (phi : List ℤ) (D : ℕ) (K K' : ℕ) (B : List Row) (cs : List El) (P : Mx × Mx) : Bool :=
   let ok := fun (m : Mx) (f : Row → Mx) (i k : ℕ) => isZ phi (add (scl (-D) (at2 m i k))
     (sumE (List.zipWith (fun c r => mul phi c (at2 (f r) i k)) cs B)))
   (List.range K).all (fun i => (List.range K).all (ok P.1 Row.l i)) &&
@@ -1230,27 +1285,24 @@ noncomputable def spanR (z : ℂ) (xs : List ℂ) (K K' : ℕ) (B : List Row) :
   Submodule.span ℂ {x | ∃ r ∈ B, emP z xs K K' (r.l, r.r) = x}
 
 theorem inSp_mem (h : cvz z phi = 0) (hx : ∀ x ∈ xs, x ≠ 0) {D K K' : ℕ} (hD : 0 < D)
-    {B : List Row} {P : Mx × Mx} (hB : inSp phi D K K' B P = true) :
+    {B : List Row} {cs : List El} {P : Mx × Mx} (hB : inSp phi D K K' B cs P = true) :
     emP z xs K K' P ∈ spanR z xs K K' B := by
   simp only [inSp, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hB
   obtain ⟨h1, h2⟩ := hB
   have hD' : (D : ℂ) ≠ 0 := by exact_mod_cast hD.ne'
   have key : ∀ (m : Mx) (f : Row → Mx) i k, isZ phi (add (scl (-D) (at2 m i k))
-      (sumE (List.zipWith (fun c r => mul phi c (at2 (f r) i k)) (B.map fun r => pv P r.piv) B))) =
+      (sumE (List.zipWith (fun c r => mul phi c (at2 (f r) i k)) cs B))) =
         true → ev z xs (at2 m i k) =
-          (B.map fun r => (D : ℂ)⁻¹ * ev z xs (pv P r.piv) * ev z xs (at2 (f r) i k)).sum := by
+          ((cs.zip B).map fun t => (D : ℂ)⁻¹ * ev z xs t.1 * ev z xs (at2 (f t.2) i k)).sum := by
     intro m f i k hz
     have e := ev_isZ (xs := xs) h hz
     rw [ev_add, ev_scl, ev_sumE] at e
-    have e2 : (List.zipWith (fun c r => mul phi c (at2 (f r) i k)) (B.map fun r => pv P r.piv) B) =
-        B.map fun r => mul phi (pv P r.piv) (at2 (f r) i k) := by
-      generalize B = B
-      induction B with
-      | nil => rfl
-      | cons r B ih => simp [ih]
+    have e2 : (List.zipWith (fun c r => mul phi c (at2 (f r) i k)) cs B) =
+        (cs.zip B).map fun t => mul phi t.1 (at2 (f t.2) i k) := by
+      rw [List.zip, List.map_zipWith]
     rw [e2, List.map_map] at e
-    have e3 : (B.map (ev z xs ∘ fun r => mul phi (pv P r.piv) (at2 (f r) i k))).sum =
-        (B.map fun r => ev z xs (pv P r.piv) * ev z xs (at2 (f r) i k)).sum :=
+    have e3 : ((cs.zip B).map (ev z xs ∘ fun t => mul phi t.1 (at2 (f t.2) i k))).sum =
+        ((cs.zip B).map fun t => ev z xs t.1 * ev z xs (at2 (f t.2) i k)).sum :=
       congrArg List.sum (List.map_congr_left fun r _ => ev_mul h hx _ _)
     rw [e3] at e
     simp only [mul_assoc, List.sum_map_mul_left]
@@ -1258,10 +1310,11 @@ theorem inSp_mem (h : cvz z phi = 0) (hx : ∀ x ∈ xs, x ≠ 0) {D K K' : ℕ}
     push_cast at e
     linear_combination -e
   have e : emP z xs K K' P =
-      (B.map fun r => ((D : ℂ)⁻¹ * ev z xs (pv P r.piv)) • emP z xs K K' (r.l, r.r)).sum := by
-    have sm : ∀ (l : List Row) (c : Row → ℂ), (l.map fun r => c r • emP z xs K K' (r.l, r.r)).sum =
-        (fun i k => (l.map fun r => c r * emb z xs K r.l i k).sum,
-          fun i k => (l.map fun r => c r * emb z xs K' r.r i k).sum) := by
+      ((cs.zip B).map fun t => ((D : ℂ)⁻¹ * ev z xs t.1) • emP z xs K K' (t.2.l, t.2.r)).sum := by
+    have sm : ∀ (l : List (El × Row)) (c : El × Row → ℂ),
+        (l.map fun t => c t • emP z xs K K' (t.2.l, t.2.r)).sum =
+        (fun i k => (l.map fun t => c t * emb z xs K t.2.l i k).sum,
+          fun i k => (l.map fun t => c t * emb z xs K' t.2.r i k).sum) := by
       intro l c
       induction l with
       | nil => rfl
@@ -1279,7 +1332,7 @@ theorem inSp_mem (h : cvz z phi = 0) (hx : ∀ x ∈ xs, x ≠ 0) {D K K' : ℕ}
   rw [e]
   refine list_sum_mem fun x hx => ?_
   obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx
-  exact Submodule.smul_mem _ _ (Submodule.subset_span ⟨r, hr, rfl⟩)
+  exact Submodule.smul_mem _ _ (Submodule.subset_span ⟨r.2, (List.of_mem_zip hr).2, rfl⟩)
 
 /-- `Σ_{i, k} o i k * m i k` below `K`. -/
 noncomputable def pair (K : ℕ) (o : ℕ → ℕ → ℂ) : (ℕ → ℕ → ℂ) →ₗ[ℂ] ℂ where
@@ -1322,6 +1375,16 @@ noncomputable def Sc.val (z : ℂ) (xs : List ℂ) (s : Sc) : ℂ := ev z xs s.x
 /-- The scalar `t[n mod p] * g^(n div p)`, `p` the length of `t`. -/
 noncomputable def scal (C : Cal) (gs : List ℝ) (t : List Sc) (g : Sc) (n : ℕ) : ℂ :=
   (t.getD (n % t.length) {}).val (om C.M) (gs.map ex) * g.val (om C.M) (gs.map ex) ^ (n / t.length)
+
+theorem scal_one (C : Cal) (gs : List ℝ) {t : List Sc} {g : Sc} (ht : ∀ s ∈ t, s = {})
+    (hg : g = {}) (n : ℕ) : scal C gs t g n = 1 := by
+  have h1 : (({} : Sc).val (om C.M) (gs.map ex)) = 1 := by simp [Sc.val, ev_cst, rt_one]
+  have h2 : t.getD (n % t.length) {} = {} := by
+    rw [List.getD_eq_getElem?_getD]
+    cases h : t[n % t.length]? with
+    | none => rfl
+    | some s => exact ht s (List.mem_of_getElem? h)
+  rw [scal, h2, hg, h1]; simp
 
 /-- The square root of `2`, `3` or `5` as a sum of roots of unity. -/
 def rootP (C : Cal) (s : ℕ) : El :=
@@ -1415,8 +1478,8 @@ end scal
 /-! ## The certificate -/
 
 /-- What the check reads: the first count `lo`, the period `q` in the count and `p` in the copy, the
-pivots' value `D`, the scalars per residue and per period with their `okF` data, and the rows per
-residue of the count and of the copy. -/
+factor `D` of the rows, the scalars per residue and per period with their `okF` data, and the rows per
+residue of the count and of the copy; `fst`, unless empty, gives the first pair by its rows. -/
 structure Cert where
   lo : ℕ
   q : ℕ
@@ -1429,6 +1492,7 @@ structure Cert where
   ks : List (ℕ × List ℕ)
   kg : ℕ × List ℕ
   rows : List (List (List Row))
+  fst : List El := []
 
 /-- The template's slots: boxed or not, dimension index, boxes. -/
 def slotInfo (F : FamDiagram) : List (Bool × ℕ × List ℕ) :=
@@ -1495,37 +1559,38 @@ def base : Bool :=
   let KR := (cuts C FR).length
   let IL := idT C FL
   let IR := idT C FR
-  if c.lo = 0 then (List.range c.q).all fun run => inSp C.phi c.D KL KR (c.at_ run 0) (IL, IR)
+  if c.lo = 0 then (List.range c.q).all fun run =>
+    inSp C.phi c.D KL KR (c.at_ run 0) (coefs C.phi (c.at_ run 0) c.fst (IL, IR)) (IL, IR)
   else (List.range c.q).all fun run => (vecs (slotD C FL true)).all fun s =>
-    inSp C.phi c.D KL KR (c.at_ run (1 % c.p))
-      (mulC C.phi KL IL (stepT C c FL (vL C FR c) run 0 s),
-        mulC C.phi KR IR (stepT C c FR (vR C FL FR c) run 0 s))
+    let P := (mulC C.phi KL IL (stepT C c FL (vL C FR c) run 0 s),
+      mulC C.phi KR IR (stepT C c FR (vR C FL FR c) run 0 s))
+    inSp C.phi c.D KL KR (c.at_ run (1 % c.p)) (coefs C.phi (c.at_ run (1 % c.p)) c.fst P) P
 
-/-- Every copy maps the span into the next one. -/
-def step : Bool :=
+/-- Copy `j mod p` at the residue `j / p` maps the span into the next one. -/
+def step (j : ℕ) : Bool :=
   let KL := (cuts C FL).length
   let KR := (cuts C FR).length
   let v := vL C FR c
   let w := vR C FL FR c
-  (List.range c.q).all fun run => (List.range c.p).all fun i =>
-    let B := c.at_ run ((i + 1) % c.p)
-    (vecs (slotD C FL true)).all fun s =>
-      let tL := stepT C c FL v run i s
-      let tR := stepT C c FR w run i s
-      (c.at_ run i).all fun r => inSp C.phi c.D KL KR B (mulC C.phi KL r.l tL, mulC C.phi KR r.r tR)
+  let run := j / c.p
+  let i := j % c.p
+  let B := c.at_ run ((i + 1) % c.p)
+  (vecs (slotD C FL true)).all fun s =>
+    let tL := stepT C c FL v run i s
+    let tR := stepT C c FR w run i s
+    (c.at_ run i).all fun r =>
+      let P := (mulC C.phi KL r.l tL, mulC C.phi KR r.r tR)
+      inSp C.phi c.D KL KR B (coefs C.phi B r.nxt P) P
 
-/-- The outside kills the span. -/
-def stop : Bool :=
+/-- The outside kills the span at the residue `i`. -/
+def stop (i : ℕ) : Bool :=
   let KL := (cuts C FL).length
   let KR := (cuts C FR).length
-  (List.range c.p).all fun i => (vecs (slotD C FL false)).all fun s =>
+  (vecs (slotD C FL false)).all fun s =>
     let oL := outT C FL (uL C FR c i) (i % c.q) s
     let oR := outT C FR (uR C FL FR c i) (i % c.q) s
     (c.at_ (i % c.q) i).all fun r =>
       isZ C.phi (add (pairC C.phi KL oL r.l) (scl (-1) (pairC C.phi KR oR r.r)))
-
-/-- The whole check. -/
-def ok : Bool := shape C FL FR c && base C FL FR c && step C FL FR c && stop C FL FR c
 
 end Cert
 
@@ -1736,13 +1801,15 @@ theorem side_eval (hM : 0 < C.M) (hphi : cvz (om C.M) C.phi = 0) {F : FamDiagram
 /-- Two families of bounded width are the same tensor at every count from `c.lo` on. -/
 theorem bounded_width {FL FR : FamDiagram} (c : Cert) (gs : List ℝ) {f g : List ℤ} {ps : List ℕ}
     (hC : phiOK C.M C.phi f g ps = true) (hL : Plain FL) (hR : Plain FR) (pL : Per FL c.q c.p)
-    (pR : Per FR c.q c.p) (h : c.ok C FL FR = true) (n : ℕ) (hn : c.lo ≤ n) :
+    (pR : Per FR c.q c.p) (h : c.shape C FL FR = true)
+    (hb : c.base C FL FR = true) (hs : ∀ j < c.q * c.p, c.step C FL FR j = true)
+    (ht : ∀ i < c.p, c.stop C FL FR i = true) (n : ℕ) (hn : c.lo ≤ n) :
     DEqual (C.env gs) (scal C gs c.sL c.gL n) (FL.famExpand n)
       (scal C gs c.sR c.gR n) (FR.famExpand n) := by
   obtain ⟨hM, hphi⟩ := phi_zero hC
-  simp only [Cert.ok, Cert.shape, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+  simp only [Cert.shape, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     List.mem_range] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hlo, hq, hp, hqp, hD, lL, lR, hI, hS⟩, kL⟩, kR⟩, hu⟩, hv⟩, hb⟩, hs⟩, ht⟩ := h
+  obtain ⟨⟨⟨⟨⟨hlo, hq, hp, hqp, hD, lL, lR, hI, hS⟩, kL⟩, kR⟩, hu⟩, hv⟩ := h
   have hx : ∀ x ∈ gs.map ex, x ≠ 0 := ex_ne'
   refine ⟨?_, fun σ hσ => ?_⟩
   · rw [bdims_eq hL, bdims_eq hR, SL_same hI hS]
@@ -1799,10 +1866,18 @@ theorem bounded_width {FL FR : FamDiagram} (c : Cert) (gs : List ℝ) {f g : Lis
           spanR z xs KL KR (c.at_ (n % c.q) ((m + 1) % c.p)) := by
         rw [spanR, Submodule.map_span_le]
         rintro _ ⟨r, hr, rfl⟩
-        have hs := hs
+        have hmp := Nat.mod_lt m hp
+        have hs := hs (n % c.q * c.p + m % c.p)
+          (by calc _ < n % c.q * c.p + c.p := by omega
+                _ = (n % c.q + 1) * c.p := by ring
+                _ ≤ _ := Nat.mul_le_mul_right _ hrun)
         unfold Cert.step at hs
-        simp only [List.all_eq_true, List.mem_range] at hs
-        have := inSp_mem hphi hx hD (hs _ hrun _ (Nat.mod_lt m hp) _ (hlet m (by omega)) r hr)
+        rw [show (n % c.q * c.p + m % c.p) / c.p = n % c.q by
+            rw [Nat.add_comm, Nat.add_mul_div_right _ _ hp, Nat.div_eq_of_lt hmp, Nat.zero_add],
+          show (n % c.q * c.p + m % c.p) % c.p = m % c.p by
+            rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_mod]] at hs
+        simp only [List.all_eq_true] at hs
+        have := inSp_mem hphi hx hD (hs _ (hlet m (by omega)) r hr)
         rw [Nat.mod_add_mod] at this
         unfold emP at this ⊢
         rw [emb_mulC hphi hx, emb_mulC hphi hx] at this
@@ -1823,9 +1898,10 @@ theorem bounded_width {FL FR : FamDiagram} (c : Cert) (gs : List ℝ) {f g : Lis
     have hle : spanR z xs KL KR (c.at_ (n % c.q) r) ≤ LinearMap.ker φ := by
       rw [spanR, Submodule.span_le]
       rintro _ ⟨B, hB, rfl⟩
+      have ht := ht r hrp
       unfold Cert.stop at ht
-      simp only [List.all_eq_true, List.mem_range] at ht
-      have := ht r hrp _ hfix
+      simp only [List.all_eq_true] at ht
+      have := ht _ hfix
       rw [hrq] at this
       have := ev_isZ (z := z) (xs := xs) hphi (this B hB)
       rw [ev_add, ev_scl, ev_pairC hphi hx, ev_pairC hphi hx] at this
@@ -1898,6 +1974,439 @@ theorem bounded_width {FL FR : FamDiagram} (c : Cert) (gs : List ℝ) {f g : Lis
     _ = _ := by ring
 
 end final
+
+/-! ## Sides of different counts -/
+
+/-- The matrix `m` times those of the copies `c, …, c + k - 1`, their slots 0, the count at the
+residue `N` and a copy read mod `P`. -/
+def runM (C : Cal) (F : FamDiagram) (P N : ℕ) : ℕ → ℕ → Mx → Mx
+  | _, 0, m => m
+  | c, k + 1, m => runM C F P N (c + 1) k (mulC C.phi (cuts C F).length m
+      (tabM (cuts C F) (stepC C F N (c % P) ((slotInfo F).map fun _ => 0))))
+
+/-- A certificate for `aL n + bL` copies on the left and `aR n + bR` on the right, all closed. -/
+structure Cert2 extends Cert where
+  aL : ℕ
+  bL : ℕ
+  aR : ℕ
+  bR : ℕ
+
+namespace Cert2
+
+variable (C : Cal) (FL FR : FamDiagram) (c : Cert2)
+
+/-- The left side's number per period. -/
+def vL : El := facL C c.gL c.gR (Cert.rad C FR true ^ (c.aR * c.p)) c.kg
+
+/-- The right side's number per period. -/
+def vR : El :=
+  facR c.gL c.gR (Cert.rad C FL true ^ (c.aL * c.p)) (Cert.rad C FR true ^ (c.aR * c.p))
+
+/-- The number under the square roots at the residue `r`. -/
+def radN (F : FamDiagram) (a b r : ℕ) : ℕ := Cert.rad C F false * Cert.rad C F true ^ (b + a * r)
+
+/-- The left side's number at the residue `r`. -/
+def uL (r : ℕ) : El :=
+  facL C (c.sL.getD r {}) (c.sR.getD r {}) (radN C FR c.aR c.bR r) (c.ks.getD r (0, []))
+
+/-- The right side's number at the residue `r`. -/
+def uR (r : ℕ) : El :=
+  facR (c.sL.getD r {}) (c.sR.getD r {}) (radN C FL c.aL c.bL r) (radN C FR c.aR c.bR r)
+
+/-- The sizes, kinds, slots and scalars. -/
+def shape : Bool :=
+  decide (c.lo ≤ 1 ∧ 0 < c.q ∧ 0 < c.p ∧ c.q ∣ c.p ∧ 0 < c.D ∧ c.sL.length = c.p ∧
+    c.sR.length = c.p ∧ slotInfo FL = slotInfo FR ∧ FL.base.keySig = FR.base.keySig ∧
+    ∀ x ∈ slotInfo FL, x.1 = false ∧ x.2.2 = []) &&
+  FL.base.nodes.all C.okD && FR.base.nodes.all C.okD &&
+  (List.range c.p).all (fun r => okF C (c.sL.getD r {}) (c.sR.getD r {})
+    (radN C FL c.aL c.bL r) (radN C FR c.aR c.bR r) (c.ks.getD r (0, []))) &&
+  okF C c.gL c.gR (Cert.rad C FL true ^ (c.aL * c.p)) (Cert.rad C FR true ^ (c.aR * c.p)) c.kg
+
+/-- A side after the block `i` at the residue `run`, `v` at the end of a period. -/
+def blk (F : FamDiagram) (a b : ℕ) (v : El) (run i : ℕ) (m : Mx) : Mx :=
+  let t := runM C F (a * c.p) ((a * run + b) % (a * c.q)) (b + a * i) a m
+  if i + 1 = c.p then wt C.phi v t else t
+
+/-- A side before the first block. -/
+def beg (F : FamDiagram) (a b run : ℕ) : Mx :=
+  runM C F (a * c.p) ((a * run + b) % (a * c.q)) 0 b (Cert.idT C F)
+
+/-- The span holds the pair at the first count. -/
+def base : Bool :=
+  (List.range c.q).all fun run =>
+    let L := beg C c FL c.aL c.bL run
+    let R := beg C c FR c.aR c.bR run
+    let P := if c.lo = 0 then (L, R) else
+      (blk C c FL c.aL c.bL (vL C FR c) run 0 L, blk C c FR c.aR c.bR (vR C FL FR c) run 0 R)
+    let B := c.at_ run (c.lo % c.p)
+    inSp C.phi c.D (cuts C FL).length (cuts C FR).length B (coefs C.phi B c.fst P) P
+
+/-- Block `j mod p` at the residue `j / p` maps the span into the next one. -/
+def step (j : ℕ) : Bool :=
+  let run := j / c.p
+  let i := j % c.p
+  let B := c.at_ run ((i + 1) % c.p)
+  (c.at_ run i).all fun r =>
+    let P := (blk C c FL c.aL c.bL (vL C FR c) run i r.l, blk C c FR c.aR c.bR (vR C FL FR c) run i r.r)
+    inSp C.phi c.D (cuts C FL).length (cuts C FR).length B (coefs C.phi B r.nxt P) P
+
+/-- The outside kills the span at the residue `i`. -/
+def stop (i : ℕ) : Bool :=
+  let KL := (cuts C FL).length
+  let KR := (cuts C FR).length
+  let run := i % c.q
+  (vecs (slotD C FL false)).all fun s =>
+    let oL := Cert.outT C FL (uL C FR c i) ((c.aL * run + c.bL) % (c.aL * c.q)) s
+    let oR := Cert.outT C FR (uR C FL FR c i) ((c.aR * run + c.bR) % (c.aR * c.q)) s
+    (c.at_ run i).all fun r =>
+      isZ C.phi (add (pairC C.phi KL oL r.l) (scl (-1) (pairC C.phi KR oR r.r)))
+
+end Cert2
+
+section counts
+
+variable {C : Cal} {gs : List ℝ} {F : FamDiagram}
+
+/-- The matrix of the first `m` copies at the count `n`. -/
+noncomputable def prods (C : Cal) (gs : List ℝ) (F : FamDiagram) (n : ℕ) (σ : ℕ → ℕ) (m : ℕ) :
+    ℕ → ℕ → ℂ := mats C gs F 1 (cst 1) n σ m
+
+/-- `runM` as a linear map. -/
+noncomputable def runT (C : Cal) (gs : List ℝ) (F : FamDiagram) (P N : ℕ) :
+    ℕ → ℕ → (ℕ → ℕ → ℂ) →ₗ[ℂ] (ℕ → ℕ → ℂ)
+  | _, 0 => LinearMap.id
+  | c, k + 1 => (runT C gs F P N (c + 1) k).comp (mulT (cuts C F).length (emb (om C.M) (gs.map ex)
+      (cuts C F).length (tabM (cuts C F) (stepC C F N (c % P) ((slotInfo F).map fun _ => 0)))))
+
+theorem emb_runM (hphi : cvz (om C.M) C.phi = 0) (P N : ℕ) : ∀ (k c : ℕ) (m : Mx),
+    emb (om C.M) (gs.map ex) (cuts C F).length (runM C F P N c k m) =
+      runT C gs F P N c k (emb (om C.M) (gs.map ex) (cuts C F).length m)
+  | 0, _, _ => rfl
+  | k + 1, c, m => by
+    rw [runM, emb_runM hphi P N k (c + 1), emb_mulC hphi ex_ne']; rfl
+
+theorem runT_per {a p : ℕ} {N : ℕ} (b m : ℕ) : ∀ k t : ℕ,
+    runT C gs F (a * p) N (b + a * m + t) k = runT C gs F (a * p) N (b + a * (m % p) + t) k
+  | 0, _ => rfl
+  | k + 1, t => by
+    have e : (b + a * m + t) % (a * p) = (b + a * (m % p) + t) % (a * p) := by
+      conv_lhs => rw [← Nat.div_add_mod m p]
+      rw [show b + a * (p * (m / p) + m % p) + t = b + a * (m % p) + t + a * p * (m / p) by ring,
+        Nat.add_mul_mod_self_left]
+    rw [runT, runT, e, Nat.add_assoc _ t 1, runT_per b m k (t + 1), Nat.add_assoc _ t 1]
+
+theorem closed_slotV (hc : ∀ x ∈ slotInfo F, x.1 = false ∧ x.2.2 = []) (n : ℕ) (σ : ℕ → ℕ) (j : ℕ) :
+    slotV F n σ true j = (slotInfo F).map fun _ => 0 := by
+  unfold slotV slotInfo at *
+  rw [List.map_map]
+  refine List.map_congr_left fun i hi => ?_
+  have := (hc _ (List.mem_map_of_mem hi)).1
+  simp only at this
+  rw [this]; rfl
+
+theorem closed_SL (hc : ∀ x ∈ slotInfo F, x.1 = false ∧ x.2.2 = []) (n m : ℕ) :
+    (F.base.SL fun _ => n) = F.base.SL fun _ => m := by
+  have hD : (F.base.SDom fun _ => n) = F.base.SDom fun _ => m := by
+    unfold SDom
+    refine List.flatMap_congr fun i hi => ?_
+    have := (hc _ (List.mem_map_of_mem hi)).2
+    simp only at this
+    rw [this]; rfl
+  unfold SL
+  rw [hD]
+
+theorem closed_slotV' (hc : ∀ x ∈ slotInfo F, x.1 = false ∧ x.2.2 = []) (n m : ℕ) (σ : ℕ → ℕ)
+    (s : Bool) (j : ℕ) : slotV F n σ s j = slotV F m σ s j := by
+  unfold slotV posn
+  rw [closed_SL hc n m]
+
+theorem prods_run (hphi : cvz (om C.M) C.phi = 0) {Q P : ℕ} (hF : Per F Q P)
+    (hc : ∀ x ∈ slotInfo F, x.1 = false ∧ x.2.2 = []) (n : ℕ) (σ : ℕ → ℕ) : ∀ k m : ℕ,
+    prods C gs F n σ (m + k) = runT C gs F P (n % Q) m k (prods C gs F n σ m)
+  | 0, _ => rfl
+  | k + 1, m => by
+    have h1 : prods C gs F n σ (m + 1) = mulT (cuts C F).length (emb (om C.M) (gs.map ex)
+        (cuts C F).length (tabM (cuts C F) (stepC C F (n % Q) (m % P)
+          ((slotInfo F).map fun _ => 0)))) (prods C gs F n σ m) := by
+      funext i k
+      simp only [prods, mats, mulT, LinearMap.coe_mk, AddHom.coe_mk, prodL]
+      split_ifs with h
+      · rw [sum_getD, Finset.mul_sum]
+        refine Finset.sum_congr rfl fun b hb => ?_
+        have hb := mem_range.1 hb
+        rw [ite_eq_left ⟨h.1, hb⟩, emb, ite_eq_left ⟨hb, h.2⟩, at2_tab hb h.2, stepC_per hF,
+          closed_slotV hc, ev_cst]
+        push_cast; ring
+      · rfl
+    rw [show m + (k + 1) = m + 1 + k by ring, prods_run hphi hF hc n σ k (m + 1), h1]; rfl
+
+theorem emb_wt (hphi : cvz (om C.M) C.phi = 0) (K : ℕ) (v : El) (m : Mx) :
+    emb (om C.M) (gs.map ex) K (wt C.phi v m) =
+      ev (om C.M) (gs.map ex) v • emb (om C.M) (gs.map ex) K m := by
+  funext i k
+  simp only [emb, Pi.smul_apply, smul_eq_mul, at2_wt, ev_mul hphi ex_ne']
+  split_ifs <;> simp
+
+/-- The pair's part of one side after `m` blocks. -/
+noncomputable def part (C : Cal) (gs : List ℝ) (F : FamDiagram) (a b p : ℕ) (v : El) (n : ℕ)
+    (σ : ℕ → ℕ) (m : ℕ) : ℕ → ℕ → ℂ :=
+  ev (om C.M) (gs.map ex) v ^ (m / p) • prods C gs F (a * n + b) σ (b + a * m)
+
+/-- One block as a linear map. -/
+noncomputable def blkT (C : Cal) (gs : List ℝ) (F : FamDiagram) (a b p q : ℕ) (v : El)
+    (run i : ℕ) : (ℕ → ℕ → ℂ) →ₗ[ℂ] (ℕ → ℕ → ℂ) :=
+  (if i + 1 = p then ev (om C.M) (gs.map ex) v else 1) •
+    runT C gs F (a * p) ((a * run + b) % (a * q)) (b + a * i) a
+
+theorem emb_blk (hphi : cvz (om C.M) C.phi = 0) (c : Cert2) (a b : ℕ) (v : El) (run i : ℕ) (m : Mx) :
+    emb (om C.M) (gs.map ex) (cuts C F).length (Cert2.blk C c F a b v run i m) =
+      blkT C gs F a b c.p c.q v run i (emb (om C.M) (gs.map ex) (cuts C F).length m) := by
+  unfold Cert2.blk blkT
+  simp only [LinearMap.smul_apply]
+  split_ifs
+  · rw [emb_wt hphi, emb_runM hphi]
+  · rw [emb_runM hphi, one_smul]
+
+theorem count_mod (a b n q : ℕ) : (a * n + b) % (a * q) = (a * (n % q) + b) % (a * q) := by
+  conv_lhs => rw [← Nat.div_add_mod n q]
+  rw [show a * (q * (n / q) + n % q) + b = a * (n % q) + b + a * q * (n / q) by ring,
+    Nat.add_mul_mod_self_left]
+
+theorem div_succ {p : ℕ} (hp : 0 < p) (m : ℕ) :
+    (m + 1) / p = m / p + if m % p + 1 = p then 1 else 0 := by
+  rw [Nat.succ_div]
+  congr 1
+  refine if_congr ?_ rfl rfl
+  have hlt := Nat.mod_lt m hp
+  have hd := Nat.div_add_mod m p
+  constructor
+  · rintro ⟨k, hk⟩
+    have : p * k = p * (m / p) + (m % p + 1) := by omega
+    have h2 : p ∣ m % p + 1 := (Nat.dvd_add_right (Dvd.intro _ rfl)).1 (this ▸ Dvd.intro _ rfl)
+    exact Nat.le_antisymm (by omega) (Nat.le_of_dvd (by omega) h2)
+  · intro h
+    exact ⟨m / p + 1, by rw [Nat.mul_add, Nat.mul_one]; omega⟩
+
+theorem part_succ (hphi : cvz (om C.M) C.phi = 0) {a b p q : ℕ} (hp : 0 < p)
+    (hF : Per F (a * q) (a * p)) (hc : ∀ x ∈ slotInfo F, x.1 = false ∧ x.2.2 = []) (v : El) (n : ℕ)
+    (σ : ℕ → ℕ) (m : ℕ) : part C gs F a b p v n σ (m + 1) =
+      blkT C gs F a b p q v (n % q) (m % p) (part C gs F a b p v n σ m) := by
+  unfold part blkT
+  rw [show b + a * (m + 1) = b + a * m + a by ring, prods_run hphi hF hc, count_mod,
+    LinearMap.smul_apply, LinearMap.map_smul, div_succ hp]
+  have := runT_per (C := C) (gs := gs) (F := F) (a := a) (p := p)
+    (N := (a * (n % q) + b) % (a * q)) b m a 0
+  simp only [Nat.add_zero] at this
+  rw [this, smul_smul]
+  congr 1
+  split_ifs
+  · rw [pow_succ]; ring
+  · rw [Nat.add_zero, one_mul]
+
+theorem part_zero (hphi : cvz (om C.M) C.phi = 0) (c : Cert2) {a b : ℕ}
+    (hF : Per F (a * c.q) (a * c.p)) (hc : ∀ x ∈ slotInfo F, x.1 = false ∧ x.2.2 = []) (v : El) (n : ℕ)
+    (σ : ℕ → ℕ) : part C gs F a b c.p v n σ 0 =
+      emb (om C.M) (gs.map ex) (cuts C F).length (Cert2.beg C c F a b (n % c.q)) := by
+  unfold part Cert2.beg
+  rw [emb_runM hphi, ← mats_zero F 1 (cst 1) (a * n + b) σ, Nat.zero_div, pow_zero, one_smul,
+    Nat.mul_zero, Nat.add_zero, ← count_mod]
+  have := prods_run (gs := gs) hphi hF hc (a * n + b) σ b 0
+  rw [Nat.zero_add] at this
+  exact this
+
+theorem radC_pos (hk : ∀ x ∈ F.base.nodes, C.okD x = true) (s : Bool) : 0 < Cert.rad C F s := by
+  refine List.prod_pos fun m hm => ?_
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hm
+  have := hk x (List.mem_filter.1 hx).1
+  unfold Cal.okD at this
+  unfold Cal.rad
+  split
+  · next e => rw [e] at this; exact Nat.pow_pos (of_decide_eq_true this).1
+  · next e => rw [e] at this; exact (of_decide_eq_true this).1
+  · exact one_pos
+
+/-- One side's entry through its matrix pair. -/
+theorem side_count (hM : 0 < C.M) (hphi : cvz (om C.M) C.phi = 0) (h : Plain F)
+    (hk : ∀ x ∈ F.base.nodes, C.okD x = true) {a b p q : ℕ} (hF : Per F (a * q) (a * p)) (v u : El)
+    (n : ℕ) (σ : ℕ → ℕ) :
+    ev (om C.M) (gs.map ex) u * ev (om C.M) (gs.map ex) v ^ (n / p) *
+        (F.famExpand (a * n + b)).eval (C.env gs) σ =
+      pair (cuts C F).length (emb (om C.M) (gs.map ex) (cuts C F).length
+        (Cert.outT C F u ((a * (n % q) + b) % (a * q)) (slotV F (a * n + b) σ false 0)))
+          (part C gs F a b p v n σ n) *
+          ((rt (Cert.rad C F false))⁻¹ * (rt (Cert.rad C F true))⁻¹ ^ (a * n + b)) := by
+  have e := side_eval (gs := gs) hM hphi h hk hF (cst 1) u (a * n + b) σ
+  have e1 : ev (om C.M) (gs.map ex) (cst 1) = 1 := by rw [ev_cst]; simp
+  have e2 : mats C gs F (a * p) (cst 1) (a * n + b) σ (a * n + b) =
+      prods C gs F (a * n + b) σ (b + a * n) := by
+    rw [Nat.add_comm b]
+    funext i k
+    simp only [prods, mats, e1, one_pow]
+  rw [e1, one_pow, mul_one, e2, count_mod] at e
+  unfold part
+  rw [LinearMap.map_smul, smul_eq_mul]
+  linear_combination ev (om C.M) (gs.map ex) v ^ (n / p) * e
+
+/-- The scalar at `n` of `a n + b` copies over its square roots, as the numbers `uu`, `vv` times one
+factor. -/
+theorem count_scal {A B a b p r n : ℕ} {sa ga uu vv x y : ℂ} (hn : n = p * (n / p) + r)
+    (e1 : sa * (rt (B * A ^ (b + a * r)))⁻¹ = x * uu) (e2 : ga * (rt (A ^ (a * p)))⁻¹ = y * vv) :
+    sa * ga ^ (n / p) * ((rt B)⁻¹ * (rt A)⁻¹ ^ (a * n + b)) =
+      x * y ^ (n / p) * (uu * vv ^ (n / p)) := by
+  rw [rt_prod _ _ _ rfl, rt_pow', mul_inv] at e1
+  rw [rt_pow'] at e2
+  have e3 : (rt A)⁻¹ ^ (a * n + b) = ((rt A ^ (a * p))⁻¹) ^ (n / p) * (rt A ^ (b + a * r))⁻¹ := by
+    conv_lhs => rw [hn]
+    rw [show a * (p * (n / p) + r) + b = a * p * (n / p) + (b + a * r) by ring, pow_add,
+      pow_mul, inv_pow (rt A) (a * p), inv_pow (rt A) (b + a * r)]
+  rw [e3]
+  calc _ = (sa * ((rt B)⁻¹ * (rt A ^ (b + a * r))⁻¹)) * (ga * (rt A ^ (a * p))⁻¹) ^ (n / p) := by
+        rw [mul_pow]; ring
+    _ = _ := by rw [e1, e2, mul_pow]; ring
+
+/-- Two families of closed copies, `aL n + bL` on the left and `aR n + bR` on the right, are the
+same tensor at every count from `c.lo` on. -/
+theorem bounded_counts {FL FR : FamDiagram} (c : Cert2) (gs : List ℝ) {f g : List ℤ} {ps : List ℕ}
+    (hC : phiOK C.M C.phi f g ps = true) (hL : Plain FL) (hR : Plain FR)
+    (pL : Per FL (c.aL * c.q) (c.aL * c.p)) (pR : Per FR (c.aR * c.q) (c.aR * c.p))
+    (h : c.shape C FL FR = true) (hb : c.base C FL FR = true)
+    (hs : ∀ j < c.q * c.p, c.step C FL FR j = true) (ht : ∀ i < c.p, c.stop C FL FR i = true)
+    (n : ℕ) (hn : c.lo ≤ n) :
+    DEqual (C.env gs) (scal C gs c.sL c.gL n) (FL.famExpand (c.aL * n + c.bL))
+      (scal C gs c.sR c.gR n) (FR.famExpand (c.aR * n + c.bR)) := by
+  obtain ⟨hM, hphi⟩ := phi_zero hC
+  simp only [Cert2.shape, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+    List.mem_range] at h
+  obtain ⟨⟨⟨⟨⟨hlo, hq, hp, hqp, hD, lL, lR, hI, hS, cL⟩, kL⟩, kR⟩, hu⟩, hv⟩ := h
+  have hx : ∀ x ∈ gs.map ex, x ≠ 0 := ex_ne'
+  have cR : ∀ x ∈ slotInfo FR, x.1 = false ∧ x.2.2 = [] := hI ▸ cL
+  refine ⟨?_, fun σ hσ => ?_⟩
+  · rw [bdims_eq hL, bdims_eq hR, closed_SL cL _ (c.aR * n + c.bR), SL_same hI hS]
+    refine List.map_congr_left fun x hx => ?_
+    obtain ⟨hi, -⟩ := slot_copy hR hx
+    exact (info_at hI (info_len hI ▸ hi)).2.1
+  set z := om C.M with hz
+  set xs := gs.map ex with hxs
+  set KL := (cuts C FL).length with hKL
+  set KR := (cuts C FR).length with hKR
+  set v := Cert2.vL C FR c with hvL
+  set w := Cert2.vR C FL FR c with hwR
+  have hrun : n % c.q < c.q := Nat.mod_lt _ hq
+  have hstep : ∀ m, (part C gs FL c.aL c.bL c.p v n σ (m + 1), part C gs FR c.aR c.bR c.p w n σ (m + 1)) =
+      ((blkT C gs FL c.aL c.bL c.p c.q v (n % c.q) (m % c.p)).prodMap
+        (blkT C gs FR c.aR c.bR c.p c.q w (n % c.q) (m % c.p)))
+        (part C gs FL c.aL c.bL c.p v n σ m, part C gs FR c.aR c.bR c.p w n σ m) := by
+    intro m
+    rw [part_succ hphi hp pL cL, part_succ hphi hp pR cR]
+    rfl
+  have h0 : (part C gs FL c.aL c.bL c.p v n σ 0, part C gs FR c.aR c.bR c.p w n σ 0) =
+      emP z xs KL KR (Cert2.beg C c FL c.aL c.bL (n % c.q), Cert2.beg C c FR c.aR c.bR (n % c.q)) := by
+    rw [part_zero hphi c pL cL, part_zero hphi c pR cR]; rfl
+  have hinv : ∀ m, c.lo ≤ m → (part C gs FL c.aL c.bL c.p v n σ m, part C gs FR c.aR c.bR c.p w n σ m) ∈
+      spanR z xs KL KR (c.at_ (n % c.q) (m % c.p)) := by
+    intro m hm
+    induction m, hm using Nat.le_induction with
+    | base =>
+      unfold Cert2.base at hb
+      simp only [List.all_eq_true, List.mem_range] at hb
+      have := inSp_mem hphi hx hD (hb _ hrun)
+      by_cases hl : c.lo = 0
+      · rw [ite_eq_left hl] at this
+        rw [hl] at this ⊢
+        rw [h0]
+        exact this
+      · have hl1 : c.lo = 1 := by omega
+        rw [ite_eq_right hl] at this
+        rw [hl1] at this ⊢
+        rw [hstep 0, h0, Nat.zero_mod]
+        unfold emP at this ⊢
+        rw [emb_blk hphi, emb_blk hphi] at this
+        exact this
+    | succ m hm ih =>
+      rw [hstep m]
+      have hmap : (spanR z xs KL KR (c.at_ (n % c.q) (m % c.p))).map
+          ((blkT C gs FL c.aL c.bL c.p c.q v (n % c.q) (m % c.p)).prodMap
+            (blkT C gs FR c.aR c.bR c.p c.q w (n % c.q) (m % c.p))) ≤
+          spanR z xs KL KR (c.at_ (n % c.q) ((m + 1) % c.p)) := by
+        rw [spanR, Submodule.map_span_le]
+        rintro _ ⟨r, hr, rfl⟩
+        have hmp := Nat.mod_lt m hp
+        have hs := hs (n % c.q * c.p + m % c.p)
+          (by calc _ < n % c.q * c.p + c.p := by omega
+                _ = (n % c.q + 1) * c.p := by ring
+                _ ≤ _ := Nat.mul_le_mul_right _ hrun)
+        unfold Cert2.step at hs
+        rw [show (n % c.q * c.p + m % c.p) / c.p = n % c.q by
+            rw [Nat.add_comm, Nat.add_mul_div_right _ _ hp, Nat.div_eq_of_lt hmp, Nat.zero_add],
+          show (n % c.q * c.p + m % c.p) % c.p = m % c.p by
+            rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_mod]] at hs
+        simp only [List.all_eq_true] at hs
+        have := inSp_mem hphi hx hD (hs r hr)
+        rw [Nat.mod_add_mod] at this
+        unfold emP at this ⊢
+        rw [emb_blk hphi, emb_blk hphi] at this
+        exact this
+      exact hmap (Submodule.mem_map_of_mem ih)
+  set r := n % c.p with hr
+  have hrp : r < c.p := Nat.mod_lt _ hp
+  have hrq : r % c.q = n % c.q := Nat.mod_mod_of_dvd n hqp
+  have hfix : slotV FL (c.aL * n + c.bL) σ false 0 ∈ vecs (slotD C FL false) :=
+    slotV_mem hL hσ (by simp [cps])
+  have hsame : slotV FR (c.aR * n + c.bR) σ false 0 = slotV FL (c.aL * n + c.bL) σ false 0 := by
+    rw [← slotV_same hI hS, closed_slotV' cL]
+  set s := slotV FL (c.aL * n + c.bL) σ false 0 with hsdef
+  have hkill : pair KL (emb z xs KL (Cert.outT C FL (Cert2.uL C FR c r)
+        ((c.aL * (n % c.q) + c.bL) % (c.aL * c.q)) s)) (part C gs FL c.aL c.bL c.p v n σ n) =
+      pair KR (emb z xs KR (Cert.outT C FR (Cert2.uR C FL FR c r)
+        ((c.aR * (n % c.q) + c.bR) % (c.aR * c.q)) s)) (part C gs FR c.aR c.bR c.p w n σ n) := by
+    let φ := (pair KL (emb z xs KL (Cert.outT C FL (Cert2.uL C FR c r)
+      ((c.aL * (n % c.q) + c.bL) % (c.aL * c.q)) s))).coprod (-pair KR (emb z xs KR
+        (Cert.outT C FR (Cert2.uR C FL FR c r) ((c.aR * (n % c.q) + c.bR) % (c.aR * c.q)) s)))
+    have hle : spanR z xs KL KR (c.at_ (n % c.q) r) ≤ LinearMap.ker φ := by
+      rw [spanR, Submodule.span_le]
+      rintro _ ⟨B, hB, rfl⟩
+      have ht := ht r hrp
+      unfold Cert2.stop at ht
+      simp only [List.all_eq_true] at ht
+      have := ht _ hfix
+      rw [hrq] at this
+      have := ev_isZ (z := z) (xs := xs) hphi (this B hB)
+      rw [ev_add, ev_scl, ev_pairC hphi hx, ev_pairC hphi hx] at this
+      rw [SetLike.mem_coe, LinearMap.mem_ker]
+      simp only [φ, emP, LinearMap.coprod_apply, LinearMap.neg_apply]
+      push_cast at this
+      linear_combination this
+    have := LinearMap.mem_ker.1 (hle (hinv n hn))
+    simp only [φ, LinearMap.coprod_apply, LinearMap.neg_apply] at this
+    linear_combination this
+  obtain ⟨a, ha1, ha2⟩ := fac (gs := gs) hM hphi (hu r hrp)
+  obtain ⟨b, hb1, hb2⟩ := fac (gs := gs) hM hphi hv
+  have eL := side_count (gs := gs) hM hphi hL kL (b := c.bL) (p := c.p) pL v (Cert2.uL C FR c r) n σ
+  have eR := side_count (gs := gs) hM hphi hR kR (b := c.bR) (p := c.p) pR w (Cert2.uR C FL FR c r) n σ
+  rw [hsame] at eR
+  have hn' : n = c.p * (n / c.p) + r := (Nat.div_add_mod n c.p).symm
+  have sL := count_scal hn' ha1 hb1
+  have sR := count_scal hn' ha2 hb2
+  have nz : ∀ F : FamDiagram, (∀ x ∈ F.base.nodes, C.okD x = true) → ∀ k,
+      (rt (Cert.rad C F false))⁻¹ * (rt (Cert.rad C F true))⁻¹ ^ k ≠ 0 := fun F hk k =>
+    mul_ne_zero (inv_ne_zero (rt_ne _ (radC_pos hk false)))
+      (pow_ne_zero _ (inv_ne_zero (rt_ne _ (radC_pos hk true))))
+  unfold scal
+  rw [lL, lR]
+  refine mul_right_cancel₀ (nz FL kL (c.aL * n + c.bL))
+    (mul_right_cancel₀ (nz FR kR (c.aR * n + c.bR)) ?_)
+  rw [← hr]
+  have fin : ∀ {S1 S2 E1 E2 R1 R2 X U1 U2 V1 V2 : ℂ}, S1 * R1 = X * (U1 * V1) → S2 * R2 = X * (U2 * V2) →
+      U1 * V1 * E1 * R2 = U2 * V2 * E2 * R1 → S1 * E1 * R1 * R2 = S2 * E2 * R1 * R2 := by
+    intro S1 S2 E1 E2 R1 R2 X U1 U2 V1 V2 h1 h2 h3
+    linear_combination E1 * R2 * h1 - E2 * R1 * h2 + X * h3
+  refine fin sL sR ?_
+  change ev z xs (Cert2.uL C FR c r) * ev z xs v ^ (n / c.p) * _ * _ =
+    ev z xs (Cert2.uR C FL FR c r) * ev z xs w ^ (n / c.p) * _ * _
+  rw [eL, eR, hkill]; ring
+
+end counts
 
 end BW
 

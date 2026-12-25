@@ -94,7 +94,14 @@ from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
-from archytaszx.semantics import lean_adder, lean_net, lean_refute, lean_sym, lean_values
+from archytaszx.semantics import (
+    lean_adder,
+    lean_bounded,
+    lean_net,
+    lean_refute,
+    lean_sym,
+    lean_values,
+)
 from archytaszx.semantics.boundary import mismatch
 from archytaszx.semantics.certificate import (
     Certificate,
@@ -2927,6 +2934,11 @@ def _lean(
         raise KernelError(f"lean takes a Theorem, got {type(theorem).__name__}")
     if theorem.domain:
         return _lean_restricted(theorem, name, describe, semantic)
+    if "bounded_width" in theorem.leaves():
+        try:
+            return lean_bounded.export_bounded(theorem.lhs, theorem.rhs, name)
+        except lean_net.NetUnsupported as exc:
+            raise KernelError(f"no Lean export of a family of bounded width: {exc}") from exc
     if semantic and not guards:
         if _long_chain(theorem):
             try:
