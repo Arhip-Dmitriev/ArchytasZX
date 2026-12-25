@@ -23,6 +23,7 @@ import pytest
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics import lean_pathsum
 from archytaszx.semantics.lean_pathsum import (
     CHAIN_OPTION,
     _chain_lines,
@@ -113,6 +114,13 @@ QUBIT_NETS: dict[str, tuple[str, str]] = {
             "wire a.out0 -- b.in0"
         ),
         "a = Z(1 -> 1, literal 2) phase {1: 1/4}",
+    ),
+    "hadamards": (
+        (
+            "a = F(literal 2); b = F(literal 2); c = F(literal 2); "
+            "wire a.out0 -- b.in0; wire b.out0 -- c.in0"
+        ),
+        "a = F(literal 2)",
     ),
 }
 """Qubit network pairs: a legless spider, a weighted spider, phase tables finer than the sum's."""
@@ -323,6 +331,25 @@ def test_lean_proves_a_qudit_network_pair(name: str, tmp_path: object) -> None:
 @pytest.mark.parametrize("name", sorted(QUBIT_NETS))
 def test_lean_proves_a_qubit_network_pair(name: str, tmp_path: object) -> None:
     ok, output = L.check(_qubit_net(name), f"{tmp_path}/qnet_{name}.lean")
+    assert ok, output
+
+
+def _halved(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setattr(lean_pathsum, "HALVES", 1)
+    return _qubit_net("hadamards")
+
+
+def test_a_closing_scalar_is_halved_on_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "half_pow" not in _qubit_net("hadamards")
+    source = _halved(monkeypatch)
+    assert "have half := half_pow" in source and "have halfR := half_pow" in source
+
+
+@needs_lean
+def test_lean_checks_a_halved_closing_scalar(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: object
+) -> None:
+    ok, output = L.check(_halved(monkeypatch), f"{tmp_path}/halved.lean")
     assert ok, output
 
 

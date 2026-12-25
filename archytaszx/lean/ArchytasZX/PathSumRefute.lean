@@ -144,17 +144,5 @@ theorem side_res {E : Env} {N : Net} {M p w r : ℕ} {σ : ℕ → ℕ} {K : ℂ
     eval E N σ = K * ArchytasZX.tv (om M) [] T ∧ tmv p w T = r :=
   ⟨hT ▸ h, by rw [← hr, tmN_castW p w M hp hw hM]⟩
 
-/-- Two halves of a power of `(rt 2)⁻¹` joined, `n / 2 ^ k` in lowest terms `a / b`. -/
-theorem half_pow (k r n a b : ℕ) (hb : b ≠ 0) (h : n * b = a * 2 ^ k) :
-    (n : ℂ) * (rt 2)⁻¹ ^ (2 * k + r) = (a : ℂ) / (b : ℂ) * (rt 2)⁻¹ ^ r := by
-  have hs : ((rt 2)⁻¹) ^ 2 = (2 : ℂ)⁻¹ := by
-    rw [inv_pow, show rt 2 ^ 2 = 2 by simpa [sq] using rt_sq' 2]
-  have hb' : (b : ℂ) ≠ 0 := Nat.cast_ne_zero.2 hb
-  have h' : (n : ℂ) * b = a * 2 ^ k := by exact_mod_cast h
-  rw [pow_add, pow_mul, hs, ← mul_assoc, inv_pow]
-  congr 1
-  field_simp
-  linear_combination h'
-
 end PSem
 end ArchytasZX

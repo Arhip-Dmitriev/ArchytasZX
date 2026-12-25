@@ -2741,6 +2741,50 @@ def _ends(diagram: Diagram, boundary: Sequence[int]) -> list[frozenset[int]]:
     return [frozenset(boundary[cut:]), frozenset(boundary[:cut])]
 
 
+HALVES = 512
+"""Least power of (rt 2)⁻¹ in a closing scalar identity that :func:`net_body` halves."""
+
+
+def _halves(side: sp.Expr, least: int, name: str) -> tuple[str, sp.Expr, sp.Expr] | None:
+    """For a product ``side`` with a power of (rt 2)⁻¹ from ``least`` on: the ``half_pow`` step
+    ``name`` joining it to the rational factor, the product of the other factors and ``side``
+    after the step."""
+    from archytaszx.semantics.lean_scalar import Inv, Rt
+
+    root = Inv(Rt(sp.Integer(2)))
+    coef, rest = side.as_coeff_Mul()
+    n = sp.sympify(rest.as_powers_dict().get(root, 0))
+    if not coef.is_Rational or not coef or not (n.is_Integer and n >= least):
+        return None
+    k, odd = divmod(int(n), 2)
+    top = abs(int(coef.p))
+    half = Fraction(top, 1 << k)
+    a, b = half.numerator, half.denominator
+    other = sp.Mul(sp.Rational(1 if coef > 0 else -1, coef.q), rest / root**n)
+    step = f"have {name} := half_pow {k} {odd} {top} {a} {b} (by norm_num) (by decide +kernel)"
+    return step, other, other * sp.Rational(a, b) * root**odd
+
+
+def halved_proof(sc: Any, lhs: sp.Expr, rhs: sp.Expr, least: int) -> str:
+    """The proof that ``lhs = rhs``, each side's power of (rt 2)⁻¹ from ``least`` on first joined
+    to its rational factor by ``half_pow``."""
+    cut_l, cut_r = _halves(lhs, least, "half"), _halves(rhs, least, "halfR")
+    if cut_l is None and cut_r is None:
+        return str(sc.prove(lhs, rhs))
+    small_l, small_r = (cut[2] if cut else e for cut, e in ((cut_l, lhs), (cut_r, rhs)))
+    sums = [f"({sc.text(cut_l[1])}) * half + "] if cut_l else []
+    ends = [f" - ({sc.text(cut_r[1])}) * halfR"] if cut_r else []
+    return "\n".join(
+        [
+            "by",
+            *(f"  {cut[0]}" for cut in (cut_l, cut_r) if cut),
+            f"  have small : ({sc.text(small_l)} : ℂ) = {sc.text(small_r)} :=",
+            *("    " + ln for ln in sc.prove(small_l, small_r).splitlines()),
+            f"  linear_combination {''.join(sums)}small{''.join(ends)}",
+        ]
+    )
+
+
 def net_body(
     left: Diagram,
     right: Diagram,
@@ -2843,7 +2887,7 @@ def net_body(
     w_l, w_r = sp.Mul(*side_l.weights), sp.Mul(*side_r.weights)
     lhs = f_l * b_l * side_l.scalar * w_l * Inv(Rt(2)) ** side_l.sqrt2_inv * Om(m) ** k_l
     rhs = f_r * b_r * side_r.scalar * w_r * Inv(Rt(2)) ** side_r.sqrt2_inv * Om(m) ** k_r
-    proof = sc.prove(lhs, rhs)
+    proof = halved_proof(sc, lhs, rhs, HALVES)
     bnd = list(range(side_l.bnd_vars))
     c_l = f"({s_l}) * ({_weights_text(side_l)}(rt 2)⁻¹ ^ {side_l.sqrt2_inv})"
     c_r = f"({s_r}) * ({_weights_text(side_r)}(rt 2)⁻¹ ^ {side_r.sqrt2_inv})"

@@ -67,6 +67,18 @@ theorem aruns_cut (M : ℕ) (sts : List AStep) (k : ℕ) (t t' : AData)
       _ = aruns M (sts.drop k) t' := by rw [aruns_append, e]
 
 
+/-- Two halves of a power of `(rt 2)⁻¹` joined, `n / 2 ^ k` in lowest terms `a / b`. -/
+theorem half_pow (k r n a b : ℕ) (hb : b ≠ 0) (h : n * b = a * 2 ^ k) :
+    (n : ℂ) * (rt 2)⁻¹ ^ (2 * k + r) = (a : ℂ) / (b : ℂ) * (rt 2)⁻¹ ^ r := by
+  have hs : ((rt 2)⁻¹) ^ 2 = (2 : ℂ)⁻¹ := by
+    rw [inv_pow, show rt 2 ^ 2 = 2 by simpa [sq] using rt_sq' 2]
+  have hb' : (b : ℂ) ≠ 0 := Nat.cast_ne_zero.2 hb
+  have h' : (n : ℂ) * b = a * 2 ^ k := by exact_mod_cast h
+  rw [pow_add, pow_mul, hs, ← mul_assoc, inv_pow]
+  congr 1
+  field_simp
+  linear_combination h'
+
 open Lean Meta Elab Command
 
 /-- A list literal of element type `ty`. -/

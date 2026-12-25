@@ -219,27 +219,8 @@ def _vectors(values: Sequence[Cyclo], m: int) -> tuple[Fraction, list[list[int]]
 
 
 def _key_lines(sc: Any, lhs: sp.Expr, poly: sp.Expr) -> list[str]:
-    """The proof that ``lhs = poly``, a power of (rt 2)⁻¹ from :data:`HALVES` on first joined
-    to its rational factor by ``half_pow``."""
-    root = Inv(Rt(sp.Integer(2)))
-    coef, rest = lhs.as_coeff_Mul()
-    powers = rest.as_powers_dict()
-    n = powers.get(root, 0)
-    if not coef.is_Rational or not coef or not (sp.sympify(n).is_Integer and n >= HALVES):
-        return ["      " + ln for ln in sc.prove(lhs, poly).splitlines()]
-    k, odd = divmod(int(n), 2)
-    top = abs(int(coef.p))
-    half = Fraction(top, 1 << k)
-    a, b = half.numerator, half.denominator
-    other = sp.Mul(sp.Rational(1 if coef > 0 else -1, coef.q), rest / root**n)
-    small = other * sp.Rational(a, b) * root**odd
-    return [
-        "      by",
-        f"      have half := half_pow {k} {odd} {top} {a} {b} (by norm_num) {K}",
-        f"      have small : ({sc.text(small)} : ℂ) = {sc.text(poly)} :=",
-        *("        " + ln for ln in sc.prove(small, poly).splitlines()),
-        f"      linear_combination ({sc.text(other)}) * half + small",
-    ]
+    """The proof that ``lhs = poly``, a power of (rt 2)⁻¹ from :data:`HALVES` on halved."""
+    return ["      " + ln for ln in lp.halved_proof(sc, lhs, poly, HALVES).splitlines()]
 
 
 def _prime(
