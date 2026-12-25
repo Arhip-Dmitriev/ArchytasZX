@@ -727,6 +727,7 @@ def compare_symbolic(
         difference.is_zero
         or _vanishes(difference.to_sympy(), ranges)
         or _vanishes(difference.to_sympy(), ranges, resum=True)
+        or _same_congruences(left.entry.to_sympy(), right.entry.to_sympy())
     ):
         return ComparisonResult(mode, True, "entries are exactly equal with d formal", 0.0)
     if dimension_floors:
@@ -784,6 +785,56 @@ class EntryWitness:
 
 
 _MAX_CASES = 4096
+
+
+def _congruences(expr: sp.Expr) -> tuple[sp.Expr, list[sp.Symbol], int, list[list[int]]] | None:
+    """``expr`` as a factor times congruences, its `ModDelta` factors: the factor, their symbols
+    and modulus and the :func:`_echelon` form of their lattice; None unless one concrete
+    modulus."""
+    deltas: list[sp.Expr] = []
+    rest: list[sp.Expr] = []
+    for part in sp.Mul.make_args(expr):
+        (deltas if isinstance(part, ModDelta) else rest).append(part)
+    moduli = {part.args[1] for part in deltas}
+    if len(moduli) != 1 or not all(m.is_Integer for m in moduli):
+        return None
+    names = sorted({x for p in deltas for x in p.free_symbols}, key=lambda x: str(x.name))
+    rows: list[list[int]] = []
+    for part in deltas:
+        form = sp.expand(part.args[0])
+        row = [form.coeff(x) for x in names]
+        row.append(sp.expand(form - sum(c * x for c, x in zip(row, names, strict=True))))
+        if not all(c.is_Integer for c in row):
+            return None
+        rows.append([int(c) for c in row])
+    modulus = int(moduli.pop())
+    return sp.Mul(*rest), names, modulus, _echelon(rows, modulus)
+
+
+def _echelon(rows: list[list[int]], m: int) -> list[list[int]]:
+    """The Hermite normal form of the lattice of ``rows`` and ``m`` times the unit vectors."""
+    width = len(rows[0])
+    rows = [*rows, *([m * (i == j) for j in range(width)] for i in range(width))]
+    done: list[list[int]] = []
+
+    def reduced(row: list[int], by: list[int], col: int) -> list[int]:
+        times = row[col] // by[col]
+        return [a - times * b for a, b in zip(row, by, strict=True)]
+
+    for col in range(width):
+        while len(live := [r for r in rows if r[col]]) > 1:
+            low = min(live, key=lambda r: abs(r[col]))
+            rows = [r if r is low else reduced(r, low, col) for r in rows]
+        pivot = live[0] if live[0][col] > 0 else [-a for a in live[0]]
+        rows = [r for r in rows if r is not live[0]]
+        done = [*(reduced(r, pivot, col) for r in done), pivot]
+    return done
+
+
+def _same_congruences(left: sp.Expr, right: sp.Expr) -> bool:
+    """Whether both expressions have one :func:`_congruences` form."""
+    ours = _congruences(left)
+    return ours is not None and ours == _congruences(right)
 
 
 def _vanishes(

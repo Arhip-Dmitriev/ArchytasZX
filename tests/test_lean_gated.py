@@ -19,8 +19,10 @@ import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import Phase, PhaseVector
+from archytaszx.algebra.scalar import ModDelta
 from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.semantics.check import _same_congruences
 from archytaszx.semantics.lean_gated import (
     GATED_LINE,
     export_gated_refutation,
@@ -63,6 +65,17 @@ def test_antipodes_are_found() -> None:
     assert all(p is None for p, _, _ in found[1])
 
 
+def test_antipodes_alone_are_tried_without_the_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    right = _copy()
+    left = with_gate(right, (None, 2, -1))
+    assert gated(left, right, search=False) is None
+    found = gated(left, right, search=False, flips=True)
+    assert found is not None
+    assert all(p is None for p, _, _ in found[1])
+    monkeypatch.setattr("archytaszx.semantics.lean_gated.MAX_WIDE_SLOTS", 1)
+    assert gated(left, right, search=False, flips=True) is None
+
+
 def test_no_gate_gives_another_scalar() -> None:
     from archytaszx.algebra.scalar import Scalar
 
@@ -100,3 +113,22 @@ def test_a_noncomputable_middle_diagram_is_read_as_a_plain_one() -> None:
     noncomputable = plain.replace("def", "noncomputable def")
     head = "def D1 : Diagram :="
     assert _block(noncomputable, head) == _block(plain, head) == "\n  { nodes := [] }"
+
+
+def _discrete(m: int, *rows: tuple[int, ...]) -> sp.Expr:
+    """``1/m`` times one congruence modulo ``m`` per row of coefficients and constant."""
+    names = sp.symbols("_i0:3", integer=True)
+    forms = [sum(c * x for c, x in zip(r, (*names, 1), strict=True)) for r in rows]
+    return sp.Mul(sp.Rational(1, m), *(ModDelta(f, m) for f in forms))
+
+
+def test_congruences_over_one_modulus_are_compared_by_their_lattice() -> None:
+    rows = ((1, 32, 0, 0), (0, 32, 1, 0))
+    one = _discrete(65, *rows)
+    assert _same_congruences(one, _discrete(65, (1, 0, -1, 0), (2, -1, 0, 0)))
+    assert not _same_congruences(one, _discrete(65, (1, 0, -1, 0), (2, 1, 0, 0)))
+    assert not _same_congruences(one, _discrete(65, (1, 0, -1, 1), (2, -1, 0, 0)))
+    assert not _same_congruences(one, 2 * _discrete(65, (1, 0, -1, 0), (2, -1, 0, 0)))
+    even = _discrete(64, (2, 1, 0, 0), (0, 2, 0, 0))
+    assert _same_congruences(even, _discrete(64, (2, 1, 0, 0), (4, 0, 0, 0), (0, 2, 0, 0)))
+    assert not _same_congruences(even, _discrete(64, (2, 1, 0, 0)))

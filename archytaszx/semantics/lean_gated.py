@@ -41,6 +41,8 @@ MAX_SLOTS = 128
 """Most boundary legs of a pair whose gates are searched."""
 MAX_FLIP_SLOTS = 16
 """Most boundary legs of a pair whose antipodes are searched."""
+MAX_WIDE_SLOTS = 8
+"""Most boundary legs of a pair whose antipodes are tried without a search."""
 MAX_GATED = 300
 """Most gated diagrams contracted in one search."""
 
@@ -105,15 +107,19 @@ def _phases(diagram: Diagram) -> list[PhaseVector]:
     return out
 
 
-def _gate_sets(left: Diagram, slots: int) -> Iterator[tuple[Gate, ...]]:
-    """One then two Z phases of ``left``'s spiders on distinct slots, then one then two
-    antipodes up to :data:`MAX_FLIP_SLOTS` slots."""
-    singles: list[Gate] = [(p, s, -1) for p in _phases(left) for s in range(slots)]
+def _flip_sets(slots: int) -> Iterator[tuple[Gate, ...]]:
+    """One then two antipodes up to :data:`MAX_FLIP_SLOTS` slots."""
     flips: list[Gate] = [(None, s, -1) for s in range(slots if slots <= MAX_FLIP_SLOTS else 0)]
-    yield from ((g,) for g in singles)
-    yield from ((g, h) for g, h in itertools.combinations(singles, 2) if g[1] != h[1])
     yield from ((g,) for g in flips)
     yield from itertools.combinations(flips, 2)
+
+
+def _gate_sets(left: Diagram, slots: int) -> Iterator[tuple[Gate, ...]]:
+    """One then two Z phases of ``left``'s spiders on distinct slots, then :func:`_flip_sets`."""
+    singles: list[Gate] = [(p, s, -1) for p in _phases(left) for s in range(slots)]
+    yield from ((g,) for g in singles)
+    yield from ((g, h) for g, h in itertools.combinations(singles, 2) if g[1] != h[1])
+    yield from _flip_sets(slots)
 
 
 def _ratio_gates(left: Diagram, target: SymbolicTensor, right: SymbolicTensor) -> tuple[Gate, ...]:
@@ -154,11 +160,12 @@ def _ratio_gates(left: Diagram, target: SymbolicTensor, right: SymbolicTensor) -
 
 
 def gated(
-    left: Diagram, right: Diagram, search: bool = True
+    left: Diagram, right: Diagram, search: bool = True, flips: bool = False
 ) -> tuple[Diagram, tuple[Gate, ...]] | None:
     """``right`` with the first gates of :func:`_ratio_gates` and :func:`_gate_sets` whose
     symbolic contraction is ``left``'s, and those gates; None when none of the first
-    :data:`MAX_GATED` is; without ``search`` only the former are tried."""
+    :data:`MAX_GATED` is; without ``search`` only the former are tried, with ``flips`` also those
+    of :func:`_flip_sets` on up to :data:`MAX_WIDE_SLOTS` legs."""
     from archytaszx.semantics.check import compare_symbolic
     from archytaszx.semantics.contract_symbolic import contract_symbolic
     from archytaszx.semantics.decide import _SYMBOLIC_ERRORS
@@ -175,6 +182,7 @@ def gated(
     for gates in itertools.chain(
         [first] if first else [],
         itertools.islice(_gate_sets(left, slots), MAX_GATED if search else 0),
+        _flip_sets(slots) if flips and not first and slots <= MAX_WIDE_SLOTS else (),
     ):
         middle = right
         try:
@@ -202,13 +210,14 @@ def export_gated_refutation(
     describe: Callable[[Diagram], str] | None = None,
     index: Sequence[int] | None = None,
     search: bool = True,
+    flips: bool = False,
 ) -> str:
     """Lean 4 source proving ``left ≠ right`` for two concrete diagrams with ``left`` equal to
     ``right`` with gates on its boundary legs (:func:`gated`), refuted first at the
     boundary values ``index``; raises NetUnsupported when no gates are found."""
 
     def build() -> str:
-        found = gated(left, right, search)
+        found = gated(left, right, search, flips)
         if found is None:
             raise NetUnsupported("no gates on the right side's legs give the left side")
         middle, gates = found

@@ -306,7 +306,8 @@ def export_refutation(
 
     def through_gates(search: bool) -> str | None:
         try:
-            return export_gated_refutation(left, right, name, describe, index, search)
+            flips = _gated_min(right) == GATED_MIN_WIDE
+            return export_gated_refutation(left, right, name, describe, index, search, flips)
         except (NetUnsupported, ScalarUnsupported, MemoryError):
             return None
 
