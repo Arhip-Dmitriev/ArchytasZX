@@ -19,7 +19,8 @@ import pytest
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Session, run
 from archytaszx.semantics import decide
-from archytaszx.semantics.decide import DecisionMethod, EqualityVerdict, decide_equal
+from archytaszx.semantics.decide import Decision, DecisionMethod, EqualityVerdict, decide_equal
+from archytaszx.semantics.restrict import Restriction, parse_restriction, validate
 
 TWICE = (
     "    a = F(d)\n    b = F(d)\n    wire a.out0 -- b.in0\n    inputs a.in0\n    outputs b.out0\n"
@@ -53,8 +54,13 @@ def test_a_large_pair_is_compared_at_the_dimension_asked(
     below = decide_equal(left, right_side, restrict=clause)
     calls: list[int] = []
     kept = decide._point_sums
+
+    def counted(a: Diagram, b: Diagram, restriction: Restriction) -> Decision | None:
+        calls.append(1)
+        return kept(a, b, restriction)
+
     monkeypatch.setattr(decide, "EARLY_NODES", 0)
-    monkeypatch.setattr(decide, "_point_sums", lambda *a: calls.append(1) or kept(*a))
+    monkeypatch.setattr(decide, "_point_sums", counted)
     decided = decide_equal(left, right_side, restrict=clause)
     assert calls and decided.verdict is below.verdict is verdict
     assert decided.restriction is not None and decided.restriction.instance
@@ -68,7 +74,5 @@ def test_a_large_pair_is_compared_at_the_dimension_asked(
 
 def test_a_small_pair_is_not_compared_first() -> None:
     left, right = _pair(TWICE, WIRE)
-    from archytaszx.semantics.restrict import parse_restriction, validate
-
     restriction = validate(parse_restriction("d = 2"), left, right)
     assert decide._point_sums(left, right, restriction) is None

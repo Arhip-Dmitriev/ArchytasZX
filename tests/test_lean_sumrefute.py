@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import sympy as sp  # type: ignore[import-untyped]
@@ -103,8 +104,8 @@ def test_a_plain_round_needs_two_half_products(poly: str, legs: str, plain: bool
         table="(.node .leaf 7 1 1 .leaf)",
         dig={0: [0], 1: [7], 2: [2]},
     )
-    assert lp._plain_round(side, [5], 8) == plain
-    assert not lp._plain_round(side, [1], 8)
+    assert lp._plain_round(cast(Any, side), [5], 8) == plain
+    assert not lp._plain_round(cast(Any, side), [1], 8)
 
 
 def test_a_long_power_of_the_root_is_halved() -> None:
@@ -153,7 +154,7 @@ def test_a_round_is_read_off_one_sort_in_a_large_pair() -> None:
         net = SimpleNamespace(
             batch=[([2, 3], [(4, 0)])], truth=None, table="", steps=[".norm"], summed_at_once=2
         )
-        lines, data, rewrites = lp._batched("L", net, 8, large)
+        lines, data, rewrites = lp._batched("L", cast(Any, net), 8, large)
         assert any(word in line for line in lines) and data.startswith("tied") == large
         assert any(("hhsF_sound" if large else "hhs_sound") in line for line in rewrites + lines)
 

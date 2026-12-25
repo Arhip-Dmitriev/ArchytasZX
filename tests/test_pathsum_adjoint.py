@@ -129,7 +129,7 @@ def test_different_forms_with_equal_values_give_no_answer() -> None:
     assert pathsum_adjoint._entry(a, b, forms[0], forms[1], split, True) is None
 
 
-@pytest.mark.parametrize("right", [Cyclo.root(0), None])
+@pytest.mark.parametrize("right", [Cyclo.root(Fraction(0)), None])
 def test_an_unequal_without_two_values_gives_no_answer(
     right: Cyclo | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -181,7 +181,12 @@ def test_a_pair_is_compared_once(monkeypatch: pytest.MonkeyPatch) -> None:
     text = "a = Z(1 -> 1, literal 23) phase{1: 1/23}"
     left, right = parse_diagram(text), parse_diagram(text)
     calls: list[int] = []
-    monkeypatch.setattr(decide, "_compare_sums", lambda *_: calls.append(1) or "no answer")
+
+    def compare(*_: object) -> str:
+        calls.append(1)
+        return "no answer"
+
+    monkeypatch.setattr(decide, "_compare_sums", compare)
     for pair in ((left, right), (parse_diagram(text), parse_diagram(text))):
         source = decide._Source(pair, (left, right), None, [])
         token = decide._SOURCE.set(source)

@@ -91,4 +91,5 @@ def test_a_recognised_adder_skips_the_early_comparison(monkeypatch: pytest.Monke
     monkeypatch.setattr(decide, "EARLY_NODES", 0)
     equal, altered = _sides(3), _sides(3, EDITS[0], 1)
     assert decide._compare_early(*equal) is None
-    assert decide._entries_differ(decide._compare_early(*altered))
+    found = decide._compare_early(*altered)
+    assert not isinstance(found, str) and decide._entries_differ(found)
