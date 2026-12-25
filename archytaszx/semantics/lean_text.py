@@ -148,6 +148,9 @@ def stated(source: str) -> str | None:
     )
 
 
+APART = "ArchytasZX.Export.Unscaled"
+"""The namespace of the diagrams of a proof that takes the scalars apart."""
+
 _ENDINGS = ("main_at", "main_diagrams", "main_diagrams_at", "inst")
 
 _HEAD = """
@@ -196,7 +199,8 @@ class TextUnread(Exception):
 @dataclass(frozen=True, slots=True)
 class _Ending:
     """The last theorem ``DEqual env s0 d0 s1 d1`` of an export or, for ``differ``, the negation
-    of it; its proof term, its statement and the namespace it is in."""
+    of it; its proof term, its statement and the namespace it is in; ``apart``: whether the diagrams
+    are in :data:`APART`."""
 
     proof: str
     stated: str
@@ -207,6 +211,12 @@ class _Ending:
     start: int
     differ: bool = False
     free: Open | None = None
+    apart: bool = False
+
+    @property
+    def head(self) -> str:
+        """The Lean text before the texts."""
+        return _HEAD + (f"\nopen {APART}\n" if self.apart else "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -503,9 +513,14 @@ def _ending(
     if [x for x in held.splitlines() if x][-len(closed) :] != closed:
         raise TextUnread("the export goes on after its theorem over the diagrams")
     _, env, s0, d0, s1, d1 = parts
+    apart = _bare(d0).startswith(f"{APART}.")
+    if apart:
+        env, d0, d1 = (x.replace(f"{APART}.", "") for x in (env, d0, d1))
+        stated = stated.replace(f"{APART}.", "")
+        start = source.index(f"\nnamespace {APART}\n")
     if any(_bare(d).startswith("ArchytasZX.Export.") for d in (d0, d1)):
-        raise TextUnread("the proof takes the scalars apart from the diagrams")
-    return _Ending(proof, stated, env, (s0, s1), (d0, d1), space, start, differ, free)
+        raise TextUnread("the proof is over diagrams of another namespace")
+    return _Ending(proof, stated, env, (s0, s1), (d0, d1), space, start, differ, free, apart)
 
 
 _PORT = re.compile(r"⟨(\d+), (true|false), (\d+)⟩")
@@ -1198,7 +1213,7 @@ def with_text(
         used = [x for x in ("Δ", "Ψ", "A") if f"def {x} " in source[ending.start :]]
         names = ", ".join([*unfold.split(", ")[:-1], *used])
         phase = f"{phase.replace('text_phases', 'text_weights_form {}')} [{names}]"
-    out = [_HEAD, f"\n/-- The phases, rational. -/\n{phases}\n"]
+    out = [ending.head, f"\n/-- The phases, rational. -/\n{phases}\n"]
     keyed = []
     modules = ["ReadPage"]
     phase_of = phase
@@ -1308,7 +1323,7 @@ def _open(
         unfold += ", Fam.dimv"
     if "\ndef bundL " in source:
         unfold += ", bundL, List.lookup, ksOf, List.getD"
-    out = [_HEAD]
+    out = [ending.head]
     _unsaid(texts, free.names)
     _named(texts, free.names)
     free = _with_numbers(free, texts)
