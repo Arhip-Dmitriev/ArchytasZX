@@ -93,6 +93,20 @@ def test_the_pins_come_before_the_boundary_value() -> None:
     assert "(fixS [0, 1, 2, 3] [0, 2] preL)" in source
 
 
+@pytest.mark.parametrize(
+    ("poly", "legs", "plain"),
+    [("[]", "[0, 1]", True), ("[([5], 4)]", "[0, 1]", False), ("[]", "[0, 1, 2]", False)],
+)
+def test_a_plain_round_needs_two_half_products(poly: str, legs: str, plain: bool) -> None:
+    side = SimpleNamespace(
+        rows=[f"⟨.X, {legs}, [], 1, 0, [5], {poly}⟩"],
+        table="(.node .leaf 7 1 1 .leaf)",
+        dig={0: [0], 1: [7], 2: [2]},
+    )
+    assert lp._plain_round(side, [5], 8) == plain
+    assert not lp._plain_round(side, [1], 8)
+
+
 def test_a_long_power_of_the_root_is_halved() -> None:
     from archytaszx.semantics.lean_pathsum import _scalars
     from archytaszx.semantics.lean_scalar import Inv, Om, Rt

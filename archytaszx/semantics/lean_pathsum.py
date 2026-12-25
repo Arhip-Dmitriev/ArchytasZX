@@ -1707,12 +1707,46 @@ def _net_data(tag: str) -> str:
     return f"(netDataD dig{tag} N{tag} (ps{tag}.map Prod.snd))"
 
 
+_ROW = re.compile(r"⟨\.(\w), \[(.*?)\], \[(.*?)\], (\d+), \d+, \[(.*?)\], (.*)⟩")
+"""A listed node: kind, outputs, inputs, digits, own variables and phase polynomial."""
+
+
+def _plain_round(side: _NetSide, ys: Sequence[int], m: int) -> bool:
+    """Whether in the sum of ``side``'s listed one-digit nodes, its pins applied and no term
+    normalised, each of ``ys`` is in exactly two terms, both a product of two variables at
+    ``m / 2``."""
+    root = {int(k): int(v) for k, v in re.findall(r"(\d+) (\d+) \d+", side.table)}
+    keys = set(ys)
+    seen: dict[int, int] = dict.fromkeys(ys, 0)
+    for row in side.rows:
+        found = _ROW.fullmatch(row)
+        if found is None or found[4] != "1":
+            return False
+        outs, ins, own = (_ints(found[i]) for i in (2, 3, 5))
+        legs = [side.dig[x][0] for x in outs + ins]
+        poly = re.findall(r"\(\[(.*?)\], (\d+)\)", found[6])
+        terms = [(_ints(mono), int(c)) for mono, c in poly]
+        if found[1] == "X":
+            terms += [([x, own[0]], m // 2) for x in legs]
+        elif found[1] == "F":
+            terms.append((legs, m // 2))
+        for mono, c in terms:
+            at = [root.get(v, v) for v in mono]
+            held = keys.intersection(at)
+            if held and (len(held) != 1 or len(set(at)) != 2 or len(at) != 2 or 2 * c != m):
+                return False
+            for y in held:
+                seen[y] += 1
+    return bool(side.rows) and all(n == 2 for n in seen.values())
+
+
 def _batched(
     tag: str, side: _NetSide, m: int, large: bool = False
 ) -> tuple[list[str], str, list[str]]:
     """:func:`_start` followed by the side's :func:`_batch` rounds, each on the normal form of
     the sum before it, and its table: the lines, with ``start<tag>`` carrying the value over
-    all of them; ``large`` reads a round's quotients off one sort (``hhsF``)."""
+    all of them; ``large`` reads a round's quotients off one sort (``hhsF``), the first round's
+    before any normal form when :func:`_plain_round` holds."""
     lines, data, rewrites = _start(tag, side, m, large)
     if not side.batch and side.truth is None:
         return lines, data, rewrites
@@ -1722,12 +1756,21 @@ def _batched(
     for k, (ys, edges) in enumerate(side.batch):
         run, half, pin = f"run{k}{tag}", f"half{k}{tag}", f"tie{k}{tag}"
         steps = ", ".join(side.steps) if k == 0 else ".norm"
+        if large and k == 0 and side.table and _plain_round(side, ys, m):
+            run = data
+        else:
+            lines += [
+                f"def steps{k}{tag} : List Step := [{steps}]",
+                "",
+                CHAIN_OPTION,
+                f"run_chain {run} {m} steps{k}{tag} {data} {RUN_BLOCK}",
+                "",
+            ]
+            rewrites.append(
+                f"run_sound {m} (by norm_num) steps{k}{tag} {data} _ _ {run}_ok, {run}_eq"
+            )
+            simps.append(f"steps{k}{tag}")
         lines += [
-            f"def steps{k}{tag} : List Step := [{steps}]",
-            "",
-            CHAIN_OPTION,
-            f"run_chain {run} {m} steps{k}{tag} {data} {RUN_BLOCK}",
-            "",
             f"def {half} : RenT := {_pin_table([(y, y) for y in ys], flat=True)}",
             f"def {pin} : RenT := {_pin_table(edges)}",
             "",
@@ -1739,11 +1782,9 @@ def _batched(
             "",
         ]
         rewrites += [
-            f"run_sound {m} (by norm_num) steps{k}{tag} {data} _ _ {run}_ok, {run}_eq",
             f"{sound} {m} _ {half} {run} _ (Bool.and_eq_true_iff.1 {half}_ok).1, {half}_len",
             f"pins_sound {m} _ {pin} ({hhs} {half} {run}) _ (Bool.and_eq_true_iff.1 {half}_ok).2",
         ]
-        simps.append(f"steps{k}{tag}")
         data = f"(pinsS {pin} ({hhs} {half} {run}))"
         if large:
             more, data, used = _stated(f"tied{k}{tag}", data)
@@ -1762,7 +1803,7 @@ def _batched(
         f"    PSem.val {m} c {first} σ = PSem.val {m} (({total} : ℂ) * c) {data} σ := by",
         f"  rw [{(chr(10) + '    ').join(w + ',' for w in rewrites).rstrip(',')}]",
         "  congr 1",
-        f"  simp only [{', '.join(simps)}, facs, fac]",
+        *([f"  simp only [{', '.join(simps)}, facs, fac]"] if simps else []),
         "  ring",
         "",
     ]
