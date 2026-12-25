@@ -728,3 +728,19 @@ def test_net_body_tries_the_zero_plan_after_a_failed_parity_plan() -> None:
         assert LP.net_body(d, d.copy(), "t", []) == "body"  # type: ignore[comparison-overlap]
     finally:
         LP._plan, LP._parity_plan, LP._zero_plan, LP._zero_body = saved
+
+
+@pytest.mark.parametrize(
+    ("dim", "phase", "ruled"),
+    [
+        (4096, "{4095: 1/2}", True),
+        (4096, "{4094: 1/4, 4095: 1/2}", True),
+        (4096, "{1: 1/2}", False),
+        (512, "{511: 1/2}", False),
+    ],
+)
+def test_a_long_table_of_few_entries_is_written_by_them(dim: int, phase: str, ruled: bool) -> None:
+    d = parse_dsl(f"a = Z(1 -> 1, literal {dim}) phase{phase}")
+    text = export_net(d, d)
+    assert (f"spv ([({phase[1:5]}, " in text) == ruled
+    assert ("| 1 => fun v => (([0, " in text) != ruled

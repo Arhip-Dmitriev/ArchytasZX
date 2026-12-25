@@ -1217,18 +1217,35 @@ DENSE_MAX = 1 << 20
 
 
 RULE_BITS = 10
-"""The fewest digits of a node whose linear phase rule is written as an expression."""
+"""The fewest digits of a node whose linear phase rule or few entries are written as an
+expression."""
+
+SPARSE_SHARE = 16
+"""The least ratio of a phase table's length to the terms of its entries' expansions."""
 
 
 def _by_rule(node: Any, k: int) -> bool:
     """Whether the phase of an unweighted node on 2^k is written as an expression, not a table:
-    above ``DENSE_MAX`` entries, or a rule linear in the index on at least ``RULE_BITS``
-    digits."""
+    above ``DENSE_MAX`` entries, or on at least ``RULE_BITS`` digits a rule linear in the index or
+    a few entries (:func:`_few_entries`)."""
     from archytaszx.semantics.pathsum_diagram import _linear_rule
 
     if node.phase is not None and node.phase.is_weighted:
         return False
-    return (1 << k) > DENSE_MAX or k >= RULE_BITS and _linear_rule(node) is not None
+    if (1 << k) > DENSE_MAX:
+        return True
+    return k >= RULE_BITS and (_linear_rule(node) is not None or _few_entries(node, k))
+
+
+def _few_entries(node: Any, k: int) -> bool:
+    """Whether the phase of an unweighted node on 2^k has no rule and rational entries whose
+    expansions over the digits have at most ``2^k / SPARSE_SHARE`` terms together."""
+    phase = node.phase
+    if phase is None or phase.stored_rule is not None or not phase._entries:
+        return False
+    if sum(1 << (k - i.bit_count()) for i in phase._entries) * SPARSE_SHARE > 1 << k:
+        return False
+    return all(ph.to_sympy_turns().is_Rational for ph in phase._entries.values())
 
 
 def _dense_ok(nid: object, size: int) -> int:
