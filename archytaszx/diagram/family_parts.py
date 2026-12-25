@@ -29,16 +29,20 @@ from archytaszx.diagram.family_moves import (
     _draft,
     _family,
     _own,
+    _Piece,
+    _Port,
     _with_values,
     _without,
 )
 from archytaszx.diagram.general import (
+    Box,
     Family,
     GeneralDiagram,
     Reading,
     _scalar_read,
     node_read,
 )
+from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
 from archytaszx.diagram.ranges import (
@@ -133,6 +137,37 @@ def join_items(diagram: Diagram, groups: Sequence[Sequence[int]]) -> GeneralDiag
         d.wires[at[0]] = replace(items[0], range=Range())
         drop |= set(at[1:])
     d.wires = [w for i, w in enumerate(d.wires) if i not in drop]
+    return d.finish()
+
+
+def with_wires(diagram: Diagram, items: Sequence[int]) -> GeneralDiagram:
+    """``diagram`` with a phaseless spider of one input and one output, the identity, on every
+    slot of these boundary items."""
+    d = _draft(diagram)
+    f = _family(diagram)
+    places = [i for i, w in enumerate(d.wires) if w.kind != "link"]
+    for n, k in enumerate(items):
+        w = d.wires[places[k]]
+        port, terms = w.ends[0]
+        assert isinstance(port, PortRef)
+        rng = f.ports[port]
+        node = node_read(f.nodes[int(port.node_id)][1], rng.bind(terms) if terms else {})
+        dim = node.legs(port.direction)[port.index].dim
+        held = Diagram()
+        new = held.nodes[held.add_node(Z_SPIDER, [dim], [dim])]
+        home = None
+        if w.range.vars or w.range.guard != TRUE:
+            d.boxes.append(Box(f"wire{n}", w.range))
+            home = len(d.boxes) - 1
+        near, far = Direction.INPUT, Direction.OUTPUT
+        if port.direction is Direction.OUTPUT:
+            near, far = far, near
+        ports = [_Port(("wire", n, s), s, dim) for s in (Direction.INPUT, Direction.OUTPUT)]
+        d.pieces.append(_Piece(f"wire{n}", new, home, ports))
+        own = w.range.vars
+        d.wires[places[k]] = Wires(w.kind, w.range, ((("wire", n, near), own),), w.text)
+        ends: tuple[tuple[Key, tuple[Term, ...]], ...] = ((("wire", n, far), own), (port, terms))
+        d.wires.append(Wires("link", w.range, ends, f"wire {w.text}"))
     return d.finish()
 
 
@@ -313,4 +348,5 @@ __all__ = [
     "part",
     "plain_pair",
     "with_condition",
+    "with_wires",
 ]

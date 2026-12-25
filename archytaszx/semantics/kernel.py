@@ -167,7 +167,7 @@ class Inference:
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
     bounded_width, induction, induction_offset, induction_param, induction_offset_param,
     phase_instance, subst, shift, or for general boxes relabel, tidy, removal, cut, parts, copies,
-    join_items, cases, no_values and without_boxes."""
+    join_items, wires, cases, no_values and without_boxes."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -895,6 +895,24 @@ def join_items(t: Theorem, a: Diagram, b: Diagram, groups: Sequence[Sequence[int
     _expects("join_items", t, *joined_items(a, b, groups))
     data: dict[str, object] = {"groups": tuple(map(tuple, groups))}
     return Theorem(_TOKEN, a, b, Inference("join_items", (t,), data=data))
+
+
+def wired(a: Diagram, b: Diagram, items_a: Sequence[int], items_b: Sequence[int]) -> Pair:
+    """Both sides with an identity spider on these boundary items."""
+    with _moving("wires"):
+        _valid(a, b)
+        left = family_parts.with_wires(a, items_a)
+        return left, family_moves.aligned(left, family_parts.with_wires(b, items_b))
+
+
+@_trace.traced("kernel.wires")
+def wires(
+    t: Theorem, a: Diagram, b: Diagram, items_a: Sequence[int], items_b: Sequence[int]
+) -> Theorem:
+    """``a = b`` when ``t`` joins the :func:`wired` sides."""
+    _expects("wires", t, *wired(a, b, items_a, items_b))
+    data: dict[str, object] = {"items": (tuple(items_a), tuple(items_b))}
+    return Theorem(_TOKEN, a, b, Inference("wires", (t,), data=data))
 
 
 def two_cases(a: Diagram, b: Diagram, cond: Cond) -> tuple[Pair, Pair]:

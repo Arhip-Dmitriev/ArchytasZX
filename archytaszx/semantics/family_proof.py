@@ -131,16 +131,23 @@ class _Search:
     # -- copies --------------------------------------------------------------------------------
 
     def copies(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
-        """Parts, else the copies, else the same with every shared link cut."""
+        """Parts, else the copies, else the same with every shared link cut, or with an identity
+        spider where only one side has a link."""
         found = self.product(a, b, depth)
         if found is not None:
             return found
         cuts_a, cuts_b = _shared_links(a, b)
-        if not cuts_a:
+        if cuts_a:
+            x, y = kernel.opened(a, b, cuts_a, cuts_b)
+            found = self.product(x, y, depth)
+            if found is not None:
+                return kernel.cut(found, a, b, cuts_a, cuts_b)
+        items = _wire_items(a, b)
+        if not any(items) or depth >= DEPTH:
             return None
-        x, y = kernel.opened(a, b, cuts_a, cuts_b)
-        found = self.product(x, y, depth)
-        return None if found is None else kernel.cut(found, a, b, cuts_a, cuts_b)
+        x, y = kernel.wired(a, b, *items)
+        found = self.copies(x, y, depth + 1)
+        return None if found is None else kernel.wires(found, a, b, *items)
 
     def product(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
         """By parts, or by the copies of one part."""
@@ -254,6 +261,24 @@ def _conditions(cond: Cond) -> Iterator[tuple[Lin, str]]:
             yield from _conditions(part)
     else:
         yield cond.term, cond.kind
+
+
+def _wire_items(a: Diagram, b: Diagram) -> tuple[list[int], list[int]]:
+    """Per side the boundary items at a port that a link of the other side meets under the same
+    name, the other side having another port in that place."""
+    assert a.family is not None and b.family is not None
+    out: tuple[list[int], list[int]] = ([], [])
+    named = []
+    for d in (a.family, b.family):
+        linked = {d.port_names[p] for w in d.wires if w.kind == "link" for p, _ in w.ends}
+        named.append(linked)
+    for k, (x, y) in enumerate(zip(blocks_of(a), blocks_of(b), strict=True)):
+        p, q = a.family.port_names[x.ends[0][0]], b.family.port_names[y.ends[0][0]]
+        if p != q and p in named[1]:
+            out[0].append(k)
+        elif p != q and q in named[0]:
+            out[1].append(k)
+    return out
 
 
 # -- links both sides have ---------------------------------------------------------------------
