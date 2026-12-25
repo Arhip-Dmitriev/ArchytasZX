@@ -1746,7 +1746,7 @@ def _plain_round(side: _NetSide, ys: Sequence[int], m: int) -> bool:
     seen: dict[int, int] = dict.fromkeys(ys, 0)
     for row in side.rows:
         found = _ROW.fullmatch(row)
-        if found is None or found[4] != "1":
+        if found is None or found[1] in "BS" or found[4] != "1":
             return False
         outs, ins, own = (_ints(found[i]) for i in (2, 3, 5))
         legs = [side.dig[x][0] for x in outs + ins]
@@ -2086,6 +2086,7 @@ def _net_side(
             p, q = k_of[a], k_of[b]
             nodes.append(f"⟨{kind}, {os_}, {is_}, {p}, {q}⟩")
             frags.append(f"bFrag digL {whole} {a} {b}")
+            rows[nid] = f"⟨{kind}, {os_}, {is_}, {p}, {q}, [{whole}, {a}, {b}], []⟩"
             lemma = "b_frag" if kind == ".B" else "s_frag"
             proofs.append(
                 f"{lemma} {common} {p} {q} rfl rfl {whole} {a} {b} rfl rfl {DK} "
@@ -2212,7 +2213,7 @@ def _net_side(
             k_inv += k * len(legs)
         if legless:
             proof = f"(val_z_legless E σ _ rfl rfl rfl).trans ({proof})"
-        elif not (big or weighted or amp is not None):
+        elif not weighted and amp is None:
             at = as_ if kind == ".Z" else ys
             rows[nid] = f"⟨{kind}, {os_}, {is_}, {k}, {ph}, {at}, {poly}⟩"
         node_atoms: list[Any] = []
@@ -2615,15 +2616,42 @@ def _net_lines(tag: str, side: _NetSide, m: int) -> list[str]:
     return out
 
 
-def _listed_lines(tag: str, side: _NetSide, m: int) -> list[str]:
+def _listed_lines(tag: str, side: _NetSide, m: int, off: Sequence[int] = ()) -> list[str]:
     """:func:`_net_lines` with every node fact from one check of the node list, over the phase
-    table ``PT``."""
+    table ``PT``, each node at one of the indices ``off`` by its own proof."""
     size = LIST_CHUNK
     chunks = [side.rows[k : k + size] for k in range(0, len(side.rows), size)]
     joined = f"ns{tag}{len(chunks) - 1}"
     for j in reversed(range(len(chunks) - 1)):
         joined = f"ns{tag}{j} ++ ({joined})"
     own, labs, dig = f"own{tag}", f"labs{tag}", f"dig{tag}"
+    ruled = [
+        i
+        for i, n in enumerate(side.nodes)
+        if n.startswith(("⟨.Z,", "⟨.X,")) and int(n[:-1].rsplit(", ", 1)[1]) in off
+    ]
+    own_facts: list[str] = []
+    for i in ruled:
+        proof = side.proofs[i].replace("ownL", own).replace("labsL", labs).replace("digL", dig)
+        own_facts += [
+            f"def r{tag}{i} : NS := {side.rows[i]}",
+            "",
+            f"theorem nd{tag}{i} (σ : ℕ → ℕ) (hσ : ∀ l ∈ {labs}, σ l < 2 ^ ({dig} l).length) :",
+            (
+                f"    ArchytasZX.val E σ r{tag}{i}.node = fval {m} (r{tag}{i}.frag {m} {dig}) "
+                f"(dbits {own} σ) := by"
+            ),
+            f"  have hown := {own}OK",
+            f"  exact {proof}",
+            "",
+        ]
+    sound, rest = "nodes_sound", f"PT_ok ns{tag} {DK}"
+    if off:
+        facts = "fun _ h => absurd h List.not_mem_nil"
+        for i in reversed(ruled):
+            facts = f"List.forall_mem_cons.2 ⟨nd{tag}{i}, {facts}⟩"
+        listed = ", ".join(f"r{tag}{i}" for i in ruled)
+        sound, rest = "nodes_sound_off", f"{list(off)} PT_ok ns{tag} [{listed}] {DK} ({facts}) {DK}"
     return [
         *_own_lines(tag, side, True),
         *(f"def ns{tag}{j} : List NS := [{', '.join(ch)}]" for j, ch in enumerate(chunks)),
@@ -2633,12 +2661,13 @@ def _listed_lines(tag: str, side: _NetSide, m: int) -> list[str]:
         "",
         f"noncomputable def ps{tag} : List (Node × Frag) := ns{tag}.map (NS.pair {m} {dig})",
         "",
+        *own_facts,
         f"theorem net{tag} : NetPSD E N{tag} {m} {own} {labs} {dig} ps{tag} where",
         f"  ownok := {own}OK",
         f"  nodes := nodes_fst {m} {dig} ns{tag}",
         (
-            f"  node := nodes_sound E {own} {labs} {dig} {own}OK {m} (by norm_num) PT "
-            f"(fun _ => rfl) PT_ok ns{tag} {DK}"
+            f"  node := {sound} E {own} {labs} {dig} {own}OK {m} (by norm_num) PT "
+            f"(fun _ => rfl) {rest}"
         ),
         f"  disj := disjB_pairwise _ {DK}",
         f"  dims := dims_tabF E {labs} digT{tag} {dig} {DK} {dig}OK",
@@ -2651,25 +2680,44 @@ def _listed_lines(tag: str, side: _NetSide, m: int) -> list[str]:
     ]
 
 
-def _phase_table(phases: Sequence[tuple[str, int]], m: int) -> list[str]:
-    """The numerators over ``m`` of the phase vectors of :func:`net_env`; empty when one is no
-    table over ``m``."""
-    out = ["/-- Numerators of the phase vectors. -/", "def PT : ℕ → List ℕ"]
-    for i, (body, order) in enumerate(phases):
+def _phase_table(phases: Sequence[tuple[str, int]], m: int) -> tuple[list[str], list[int]]:
+    """The numerators over ``m`` of the phase vectors of :func:`net_env` as one list, and the
+    indices of those that are no table over ``m``."""
+    rows, off = ["[]"], []
+    for i, (body, order) in enumerate(phases, 1):
         ts = body.removeprefix("((").removesuffix(" : List ℕ).getD v 0 : ℕ)")
-        if order != m or body != f"(({ts} : List ℕ).getD v 0 : ℕ)":
-            return []
-        out.append(f"  | {i + 1} => {ts}")
-    cases = "|".join(["_"] * (len(phases) + 1) + ["i"]) if phases else "i"
-    split = f"  rcases i with {cases} <;> rfl" if phases else "  rfl"
+        listed = order == m and body == f"(({ts} : List ℕ).getD v 0 : ℕ)"
+        rows.append(ts if listed else "[]")
+        if not listed:
+            off.append(i)
     return [
-        *out,
-        "  | _ => []",
+        "/-- Numerators of the phase vectors. -/",
+        f"def PTs : List (List ℕ) := [{', '.join(rows)}]",
         "",
-        f"theorem PT_ok (i v : ℕ) : E.phase i v = (((PT i).getD v 0 : ℕ) : ℝ) / ({m} : ℕ) := by",
-        split,
+        "/-- Numerators of the phase vector `i`. -/",
+        "def PT (i : ℕ) : List ℕ := PTs.getD i []",
         "",
+    ], off
+
+
+def _listed_phi(phases: Sequence[tuple[str, int]], m: int, off: Sequence[int]) -> list[str]:
+    """The phase vectors of :func:`net_env` read from ``PT``, those at ``off`` as written."""
+    rules = [f"  if i = {i} then fun v => {phases[i - 1][0]} / (({m} : ℕ) : ℝ) else" for i in off]
+    return [
+        "noncomputable def Φ (i : ℕ) : ℕ → ℝ :=",
+        *rules,
+        f"  fun v => (((PT i).getD v 0 : ℕ) : ℝ) / (({m} : ℕ) : ℝ)",
     ]
+
+
+def _table_fact(m: int, off: Sequence[int]) -> list[str]:
+    """``PT_ok``: the phase vectors of ``E`` but those at ``off`` are the rows of ``PT``."""
+    held = f" (h : i ∉ {list(off)})" if off else ""
+    steps = ", ".join("if_neg (fun e => h (by simp [e]))" for _ in off)
+    head = f"theorem PT_ok (i v : ℕ){held} : E.phase i v = (((PT i).getD v 0 : ℕ) : ℝ) / ({m} : ℕ)"
+    if not off:
+        return [f"{head} := rfl", ""]
+    return [f"{head} := by", "  show Φ i v = _", f"  rw [Φ, {steps}]", ""]
 
 
 LIST_CHUNK = 200
@@ -2709,6 +2757,10 @@ class NetBody:
     """The namespace whose phase vectors ``Φ`` the shared ``E`` takes, when not empty."""
     ph_tab: list[tuple[str, int]] = field(default_factory=list)
     """The phase vector bodies of ``phi``'s indices from 1, over their modulus."""
+    table: tuple[list[str], list[int]] | None = None
+    """The table ``PT`` of the phase vectors, when a side lists its nodes."""
+    large: bool = False
+    """Whether the diagrams' literals are read by ``DBridge.bridgeF``."""
 
 
 @dataclass
@@ -2982,8 +3034,9 @@ def net_body(
     ]:
         raise PathSumUnsupported("the boundary ports carry different dimensions")
     side_l.batch, side_r.batch = batch_l, batch_r
-    tab_l, d_l, pin_l = _batched("L", side_l, m)
-    tab_r, d_r, pin_r = _batched("R", side_r, m)
+    large = cong is not None and len(left.nodes) + len(right.nodes) >= CONG_NODES
+    tab_l, d_l, pin_l = _batched("L", side_l, m, large)
+    tab_r, d_r, pin_r = _batched("R", side_r, m, large)
     for side, raw, steps in ((side_l, raw_l, steps_l), (side_r, raw_r, steps_r)):
         if side.summed_at_once:
             side.steps = [".norm", *([f".perm {sorted(raw.path)}"] if raw.path else [])]
@@ -3031,9 +3084,19 @@ def net_body(
     c_l = f"({b_l} : ℂ) * ({c_l})" if side_l.summed_at_once else c_l
     c_r = f"({b_r} : ℂ) * ({c_r})" if side_r.summed_at_once else c_r
     turn_r = "" if parity is not None else f" * om {m} ^ {k_r}"
+    listed = large and bool(side_l.rows or side_r.rows)
+    table = _phase_table(phases, m) if listed else None
     lines = [
-        *_net_lines("L", side_l, m),
-        *_net_lines("R", side_r, m),
+        *(
+            _listed_lines("L", side_l, m, table[1])
+            if table and side_l.rows
+            else _net_lines("L", side_l, m)
+        ),
+        *(
+            _listed_lines("R", side_r, m, table[1])
+            if table and side_r.rows
+            else _net_lines("R", side_r, m)
+        ),
         *tab_l,
         *tab_r,
         f"def stepsL : List Step := [{', '.join(side_l.steps)}]",
@@ -3070,7 +3133,13 @@ def net_body(
         s_r,
         m,
         sides=((left, side_l, 1 << 16), (right, side_r, 1 << 17)),
+        table=table,
+        large=large,
     )
+
+
+CONG_NODES = 400
+"""The least nodes of a pair compared by congruences for its proof to list them (`NS`)."""
 
 
 _NODE = re.compile(r"⟨(\.\w+), \[([\d, ]*)\], \[([\d, ]*)\], (\d+), (\d+)⟩")
@@ -3412,23 +3481,26 @@ def net_env(
     m: int,
     coefs: Mapping[int, str] | None = None,
     tabs: Mapping[int, str] | None = None,
+    table: tuple[list[str], list[int]] | None = None,
 ) -> list[str]:
     """The shared environment ``E`` of network proofs: ``Δ k`` as ``dims``, the phase vectors,
     phase index 0 the zero vector over ``m``, each label's digit count, and at each index of
     ``coefs`` the coefficient vector ``C ex (Φ i v)``, times the product of ``A`` over the
-    indices ``tabs[i][v]`` at an index of ``tabs``, 1 elsewhere."""
+    indices ``tabs[i][v]`` at an index of ``tabs``, 1 elsewhere; with ``table``
+    (:func:`_phase_table`), the vectors read from it and ``PT_ok``."""
     tabs = tabs or {}
     phi = [
-        f"  | {i + 1} => fun v => {body} / (({m} : ℕ) : ℝ)" for i, (body, m) in enumerate(phases)
+        "noncomputable def Φ : ℕ → ℕ → ℝ",
+        *(f"  | {i} => fun v => {body} / (({o} : ℕ) : ℝ)" for i, (body, o) in enumerate(phases, 1)),
+        f"  | _ => fun v => ((([] : List ℕ).getD v 0 : ℕ) : ℝ) / (({m} : ℕ) : ℝ)",
     ]
     return [
         "/-- Dimension values by digit count. -/",
         f"def Δ (k : ℕ) : ℕ := {dims}",
         "",
+        *(table[0] if table else []),
         "/-- Phase vectors in turns. -/",
-        "noncomputable def Φ : ℕ → ℕ → ℝ",
-        *phi,
-        f"  | _ => fun v => ((([] : List ℕ).getD v 0 : ℕ) : ℝ) / (({m} : ℕ) : ℝ)",
+        *(_listed_phi(phases, m, table[1]) if table else phi),
         "",
         f"def labs : List (ℕ × ℕ) := {sorted(labs.items())}",
         "",
@@ -3453,6 +3525,7 @@ def net_env(
             else ["noncomputable def E : Env := { dimv := Δ, phase := Φ, labs := labs }"]
         ),
         "",
+        *(_table_fact(m, table[1]) if table else []),
     ]
 
 
@@ -4170,6 +4243,7 @@ def export_net(
     the final comparison; with ``diagrams``, then ``name_diagrams``, its ``DEqual`` over the
     engine's diagrams (:func:`diagram_lines`); raises :class:`PathSumUnsupported` outside that
     class or when the sums do not reduce to one canonical form."""
+    from archytaszx.semantics.lean_literals import table_defs
     from archytaszx.semantics.pathsum_congruence import common_forms
 
     cuccaro = export_cuccaro(left, right, name, diagrams)
@@ -4197,6 +4271,8 @@ def export_net(
         "import ArchytasZX.PathSumNetW",
         *(["import ArchytasZX.PathSumSupport"] if support else []),
         *(["import ArchytasZX.PathSumCong"] if congruences else []),
+        *(["import ArchytasZX.PathSumNodes", "import ArchytasZX.Lit"] if body.table else []),
+        *(["import ArchytasZX.BridgeRead"] if body.large else []),
         "",
         "/-!",
         f"# Path-sum proof `{name}` over the networks",
@@ -4212,13 +4288,16 @@ def export_net(
         "",
         *NET_OPTIONS,
         "",
-        *net_env(phases, body.labs, "2 ^ k", body.m, coefs),
+        *(["set_option Elab.async false", "set_option linter.all false", ""] if body.large else []),
+        *net_env(phases, body.labs, "2 ^ k", body.m, coefs, table=body.table),
         *body.lines,
-        *(diagram_lines(body, name) if diagrams else []),
+        *(diagram_lines(body, name, reads=body.large) if diagrams else []),
         f"end {ns}",
         "",
     ]
     text = "\n".join(lines)
+    if body.table:
+        text = table_defs(text)
     if any(r.amps for r in pss) and len(text) > TRIANGLE_CHARS:
         raise PathSumUnsupported("the proof over triangles is above TRIANGLE_CHARS")
     if len(text) > SIGN_CHARS and any(r.amps and _signed(r) for r in pss):

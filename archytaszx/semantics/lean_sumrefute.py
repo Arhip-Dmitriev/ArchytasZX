@@ -304,10 +304,9 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
     lam = sp.Rational(scale.numerator, scale.denominator)
     at = {i: sum((v in ones) << j for j, v in enumerate(net_l.dig[i])) for i in ports}
     bnd, set_ones = list(range(net_l.bnd_vars)), sorted(ones)
-    listed: list[str] = []
+    listed: tuple[list[str], list[int]] | None = None
     if large and net_l.rows and net_r.rows:
         listed = lp._phase_table(phases, m)
-    net_lines = lp._listed_lines if listed else lp._net_lines
     lines = [
         "/-- The boundary assignment where the diagrams differ. -/",
         (
@@ -357,7 +356,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             start, fixed, used = lp._stated(f"fixed{tag}", fixed)
         scale_text = f"({sc.text(side.factor)}) * {const}"
         lines += [
-            *net_lines(tag, net, m),
+            *(lp._listed_lines(tag, net, m, listed[1]) if listed else lp._net_lines(tag, net, m)),
             *table,
             *pinned,
             f"def steps{tag} : List Step := [{', '.join(net.steps)}]",
@@ -459,8 +458,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             "set_option Elab.async false",
             "set_option linter.all false",
             "",
-            *lp.net_env(phases, body.labs, "2 ^ k", m, coefs),
-            *listed,
+            *lp.net_env(phases, body.labs, "2 ^ k", m, coefs, table=listed),
             *lines,
             "set_option maxHeartbeats 0 in",
             "/-- The two networks are not equal: they differ at `σ0`. -/",

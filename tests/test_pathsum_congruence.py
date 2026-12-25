@@ -22,6 +22,8 @@ import pytest
 
 from archytaszx.algebra import pathsum as ps
 from archytaszx.algebra.pathsum import Cyclo, PathSum, PhasePoly, canonical, reduce
+from archytaszx.semantics import kernel as K
+from archytaszx.semantics import lean_pathsum
 from archytaszx.semantics import pathsum_congruence as pc
 from archytaszx.semantics.decide import EqualityVerdict, decide_general
 from archytaszx.semantics.lean_pathsum import export_net
@@ -201,6 +203,25 @@ def test_decide_proves_the_draper_pair_by_congruences() -> None:
     text = export_net(left, right)
     assert "apply finalC_sound 512" in text
     assert "dyadicB" not in text
+
+
+@pytest.mark.parametrize(("longest", "ruled"), [(1 << 20, 0), (1 << 8, 1)])
+def test_a_large_congruence_proof_lists_its_nodes(
+    longest: int, ruled: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lean_pathsum, "DENSE_MAX", longest)
+    left, right = stages.diagrams(subject.script(DRAPER, 9, 2).text)
+    text = export_net(left, right, diagrams=True)
+    assert text.count("NS.node") == 2 and "⟨.B, " in text and "⟨.S, " in text
+    assert text.count("theorem ndL") == 0 and text.count("theorem ndR") == 2 * ruled
+    assert text.count("nodes_sound_off") == 2 * ruled
+    assert K.diagram_level(text)
+
+
+def test_a_small_congruence_proof_has_one_theorem_per_node() -> None:
+    left, right = stages.diagrams(subject.script(DRAPER, 4, 2).text)
+    text = export_net(left, right)
+    assert "finalC_sound" in text and "NS.node" not in text and "theorem ndL0" in text
 
 
 @pytest.mark.parametrize("n", [3, 4])
