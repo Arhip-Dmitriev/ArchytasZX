@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 import weakref
+from bisect import bisect_left
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -1238,10 +1239,18 @@ class PathSum:
 
 class _Indexed(dict[Mono, Fraction]):
     """Phase terms with each variable's monomials in term order, a version per variable bumped
-    by every change to its terms, and the live occurrence views copied on write."""
+    by every change to its terms, and the live occurrence views copied on write; ``absent``
+    holds the variables whose last monomial went, ``inner`` and ``outer`` those outside
+    ``boundary`` with every coefficient 1/2, without and with a boundary variable beside them,
+    as of the last :meth:`halves`."""
 
-    def __init__(self, terms: Mapping[Mono, Fraction]) -> None:
+    def __init__(self, terms: Mapping[Mono, Fraction], boundary: Iterable[int] = ()) -> None:
         super().__init__()
+        self.boundary = frozenset(boundary)
+        self.absent: set[int] = set()
+        self.changed: set[int] = set()
+        self.inner: list[int] = []
+        self.outer: list[int] = []
         self.index: dict[int, dict[Mono, None]] = {}
         self.version: dict[int, int] = {}
         self.views: weakref.WeakSet[_OccView] = weakref.WeakSet()
@@ -1267,15 +1276,43 @@ class _Indexed(dict[Mono, Fraction]):
         for view in self.views:
             view.freeze(key)
         version = self.version
+        self.changed.update(key)
         for v in key:
             version[v] = version.get(v, 0) + 1
             if fresh:
                 self.index.setdefault(v, {})[key] = None
+                self.absent.discard(v)
             elif gone:
                 monos = self.index[v]
                 del monos[key]
                 if not monos:
                     del self.index[v]
+                    self.absent.add(v)
+
+    def halves(self) -> tuple[list[int], list[int]]:
+        """``inner`` and ``outer`` in ascending order, the variables of ``changed`` sorted in
+        again."""
+        changed = self.changed - self.boundary
+        self.changed = set()
+        if len(changed) << 4 > len(self.inner) + len(self.outer):
+            self.inner = [v for v in self.inner if v not in changed]
+            self.outer = [v for v in self.outer if v not in changed]
+        else:
+            for v in changed:
+                for held in (self.inner, self.outer):
+                    at = bisect_left(held, v)
+                    if at < len(held) and held[at] == v:
+                        del held[at]
+        found: tuple[list[int], list[int]] = ([], [])
+        half = Fraction(1, 2)
+        for v in changed:
+            monos = self.index.get(v)
+            if monos and all(dict.__getitem__(self, m) == half for m in monos):
+                found[any(not self.boundary.isdisjoint(m) for m in monos)].append(v)
+        for held, new in zip((self.inner, self.outer), found, strict=True):
+            held += new
+            held.sort()
+        return self.inner, self.outer
 
     def __setitem__(self, key: Mono, value: Fraction) -> None:
         old = dict.get(self, key)
@@ -1416,12 +1453,29 @@ def _restore(phase: PhasePoly, saved: dict[Mono, Fraction]) -> None:
         phase.terms = saved
 
 
+def _listed(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> bool:
+    """Whether ``occ`` shows the terms and path of ``ps`` as they are and its terms know the
+    boundary, so :attr:`_Indexed.absent` and :meth:`_Indexed.halves` can be read."""
+    return (
+        isinstance(occ, _OccView)
+        and not occ.frozen
+        and occ.path is not None
+        and len(occ.path) == len(ps.path)
+        and occ.terms is ps.phase.terms
+        and occ.terms.boundary == frozenset(ps.boundary)
+    )
+
+
 def _try_elim(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> bool:
-    if isinstance(occ, _OccView) and not occ.frozen:
+    if _listed(ps, occ):
+        assert isinstance(occ, _OccView)
+        free = occ.terms.absent & ps.path
+        candidates: Iterable[int] = (min(free),) if free else ()
+    elif isinstance(occ, _OccView) and not occ.frozen:
         free = ps.path.difference(occ.terms.index)
         if occ.path is not None:
             free |= ps.path - occ.path
-        candidates: Iterable[int] = (min(free),) if free else ()
+        candidates = (min(free),) if free else ()
     else:
         candidates = sorted(ps.path)
     for y in candidates:
@@ -1478,7 +1532,16 @@ def _hh_choice(
     lowest y with a pivot, its lowest pivot; else None."""
     path = ps.path
     found: list[tuple[int, F2Poly]] = []
-    for y in sorted(path):
+    rest: list[int] = []
+    order: Iterable[int]
+    if _listed(ps, occ):
+        assert isinstance(occ, _OccView)
+        inner, outer = occ.terms.halves()
+        order = (y for y in inner if y in path)
+        rest = [y for y in outer if y in path]
+    else:
+        order = sorted(path)
+    for y in order:
         q = _quotient(occ, y)
         if q is None:
             continue
@@ -1494,6 +1557,9 @@ def _hh_choice(
                 value = frozenset(q - {frozenset({z})})
                 if _pivot_cost(y, z, value, occ) <= PIVOT_COST:
                     return y, z, value
+    if rest:
+        found += [(y, q) for y in rest if (q := _quotient(occ, y)) is not None]
+        found.sort(key=lambda item: item[0])
     for y, q in found:
         pivot = _pivot(q, path, y)
         if pivot is not None:
@@ -1808,6 +1874,8 @@ def _try_dyadic(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> 
         half = Fraction(1, 2)
         for f, b in zip(fresh, bits, strict=True):
             ps.path.add(f)
+            if isinstance(ps.phase.terms, _Indexed):
+                ps.phase.terms.absent.add(f)
             for m in b:
                 ps.phase.add(m | {f}, half)
         ps.trace.append(Step("dyadic", y, None, None, tuple(digits), fresh, tuple(bits), poly))
@@ -2400,7 +2468,8 @@ def _reduce(ps: PathSum, held: bool, gated: bool = False, limit: float = math.in
     [Average] on a context, with ``gated`` _try_gate in place of [HHnl], whose values have at
     most ``limit`` monomials."""
     out = ps.copy()
-    out.phase.terms = _Indexed(out.phase.terms)
+    out.phase.terms = terms = _Indexed(out.phase.terms, out.boundary)
+    terms.absent = out.path.difference(terms.index)
     _fold_amps(out)
     try:
         _reduce_loop(out, held, gated, limit)
@@ -2418,6 +2487,8 @@ def _reduce_loop(out: PathSum, held: bool, gated: bool, limit: float) -> None:
     while out.path and not out.is_zero:
         if most is not None and len(out.phase.terms) > most:
             raise PathSumUnsupported(f"over {most} phase terms in reduction")
+        if isinstance(out.phase.terms, _Indexed):
+            out.phase.terms.absent &= out.path
         if out.amps or carried:
             carried = True
             if gated and sum(len(f) for _a, f in out.amps) > GATE_MONOS:
