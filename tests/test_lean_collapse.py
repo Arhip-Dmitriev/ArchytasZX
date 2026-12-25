@@ -22,9 +22,11 @@ import pytest
 
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_diagram
+from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_collapse as C
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics import lean_sym as S
+from archytaszx.semantics.decide import decide_equal
 
 PHASE = " phase {1: 1/3, 2: 1/9}"
 NAMES = ("grid", "qubit_grid", "phase", "more_left", "more_right")
@@ -141,6 +143,37 @@ def test_packed_entries_read_back() -> None:
     entries = {0: 5, 3: 7, 9: 1}
     table = C.packed(3, entries)
     assert [table >> 3 * i & 7 for i in range(10)] == [entries.get(i, 0) for i in range(10)]
+
+
+def _chain(name: str) -> K.Theorem:
+    """The rewrite chain of a pair."""
+    left, right = _pairs()[name]
+    out = K.from_decision(decide_equal(left, right, samples=[], use_symbolic=False), left, right)
+    assert isinstance(out, K.Theorem) and out.inference.kind == "trans"
+    return out
+
+
+def test_a_long_chain_takes_the_collapse(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At CHAIN_STEPS the export is the forced-sum proof, below it the chain."""
+    monkeypatch.undo()
+    chain = _chain("qubit_grid")
+    monkeypatch.setattr(K, "CHAIN_STEPS", chain.size())
+    assert "equal_collapse" in K.lean(chain)
+    monkeypatch.setattr(K, "CHAIN_STEPS", chain.size() + 1)
+    assert "equal_collapse" not in K.lean(chain)
+
+
+def test_a_long_chain_without_a_collapse_keeps_its_proof(monkeypatch: pytest.MonkeyPatch) -> None:
+    chain = _chain("phase")
+    monkeypatch.setattr(K, "CHAIN_STEPS", 10**9)
+    kept = K.lean(chain)
+    monkeypatch.setattr(K, "CHAIN_STEPS", 1)
+
+    def refuse(*_: object) -> str:
+        raise L.NetUnsupported("none")
+
+    monkeypatch.setattr(S, "export_forced", refuse)
+    assert K.lean(chain) == kept
 
 
 def test_small_pairs_keep_their_route(monkeypatch: pytest.MonkeyPatch) -> None:

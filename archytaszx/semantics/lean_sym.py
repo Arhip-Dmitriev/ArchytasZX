@@ -5783,9 +5783,9 @@ class _SymExport:
         self.q = ([(p[0], p[1], p[2][1], p[2][0]) for p in plans], (s0, s1))
         return True
 
-    def collapse_plan(self) -> bool:
-        """Whether ``ArchytasZX.Collapse`` proves the pair, for a pair of at least
-        :data:`COLLAPSE_NODES` nodes over one concrete dimension: every summed label forced and
+    def collapse_plan(self, least: int | None = None) -> bool:
+        """Whether ``ArchytasZX.Collapse`` proves the pair, for a pair of at least ``least``
+        (:data:`COLLAPSE_NODES`) nodes over one concrete dimension: every summed label forced and
         equal factors; the readings, the edges' matching, the zero phase's index and the power
         of the dimension between the scalars in ``self.forced``."""
         from archytaszx.semantics import lean_collapse as C
@@ -5795,7 +5795,8 @@ class _SymExport:
             return False
         if out.sc.opaques or len(self.dt) != 1 or self.dt[0][1] or any(out.labs.values()):
             return False
-        if len(self.a.net.nodes) + len(self.b.net.nodes) < COLLAPSE_NODES:
+        nodes = len(self.a.net.nodes) + len(self.b.net.nodes)
+        if nodes < (COLLAPSE_NODES if least is None else least):
             return False
         zero = [
             i
@@ -9004,9 +9005,10 @@ def export_symbolic(
 @same_boundary(NetUnsupported)
 def export_forced(left: Diagram, right: Diagram, name: str = "main") -> str:
     """Lean 4 source proving ``left = right`` over one concrete dimension by
-    :meth:`_SymExport.collapse_plan`; :class:`NetUnsupported` when it does not apply."""
+    :meth:`_SymExport.collapse_plan` at any node count; :class:`NetUnsupported` when it does
+    not apply."""
     ex = _SymExport(left, right, None, {})
-    if not ex.collapse_plan():
+    if not ex.collapse_plan(1):
         raise NetUnsupported("a summed label is free or the factors differ")
     return batched(ex.source(name))
 

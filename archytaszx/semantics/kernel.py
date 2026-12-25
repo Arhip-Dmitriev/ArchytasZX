@@ -2814,6 +2814,11 @@ def _lean(
     if theorem.domain:
         return _lean_restricted(theorem, name, describe, semantic)
     if semantic and not guards:
+        if _long_chain(theorem):
+            try:
+                return lean_sym.export_forced(theorem.lhs, theorem.rhs, name)
+            except (lean_net.NetUnsupported, ScalarUnsupported, ValueError):
+                pass
         source: str | None = None
         try:
             source = lean_net.export(theorem, name, describe)
@@ -3075,6 +3080,19 @@ def diagram_level(source: str) -> bool:
     end = source.find(":=", starts[-1])
     stmt = source[starts[-1] : end if end >= 0 else None]
     return re.search(r"\bDEqual\w*\b|\bSame\b", stmt) is not None
+
+
+CHAIN_STEPS = 12
+"""The fewest inferences of a chain proof written as one forced-sum check
+(lean_sym.export_forced) when that applies."""
+
+
+def _long_chain(theorem: Theorem) -> bool:
+    """Whether ``theorem`` is a chain of :data:`CHAIN_STEPS` or more over a concrete pair."""
+    x, y = theorem.lhs, theorem.rhs
+    if theorem.inference.kind != "trans" or theorem.assumptions or theorem.variables:
+        return False
+    return not x.bang_boxes and not y.bang_boxes and theorem.size() >= CHAIN_STEPS
 
 
 def _cucc_net(x: Diagram, y: Diagram, name: str = "main") -> str | None:
