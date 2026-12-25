@@ -476,6 +476,9 @@ theorem eq_of_exp_turn (m : ℤ) {z w a b : ℂ} (hz : z = Complex.exp a) (hw : 
   rw [hz, hw, h]
   exact Complex.exp_eq_exp_iff_exists_int.2 ⟨m, rfl⟩
 
+/-- Closes `z ≠ 0` for a name or a sum of names, by the hypotheses on the names. -/
+macro "no_zero" : tactic => `(tactic| first | assumption | (norm_cast; omega))
+
 /-- Closes the reading of a scalar that is a product of powers of `d` and roots of one, by its
 exponents, which `eq` compares; `h : 0 < d`. -/
 macro "scal_by " eq:term:max : tactic => `(tactic| (
@@ -509,7 +512,9 @@ macro "scal_by " eq:term:max : tactic => `(tactic| (
        all_goals try simp only [map_mul, map_div₀, map_neg, map_zero, map_one, map_add, map_sub,
          map_natCast, map_ofNat, Complex.conj_I, Complex.conj_ofReal]
        all_goals try push_cast
-       all_goals ring)))
+       all_goals first
+         | ring1
+         | (field_simp (disch := no_zero) <;> ring1))))
 
 /-- `scal_by` for equal exponents. -/
 macro "scal_at" : tactic => `(tactic| scal_by eq_of_exp)
@@ -582,8 +587,8 @@ partial def genSizes (ps : List (ℕ × ℕ)) : List Tok → List (List Ex)
     let args := match r with
       | .w _ 0 _ :: .p 45 :: .p 62 :: .w _ 0 _ :: .p 44 :: r => r
       | r => r
-    if kinds.contains k then match wholeE false ps args with
-      | some ((a, _), .p 44 :: r') => match wholeE false ps r' with
+    if kinds.contains k then match wholeE [] false ps args with
+      | some ((a, _), .p 44 :: r') => match wholeE [] false ps r' with
         | some ((b, _), _) => [a, b] :: genSizes ps r
         | none => [a] :: genSizes ps r
       | some ((a, _), _) => [a] :: genSizes ps r
@@ -595,7 +600,7 @@ partial def genSizes (ps : List (ℕ × ℕ)) : List Tok → List (List Ex)
 /-- The count written in a `repeat` line. -/
 def repSize (ps : List (ℕ × ℕ)) : List Tok → Option Ex
   | .w c _ _ :: r => if c = code ['r', 'e', 'p', 'e', 'a', 't'] then
-      (wholeE true ps r).map (·.1.1) else none
+      (wholeE [] true ps r).map (·.1.1) else none
   | _ => none
 
 syntax symName := ident " := " num
@@ -739,13 +744,45 @@ elab "size_pairs" : tactic => Tactic.liftMetaTactic fun g => do
   g.assign h
   return gs
 
+theorem split_mul {c a b : ℕ} (h : c = a * b) (x : ℕ) : c ^ x = a ^ x * b ^ x := by
+  rw [h, mul_pow]
+
+theorem split_pow {c p a : ℕ} (h : c = p ^ a) (x : ℕ) : c ^ x = p ^ (a * x) := by
+  rw [h, pow_mul]
+
+/-- `c ^ x` for a number `c` that is no prime as powers of its primes. -/
+simproc_decl prime_base ((_ : ℕ) ^ (_ : ℕ)) := fun e => do
+  let (``HPow.hPow, #[_, _, _, _, b, x]) := e.getAppFnArgs | return .continue
+  let some c ← getNatValue? b | return .continue
+  if c < 2 || (← getNatValue? x).isSome then return .continue
+  let p := c.minFac
+  let mut a := 0
+  let mut r := c
+  while r % p == 0 do
+    a := a + 1
+    r := r / p
+  if a == 1 && r == 1 then return .continue
+  let rflOf (t : Expr) : MetaM Expr := do mkExpectedTypeHint (← mkEqRefl b) (← mkEq b t)
+  let pr ← if r == 1 then
+      mkAppM ``split_pow #[← rflOf (← mkAppM ``HPow.hPow #[mkNatLit p, mkNatLit a]), x]
+    else
+      mkAppM ``split_mul #[← rflOf (← mkAppM ``HMul.hMul #[mkNatLit (p ^ a), mkNatLit r]), x]
+  let some (_, _, t) := (← instantiateMVars (← inferType pr)).eq? | return .continue
+  return .visit { expr := t, proof? := some pr }
+
+/-- Closes an equation of sums of products of powers, by the powers of the primes. -/
+macro "size_ring" : tactic => `(tactic| first
+  | ring1
+  | (simp only [prime_base, mul_pow, ← pow_mul] <;> ring1)
+  | omega)
+
 /-- The reading in the text's sizes is that in the proof's, `ls` unfolding the diagram's sizes. -/
 macro "text_sizes " "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   size_pairs
   all_goals first
     | rfl
     | (simp only [$ls,*]; done)
-    | (simp only [$ls,*]; ring1)
-    | (simp only [$ls,*]; omega)))
+    | (simp only [$ls,*]; size_ring)
+    | size_ring))
 
 end ArchytasZX.Read

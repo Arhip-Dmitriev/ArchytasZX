@@ -25,14 +25,16 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Any
 
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics.lean_meet import WIRE_NODES
 from archytaszx.semantics.lean_net import _KINDS, OWN_NAME, parameter_name
-from archytaszx.semantics.lean_read import unread, used_in
+from archytaszx.semantics.lean_read import TOO_LARGE, unread, used_in
 from archytaszx.semantics.lean_text_open import (
     MOST,
+    SMALL,
     Open,
     bound,
     closing,
@@ -40,7 +42,8 @@ from archytaszx.semantics.lean_text_open import (
     side,
     used_names,
 )
-from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic
+from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic, phase_sums
+from archytaszx.semantics.lean_text_size import missing_size
 
 READ_MOST = 6_000
 """The most characters of a text read character by character when it can go in pieces."""
@@ -232,6 +235,18 @@ def _quote(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
+def _listed(items: str) -> list[str]:
+    """``items`` split at top-level commas."""
+    out, depth = [""], 0
+    for c in items:
+        depth += (c in "([⟨{") - (c in ")]⟩}")
+        if c == "," and depth == 0:
+            out.append("")
+        else:
+            out[-1] += c
+    return [x.strip() for x in out if x.strip()]
+
+
 def _split_binders(text: str) -> tuple[list[tuple[list[str], str]], str]:
     """The leading groups ``(x y : T)`` of ``text`` as names and type, and what follows them."""
     groups: list[tuple[list[str], str]] = []
@@ -271,7 +286,10 @@ def _own_sizes(stated: str) -> None:
     parts = _args(stated)
     env = parts[(parts[:1] == ["¬"]) + 1] if len(parts) > 2 else ""
     if re.search(r"[-+*/^]", env):
-        raise TextUnread("the proof is over the restricted sizes only")
+        env = re.sub(r"\((\d+) : ℕ\)", r"\1", env)
+        made = [x for m in re.findall(r"\[([^][]*)\]", env) for x in _listed(m)]
+        made = [x.strip("()") if x.count("(") == 1 else x for x in made if re.search(r"[-+*/^]", x)]
+        raise TextUnread(f"the proof is over a number made from others, {', '.join(made) or env}")
 
 
 def _substituted(text: str, values: Mapping[str, str]) -> str:
@@ -302,6 +320,8 @@ def _at_values(
         given, rest = given + more, rest.removeprefix(",").strip()
     kinds = {x: kind for names, kind in given for x in names}
     counts = [x for x, kind in kinds.items() if kind == "ℕ"]
+    if own := [x for x in counts if x not in spelt and OWN_NAME.fullmatch(x)]:
+        raise TextUnread(f"the exporter keeps the name {', '.join(own)} for its own variables")
     if other := [x for x in counts if x not in spelt]:
         raise TextUnread(f"the proof is over {', '.join(other)}, which the texts do not declare")
     if numbers := [x for x, kind in kinds.items() if kind in ("ℝ", "ℂ")]:
@@ -1035,6 +1055,9 @@ def _open_values(
         raise TextUnread(f"the proof is at {x} = {point[x]}, the texts at {x} = {at}")
     point = {**{x: known[x] for x in free if x in known}, **point}
     if missing := [x for x in free if x not in point]:
+        if not point:
+            unsaid = ", ".join(sorted(set(missing)))
+            raise TextUnread(f"the proof does not speak of {unsaid}, which a text leaves open")
         raise TextUnread(f"the proof gives no value of {', '.join(sorted(set(missing)))}")
     return tuple((x, point[x]) for x in dict.fromkeys(free))
 
@@ -1141,6 +1164,8 @@ def with_text(
     modules = ["ReadPage"]
     for i, text in enumerate(texts):
         _covered(text, dict(at.point))
+        if not held[i]:
+            _phase_sums(text, ending.scalars[i], dict(at.point))
         read = parse_dsl(text)
         name, _, form = _args(_bare(ending.diagrams[i]))[0].partition(".")
         raw = _raw(source[ending.start :], name)
@@ -1187,7 +1212,10 @@ def with_text(
         if re.search(rf"\b{x}\b", " ".join(ending.scalars))
     ]
     opened = f"simp only [{', '.join(named)}]; " if named else ""
-    scal = [f"{opened if any(x in s for x in named) else ''}scal_any" for s in ending.scalars]
+    scal = [
+        f"{opened if any(x in s for x in named) else ''}{_fixed_tactic(text)}"
+        for text, s in zip(texts, ending.scalars, strict=True)
+    ]
     out.append(
         last.format(
             proof=proof,
@@ -1239,10 +1267,13 @@ def _open(
     out = [_HEAD]
     _unsaid(texts, free.names)
     _named(texts, free.names)
+    free = _with_numbers(free, texts)
+    proved = _proof_sizes(source, ending)
     for i, text in enumerate(texts):
         _sizes_covered(text)
         for values in (dict(zip(free.names, free.numbers, strict=True)), free.least):
             _covered(text, values, free.positive)
+        _sizes_proved(text, values, free, proved)
         if "weight" in text:
             raise TextUnread("weights in a text with open names")
         read = parse_dsl(text)
@@ -1280,6 +1311,50 @@ def _open(
     return _imported(f"{body}\n{''.join(out)}{end}\n", "ArchytasZX.ReadSym")
 
 
+_TREE = {"+": "add", "*": "mul", "^": "pow", "-": "sub", "var": "name", "/": "div"}
+
+
+def _as_tree(e: Any) -> Any:
+    return (
+        tuple(_as_tree(x) for x in (_TREE.get(e[0], e[0]), *e[1:])) if isinstance(e, tuple) else e
+    )
+
+
+def _proof_sizes(source: str, ending: _Ending) -> list[str]:
+    """The sizes and counts of the environment of ``ending`` as Lean terms over its variables."""
+    head = _args(_bare(ending.env))
+    counts: list[str] = []
+    if head[0].endswith(".env"):
+        listed = re.search(r"\[(.*)\]", _bare(head[1]))
+        counts = _listed(listed[1]) if listed else []
+        head = _args(_bare(head[0][: -len(".env")]))
+    mark = "\ndef Δ "
+    at = source.find(mark, ending.start)
+    at = source.rfind(mark, 0, ending.start) if at < 0 else at
+    if at < 0:
+        raise TextUnread("no table of sizes")
+    stop = source.index("\n\n", source.index("\n  | _ =>", at))
+    first, _, rest = source[at:stop].partition("\n  |")
+    names = re.findall(r"\((\w+) : ℕ\)", first)
+    values = dict(zip(names, head[1:], strict=False))
+    rows = [row.partition("=>")[2].strip() for row in rest.split("\n  |")]
+    sizes = [re.sub(r"\b[A-Za-z_]\w*\b", lambda m: values.get(m[0], m[0]), row) for row in rows]
+    return [*sizes, *counts, *(f"({a}) ^ ({b})" for a in sizes for b in counts)]
+
+
+def _sizes_proved(text: str, values: Mapping[str, int], free: Open, proved: Sequence[str]) -> None:
+    """TextUnread for a size of ``text`` that ``text_sizes`` does not find among ``proved``."""
+    said: list[Any] = []
+    unread(text, values, free.positive, said)
+    names = dict(zip(free.bound, free.names, strict=True))
+    try:
+        missing = missing_size([_as_tree(e) for e in said], proved, names)
+    except Uncovered as exc:
+        raise TextUnread(f"a size of the text: {exc}") from exc
+    if missing:
+        raise TextUnread("a size of the text is not written as the proof writes it")
+
+
 def _sizes_covered(text: str) -> None:
     """TextUnread for a size with a power in an exponent."""
     for row in _statements(text):
@@ -1293,9 +1368,20 @@ def _own_values(text: str) -> dict[str, str]:
     return dict(m for row in rows for m in re.findall(r"(\w+)\s*=\s*(\d+)", row))
 
 
-def _scalar_tactic(text: str, scalar: str, free: Open, doubled: bool) -> str:
-    """The tactic that proves ``text``'s scalar to be ``scalar``; TextUnread without one."""
-    own = _own_values(text)
+def _with_numbers(free: Open, texts: Sequence[str]) -> Open:
+    """``free`` with numbers at which the powers of ``texts`` can be computed."""
+    written = {int(x) for text in texts for x in re.findall(r"\d+", text)}
+    small = [n for n in SMALL if n not in written][: len(free.names)]
+    for text in texts:
+        why = unread(text, dict(zip(free.names, free.numbers, strict=True)), free.positive)
+        if TOO_LARGE in (why or ""):
+            return replace(free, numbers=tuple(small))
+    return free
+
+
+def _said_scalars(text: str, values: Mapping[str, str]) -> list[tuple[str, str]]:
+    """The scalars of ``text`` with their counts, at ``values`` and at its own values."""
+    own = {**values, **_own_values(text)}
 
     def put(value: str) -> str:
         return re.sub(r"\b[A-Za-z_]\w*\b", lambda m: own.get(m[0], m[0]), value.strip())
@@ -1310,6 +1396,30 @@ def _scalar_tactic(text: str, scalar: str, free: Open, doubled: bool) -> str:
             if m[1] not in counts:
                 raise TextUnread(f"no repeated part {m[1]} before its scalar")
             scalars.append((put(m[2]), counts[m[1]]))
+    return scalars
+
+
+def _fixed_tactic(text: str) -> str:
+    """The tactic for the scalar of ``text`` at fixed sizes."""
+    scalars = " ".join(row for row in _statements(text) if "scalar" in row)
+    if re.search(r"\bexp\(.*\)\s*\^", scalars):
+        return "first | (scal_power; done) | scal_any"
+    return "scal_any"
+
+
+def _phase_sums(text: str, scalar: str, point: Mapping[str, int]) -> None:
+    """TextUnread when ``scal_any`` does not prove a sum of phases in ``text``, its open names at
+    ``point``, to be ``scalar``."""
+    scalars = _said_scalars(text, {x: str(v) for x, v in point.items()})
+    try:
+        phase_sums(scalars, scalar)
+    except Uncovered as exc:
+        raise TextUnread(f"the scalar {' * '.join(x for x, _ in scalars)}: {exc}") from exc
+
+
+def _scalar_tactic(text: str, scalar: str, free: Open, doubled: bool) -> str:
+    """The tactic that proves ``text``'s scalar to be ``scalar``; TextUnread without one."""
+    scalars = _said_scalars(text, {})
     names = dict(zip(free.bound, free.names, strict=True))
     try:
         return closing_tactic(scalars, scalar, names, free.positive, doubled)

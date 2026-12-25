@@ -176,7 +176,7 @@ macro "turn_eq" : tactic => `(tactic| (
 macro "scal_turn" : tactic => `(tactic| (
   simp only [totL, Ex.val_num, Ex.val_pi, Ex.val_I, Ex.val_sqrt, Ex.val_exp, Ex.val_neg, Ex.val_add,
     Ex.val_sub, Ex.val_mul, Ex.val_div, Ex.val_pow, List.map, List.prod_cons, List.prod_nil,
-    Nat.cast_one]
+    Complex.cpow_natCast, Nat.cast_one]
   turn_eq))
 
 /-! ## Phases as powers of roots of one -/
@@ -244,19 +244,55 @@ elab "phases_low" : tactic => withMainContext do
     let y ← Term.exprToSyntax e
     evalTactic (← `(tactic| rw [show $y = $r by turn_eq]))
 
+/-- Roots of products of two small primes. -/
+theorem rt_products : rt 6 = rt 2 * rt 3 ∧ rt 10 = rt 2 * rt 5 ∧ rt 14 = rt 2 * rt 7 ∧
+    rt 15 = rt 3 * rt 5 := ⟨rt_prod _ _ _ rfl, rt_prod _ _ _ rfl, rt_prod _ _ _ rfl, rt_prod _ _ _ rfl⟩
+
 /-- Closes an equation of sums of numbers times phases. -/
 macro "root_eq" : tactic => `(tactic| (
   phases_low
   refine eq_tot ?_
-  scal
-  done))
+  first
+    | (scal; done)
+    | (simp only [rt_products]; scal; done)))
 
 /-- Closes the reading of a scalar with phases in sums. -/
 macro "scal_roots" : tactic => `(tactic| (
   simp only [totL, Ex.val_num, Ex.val_pi, Ex.val_I, Ex.val_sqrt, Ex.val_exp, Ex.val_neg, Ex.val_add,
     Ex.val_sub, Ex.val_mul, Ex.val_div, Ex.val_pow, List.map, List.prod_cons, List.prod_nil,
-    Nat.cast_one]
+    Complex.cpow_natCast, Nat.cast_one]
   root_eq))
+
+open Lean Elab Tactic Meta in
+/-- Writes each phase as a power of one `om n`, below half a turn, or its negative. -/
+elab "phases_one" : tactic => withMainContext do
+  let t ← instantiateMVars (← getMainTarget)
+  let (_, ps) ← (phasesIn t).run #[]
+  let n : ℕ := ps.foldl (fun (n : ℕ) (p : Expr × Rat) => Nat.lcm n (p.2 / 2).den) 2
+  let m := n / 2
+  let nq := Syntax.mkNumLit (toString n)
+  for (e, q) in ps do
+    let k : ℕ := ((q / 2 * (n : Rat)).num % (n : ℤ)).toNat
+    let kq := Syntax.mkNumLit (toString (k % m))
+    let r : Term ← if k % m == 0 then `((1 : ℂ)) else if k % m == 1 then `(om $nq) else `(om $nq ^ $kq)
+    let r : Term ← if k < m then pure r else `(-$r)
+    let x ← Term.elabTermEnsuringType r (Lean.mkConst ``Complex)
+    Term.synthesizeSyntheticMVarsNoPostponing
+    if ← withReducible (isDefEq (← instantiateMVars x) e) then continue
+    let y ← Term.exprToSyntax e
+    evalTactic (← `(tactic| rw [show $y = $r by turn_eq]))
+
+/-- Closes the reading of a scalar with phases in products of sums. -/
+macro "scal_power" : tactic => `(tactic| (
+  simp only [totL, Ex.val_num, Ex.val_pi, Ex.val_I, Ex.val_sqrt, Ex.val_exp, Ex.val_neg, Ex.val_add,
+    Ex.val_sub, Ex.val_mul, Ex.val_div, Ex.val_pow, List.map, List.prod_cons, List.prod_nil,
+    Complex.cpow_natCast, Nat.cast_one]
+  phases_one
+  try ring_nf
+  all_goals phases_one
+  all_goals first
+    | ring1
+    | roots))
 
 /-- Roots of the small squares. -/
 theorem rt_square : rt 4 = 2 ∧ rt 9 = 3 ∧ rt 16 = 4 ∧ rt 25 = 5 ∧ rt 36 = 6 ∧ rt 49 = 7 ∧ rt 64 = 8 ∧
@@ -264,10 +300,6 @@ theorem rt_square : rt 4 = 2 ∧ rt 9 = 3 ∧ rt 16 = 4 ∧ rt 25 = 5 ∧ rt 36 
   have h (x k : ℕ) (e : x = k ^ 2 * 1) : rt x = k := by rw [rt_split x k 1 e, rt_one, mul_one]
   exact ⟨h 4 2 rfl, h 9 3 rfl, h 16 4 rfl, h 25 5 rfl, h 36 6 rfl, h 49 7 rfl, h 64 8 rfl, h 81 9 rfl,
     h 100 10 rfl⟩
-
-/-- Roots of products of two small primes. -/
-theorem rt_products : rt 6 = rt 2 * rt 3 ∧ rt 10 = rt 2 * rt 5 ∧ rt 14 = rt 2 * rt 7 ∧
-    rt 15 = rt 3 * rt 5 := ⟨rt_prod _ _ _ rfl, rt_prod _ _ _ rfl, rt_prod _ _ _ rfl, rt_prod _ _ _ rfl⟩
 
 /-! ## Eighth roots by their values -/
 
@@ -306,7 +338,8 @@ macro "scal_any" : tactic => `(tactic| (
        done)
     | (scal_eighth; done)
     | (scal_turn; done)
-    | (scal_roots; done)))
+    | (scal_roots; done)
+    | (scal_power; done)))
 
 /-- Proves a weight class with exponentials level by level with `ls`. -/
 macro "text_weight_exp " "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (

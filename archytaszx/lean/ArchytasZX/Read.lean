@@ -247,12 +247,18 @@ def wires : List Tok → Option (List (Port × Port))
     (side c s).bind fun o => (side e t).bind fun q => (wires r).map ((⟨g, o, k⟩, ⟨h, q, l⟩) :: ·)
   | _ => none
 
-/-- No sum or difference. -/
+/-- No difference. -/
+def Ex.sums : Ex → Bool
+  | add a b | mul a b | pow a b => a.sums && b.sums
+  | sub _ _ => false
+  | _ => true
+
+/-- No difference, and no sum but in an exponent. -/
 def Ex.flat : Ex → Bool
   | add _ _ => false
   | sub _ _ => false
   | mul a b => a.flat && b.flat
-  | pow a b => a.flat && b.flat
+  | pow a b => a.flat && b.sums
   | _ => true
 
 /-- A count: sums, differences with a number written out, products with at most one part that has

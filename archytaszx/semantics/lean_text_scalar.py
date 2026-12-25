@@ -184,7 +184,9 @@ def _exponents(tree: Tree, positive: Sequence[str]) -> Exponents:
         base = _exponents(args[0], positive)
         power = _plain(args[1]) if kind == "pow" else sp.Rational(1, 2)
         if TURN in base and (kind == "sqrt" or args[1][0] not in ("num", "name")):
-            raise Uncovered("a number that is not positive has a power with another exponent")
+            raise Uncovered(
+                "a number that is not positive has a power whose exponent is no number and no name"
+            )
         return _scaled(base, power)
     if kind == "exp":
         turn = sp.expand(_plain(args[0]) / (sp.pi * sp.I))
@@ -193,7 +195,17 @@ def _exponents(tree: Tree, positive: Sequence[str]) -> Exponents:
         return {TURN: turn}
     if kind == "om":
         return {TURN: sp.expand(2 / _plain(args[0]))}
-    raise Uncovered(f"it is a sum or holds {kind}")
+    raise Uncovered("it holds a sum" if kind in ("add", "sub") else f"it holds {kind}")
+
+
+def _has_sum(tree: Tree) -> bool:
+    """Whether ``tree`` has a sum outside its exponents."""
+    parts = tree[1:2] if tree[0] in ("pow", "exp") else tree[1:]
+    return tree[0] in ("add", "sub") or any(_has_sum(x) for x in parts if isinstance(x, tuple))
+
+
+def _has_name(tree: Tree) -> bool:
+    return tree[0] == "name" or any(_has_name(x) for x in tree[1:] if isinstance(x, tuple))
 
 
 def _element(tree: Tree) -> sp.Expr:
@@ -216,14 +228,14 @@ def _element(tree: Tree) -> sp.Expr:
         return sp.expand(_inverse(_element(args[0])))
     if kind == "sqrt" or (kind == "pow" and args[1] in (_HALF, _MINUS_HALF)):
         if args[0][0] != "name":
-            raise Uncovered("it is a sum with the root of an expression")
+            raise Uncovered("it holds a sum and the root of an expression")
         root = _symbol(f"sqrt {args[0][1]}")
         return root if kind == "sqrt" or args[1] == _HALF else _inverse(root)
     if kind == "pow" and args[1][0] == "num":
         return sp.expand(_element(args[0]) ** args[1][1])
     if kind == "pow" and args[1][0] == "name" and args[0][0] in ("num", "name"):
         return _symbol(f"{args[0][1]}^{args[1][1]}")
-    raise Uncovered("it is a sum with a phase or with a power that is not covered")
+    raise Uncovered("it holds a sum, and a phase or a power that is not covered")
 
 
 def _inverse(value: sp.Expr) -> sp.Expr:
@@ -249,6 +261,11 @@ def _renamed(tree: Tree, names: Mapping[str, str]) -> Tree:
     return tuple(_renamed(a, names) if isinstance(a, tuple) else a for a in tree)
 
 
+def read_lean(text: str, names: Mapping[str, str]) -> Tree:
+    """The tree of a Lean term, ``names`` having the texts' names by Lean variable."""
+    return _renamed(_Parser(text, lean=True).whole(), names)
+
+
 def closing_tactic(
     texts: Sequence[tuple[str, str]],
     scalar: str,
@@ -261,7 +278,7 @@ def closing_tactic(
     neither does. ``names`` has the texts' names by Lean variable, ``positive`` those that are at
     least 1; ``doubled``: the text's side is the product with its conjugate."""
     parts = [(_Parser(t, lean=False).whole(), _Parser(n, lean=False).whole()) for t, n in texts]
-    goal = _renamed(_Parser(scalar, lean=True).whole(), names)
+    goal = read_lean(scalar, names)
     try:
         said: Exponents = {}
         for tree, count in parts:
@@ -277,9 +294,116 @@ def closing_tactic(
         why = str(exc)
     if doubled or any(count != _ONE for _, count in parts):
         raise Uncovered(why)
-    value: sp.Expr = sp.S.One
-    for tree, _ in parts:
-        value = sp.expand(value * _element(tree))
-    if sp.expand(value - _element(goal)) != 0:
+    try:
+        value: sp.Expr = sp.S.One
+        for tree, _ in parts:
+            value = sp.expand(value * _element(tree))
+        same = sp.expand(value - _element(goal)) == 0
+    except Uncovered:
+        if any(_has_sum(tree) for tree in (goal, *(tree for tree, _ in parts))):
+            raise
+        same = False
+    if not same:
         raise Uncovered(why)
     return "scal_ring"
+
+
+def _turn(tree: Tree) -> sp.Rational | None:
+    """The half turns of a product of phases, None for another scalar."""
+    kind, *args = tree
+    if kind in ("exp", "om"):
+        try:
+            turn = _exponents(tree, ()).get(TURN, sp.S.Zero)
+        except Uncovered:
+            return None
+        return turn if turn.is_Rational else None
+    if kind in ("mul", "div"):
+        a, b = map(_turn, args)
+        return None if a is None or b is None else a + b if kind == "mul" else a - b
+    if kind == "inv" or (kind == "pow" and args[1][0] == "num"):
+        inner = _turn(args[0])
+        return None if inner is None else -inner if kind == "inv" else inner * args[1][1]
+    return None
+
+
+def _turns(tree: Tree) -> list[sp.Rational]:
+    """The half turns of the largest phases in ``tree``."""
+    turn = _turn(tree)
+    if turn is not None:
+        return [turn]
+    return [t for x in tree[1:] if isinstance(x, tuple) for t in _turns(x)]
+
+
+def _phase(turn: sp.Rational, order: int) -> sp.Expr:
+    """A phase as a signed power of the ``order``-th root of one, or, at order 0, by its value when
+    the root has one in Lean, else as a name of its own."""
+    if order:
+        k = int(turn / 2 * order) % order
+        half = order // 2
+        return (-1) ** (k // half) * sp.Symbol("root") ** (k % half)
+    part = (turn / 2) % 1
+    if 24 % part.q == 0:
+        return sp.expand(sp.cos(2 * sp.pi * part) + sp.I * sp.sin(2 * sp.pi * part))
+    if 2 * part.p < part.q:
+        return sp.Symbol(f"om {part.q} {part.p}")
+    return -_phase(turn - 1, 0)
+
+
+def _phased(tree: Tree, order: int) -> sp.Expr:
+    """The scalar with its phases by :func:`_phase`, expanded."""
+    turn = _turn(tree)
+    if turn is not None:
+        return _phase(turn, order)
+    kind, *args = tree
+    if kind == "num":
+        return sp.Integer(args[0])
+    if kind in ("I", "pi"):
+        return sp.Symbol(kind) if order or kind == "pi" else sp.I
+    if kind == "neg":
+        return -_phased(args[0], order)
+    if kind == "sqrt" or (kind == "pow" and args[1] == _HALF):
+        if args[0][0] != "num":
+            raise Uncovered("it holds a sum of phases and the root of an expression")
+        root = sp.sqrt(args[0][1])
+        return root if root.is_Integer or not order else _symbol(f"sqrt {args[0][1]}")
+    if kind == "pow" and args[1][0] == "num":
+        return sp.expand(_phased(args[0], order) ** args[1][1])
+    if kind in ("add", "sub", "mul", "div"):
+        a, b = (_phased(x, order) for x in args)
+        if kind in ("add", "sub"):
+            return a + b if kind == "add" else a - b
+        return sp.expand(a * (b if kind == "mul" else _inverse(b)))
+    if kind == "inv":
+        return _inverse(_phased(args[0], order))
+    raise Uncovered("it holds a sum of phases and a power that is not covered")
+
+
+def _halved(value: sp.Expr, order: int) -> sp.Expr:
+    """``value`` with the powers of the ``order``-th root below half a turn."""
+    root, half = sp.Symbol("root"), order // 2
+    return sp.expand(value).replace(
+        lambda e: e.is_Pow and e.base == root and e.exp.is_Integer,
+        lambda e: (-1) ** ((e.exp // half) % 2) * root ** (e.exp % half),
+    )
+
+
+def phase_sums(texts: Sequence[tuple[str, str]], scalar: str) -> None:
+    """Uncovered when a sum of phases beyond the 24th roots of one, in a text's scalars without
+    names, is not the export's ``scalar`` by the relation of a root of one to its opposite."""
+    if "exp" not in "".join(t for t, _ in texts):
+        return
+    said = _ONE
+    for text, count in texts:
+        times = int(_plain(_Parser(count, lean=False).whole()))
+        said = ("mul", said, ("pow", _Parser(text, lean=False).whole(), ("num", times)))
+    goal = _Parser(scalar, lean=True).whole()
+    if _has_name(goal):
+        return
+    turns = _turns(said) + _turns(goal)
+    if not _has_sum(said) or all(24 % (t / 2).q == 0 for t in turns):
+        return
+    order = int(sp.ilcm(2, *((t / 2).q for t in turns)))
+    if _halved(_phased(said, order) - _phased(goal, order), order) == 0:
+        return
+    if sp.expand(_phased(said, 0) - _phased(goal, 0)) != 0:
+        raise Uncovered("it holds a sum of phases that the proof writes otherwise")

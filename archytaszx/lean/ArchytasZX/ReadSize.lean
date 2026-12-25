@@ -73,6 +73,41 @@ theorem Ex.lb_le {P : List ℕ} {ps : List (ℕ × ℕ)} (hP : Pos P ps) :
     | _ => exact Nat.zero_le _
   | div _ _, _, _ => Nat.zero_le _
 
+/-- `nat` with the base of a power bounded in place of compared with 0. -/
+def Ex.natV (P : List ℕ) (ps : List (ℕ × ℕ)) : Ex → Option ℕ
+  | num n => some n
+  | var c => ps.lookup c
+  | add a b => (a.natV P ps).bind fun x => (b.natV P ps).map (x + ·)
+  | sub a b => (a.natV P ps).bind fun x => (b.natV P ps).bind fun y => if y ≤ x then some (x - y) else none
+  | mul a b => (a.natV P ps).bind fun x => (b.natV P ps).map (x * ·)
+  | pow a b => (a.natV P ps).bind fun x => (b.natV P ps).bind fun y =>
+      if Nat.blt 0 (a.lb P) then some (x ^ y) else if x = 0 then none else some (x ^ y)
+  | _ => none
+
+theorem Ex.natV_eq {P : List ℕ} {ps : List (ℕ × ℕ)} (hP : Pos P ps) :
+    ∀ e : Ex, e.natV P ps = e.nat ps
+  | num _ => rfl
+  | var _ => rfl
+  | neg _ => rfl
+  | call _ _ => rfl
+  | div _ _ => rfl
+  | add a b => by simp only [Ex.natV, Ex.nat, a.natV_eq hP, b.natV_eq hP]
+  | sub a b => by simp only [Ex.natV, Ex.nat, a.natV_eq hP, b.natV_eq hP]
+  | mul a b => by simp only [Ex.natV, Ex.nat, a.natV_eq hP, b.natV_eq hP]
+  | pow a b => by
+    simp only [Ex.natV, Ex.nat, a.natV_eq hP, b.natV_eq hP]
+    cases ha : a.nat ps with
+    | none => rfl
+    | some x =>
+      simp only [Option.bind_some]
+      by_cases h0 : Nat.blt 0 (a.lb P) = true
+      · have hx : x ≠ 0 := by
+          have h1 := a.lb_le hP x ha
+          have h2 : 0 < a.lb P := by simpa using h0
+          omega
+        simp only [if_pos h0, if_neg hx]
+      · simp only [if_neg h0]
+
 /-- `c` stays a name when values are put for names, the level being `lv`. -/
 def kept (lv c : ℕ) : Bool := Nat.beq c lv || Nat.beq c 28777 || Nat.beq c 73
 
@@ -359,29 +394,29 @@ theorem spiderV_eq {P : List ℕ} {ps : List (ℕ × ℕ)} (hP : Pos P ps) {e : 
     · rfl
   rw [spiderV, zeroV_eq hl, ht, closeV_eq hP, spiderG_eq]
 
-/-- `whole` with its expression. -/
-def wholeE (m : Bool) (ps : List (ℕ × ℕ)) (r : List Tok) : Option ((Ex × ℕ) × List Tok) :=
+/-- `whole` with its expression and `natV`. -/
+def wholeE (P : List ℕ) (m : Bool) (ps : List (ℕ × ℕ)) (r : List Tok) : Option ((Ex × ℕ) × List Tok) :=
   let r := match r with
     | a :: .w c 0 n :: t => if isLit a then .w c 0 n :: t else r
     | [a] => if isLit a then [] else r
     | a :: b :: t => if isLit a then [] else a :: b :: t
     | [] => r
   (expr (2 * r.length + 2) 0 none r).bind fun (e, r) =>
-    if (if m then e.count else e.flat) then (e.nat ps).map fun x => ((e, x), r) else none
+    if (if m then e.count else e.flat) then (e.natV P ps).map fun x => ((e, x), r) else none
 
-theorem wholeE_eq (m : Bool) (ps : List (ℕ × ℕ)) (r : List Tok) :
-    whole m ps r = (wholeE m ps r).map fun x => (x.1.2, x.2) := by
+theorem wholeE_eq {P : List ℕ} {ps : List (ℕ × ℕ)} (hP : Pos P ps) (m : Bool) (r : List Tok) :
+    whole m ps r = (wholeE P m ps r).map fun x => (x.1.2, x.2) := by
   unfold whole wholeE
-  simp only [Option.map_bind]
+  simp only [Option.map_bind, Ex.natV_eq hP]
   congr 1
   funext ⟨e, r⟩
   simp only [Function.comp_apply]
   split_ifs <;> simp [Function.comp_def]
 
-theorem wholeE_nat {m : Bool} {ps : List (ℕ × ℕ)} {r : List Tok} {x : (Ex × ℕ) × List Tok}
-    (h : wholeE m ps r = some x) : x.1.1.nat ps = some x.1.2 := by
+theorem wholeE_nat {P : List ℕ} {m : Bool} {ps : List (ℕ × ℕ)} (hP : Pos P ps) {r : List Tok}
+    {x : (Ex × ℕ) × List Tok} (h : wholeE P m ps r = some x) : x.1.1.nat ps = some x.1.2 := by
   unfold wholeE at h
-  simp only [Option.bind_eq_some_iff] at h
+  simp only [Option.bind_eq_some_iff, Ex.natV_eq hP] at h
   obtain ⟨⟨e, r⟩, _, h⟩ := h
   simp only at h
   split_ifs at h
@@ -430,35 +465,35 @@ theorem gen_eq : ∀ (ps : List (ℕ × ℕ)) (g k : ℕ) (r : List Tok), gen ps
 
 /-- `gen` with `spiderV`. -/
 def genT (P : List ℕ) (ps : List (ℕ × ℕ)) (g k : ℕ) : List Tok → Option Src :=
-  genM (fun a b r => (wholeE false ps r).bind fun x =>
+  genM (fun a b r => (wholeE P false ps r).bind fun x =>
       genA (fun K a b r => spiderV P ps x.1.1 g K a b x.1.2 r) k a b x.2)
-    fun r => (wholeE false ps r).bind fun x =>
+    fun r => (wholeE P false ps r).bind fun x =>
       genB (fun K a b r => spiderV P ps x.1.1 g K a b x.1.2 r)
-        (fun r => (wholeE false ps r).bind fun y =>
+        (fun r => (wholeE P false ps r).bind fun y =>
           genC (zeroV P (.mul x.1.1 y.1.1) (x.1.2 * y.1.2)) g k x.1.2 y.1.2 y.2) k x.2
 
-theorem whole_bind {m : Bool} {ps : List (ℕ × ℕ)} {r : List Tok} {α : Type}
+theorem whole_bind {P : List ℕ} {m : Bool} {ps : List (ℕ × ℕ)} (hP : Pos P ps) {r : List Tok} {α : Type}
     {f : (Ex × ℕ) × List Tok → Option α} {g : ℕ × List Tok → Option α}
     (h : ∀ x : (Ex × ℕ) × List Tok, x.1.1.nat ps = some x.1.2 → f x = g (x.1.2, x.2)) :
-    (wholeE m ps r).bind f = (whole m ps r).bind g := by
-  rw [wholeE_eq]
-  cases hx : wholeE m ps r with
+    (wholeE P m ps r).bind f = (whole m ps r).bind g := by
+  rw [wholeE_eq hP]
+  cases hx : wholeE P m ps r with
   | none => rfl
-  | some x => exact h x (wholeE_nat hx)
+  | some x => exact h x (wholeE_nat hP hx)
 
 theorem genT_eq {P : List ℕ} {ps : List (ℕ × ℕ)} (hP : Pos P ps) : genT P ps = gen ps := by
   funext g k r
   rw [gen_eq, genT]
   congr 1
   · funext a b r
-    refine whole_bind fun x hx => ?_
+    refine whole_bind hP fun x hx => ?_
     simp only [spiderV_eq hP hx]
   · funext r
-    refine whole_bind fun x hx => ?_
+    refine whole_bind hP fun x hx => ?_
     simp only [spiderV_eq hP hx]
     congr 1
     funext r
-    refine whole_bind fun y hy => ?_
+    refine whole_bind hP fun y hy => ?_
     have hm : (Ex.mul x.1.1 y.1.1).nat ps = some (x.1.2 * y.1.2) := by
       simp only [Ex.nat, hx, hy, Option.bind_some, Option.map_some]
     simp only [zeroV_eq (Ex.lb_le hP _ _ hm)]
@@ -494,8 +529,8 @@ def stepsG (G : ℕ → ℕ → List Tok → Option Src) (i : ℕ) (last : Optio
     let w : Src := { wires := (last.map fun a => (⟨a, true, 0⟩, ⟨g, false, 0⟩)).toList }
     n.bind fun n => (stepsG G (i + 1) (some g) ls).map fun s => (n.app w).app s
 
-/-- `line` with `G` for `gen` and `C` for `close`. -/
-def lineG (G : ℕ → ℕ → List Tok → Option Src) (C : ℕ → Ex → Option Ex) (ps : List (ℕ × ℕ)) : List Tok → Option Src
+/-- `line` with `G` for `gen`, `W` for `whole true` and `C` for `close`. -/
+def lineG (G : ℕ → ℕ → List Tok → Option Src) (W : List Tok → Option (ℕ × List Tok)) (C : ℕ → Ex → Option Ex) (ps : List (ℕ × ℕ)) : List Tok → Option Src
   | [] => some {}
   | .w g _ _ :: .p 61 :: .w k _ _ :: .p 40 :: r => G g k r
   | .w c s n :: r =>
@@ -509,7 +544,7 @@ def lineG (G : ℕ → ℕ → List Tok → Option Src) (C : ℕ → Ex → Opti
       | some (e, []) => (C 0 e).map fun e => { scalar := [e] }
       | _ => none
     else if Nat.beq c (code ['r', 'e', 'p', 'e', 'a', 't']) then
-      (whole true ps r).bind fun (k, r) => (head ps ⟨0, k, none, [], []⟩ r).bind fun (b, r) =>
+      (W r).bind fun (k, r) => (head ps ⟨0, k, none, [], []⟩ r).bind fun (b, r) =>
         itemsG G b {} (parts 44 0 r)
     else if Nat.beq c (code ['c', 'h', 'a', 'i', 'n']) then match r with
       | .w b _ _ :: .p 58 :: r => ((arrow r).bind wires).map fun ws =>
@@ -529,13 +564,20 @@ def lineG (G : ℕ → ℕ → List Tok → Option Src) (C : ℕ → Ex → Opti
       | _ => none
   | _ => none
 
-/-- `block` with `G` for `gen` and `C` for `close`. -/
-def blockG (G : ℕ → ℕ → List Tok → Option Src) (C : ℕ → Ex → Option Ex) (ps : List (ℕ × ℕ)) : List (List Tok) → Option Src
+/-- `block` with `G` for `gen`, `W` for `whole true` and `C` for `close`. -/
+def blockG (G : ℕ → ℕ → List Tok → Option Src) (W : List Tok → Option (ℕ × List Tok)) (C : ℕ → Ex → Option Ex) (ps : List (ℕ × ℕ)) : List (List Tok) → Option Src
   | [] => some {}
-  | l :: ls => (lineG G C ps l).bind fun a => (blockG G C ps ls).map a.app
+  | l :: ls => (lineG G W C ps l).bind fun a => (blockG G W C ps ls).map a.app
 
 theorem blockG_eq : ∀ ps : List (ℕ × ℕ),
-    blockG (gen ps) (fun lv e => e.close ps lv) ps = block ps := krfl
+    blockG (gen ps) (whole true ps) (fun lv e => e.close ps lv) ps = block ps := krfl
+
+/-- `whole true` by `wholeE`. -/
+def countV (P : List ℕ) (ps : List (ℕ × ℕ)) (r : List Tok) : Option (ℕ × List Tok) :=
+  (wholeE P true ps r).map fun x => (x.1.2, x.2)
+
+theorem countV_eq {P : List ℕ} {ps : List (ℕ × ℕ)} (hP : Pos P ps) : countV P ps = whole true ps :=
+  funext fun r => (wholeE_eq hP true r).symm
 
 /-- The names of `own` with positive values in `cs ++ own`. -/
 def ownP (cs own : List (ℕ × ℕ)) : List ℕ :=
@@ -552,7 +594,7 @@ def readV (P ks : List ℕ) (cs : List (ℕ × ℕ)) (l : List Char) : Option Sr
   let Q := P ++ ownP cs own
   if (kk.Nodup ∧ ((gaps l 0).isSome && ls.any stated && own.all (fun e => used us e.1) &&
       kk.all (role us)) = true) then
-    (blockG (genT Q (cs ++ own)) (closeV Q (cs ++ own)) (cs ++ own) ls).bind fun s =>
+    (blockG (genT Q (cs ++ own)) (countV Q (cs ++ own)) (closeV Q (cs ++ own)) (cs ++ own) ls).bind fun s =>
       if (s.boxes.isEmpty || (ordered [] ls && known ls)) = true then s.fin else none
   else none
 
@@ -590,6 +632,6 @@ theorem PosIn.pos_own {P : List ℕ} {cs own : List (ℕ × ℕ)} (h : PosIn P c
 theorem readC_ofV {P ks : List ℕ} {cs : List (ℕ × ℕ)} {l : List Char} {s : Src} (hP : PosIn P cs)
     (hk : cs.map (·.1) = ks) (h : readV P ks cs l = some s) : readC cs l = some s := by
   refine readC_of hk ?_
-  simpa only [readV, readK, genT_eq hP.pos_own, closeV_eq hP.pos_own, blockG_eq] using h
+  simpa only [readV, readK, genT_eq hP.pos_own, countV_eq hP.pos_own, closeV_eq hP.pos_own, blockG_eq] using h
 
 end ArchytasZX.Read

@@ -32,6 +32,10 @@ _GAP = re.compile(r"- +[->]| \.|\. ")
 _NAME = re.compile(r"[A-Za-z_][0-9A-Za-z_]*")
 _STRENGTH = {"+": 1, "-": 1, "*": 2, "/": 2, "^": 4}
 
+MOST_BITS = 1 << 22
+"""The binary digits of the largest number that a text may write or reach at the names' values."""
+TOO_LARGE = "a power that is too large at the numbers for the names"
+
 _Toks = list[str]
 _Ex = tuple[Any, ...]
 _Port = tuple[str, bool, int]
@@ -87,12 +91,20 @@ def _nat(e: _Ex, ps: dict[str, int]) -> int | None:
     if a is None or b is None or (e[0] == "-" and a < b):
         return None
     if e[0] == "^":
+        if b * (a.bit_length() - 1) > MOST_BITS:
+            raise _Refused(TOO_LARGE)
         return int(a**b) if a else None
     return a + b if e[0] == "+" else a - b if e[0] == "-" else a * b
 
 
+def _sums(e: _Ex) -> bool:
+    return e[0] != "-" and (e[0] not in ("+", "*", "^") or (_sums(e[1]) and _sums(e[2])))
+
+
 def _flat(e: _Ex) -> bool:
-    return e[0] not in ("+", "-") and (e[0] not in ("*", "^") or (_flat(e[1]) and _flat(e[2])))
+    if e[0] == "^":
+        return _flat(e[1]) and _sums(e[2])
+    return e[0] not in ("+", "-") and (e[0] != "*" or (_flat(e[1]) and _flat(e[2])))
 
 
 def _count(e: _Ex) -> bool:
@@ -109,11 +121,11 @@ def _count(e: _Ex) -> bool:
     return bool(e[0] == "^" and e[1][0] == "num" and _count(e[2]))
 
 
-def _put(e: _Ex, ps: dict[str, int], level: str | None) -> _Ex:
+def _put(e: _Ex, ps: dict[str, int], level: str | None, kept: Collection[str] = ()) -> _Ex:
     if e[0] == "num":
         return e
     if e[0] == "var":
-        if e[1] in (level, "pi", "I"):
+        if e[1] in (level, "pi", "I", *kept):
             return e
         if e[1] not in ps:
             raise _Refused(f"the name {e[1]} without a value")
@@ -121,8 +133,8 @@ def _put(e: _Ex, ps: dict[str, int], level: str | None) -> _Ex:
     if e[0] == "call":
         if e[1] not in ("sqrt", "exp"):
             raise _Refused(f"the function {e[1]}")
-        return ("call", e[1], _put(e[2], ps, level))
-    return (e[0], *(_put(x, ps, level) for x in e[1:]))
+        return ("call", e[1], _put(e[2], ps, level, kept))
+    return (e[0], *(_put(x, ps, level, kept) for x in e[1:]))
 
 
 def _nonzero(e: _Ex) -> bool:
@@ -263,10 +275,18 @@ def _whole(toks: _Toks, ps: dict[str, int], sums: bool) -> tuple[int, _Toks]:
         if not toks or not toks[0].isdigit():
             raise _Refused("literal before what is no number")
     e, at = _expr(toks, 0, 0)
-    value = _nat(e, ps) if (_count(e) if sums else _flat(e)) else None
+    if not (_count(e) if sums else _flat(e)):
+        raise _Refused("a count in this form" if sums else "a dimension in this form")
+    value = _nat(e, ps)
     if value is None:
         raise _Refused("a dimension or a count that is no whole number")
     return value, toks[at:]
+
+
+def _base_may_be_zero(e: _Ex, free: _Free) -> bool:
+    if e[0] == "^" and _named(e[1], free[0]) and not _low(e[1], free[1]):
+        return True
+    return any(_base_may_be_zero(x, free) for x in e[1:] if isinstance(x, tuple))
 
 
 def _parts(toks: _Toks, mark: str) -> list[_Toks]:
@@ -372,6 +392,7 @@ class _Text:
 
     def __init__(self, ps: dict[str, int], free: _Free) -> None:
         self.ps, self.free = ps, free
+        self.sizes: list[_Ex] = []
         self.nodes: list[tuple[str, str, list[int], list[int]]] = []
         self.wires: list[tuple[_Port, _Port]] = []
         self.sides: dict[str, list[_Port]] = {}
@@ -410,7 +431,7 @@ class _Text:
             if not (toks[0].isdigit() and toks[3].isdigit()):
                 raise _Refused("numbers of legs that are not written out")
             legs = int(toks[0]), int(toks[3])
-            dim, rest = _whole(toks[5:], self.ps, False)
+            dim, rest = self.whole(toks[5:], False)
             fits = (
                 kind in ("Z", "X") or (kind, legs[0]) == ("W", 1) or (kind, sum(legs)) == ("G", 1)
             )
@@ -422,12 +443,12 @@ class _Text:
                 self.entries(rest[3:-1], kind, rest[1], dim)
             self.nodes.append((name, kind, [dim] * legs[1], [dim] * legs[0]))
             return
-        dim, rest = _whole(toks, self.ps, False)
+        dim, rest = self.whole(toks, False)
         if rest == [")"] and kind in ("F", "T", "Ti") and dim:
             self.nodes.append((name, kind, [dim], [dim]))
             return
         if rest[:1] == [","] and kind in ("B", "S"):
-            other, rest = _whole(rest[1:], self.ps, False)
+            other, rest = self.whole(rest[1:], False)
             if rest == [")"] and dim * other:
                 joined, split = [dim * other], [dim, other]
                 outs, ins = (joined, split) if kind == "B" else (split, joined)
@@ -435,9 +456,20 @@ class _Text:
                 return
         raise _Refused(f"the generator {kind} in this form")
 
+    def whole(self, toks: _Toks, sums: bool) -> tuple[int, _Toks]:
+        """`_whole`, its expression kept in ``sizes``."""
+        out = _whole(toks, self.ps, sums)
+        e, _ = _expr(toks[1:] if toks[0] == "literal" else toks, 0, 0)
+        if _base_may_be_zero(e, self.free):
+            raise _Refused("a power of a size that may be zero")
+        self.sizes.append(
+            _put(e, {x: v for x, v in self.ps.items() if x not in self.free[0]}, None, self.free[0])
+        )
+        return out
+
     def repeat(self, toks: _Toks) -> None:
         """A ``repeat`` line after its first word."""
-        _, rest = _whole(toks, self.ps, True)
+        _, rest = self.whole(toks, True)
         head = rest[: rest.index(":")] if ":" in rest else []
         items = rest[len(head) + 1 :]
         name = None
@@ -639,9 +671,11 @@ def unread(
     text: str,
     given: Mapping[str, int] | None = None,
     positive: Sequence[str] | None = None,
+    sizes: list[_Ex] | None = None,
 ) -> str | None:
     """Why the Lean reader does not read ``text`` with the names it leaves open at the values
-    ``given``; None when it does. With ``positive``, for all their values, those at least 1."""
+    ``given``; None when it does. The sizes of ``text`` go to ``sizes``. With ``positive``, for
+    all their values, those at least 1."""
     if re.search(r"[^\n -~]", text):
         return "the text has characters that Lean does not read"
     if _GAP.search(text):
@@ -658,6 +692,8 @@ def unread(
         if held.boxes:
             _bare(lines)
         held.meaning()
+        if sizes is not None:
+            sizes.extend(held.sizes)
     except _Refused as exc:
         return f"the Lean reader does not read {exc}"
     return None

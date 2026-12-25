@@ -44,7 +44,20 @@ SIZES = [
     ("d^(2*n)", "d^(2*n)"),
     ("10007*d", "d*10007"),
     ("x_1*k_0", "k_0*x_1"),
+    ("4^n", "2^(2*n)"),
+    ("6^n", "2^n*3^n"),
+    ("(2*d)^n", "2^n*d^n"),
+    ("(d^2)^n", "d^(2*n)"),
+    ("d^(n*2)", "(d^n)^2"),
+    ("d^n*e^n", "(d*e)^n"),
+    ("d^(n*m)", "(d^n)^m"),
+    ("d^(n+1)", "d*d^n"),
+    ("2^(n+1)", "2*2^n"),
+    ("d^(n+m)", "d^n*d^m"),
+    ("d^(2*n+3)", "d^(3+2*n)"),
 ]
+POWERS = [("exp(2*pi*I/d)^d", "1"), ("exp(pi*I/d)^d", "-1"), ("exp(2*pi*I/d)^d", "exp(2*pi*I)")]
+HALVES = ["-1/8", "-1/5", "-1/4", "-1/3", "-5/24", "23/12", "31/16"]
 SCALARS = [
     "1/(n+1)",
     "1/(n+d)",
@@ -110,6 +123,22 @@ def _cases() -> dict[str, tuple[str, str]]:
     for p in PHASES:
         node = f"{_head('d', p)}\na = Z(1 -> 1, d) phase{{k: {p}}}"
         cases[f"phase {p}"] = (f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0", node)
+    for a, b in POWERS:
+        node = "dim d\na = Z(1 -> 1, d)"
+        cases[f"scalar {a} against {b}"] = (
+            f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nscalar {a}",
+            f"{node}\nscalar {b}",
+        )
+    for q, (a, b) in product(
+        HALVES, (("exp({}*pi*I)", "-exp({}*pi*I)"), ("(1-exp({}*pi*I))^2", "(1+exp({}*pi*I))^2"))
+    ):
+        node = "dim d = 3\na = Z(1 -> 1, d)\nscalar"
+        up = str(Fraction(q) + 1)
+        cases[f"{a.format(q)} by half a turn"] = (f"{node} {a.format(q)}", f"{node} {b.format(up)}")
+    cases["phase of whole turns"] = (
+        "dim d\na = Z(1 -> 1, d) phase{k: 1*k}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0",
+        "dim d\na = Z(1 -> 1, d)",
+    )
     for q in TURNS:
         node = "dim d = 3\na = Z(1 -> 1, d)"
         more = "\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0"

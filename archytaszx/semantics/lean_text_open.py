@@ -29,6 +29,9 @@ from dataclasses import dataclass
 NUMBERS = (10007, 10163, 10429, 10711, 11003, 11393, 11789, 12227, 12689, 13177, 13681, 14221)
 """The numbers that can stand for the open names while a text is read by the elaborator."""
 
+SMALL = (211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271)
+"""The numbers in place of :data:`NUMBERS` for a text with powers that are too large at those."""
+
 MOST = 5
 """The most open names."""
 
