@@ -29,7 +29,7 @@ import weakref
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import lru_cache
 from itertools import permutations, product
@@ -3086,30 +3086,6 @@ def rref(rows: Iterable[tuple[set[int], int]]) -> list[tuple[int, set[int], int]
     return out
 
 
-def _solve(
-    rows: Sequence[tuple[int, tuple[tuple[int, ...], ...]]],
-    boundary: Sequence[int],
-    extra: tuple[set[int], int],
-) -> dict[int, int] | None:
-    """A boundary point meeting affine ``rows`` and the extra affine row, free variables 0."""
-    system = rref(
-        [
-            *(
-                ({p} ^ {m[0] for m in rest if m}, sum(1 for m in rest if not m) % 2)
-                for p, rest in rows
-            ),
-            extra,
-        ]
-    )
-    if system is None:
-        return None
-    pivots = {p for p, _o, _b in system}
-    values = {v: 0 for v in boundary if v not in pivots}
-    for p, others, bit in system:
-        values[p] = (bit + sum(values.get(v, 0) for v in others)) % 2
-    return values
-
-
 def parity_difference(a: Canon, b: Canon) -> PhasePoly | None:
     """The phase of ``a`` minus that of ``b``, parity terms included (equal terms cancel first),
     the shared rows' pivots substituted and monomials zero on the support dropped; None when the
@@ -3143,126 +3119,117 @@ def parity_difference(a: Canon, b: Canon) -> PhasePoly | None:
     return diff
 
 
-PARITY_POINTS = 4096
-"""The most boundary points :func:`parity_points` yields."""
-
-
-def parity_points(a: Canon, b: Canon, diff: PhasePoly | None) -> Iterator[dict[int, int]]:
-    """Boundary points for forms with parity terms, each free-variable set once per form: the
-    indicator of each monomial of ``diff`` by degree, then those of :func:`witness_points`;
-    at most PARITY_POINTS."""
-    seen: set[tuple[bool, Mono]] = set()
-
-    def indicators(x: Canon, monos: Iterable[Iterable[int]]) -> Iterator[dict[int, int]]:
-        pivots = {p for p, _r in x.rows}
-        for m in sorted((frozenset(m) - pivots for m in monos), key=_mono_key):
-            if (x is a, m) not in seen:
-                seen.add((x is a, m))
-                yield x.complete({v: 1 for v in m})
-
-    def points() -> Iterator[dict[int, int]]:
-        x = b if a.zero else a
-        if diff is not None and not x.zero:
-            yield from indicators(x, diff.terms)
-        for x, y in ((a, b), (b, a)):
-            if x.zero:
+def _low_lift(g: F2Poly, modulus: int, degree: int) -> tuple[dict[Mono, int], bool]:
+    """The coefficients of the Boolean lift of ``g`` (mod ``modulus`` when it is not 0) at the
+    monomials of at most ``degree`` variables, and whether a longer one was dropped; raises
+    :class:`PathSumUnsupported` over :data:`LOW_LIFT_TERMS` terms."""
+    out: dict[Mono, int] = {}
+    dropped = False
+    for m in sorted(g, key=_mono_key):
+        for k, c in [(m, 1), *((k | m, -2 * c) for k, c in out.items())]:
+            if len(k) > degree:
+                dropped = True
                 continue
-            yield from indicators(x, [()])
-            if x.affine and not y.zero and y.affine:
-                for p, rest in y.rows:
-                    row = ({p} ^ {m[0] for m in rest if m}, (sum(1 for m in rest if not m) + 1) % 2)
-                    got = _solve(x.rows, x.boundary, row)
-                    if got is not None:
-                        yield got
-            yield from indicators(x, [m for m, _c in x.phase])
-            yield from indicators(x, [m for _p, rest in x.rows for m in rest])
-            yield from indicators(x, [m for g, _c in x.parity for m in g])
-
-    for count, point in enumerate(points(), 1):
-        yield point
-        if count >= PARITY_POINTS:
-            return
+            v = out.get(k, 0) + c
+            if v := v % modulus if modulus else v:
+                out[k] = v
+            else:
+                out.pop(k, None)
+        if len(out) > LOW_LIFT_TERMS:
+            raise PathSumUnsupported(f"a lift of more than {LOW_LIFT_TERMS} terms")
+    return out, dropped
 
 
-def canon_evaluator(x: Canon) -> Callable[[Mapping[int, int]], Cyclo]:
-    """:meth:`Canon.value` with each monomial a frozenset read against the point's ones."""
-    stripped = replace(x, phase=(), parity=())
-    phase = [(frozenset(m), c) for m, c in x.phase]
-    parity = [([frozenset(m) for m in g], c) for g, c in x.parity]
-
-    def value(values: Mapping[int, int]) -> Cyclo:
-        base = stripped.value(values)
-        if base.is_zero:
-            return base
-        ones = frozenset(v for v, bit in values.items() if bit)
-        turns = sum((c for m, c in phase if m <= ones), Fraction(0))
-        turns += sum((c for g, c in parity if sum(1 for m in g if m <= ones) % 2), Fraction(0))
-        return base * Cyclo.root(turns)
-
-    return value
+LOW_LIFT_TERMS = 1 << 16
+"""The most terms of a :func:`_low_lift`."""
 
 
-def witness_points(a: Canon, b: Canon) -> list[dict[int, int]]:
-    """Boundary points to evaluate when two canonical forms differ: support points of each, a
-    point of each affine support outside the other, and the indicator of each free monomial."""
-    points: list[dict[int, int]] = []
-    for x, y in ((a, b), (b, a)):
-        if x.zero:
-            continue
-        points.append(x.support_point())
-        if x.affine and not y.zero and y.affine:
-            for p, rest in y.rows:
-                row = ({p} ^ {m[0] for m in rest if m}, (sum(1 for m in rest if not m) + 1) % 2)
-                got = _solve(x.rows, x.boundary, row)
-                if got is not None:
-                    points.append(got)
-        monos = {m for m, _c in x.phase} | {m for _p, rest in x.rows for m in rest}
-        monos |= {m for g, _c in x.parity for m in g}
-        for mono in sorted(monos, key=lambda t: (len(t), t)):
-            points.append(x.complete({v: 1 for v in mono}))
-    return points
+def _cyclo_power(base: Cyclo, e: int) -> Cyclo:
+    """``base ** e`` for ``e >= 0``, by squaring."""
+    out = Cyclo.rational(1)
+    while e:
+        if e & 1:
+            out = out * base
+        base, e = base * base, e >> 1
+    return out
 
 
 def difference_point(a: Canon, b: Canon) -> dict[int, int] | None:
     """The point built from the first difference of two canonical forms, None when they are one
     function: 1 at the variables of the least monomial of a polynomial over the free variables,
     0 at the other free ones. The polynomial is the support of one form times what a condition
-    of the other becomes on it; for equal supports the support when the constants differ, else
-    the support times the difference of the phases. Raises :class:`PathSumUnsupported` for forms
-    with a zero amplitude, and for equal supports with an amplitude or parity part."""
-    if any(base.is_zero for x in (a, b) for _f, base in x.amps):
-        raise PathSumUnsupported("a canonical form with a zero amplitude")
-    on = [frozenset(map(frozenset, x.support)) or ONE for x in (a, b)]
+    of the other becomes on it; for equal supports the support times the exponents of the
+    quotient of the two forms, a monomial counted when its factor is not 1. Raises
+    :class:`PathSumUnsupported` when a lift of an exponent is too long."""
+    on = []
+    for x in (a, b):
+        support = frozenset(map(frozenset, x.support)) or ONE
+        for f, base in x.amps:
+            if base.is_zero:
+                support = f2_mul(support, f2_add(ONE, frozenset(map(frozenset, f))))
+        on.append(support)
 
     def at(x: Canon, monos: Iterable[Iterable[int]]) -> dict[int, int]:
         found = sorted((sorted(m) for m in monos), key=lambda m: (len(m), m))
         return x.complete(dict.fromkeys(found[0], 1))
 
-    if a.zero or b.zero:
-        return None if a.zero and b.zero else at(b, on[1]) if a.zero else at(a, on[0])
+    def through(x: Canon, g: F2Poly) -> F2Poly:
+        for p, rest in x.rows:
+            g = f2_substitute(g, p, frozenset(map(frozenset, rest)))
+        return g
+
+    live = [bool(s) and not x.zero for x, s in zip((a, b), on, strict=True)]
+    if not all(live):
+        return at(a, on[0]) if live[0] else at(b, on[1]) if live[1] else None
     for x, y, support, other in ((a, b, on[0], on[1]), (b, a, on[1], on[0])):
         rows = [(p, frozenset(map(frozenset, rest))) for p, rest in y.rows]
         broken = [f2_add(frozenset({frozenset({p})}), rest) for p, rest in rows]
         for left in (*broken, f2_add(ONE, other)):
-            for p, rest in x.rows:
-                left = f2_substitute(left, p, frozenset(map(frozenset, rest)))
-            if hit := f2_mul(support, left):
+            if hit := f2_mul(support, through(x, left)):
                 return at(x, hit)
-    if any(x.amps or x.parity for x in (a, b)):
-        raise PathSumUnsupported("equal supports with an amplitude or parity part")
-    if [p for p, _r in a.rows] != [p for p, _r in b.rows]:
-        raise PathSumUnsupported("equal supports solved for different variables")
-    if a.const != b.const:
-        return at(a, on[0])
-    phase = PhasePoly()
+    first = at(a, on[0])
+    if a.value(first) != b.value(first):
+        return first
+    turns: dict[F2Poly, Fraction] = {}
+    bases: dict[tuple[Cyclo, F2Poly], int] = {}
     for form, sign in ((a, 1), (b, -1)):
-        for m, c in form.phase:
-            for mono, coeff in _lift_terms(
-                sorted(f2_mul(on[0], frozenset({frozenset(m)})), key=_mono_key), sign * c
-            ):
-                phase.add(mono, coeff)
-    monos = [m for m, c in phase.terms.items() if c % 1]
-    return at(a, monos) if monos else None
+        parts = [(frozenset({frozenset(m)}), c) for m, c in form.phase]
+        parts += [(frozenset(map(frozenset, g)), c) for g, c in form.parity]
+        for g, c in parts:
+            g = through(a, g)
+            turns[g] = turns.get(g, Fraction(0)) + sign * c
+        powered = [(frozenset(map(frozenset, f)), c) for f, c in form.amps if not c.is_zero]
+        for g, base in (*powered, *([(ONE, form.const)] if a.const != b.const else [])):
+            key = (base, through(a, g))
+            bases[key] = bases.get(key, 0) + sign
+    phases = [(f2_mul(on[0], g), c % 1) for g, c in turns.items() if c % 1]
+    amps = [(f2_mul(on[0], g), base, e) for (base, g), e in bases.items() if e]
+    degree, more = 0, True
+    while more:
+        more = False
+        phase: dict[Mono, Fraction] = {}
+        powers: dict[Mono, list[tuple[Cyclo, int]]] = {}
+        for g, c in phases:
+            lift, dropped = _low_lift(g, c.denominator, degree)
+            more |= dropped
+            for m, k in lift.items():
+                phase[m] = (phase.get(m, Fraction(0)) + c * k) % 1
+        for g, base, e in amps:
+            lift, dropped = _low_lift(g, 0, degree)
+            more |= dropped
+            for m, k in lift.items():
+                powers.setdefault(m, []).append((base, e * k))
+        for m in sorted((m for m in {*phase, *powers} if len(m) == degree), key=_mono_key):
+            over, under = Cyclo.root(phase.get(m, Fraction(0))), Cyclo.rational(1)
+            for base, e in powers.get(m, ()):
+                if e > 0:
+                    over = over * _cyclo_power(base, e)
+                else:
+                    under = under * _cyclo_power(base, -e)
+            if over != under:
+                return at(a, [m])
+        degree += 1
+    return None
 
 
 # -- odd prime d ------------------------------------------------------------------------------
@@ -4118,32 +4085,6 @@ def _inverse_or_none(c: Cyclo) -> Cyclo:
     return inv
 
 
-def _solve_mod(
-    eqs: Sequence[tuple[dict[int, int], int]], boundary: Sequence[int], p: int
-) -> dict[int, int] | None:
-    """A solution of affine equations ``Sum a_v v = b`` over F_p, free variables 0."""
-    work = [({v: c % p for v, c in a.items() if c % p}, b % p) for a, b in eqs]
-    done: list[tuple[int, dict[int, int], int]] = []
-    for col in sorted(boundary):
-        hit = next((i for i, (a, _b) in enumerate(work) if col in a), None)
-        if hit is None:
-            continue
-        a, b = work.pop(hit)
-        inv = pow(a[col], -1, p)
-        a = {v: c * inv % p for v, c in a.items()}
-        b = b * inv % p
-        work = [_clear(r, col, a, b, p) for r in work]
-        done = [(q, *_clear((ra, rb), col, a, b, p)) for q, ra, rb in done]
-        done.append((col, a, b))
-    if any(b for a, b in work if not a):
-        return None
-    pivots = {q for q, _a, _b in done}
-    values = {v: 0 for v in boundary if v not in pivots}
-    for q, a, b in done:
-        values[q] = (b - sum(c * values.get(v, 0) for v, c in a.items() if v != q)) % p
-    return values
-
-
 def _clear(
     row: tuple[dict[int, int], int], col: int, a: Mapping[int, int], b: int, p: int
 ) -> tuple[dict[int, int], int]:
@@ -4156,60 +4097,6 @@ def _clear(
     for v, c in a.items():
         out[v] = (out.get(v, 0) - f * c) % p
     return {v: c for v, c in out.items() if c}, (rb - f * b) % p
-
-
-def _affine_row(
-    pivot: int, rest: Sequence[tuple[QMono, int]], p: int, rhs: int
-) -> tuple[dict[int, int], int]:
-    """The row ``pivot = rest`` as ``pivot - linear(rest) = const(rest) + rhs``."""
-    a = {pivot: 1}
-    b = rhs
-    for m, c in rest:
-        if not m:
-            b += c
-        else:
-            v = m[0][0]
-            a[v] = (a.get(v, 0) - c) % p
-    return a, b % p
-
-
-def witness_points_qudit(a: QuditCanon, b: QuditCanon) -> list[dict[int, int]]:
-    """Boundary points to evaluate when two qudit canonical forms differ: support points, a
-    point of each affine support off the other's rows, and for each phase or row monomial the
-    grid of its variables' values up to their exponents."""
-    points: list[dict[int, int]] = []
-    for x, y in ((a, b), (b, a)):
-        if x.zero:
-            continue
-        points.append(x.complete({}))
-        if x.affine and not y.zero and y.affine:
-            base = [_affine_row(q, r, x.p, 0) for q, r in x.rows]
-            for q, r in y.rows:
-                got = _solve_mod([*base, _affine_row(q, r, x.p, 1)], x.boundary, x.p)
-                if got is not None:
-                    points.append(got)
-        monos = {m for m, _c in (*x.phase, *y.phase)} | {m for _q, rest in x.rows for m, _c in rest}
-        for mono in sorted(monos):
-            for vals in product(*(range(e + 1) for _v, e in mono)):
-                points.append(x.complete({v: c for (v, _e), c in zip(mono, vals, strict=True)}))
-        atom_vars = sorted(
-            {v for arg, _t in (*x.atoms, *y.atoms) for m, _c in arg for v, _e in m}
-            | {
-                v
-                for args, _t in (*x.katoms, *y.katoms)
-                for arg in args
-                for m, _c in arg
-                for v, _e in m
-            }
-        )
-        for v in atom_vars:
-            points.extend(x.complete({v: t}) for t in range(x.p))
-        for args, _t in (*x.katoms, *y.katoms):
-            kv = sorted({v for arg in args for m, _c in arg for v, _e in m})
-            if x.p ** len(kv) <= 625:
-                for vals in product(range(x.p), repeat=len(kv)):
-                    points.append(x.complete(dict(zip(kv, vals, strict=True))))
-    return points
 
 
 def nonzero_point(f: ModPoly) -> dict[int, int]:
@@ -4236,27 +4123,124 @@ def nonzero_point(f: ModPoly) -> dict[int, int]:
     return out
 
 
+_Factor = tuple[tuple[ModPoly, ...], tuple[Cyclo, ...]]
+"""A table read at the base-p number its arguments make, least digit first."""
+
+
+def _through_rows(x: QuditCanon, f: ModPoly) -> ModPoly:
+    """``f`` with the pivots of ``x`` replaced by their rows."""
+    for pivot, value in x.rows:
+        f = f.substitute(pivot, ModPoly(x.p, dict(value)))
+    return f
+
+
+def _factors(x: QuditCanon, over: QuditCanon) -> list[_Factor]:
+    """The tables of ``x``, their arguments over the free variables of ``over``."""
+    tables = [*(((arg,), table) for arg, table in x.atoms), *x.katoms]
+    return [
+        (tuple(_through_rows(over, ModPoly(x.p, dict(arg))) for arg in args), table)
+        for args, table in tables
+    ]
+
+
+SUPPORT_TERMS = 4096
+"""The most terms of a polynomial of :func:`_table_support`."""
+
+
+def _table_support(p: int, factors: Iterable[_Factor]) -> ModPoly:
+    """A polynomial that is nonzero where no table of ``factors`` is zero: the product over the
+    zeros of each table of ``1 - prod_j (1 - (arg_j - z_j)^(p-1))``; raises
+    :class:`PathSumUnsupported` over :data:`SUPPORT_TERMS` terms."""
+    one = ModPoly.const(p, 1)
+    out = one
+    for args, table in factors:
+        for index, value in enumerate(table):
+            if not value.is_zero:
+                continue
+            here = one
+            for j, arg in enumerate(args):
+                off = arg + ModPoly.const(p, -(index // p**j))
+                here = here * (one + off.power(p - 1).scale(p - 1))
+            out = out * (one + here.scale(p - 1))
+            if len(out.terms) > SUPPORT_TERMS:
+                raise PathSumUnsupported(f"a table support of more than {SUPPORT_TERMS} terms")
+    return out
+
+
+def _quotient_point(a: QuditCanon, b: QuditCanon) -> dict[int, int] | None:
+    """Free values where two forms with the same rows and table supports differ, away from the
+    zeros of the tables they share. With no other table, the least point, or that of the phase
+    difference minus its value there. Else the first index where two tables differ, each the
+    product of one side's factors: in one variable, the others of a monomial it is in at 1 and
+    the rest at 0, then in the variables of one table of the forms. None when there is no
+    difference; raises :class:`PathSumUnsupported` when no such table shows one."""
+    p = a.p
+    phase = _through_rows(a, ModPoly(p, dict(a.phase)))
+    phase = phase + _through_rows(a, ModPoly(p, dict(b.phase))).scale(p - 1)
+    over, under = _factors(a, a), _factors(b, a)
+    shared: list[_Factor] = []
+    for factor in [*over]:
+        if factor in under:
+            over.remove(factor)
+            under.remove(factor)
+            shared.append(factor)
+    support = _table_support(p, shared)
+    args = [arg for factors, _t in (*over, *under) for arg in factors]
+    monos = {frozenset(v for v, _e in m) for f in (phase, *args) for m in f.terms}
+    zero = dict.fromkeys(a.boundary, 0)
+
+    def differ(free: Mapping[int, int]) -> bool:
+        at = {**zero, **free}
+        if not support.value(at):
+            return False
+        sides = [a.const * Cyclo.root(Fraction(phase.value(at), p)), b.const]
+        for side, tables in enumerate((over, under)):
+            for factors, table in tables:
+                index = sum(arg.value(at) * p**j for j, arg in enumerate(factors))
+                sides[side] = sides[side] * table[index]
+        return sides[0] != sides[1]
+
+    if not over and not under:
+        least = nonzero_point(support)
+        if differ(least):
+            return least
+        left = support * (phase + ModPoly.const(p, -phase.value({**zero, **least})))
+        return nonzero_point(left) if left.terms else None
+    axes = {(len(m), v, tuple(sorted(m - {v}))) for m in monos for v in m}
+    axes |= {(1, v, ()) for m in monos for v in m}
+    tables: list[tuple[tuple[int, ...], dict[int, int]]] = [((), {})]
+    tables += [((v,), dict.fromkeys(others, 1)) for _n, v, others in sorted(axes)]
+    for factors, table in (*over, *under):
+        used = tuple(sorted({v for arg in factors for v in arg.variables()}))
+        if 1 < len(used) and p ** len(used) <= len(table):
+            tables.append((used, {}))
+    for used, fixed in tables:
+        for digits in product(range(p), repeat=len(used)):
+            free = {**fixed, **dict(zip(used, digits, strict=True))}
+            if differ(free):
+                return free
+    raise PathSumUnsupported("tables that differ in no single variable")
+
+
 def difference_point_qudit(a: QuditCanon, b: QuditCanon) -> dict[int, int] | None:
     """The point built from the first difference of two canonical forms over Z_p, None when they
-    are one function: :func:`nonzero_point` of a row of one on the support of the other, or with
-    equal rows the zero of the free variables when the constants differ, else that of the
-    difference of the phases. Raises :class:`PathSumUnsupported` for forms with atoms."""
-    if any(x.atoms or x.katoms for x in (a, b)):
-        raise PathSumUnsupported("a canonical form with an atom")
-    if a.zero or b.zero:
-        return None if a.zero and b.zero else (b if a.zero else a).complete({})
+    are one function: :func:`nonzero_point` of the support of the tables of one form times what
+    a row or the table support of the other becomes on it, or with equal supports
+    :func:`_quotient_point`. Raises :class:`PathSumUnsupported` when the forms differ in no
+    table read there, or a table support is too long."""
     p = a.p
-    for x, y in ((a, b), (b, a)):
-        for q, rest in y.rows:
-            left = ModPoly(p, {**dict(rest)}) + ModPoly(p, {((q, 1),): p - 1})
-            for pivot, value in x.rows:
-                left = left.substitute(pivot, ModPoly(p, dict(value)))
-            if left.terms:
-                return x.complete(nonzero_point(left))
-    if a.const != b.const:
-        return a.complete({})
-    left = ModPoly(p, dict(a.phase)) + ModPoly(p, dict(b.phase)).scale(p - 1)
-    return a.complete(nonzero_point(left)) if left.terms else None
+    on = [ModPoly(p) if x.zero else _table_support(p, _factors(x, x)) for x in (a, b)]
+    if not on[0].terms or not on[1].terms:
+        live = [x.complete(nonzero_point(s)) for x, s in zip((a, b), on, strict=True) if s.terms]
+        return live[0] if live else None
+    for x, y, support, other in ((a, b, on[0], on[1]), (b, a, on[1], on[0])):
+        rows = [ModPoly(p, dict(rest)) + ModPoly(p, {((q, 1),): p - 1}) for q, rest in y.rows]
+        for broken in (*rows, ModPoly.const(p, 1) + other.scale(p - 1)):
+            hit = support * _through_rows(x, broken)
+            if hit.terms:
+                return x.complete(nonzero_point(hit))
+    free = _quotient_point(a, b)
+    return None if free is None else a.complete(free)
 
 
 def entry_enumerated_qudit(
@@ -4326,7 +4310,6 @@ __all__ = [
     "Step",
     "Surd",
     "boolean_eliminate",
-    "canon_evaluator",
     "canonical",
     "canonical_qudit",
     "constant",
@@ -4344,7 +4327,6 @@ __all__ = [
     "legendre",
     "nonzero_point",
     "parity_difference",
-    "parity_points",
     "reduce",
     "reduce_qudit",
     "residual_form",
@@ -4352,6 +4334,4 @@ __all__ = [
     "sqrt_prime",
     "term_limit",
     "with_sqrt2",
-    "witness_points",
-    "witness_points_qudit",
 ]

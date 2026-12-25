@@ -26,10 +26,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from functools import partial
 from itertools import combinations, islice, product
 from math import lcm
-from typing import TypeVar
 
 from archytaszx.algebra.pathsum import (
     SQRT2,
@@ -44,7 +42,6 @@ from archytaszx.algebra.pathsum import (
     QuditPathSum,
     Surd,
     _sqrt_integer,
-    canon_evaluator,
     canonical,
     canonical_qudit,
     constant,
@@ -57,14 +54,11 @@ from archytaszx.algebra.pathsum import (
     f2_substitute,
     f2_sum,
     parity_difference,
-    parity_points,
     reduce,
     reduce_qudit,
     residual_form,
     sqrt_prime,
     with_sqrt2,
-    witness_points,
-    witness_points_qudit,
     zero_indicators,
 )
 from archytaszx.diagram.bangbox import expand_concrete_boxes
@@ -833,35 +827,29 @@ def compare_path_sums(
         )
     if canon_l.parity or canon_r.parity:
         return _compare_parity(canon_l, canon_r, ps_l, ps_r, bits_l)
-    for point in _built(difference_point, witness_points, canon_l, canon_r):
-        a, b = canon_l.value(point), canon_r.value(point)
-        if a != b:
-            return PathSumComparison(
-                "unequal",
-                "path sums reduce to different canonical forms",
-                index_tuple(bits_l, point),
-                a,
-                b,
-            )
-    return PathSumComparison("unknown", "path_sum: the canonical forms differ at no tried point")
+    return _at_difference(canon_l, canon_r, bits_l, "path sums reduce to different canonical forms")
 
 
-_Form = TypeVar("_Form", Canon, QuditCanon)
-
-
-def _built(
-    build: Callable[[_Form, _Form], dict[int, int] | None],
-    listed: Callable[[_Form, _Form], Iterable[dict[int, int]]],
-    a: _Form,
-    b: _Form,
-) -> Iterable[dict[int, int]]:
-    """The one boundary point ``build`` makes from the difference of the forms ``a`` and ``b``,
-    or for forms outside its class the points ``listed``."""
+def _at_difference(
+    a: Canon | QuditCanon, b: Canon | QuditCanon, bits: list[int], reason: str, base: int = 2
+) -> PathSumComparison:
+    """``unequal`` with the two values at the point :func:`difference_point` or
+    :func:`difference_point_qudit` builds, ``unknown`` when it builds none."""
     try:
-        point = build(a, b)
-    except PathSumUnsupported:
-        return listed(a, b)
-    return () if point is None else (point,)
+        if isinstance(a, Canon):
+            assert isinstance(b, Canon)
+            point = difference_point(a, b)
+        else:
+            assert isinstance(b, QuditCanon)
+            point = difference_point_qudit(a, b)
+    except PathSumUnsupported as e:
+        return PathSumComparison("unknown", f"path_sum: no point of the difference: {e}")
+    if point is None:
+        return PathSumComparison("unknown", "path_sum: the canonical forms are one function")
+    x, y = a.value(point), b.value(point)
+    if x == y:
+        return PathSumComparison("unknown", "path_sum: the forms agree at the point built")
+    return PathSumComparison("unequal", reason, index_tuple(bits, point, base), x, y)
 
 
 def _norm_nonzero(ps: PathSum) -> bool:
@@ -899,8 +887,8 @@ def _compare_parity(
     canon_l: Canon, canon_r: Canon, ps_l: PathSum, ps_r: PathSum, bits: list[int]
 ) -> PathSumComparison:
     """Canonical forms with parity terms: ``equal`` when their phase difference
-    (:func:`parity_difference`) is the constants' ratio, else ``unequal`` at the
-    first point of :func:`_built` where the entries differ, else ``unknown``."""
+    (:func:`parity_difference`) is the constants' ratio, else the answer of
+    :func:`_at_difference`."""
     diff = parity_difference(canon_l, canon_r)
     if diff is not None and not set(diff.terms) - {frozenset()}:
         c0 = diff.terms.get(frozenset(), Fraction(0))
@@ -911,21 +899,11 @@ def _compare_parity(
                 f"{len(canon_l.parity)} and {len(canon_r.parity)} unlifted parity terms "
                 f"({len(ps_l.trace)} and {len(ps_r.trace)} rule steps)",
             )
-    eval_l, eval_r = canon_evaluator(canon_l), canon_evaluator(canon_r)
-    tried = 0
-    for point in _built(difference_point, partial(parity_points, diff=diff), canon_l, canon_r):
-        tried += 1
-        if eval_l(point) != eval_r(point):
-            return PathSumComparison(
-                "unequal",
-                "path sums reduce to different canonical forms (with unlifted parity terms)",
-                index_tuple(bits, point),
-                canon_l.value(point),
-                canon_r.value(point),
-            )
-    return PathSumComparison(
-        "unknown",
-        f"path_sum: the canonical forms with parity terms differ at none of {tried} tried points",
+    return _at_difference(
+        canon_l,
+        canon_r,
+        bits,
+        "path sums reduce to different canonical forms (with unlifted parity terms)",
     )
 
 
@@ -1021,8 +999,8 @@ def _enumerate_residual_qudit(
 def _compare_qudit(
     left: Diagram, right: Diagram, p: int, bits: list[int], max_residual_paths: int | None = None
 ) -> PathSumComparison:
-    """compare_path_sums over Z_p: reduce, compare canonical forms, evaluate at :func:`_built`;
-    with ``max_residual_paths``, sums left with path variables go to
+    """compare_path_sums over Z_p: reduce, compare canonical forms, evaluate by
+    :func:`_at_difference`; with ``max_residual_paths``, sums left with path variables go to
     :func:`_enumerate_residual_qudit`."""
     raw_l, raw_r = from_diagram(left), from_diagram(right)
     assert isinstance(raw_l, QuditPathSum) and isinstance(raw_r, QuditPathSum)
@@ -1044,17 +1022,13 @@ def _compare_qudit(
             f"path sums over Z_{p} reduce to one canonical form ({len(ps_l.trace)} and "
             f"{len(ps_r.trace)} rule steps)",
         )
-    for point in _built(difference_point_qudit, witness_points_qudit, canon_l, canon_r):
-        a, b = canon_l.value(point), canon_r.value(point)
-        if a != b:
-            return PathSumComparison(
-                "unequal",
-                f"path sums over Z_{p} reduce to different canonical forms",
-                index_tuple(bits, point, p),
-                a,
-                b,
-            )
-    return PathSumComparison("unknown", "path_sum: the canonical forms differ at no tried point")
+    return _at_difference(
+        canon_l,
+        canon_r,
+        bits,
+        f"path sums over Z_{p} reduce to different canonical forms",
+        p,
+    )
 
 
 __all__ = [

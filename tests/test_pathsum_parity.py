@@ -62,10 +62,9 @@ def test_parity_terms_keep_the_value(monkeypatch: pytest.MonkeyPatch) -> None:
     held = P.canonical(_sum(Fraction(1, 512)), parity=True)
     assert held is not None
     assert held.parity == ((((0,),), Fraction(1, 512)),)
-    fast = P.canon_evaluator(held)
     for bits in product((0, 1), repeat=8):
         point = held.complete(dict(zip(range(1, 9), bits, strict=True)))
-        assert held.value(point) == full.value(point) == fast(point)
+        assert held.value(point) == full.value(point)
     monkeypatch.setattr(P, "XOR_LIFT_TERMS", 1 << 20)
     diff = P.parity_difference(held, full)
     assert diff is not None and not diff.terms
