@@ -62,6 +62,7 @@ from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, Phase, PhaseError
 from archytaszx.algebra.scalar import Scalar, ScalarError
 from archytaszx.diagram.bangbox import BangBox, BangBoxError, Mult
 from archytaszx.diagram.compare import compare_structure
+from archytaszx.diagram.general import GeneralDiagram
 from archytaszx.diagram.generators import (
     DIM_BINDER,
     DIM_SPLITTER,
@@ -1096,7 +1097,9 @@ def dirac(diagram: Diagram, *, unicode: bool = False, bound: bool = True) -> Dir
     A mixed diagram is its purification ``P`` with the environment outputs traced out,
     ``Tr_env[ P ]`` standing for the CPM ``rho -> Tr_env(P rho P^dagger)``.
     """
-    if not is_pure(_require_diagram(diagram)):
+    if _require_diagram(diagram).family is not None:
+        raise PrinterDomainError("general boxes have no formula; give their counts values")
+    if not is_pure(diagram):
         pure, env = purify(diagram)
         inner = dirac(pure, unicode=unicode, bound=bound)
         instance = inner.instance_text
@@ -1372,6 +1375,16 @@ def render_graph(diagram: Diagram) -> str:
     bang-box forest. Never fails on a :class:`Diagram`, valid or not."""
     if not isinstance(diagram, Diagram):
         raise PrinterGrammarError(f"render_graph requires a Diagram, got {type(diagram).__name__}")
+    if isinstance(diagram, GeneralDiagram):
+        from archytaszx.repl.generaldsl import general_text
+
+        family = diagram.family
+        open_ = ", ".join(family.open)
+        head = f"general boxes, symbolic {open_}: {len(family.nodes)} nodes, "
+        lines = [head + f"{len(family.boxes)} ranges, {len(family.wires)} wire rules"]
+        return _listing_join(
+            [*lines, _listing_parameters(diagram.parameters), general_text(diagram)]
+        )
     boxes: dict[int, BangBox] = {int(b): box for b, box in diagram.bang_boxes.items()}
     order = _listing_forest(sorted(boxes), {i: box.parent for i, box in boxes.items()})
     depth = _listing_depths(order)

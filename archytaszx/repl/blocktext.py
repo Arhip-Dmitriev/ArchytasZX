@@ -30,8 +30,11 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import BangBox
+from archytaszx.diagram.compare import canonical_key
+from archytaszx.diagram.general import GeneralDiagram
 from archytaszx.diagram.generators import DimensionPolicy
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, Node, NodeId, PortRef
+from archytaszx.repl.generaldsl import general_text
 from archytaszx.repl.parser import _ONE_TO_ONE, ParseError, _carried, parse_dsl
 from archytaszx.repl.printer import _listing_expr, _role_of, rule_name, rule_turns, rule_weight
 
@@ -265,6 +268,9 @@ def _written(diagram: Diagram) -> str:
 
 def _difference(diagram: Diagram, read: Diagram) -> str | None:
     """The first thing ``read`` has otherwise than ``diagram``, ids matched by rank, or None."""
+    if diagram.family is not None or read.family is not None:
+        same = canonical_key(diagram) == canonical_key(read)
+        return None if same else "the general boxes"
     nodes = {n: NodeId(i) for i, n in enumerate(sorted(diagram.nodes))}
     boxes = {b: BangBoxId(i) for i, b in enumerate(sorted(diagram.bang_boxes))}
     if sorted(read.nodes) != list(nodes.values()):
@@ -337,7 +343,7 @@ def block_text(diagram: Diagram) -> str:
     if not isinstance(diagram, Diagram):
         raise TypeError(f"block_text takes a Diagram, got {type(diagram).__name__}")
     try:
-        text = _written(diagram)
+        text = general_text(diagram) if isinstance(diagram, GeneralDiagram) else _written(diagram)
         found = _difference(diagram, parse_dsl(text))
     except (ParseError, BlockTextError) as exc:
         raise BlockTextError(f"{_NONE}: {exc}") from exc

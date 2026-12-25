@@ -58,6 +58,7 @@ from archytaszx.algebra.dimension import Dim, DimensionDomainError, DimensionErr
 from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, Phase, PhaseRealError, PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import BangBoxError, Mult, abstract_port_count
+from archytaszx.diagram.general import GeneralDiagram
 from archytaszx.diagram.generators import (
     REGISTRY,
     X_SPIDER,
@@ -354,7 +355,7 @@ def _finish(diagram: Diagram) -> Diagram:
     """``diagram``, once its dimensions resolve within the size bounds and :func:`validate`
     reports no error and no unknown parameter."""
     seen: set[Dim] = set()
-    for node in diagram.nodes.values():
+    for node in diagram.carrier.nodes.values():
         for dim in (*(p.dim for p in (*node.inputs, *node.outputs)), *_phase_dims(node)):
             if dim not in seen:
                 seen.add(dim)
@@ -550,6 +551,10 @@ def _with_divisors(diagram: Diagram, found: Mapping[_Divisor, None]) -> Diagram:
         from archytaszx.semantics.defined import cancelled, undefined_expression
 
         diagram.set_divisors(cancelled(diagram, found))
+        bound = () if diagram.family is None else diagram.family.indices
+        for _, power, _ in diagram.divisors:
+            if any(str(x) in bound for x in power.free_symbols):
+                raise ParseDomainError(f"write the cancelled divisor {power} of a copy out")
         undefined = undefined_expression(diagram, {}) or undefined_expression(
             diagram, diagram.parameters, ["phase"]
         )
@@ -1160,6 +1165,7 @@ _EXPAND_MAX = 1 << 16
 
 def _carried(diagram: Diagram) -> frozenset[str]:
     """Every symbol name ``diagram`` carries."""
+    diagram = diagram.carrier
     names: set[str] = set(diagram.scalar.free_symbols)
     for node in diagram.nodes.values():
         for port in (*node.inputs, *node.outputs):
@@ -2392,7 +2398,7 @@ def _dsl_prepass(statements: Sequence[str]) -> _Prepass:
 def _check_phase_range(diagram: Diagram) -> Diagram:
     """``diagram``, once every phase index is below its dimension where the parameters make
     that dimension concrete; a concrete dimension is skipped, PhaseVector bounding its indices."""
-    for node_id, node in sorted(diagram.nodes.items()):
+    for node_id, node in sorted(diagram.carrier.nodes.items()):
         if node.phase is None or node.phase.dim.is_concrete or not node.phase.entries():
             continue
         value = _resolved(node.phase.dim, diagram.parameters)
@@ -2410,11 +2416,15 @@ def parse_dsl(source: str) -> Diagram:
     statements = _statements(_require_text(source))
     if not statements:
         raise ParseGrammarError("empty DSL program")
-    pre = _dsl_prepass(statements)
+    from archytaszx.repl.generaldsl import GeneralDsl, is_general, prepass
+
+    general = is_general(statements)
+    pre = prepass(statements) if general else _dsl_prepass(statements)
+    reader = GeneralDsl if general else _Dsl
     divisors: dict[_Divisor, None] = {}
 
     def read(reserved: str) -> _Dsl:
-        dsl = _Dsl(_Abstraction(f"{source} {reserved}", pre.reuse), pre.mults, pre.default_dim)
+        dsl = reader(_Abstraction(f"{source} {reserved}", pre.reuse), pre.mults, pre.default_dim)
         dsl.names = pre.names
         with _trace.span("input.parse.statements"):
             for text in statements:
@@ -2429,7 +2439,12 @@ def parse_dsl(source: str) -> Diagram:
         with _trace.span("input.build"):
             built = dsl.build()
     built.set_source(source)
-    return _finish(_with_divisors(_check_phase_range(built), divisors))
+    done = _finish(_with_divisors(_check_phase_range(built), divisors))
+    if isinstance(done, GeneralDiagram) and not done.family.open:
+        done = done.at({})
+        done.set_source(source)
+        return _finish(done)
+    return done
 
 
 # -- form 3: Dirac -------------------------------------------------------------------------

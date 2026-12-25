@@ -44,7 +44,9 @@ from dataclasses import dataclass, field
 import sympy  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.branch import simplify
+from archytaszx.diagram.general import GeneralDiagram
 from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
+from archytaszx.diagram.links import range_text, wires_text
 from archytaszx.repl import terminal as T
 from archytaszx.repl.printer import rule_turns, rule_weight
 
@@ -127,7 +129,8 @@ class Wire:
 @dataclass
 class Frame:
     """A bang box: its multiplicity, nesting depth, and the items (node box) or ports (port box)
-    it holds; ``span`` is the column range of a node box."""
+    it holds; ``span`` is the column range of a node box, ``title`` a range written on it instead
+    of the multiplicity."""
 
     key: int
     mult: sympy.Expr
@@ -135,6 +138,7 @@ class Frame:
     items: set[str] = field(default_factory=set)
     ports: list[str] = field(default_factory=list)
     span: tuple[int, int] = (0, 0)
+    title: str = ""
 
 
 Tree = list["str | tuple[int, Tree]"]
@@ -459,10 +463,76 @@ def _key_order(k: str) -> tuple[int, int]:
     return rank[k[0]], int(k[1:])
 
 
+def _template(diagram: GeneralDiagram, notes: list[str]) -> Layout:
+    """Each node of a general diagram once, a frame per range, a wire per wire rule; the rules are
+    listed in the notes."""
+    family = diagram.family
+    items = {
+        f"n{i}": Item(f"n{i}", node.generator_type.name, node=node)
+        for i, (_, node) in enumerate(family.nodes)
+    }
+    ports: dict[str, Port] = {}
+    wires: list[Wire] = []
+    at: dict[PortRef, list[str]] = {}
+
+    def add(item: str, side: str) -> str:
+        bucket = items[item].left if side == "L" else items[item].right
+        key = f"{item}.{side}{len(bucket)}"
+        bucket.append(key)
+        ports[key] = Port(item, side, len(wires))
+        return key
+
+    def end(port: PortRef) -> str:
+        key = add(f"n{int(port.node_id)}", "R" if port.direction is Direction.OUTPUT else "L")
+        at.setdefault(port, []).append(key)
+        return key
+
+    for rule in family.wires:
+        first = rule.ends[0][0]
+        for port, _ in rule.ends[: 1 if rule.kind == "link" else None]:
+            dim = family.nodes[int(port.node_id)][1].legs(port.direction)[port.index].dim
+            if rule.kind == "link":
+                pair = end(first), end(rule.ends[1][0])
+            else:
+                kind = "in" if rule.kind == "inputs" else "out"
+                key = f"{kind[0]}{sum(it.kind == kind for it in items.values())}"
+                items[key] = Item(key, kind, f"{kind} {key[1:]}")
+                outer = add(key, "R" if kind == "in" else "L")
+                pair = (outer, end(port)) if kind == "in" else (end(port), outer)
+            wires.append(Wire(pair, dim.to_sympy()))
+        notes.append(wires_text(rule, family.port_names, family.ports))
+    frames = []
+    legs = dict(family.legs)
+    for i, box in enumerate(family.boxes):
+        depth, up = 0, box.parent
+        while up is not None:
+            depth, up = depth + 1, family.boxes[up].parent
+        parent = None if box.parent is None else family.boxes[box.parent].range
+        frame = Frame(i, sympy.Integer(1), depth, title=range_text(box.range, parent))
+        for k, home in enumerate(family.homes):
+            while home is not None and home != i:
+                home = family.boxes[home].parent
+            if home == i:
+                frame.items.add(f"n{k}")
+                items[f"n{k}"].boxes.append(i)
+        for port, own in legs.items():
+            for key in at.get(port, []) if own == i else []:
+                frame.ports.append(key)
+                ports[key].boxes.append(i)
+        frames.append(frame)
+    for it in items.values():
+        it.boxes.sort(key=lambda f: (frames[f].depth, -len(frames[f].items)))
+    for p in ports.values():
+        p.boxes.sort(key=lambda f: -frames[f].depth)
+    return Layout(items, ports, wires, [], frames, diagram.scalar.to_sympy(), notes, False)
+
+
 def _extract(view: View, max_nodes: int) -> Layout:
     """Items, ports, wires and boxes of ``view``; wires inside a merged chain or a summarised
     term are dropped, a node's self-loop kept."""
     g = view.diagram
+    if isinstance(g, GeneralDiagram):
+        return _template(g, list(view.notes))
     summary = len(g.nodes) > max_nodes and bool(view.groups)
     owner: dict[NodeId, str] = {}
     items: dict[str, Item] = {}
@@ -1557,7 +1627,7 @@ def grid(lay: Layout, unicode: bool = True) -> str:
         lambda it: 0,
         len,
         lambda w: _text(w.dim, unicode) if shown else "",
-        lambda f: _text(f.mult, unicode),
+        lambda f: f.title or _text(f.mult, unicode),
     )
     pl = plan(lay, metrics)
     cells = {k: _cell(it, unicode) for k, it in items.items()}
@@ -1871,7 +1941,7 @@ def _figure(
         lambda it: math.ceil(len(lines[it.key]) * line_h / py) if lines[it.key] else 0,
         lambda text: math.ceil(measure(text, fs_dim)[0] / sx) + 1,
         lambda w: f"${_tex(w.dim)}$" if shown else "",
-        lambda f: f"${_tex(f.mult)}$",
+        lambda f: f.title or f"${_tex(f.mult)}$",
         1,
     )
     pl = plan(lay, metrics)
