@@ -49,6 +49,7 @@ from archytaszx.algebra.pathsum import (
     canonical_qudit,
     reduce,
     reduce_qudit,
+    sum_quarter,
 )
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.boundary import same_boundary
@@ -948,8 +949,8 @@ def _export_amp_proof(raw_l: PathSum, raw_r: PathSum, name: str) -> str:
         *data,
         *fl_lines,
         *fr_lines,
-        *reqs_lines("L", run_l.reqs, coefs, sc, "stepsL"),
-        *reqs_lines("R", run_r.reqs, coefs, sc, "stepsR"),
+        *reqs_lines("L", run_l, coefs, sc, "stepsL"),
+        *reqs_lines("R", run_r, coefs, sc, "stepsR"),
         *qreqs_lines("L", run_l, sc, "stepsL"),
         *qreqs_lines("R", run_r, sc, "stepsR"),
         f"theorem consts : ({sc.text(f_l)}) * {sc.text(c_l)} * om {m} ^ {k_l} =",
@@ -3128,9 +3129,57 @@ def net_env(
     ]
 
 
+def _anet_split(
+    tag: str, side: _NetSide, m: int, proofs: Sequence[str]
+) -> tuple[list[str], list[str], str]:
+    """The nodes' fragments with atoms and facts of :func:`_anet_lines`, each its own
+    declaration, in chunks of NODE_CHUNK: those lines, the ``node`` field and the names that
+    unfold the list."""
+    hyp = f"(∀ l ∈ labs{tag}, σ l < 2 ^ (dig{tag} l).length)"
+    out, names = [], []
+    for i, (n, f, a, pr) in enumerate(zip(side.nodes, side.frags, side.atoms, proofs, strict=True)):
+        q = f"q{tag}{i}"
+        names.append(q)
+        triple = f"({n}, {f}, {a})".replace("digL", f"dig{tag}")
+        out += [
+            f"noncomputable def {q} : Node × Frag × Atoms := {triple}",
+            "",
+            f"theorem nd{tag}{i} (σ : ℕ → ℕ) (hσ : {hyp}) :",
+            f"    ArchytasZX.val E σ {q}.1 = fvalA {m} A {q}.2.1 {q}.2.2 (dbits own{tag} σ) := by",
+            f"  have hown := own{tag}OK",
+            f"  exact {pr}",
+            "",
+        ]
+    chunks = [names[k : k + NODE_CHUNK] for k in range(0, len(names), NODE_CHUNK)]
+    for j, ch in enumerate(chunks):
+        out += [
+            f"noncomputable def ps{tag}c{j} : List (Node × Frag × Atoms) := [{', '.join(ch)}]",
+            "",
+            f"theorem ch{tag}{j} : ∀ p ∈ ps{tag}c{j}, ∀ σ, {hyp} →",
+            f"    ArchytasZX.val E σ p.1 = fvalA {m} A p.2.1 p.2.2 (dbits own{tag} σ) := by",
+            "  intro p hp",
+            f"  simp only [ps{tag}c{j}, List.mem_cons, List.not_mem_nil, or_false] at hp",
+            f"  rcases hp with {' | '.join('rfl' for _ in ch)}",
+            f"  exacts [{', '.join(f'nd{tag}{j * NODE_CHUNK + k}' for k in range(len(ch)))}]",
+            "",
+        ]
+    parts = [f"ps{tag}c{j}" for j in range(len(chunks))]
+    joined = parts[-1]
+    for part in reversed(parts[:-1]):
+        joined = f"{part} ++ ({joined})"
+    out += [f"noncomputable def ps{tag} : List (Node × Frag × Atoms) := {joined}", ""]
+    node = [
+        "    intro p hp",
+        f"    simp only [ps{tag}, List.mem_append] at hp",
+        f"    rcases hp with {' | '.join('h' for _ in parts)}",
+        f"    exacts [{', '.join(f'ch{tag}{j} p h' for j in range(len(parts)))}]",
+    ]
+    return out, node, ", ".join([f"ps{tag}", *parts, *names])
+
+
 def _anet_lines(tag: str, side: _NetSide, m: int) -> list[str]:
     """The digit tables, the network, its fragments with atoms and the NetPSDA facts of one
-    side."""
+    side, past NODE_CHUNK nodes by :func:`_anet_split` and kernel decisions."""
     triples = ", ".join(
         f"({n}, {f}, {a})" for n, f, a in zip(side.nodes, side.frags, side.atoms, strict=True)
     )
@@ -3139,6 +3188,31 @@ def _anet_lines(tag: str, side: _NetSide, m: int) -> list[str]:
         p.replace("ownL", f"own{tag}").replace("labsL", f"labs{tag}").replace("digL", f"dig{tag}")
         for p in side.proofs
     ]
+    if len(side.nodes) > NODE_CHUNK:
+        frags, node, unfold = _anet_split(tag, side, m, proofs)
+        facts = [
+            "  disj := disjAB_pairwise _ (by decide +kernel)",
+            f"  dims := dims_tabF E labs{tag} digT{tag} dig{tag} (by decide +kernel) dig{tag}OK",
+            f"  cover := cover_of N{tag} (by decide +kernel)",
+            f"  sub := sub_of N{tag} labs{tag} (by decide +kernel)",
+        ]
+    else:
+        frags = [
+            (
+                f"noncomputable def ps{tag} : List (Node × Frag × Atoms) := "
+                f"[{triples.replace('digL', f'dig{tag}')}]"
+            ),
+            "",
+        ]
+        node = [
+            "    intro p hp σ hσ",
+            f"    have hown := own{tag}OK",
+            f"    simp only [ps{tag}, List.mem_cons, List.not_mem_nil, or_false] at hp",
+            *([f"    rcases hp with {cases}"] if proofs else []),
+            *(f"    · exact {pr}" for pr in proofs),
+        ]
+        unfold = f"ps{tag}"
+        facts = [f"  {k} := by decide" for k in ("disj", "dims", "cover", "sub")]
     return [
         *_own_lines(tag, side),
         (
@@ -3146,31 +3220,20 @@ def _anet_lines(tag: str, side: _NetSide, m: int) -> list[str]:
             f"{list(range(side.boundary))}⟩"
         ),
         "",
-        (
-            f"noncomputable def ps{tag} : List (Node × Frag × Atoms) := "
-            f"[{triples.replace('digL', f'dig{tag}')}]"
-        ),
-        "",
+        *frags,
         f"theorem net{tag} : NetPSDA E N{tag} {m} A own{tag} labs{tag} dig{tag} ps{tag} where",
         f"  ownok := own{tag}OK",
         "  nodes := rfl",
         "  node := by",
-        "    intro p hp σ hσ",
-        f"    have hown := own{tag}OK",
-        f"    simp only [ps{tag}, List.mem_cons, List.not_mem_nil, or_false] at hp",
-        *([f"    rcases hp with {cases}"] if proofs else []),
-        *(f"    · exact {pr}" for pr in proofs),
-        "  disj := by decide",
-        "  dims := by decide",
-        "  cover := by decide",
-        "  sub := by decide",
+        *node,
+        *facts,
         "",
         (
             f"theorem c{tag} : (joinAll (ps{tag}.map (·.2.1))).c = "
             f"{_weights_text(side)}(rt 2)⁻¹ ^ {side.sqrt2_inv} := by"
         ),
         "  rw [joinAll_c]",
-        f"  simp only [ps{tag}, {C_SIMP}]",
+        f"  simp only [{unfold}, {C_SIMP}]",
         "  ring",
         "",
     ]
@@ -3209,6 +3272,31 @@ def _net_run(side: _NetSide, coefs: Any) -> Any:
 TABLE_BITS = 12
 """The most boundary digits plus variables left on one side that :func:`table_plan` takes."""
 
+QUARTER_READS = 3
+"""The most path variables read by a sum :func:`_sum_quarters` carries out."""
+
+
+def _sum_quarters(red: Any, run: Any) -> None:
+    """[Quarter] in ``red`` and ``run`` on each variable left, lowest first, whose digits read
+    at most :data:`QUARTER_READS` path variables, those held first."""
+    for y in sorted(red.path):
+        terms = [(mono, c) for mono, c in red.phase.terms.items() if y in mono]
+        reads = {v for mono, _c in terms for v in mono if v != y and v in red.path}
+        carried = red.amp_vars() | {v for c in red.constraints for mono in c for v in mono}
+        if (
+            not terms
+            or len(reads) > QUARTER_READS
+            or y in carried | run.avars()
+            or y not in run.cur
+            or any(4 % c.denominator for _mono, c in terms)
+        ):
+            continue
+        sum_quarter(red, y, terms)
+        run.hold(reads)
+        run.quarter(y, *red.trace[-1].values)
+        run.fold(set(run.cur) | set(run.held))
+
+
 Tally = list[tuple[int, tuple[int, tuple[int, ...]]]]
 """Counted terms (exponent of zeta_m, coefficient indices), in the order of PSem.tally."""
 
@@ -3223,6 +3311,8 @@ def table_plan(sides: tuple[Any, Any]) -> list[tuple[Tally, Tally]]:
     for raw, run in sides:
         red = reduce(raw)
         reduce_run(run, red.trace, True)
+        if len(raw.boundary) + len(run.held) + len(run.cur) > TABLE_BITS:
+            _sum_quarters(red, run)
         if len(raw.boundary) + len(run.held) + len(run.cur) > TABLE_BITS:
             raise PathSumUnsupported(
                 f"{len(raw.boundary)} boundary digits and {len(run.held) + len(run.cur)} left "
@@ -3402,8 +3492,8 @@ def net_amp_body(
         "",
         *fl_lines,
         *fr_lines,
-        *reqs_lines("L", run_l.reqs, amp, sc, "stepsL"),
-        *reqs_lines("R", run_r.reqs, amp, sc, "stepsR"),
+        *reqs_lines("L", run_l, amp, sc, "stepsL"),
+        *reqs_lines("R", run_r, amp, sc, "stepsR"),
         *qreqs_lines("L", run_l, sc, "stepsL"),
         *qreqs_lines("R", run_r, sc, "stepsR"),
         *compared,
@@ -3436,7 +3526,7 @@ DEEP_OPTIONS = [x.replace("maxRecDepth 100000", "maxRecDepth 2000000") for x in 
 CHAIN_BLOCK = 20
 """The steps between two checkpoints of run_chain and aruns_chain (ArchytasZX/PathSumChain)."""
 
-RUN_BLOCK = 4
+RUN_BLOCK = 16
 """The steps between two checkpoints of the run_chain and aruns_chain of a side's reduction."""
 
 CHAIN_OPTION = "set_option maxHeartbeats 0 in"
@@ -3520,8 +3610,8 @@ def net_quarter_body(
         *_fac_lines("R", side_r.steps, m, sc.text(p_r)),
         *fl_lines,
         *fr_lines,
-        *reqs_lines("AL", run_l.reqs, amp, sc, "stepsAL"),
-        *reqs_lines("AR", run_r.reqs, amp, sc, "stepsAR"),
+        *reqs_lines("AL", run_l, amp, sc, "stepsAL"),
+        *reqs_lines("AR", run_r, amp, sc, "stepsAR"),
         *qreqs_lines("AL", run_l, sc, "stepsAL"),
         *qreqs_lines("AR", run_r, sc, "stepsAR"),
         (
@@ -5020,8 +5110,8 @@ def mixed_net_body(
         "",
         *fl_lines,
         *fr_lines,
-        *reqs_lines("L", run_l.reqs, amp, sc, "stepsL"),
-        *reqs_lines("R", run_r.reqs, amp, sc, "stepsR"),
+        *reqs_lines("L", run_l, amp, sc, "stepsL"),
+        *reqs_lines("R", run_r, amp, sc, "stepsR"),
         *qreqs_lines("L", run_l, sc, "stepsL"),
         *qreqs_lines("R", run_r, sc, "stepsR"),
         f"theorem key : ({sc.text(lhs)} : ℂ) = {sc.text(rhs)} :=",

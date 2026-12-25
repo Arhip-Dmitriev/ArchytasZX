@@ -163,6 +163,25 @@ instance (a b : Frag × Atoms) : Decidable (DisjA a b) := by
   unfold DisjA
   infer_instance
 
+/-- A fragment with its atoms' variables read by one more constraint. -/
+def withAtoms (p : Frag × Atoms) : Frag := { p.1 with cons := p.1.cons ++ [[avars p.2]] }
+
+theorem disjA_of (a b : Frag × Atoms) (h : Disj (withAtoms a) (withAtoms b)) : DisjA a b := by
+  have hv : fvars (withAtoms b).cons = fvars b.1.cons ++ avars b.2 := by
+    simp [withAtoms, fvars]
+  refine ⟨fun y hy => ?_, fun y hy => ?_⟩
+  · obtain ⟨h1, h2, h3⟩ := h y hy
+    rw [hv, List.mem_append, not_or] at h3
+    exact ⟨h1, h2, h3.1⟩
+  · obtain ⟨-, -, h3⟩ := h y hy
+    rw [hv, List.mem_append, not_or] at h3
+    exact h3.2
+
+/-- `DisjA` of every two fragments with atoms, by the masks of `disjB`. -/
+theorem disjAB_pairwise (ps : List (Frag × Atoms)) (h : disjB (ps.map withAtoms) 0 0 = true) :
+    ps.Pairwise fun a b => DisjA a b ∧ DisjA b a :=
+  (List.pairwise_map.1 (disjB_pairwise _ h)).imp fun h => ⟨disjA_of _ _ h.1, disjA_of _ _ h.2⟩
+
 theorem fvalA_join (M : ℕ) (A : ℕ → ℂ) (a b : Frag × Atoms) (hab : DisjA a b)
     (hba : DisjA b a) (τ : ℕ → ZMod 2) :
     fvalA M A (a.1.join b.1) (a.2 ++ b.2) τ = fvalA M A a.1 a.2 τ * fvalA M A b.1 b.2 τ := by

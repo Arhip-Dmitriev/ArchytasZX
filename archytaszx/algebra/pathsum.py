@@ -289,6 +289,137 @@ class Cyclo:
 
 
 SQRT2 = Cyclo(8, {1: Fraction(1), 7: Fraction(1)})
+
+
+@lru_cache(maxsize=64)
+def _root_sum(r: int) -> Cyclo:
+    """``sqrt(r)``, ``r`` squarefree: the product of its odd primes' quadratic Gauss sums and
+    :data:`SQRT2` for an even ``r``."""
+    out = Cyclo.rational(1)
+    for p in _primes(r):
+        if p == 2:
+            continue
+        g = Cyclo(
+            p,
+            {a: Fraction(1 if pow(a, (p - 1) // 2, p) == 1 else -1) for a in range(1, p)},
+        )
+        if p % 4 == 3:
+            g = g * Cyclo.root(Fraction(-1, 4))
+        out = out * g
+    return out if r % 2 else out * SQRT2
+
+
+class Surd(Cyclo):
+    """``q exp(2 pi i t) sqrt(r)`` for a rational ``q > 0`` and a squarefree ``r > 1``, written
+    over roots of unity only when its terms are read."""
+
+    __slots__ = ("_sum", "q", "r", "t")
+
+    def __init__(self, q: Fraction, t: Fraction, r: int) -> None:
+        """Hold ``q``, ``t`` modulo 1 and ``r``."""
+        self.q, self.t, self.r = q, t % 1, r
+        self._sum: Cyclo | None = None
+
+    @staticmethod
+    def of(q: Fraction, t: Fraction, r: int) -> Cyclo:
+        """``q exp(2 pi i t) sqrt(r)`` for a rational ``q`` and a squarefree ``r``."""
+        if q < 0:
+            q, t = -q, t + Fraction(1, 2)
+        if r == 1 or not q:
+            return Cyclo.root(t).scale(q)
+        return Surd(q, t, r)
+
+    def _written(self) -> Cyclo:
+        """This number over roots of unity."""
+        if self._sum is None:
+            root = _root_sum(self.r)
+            self._sum = (root * Cyclo.root(self.t) if self.t else root).scale(self.q)
+        return self._sum
+
+    @property
+    def n(self) -> int:  # type: ignore[override]
+        """The order of the roots of unity it is written over."""
+        odd = [p for p in _primes(self.r) if p > 2]
+        level = 4 if any(p % 4 == 3 for p in odd) else 1
+        return math.lcm(self.t.denominator, level, 1 if self.r % 2 else 8, *odd)
+
+    @property
+    def c(self) -> dict[int, Fraction]:  # type: ignore[override]
+        """Its coefficients over ``zeta_n^0 .. zeta_n^(n-1)``."""
+        return self._written().c
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return Surd, (self.q, self.t, self.r)
+
+    def __mul__(self, other: Cyclo) -> Cyclo:
+        if isinstance(other, Surd):
+            g = math.gcd(self.r, other.r)
+            q = self.q * other.q * g
+            return Surd.of(q, self.t + other.t, self.r * other.r // (g * g))
+        if len(other.c) == 1:
+            ((e, v),) = other.c.items()
+            return Surd.of(self.q * v, self.t + Fraction(e, other.n), self.r)
+        return self._written() * other
+
+    __rmul__ = __mul__
+
+    def __add__(self, other: Cyclo) -> Cyclo:
+        if not isinstance(other, Surd):
+            return self._written() + other
+        if other.r == self.r and (other.t - self.t) % Fraction(1, 2) == 0:
+            sign = 1 if other.t == self.t else -1
+            return Surd.of(self.q + sign * other.q, self.t, self.r)
+        return self._written() + other._written()
+
+    __radd__ = __add__
+
+    def __neg__(self) -> Cyclo:
+        return self.scale(-1)
+
+    def scale(self, v: Fraction | int) -> Cyclo:
+        """This number times the rational ``v``."""
+        return Surd.of(self.q * v, self.t, self.r)
+
+    def conj(self) -> Cyclo:
+        """The complex conjugate."""
+        return Surd(self.q, -self.t, self.r)
+
+    def inverse(self) -> Cyclo:
+        """The inverse."""
+        return Surd(1 / (self.q * self.r), -self.t, self.r)
+
+    @property
+    def is_zero(self) -> bool:
+        """False."""
+        return False
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Surd):
+            return (self.q, self.t, self.r) == (other.q, other.t, other.r)
+        if not isinstance(other, Cyclo):
+            return NotImplemented
+        if len(other.c) < 2:
+            return False
+        if len(other.c) ** 2 > self.n:
+            return Cyclo.__eq__(self, other)
+        if other * other.conj() != Cyclo.rational(self.q**2 * self.r):
+            return False
+        turned = other * Cyclo.root(-self.t)
+        return turned == turned.conj() and turned.to_complex().real > 0
+
+    def __hash__(self) -> int:
+        return hash(Fraction(0)) if self.t % Fraction(1, 2) == 0 else Cyclo.__hash__(self)
+
+    def to_complex(self) -> complex:
+        """The value as a complex float."""
+        import cmath
+
+        return cmath.exp(2j * math.pi * float(self.t)) * (float(self.q) * math.sqrt(self.r))
+
+    def __repr__(self) -> str:
+        return f"Surd({self.q}, {self.t}, {self.r})"
+
+
 """sqrt(2) = zeta_8 + zeta_8^-1."""
 
 
@@ -296,7 +427,7 @@ def with_sqrt2(c: Cyclo, k: int) -> Cyclo:
     """``c * sqrt(2)^k`` as one cyclotomic number."""
     out = c
     if k % 2:
-        out = out * SQRT2
+        out = out * (Surd(Fraction(1), Fraction(0), 2) if isinstance(out, Surd) else SQRT2)
         k -= 1
     half = k // 2
     return out.scale(Fraction(2) ** half)
@@ -307,36 +438,21 @@ GAUSS_TERMS = 1 << 20
 
 
 def _sqrt_integer(n: int) -> tuple[Cyclo, int]:
-    """sqrt(n) as (cyclotomic number, power of sqrt 2): odd primes by their quadratic Gauss
-    sums; PathSumUnsupported when their product has more than `GAUSS_TERMS` terms."""
-    out, k = Cyclo.rational(1), 0
-    m, p, terms = n, 2, 1
+    """sqrt(n) as (cyclotomic number, power of sqrt 2), the odd part under the root a
+    :class:`Surd`; PathSumUnsupported when it has more than `GAUSS_TERMS` terms."""
+    q, r, m, p, terms = 1, 1, n, 2, 1
     while m > 1:
         e = 0
         while m % p == 0:
             m //= p
             e += 1
-        if e:
-            out = out.scale(Fraction(p) ** (e // 2))
-            if e % 2:
-                if p == 2:
-                    k += 1
-                else:
-                    terms *= p - 1
-                    if terms > GAUSS_TERMS:
-                        raise PathSumUnsupported(f"the Gauss sums of sqrt({n}) are too long")
-                    g = Cyclo(
-                        p,
-                        {
-                            a: Fraction(1 if pow(a, (p - 1) // 2, p) == 1 else -1)
-                            for a in range(1, p)
-                        },
-                    )
-                    if p % 4 == 3:
-                        g = g * Cyclo.root(Fraction(-1, 4))
-                    out = out * g
+        q *= p ** (e // 2)
+        r *= p ** (e % 2)
+        terms *= max(p - 1, 1) if e % 2 else 1
+        if terms > GAUSS_TERMS:
+            raise PathSumUnsupported(f"the Gauss sums of sqrt({n}) are too long")
         p += 1
-    return out, k
+    return Surd.of(Fraction(q), Fraction(0), r if r % 2 else r // 2), 1 - r % 2
 
 
 def _cyclo_sqrt(square: Cyclo, approx: complex) -> Cyclo | None:
@@ -434,6 +550,65 @@ def apart(expr: Any) -> bool:
         return False
 
 
+ROOT_PRIME = 1000
+"""The largest odd prime to an odd power under a rational square root written by its Gauss sum."""
+
+
+INVERSE_LEVEL = 120
+"""The largest order of the roots of unity of a sum :func:`constant` inverts."""
+
+
+def _positive_rational(c: Cyclo) -> Fraction | None:
+    """The value of ``c`` when it is a positive rational, else None."""
+    if isinstance(c, Surd):
+        return None
+    first, *rest = c.reduced()
+    return first if first > 0 and not any(rest) else None
+
+
+def _rational_root(square: Cyclo, up: bool) -> tuple[Cyclo, int] | None:
+    """``sqrt(square)``, or its inverse without ``up``, for a positive rational ``square`` whose
+    squarefree part has an odd prime factor, not only 3 where the order of ``square`` is a
+    multiple of 3, and none over :data:`ROOT_PRIME`, else None."""
+    value = _positive_rational(square)
+    if value is None:
+        return None
+    value = value if up else 1 / value
+    m, large = value.numerator * value.denominator, False
+    for p in range(2, ROOT_PRIME + 1):
+        odd = False
+        while m % p == 0:
+            m //= p
+            odd = not odd
+        large = large or (odd and p > 2 and (p > 3 or square.n % 3 != 0))
+    if m > 1 or not large:
+        return None
+    root, k = _sqrt_integer(value.numerator * value.denominator)
+    return root.scale(Fraction(1, value.denominator)), k
+
+
+def _paired_roots(args: Sequence[Any]) -> list[Any]:
+    """``args`` with each ``x^(1/2)`` and ``conjugate(x^(1/2))``, ``x`` closed and of positive
+    rational value, together replaced by that value."""
+    import sympy as sp
+
+    out = list(args)
+    for conj in args:
+        if not (isinstance(conj, sp.conjugate) and conj.args[0] in out and conj in out):
+            continue
+        root = cast(Any, conj.args[0])
+        if not (root.is_Pow and root.args[1] == sp.Rational(1, 2) and root.is_number):
+            continue
+        try:
+            value = _positive_rational(with_sqrt2(*constant(root.args[0])))
+        except PathSumUnsupported:
+            continue
+        if value is not None:
+            out.remove(conj)
+            out[out.index(root)] = sp.Rational(value.numerator, value.denominator)
+    return out
+
+
 def constant(expr: Any) -> tuple[Cyclo, int]:
     """A diagram scalar as (cyclotomic number, power of sqrt 2); raises when it is not one."""
     import sympy as sp
@@ -449,7 +624,7 @@ def constant(expr: Any) -> tuple[Cyclo, int]:
             return Cyclo.root(Fraction(int(t.p), int(t.q))), 0
     if expr.is_Mul:
         c, k = Cyclo.rational(1), 0
-        for arg in expr.args:
+        for arg in _paired_roots(expr.args):
             ca, ka = constant(arg)
             c, k = c * ca, k + ka
         return c, k
@@ -485,6 +660,9 @@ def constant(expr: Any) -> tuple[Cyclo, int]:
         if exp.is_Rational and abs(exp) == sp.Rational(1, 2) and not base.is_Integer:
             cb, kb = constant(base)
             square = with_sqrt2(cb, kb)
+            rational = _rational_root(square, exp > 0)
+            if rational is not None:
+                return rational
             half_power = _cyclo_sqrt(square, complex(sp.N(sp.sqrt(base), 30)))
             if half_power is not None:
                 if exp < 0:
@@ -493,12 +671,22 @@ def constant(expr: Any) -> tuple[Cyclo, int]:
                         raise PathSumUnsupported(f"the scalar {expr} has no inverse found")
                     half_power = inv
                 return half_power, 0
-        if exp.is_Integer and int(exp) >= 0:
+        if exp.is_Integer:
             cb, kb = constant(base)
+            if int(exp) < 0:
+                if not isinstance(cb, Surd) and len(cb.c) > 1 and cb.n > INVERSE_LEVEL:
+                    raise PathSumUnsupported(f"the inverse of {base}, over zeta_{cb.n}")
+                inv = _cyclo_inverse(cb)
+                if inv is None:
+                    raise PathSumUnsupported(f"{expr} divides by zero")
+                cb, kb = inv, -kb
             c, k = Cyclo.rational(1), 0
-            for _ in range(int(exp)):
+            for _ in range(abs(int(exp))):
                 c, k = c * cb, k + kb
             return c, k
+    if isinstance(expr, sp.conjugate):
+        c, k = constant(expr.args[0])
+        return c.conj(), k
     raise PathSumUnsupported(
         f"the scalar {expr} is not a cyclotomic number times a power of sqrt 2"
     )
@@ -942,6 +1130,29 @@ def f2_mul(a: F2Poly, b: F2Poly) -> F2Poly:
 ONE: F2Poly = frozenset({EMPTY})
 
 
+def f2_disjoint(a: F2Poly, b: F2Poly) -> bool:
+    """Whether the product of two F_2 polynomials is 0: not when both are 1 at the point 0 or
+    at one with a single 1, else by the product over bit masks."""
+    ones = []
+    for p in (a, b):
+        single = {v for m in p if len(m) == 1 for v in m}
+        ones.append((EMPTY in p, single))
+    (ca, sa), (cb, sb) = ones
+    if (ca and cb) or (sa - sb if cb else sb - sa if ca else sa & sb):
+        return False
+    bit = {v: 1 << i for i, v in enumerate({v for p in (a, b) for m in p for v in m})}
+    left, right = ([sum(bit[v] for v in m) for m in p] for p in (a, b))
+    out: set[int] = set()
+    for x in left:
+        for y in right:
+            z = x | y
+            if z in out:
+                out.remove(z)
+            else:
+                out.add(z)
+    return not out
+
+
 def int_lift(p: F2Poly, modulus: int) -> dict[Mono, int]:
     """The integer multilinear polynomial equal to the F_2 polynomial ``p`` on Booleans,
     coefficients mod ``modulus``."""
@@ -1334,7 +1545,7 @@ def _try_hh_gen(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> 
             if a == ONE:
                 continue
             b = frozenset(m for m in q if z not in m)
-            if f2_mul(f2_add(ONE, a), f2_add(ONE, b)):
+            if not f2_disjoint(f2_add(ONE, a), f2_add(ONE, b)):
                 continue
             ps.phase.substitute(z, b)
             ps.constraints = [f2_substitute(c, z, b) for c in ps.constraints]
@@ -1860,18 +2071,23 @@ def _try_quarter(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) ->
             continue
         if any(v in ps.path for m, _c in terms for v in m if v != y):
             continue
-        b0, b1 = quarter_digits({m - {y}: int(c * 4) % 4 for m, c in terms})
-        _drop_terms(ps, terms)
-        for mono, coeff in _lift_terms(sorted(f2_mul(b0, b1), key=_mono_key), Fraction(3, 4)):
-            ps.phase.add(mono, coeff)
-        ps.constraints.append(f2_mul(f2_add(ONE, b0), b1))
-        ps.amps.append((QUARTER_BASE, b0))
-        ps.path.discard(y)
-        ps.sqrt2 += 2
-        ps.trace.append(Step("quarter", y, None, None, values=(b0, b1)))
-        _fold_amps(ps)
+        sum_quarter(ps, y, terms)
         return True
     return False
+
+
+def sum_quarter(ps: PathSum, y: int, terms: Sequence[tuple[Mono, Fraction]]) -> None:
+    """[Quarter] on ``y`` with its phase terms ``terms`` of denominators dividing 4."""
+    b0, b1 = quarter_digits({m - {y}: int(c * 4) % 4 for m, c in terms})
+    _drop_terms(ps, terms)
+    for mono, coeff in _lift_terms(sorted(f2_mul(b0, b1), key=_mono_key), Fraction(3, 4)):
+        ps.phase.add(mono, coeff)
+    ps.constraints.append(f2_mul(f2_add(ONE, b0), b1))
+    ps.amps.append((QUARTER_BASE, b0))
+    ps.path.discard(y)
+    ps.sqrt2 += 2
+    ps.trace.append(Step("quarter", y, None, None, values=(b0, b1)))
+    _fold_amps(ps)
 
 
 def turn_digits(s: Mapping[Mono, int], k: int) -> tuple[F2Poly, ...]:
@@ -3868,6 +4084,7 @@ __all__ = [
     "QuditPathSum",
     "Residual",
     "Step",
+    "Surd",
     "boolean_eliminate",
     "canon_evaluator",
     "canonical",

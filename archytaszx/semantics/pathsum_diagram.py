@@ -39,6 +39,7 @@ from archytaszx.algebra.pathsum import (
     PathSumUnsupported,
     PhasePoly,
     QuditPathSum,
+    Surd,
     _sqrt_integer,
     canon_evaluator,
     canonical,
@@ -292,6 +293,9 @@ def _root_square(x: object) -> tuple[Fraction | None, Fraction | None]:
     that is not."""
     import sympy as sp
 
+    value = with_sqrt2(*constant(x))
+    if isinstance(value, Surd):
+        return value.q**2 * value.r, value.t
     square = exact(sp.expand(sp.expand_complex(x * sp.conjugate(x))))
     turn = sp.arg(x) / (2 * sp.pi)
     turn = turn if turn.is_Rational else sp.nsimplify(turn)
@@ -328,7 +332,7 @@ def _weights(
             zero.append(1)
             mags.append(None)
             continue
-        terms = [(e, q) for e, q in c.c.items() if q]
+        terms = [] if isinstance(c, Surd) else [(e, q) for e, q in c.c.items() if q]
         if len(terms) != 1:
             square, turn = _root_square(node.phase.coefficient(v).to_sympy())
             if square is None or turn is None:

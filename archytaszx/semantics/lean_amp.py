@@ -35,6 +35,7 @@ from archytaszx.algebra.pathsum import (
     PathSum,
     PathSumUnsupported,
     Step,
+    Surd,
     f2_mul,
     f2_substitute,
 )
@@ -61,6 +62,8 @@ def rational_root(c: Cyclo) -> Fraction | None:
     :data:`ROOT_LEVEL`, else None."""
     if c.n <= ROOT_LEVEL:
         return None
+    if isinstance(c, Surd):
+        return None if c.t else c.q**2 * c.r
     value = c.to_complex()
     square = Fraction(value.real**2).limit_denominator(ROOT_DEN)
     if value.real <= 0 or not (c * c - Cyclo.rational(square)).is_zero:
@@ -611,12 +614,22 @@ def tallies(
     return found
 
 
-def reqs_lines(tag: str, reqs: Sequence[Req], coefs: Coefs, sc: object, steps: str) -> list[str]:
+KERNEL_STEPS = 100
+"""The most steps whose identities are listed by ``decide``, by ``decide +kernel`` past it."""
+
+
+def _listing(run: AmpRun) -> str:
+    """The tactic that lists the identities ``run`` assumes."""
+    return "by decide" if len(run.steps) <= KERNEL_STEPS else "by decide +kernel"
+
+
+def reqs_lines(tag: str, run: AmpRun, coefs: Coefs, sc: object, steps: str) -> list[str]:
     """The coefficient identities of a step list and the theorem collecting them."""
     prove = sc.prove  # type: ignore[attr-defined]
     text = sc.text  # type: ignore[attr-defined]
     lines: list[str] = []
     names = []
+    reqs = run.reqs
     for i, (k, j, terms) in enumerate(reqs):
         lhs = k * coefs.model(j)
         rhs = sp.Add(*(sp.Mul(*(coefs.model(x) for x in ps)) for ps in terms), sp.Integer(0))
@@ -637,7 +650,7 @@ def reqs_lines(tag: str, reqs: Sequence[Req], coefs: Coefs, sc: object, steps: s
     listed = ", ".join(f"({k}, {j}, {[list(ps) for ps in terms]})" for k, j, terms in reqs)
     lines += [
         f"theorem reqs{tag} : ∀ r ∈ areqs {steps}, reqHolds A r := by",
-        f"  have e : areqs {steps} = [{listed}] := by decide",
+        f"  have e : areqs {steps} = [{listed}] := {_listing(run)}",
         "  rw [e]",
         "  intro r hr",
         "  simp only [List.mem_cons, List.not_mem_nil, or_false] at hr",
@@ -662,7 +675,7 @@ def qreqs_lines(tag: str, run: AmpRun, sc: object, steps: str) -> list[str]:
     listed = "[" + ", ".join(f"({e}, {j}, {b})" for e, j, b in triples) + "]"
     head = [
         f"theorem qreqs{tag} : ∀ p ∈ aqreqs {m} {steps}, qreqHolds {m} A p := by",
-        f"  have e : aqreqs {m} {steps} = {listed} := by decide",
+        f"  have e : aqreqs {m} {steps} = {listed} := {_listing(run)}",
         "  rw [e]",
         "  intro p hp",
     ]

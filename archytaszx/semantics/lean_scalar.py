@@ -112,19 +112,19 @@ def _closed_value(expr: sp.Expr) -> Cyclo:
 def _closed_root(expr: sp.Expr) -> sp.Expr | None:
     """``√r`` or ``(√r)⁻¹`` over ``Rt`` when ``expr`` is that power, or its conjugate, of a
     closed expression with the positive rational value ``r``; None otherwise."""
-    from archytaszx.algebra.pathsum import PathSumError
+    from archytaszx.algebra.pathsum import PathSumError, _positive_rational
 
     if isinstance(expr, sp.conjugate):
         expr = expr.args[0]
     if not (expr.is_Pow and abs(expr.args[1]) == sp.Rational(1, 2)):
         return None
     try:
-        first, *rest = _closed_value(expr.args[0]).reduced()
+        value = _positive_rational(_closed_value(expr.args[0]))
     except PathSumError:
         return None
-    if any(rest) or first <= 0:
+    if value is None:
         return None
-    p, q = first.numerator, first.denominator
+    p, q = value.numerator, value.denominator
     return Rt(sp.Integer(p * q)) / (q if expr.args[1] > 0 else p)
 
 
@@ -213,7 +213,14 @@ class Scalars:
             if exp.is_Rational and exp.q == 2 and self._natural(base):
                 root = Rt(base)
                 return root**exp.p if exp.p > 0 else Inv(root) ** (-exp.p)
+            root = _closed_root(expr) if expr.is_number else None
+            if root is not None:
+                return root
             raise ScalarUnsupported(f"the power {expr}")
+        if isinstance(expr, sp.conjugate) and expr.is_number:
+            root = _closed_root(expr)
+            if root is not None:
+                return root
         if isinstance(expr, sp.Sum) and len(expr.limits) == 1:
             k, lo, hi = expr.limits[0]
             f = expr.function
