@@ -26,6 +26,8 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics.lean_meet import WIRE_NODES
 from archytaszx.semantics.lean_net import _KINDS, OWN_NAME, parameter_name
@@ -1306,6 +1308,25 @@ def _sums_of_roots(value: str) -> None:
             raise TextUnread("a scalar has the root of a sum")
 
 
+def _exponentials(row: str, sizes: Mapping[str, int]) -> None:
+    """TextUnread when a weight in ``row`` holds an exponential, or a scalar one of an odd multiple
+    of pi/2 or of more than 2*pi, with its names at ``sizes``."""
+    if re.search(r"\bweight\s*\{[^}]*\bexp\(", row):
+        raise TextUnread("a weight has an exponential")
+    for m in re.finditer(r"\bexp\(", row):
+        depth, stop = 1, m.end()
+        while depth and stop < len(row):
+            depth += (row[stop] == "(") - (row[stop] == ")")
+            stop += 1
+        inner = row[m.end() : stop - 1]
+        names = {x: sp.Symbol(x) for x in re.findall(r"[A-Za-z_]\w*", inner)}
+        names.update({x: sp.Integer(v) for x, v in sizes.items() if x in names})
+        names.update({"pi": sp.pi, "I": sp.I, "sqrt": sp.sqrt, "exp": sp.exp})
+        turn = sp.simplify(sp.sympify(inner.replace("^", "**"), locals=names) / (sp.I * sp.pi))
+        if turn.is_Rational and (abs(turn) > 2 or turn.q == 2):
+            raise TextUnread(f"a scalar has the exponential of {inner}")
+
+
 def _plain(text: str) -> str:
     """``text`` without its comments; TextUnread for other characters than printable ASCII."""
     if re.search(r"[^\n -~]", text):
@@ -1355,6 +1376,12 @@ def _named(texts: Sequence[str], names: Iterable[str]) -> None:
 def _covered(text: str, values: Mapping[str, int]) -> None:
     """TextUnread when the Lean reader does not read ``text`` with its open names at ``values``, or
     the proofs do not cover it."""
+    given = {
+        x: int(v)
+        for row in _statements(text)
+        if re.match(r"\s*(?:dim|count)\s", row)
+        for x, v in re.findall(r"(\w+)\s*=\s*(\d+)", row)
+    }
     for row in _statements(text):
         word = row.split(None, 1)[0] if row.strip() else ""
         if word in _UNREAD_WORDS:
@@ -1363,6 +1390,7 @@ def _covered(text: str, values: Mapping[str, int]) -> None:
             raise TextUnread("the text has a repeated part in another one")
         if "scalar " in row or "weight" in row:
             _sums_of_roots(row)
+            _exponentials(row, {**values, **given})
     why = unread(text, values)
     if why is not None:
         raise TextUnread(why)

@@ -433,8 +433,8 @@ def test_a_count_only_in_a_scalar_exports_no_order_on_complex_numbers(tail: str)
     ("left", "right", "why"),
     [
         ("scalar exp(5*pi*I)", "scalar -1", "a scalar has the exponential of 5*pi*I"),
+        ("count n = 5; scalar exp(pi*I*n)", "scalar -1", "a scalar has the exponential of pi*I*n"),
         ("scalar exp(-pi*I/2)", "scalar -I", "a scalar has the exponential of -pi*I/2"),
-        ("scalar exp(pi*I/2)", "scalar I", "a scalar has the exponential of pi*I/2"),
         ("scalar exp(-pi*I)", "scalar -1", ""),
     ],
 )
