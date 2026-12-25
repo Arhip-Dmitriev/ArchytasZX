@@ -220,6 +220,7 @@ def _named_expressions(diagram: Diagram) -> Iterator[tuple[str, sp.Expr, _Ranges
     of its index symbols."""
     yield "scalar", diagram.scalar.to_sympy(), ()
     yield from diagram.divisors
+    diagram = diagram.carrier
     for box in diagram.bang_boxes.values():
         if box.copy_scalar is not None:
             yield "scalar", box.copy_scalar.to_sympy(), ()

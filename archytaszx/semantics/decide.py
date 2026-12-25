@@ -376,6 +376,7 @@ _INDUCTION_ERRORS: tuple[type[Exception], ...] = (
 
 def _free_symbols(diagram: Diagram) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
     """``diagram``'s free symbols split into (dimension, multiplicity, phase-or-scalar)."""
+    diagram = diagram.carrier
     mults = set(free_mult_symbols(diagram))
     dims: set[str] = set()
     others: set[str] = set(diagram.scalar.free_symbols)
@@ -397,7 +398,7 @@ def _symbol_table(*diagrams: Diagram) -> dict[str, frozenset[sp.Symbol]]:
     """Every free sympy symbol of ``diagrams``, grouped by name."""
     exprs: list[sp.Expr] = []
     symbols: set[sp.Symbol] = set()
-    for diagram in diagrams:
+    for diagram in (side.carrier for side in diagrams):
         exprs.append(diagram.scalar.to_sympy())
         for box in diagram.bang_boxes.values():
             exprs.append(box.multiplicity.to_sympy())
@@ -554,7 +555,7 @@ def _phase_degrees(
         return {}
     exprs: list[sp.Expr] = []
     for diagram in (left, right):
-        for node in diagram.nodes.values():
+        for node in diagram.carrier.nodes.values():
             pv = node.phase
             if pv is None or not pv.free_symbols & names:
                 continue
@@ -953,6 +954,8 @@ def interface_reason(left: Diagram, right: Diagram) -> str | None:
     for name, value in (("left", left), ("right", right)):
         if not isinstance(value, Diagram):
             raise DecideGrammarError(f"{name} must be a Diagram, got {type(value).__name__}")
+        if value.family is not None:
+            return None
     return _never_agree(_family(left), _family(right))
 
 
@@ -1522,6 +1525,37 @@ def decide_general(
         raise DecideGrammarError(
             f"max_residual_paths must be a nonnegative int, got {max_residual_paths!r}"
         )
+    if any(isinstance(side, Diagram) and side.family is not None for side in (left, right)):
+        return _decide_general_boxes(
+            left,
+            right,
+            restrict,
+            lambda a, b, rest: decide_general(
+                a,
+                b,
+                rules=rules,
+                guard=guard,
+                samples=samples,
+                max_samples=max_samples,
+                use_symbolic=use_symbolic,
+                use_induction=use_induction,
+                max_depth=max_depth,
+                tolerance=tolerance,
+                max_elements=max_elements,
+                use_saturation=use_saturation,
+                saturation_limits=saturation_limits,
+                mixed=mixed,
+                restrict=rest,
+                describe=describe,
+                prove_equal=prove_equal,
+                use_path_sum=use_path_sum,
+                family_first=family_first,
+                enumerate_residual=enumerate_residual,
+                max_residual_paths=max_residual_paths,
+                value_check=value_check,
+                check_seed=check_seed,
+            ),
+        )
     token = _USE_PATH_SUM.set(use_path_sum)
     residual = _RESIDUAL_PATHS.set(max_residual_paths if enumerate_residual else None)
     try:
@@ -1559,6 +1593,57 @@ def decide_general(
         return decision_check.checked(decision, left, right, channels=mixed)
     finally:
         decision_check.SEED.reset(seeded)
+
+
+def general_reason(*diagrams: Diagram) -> str:
+    """The counts that keep the general boxes of ``diagrams`` symbolic, as a sentence."""
+    names = sorted({n for d in diagrams if d.family is not None for n in d.family.open})
+    return (
+        f"general boxes with symbolic {', '.join(names)}: no rule decides them for every value; "
+        f"give values, for example {names[0]} = 3"
+    )
+
+
+def numbers_put_in(
+    left: Diagram, right: Diagram, restrict: Restriction | str | Mapping[str, str] | None
+) -> tuple[tuple[Diagram, Diagram], Restriction, Restriction]:
+    """The pair with the ``=`` clauses of ``restrict`` put in, those clauses, and the others."""
+    from archytaszx.semantics.restrict import EQ, Restriction, parse_restriction, subst_pair
+    from archytaszx.semantics.restrict import validate as validate_restriction
+
+    clauses = parse_restriction(restrict).clauses
+    fixed = Restriction(tuple(c for c in clauses if c.form == EQ))
+    rest = Restriction(tuple(c for c in clauses if c.form != EQ))
+    if fixed.empty:
+        return (left, right), fixed, rest
+    fixed = validate_restriction(fixed, left, right)
+    return subst_pair(left, right, fixed), fixed, rest
+
+
+def _decide_general_boxes(
+    left: Diagram,
+    right: Diagram,
+    restrict: Restriction | str | Mapping[str, str] | None,
+    again: Callable[[Diagram, Diagram, Restriction | None], Decision],
+) -> Decision:
+    """The decision of ``again`` on the pair with the ``=`` clauses of ``restrict`` put in, UNKNOWN
+    while a side keeps a general box."""
+    pair, at, rest = numbers_put_in(left, right, restrict)
+    if any(side.family is not None for side in pair):
+        return Decision(EqualityVerdict.UNKNOWN, DecisionMethod.NONE, general_reason(*pair))
+    found = again(*pair, None if rest.empty else rest)
+    point = found.counterexample_original or found.counterexample
+    return replace(
+        found,
+        reason=f"at {at.text()}, general boxes expanded: {found.reason}",
+        restricted_pair=found.restricted_pair or pair,
+        restriction=found.restriction or at,
+        counterexample_original=(
+            None
+            if point is None
+            else MappingProxyType({**{c.symbol: c.c for c in at.clauses}, **point})
+        ),
+    )
 
 
 def _where_defined(decision: Decision, left: Diagram, right: Diagram) -> Decision:

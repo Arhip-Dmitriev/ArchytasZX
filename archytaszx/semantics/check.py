@@ -128,6 +128,7 @@ class CheckGrammarError(CheckError):
 def _diagram_free_symbols(diagram: Diagram) -> frozenset[str]:
     """Every free symbol (dimension, phase, scalar, copy scalar, or bang-box multiplicity, Phase 7)
     appearing anywhere in ``diagram``."""
+    diagram = diagram.carrier
     symbols: set[str] = set(diagram.scalar.free_symbols)
     for node in diagram.nodes.values():
         for port in (*node.outputs, *node.inputs):
@@ -192,6 +193,9 @@ def instantiate(diagram: Diagram, assignment: Mapping[str, CheckAssignmentValue]
             "assignment nor the diagram's parameter environment supplies them, and "
             "instantiate() never defaults a missing symbol"
         )
+    if diagram.family is not None:
+        named = (*diagram.family.counts, *diagram.family.dims)
+        diagram = diagram.substitute({n: v for n, v in resolved.items() if n in named})
     expanded = _expand_bang_boxes(diagram, resolved)
     mult_names = free_mult_symbols(diagram)
     still_free = _diagram_free_symbols(expanded)

@@ -3737,6 +3737,8 @@ def prove_by_induction(
     :func:`~archytaszx.semantics.decide.decide_general`, a proved verdict needing its EQUAL;
     ``proved_base`` (no ``restrict``) is the pair at ``base``, every other symbol free, and its
     EQUAL decision, taken instead; ``formal`` then holds every symbol ``witness`` leaves out."""
+    if any(isinstance(x, Diagram) and x.family is not None for x in (left, right)):
+        raise InductionDomainError("induction does not take general boxes; give counts values")
     if not isinstance(family_first, bool):
         raise InductionGrammarError(f"family_first must be a bool, got {family_first!r}")
     if proved_base is not None and restrict is not None:

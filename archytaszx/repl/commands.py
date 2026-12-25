@@ -56,7 +56,8 @@ from archytaszx import trace as _trace
 from archytaszx.algebra.dimension import DimensionError
 from archytaszx.algebra.phase import PhaseError
 from archytaszx.algebra.scalar import ScalarError
-from archytaszx.diagram.bangbox import BangBoxError, Mult, free_mult_symbols
+from archytaszx.diagram.bangbox import BangBoxError, Mult, free_mult_symbols, instantiate_symbol
+from archytaszx.diagram.general import GeneralDiagram
 from archytaszx.diagram.generators import GeneratorError
 from archytaszx.diagram.graph import Diagram, Direction, GraphError, NodeId, PortRef, Wire
 from archytaszx.diagram.mixed import Sheet, double, double_with_origin, is_pure, purify
@@ -150,6 +151,7 @@ from archytaszx.semantics.decide import (
     EqualityVerdict,
     _family,
     decide_general,
+    numbers_put_in,
     refuted_pair,
     sample_grid,
 )
@@ -473,7 +475,7 @@ def _free_symbols(diagram: Diagram) -> tuple[frozenset[str], frozenset[str], fro
     never also a dimension."""
     dims: set[str] = set()
     others: set[str] = set(diagram.scalar.free_symbols)
-    for node in diagram.nodes.values():
+    for node in diagram.carrier.nodes.values():
         for port in (*node.inputs, *node.outputs):
             dims |= port.dim.free_symbols
         if node.phase is not None:
@@ -668,6 +670,8 @@ def _simplified(
 ) -> list[Block]:
     """Both sides' normal forms as State blocks with the guard bound, computing missing ones."""
     blocks: list[Block] = []
+    if left.family is not None or right.family is not None:
+        return blocks
     for side, diagram, nf in (("left", left, left_nf), ("right", right, right_nf)):
         if nf is None:
             try:
@@ -964,9 +968,21 @@ def _guard_text(stop: str) -> str:
     return f" ({bounds[stop]})" if stop in bounds else ""
 
 
+def _no_general(command: str, *diagrams: Diagram) -> None:
+    """CommandDomainError when one of ``diagrams`` has a general box."""
+    for diagram in diagrams:
+        if diagram.family is not None:
+            names = ", ".join(diagram.family.open)
+            raise CommandDomainError(
+                f"{command} does not take general boxes; write values for {names}, "
+                f"for example count {diagram.family.open[0]} = 3"
+            )
+
+
 def _cmd_normalize(session: Session, args: str) -> Outcome:
     if args.strip():
         raise CommandGrammarError("normalize takes no arguments")
+    _no_general("normalize", _require_current(session))
     nf = normal_form(_require_current(session))
     session.current = nf.diagram
     session.results.extend(nf.results)
@@ -1211,6 +1227,21 @@ def _family_line(
     return f"{command}: holds for every {_every(restriction)} {at}(family proof specialised)"  # type: ignore[arg-type]
 
 
+def _expanded(
+    left: Diagram, right: Diagram, restriction: Restriction | None, said: _Said | None
+) -> tuple[tuple[Diagram, Diagram], Restriction | None, _Said] | None:
+    """A pair with a general box expanded at the values of ``restriction``, the other clauses and
+    how it prints; None for a plain pair or one that keeps a general box."""
+    if restriction is None or (left.family is None and right.family is None):
+        return None
+    pair, _at, rest = numbers_put_in(left, right, restriction)
+    if any(side.family is not None for side in pair):
+        return None
+    if said is None:
+        said = _Said(f"{_for_text(restriction)}, expanded", *pair, False, None, False)
+    return pair, None if rest.empty else rest, replace(said, left=pair[0], right=pair[1])
+
+
 def _decide(
     session: Session,
     left: Diagram,
@@ -1221,6 +1252,10 @@ def _decide(
     command: str = "decide",
 ) -> Outcome:
     """The decision of ``left = right`` under ``restriction``, printed as ``said`` states it."""
+    opened = _expanded(left, right, restriction, said)
+    if opened is not None:
+        pair, rest, said = opened
+        return _decide(session, *pair, rest, family_first, said, command)
     sides = _given(left, right, said)
     described: dict[int, tuple[Diagram, str]] = {}
 
@@ -1342,6 +1377,16 @@ def _decide(
     return _fail(command, blocks, payload)
 
 
+def _at_counts(diagram: Diagram, point: Mapping[str, CheckAssignmentValue]) -> Diagram:
+    """``diagram`` with the values ``point`` gives to its counts, and to the names its ranges
+    read, put in."""
+    if isinstance(diagram, GeneralDiagram):
+        return diagram.substitute({n: point[n] for n in diagram.family.open if n in point})
+    for name in sorted(free_mult_symbols(diagram) & set(point)):
+        diagram = instantiate_symbol(diagram, name, int(point[name]))
+    return diagram
+
+
 def _refutation(
     left: Diagram,
     right: Diagram,
@@ -1354,6 +1399,10 @@ def _refutation(
     given, none yet when ``late``), pinned to ``point`` when ``pinned``, or None when it has
     none; a mixed pair's over its doubles, or over the pair at ``point``'s size without a
     discard."""
+    if left.family is not None or right.family is not None:
+        left, right = _at_counts(left, point or {}), _at_counts(right, point or {})
+        free = _free_symbols(left)[0] | _free_symbols(right)[0]
+        point = {k: v for k, v in (point or {}).items() if k in free}
     note = ""
     if not (is_pure(left) and is_pure(right)):
         given = dict(point or {})
@@ -1524,6 +1573,10 @@ def _prove(
 ) -> Outcome:
     """The proof search for ``left = right`` under ``restriction``, printed as ``said`` states
     it."""
+    opened = _expanded(left, right, restriction, said)
+    if opened is not None:
+        pair, rest, said = opened
+        return _prove(session, exhaustive, algebraic, *pair, rest, said, family_first)
     outcome = (
         prove_exhaustive_general(
             left, right, algebraic=algebraic, restrict=restriction, family_first=family_first
@@ -1662,6 +1715,7 @@ def _induct(
 ) -> Outcome:
     """The induction on ``index`` for ``left = right``, the symbols ``supplied`` held at their
     values."""
+    _no_general("induct", left, right)
     given = left, right
     mixed = not (is_pure(left) and is_pure(right))
     if mixed:

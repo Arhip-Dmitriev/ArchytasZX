@@ -404,7 +404,7 @@ def _phase_scalar_symbols(*diagrams: Diagram) -> tuple[frozenset[str], frozenset
     scalars: set[str] = set()
     for diagram in diagrams:
         scalars |= diagram.scalar.free_symbols
-        for node in diagram.nodes.values():
+        for node in diagram.carrier.nodes.values():
             if node.phase is not None:
                 phases |= node.phase.free_symbols
     return frozenset(phases), frozenset(scalars)
@@ -1217,6 +1217,10 @@ def apply_clause(diagram: Diagram, clause: Clause) -> Diagram:
         return working
     if clause.symbol not in _all_symbols(working):
         return working
+    if working.family is not None:
+        raise DecideGrammarError(
+            f"clause {clause.text()!r}: a count of a general box takes one value, '= 3'"
+        )
     n = sp.Symbol(clause.symbol, integer=True, nonnegative=True, multiplicity=True)
     value = clause.a * Mult(clause.fresh).to_sympy() + clause.c
     for box_id, box in sorted(working.bang_boxes.items()):

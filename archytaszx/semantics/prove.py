@@ -65,7 +65,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -1517,6 +1517,40 @@ def _residual_refuted(
     )
 
 
+_Prover = TypeVar("_Prover", bound=Callable[..., ProofOutcome])
+
+
+def _expanding(run: _Prover) -> _Prover:
+    """``run`` on the pair with the ``=`` clauses put in when a side has a general box, NOT_FOUND
+    while one keeps it."""
+
+    @functools.wraps(run)
+    def wrapped(start: Diagram, goal: Diagram, **options: Any) -> ProofOutcome:
+        if not any(isinstance(x, Diagram) and x.family is not None for x in (start, goal)):
+            return run(start, goal, **options)
+        from archytaszx.semantics.decide import general_reason, numbers_put_in
+
+        pair, at, rest = numbers_put_in(start, goal, options.pop("restrict", None))
+        if any(x.family is not None for x in pair):
+            return ProofOutcome(ProofStatus.NOT_FOUND, general_reason(*pair))
+        found = run(*pair, restrict=None if rest.empty else rest, **options)
+        point = found.counterexample_original or found.counterexample
+        return replace(
+            found,
+            reason=f"at {at.text()}, general boxes expanded: {found.reason}",
+            restriction=found.restriction or at,
+            restricted_pair=found.restricted_pair or pair,
+            counterexample_original=(
+                None
+                if point is None
+                else MappingProxyType({**{c.symbol: c.c for c in at.clauses}, **point})
+            ),
+        )
+
+    return cast(_Prover, wrapped)
+
+
+@_expanding
 def prove_general(
     start: Diagram,
     goal: Diagram,
@@ -1729,6 +1763,7 @@ def prove_general(
     )
 
 
+@_expanding
 def prove_exhaustive_general(
     start: Diagram,
     goal: Diagram,

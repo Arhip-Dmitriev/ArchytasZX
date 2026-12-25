@@ -277,6 +277,10 @@ def certify(
     it in order."""
     if not isinstance(initial, Diagram):
         raise CertificateGrammarError(f"initial must be a Diagram, got {type(initial).__name__}")
+    if initial.family is not None:
+        raise CertificateDomainError(
+            "general boxes have no certificate; give their counts values first"
+        )
     if not isinstance(results, Sequence) or isinstance(results, (str, bytes)):
         raise CertificateGrammarError(
             f"results must be a Sequence of RewriteResult, got {type(results).__name__}"

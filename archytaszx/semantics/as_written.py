@@ -24,12 +24,13 @@ those sizes when its answer for the general forms does not settle them, by the r
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Generic, TypeVar
 
-from archytaszx.diagram.bangbox import free_mult_symbols
+from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.restrict import (
     Restriction,
@@ -40,6 +41,7 @@ from archytaszx.semantics.restrict import (
 )
 
 if TYPE_CHECKING:
+    from archytaszx.diagram.general import Family
     from archytaszx.semantics.decide import Decision
     from archytaszx.semantics.prove import ProofOutcome
 
@@ -153,6 +155,8 @@ def bound(left: Diagram, right: Diagram, sizes: Written) -> tuple[Diagram, Diagr
 def _copies(diagram: Diagram, values: Mapping[str, int]) -> tuple[int, int]:
     """The copied nodes and copied legs of ``diagram`` at ``values``, a count left open taken
     as 1."""
+    if diagram.family is not None:
+        return _general_copies(diagram.family, values)
     count: dict[object, int] = {}
     for key, box in diagram.bang_boxes.items():
         over = diagram.bang_boxes[box.pair_of] if box.pair_of is not None else box
@@ -168,6 +172,27 @@ def _copies(diagram: Diagram, values: Mapping[str, int]) -> tuple[int, int]:
                 here *= count[key]
         nodes += here
     legs = sum(count[key] * len(box.port_scope) for key, box in diagram.bang_boxes.items())
+    return nodes, legs
+
+
+def _general_copies(family: Family, values: Mapping[str, int]) -> tuple[int, int]:
+    """:func:`_copies` of a general form, counted up to the limits; 0 where counts stay open or
+    are refused."""
+    from archytaszx.diagram.links import copies
+
+    try:
+        at = family.given(values)
+    except BangBoxError:
+        return 0, 0
+    if at.open:
+        return 0, 0
+    nodes = legs = 0
+    for home in at.homes:
+        for _ in itertools.islice(copies(at.range_of(home), {}), NODE_LIMIT + 1):
+            nodes += 1
+    for _, box in at.legs:
+        for _ in itertools.islice(copies(at.range_of(box), {}), LEG_LIMIT + 1):
+            legs += 1
     return nodes, legs
 
 
@@ -284,7 +309,6 @@ def _errors() -> tuple[type[Exception], ...]:
     from archytaszx.algebra.dimension import DimensionError
     from archytaszx.algebra.phase import PhaseError
     from archytaszx.algebra.scalar import ScalarError
-    from archytaszx.diagram.bangbox import BangBoxError
     from archytaszx.diagram.generators import GeneratorError
     from archytaszx.diagram.graph import GraphError
     from archytaszx.rewrite.rule import RewriteError
