@@ -85,7 +85,7 @@ from archytaszx import trace as _trace
 from archytaszx.algebra import numfield
 from archytaszx.algebra.algebraic import NotAlgebraicError
 from archytaszx.algebra.branch import simplify
-from archytaszx.algebra.phase import PhaseVector
+from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import free_mult_symbols, index_symbols
 from archytaszx.diagram.compare import isomorphic, isomorphism
@@ -208,6 +208,12 @@ class Theorem:
         if self.inference.kind == "rule":
             return [self.inference.rule]
         return [name for p in self.inference.premises for name in p.axioms()]
+
+    def leaves(self) -> set[str]:
+        """The kinds of the inferences without premises."""
+        if not self.inference.premises:
+            return {self.inference.kind}
+        return set().union(*(p.leaves() for p in self.inference.premises))
 
 
 def statement(
@@ -2765,6 +2771,46 @@ def _summary(d: Diagram) -> str:
     return f"a diagram of {len(d.nodes)} nodes and {len(d.wires)} wires"
 
 
+def _expanded(diagram: Diagram) -> Diagram:
+    """``diagram`` with each phase written as a sum."""
+
+    def terms(phase: Phase) -> Phase:
+        return Phase(sp.expand(phase.to_sympy_turns()))
+
+    out = diagram.copy()
+    for nid, node in diagram.nodes.items():
+        v = node.phase
+        if type(v) is not PhaseVector or v.is_weighted:
+            continue
+        rule = None if v.stored_rule is None else terms(v.stored_rule)
+        entries = {} if v.rule is None and rule is not None else v.entries()
+        if rule is not None or entries:
+            out.set_phase(nid, PhaseVector(v.dim, {k: terms(p) for k, p in entries.items()}, rule))
+    return out
+
+
+def _expanded_export(
+    theorem: Theorem, name: str, describe: Callable[[Diagram], str] | None
+) -> str | None:
+    """The export of the pair with every phase written as a sum, when it has one that proves
+    every step; None when no phase changes."""
+    from archytaszx.semantics.lean_scaled import _equal_source
+
+    a, b = theorem.lhs, theorem.rhs
+    if name != "main" or theorem.assumptions or a.bang_boxes or b.bang_boxes:
+        return None
+    left, right = _expanded(a), _expanded(b)
+    if _same(left, a) and _same(right, b):
+        return None
+    try:
+        source = _equal_source(left, right, describe)
+    except (lean_net.NetUnsupported, ScalarUnsupported, KernelError):
+        return None
+    if "\naxiom " in source or not source.startswith("/-\n"):
+        return None
+    return "/-\n  Every phase is written as a sum.\n" + source.removeprefix("/-\n")
+
+
 def lean(
     theorem: Theorem | Refutation | Symbolic,
     name: str = "main",
@@ -2869,6 +2915,9 @@ def _lean(
         )
         if values is not None:
             return values
+        expanded = _expanded_export(theorem, name, describe)
+        if expanded is not None:
+            return expanded
         if source is not None:
             return source
     out = _Lean(describe or _summary, semantic)

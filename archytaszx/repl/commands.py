@@ -173,7 +173,13 @@ from archytaszx.semantics.interop import (
 )
 from archytaszx.semantics.lean_fraction import unproved_scalars
 from archytaszx.semantics.lean_imports import named_imports
-from archytaszx.semantics.lean_net import has_conditions, has_network, without_lemma
+from archytaszx.semantics.lean_net import (
+    has_conditions,
+    has_network,
+    has_phase_count,
+    has_plain_phases,
+    without_lemma,
+)
 from archytaszx.semantics.lean_restrict import header
 from archytaszx.semantics.lean_text import UNREAD, TextUnread, stated, with_text
 from archytaszx.semantics.prove import (
@@ -1379,7 +1385,8 @@ export decide does not make."""
 def _lean_note(session: Session) -> str:
     """``; Lean: `` and what the Lean export of the latest proof takes as axioms, as
     ``certificate lean`` says it, or :data:`LEAN_SAYS`; empty when it proves every step. The
-    export is made only for a pair with a node, scalars or a condition that has no Lean form."""
+    export is made only for a pair with a node, scalars or a condition that has no Lean form, a
+    count in a phase, or a phase the normaliser does not read in a proof by contraction."""
     held, proof = session.compared, session.last_proof
     if held is None:
         return ""
@@ -1392,7 +1399,11 @@ def _lean_note(session: Session) -> str:
         return LEAN_SAYS
     scalars = unproved_scalars(held.left, held.right)
     known = has_network(held.left) and has_network(held.right)
-    if not scalars and known and has_conditions(held.left, held.right):
+    counted = has_phase_count(held.left) or has_phase_count(held.right)
+    leaves = proof.leaves() if isinstance(proof, kernel.Theorem) else set()
+    read = has_plain_phases(held.left) and has_plain_phases(held.right)
+    plain = not counted and (read or not leaves & {"contraction", "path_sum"})
+    if not scalars and plain and known and has_conditions(held.left, held.right):
         rules = proof.axioms() if isinstance(proof, kernel.Theorem) else ()
         return LEAN_SAYS if without_lemma(rules) else ""
     probe = copy.copy(session)

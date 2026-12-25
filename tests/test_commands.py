@@ -974,6 +974,35 @@ class TestDecisionProofs:
         )
         assert proof.endswith(f"; Lean: {lean.removeprefix('lean: ')}{why}")
 
+    @pytest.mark.parametrize(
+        ("first", "second", "fused", "proved"),
+        [
+            ("k*(n-1)/d", "k/d", "k*n/d", True),
+            ("k*n^2/d", "k*n/d", "k*n*(n+1)/d", True),
+            ("k*n/2", "k*n/2", "0", False),
+            ("k*2^n/d", "0", "k*2^n/d", False),
+        ],
+    )
+    @pytest.mark.parametrize("clause", ["", " for n >= 2"])
+    def test_the_proof_line_of_a_phase_with_a_count_agrees_with_the_export(
+        self, first: str, second: str, fused: str, proved: bool, clause: str
+    ) -> None:
+        from archytaszx.repl.parser import parse_dsl
+
+        s = Session()
+        z = "Z(1 -> 1, d) phase{k: "
+        s.names["l"] = parse_dsl(
+            f"dim d\ncount n\na = {z}{first}}}\nb = {z}{second}}}\nwire a.out0 -- b.in0"
+        )
+        s.names["r"] = parse_dsl(f"dim d\ncount n\na = {z}{fused}}}")
+        ok(s, "load @l")
+        proof = next(
+            t for t in texts(ok(s, f"decide against @r{clause}")) if t.startswith("proof: ")
+        )
+        export = texts(ok(s, "certificate lean notexts"))
+        assert any(t == "lean: opaque diagrams, every step an axiom" for t in export) != proved
+        assert ("Lean: " in proof) != proved
+
     def test_the_proof_line_of_a_family_points_to_the_export(self) -> None:
         from archytaszx.repl.parser import parse_dsl
 

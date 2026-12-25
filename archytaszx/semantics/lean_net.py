@@ -575,6 +575,46 @@ def has_network(diagram: Diagram) -> bool:
     return True
 
 
+def has_phase_count(diagram: Diagram) -> bool:
+    """Whether a phase of ``diagram`` holds an integer symbol that is no dimension."""
+    from archytaszx.algebra.phase import INDEX
+
+    sizes = {
+        x
+        for n in diagram.nodes.values()
+        for leg in (*n.inputs, *n.outputs)
+        for x in leg.dim.free_symbols
+    }
+    return any(
+        x.is_integer and x != INDEX and str(x.name) not in sizes
+        for n in diagram.nodes.values()
+        if n.phase is not None
+        for x in n.phase.sympy_symbols()
+    )
+
+
+def rule_polynomial(turns: sp.Expr) -> tuple[sp.Poly, sp.Expr] | None:
+    """A phase rule as an integer polynomial in the index, zero at 0, and its denominator; None
+    for another rule."""
+    from archytaszx.algebra.phase import INDEX
+
+    num, den = sp.fraction(sp.cancel(sp.together(sp.sympify(turns))))
+    if num.free_symbols - {INDEX}:
+        return None
+    poly = sp.Poly(num, INDEX)
+    if not all(c.is_Integer for c in poly.all_coeffs()) or poly.eval(0) != 0:
+        return None
+    return poly, den
+
+
+def has_plain_phases(diagram: Diagram) -> bool:
+    """Whether every phase rule at a symbolic dimension is a :func:`rule_polynomial`."""
+    return all(
+        n.phase is None or n.phase.rule is None or rule_polynomial(n.phase.rule.to_sympy_turns())
+        for n in diagram.nodes.values()
+    )
+
+
 def has_conditions(*diagrams: Diagram) -> bool:
     """Whether the Lean export can state where every scalar of ``diagrams`` is defined."""
     out = _Export(lambda d: "")

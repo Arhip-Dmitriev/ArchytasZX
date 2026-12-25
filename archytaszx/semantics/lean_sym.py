@@ -59,6 +59,7 @@ from archytaszx.semantics.lean_net import (
     _paren,
     _split_list,
     batched,
+    rule_polynomial,
     scalar_counts,
 )
 from archytaszx.semantics.lean_scalar import (
@@ -5724,13 +5725,11 @@ class _SymExport:
         """A phase rule ``p(k) / D`` as ``D`` and the integer coefficients of ``p``."""
         from archytaszx.algebra.phase import INDEX
 
-        num, den = sp.fraction(sp.cancel(sp.together(sp.sympify(turns))))
-        if num.free_symbols - {INDEX}:
-            raise NetUnsupported(f"the phase rule {turns} is not a polynomial over a dimension")
-        poly = sp.Poly(num, INDEX)
+        found = rule_polynomial(turns)
+        if found is None:
+            raise NetUnsupported(f"the phase rule {turns} is no integer polynomial")
+        poly, den = found
         cs = [poly.coeff_monomial(INDEX**i) for i in range(poly.degree() + 1)]
-        if not all(c.is_Integer for c in cs) or cs[0] != 0:
-            raise NetUnsupported(f"the phase rule {turns} has no integer form")
         return _dmon(den, self.dsyms), tuple(int(c) for c in cs)
 
     @staticmethod
