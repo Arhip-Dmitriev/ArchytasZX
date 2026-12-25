@@ -680,6 +680,10 @@ theorem ex_half : ex (1 / 2) = -1 := by
     push_cast; ring
   rw [this, Complex.exp_pi_mul_I]
 
+/-- A turn of a half or more as the sign of the rest. -/
+theorem ex_hi {a : ℝ} (_ : 1 / 2 ≤ a) : ex a = -ex (a - 1 / 2) := by
+  rw [show ex a = ex (a - 1 / 2 + 1 / 2) by rw [sub_add_cancel], ex_add, ex_half, mul_neg_one]
+
 theorem rnorm_den (q r : ℚ) :
     ((CMon.rnorm q r).1 : ℂ) * ex ((CMon.rnorm q r).2 : ℝ) = (q : ℂ) * ex (r : ℝ) := by
   have h0 : ex ((r - (⌊r⌋ : ℚ) : ℚ) : ℝ) = ex (r : ℝ) := by

@@ -5493,6 +5493,21 @@ _CLOSE_OR = " <;> (try simp)"
 """The closing step of a scalar proof left with ``True ∨ d = 0``."""
 
 
+_CLOSE_HALF = (
+    " <;> (try (simp (disch := norm_num) only [ex_hi] <;> norm_num [ex_zero] <;> ring_nf))"
+)
+"""The closing step of a scalar proof left with a turn of a half or more."""
+
+
+def _over_half(e: sp.Expr) -> bool:
+    """Whether ``e`` holds a power of a root ``Om m`` of half a turn or more."""
+    return any(
+        isinstance(p.base, Om) and p.base.args[0].is_number and bool(2 * p.exp >= p.base.args[0])
+        for p in e.atoms(sp.Pow)
+        if p.exp.is_number
+    )
+
+
 def _one_scaled_i(e: sp.Expr) -> bool:
     """Whether one term of ``e`` alone has ``I``, with a size as a factor."""
     turned = [t for t in sp.Add.make_args(sp.expand(e)) if t.has(II)]
@@ -8005,9 +8020,10 @@ class _SymExport:
         assert spec is not None
         text = self.out.sym.render(spec.xreplace({INDEX: k}), "ℝ", "ℝ")
         dm, cs = _lean_dm(rule[0]), _lean_ints(list(rule[1]))
+        then = " <;> " if rule[0][0] == 1 and not any(rule[0][1]) else "; "
         return (
             f"simp only [{unfold}, Φ]\n    have hr := rule_ex {rho} {dm} {cs} (fun k : ℕ => "
-            f"{text}) (fun k => by simp [DMon.den, npow, ρ, rEv]; push_cast; ring) "
+            f"{text}) (fun k => by simp [DMon.den, npow, ρ, rEv]{then}push_cast{then}ring) "
             f"(by decide) j\n    try simp only at hr\n    rw [ex_add, hr, show RL {p} = "
             f"({dm}, {cs}) from rfl]\n    congr 1\n    "
         )
@@ -8914,6 +8930,7 @@ class _SymExport:
             + (turned := _close_turned(model))
             + (_CLOSE_OM if _bare_om(model) else "")
             + (" <;> (try ring)" if turned == _CLOSE_QUARTER and _bare_om(model) else "")
+            + (_CLOSE_HALF if _over_half(model) else "")
         )
 
 
