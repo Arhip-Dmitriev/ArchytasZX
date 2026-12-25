@@ -475,6 +475,8 @@ def _ending(
     if [x for x in held.splitlines() if x][-len(closed) :] != closed:
         raise TextUnread("the export goes on after its theorem over the diagrams")
     _, env, s0, d0, s1, d1 = parts
+    if any(_bare(d).startswith("ArchytasZX.Export.") for d in (d0, d1)):
+        raise TextUnread("the proof takes the scalars apart from the diagrams")
     return _Ending(proof, stated, env, (s0, s1), (d0, d1), space, start, differ, free)
 
 
