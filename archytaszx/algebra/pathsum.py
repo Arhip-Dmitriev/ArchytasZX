@@ -4212,6 +4212,53 @@ def witness_points_qudit(a: QuditCanon, b: QuditCanon) -> list[dict[int, int]]:
     return points
 
 
+def nonzero_point(f: ModPoly) -> dict[int, int]:
+    """Values of the variables of the nonzero ``f`` with ``f != 0``: the variables outside a
+    least variable set of a monomial are 0, then each variable in turn is the least value that is
+    no root of the first nonzero coefficient, a polynomial in it alone."""
+    keep = min(({v for v, _e in m} for m in f.terms), key=lambda s: (len(s), sorted(s)))
+    terms = {m: c for m, c in f.terms.items() if {v for v, _e in m} <= keep}
+    out: dict[int, int] = {}
+    for v in sorted(keep):
+        by_rest: dict[QMono, dict[int, int]] = {}
+        for m, c in terms.items():
+            e = dict(m).get(v, 0)
+            by_rest.setdefault(tuple(x for x in m if x[0] != v), {})[e] = c
+        alone = by_rest[min(by_rest)]
+        out[v] = next(
+            t for t in range(f.p) if sum(c * pow(t, e, f.p) for e, c in alone.items()) % f.p
+        )
+        terms = {
+            m: c
+            for m, row in by_rest.items()
+            if (c := sum(c * pow(out[v], e, f.p) for e, c in row.items()) % f.p)
+        }
+    return out
+
+
+def difference_point_qudit(a: QuditCanon, b: QuditCanon) -> dict[int, int] | None:
+    """The point built from the first difference of two canonical forms over Z_p, None when they
+    are one function: :func:`nonzero_point` of a row of one on the support of the other, or with
+    equal rows the zero of the free variables when the constants differ, else that of the
+    difference of the phases. Raises :class:`PathSumUnsupported` for forms with atoms."""
+    if any(x.atoms or x.katoms for x in (a, b)):
+        raise PathSumUnsupported("a canonical form with an atom")
+    if a.zero or b.zero:
+        return None if a.zero and b.zero else (b if a.zero else a).complete({})
+    p = a.p
+    for x, y in ((a, b), (b, a)):
+        for q, rest in y.rows:
+            left = ModPoly(p, {**dict(rest)}) + ModPoly(p, {((q, 1),): p - 1})
+            for pivot, value in x.rows:
+                left = left.substitute(pivot, ModPoly(p, dict(value)))
+            if left.terms:
+                return x.complete(nonzero_point(left))
+    if a.const != b.const:
+        return a.complete({})
+    left = ModPoly(p, dict(a.phase)) + ModPoly(p, dict(b.phase)).scale(p - 1)
+    return a.complete(nonzero_point(left)) if left.terms else None
+
+
 def entry_enumerated_qudit(
     ps: QuditPathSum, values: Mapping[int, int], max_paths: int
 ) -> Cyclo | None:
@@ -4286,6 +4333,7 @@ __all__ = [
     "cyclotomic",
     "dft_table",
     "difference_point",
+    "difference_point_qudit",
     "dyadic_groups",
     "eliminate",
     "eliminate_qudit",
@@ -4294,6 +4342,7 @@ __all__ = [
     "entry_enumerated_qudit",
     "gauss_sum",
     "legendre",
+    "nonzero_point",
     "parity_difference",
     "parity_points",
     "reduce",

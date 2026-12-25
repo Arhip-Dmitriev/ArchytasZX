@@ -26,8 +26,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import partial
 from itertools import combinations, islice, product
 from math import lcm
+from typing import TypeVar
 
 from archytaszx.algebra.pathsum import (
     SQRT2,
@@ -38,6 +40,7 @@ from archytaszx.algebra.pathsum import (
     PathSum,
     PathSumUnsupported,
     PhasePoly,
+    QuditCanon,
     QuditPathSum,
     Surd,
     _sqrt_integer,
@@ -45,6 +48,8 @@ from archytaszx.algebra.pathsum import (
     canonical,
     canonical_qudit,
     constant,
+    difference_point,
+    difference_point_qudit,
     entry_enumerated,
     entry_enumerated_qudit,
     exact,
@@ -828,7 +833,7 @@ def compare_path_sums(
         )
     if canon_l.parity or canon_r.parity:
         return _compare_parity(canon_l, canon_r, ps_l, ps_r, bits_l)
-    for point in witness_points(canon_l, canon_r):
+    for point in _built(difference_point, witness_points, canon_l, canon_r):
         a, b = canon_l.value(point), canon_r.value(point)
         if a != b:
             return PathSumComparison(
@@ -839,6 +844,24 @@ def compare_path_sums(
                 b,
             )
     return PathSumComparison("unknown", "path_sum: the canonical forms differ at no tried point")
+
+
+_Form = TypeVar("_Form", Canon, QuditCanon)
+
+
+def _built(
+    build: Callable[[_Form, _Form], dict[int, int] | None],
+    listed: Callable[[_Form, _Form], Iterable[dict[int, int]]],
+    a: _Form,
+    b: _Form,
+) -> Iterable[dict[int, int]]:
+    """The one boundary point ``build`` makes from the difference of the forms ``a`` and ``b``,
+    or for forms outside its class the points ``listed``."""
+    try:
+        point = build(a, b)
+    except PathSumUnsupported:
+        return listed(a, b)
+    return () if point is None else (point,)
 
 
 def _norm_nonzero(ps: PathSum) -> bool:
@@ -876,8 +899,8 @@ def _compare_parity(
     canon_l: Canon, canon_r: Canon, ps_l: PathSum, ps_r: PathSum, bits: list[int]
 ) -> PathSumComparison:
     """Canonical forms with parity terms: ``equal`` when their phase difference
-    (:func:`parity_difference`) is the constants' ratio, else ``unequal`` at the first of
-    :func:`parity_points` where the entries differ, else ``unknown``."""
+    (:func:`parity_difference`) is the constants' ratio, else ``unequal`` at the
+    first point of :func:`_built` where the entries differ, else ``unknown``."""
     diff = parity_difference(canon_l, canon_r)
     if diff is not None and not set(diff.terms) - {frozenset()}:
         c0 = diff.terms.get(frozenset(), Fraction(0))
@@ -890,7 +913,7 @@ def _compare_parity(
             )
     eval_l, eval_r = canon_evaluator(canon_l), canon_evaluator(canon_r)
     tried = 0
-    for point in parity_points(canon_l, canon_r, diff):
+    for point in _built(difference_point, partial(parity_points, diff=diff), canon_l, canon_r):
         tried += 1
         if eval_l(point) != eval_r(point):
             return PathSumComparison(
@@ -998,7 +1021,7 @@ def _enumerate_residual_qudit(
 def _compare_qudit(
     left: Diagram, right: Diagram, p: int, bits: list[int], max_residual_paths: int | None = None
 ) -> PathSumComparison:
-    """compare_path_sums over Z_p: reduce, compare canonical forms, evaluate witness points;
+    """compare_path_sums over Z_p: reduce, compare canonical forms, evaluate at :func:`_built`;
     with ``max_residual_paths``, sums left with path variables go to
     :func:`_enumerate_residual_qudit`."""
     raw_l, raw_r = from_diagram(left), from_diagram(right)
@@ -1021,7 +1044,7 @@ def _compare_qudit(
             f"path sums over Z_{p} reduce to one canonical form ({len(ps_l.trace)} and "
             f"{len(ps_r.trace)} rule steps)",
         )
-    for point in witness_points_qudit(canon_l, canon_r):
+    for point in _built(difference_point_qudit, witness_points_qudit, canon_l, canon_r):
         a, b = canon_l.value(point), canon_r.value(point)
         if a != b:
             return PathSumComparison(
