@@ -179,6 +179,7 @@ import ArchytasZX.FamDraperSpecNet
 import ArchytasZX.FamDraperFam
 import ArchytasZX.PairSum
 import ArchytasZX.LinkedMerge
+import ArchytasZX.BoundedWidth
 import ArchytasZX.McxFam
 import ArchytasZX.McxTof2
 import ArchytasZX.McxTof
