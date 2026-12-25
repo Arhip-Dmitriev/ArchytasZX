@@ -624,3 +624,37 @@ def test_a_refutation_at_no_copies_names_the_count() -> None:
     source, lines = _export(session, "certificate lean")
     assert "refuted exactly at d = 2, n = 0" in " ".join(lines)
     assert 'theorem main_text : DifferAt [("n", 0)] T0 T1' in source
+
+
+LINKED = """dim d = 2
+count n = 3
+repeat j<n as V: v = Z(1 -> 1, d)
+link v.out0[j] -> v.in0[j+1] when j+1<n
+inputs v.in0[j] when j=0
+outputs v.out0[j] when j+1=n"""
+RANGED = "dim d = 2\nrepeat j<3 as V: v = Z(1 -> 1, d)\ninputs v.in0[j]\noutputs v.out0[j]"
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (LINKED, "a = Z(1 -> 1, 2)"),
+        ("a = Z(1 -> 1, 2)", LINKED),
+        (RANGED, RANGED),
+    ],
+)
+def test_texts_with_general_boxes_are_refused(left: str, right: str) -> None:
+    source, lines = _export(_decided(left, right), CERT)
+    assert "main_text" not in source
+    assert "a link, a when or a repeat over a range" in " ".join(lines)
+
+
+def test_a_refuted_text_with_a_link_is_refused() -> None:
+    session = Session()
+    session.names["lhs"] = parse_dsl(LINKED)
+    session.names["rhs"] = parse_dsl("a = X(1 -> 1, 2) phase{1: 1/2}")
+    assert run(session, "load @lhs").ok
+    assert not run(session, "decide against @rhs").ok
+    source, lines = _export(session, CERT)
+    assert "main_text" not in source
+    assert "a link, a when or a repeat over a range" in " ".join(lines)

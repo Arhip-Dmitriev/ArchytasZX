@@ -196,7 +196,7 @@ from archytaszx.semantics.lean_net import (
     without_lemma,
 )
 from archytaszx.semantics.lean_restrict import header
-from archytaszx.semantics.lean_text import UNREAD, TextUnread, stated, with_text
+from archytaszx.semantics.lean_text import GENERAL_TEXT, UNREAD, TextUnread, stated, with_text
 from archytaszx.semantics.prove import (
     InductionProof,
     ProofCertificate,
@@ -361,11 +361,13 @@ class _Snapshot:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class _Sides:
-    """The two sides that ``proof`` is about, as they were given."""
+    """The two sides that ``proof`` is about, as they were given; ``general`` when they are the
+    expansions of a pair with a general box."""
 
     proof: object
     left: Diagram
     right: Diagram
+    general: bool = False
 
 
 @dataclass(slots=True)
@@ -416,7 +418,7 @@ class Session:
         self.certificate, self.certificate_witness, self.certified = artefact, witness, None
         held = self.compared
         if proved and held is not None and held.proof is self.last_proof:
-            self.certified = _Sides(artefact, held.left, held.right)
+            self.certified = _Sides(artefact, held.left, held.right, held.general)
         return artefact
 
     def _snapshot(self, command: str) -> _Snapshot:
@@ -1129,6 +1131,24 @@ def _as_written(
 ) -> Outcome:
     """``general``, or the outcome of ``again`` at the sizes both texts give when ``general``
     does not settle these."""
+    outcome = _at_written_sizes(session, pair, restriction, general, again, given, counts_open)
+    if any(side.family is not None for side in pair):
+        for name in ("compared", "certified"):
+            if (sides := getattr(session, name)) is not None:
+                setattr(session, name, replace(sides, general=True))
+    return outcome
+
+
+def _at_written_sizes(
+    session: Session,
+    pair: tuple[Diagram, Diagram],
+    restriction: Restriction | None,
+    general: Outcome,
+    again: Again,
+    given: Iterable[str] = (),
+    counts_open: bool = True,
+) -> Outcome:
+    """The outcome that :func:`_as_written` gives."""
     left, right = pair
     clauses = restriction.clauses if restriction is not None else ()
     sizes = written(left, right, set(given), clauses)
@@ -2302,6 +2322,8 @@ def _texted(
         sides = session.certified
         if sides is None or sides.proof is not session.certificate:
             raise TextUnread("the certificate is not of a compared pair")
+        if sides.general:
+            raise TextUnread(GENERAL_TEXT)
         texted = with_text(source, sides.left, sides.right, point)
     except TextUnread as exc:
         blocks.append(Text(f"lean: {UNREAD}: {_one_line(exc)}"))

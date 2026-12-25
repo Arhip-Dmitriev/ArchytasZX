@@ -46,6 +46,11 @@ from archytaszx.semantics.lean_text_open import (
 from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic
 from archytaszx.semantics.lean_text_size import missing_size
 
+GENERAL_TEXT = (
+    "a text has a link, a when or a repeat over a range, which the Lean reader does not read"
+)
+"""What the line says of a text with a general box."""
+
 READ_MOST = 6_000
 """The most characters of a text read character by character when it can go in pieces."""
 
@@ -1133,6 +1138,7 @@ def with_text(
     TextUnread when the export or a text is not covered."""
     from archytaszx.diagram.mixed import discards, double
     from archytaszx.repl.blocktext import BlockTextError, source_text
+    from archytaszx.repl.generaldsl import is_general
     from archytaszx.repl.parser import parse_dsl
 
     if "\naxiom " in source:
@@ -1147,6 +1153,8 @@ def with_text(
         try:
             text = source_text(pair_side)
             typed = _plain(text)
+            if is_general([row.strip() for row in _statements(typed) if row.strip()]):
+                raise TextUnread(GENERAL_TEXT)
             origins.append(_origin(pair_side, text, typed))
             if (full := _completed(typed, pair_side)) is not None:
                 typed, name = full
