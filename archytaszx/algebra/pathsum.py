@@ -2987,6 +2987,16 @@ def term_limit(terms: int, growth: int = 0) -> Iterator[None]:
         _TERM_LIMIT.reset(token)
 
 
+def restrict_boundary(ps: PathSum, values: Mapping[int, int]) -> PathSum:
+    """``ps`` with the boundary variables of ``values`` set to them and off its boundary."""
+    out = ps.copy()
+    out.phase.assign(values)
+    out.constraints = [q for q in (f2_assign(c, values) for c in out.constraints) if q]
+    out.amps = [(a, f2_assign(f, values)) for a, f in out.amps]
+    out.boundary = tuple(v for v in ps.boundary if v not in values)
+    return out
+
+
 def entry_at(ps: PathSum, values: Mapping[int, int]) -> Cyclo:
     """The entry at one boundary assignment: the boundary substituted, then reduced; raises
     :class:`PathSumUnsupported` when a path variable remains."""
@@ -3211,6 +3221,48 @@ def witness_points(a: Canon, b: Canon) -> list[dict[int, int]]:
         for mono in sorted(monos, key=lambda t: (len(t), t)):
             points.append(x.complete({v: 1 for v in mono}))
     return points
+
+
+def difference_point(a: Canon, b: Canon) -> dict[int, int] | None:
+    """The point built from the first difference of two canonical forms, None when they are one
+    function: 1 at the variables of the least monomial of a polynomial over the free variables,
+    0 at the other free ones. The polynomial is the support of one form times what a condition
+    of the other becomes on it; for equal supports the support when the constants differ, else
+    the support times the difference of the phases. Raises :class:`PathSumUnsupported` for forms
+    with a zero amplitude, and for equal supports with an amplitude or parity part."""
+    if any(base.is_zero for x in (a, b) for _f, base in x.amps):
+        raise PathSumUnsupported("a canonical form with a zero amplitude")
+    on = [frozenset(map(frozenset, x.support)) or ONE for x in (a, b)]
+
+    def at(x: Canon, monos: Iterable[Iterable[int]]) -> dict[int, int]:
+        found = sorted((sorted(m) for m in monos), key=lambda m: (len(m), m))
+        return x.complete(dict.fromkeys(found[0], 1))
+
+    if a.zero or b.zero:
+        return None if a.zero and b.zero else at(b, on[1]) if a.zero else at(a, on[0])
+    for x, y, support, other in ((a, b, on[0], on[1]), (b, a, on[1], on[0])):
+        rows = [(p, frozenset(map(frozenset, rest))) for p, rest in y.rows]
+        broken = [f2_add(frozenset({frozenset({p})}), rest) for p, rest in rows]
+        for left in (*broken, f2_add(ONE, other)):
+            for p, rest in x.rows:
+                left = f2_substitute(left, p, frozenset(map(frozenset, rest)))
+            if hit := f2_mul(support, left):
+                return at(x, hit)
+    if any(x.amps or x.parity for x in (a, b)):
+        raise PathSumUnsupported("equal supports with an amplitude or parity part")
+    if [p for p, _r in a.rows] != [p for p, _r in b.rows]:
+        raise PathSumUnsupported("equal supports solved for different variables")
+    if a.const != b.const:
+        return at(a, on[0])
+    phase = PhasePoly()
+    for form, sign in ((a, 1), (b, -1)):
+        for m, c in form.phase:
+            for mono, coeff in _lift_terms(
+                sorted(f2_mul(on[0], frozenset({frozenset(m)})), key=_mono_key), sign * c
+            ):
+                phase.add(mono, coeff)
+    monos = [m for m, c in phase.terms.items() if c % 1]
+    return at(a, monos) if monos else None
 
 
 # -- odd prime d ------------------------------------------------------------------------------
@@ -4233,6 +4285,7 @@ __all__ = [
     "constant",
     "cyclotomic",
     "dft_table",
+    "difference_point",
     "dyadic_groups",
     "eliminate",
     "eliminate_qudit",
@@ -4246,6 +4299,7 @@ __all__ = [
     "reduce",
     "reduce_qudit",
     "residual_form",
+    "restrict_boundary",
     "sqrt_prime",
     "term_limit",
     "with_sqrt2",

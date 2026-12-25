@@ -2468,8 +2468,10 @@ EARLY_NODES = 400
 def _compare_sums(left: Diagram, right: Diagram) -> PathSumComparison | str:
     """The first answer for a pair without bound parameters or bang boxes of
     :func:`~archytaszx.semantics.pathsum_open.open_difference` and the path-sum comparison, both
-    within :data:`PATH_SUM_TERMS`, else why there is none."""
+    within :data:`PATH_SUM_TERMS`, and of
+    :func:`~archytaszx.semantics.pathsum_adjoint.adjoint_difference`, else why there is none."""
     from archytaszx.algebra.pathsum import PathSumUnsupported, term_limit
+    from archytaszx.semantics.pathsum_adjoint import adjoint_difference
     from archytaszx.semantics.pathsum_diagram import compare_path_sums
     from archytaszx.semantics.pathsum_open import open_difference
 
@@ -2487,7 +2489,7 @@ def _compare_sums(left: Diagram, right: Diagram) -> PathSumComparison | str:
         why = found.reason
     except PathSumUnsupported as exc:
         why = str(exc)
-    return why
+    return adjoint_difference(left, right) or why
 
 
 def _path_sum_difference(left: Diagram, right: Diagram) -> PathSumComparison | None:
