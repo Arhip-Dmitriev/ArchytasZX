@@ -300,6 +300,8 @@ def _at_values(
     counts = [x for x, kind in kinds.items() if kind == "ℕ"]
     if other := [x for x in counts if x not in spelt]:
         raise TextUnread(f"the proof is over {', '.join(other)}, which the texts do not declare")
+    if numbers := [x for x, kind in kinds.items() if kind in ("ℝ", "ℂ")]:
+        raise TextUnread(f"the proof is over the number {', '.join(numbers)}")
     if counts:
         _own_sizes(rest)
     names = [x for x in counts if spelt[x] not in values]
@@ -314,7 +316,8 @@ def _at_values(
         raise TextUnread(f"the proof leaves more than {MOST} names open")
     free = opened([spelt[x] for x in names], list(about.items()), held)
     if free is None:
-        raise TextUnread(f"the theorem assumes {', '.join(about.values())}")
+        needs = ", ".join(_substituted(kinds[x], spelt) for x in about)
+        raise TextUnread(f"the theorem assumes {needs}")
     shifted = dict(zip(free.names, free.shifted(), strict=True))
     used = []
     for x, kind in kinds.items():
@@ -1078,8 +1081,12 @@ def with_text(source: str, left: Diagram, right: Diagram) -> str:
     for pair_side in (left, right):
         try:
             text = source_text(pair_side)
-            texts.append(_plain(text))
-            origins.append(_origin(pair_side, text, texts[-1]))
+            typed = _plain(text)
+            origins.append(_origin(pair_side, text, typed))
+            if (full := _completed(typed, pair_side)) is not None:
+                typed, name = full
+                origins[-1] += f", its omitted dimension {name} filled in by ArchytasZX"
+            texts.append(typed)
         except BlockTextError as exc:
             raise TextUnread(str(exc)) from exc
     declared = [*_declared(texts), *given_l, *given_r]
@@ -1305,6 +1312,27 @@ def _plain(text: str) -> str:
         raise TextUnread("the text has characters that Lean does not read")
     rows = [row.split("#", 1)[0].rstrip() for row in text.split("\n")]
     return "\n".join(rows).rstrip("\n") + "\n"
+
+
+_LEGS = re.compile(r"\b([A-Z]\w*)\(\s*(\d+\s*->\s*\d+)\s*\)")
+_ALONE = re.compile(r"(?<![\w.])(F|T|Ti|G)(?:\(\s*\)|(?![\w(.]|\s*=))")
+
+
+def _completed(text: str, side: Diagram) -> tuple[str, str] | None:
+    """``text`` with its default dimension written at every generator that omits it, and the name
+    of that dimension; None when none does or the result does not say ``side``."""
+    from archytaszx.repl.blocktext import reads_as
+
+    dims = re.search(r"(?:^|[\n;])\s*dim\s+(\w+)", text)
+    name = dims[1] if dims is not None else "d"
+    omits = _LEGS.search(text) or _ALONE.search(text)
+    if not omits:
+        return None
+    full = _LEGS.sub(rf"\1(\2, {name})", text)
+    full = _ALONE.sub(rf"\1({name})", full)
+    if dims is None:
+        full = f"dim {name}\n{full}"
+    return (full, name) if reads_as(full, side) else None
 
 
 def _origin(side: Diagram, text: str, plain: str) -> str:

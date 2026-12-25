@@ -242,6 +242,24 @@ def test_an_export_says_where_its_texts_come_from() -> None:
     assert "T0 is written by ArchytasZX; T1 is as typed;" in lines[0]
 
 
+@pytest.mark.parametrize(
+    ("left", "right", "full", "sizes"),
+    [
+        ("dim d = 3; a = Z(1 -> 1)", "a = Z(1 -> 1, 3)", "dim d = 3; a = Z(1 -> 1, d)", "at the"),
+        ("a = Z(1 -> 1)", "dim d; a = Z(1 -> 1, d)", "dim d\na = Z(1 -> 1, d)", "for every d >= 1"),
+        ("dim q = 3; a = F", "dim q = 3; a = F(q)", "dim q = 3; a = F(q)", "at the"),
+        ("dim q = 3; F = F()", "dim q = 3; a = F(q)", "dim q = 3; F = F(q)", "at the"),
+    ],
+)
+def test_an_omitted_dimension_is_filled_in(left: str, right: str, full: str, sizes: str) -> None:
+    source, lines = _export(_decided(left, right), "certificate lean")
+    assert _literal(source, "T0") == full + "\n"
+    name = left[4] if left.startswith("dim") else "d"
+    said = f"T0 is as typed, its omitted dimension {name} filled in"
+    assert f"{said} by ArchytasZX; T1 is as typed;" in lines[0]
+    assert f"T1, {sizes}" in lines[0]
+
+
 def test_texts_with_a_discard_are_said_to_be_the_same_channel() -> None:
     text = "dim d = 2\na = Z(1 -> 2, d)%s\nt = G(1 -> 0, d)\nwire a.out1 -- t.in0\n"
     text += "inputs a.in0\noutputs a.out0"
