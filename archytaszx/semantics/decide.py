@@ -2466,17 +2466,23 @@ EARLY_NODES = 400
 
 
 def _compare_sums(left: Diagram, right: Diagram) -> PathSumComparison | str:
-    """The first answer for a pair without bound parameters or bang boxes of
+    """The first answer for a pair without bound parameters or bang boxes of the comparison of a
+    cuccaro adder altered in one cell
+    (:func:`~archytaszx.semantics.cuccaro_cell.cell_difference`), of
     :func:`~archytaszx.semantics.pathsum_open.open_difference` and the path-sum comparison, both
     within :data:`PATH_SUM_TERMS`, and of
     :func:`~archytaszx.semantics.pathsum_adjoint.adjoint_difference`, else why there is none."""
     from archytaszx.algebra.pathsum import PathSumUnsupported, term_limit
+    from archytaszx.semantics.cuccaro_cell import cell_difference
     from archytaszx.semantics.pathsum_adjoint import adjoint_difference
     from archytaszx.semantics.pathsum_diagram import compare_path_sums
     from archytaszx.semantics.pathsum_open import open_difference
 
     if any(d.bang_boxes or d.parameters for d in (left, right)):
         return "a parameter or a bang box"
+    cell = cell_difference(left, right)
+    if cell is not None and _entries_differ(cell):
+        return cell
     with term_limit(PATH_SUM_TERMS, PATH_SUM_GROWTH):
         opened = open_difference(left, right)
     if opened is not None and _entries_differ(opened):
