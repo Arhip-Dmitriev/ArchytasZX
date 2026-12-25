@@ -734,3 +734,31 @@ def test_a_refutation_at_a_positive_count_keeps_its_assumption() -> None:
 def test_lean_checks_a_refutation_at_zero(left: str, right: str, tmp_path: Path) -> None:
     ok, message = L.check(_at_zero(left, right), str(tmp_path / "zero.lean"))
     assert ok, message
+
+
+HOSTILE = ["List", "N0", "h", "Nat", "rt", "D0", "h_d", "k", "main", "fun", "Equal"]
+
+
+def test_a_size_name_never_meets_a_name_of_the_export() -> None:
+    names = [*HOSTILE, "d", "n2", "p_List", "x", "theta", "phi2", "table_n"]
+    variables = [L.parameter_name(x) for x in names]
+    assert variables == [*(f"p_{x}" for x in HOSTILE), "d", "n2", "p_p_List"] + names[-4:]
+    left, right = (f"dim List\na = Z(1 -> 1, List)\n{t}" for t in ("", "scalar List"))
+    source = export_refutation(parse_diagram(left), parse_diagram(right), {"List": 2})
+    assert "(p_List : ℕ)" in source and "(List : ℕ)" not in source
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("name", [*HOSTILE, "table_n", "i", "x1"])
+def test_lean_checks_exports_over_a_hostile_size_name(name: str, tmp_path: Path) -> None:
+    spider = f"dim {name}\na = Z(1 -> 1, {name})"
+    pair = [parse_diagram(t) for t in (spider, f"{spider}\nscalar {name}")]
+    refuted = export_refutation(pair[0], pair[1], {name: 2})
+    ok, message = L.check(refuted, str(tmp_path / "refute.lean"))
+    assert ok, message
+    fused = f"{spider}\nb = Z(1 -> 1, {name})\nwire a.out0 -- b.in0"
+    decided = [parse_diagram(fused), parse_diagram(spider)]
+    proof = K.from_decision(decide_equal(decided[0], decided[1]), decided[0], decided[1])
+    ok, message = L.check(K.lean(proof), str(tmp_path / "prove.lean"))
+    assert ok, message

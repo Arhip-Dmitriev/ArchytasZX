@@ -55,6 +55,7 @@ from archytaszx.semantics.lean_net import (
     _klean,
     _outcs,
     _paren,
+    parameter_name,
 )
 from archytaszx.semantics.lean_scalar import II, NC, Ex, Inv, Om, Rt, ScalarUnsupported
 from archytaszx.semantics.lean_subst import (
@@ -524,7 +525,7 @@ def export_interface_refutation(
         fl, fr = flat(ll), flat(lr)
         if fl is None or fr is None or fl == fr:
             continue
-        names = {s: _lean_name(str(s)) for s in syms}
+        names = {s: parameter_name(str(s)) for s in syms}
 
         def text(legs: list[tuple[sp.Expr, sp.Expr]], names: dict[sp.Symbol, str] = names) -> str:
             if len(legs) > SEGMENTS_MAX:
@@ -1046,11 +1047,6 @@ def _mult_phases(diagram: Diagram) -> bool:
         node.phase is not None and node.phase.free_symbols & mults
         for node in diagram.nodes.values()
     )
-
-
-def _lean_name(raw: str) -> str:
-    out = re.sub(r"[^A-Za-z0-9_]", "_", raw)
-    return out if out and not out[0].isdigit() else f"v_{out}"
 
 
 def _nat(e: sp.Expr, names: Mapping[sp.Symbol, str]) -> str:

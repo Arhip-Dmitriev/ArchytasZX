@@ -103,7 +103,7 @@ _RESERVED = frozenset(
     {"E", "Φ", "Ψ", "Δ", "labs", "k", "at", "by", "do", "fun", "in", "let", "if", "then", "else"}
     | {"end", "from", "have", "show", "with", "match", "theorem", "def", "axiom", "open"}
     | {"ex", "om", "fou", "Net", "Node", "Env", "Equal", "I", "π", "pi", "exp", "sqrt"}
-    | {"F", "FC", "SpC", "ksOf", "bundL", "sS", "sG", "Δpos", "j"}
+    | {"F", "FC", "SpC", "ksOf", "bundL", "sS", "sG", "Δpos", "j", "h"}
 )
 
 
@@ -520,6 +520,25 @@ def _perm_to_bijection(mapping: dict[int, int]) -> list[tuple[int, int]]:
     return [(a, b) for a, b in pairs if a != b]
 
 
+OWN_NAME = re.compile(r"(?:table|lift|alg|opaque|k|x|xi)_\w*")
+"""The parameters that the exporters make themselves."""
+
+
+GREEK = (
+    "alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|mu|nu|xi|rho|sigma|tau|phi|chi|psi"
+)
+
+
+def parameter_name(raw: str) -> str:
+    """The Lean variable of the parameter ``raw``: ``p_`` before all but a small letter or Greek
+    word with digits and the exporters' own parameters."""
+    plain = re.sub(r"[^A-Za-z0-9_]", "_", raw)
+    if OWN_NAME.fullmatch(plain):
+        return plain
+    kept = re.fullmatch(rf"(?:[a-z]|{GREEK})[0-9]*", plain) and plain not in _RESERVED
+    return plain if kept else f"p_{plain}"
+
+
 class _Sym:
     """Sympy expressions written as Lean terms over the export's parameters."""
 
@@ -530,9 +549,7 @@ class _Sym:
         raw = str(sym.name)
         if raw in self.params:
             return self.params[raw][0]
-        plain = re.sub(r"[^A-Za-z0-9_]", "_", raw)
-        if not re.match(r"[A-Za-z]", plain) or plain in _RESERVED:
-            plain = "p_" + plain
+        plain = parameter_name(raw)
         taken = {v[0] for v in self.params.values()}
         while plain in taken:
             plain += "'"
@@ -677,6 +694,7 @@ class _Export:
         self.shadow_pairs: list[tuple[int, int]] = []
         self.mults: set[str] = set()
         self.from_zero: set[str] = set()
+        self.own_tables: set[str] = set()
         self.sp_binders = self.sp_args = ""
         self.sp_hyps = self.sp_hyp_args = ""
         self.scalar_defs: list[str] = []
@@ -830,7 +848,7 @@ class _Export:
         """``sym``, or inside a node table the parameter standing for a box multiplicity."""
         if self.in_table and str(sym.name) in self.box_syms:
             new = sp.Symbol(f"table_{sym.name}", integer=True, nonnegative=True)
-            self.sym.name(new, "ℕ")
+            self.own_tables.add(self.sym.name(new, "ℕ"))
             self.sc.nats.add(str(new.name))
             return new
         return sym
@@ -3752,9 +3770,7 @@ class _Export:
     def positive(self, params: Sequence[tuple[str, str]]) -> list[str]:
         """The ``(name, type)`` that the theorems assume positive, all but `from_zero`."""
         free = {self.sym.params[raw][0] for raw in self.from_zero & self.sym.params.keys()}
-        return [
-            n for n, ty in params if ty == "ℕ" and not n.startswith("table_") and n not in free
-        ]
+        return [n for n, ty in params if ty == "ℕ" and n not in self.own_tables | free]
 
     def set_params(self) -> None:
         params = [

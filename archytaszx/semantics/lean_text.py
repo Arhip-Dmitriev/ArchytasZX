@@ -27,7 +27,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
-from archytaszx.semantics.lean_net import _KINDS
+from archytaszx.semantics.lean_net import _KINDS, parameter_name
 from archytaszx.semantics.lean_read import unread
 
 READ_MOST = 6_000
@@ -663,7 +663,7 @@ def with_text(source: str, left: Diagram, right: Diagram) -> str:
         for side in (left, right)
     )
     values = {s: v for s, v in {**given_l, **given_r}.items() if v == given_r.get(s, v)}
-    ending = _ending(source, values)
+    ending = _ending(source, {parameter_name(x): v for x, v in values.items()})
     texts, origins = [], []
     for side in (left, right):
         try:
