@@ -1367,19 +1367,18 @@ def subst(
 def restricted(
     t: Theorem, left: Diagram, right: Diagram, restriction: Restriction, used: Sequence[str] = ()
 ) -> Theorem:
-    """``t`` read as the restricted claim of ``left = right``: its sides must be the
-    restricted pair, or isomorphic to it; ``used`` names the floors the proof assumed."""
-    from archytaszx.semantics.restrict import subst_pair
+    """``t`` read as the restricted claim of ``left = right``, or of their doubles when a side
+    has a discard: its sides must be the restricted pair, or isomorphic to it; ``used`` names
+    the floors the proof assumed."""
+    from archytaszx.diagram.mixed import double, is_pure
 
     try:
-        pair = subst_pair(left, right, restriction)
-    except _INDUCTION_ERRORS as exc:
-        raise KernelError(f"restricting raised {type(exc).__name__}: {exc}") from exc
-    for side, target in ((t.lhs, pair[0]), (t.rhs, pair[1])):
-        if not (
-            _same(side, target) or views_isomorphic(comparison_view(side), comparison_view(target))
-        ):
-            raise KernelError("the theorem is not about the restricted pair")
+        _about_restricted(t.lhs, t.rhs, left, right, restriction)
+    except KernelError:
+        if is_pure(left) and is_pure(right):
+            raise
+        left, right = double(left), double(right)
+        _about_restricted(t.lhs, t.rhs, left, right, restriction)
     floors = _floors_used(restriction, used)
     domain = (*restriction.clauses, *(c for c in _domain(t) if c not in restriction.clauses))
     return Theorem(
@@ -1391,6 +1390,34 @@ def restricted(
         domain,
         (left, right),
     )
+
+
+def _about_restricted(
+    lhs: Diagram,
+    rhs: Diagram,
+    left: Diagram,
+    right: Diagram,
+    restriction: Restriction,
+    channels: bool = False,
+) -> None:
+    """Raises KernelError unless ``lhs`` and ``rhs`` are ``left`` and ``right`` with the clauses
+    substituted, with ``channels`` or their doubles, or isomorphic to them."""
+    from archytaszx.diagram.mixed import double
+    from archytaszx.semantics.restrict import subst_pair
+
+    try:
+        pair = subst_pair(left, right, restriction)
+    except _INDUCTION_ERRORS as exc:
+        raise KernelError(f"restricting raised {type(exc).__name__}: {exc}") from exc
+
+    def matches(targets: Sequence[Diagram]) -> bool:
+        return all(
+            _same(side, target) or views_isomorphic(comparison_view(side), comparison_view(target))
+            for side, target in zip((lhs, rhs), targets, strict=True)
+        )
+
+    if not matches(pair) and not (channels and matches([double(side) for side in pair])):
+        raise KernelError("the theorem is not about the restricted pair")
 
 
 def _floors_used(restriction: Restriction, used: Sequence[str]) -> tuple[str, ...]:
@@ -1849,6 +1876,7 @@ def _restricted_symbolic(
         if not diagram_level(source):
             source = _with_concrete(source, proof.left, proof.right, proof.restriction.clauses)
         return Symbolic(inner.lhs, inner.rhs, source, proof.restriction.clauses)
+    _about_restricted(inner.lhs, inner.rhs, proof.left, proof.right, proof.restriction, True)
     floors = _floors_used(proof.restriction, proof.floors_used)
     shifted = _symbolic_shift(proof, describe)
     if shifted is not None:
@@ -1856,7 +1884,7 @@ def _restricted_symbolic(
             shifted, _pair_note(proof.restriction) + f"; {_lifted_note(proof.restriction)}"
         )
         return Symbolic(inner.lhs, inner.rhs, source, proof.restriction.clauses, floors)
-    source = header(inner.source, _pair_note(proof.restriction) + _unlinked(proof.restriction))
+    source = header(inner.source, _pair_note(proof.restriction) + _substituted(proof.restriction))
     return Symbolic(inner.lhs, inner.rhs, source, proof.restriction.clauses, floors)
 
 
@@ -3264,7 +3292,7 @@ def _lean_restricted(
     shifted = _lean_shift(plain, theorem, name, describe) if semantic else None
     if shifted is not None:
         return header(shifted, _pair_note(restriction) + f"; {_lifted_note(restriction)}")
-    return header(source, _pair_note(restriction) + _unlinked(restriction))
+    return header(source, _pair_note(restriction) + _substituted(restriction))
 
 
 INSTANCE_NODES = 1 << 8
@@ -3485,7 +3513,7 @@ def _concrete_sides(
             source = lean_sym.export_forced(lhs, rhs)
         except (lean_net.NetUnsupported, ScalarUnsupported, ValueError):
             return None
-        return header(source, f"restricted to {text}: the instantiated pair {over}")
+        return header(source, f"restricted to {text}: the instantiated pair {over}; {SUBSTITUTED}")
     wide = {_wide_rule(lhs), _wide_rule(rhs)} - {None}
     if False in wide:
         return None
@@ -3500,7 +3528,7 @@ def _concrete_sides(
             source = _values_export(lhs, rhs)
     if source is None:
         return None
-    return header(source, f"restricted to {text}: the instantiated pair {over}")
+    return header(source, f"restricted to {text}: the instantiated pair {over}; {SUBSTITUTED}")
 
 
 STUCK_WORK = 3_000_000
@@ -3612,17 +3640,16 @@ def _floor_only(domain: object) -> bool:
     )
 
 
-def _unlinked(restriction: Restriction) -> str:
-    """``; UNLINKED`` when a clause substitutes, else empty."""
-    return f"; {UNLINKED}" if any(c.substitutes for c in restriction.clauses) else ""
+def _substituted(restriction: Restriction) -> str:
+    """``; SUBSTITUTED`` when a clause substitutes, else empty."""
+    return f"; {SUBSTITUTED}" if any(c.substitutes for c in restriction.clauses) else ""
 
 
-UNLINKED = (
-    "UNCERTIFIED for the original diagrams: the theorem is about the restricted diagrams, "
-    "their link to the original diagrams not proved"
-)
-"""The header note of a restricted-pair export with no statement over the original
-diagrams."""
+SUBSTITUTED = "the clauses substituted by the proof kernel, outside Lean"
+"""The header note of an export whose theorem is about the restricted pair alone."""
+
+SUBSTITUTED_IN_LEAN = "the clauses substituted in Lean, by main_text over the diagram texts"
+"""The header note in place of :data:`SUBSTITUTED` when ``main_text`` covers the clauses."""
 
 _SHIFTED = "stated over the original diagrams by peeling (Equal.of_split_at)"
 

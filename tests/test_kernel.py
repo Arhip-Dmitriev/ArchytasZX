@@ -378,7 +378,7 @@ def test_a_negative_offset_subst_is_stated_for_n_at_least_one() -> None:
     """The n - 1 chain theorem exports over its own diagrams under 1 ≤ n, the family theorem
     applied at n - 1 between instantiation axioms under that hypothesis."""
     source = _shifted_source()
-    assert K.UNLINKED not in source
+    assert K.SUBSTITUTED not in source
     assert "theorem main : ∀ (n : Nat), 1 ≤ n → " in source
     assert "fun n h_n =>" in source
     assert "+ -1" not in source

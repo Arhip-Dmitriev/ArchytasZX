@@ -187,7 +187,7 @@ from archytaszx.semantics.prove import (
     prove_exhaustive_general,
     prove_general,
 )
-from archytaszx.semantics.restrict import Restriction, parse_restriction
+from archytaszx.semantics.restrict import EQ, Clause, Restriction, parse_restriction
 
 
 class CommandError(Exception):
@@ -2090,9 +2090,12 @@ def _rederive(session: Session) -> kernel.Theorem | None:
         return None
 
 
-def _texted(session: Session, source: str, blocks: list[Block]) -> str:
+def _texted(
+    session: Session, source: str, blocks: list[Block], domain: Sequence[Clause] = ()
+) -> str:
     """``source`` ending over the texts of the compared pair, or as it is; ``blocks`` gets the
-    line that says which."""
+    line that says which; for a theorem without parameters the header note on the substituted
+    clauses of ``domain`` follows it."""
     try:
         sides = session.certified
         if sides is None or sides.proof is not session.certificate:
@@ -2105,6 +2108,11 @@ def _texted(session: Session, source: str, blocks: list[Block]) -> str:
         blocks.append(Text(f"lean: {UNREAD}: no match of text and proof ({type(exc).__name__})"))
         return source
     blocks.append(Text(f"lean: {stated(texted) or 'the export has a main_text'}"))
+    closed = re.search(r"^theorem main_diagrams :\s+DEqual ", source, re.MULTILINE) is not None
+    if closed and all(c.form == EQ for c in domain if c.substitutes):
+        head = _head(texted)
+        fixed = head.replace(kernel.SUBSTITUTED, kernel.SUBSTITUTED_IN_LEAN)
+        texted = fixed + texted[len(head) :]
     return texted
 
 
@@ -2200,7 +2208,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
     if action == "lean":
         source = kernel.lean(theorem, describe=lambda d: _math(d, True))
         if read is not None:
-            source = _texted(read, source, blocks)
+            source = _texted(read, source, blocks, theorem.domain)
         source = named_imports(_channel_noted(source) if channels else source)
         if "verified normaliser" in _head(source):
             blocks.append(
@@ -2215,8 +2223,8 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
             blocks.append(Text(f"lean: tensor-network semantics, {note}"))
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
-        if kernel.UNLINKED in _head(source):
-            blocks.append(Text(_UNLINKED_LINE))
+        if kernel.SUBSTITUTED in _head(source):
+            blocks.append(Text(_SUBSTITUTED_LINE))
         condition = _symbolic_condition(source)
         if condition:
             blocks.append(Text(f"lean: conditional on {condition}"))
@@ -2232,9 +2240,9 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
     return _ok("certificate", blocks, theorem)
 
 
-_UNLINKED_LINE = (
-    "lean: uncertified for the original claim: the theorem is about the restricted diagrams; "
-    "its link to the original diagrams is not proved"
+_SUBSTITUTED_LINE = (
+    "lean: the theorem is about the diagrams with the clauses substituted; the proof kernel did "
+    "the substitution, Lean did not"
 )
 
 
@@ -2304,14 +2312,14 @@ def _kernel_symbolic(
     if action == "lean":
         source = sym.source
         if read is not None:
-            source = _texted(read, source, blocks)
+            source = _texted(read, source, blocks, sym.domain)
         source = named_imports(_channel_noted(source) if channels else source)
         how = f"tensor-network semantics, {_symbolic_how(source)[0]}"
         blocks.append(Text(f"lean: {_axioms_how(source) or how}"))
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
-        if kernel.UNLINKED in _head(source):
-            blocks.append(Text(_UNLINKED_LINE))
+        if kernel.SUBSTITUTED in _head(source):
+            blocks.append(Text(_SUBSTITUTED_LINE))
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as handle:
