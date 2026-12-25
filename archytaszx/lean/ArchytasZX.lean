@@ -98,6 +98,7 @@ import ArchytasZX.PathSumSupport
 import ArchytasZX.PathSumChain
 import ArchytasZX.PathSumTable
 import ArchytasZX.PathSumRefute
+import ArchytasZX.PathSumZero
 import ArchytasZX.PathSumPins
 import ArchytasZX.PathSumHalf
 import ArchytasZX.PathSumTruth

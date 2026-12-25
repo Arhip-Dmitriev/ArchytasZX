@@ -48,6 +48,14 @@ from archytaszx.semantics.lean_literals import table_defs
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_scalar import Inv, Om, Rt, ScalarUnsupported
 from archytaszx.semantics.lean_scaled import guarded
+from archytaszx.semantics.lean_sumorder import (
+    own_orders,
+    row_goal,
+    row_text,
+    row_value,
+    sparse_prime,
+    sparse_rows,
+)
 from archytaszx.semantics.pathsum_diagram import from_diagram
 
 SUM_LINE = "  refutation through both path sums at the boundary value "
@@ -55,7 +63,8 @@ SUM_LINE = "  refutation through both path sums at the boundary value "
 LEFT_BITS = 10
 """Most path variables a reduced side may still sum."""
 SUM_ORDER = 1024
-"""Largest order of the root of unity both sides are written over."""
+"""Largest order of the root of unity whose powers are all written; above it only those with a
+coefficient (:mod:`~archytaszx.semantics.lean_sumorder`)."""
 PRIMES = 4
 """Most primes tried."""
 HALVES = 64
@@ -73,14 +82,14 @@ K = "(by decide +kernel)"
 class _Side:
     """One side's network with its steps after the boundary digits are replaced, the pin steps
     before, its rounds' lines, path sum and rewrites, the product of each step list's factors,
-    and its counted terms at the boundary value."""
+    and its counted terms at the boundary value (None as in :func:`_terms`)."""
 
     net: lp._NetSide
     pins: list[str]
     rounds: tuple[list[str], str, list[str]]
     pin_factor: sp.Expr
     factor: sp.Expr
-    terms: list[tuple[int, int]]
+    terms: list[tuple[int, int]] | None
 
     @property
     def scale(self) -> sp.Expr:
@@ -101,7 +110,7 @@ def _pure_sum(diagram: Diagram) -> PathSum:
 def _reduced(raw: PathSum) -> tuple[PathSum, list[str], list[int]]:
     """``raw`` reduced, the Lean steps of its trace and the path left in their order."""
     red = reduce(raw)
-    if len(red.path) > LEFT_BITS:
+    if len(red.path) > LEFT_BITS and not red.is_zero:
         raise NetUnsupported(f"a side's reduced path sum keeps {len(red.path)} variables")
     cur = sorted(raw.path)
     for step in red.trace:
@@ -139,10 +148,13 @@ def _fixed(raw: PathSum, ones: frozenset[int]) -> PathSum:
     return PathSum((), set(raw.path), phase, raw.const, raw.sqrt2, [q for q in cons if q])
 
 
-def _terms(red: PathSum, path: Sequence[int], m: int) -> list[tuple[int, int]]:
-    """Mirror of PSem.tallyT: (count, exponent over ``m``) in Lean's order."""
+def _terms(red: PathSum, path: Sequence[int], m: int) -> list[tuple[int, int]] | None:
+    """Mirror of PSem.tallyT: (count, exponent over ``m``) in Lean's order, None for a sum with
+    the check ``1 = 0`` and more than :data:`LEFT_BITS` path variables."""
     from archytaszx.semantics.lean_amp import tally_at
 
+    if len(path) > LEFT_BITS:
+        return None
     phase = [(mono, int(c * m) % m) for mono, c in red.phase.terms.items()]
     return [(c, e) for c, (e, _) in tally_at(phase, red.constraints, path, (), m, frozenset())]
 
@@ -231,7 +243,7 @@ def _prime(
     from archytaszx.semantics.lean_refute import _primes
 
     for p, w in itertools.islice(_primes(m), PRIMES):
-        res = [sum(c * pow(w, e, p) for c, e in side.terms) % p for side in sides]
+        res = [sum(c * pow(w, e, p) for c, e in side.terms or ()) % p for side in sides]
         ends = [
             sum(c * pow(w, i, p) for i, c in enumerate(row)) * r % p
             for row, r in zip(rows, res, strict=True)
@@ -249,8 +261,7 @@ def export_sum_refutation(
 ) -> str:
     """Lean 4 source proving ``left ≠ right`` for two concrete diagrams over the dimensions 2^k,
     at the boundary value ``index`` or one found; raises NetUnsupported outside that class,
-    when a side keeps more than :data:`LEFT_BITS` path variables or when no order up to
-    :data:`SUM_ORDER` holds both entries."""
+    or when a side that is not 0 keeps more than :data:`LEFT_BITS` path variables."""
     try:
         return guarded(left, right, lambda: _export(left, right, name, index))
     except (PathSumError, ScalarUnsupported) as exc:
@@ -274,14 +285,20 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
         if order == m:
             break
         m = order
-        if m > SUM_ORDER:
-            raise NetUnsupported(f"the entries need a root of unity of order {m}")
     net_l, net_r = side_l.net, side_r.net
     ports = range(net_l.boundary)
     if net_l.boundary != net_r.boundary or any(net_l.k_of[i] != net_r.k_of[i] for i in ports):
         raise NetUnsupported("the boundary ports carry different dimensions")
-    scale, rows = _vectors(values, m)
-    p, w, res = _prime(rows, (side_l, side_r), m)
+    sparse = m > SUM_ORDER
+    if sparse:
+        scale, terms = sparse_rows(values, m)
+        p, w, res = sparse_prime(terms, (side_l.terms or [], side_r.terms or []), m)
+        texts, ends = [row_text(row) for row in terms], [row_value(row, m) for row in terms]
+    else:
+        scale, rows = _vectors(values, m)
+        p, w, res = _prime(rows, (side_l, side_r), m)
+        texts = [str(row) for row in rows]
+        ends = [sp.Add(*(c * Om(sp.Integer(m)) ** i for i, c in enumerate(row))) for row in rows]
     sc = lp._scalars()
     lam = sp.Rational(scale.numerator, scale.denominator)
     at = {i: sum((v in ones) << j for j, v in enumerate(net_l.dig[i])) for i in ports}
@@ -308,9 +325,10 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
         f"  have hw1 : (({w} : ℕ) : ZMod {p}) ^ {m} = 1 := hw.pow_eq_one",
     ]
     goals = []
-    for tag, side, row, r in (("L", side_l, rows[0], res[0]), ("R", side_r, rows[1], res[1])):
+    for tag, side, poly, r in (("L", side_l, ends[0], res[0]), ("R", side_r, ends[1], res[1])):
         net = side.net
         table, data, rewrites = side.rounds
+        summands = ", ".join(f"({c}, {e}, [])" for c, e in side.terms or ())
         const = f"({lp._weights_text(net)}(rt 2)⁻¹ ^ {net.sqrt2_inv})"
         if net.summed_at_once:
             const = f"(({2**net.summed_at_once} : ℂ) * {const})"
@@ -347,9 +365,15 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             lp.CHAIN_OPTION,
             f"run_chain run{tag} {m} steps{tag} {fixed} {lp.RUN_BLOCK}",
             "",
-            f"/-- The terms of N{tag}'s reduced path sum at `σ0`. -/",
-            f"def T{tag} : Terms := [{', '.join(f'({c}, {e}, [])' for c, e in side.terms)}]",
-            "",
+            *(
+                [
+                    f"/-- The terms of N{tag}'s reduced path sum at `σ0`. -/",
+                    f"def T{tag} : Terms := [{summands}]",
+                    "",
+                ]
+                if side.terms is not None
+                else []
+            ),
             f"/-- N{tag}'s path sum reduced where the boundary is that of `σ0`. -/",
             f"theorem sum{tag} (τ : ℕ → ZMod 2)",
             f"    (hτ : ∀ x ∈ ({bnd} : List ℕ), τ x = chi {set_ones} x) :",
@@ -368,18 +392,34 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
         ]
         proof += [
             f"  have h{tag} : InRange E N{tag}.bnd σ0 := inRange_of _ _ _ {K}",
-            f"  have e{tag} := side_res (T := T{tag}) (side_tally net{tag} (by norm_num) σ0 h{tag}",
-            f"    _ run{tag} {bnd} {set_ones} sum{tag} {K} {K})",
-            f"    {K} (by norm_num) hw1 (by norm_num) ({K[1:-1]} : tmN {p} {w} {m} T{tag} = {r})",
+            *(
+                [
+                    (
+                        f"  have e{tag} := side_res (T := T{tag}) "
+                        f"(side_tally net{tag} (by norm_num) σ0 h{tag}"
+                    ),
+                    f"    _ run{tag} {bnd} {set_ones} sum{tag} {K} {K})",
+                    (
+                        f"    {K} (by norm_num) hw1 (by norm_num) "
+                        f"({K[1:-1]} : tmN {p} {w} {m} T{tag} = {r})"
+                    ),
+                ]
+                if side.terms is not None
+                else [
+                    f"  have e{tag} := side_zero (p := {p}) (w := {w}) net{tag} σ0 h{tag}",
+                    f"    _ run{tag} {bnd} {set_ones} sum{tag} {K} {K}",
+                ]
+            ),
         ]
-        poly = sp.Add(*(c * Om(sp.Integer(m)) ** i for i, c in enumerate(row)))
         lhs = lam * net.scalar * side.scale
+        closing = ["    simp only [cvz]", "    push_cast", "    linear_combination key"]
+        if sparse:
+            lhs = own_orders(lhs)
+            closing = row_goal((lhs, poly), m)
         goals += [
             f"  · have key : ({sc.text(lhs)} : ℂ) = {sc.text(poly)} :=",
             *_key_lines(sc, lhs, poly),
-            "    simp only [cvz]",
-            "    push_cast",
-            "    linear_combination key",
+            *closing,
         ]
     s_l, s_r = sc.text(net_l.scalar), sc.text(net_r.scalar)
     body = lp.NetBody(
@@ -394,6 +434,9 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
     if not diagrams:
         raise NetUnsupported("a diagram has no literal")
     where = ", ".join(str(v) for v in at.values())
+    lemma = f"refute_res σ0 hL {m} {p} {w} (by norm_num) (by norm_num)"
+    if sparse:
+        lemma = f"refute_resT σ0 hL {m} {p} {w} (by norm_num)"
     ns = "ArchytasZX.PathSumRefutation"
     source = "\n".join(
         [
@@ -403,6 +446,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             *(["import ArchytasZX.PathSumNodes", "import ArchytasZX.Lit"] if listed else []),
             *(["import ArchytasZX.BridgeRead"] if large else []),
             "import ArchytasZX.PathSumRefute",
+            *(["import ArchytasZX.PathSumZero"] if None in (side_l.terms, side_r.terms) else []),
             "",
             f"namespace {ns}",
             "",
@@ -419,8 +463,8 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             "/-- The two networks are not equal: they differ at `σ0`. -/",
             f"theorem {name} : ¬ Equal E ({s_l}) NL ({s_r}) NR := by",
             *proof,
-            f"  refine refute_res σ0 hL {m} {p} {w} (by norm_num) (by norm_num) hw _ _ _ _ _ _",
-            f"    eL eR he {sc.text(lam)} {rows[0]} {rows[1]} ?_ ?_ {K}",
+            f"  refine {lemma} hw _ _ _ _ _ _",
+            f"    eL eR he {sc.text(lam)} {texts[0]} {texts[1]} ?_ ?_ {K}",
             *goals,
             "",
             *diagrams,
