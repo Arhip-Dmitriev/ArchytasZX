@@ -2499,7 +2499,7 @@ def _entry_decision(found: PathSumComparison, parameters_agree: bool) -> Decisio
 
 PATH_SUM_TERMS = 1 << 13
 """The most phase terms of the sums :func:`_compare_sums` reduces, or :data:`PATH_SUM_GROWTH`
-times those they start with."""
+times those the larger of the two starts with."""
 PATH_SUM_GROWTH = 2
 EARLY_NODES = 400
 """The most nodes of a pair whose path sums are not compared before its rewriting."""

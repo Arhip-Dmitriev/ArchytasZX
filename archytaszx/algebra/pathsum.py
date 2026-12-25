@@ -1079,7 +1079,7 @@ LIFT_GROWTH = 8
 def _lift_limit() -> int:
     """:data:`XOR_LIFT_TERMS`, under a :func:`term_limit` at most :data:`LIFT_GROWTH` times it."""
     bound = _TERM_LIMIT.get()
-    return XOR_LIFT_TERMS if bound is None else min(XOR_LIFT_TERMS, LIFT_GROWTH * bound[0])
+    return XOR_LIFT_TERMS if bound is None else min(XOR_LIFT_TERMS, bound[2])
 
 
 def _lift_bound(items: int, modulus: int) -> int:
@@ -3042,16 +3042,33 @@ def dyadic_groups(ps: PathSum) -> list[tuple[list[int], dict[Mono, int], int]]:
     return out
 
 
-_TERM_LIMIT: ContextVar[tuple[int, int] | None] = ContextVar("pathsum_term_limit", default=None)
+_TERM_LIMIT: ContextVar[tuple[int, int, int] | None] = ContextVar(
+    "pathsum_term_limit", default=None
+)
 """The most phase terms of a sum in reduction and that number per term at its start, the larger
-of the two holding; None without a bound."""
+of the two holding, and the most terms of a lift; None without a bound."""
 
 
 @contextmanager
 def term_limit(terms: int, growth: int = 0) -> Iterator[None]:
     """:func:`reduce` raises :class:`PathSumUnsupported` once a phase has over ``terms`` terms
     and over ``growth`` times those it starts with."""
-    token = _TERM_LIMIT.set((terms, growth))
+    token = _TERM_LIMIT.set((terms, growth, LIFT_GROWTH * terms))
+    try:
+        yield
+    finally:
+        _TERM_LIMIT.reset(token)
+
+
+@contextmanager
+def pair_limit(*sums: PathSum) -> Iterator[None]:
+    """The :func:`term_limit` in force with its growth counted from the largest of ``sums`` for
+    every reduction."""
+    bound = _TERM_LIMIT.get()
+    if bound is not None:
+        largest = max(len(ps.phase.terms) for ps in sums)
+        bound = (max(bound[0], bound[1] * largest), *bound[1:])
+    token = _TERM_LIMIT.set(bound)
     try:
         yield
     finally:
@@ -4397,6 +4414,7 @@ __all__ = [
     "gauss_sum",
     "legendre",
     "nonzero_point",
+    "pair_limit",
     "parity_difference",
     "reduce",
     "reduce_qudit",

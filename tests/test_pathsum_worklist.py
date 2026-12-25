@@ -10,7 +10,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The reduction's lists of changed variables."""
+"""The reduction's lists of changed variables and the term limit of a pair."""
 
 from __future__ import annotations
 
@@ -40,3 +40,18 @@ def test_the_lists_leave_every_step_as_it_is(seed: int, monkeypatch: pytest.Monk
     assert listed.trace == plain.trace
     assert list(listed.phase.terms.items()) == list(plain.phase.terms.items())
     assert (listed.path, listed.constraints) == (plain.path, plain.constraints)
+
+
+def test_the_limit_of_a_pair_follows_its_larger_sum() -> None:
+    rng = random.Random(0)
+    small, large = _sum(rng), _sum(rng)
+    while len(large.phase.terms) <= len(small.phase.terms):
+        large = _sum(rng)
+    with P.term_limit(1, 2):
+        lifts = P._lift_limit()
+        with P.pair_limit(small, large):
+            bound = P._TERM_LIMIT.get()
+            assert bound is not None and bound[0] == 2 * len(large.phase.terms)
+            assert P._lift_limit() == lifts
+    with P.pair_limit(small, large):
+        assert P._TERM_LIMIT.get() is None

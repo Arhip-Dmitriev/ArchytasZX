@@ -53,6 +53,7 @@ from archytaszx.algebra.pathsum import (
     f2_add,
     f2_substitute,
     f2_sum,
+    pair_limit,
     parity_difference,
     reduce,
     reduce_qudit,
@@ -784,7 +785,7 @@ def compare_path_sums(
         return PathSumComparison("equal", cuccaro_reason(cells))
     raw_l, raw_r = from_diagram(left, triangles=True), from_diagram(right, triangles=True)
     assert isinstance(raw_l, PathSum) and isinstance(raw_r, PathSum)
-    with zero_indicators():
+    with zero_indicators(), pair_limit(raw_l, raw_r):
         ps_l, ps_r = reduce(raw_l), reduce(raw_r)
     canon_l, canon_r = canonical(ps_l, parity=True), canonical(ps_r, parity=True)
     if canon_l is None or canon_r is None:

@@ -33,6 +33,7 @@ from archytaszx.algebra.pathsum import (
     PathSumUnsupported,
     dyadic_groups,
     entry_at,
+    pair_limit,
     reduce,
     rref,
 )
@@ -210,7 +211,8 @@ def open_difference(left: Diagram, right: Diagram) -> PathSumComparison | None:
             return None
         sums = [from_diagram(d, triangles=True) for d in (left, right)]
         raw_l, raw_r = (ps for ps in sums if isinstance(ps, PathSum))
-        red_l, red_r = (reduce(counted(ps)) for ps in (raw_l, raw_r))
+        with pair_limit(raw_l, raw_r):
+            red_l, red_r = (reduce(counted(ps)) for ps in (raw_l, raw_r))
         status, point = sum_difference(red_l, red_r)
         if status != "unequal" or point is None:
             return None
