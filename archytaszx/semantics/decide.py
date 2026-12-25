@@ -139,6 +139,7 @@ from archytaszx.semantics.pathsum_diagram import PathSumComparison
 
 if TYPE_CHECKING:
     from archytaszx.semantics.as_written import Written
+    from archytaszx.semantics.bounded_width import Settled
     from archytaszx.semantics.decision_check import ValueCheck
     from archytaszx.semantics.kernel import Theorem
     from archytaszx.semantics.restrict import Restriction
@@ -3137,6 +3138,25 @@ def _decide(
             _path_sum_point(family_l, family_r, at_parameters, why), (stop_at, note_at)
         )
 
+    def bounded_width() -> Decision | None:
+        """The bounded-width rung's decision, else None with its reason noted."""
+        rung = _decide_bounded_width(family_l, family_r)
+        if isinstance(rung, tuple):
+            verdict, method, reason, evidence = rung
+            equal = verdict is EqualityVerdict.EQUAL
+            stops.append(("bounded_width", "proved" if equal else "refuted"))
+            return finish(
+                verdict,
+                method,
+                reason,
+                assumptions=(),
+                samples_checked=checked,
+                **evidence,  # type: ignore[arg-type]
+            )
+        stops.append(("bounded_width", rung.code))
+        notes.append(f"bounded width: {rung}")
+        return None
+
     live = free_mult_symbols(family_l) | free_mult_symbols(family_r)
     if _USE_PATH_SUM.get():
         ps_parameters = dict(left.parameters) if parameters_agree else {}
@@ -3227,6 +3247,11 @@ def _decide(
             induction_base = getattr(settled, "base", None)
         else:
             verdict, method, reason, evidence = settled
+            unproved = verdict is EqualityVerdict.EQUAL and evidence.get("induction_proof") is None
+            if (unproved or verdict is EqualityVerdict.UNKNOWN) and not _INDUCING.get():
+                bounded = bounded_width()
+                if bounded is not None:
+                    return bounded
             if verdict is not EqualityVerdict.UNKNOWN:
                 code = "proved" if verdict.value.startswith("equal") else "refuted"
                 stops[:] = [x for x in stops if not x[0].startswith("induction")]
@@ -3252,6 +3277,10 @@ def _decide(
     else:
         notes.append("induction depth exhausted")
 
+    if use_induction and max_depth > 0 and live and not _INDUCING.get():
+        bounded = bounded_width()
+        if bounded is not None:
+            return bounded
     late_decision = point_check() or deferred_check()
     if late_decision is not None:
         return late_decision
@@ -4008,6 +4037,95 @@ def _decide_periodic(
         "assumptions": assumed(c for b, _p in bases for c in b.assumptions),
     }
     return EqualityVerdict.EQUAL, DecisionMethod.INDUCTION, reason, evidence
+
+
+class _Unbounded(str):
+    """The bounded-width rung's reason for not settling, with its stop code."""
+
+    code: str
+
+    def __new__(cls, text: str, code: str) -> Self:
+        out = super().__new__(cls, text)
+        out.code = code
+        return out
+
+
+@_trace.traced("decide.bounded_width")
+def _decide_bounded_width(
+    left: Diagram, right: Diagram
+) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | _Unbounded:
+    """EQUAL or UNEQUAL for a pair over one count at fixed dimensions whose copies are linked
+    with bounded width (:mod:`~archytaszx.semantics.bounded_width`): an invariant span with its
+    kernel theorem, or the least count that differs with an entry computed again on the diagrams
+    there; else why not."""
+    from archytaszx.semantics import bounded_width as bw
+    from archytaszx.semantics import kernel
+
+    fam = bw.family(left, right)
+    if isinstance(fam, bw.Outside):
+        return _Unbounded(str(fam), "outside")
+    size = f"cuts of dimension {fam.left.width} and {fam.right.width}"
+    size += f", copies of period {fam.p}" if fam.p > 1 else ""
+    try:
+        settled = bw.settle(fam)
+        found = settled.difference
+        if found is None:
+            theorem = kernel.bounded_width(left, right, settled.spans)
+            reason = (
+                f"bounded width ({size}): the {settled.dimension}-dimensional span of the joint "
+                f"cut states holds the start, is mapped into itself by every copy and is killed "
+                f"by the end; kernel proof built"
+            )
+            evidence: dict[str, object] = {"induction_proof": theorem}
+            return EqualityVerdict.EQUAL, DecisionMethod.INDUCTION, reason, evidence
+        point = _admissible_point(left, right, settled)
+        entries = None if point is None else bw.entries_at(left, right, fam.index, found)
+    except bw.OverLimit as exc:
+        return _Unbounded(f"{size}: {exc}", "over_limit")
+    except kernel.KernelError as exc:
+        return _Unbounded(f"{size}: {exc}", "error")
+    except DOMAIN_ERRORS as exc:
+        return _Unbounded(f"{size}: {type(exc).__name__}: {exc}", "error")
+    if point is None:
+        return _Unbounded(f"{size}: they differ at {fam.index} = {found.count} only", "not_allowed")
+    if entries is None or entries[0] == entries[1]:
+        return _Unbounded(f"{size}: the entry found does not differ", "recheck_failed")
+    one, two = (e.to_complex() for e in entries)
+    texts = (str(entries[0]), str(entries[1])) if one == two else ("", "")
+    witness = EntryWitness(point, found.index, one, two, *texts)
+    before = f", equal at every smaller {fam.index}" if found.count else ""
+    reason = (
+        f"bounded width ({size}): the sides differ at {fam.index} = {found.count}{before}: "
+        f"boundary index {found.index}: {witness.shown}"
+    )
+    gap = f"entry {found.index} differs by {witness.deviation}"
+    evidence = {
+        "counterexample": point,
+        "comparison": ComparisonResult(EqualityMode.EXACT, False, gap, witness.deviation),
+        "witness": witness,
+    }
+    return EqualityVerdict.UNEQUAL, DecisionMethod.SYMBOLIC_WITNESS, reason, evidence
+
+
+def _admissible_point(
+    left: Diagram, right: Diagram, settled: Settled
+) -> Mapping[str, CheckAssignmentValue] | None:
+    """The assignment of the difference of ``settled``, its turns moved by whole periods into the
+    symbols' assumptions; None when a symbol allows none."""
+    found = settled.difference
+    assert found is not None
+    table = _symbol_table(left, right)
+    whole = settled.tables.ring.scale
+    out: dict[str, CheckAssignmentValue] = {settled.fam.index: found.count}
+    for name, turns in found.turns.items():
+        value = sp.Rational(turns.numerator, turns.denominator)
+        moved = (value, value + whole, value - whole)
+        allowed = (v for v in moved if _admissible({name: v}, table))
+        chosen = next(allowed, None)
+        if chosen is None:
+            return None
+        out[name] = chosen
+    return MappingProxyType(out) if _admissible(out, table) else None
 
 
 def _decide_carry_open(

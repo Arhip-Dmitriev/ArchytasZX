@@ -42,8 +42,8 @@ and :func:`subst` refuse a premise restricted on a symbol they quantify or subst
   with an offset ``s``, over both sides reading their copy index as ``copy index + s`` for
   every ``s``, the hypothesis at ``s + 1`` (inference kind ``induction_offset``);
 * :func:`periodic` -- ``start = goal`` from theorems at ``index = 0 .. p - 1`` when both sides
-  scale by one constant from ``index`` to ``index + p`` (the index read only in the scalar and
-  one chain whose copy transfer matrix has a scalar power).
+  scale by one constant from ``index`` to ``index + p``;
+* :func:`bounded_width` -- ``start = goal`` over one count from an invariant span of cut states.
 
 :func:`check` turns a step-sequence :class:`~archytaszx.semantics.certificate.Certificate`, a
 :class:`~archytaszx.semantics.prove.ProofCertificate` or an
@@ -127,6 +127,7 @@ from archytaszx.semantics.prove import (
 from archytaszx.semantics.restrict import Clause, Restriction
 
 if TYPE_CHECKING:
+    from archytaszx.semantics.bounded_width import Span
     from archytaszx.semantics.contract_symbolic import SymbolicTensor
 
 
@@ -149,9 +150,9 @@ def _same_boundary(lhs: Diagram, rhs: Diagram, conditional: bool) -> None:
 class Inference:
     """The rule that built a theorem: ``kind`` is refl, rule, iso, algebraic, contraction,
     path_sum, peel, repeel, identity_slide, align_merge, power_split, box_split, chain_split,
-    leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic, induction,
-    induction_offset, induction_param, induction_offset_param, phase_instance, subst or
-    shift."""
+    leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
+    bounded_width, induction, induction_offset, induction_param, induction_offset_param,
+    phase_instance, subst or shift."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -1230,6 +1231,26 @@ def periodic(start: Diagram, goal: Diagram, index: str, bases: Sequence[Theorem]
     data: dict[str, object] = {"index": index, "step": step, "ratio": ratios[0]}
     assumptions = _merge(*(b.assumptions for b in bases))
     return Theorem(_TOKEN, start, goal, Inference("periodic", tuple(bases), data=data), assumptions)
+
+
+@_trace.traced("kernel.bounded_width")
+def bounded_width(start: Diagram, goal: Diagram, proof: Sequence[Sequence[Span]]) -> Theorem:
+    """``start = goal`` for every value of their one count from the spans ``proof``, checked by
+    :func:`~archytaszx.semantics.bounded_width.holds` on the two sides read again."""
+    from archytaszx.semantics import bounded_width as bw
+
+    fam = bw.family(start, goal)
+    if isinstance(fam, bw.Outside):
+        raise KernelError(f"bounded width: {fam}")
+    try:
+        held = bw.holds(fam, proof)
+    except bw.OverLimit as exc:
+        raise KernelError(f"bounded width: {exc}") from exc
+    if not held:
+        raise KernelError("bounded width: the spans are no invariant of the two sides")
+    data: dict[str, object] = {"index": fam.index, "width": fam.width, "period": fam.p}
+    data["spans"] = proof
+    return Theorem(_TOKEN, start, goal, Inference("bounded_width", data=data))
 
 
 def _parameter_checked(start: Diagram, goal: Diagram, name: str, value: object) -> sp.Expr:
