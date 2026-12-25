@@ -423,6 +423,8 @@ SUPPORTED = {
     "decide": {"decide_equal", "decide_general", "interface_reason", "sample_grid"},
     "defined": {"holds_where"},
     "discard_sizes": {"discard_free", "size_restrictions"},
+    "family_moves": {"blocks_of", "tidy"},
+    "family_parts": {"names_in"},
     "family_proof": {"general_proof"},
     "induction": {"choose_index", "lemma_decision"},
     "kernel": {"refl"},

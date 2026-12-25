@@ -1,0 +1,284 @@
+"""Equations between general boxes proved for every value of the counts, and altered ones."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+
+import pytest
+
+from archytaszx.diagram import family_moves, family_parts
+from archytaszx.diagram.family_moves import Embedding
+from archytaszx.diagram.ranges import at_most, both, num, var
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import kernel
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.family_proof import general_proof
+
+from .test_family_moves import moved, port
+from .test_general_box import CHAIN, CLUSTER, DOUBLE, FFT, PAIRS, TREE, TRIPLE
+
+CLUSTER_TWICE = """count a, b, c
+v = Z(3 -> 4); h = Z(1 -> 1) phase{k: k/d}; g = Z(1 -> 1) phase{k: -k/d}
+repeat i<a, j<b, k<c as Q: v
+repeat i<a, j<b, k<c when i+1<a as EE: h,g
+link v.out0[i,j,k] -> h.in0[i,j,k] when i+1<a
+link h.out0[i,j,k] -> g.in0[i,j,k]
+link g.out0[i,j,k] -> v.in0[i+1,j,k] when i+1<a
+link v.out1[i,j,k] -> v.in1[i,j+1,k] when j+1<b
+link v.out2[i,j,k] -> v.in2[i,j,k+1] when k+1<c
+inputs v.in0[0,j,k]
+inputs v.in1[i,0,k]
+inputs v.in2[i,j,0]
+outputs v.out0[i,j,k] when i=a-1
+outputs v.out1[i,j,k] when j=b-1
+outputs v.out2[i,j,k] when k=c-1
+outputs v.out3[i,j,k]"""
+
+TRIPLE_TWICE = """count n
+v = Z(1 -> 4); g = X(3 -> 0); h = Z(1 -> 1) phase{k: k/d}; e = Z(1 -> 1) phase{k: -k/d}
+repeat j<n as V: v
+repeat j<k<m<n as T: g,h,e
+repeat j<k<m<n in V: v.out1
+repeat i<j<m<n in V: v.out2
+repeat i<k<j<n in V: v.out3
+link v.out1[j,k,m] -> h.in0[j,k,m]
+link h.out0[j,k,m] -> e.in0[j,k,m]
+link e.out0[j,k,m] -> g.in0[j,k,m]
+link v.out2[j,i,m] -> g.in1[i,j,m]
+link v.out3[j,i,k] -> g.in2[i,k,j]
+inputs v.in0[j]
+outputs v.out0[j]"""
+
+FFT_TWICE = """count n >= 1
+g = Z(2 -> 2); h = Z(1 -> 1) phase{k: k/d}; e = Z(1 -> 1) phase{k: -k/d}
+repeat l<n, r in 2^(n-1) as B: g,h,e
+link e.out0[l,r] -> g.in0[l+1, r[l:=0]] when l+1<n and r[l]=0
+link e.out0[l,r] -> g.in1[l+1, r[l:=0]] when l+1<n and r[l]=1
+link g.out1[l,r] -> g.in0[l+1, r[l:=1]] when l+1<n and r[l]=0
+link g.out1[l,r] -> g.in1[l+1, r[l:=1]] when l+1<n and r[l]=1
+inputs g.in0[l,r], g.in1[l,r] when l=0
+link g.out0[l,r] -> h.in0[l,r]
+link h.out0[l,r] -> e.in0[l,r]
+outputs e.out0[l,r], g.out1[l,r] when l+1=n"""
+
+TREE_TWICE = """count n, b >= 1
+v = Z(1 -> 1); h = Z(1 -> 1) phase{k: k/d}; e = Z(1 -> 1) phase{k: -k/d}
+repeat l<n, w in b^l as V: v,h,e
+link h.out0[l,w] -> e.in0[l,w]
+link e.out0[l,w] -> v.in0[l,w]
+repeat x<b in V: v.out0
+link v.out0[l,w,x] -> h.in0[l+1, w++x] when l+1<n
+inputs h.in0[l,w] when l=0
+outputs v.out0[l,w,x] when l+1=n"""
+
+PAIRS_TWICE = """count n
+v = Z(1 -> 3); p = X(2 -> 0); h = Z(1 -> 1) phase{k: k/d}; e = Z(1 -> 1) phase{k: -k/d}
+repeat j<n as V: v
+repeat j<k<n as P: p,h,e
+repeat j<k<n in V: v.out1
+repeat i<j in V: v.out2
+link v.out1[j,k] -> h.in0[j,k]
+link h.out0[j,k] -> e.in0[j,k]
+link e.out0[j,k] -> p.in0[j,k]
+link v.out2[j,i] -> p.in1[i,j]
+inputs v.in0[j]
+outputs v.out0[j]"""
+
+DOUBLE_TWICE = """count n
+v = Z(1 -> 1); h = Z(1 -> 1) phase{k: k/d}; e = Z(1 -> 1) phase{k: -k/d}
+repeat 1<=j<=n as V: v,h,e
+link h.out0[j] -> e.in0[j]
+link e.out0[j] -> v.in0[j]
+link v.out0[j] -> h.in0[2*j] when 2*j<=n
+inputs h.in0[j] when j%2=1
+outputs v.out0[j] when 2*j>n"""
+
+SITE = """count n
+v = Z(1 -> 1) phase{k: 2*k/d}
+repeat j<n as V: v
+link v.out0[j] -> v.in0[j+1] when j+1<n
+inputs v.in0[0] when n>=1
+outputs v.out0[n-1] when n>=1"""
+
+SITES = """count n
+v = Z(1 -> 1) phase{k: k/d}; w = Z(1 -> 1) phase{k: k/d}
+repeat j<n as V: v,w
+link v.out0[j] -> w.in0[j]
+link w.out0[j] -> v.in0[j+1] when j+1<n
+inputs v.in0[0] when n>=1
+outputs w.out0[n-1] when n>=1"""
+
+
+CHAIN_ONE = CHAIN.replace("v = Z(1 -> 1)", "v = Z(1 -> 1) phase{k: 2*k/d}")
+
+CHAIN_TWO = """count n
+h = Z(0 -> 1); t = Z(1 -> 0); v = Z(1 -> 1) phase{k: k/d}; w = Z(1 -> 1) phase{k: k/d}
+repeat j<n as V: v,w
+link v.out0[j] -> w.in0[j]
+link w.out0[j] -> v.in0[j+1] when j+1<n
+link h.out0 -> v.in0[0] when n>=1
+link w.out0[n-1] -> t.in0 when n>=1
+link h.out0 -> t.in0 when n=0"""
+
+
+RING_ONE = """count n
+v = Z(1 -> 1) phase{k: 2*k/d}
+repeat j<n as V: v
+link v.out0[j] -> v.in0[j+1] when j+1<n
+link v.out0[n-1] -> v.in0[0] when n>=1"""
+
+RING_TWO = """count n
+v = Z(1 -> 1) phase{k: k/d}; w = Z(1 -> 1) phase{k: k/d}
+repeat j<n as V: v,w
+link v.out0[j] -> w.in0[j]
+link w.out0[j] -> v.in0[j+1] when j+1<n
+link w.out0[n-1] -> v.in0[0] when n>=1"""
+
+
+EQUATIONS = {
+    "chain": (CHAIN_ONE, CHAIN_TWO, "2*k/d", "k/d"),
+    "ring": (RING_ONE, RING_TWO, "2*k/d", "k/d"),
+    "open chain": (SITE, SITES, "2*k/d", "k/d"),
+    "pairs": (PAIRS, PAIRS_TWICE, "-k/d", "k/d"),
+    "triple": (TRIPLE, TRIPLE_TWICE, "-k/d", "k/d"),
+    "double": (DOUBLE, DOUBLE_TWICE, "-k/d", "k/d"),
+    "tree": (TREE, TREE_TWICE, "-k/d", "k/d"),
+    "butterfly": (FFT, FFT_TWICE, "-k/d", "k/d"),
+    "cluster": (CLUSTER, CLUSTER_TWICE, "-k/d", "k/d"),
+}
+
+
+@pytest.mark.parametrize("name", EQUATIONS)
+def test_proved_for_every_count_and_refuted_when_altered(name: str) -> None:
+    left, right, old, new = EQUATIONS[name]
+    found = decide_equal(parse_dsl(left), parse_dsl(right))
+    assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
+    kernel.check(found.proof)
+    with pytest.raises(kernel.KernelError, match="no Lean export"):
+        kernel.lean(found.proof)
+    altered = decide_equal(parse_dsl(left.replace(old, new)), parse_dsl(right.replace(old, new)))
+    assert (left + right).count(old) and altered.verdict is EqualityVerdict.UNEQUAL
+
+
+def steps(t: kernel.Theorem) -> Iterator[kernel.Theorem]:
+    yield t
+    for premise in t.inference.premises:
+        yield from steps(premise)
+
+
+@pytest.mark.parametrize(
+    ("name", "counts"),
+    [
+        ("chain", "n"),
+        ("ring", "n"),
+        ("pairs", "n"),
+        ("triple", "n"),
+        ("double", "n"),
+        ("cluster", "abc"),
+    ],
+)
+def test_proved_by_induction_alone(name: str, counts: str) -> None:
+    left, right, old, new = EQUATIONS[name]
+    proof = general_proof(parse_dsl(left), parse_dsl(right), ("induction",))
+    assert proof is not None
+    used = [t.inference.data["count"] for t in steps(proof) if t.inference.kind == "removal"]
+    assert set(used) == set(counts)
+    if name != "cluster":
+        a, b = (parse_dsl(t.replace(old, new)) for t in (left, right))
+        assert general_proof(a, b, ("induction",)) is None
+
+
+def test_phases_that_read_an_index_or_digits() -> None:
+    def sites(first: str, second: str) -> str:
+        both = SITES.replace("v = Z(1 -> 1) phase{k: k/d}", f"v = Z(1 -> 1) phase{{k: {first}}}")
+        return both.replace("w = Z(1 -> 1) phase{k: k/d}", f"w = Z(1 -> 1) phase{{k: {second}}}")
+
+    def layer(phase: str) -> str:
+        return f"count n >= 1\ng = Z(1 -> 1) phase{{k: {phase}}}\nrepeat r in 2^n as B: g\n"
+
+    ends = "inputs g.in0[r]\noutputs g.out0[r]"
+    two = "h = Z(1 -> 1) phase{k: %s}\nrepeat r in 2^n as C: h\nlink g.out0[r] -> h.in0[r]\n"
+    after = "inputs g.in0[r]\noutputs h.out0[r]"
+    cases = [
+        (SITE.replace("2*k/d", "n*k/d"), sites("j*k/d", "(n-j)*k/d"), EqualityVerdict.EQUAL),
+        (SITE.replace("2*k/d", "j*k/d"), sites("j*k/d", "(j+1)*k/d"), EqualityVerdict.UNEQUAL),
+        (
+            layer("2*val(r)*k/d") + ends,
+            layer("val(r)*k/d") + two % "val(r)*k/d" + after,
+            EqualityVerdict.EQUAL,
+        ),
+        (
+            layer("r[0]*k/d") + ends,
+            layer("r[n-1]*k/d") + two % "0*k/d" + after,
+            EqualityVerdict.UNEQUAL,
+        ),
+        (
+            SITE.replace("2*k/d", "j*k/d"),
+            SITE.replace("2*k/d", "(n-1-j)*k/d"),
+            EqualityVerdict.UNKNOWN,
+        ),
+    ]
+    for left, right, verdict in cases:
+        assert decide_equal(parse_dsl(left), parse_dsl(right)).verdict is verdict
+
+
+def test_the_removal_rule_checks_its_premises() -> None:
+    a, b = parse_dsl(SITE), parse_dsl(SITES)
+    proof = general_proof(a, b, ("induction",))
+    assert proof is not None
+    (t,) = [t for t in steps(proof) if t.inference.kind == "removal"][:1]
+    a, b = t.lhs, t.rhs
+    *bases, rest = t.inference.premises
+    same = moved(a, {}), moved(b, {})
+    assert kernel.removal(a, b, "n", 1, 1, same, bases, rest).inference.kind == "removal"
+
+    def refused(why: str, *args: object) -> None:
+        with pytest.raises(kernel.KernelError, match=why):
+            kernel.removal(*args)  # type: ignore[arg-type]
+
+    refused("outside the range", a, b, "n", 1, 1, (moved(a, {}, j=2), same[1]), bases, rest)
+    refused("no inverse", a, b, "n", 1, 1, (Embedding(((num(0),),)), same[1]), bases, rest)
+    refused("base cases needed", a, b, "n", 1, 1, same, bases[1:], rest)
+    refused("base cases needed", a, b, "n", 1, 2, same, bases, rest)
+    refused("base case at n = 1", a, b, "n", 1, 1, same, [rest], rest)
+    refused("not about what", a, b, "n", 1, 1, same, bases, bases[0])
+    assert a.family is not None
+    plain = SITES.replace("w = Z(1 -> 1) phase{k: k/d}", "w = Z(1 -> 1)")
+    altered = family_parts.with_condition(parse_dsl(plain), both(*a.family.stated))
+    refused("base case at n = 1", a, altered, "n", 1, 1, same, bases, rest)
+    hubs = moved(parse_dsl(PAIRS), {0: port(0, "o", 1)})
+    with pytest.raises(kernel.KernelError, match="R2"):
+        kernel.removal_rests(parse_dsl(PAIRS), parse_dsl(PAIRS), "n", 1, 1, (hubs, hubs))
+
+
+def test_the_other_rules_check_their_premises() -> None:
+    a, b = parse_dsl(SITE), parse_dsl(SITES)
+    assert a.family is not None
+    other, index, own = kernel.relabel(a, a), a.family.boxes[0].range, {0: (var("j"),)}
+    attempts: list[Callable[[], object]] = [
+        lambda: kernel.tidied(other, a, b),
+        lambda: kernel.cut(other, a, b, [(0, False)], [(1, False)]),
+        lambda: kernel.cut(other, a, b, [(0, False)], [(0, False)]),
+        lambda: kernel.cut(other, a, a, [(1, False)], [(1, False)]),
+        lambda: kernel.join_items(other, a, a, [(0, 1)]),
+        lambda: kernel.wires(other, a, a, [0], [0]),
+        lambda: kernel.no_values(a, b),
+        lambda: kernel.without_boxes(other, a, b),
+        lambda: kernel.cases(other, other, a, a, at_most(var("n"), num(3))),
+        lambda: kernel.parts(other, other, b, b, frozenset({0}), frozenset({0})),
+        lambda: kernel.each_copy(other, a, a, index, (own, own), ["x"]),
+    ]
+    for attempt in attempts:
+        with pytest.raises(kernel.KernelError):
+            attempt()
+    x, _ = kernel.opened(a, a, [(0, False)], [(0, False)])
+    for places, why in [
+        ((var("j"), num(0)), "a boundary slot has two places"),
+        ((var("j") + 1, var("j") + 1), "without a place"),
+    ]:
+        with pytest.raises(kernel.KernelError, match=why):
+            kernel.copy_pair(x, x, index, ({0: (places[0],)}, {0: (places[1],)}), ["x"])
+    with pytest.raises(kernel.KernelError, match="fresh"):
+        kernel.copy_pair(x, x, index, ({0: (var("j"),)}, {0: (var("j"),)}), ["n"])
+    with pytest.raises(family_moves.MoveError, match="joins two parts"):
+        family_parts.part(b, frozenset({0}))

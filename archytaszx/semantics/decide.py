@@ -1667,8 +1667,7 @@ def _decide_open_counts(
     where = f"at {at.text()}: " if fixed else ""
     from archytaszx.semantics.family_proof import general_proof
 
-    proof = general_proof(left, right)
-    if proof is not None:
+    def equal(proof: Theorem) -> Decision:
         names = ", ".join(proof.variables)
         return Decision(
             EqualityVerdict.EQUAL,
@@ -1678,6 +1677,10 @@ def _decide_open_counts(
             restriction=None if at.empty else at,
             restricted_pair=None if at.empty else (left, right),
         )
+
+    proof = general_proof(left, right, ())
+    if proof is not None:
+        return equal(proof)
     samples = sample_grid(left, right)
     if not rest.empty:
         rest = validate_restriction(rest, left, right)
@@ -1690,6 +1693,9 @@ def _decide_open_counts(
         left, right, samples, 24, DEFAULT_TOLERANCE, DEFAULT_MAX_ELEMENTS, by_size=True
     )
     if run.mismatch is None:
+        proof = general_proof(left, right)
+        if proof is not None:
+            return equal(proof)
         return Decision(EqualityVerdict.UNKNOWN, DecisionMethod.NONE, general_reason(left, right))
     said = run.comparison.reason if run.comparison is not None else ""
     return Decision(

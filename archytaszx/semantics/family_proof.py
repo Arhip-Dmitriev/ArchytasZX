@@ -123,7 +123,7 @@ class _Search:
             found = self.plain(*plain_pair(a, b))
             return None if found is None else kernel.without_boxes(found, a, b)
         for way in self.ways:
-            found = getattr(self, way)(a, b, depth)
+            found = self.copies(a, b, depth) if way == "copies" else self.induction(a, b, depth)
             if found is not None:
                 return found
         return None
@@ -246,21 +246,20 @@ def _open_condition(f: Family) -> Cond | None:
     guards = [(w.range, w.range.guard) for w in f.wires]
     guards += [(b.range, b.range.guard) for b in f.boxes]
     for rng, guard in guards:
-        for term, kind in _conditions(guard):
-            names = names_of(term)
-            if names and not names & set(rng.names):
-                cond = Cond(kind, term=term)
-                if f.may(cond) and f.may(negated(cond)):
-                    return cond
+        for cond in _conditions(guard):
+            names = names_of(cond)
+            alone = bool(names) and not names & set(rng.names)
+            if alone and f.may(cond) and f.may(negated(cond)):
+                return cond
     return None
 
 
-def _conditions(cond: Cond) -> Iterator[tuple[Lin, str]]:
+def _conditions(cond: Cond) -> Iterator[Cond]:
     if cond.kind in ("and", "or"):
         for part in cond.parts:
             yield from _conditions(part)
     else:
-        yield cond.term, cond.kind
+        yield cond
 
 
 def _wire_items(a: Diagram, b: Diagram) -> tuple[list[int], list[int]]:
@@ -545,12 +544,12 @@ def _slot(f: Family, node: int) -> PortRef | None:
 def general_proof(
     left: Diagram, right: Diagram, ways: Sequence[str] = ("copies", "induction")
 ) -> kernel.Theorem | None:
-    """A theorem ``left = right``, or None."""
+    """A theorem ``left = right``, or None; without ``ways`` only for identical diagrams."""
     try:
         return kernel.relabel(left, right)
     except kernel.KernelError:
         pass
-    if left.family is None or right.family is None:
+    if not ways or left.family is None or right.family is None:
         return None
     return _Search(ways).solve(left, right)
 
