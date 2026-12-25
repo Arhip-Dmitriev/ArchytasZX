@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable
 
 import pytest
@@ -674,4 +675,113 @@ def test_a_count_is_natural_in_the_theorem(scalar: str) -> None:
 )
 def test_lean_checks_a_count_in_a_scalar(scalar: str, turns: str, tmp_path: object) -> None:
     ok, output = L.check(L.export(_counted(scalar, turns)), f"{tmp_path}/count.lean")
+    assert ok, output
+
+
+_OWN_COUNT = {
+    "size": ("a = Z(1 -> 1, 2^n)\n", "b = Z(1 -> 1, 2^n)\n", "a = Z(1 -> 1, 2^n)\n", "n"),
+    "size_d": ("a = Z(1 -> 1, d^n)\n", "b = Z(1 -> 1, d^n)\n", "a = Z(1 -> 1, d^n)\n", "2*n"),
+    "phase": (
+        "a = Z(1 -> 1, d) phase{k: k*n/d}\n",
+        "b = Z(1 -> 1, d)\n",
+        "a = Z(1 -> 1, d) phase{k: k*n/d}\n",
+        "n",
+    ),
+    "weight": (
+        "a = Z(1 -> 1, d) weight{k: 2^n}\n",
+        "b = Z(1 -> 1, d)\n",
+        "a = Z(1 -> 1, d) weight{k: 2^n}\n",
+        "n",
+    ),
+}
+
+
+def _own_count(name: str, scalar: str = "") -> str:
+    from archytaszx.repl.commands import Session, run
+    from archytaszx.repl.parser import parse_dsl
+
+    a, b, fused, count = _OWN_COUNT[name]
+    head = "dim d\ncount n\n"
+    session = Session()
+    session.names["a"] = parse_dsl(f"{head}{a}{b}wire a.out0 -- b.in0\nrepeat {count}: a, b\n")
+    session.names["b"] = parse_dsl(f"{head}{fused}repeat {count}: a\n{scalar}")
+    run(session, "load @a")
+    run(session, "decide against @b")
+    out = run(session, "certificate lean notexts")
+    assert out.ok
+    return out.blocks[-1].text
+
+
+def _tables_bind_n(source: str) -> bool:
+    """Whether each table that names n, or its table_n, binds it."""
+    tables = re.findall(r"def [ΔΦΨ] ([^\n]*?): ℕ → ([^\n]*\n(?:  \|[^\n]*\n)+)", source)
+    named = [(sig, name) for sig, body in tables for name in re.findall(r"\b(?:table_)?n\b", body)]
+    return bool(named) and all(f"({name} : ℕ)" in sig for sig, name in named)
+
+
+@pytest.mark.parametrize("name", sorted(_OWN_COUNT))
+def test_a_table_binds_the_count_of_its_own_repeat(name: str) -> None:
+    source = _own_count(name)
+    assert "\naxiom " not in source and _tables_bind_n(source)
+    assert "0 < n" not in source.split("theorem main ", 1)[1]
+
+
+_NESTED = """dim d
+count n, m
+{nodes}c = Z(1 -> 1, d)
+{wires}repeat n as R: {all}, c
+repeat {inner} as C in R: {all}
+"""
+
+
+def _nested(inner: str, size: str) -> str:
+    from archytaszx.repl.commands import Session, run
+    from archytaszx.repl.parser import parse_dsl
+
+    a, b = f"a = Z(1 -> 1, {size})\n", f"b = Z(1 -> 1, {size})\n"
+    wire = "wire a.out0 -- b.in0\n"
+    session = Session()
+    session.names["a"] = parse_dsl(_NESTED.format(nodes=a + b, wires=wire, all="a, b", inner=inner))
+    session.names["b"] = parse_dsl(_NESTED.format(nodes=a, wires="", all="a", inner=inner))
+    run(session, "load @a")
+    run(session, "decide against @b")
+    out = run(session, "certificate lean notexts")
+    assert out.ok
+    return out.blocks[-1].text
+
+
+@pytest.mark.parametrize("size", ["d", "2^n"])
+def test_a_box_inside_a_box_of_the_same_count_has_its_own_index(size: str) -> None:
+    source = _nested("n", size)
+    assert "\naxiom " not in source and "(ksOf [n, n])" in source
+    steps = re.findall(r"theorem step\d+ .*?:= by", source, re.DOTALL)
+    assert steps and not any("c1" in x for x in steps)
+
+
+def test_a_lifted_step_keeps_the_count_of_the_size_apart() -> None:
+    """The lemma over the inner box names the outer count apart from the size's n."""
+    source = _nested("m", "2^n")
+    assert "\naxiom " not in source and "(n : ℕ) (n : ℕ)" not in source
+
+
+@needs_lean
+@pytest.mark.slow
+@pytest.mark.parametrize(("inner", "size"), [("n", "d"), ("n", "2^n"), ("m", "2^n")])
+def test_lean_proves_nested_boxes_that_share_a_count(
+    inner: str, size: str, tmp_path: object
+) -> None:
+    ok, output = L.check(_nested(inner, size), f"{tmp_path}/nested.lean")
+    assert ok, output
+
+
+def test_a_refutation_binds_the_count_of_its_own_repeat() -> None:
+    source = _own_count("size", "scalar 3\n")
+    assert "¬ ∀ (n : ℕ)" in source and _tables_bind_n(source)
+
+
+@needs_lean
+@pytest.mark.slow
+@pytest.mark.parametrize("name", sorted(_OWN_COUNT))
+def test_lean_proves_a_size_with_the_count_of_its_repeat(name: str, tmp_path: object) -> None:
+    ok, output = L.check(_own_count(name), f"{tmp_path}/own.lean")
     assert ok, output

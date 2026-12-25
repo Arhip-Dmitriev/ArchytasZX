@@ -719,16 +719,8 @@ class _NumRefuter(_Refuter):
     ) -> str:
         out = self.out
         head = self.statement()
-        params = [
-            (raw, n, ty)
-            for raw, (n, ty) in out.sym.params.items()
-            if raw != "k_lean_index" and raw not in out.mults
-        ]
-        bare = [
-            (str(e), n)
-            for n, e, b in zip(out.mult_names, out.mult_exprs, out.mult_bare, strict=True)
-            if b
-        ]
+        params = out.param_items()
+        bare = out.free_mults()
         args = [self.value_text(raw, ty) for raw, _, ty in params]
         args += [self.value_text(raw, "ℕ") for raw, _ in bare]
         args += self.positive_args(params)

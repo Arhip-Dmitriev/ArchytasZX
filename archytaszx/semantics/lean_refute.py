@@ -1229,6 +1229,7 @@ class _Refuter:
         """The export's binders, without ``0 < n`` for a count or a parameter that is 0 at the
         point."""
         self.out.from_zero = {raw for raw, v in self.point.items() if v == 0}
+        self.out.bind_table_mults()
         self.out.set_params(*self.sides)
 
     def positive_args(self, params: Sequence[tuple[str, str, str]]) -> list[str]:
@@ -3434,16 +3435,8 @@ class _Refuter:
         summed = not self.root and any(v[-1][0] >= VECTOR_MAX for v in vecs if v)
         f0, f1 = (_terms_text(v) if summed else _ints(_dense(v)) for v in vecs)
         value = "tv, List.sum_cons, List.sum_nil, mono_nil, add_zero" if summed else "cvz"
-        params = [
-            (raw, n, ty)
-            for raw, (n, ty) in out.sym.params.items()
-            if raw != "k_lean_index" and raw not in out.mults
-        ]
-        bare = [
-            (str(e), n)
-            for n, e, b in zip(out.mult_names, out.mult_exprs, out.mult_bare, strict=True)
-            if b
-        ]
+        params = out.param_items()
+        bare = out.free_mults()
         args = [self.value_text(raw, ty) for raw, _, ty in params]
         args += [self.value_text(raw, "ℕ") for raw, _ in bare]
         args += self.positive_args(params)
@@ -4209,7 +4202,7 @@ class _Refuter:
         if out.family:
             out.sp_binders, out.sp_args = out.binders, out.args
             out.sp_hyps, out.sp_hyp_args = out.hyps, out.hyp_args
-            bare = [n for n, b in zip(out.mult_names, out.mult_bare, strict=True) if b]
+            bare = [n for _, n in out.free_mults()]
             out.ks_vals = list(out.mult_names)
             out.ks_syms = list(out.mult_exprs)
             out.binders = _join(out.binders, *(f"({n} : ℕ)" for n in bare))
@@ -4316,11 +4309,7 @@ class _Refuter:
 
     def point_args(self) -> str:
         """Arguments instantiating every binder at the point."""
-        params = [
-            (raw, n, ty)
-            for raw, (n, ty) in self.out.sym.params.items()
-            if raw != "k_lean_index" and raw not in self.out.mults
-        ]
+        params = self.out.param_items()
         if any(b for b in self.out.mult_bare):
             raise NetUnsupported("an interface refutation of a family")
         args = [self.value_text(raw, ty) for raw, _n, ty in params]
@@ -4359,12 +4348,8 @@ class _Refuter:
         for one that is no natural number) where every scalar is defined."""
         if self.out.where_mults:
             raise NetUnsupported("an interface refutation with a scalar undefined at some copies")
-        params = [
-            (raw, n, ty)
-            for raw, (n, ty) in self.out.sym.params.items()
-            if raw != "k_lean_index" and raw not in self.out.mults
-        ]
-        bare = [n for n, b in zip(self.out.mult_names, self.out.mult_bare, strict=True) if b]
+        params = self.out.param_items()
+        bare = self.out.free_mults()
         for shift in range(ZERO_TRIES):
             for spread in (0, 1):
                 values = {

@@ -813,6 +813,8 @@ class _Export:
         self.shadow: dict[str, int] = {}
         self.shadow_pairs: list[tuple[int, int]] = []
         self.mults: set[str] = set()
+        self.mults_bound: frozenset[str] = frozenset()
+        self.split_nested = False
         self.from_zero: set[str] = set()
         self.nonzero_counts: set[str] = set()
         self.where: list[Defined] = []
@@ -1164,6 +1166,26 @@ class _Export:
             self.unfold = _FAMILY_UNFOLD
         return self.mult_ix[key]
 
+    def box_mult(self, d: Diagram, bid: BangBoxId) -> int:
+        """The multiplicity index of a box of ``d``; with :attr:`split_nested`, an index of its
+        own, of the same value, inside a box of the same multiplicity."""
+        box = d.bang_boxes[bid]
+        expr = box.multiplicity.to_sympy()
+        i = self.mult_of(expr)
+        depth, up = 0, box.parent
+        while self.split_nested and up is not None and up in d.bang_boxes:
+            depth += d.bang_boxes[up].multiplicity.to_sympy() == expr
+            up = d.bang_boxes[up].parent
+        if not depth:
+            return i
+        key = f"{expr} inside" + f" {expr}" * depth
+        if key not in self.mult_ix:
+            self.mult_ix[key] = len(self.mult_names)
+            self.mult_names.append(self.mult_names[i])
+            self.mult_exprs.append(self.mult_exprs[i])
+            self.mult_bare.append(False)
+        return self.mult_ix[key]
+
     def node_chain(self, d: Diagram) -> dict[NodeId, tuple[tuple[int, ...], Chain]]:
         """Each boxed node's node boxes outermost first, with their multiplicity indices."""
         if any(box.is_extended for box in d.bang_boxes.values()):
@@ -1188,7 +1210,7 @@ class _Export:
                 raise NetUnsupported("node boxes that do not nest")
             out[nid] = (
                 tuple(mine),
-                tuple(self.mult_of(boxes[b].multiplicity.to_sympy()) for b in mine),
+                tuple(self.box_mult(d, b) for b in mine),
             )
         return out
 
@@ -1292,7 +1314,7 @@ class _Export:
                 if len(nxt) != 1:
                     raise NetUnsupported("port boxes that do not nest")
                 order.append(nxt[0])
-            port_box[ref] = tuple(self.mult_of(byid[b].multiplicity.to_sympy()) for b in order)
+            port_box[ref] = tuple(self.box_mult(d, b) for b in order)
         outs, ins = d.boundary_outputs, d.boundary_inputs
         refs = (*outs, *ins)
         if slots is not None and len(slots) != len(refs):
@@ -1601,11 +1623,7 @@ class _Export:
             self.sc.nats.update(saved[1])
         if set(self.weight_tab) != set(self.weight_tab) | set(wtext):
             raise NetUnsupported("an original weight vector at an unweighted index")
-        params = [
-            (n, ty)
-            for raw, (n, ty) in self.sym.params.items()
-            if raw != "k_lean_index" and raw not in self.mults
-        ]
+        params = [(n, ty) for _, n, ty in self.param_items()]
         eb = " ".join(f"({n} : {ty})" for n, ty in params)
         ea = " ".join(n for n, _ in params)
         syms = sorted(names)
@@ -1785,7 +1803,7 @@ class _Export:
             par = "none" if b.parent is None else f"some {int(b.parent)}"
             ns = ", ".join(str(int(x)) for x in sorted(b.node_scope))
             ps = ", ".join(port(r) for r in sorted(b.port_scope, key=lambda r: r.sort_key()))
-            m = self.mult_of(b.multiplicity.to_sympy())
+            m = self.box_mult(d, bid)
             boxes.append(f"⟨{int(bid)}, {m}, {par}, [{ns}], [{ps}]⟩")
         dname = f"D{a.name[1:]}"
         self.literal_info[dname] = (d, info)
@@ -1798,7 +1816,7 @@ class _Export:
             [
                 (
                     int(bid),
-                    self.mult_of(b.multiplicity.to_sympy()),
+                    self.box_mult(d, bid),
                     None if b.parent is None else int(b.parent),
                     sorted(int(x) for x in b.node_scope),
                     [lport(r) for r in sorted(b.port_scope, key=lambda r: r.sort_key())],
@@ -2345,6 +2363,8 @@ class _Export:
         )
         idx = str(t.inference.data["index"])
         ks = str(t.inference.data["step"])
+        if idx in self.mults_bound:
+            raise NetUnsupported("an induction over a multiplicity that a dimension or phase holds")
         alias = self.mult_ix.get(ks)
         self.prepare_induction(t, top=False)
         self.collect(t)
@@ -2367,7 +2387,7 @@ class _Export:
             else:
                 self.mult_ix[ks] = alias
         mi = self.mult_ix[idx]
-        oth = [j for j in range(len(self.mult_names)) if j != mi and self.mult_bare[j]]
+        oth = self.other_mults([mi])
         lead = _join(self.sp_args, *(_paren(self.ks_vals[j]) for j in oth))
         cur = _paren(self.ks_vals[mi])
         sub = {
@@ -2639,6 +2659,7 @@ class _Export:
         assert isinstance(theorem, Theorem)
         self.env = "E"
         self.binders = self.args = self.hyps = self.hyp_args = ""
+        self.split_nested = True
         self.sym.counts = scalar_counts(theorem.lhs, theorem.rhs)
         if theorem.inference.kind == "induction":
             return self.finish_induction(theorem, name)
@@ -2664,11 +2685,12 @@ class _Export:
         for value in self.engine_scalars or ():
             for sym in sorted(value.free_symbols & opaque, key=str):
                 self.sym.name(sym, "ℂ")
+        self.bind_table_mults()
         self.set_params(theorem.lhs, theorem.rhs)
         if self.family:
             self.sp_binders, self.sp_args = self.binders, self.args
             self.sp_hyps, self.sp_hyp_args = self.hyps, self.hyp_args
-            bare = [n for n, b in zip(self.mult_names, self.mult_bare, strict=True) if b]
+            bare = [n for _, n in self.free_mults()]
             self.ks_vals = list(self.mult_names)
             self.ks_syms = list(self.mult_exprs)
             self.binders = _join(self.binders, *(f"({n} : ℕ)" for n in bare))
@@ -2880,6 +2902,9 @@ class _Export:
             self.wire_alias = True
         self.prepare_induction(t, top=True)
         self.collect(t)
+        self.bind_table_mults()
+        if self.mults_bound & {str(t.inference.data[x]) for x in ("index", "step")}:  # type: ignore[attr-defined]
+            raise NetUnsupported("an induction over a multiplicity that a dimension or phase holds")
         self.set_params(*_sides(t))
         self.no_range_mults()
         self.sp_binders, self.sp_args = self.binders, self.args
@@ -2969,7 +2994,7 @@ class _Export:
                     raise NetUnsupported("a lifted box inside a box at n >= c")
         kks = {m: self.sym.params[ks][0] for m, (_, _, _, ks) in zip(mis, lifts) if ks is not None}
         scale = {m: sa for m, (_, sa, _, _) in zip(mis, lifts)}
-        oth = [j for j in range(len(names)) if j not in mis and self.mult_bare[j]]
+        oth = self.other_mults(mis)
         binders = _join(self.sp_binders, *(f"({names[j]} : ℕ)" for j in oth))
         args = _join(self.sp_args, *(names[j] for j in oth))
         kbind = _join(*(f"({kk} : ℕ)" for kk in kks.values()))
@@ -3123,7 +3148,7 @@ class _Export:
             for j in range(len(names))
         ):
             raise NetUnsupported("a box whose multiplicity depends on the shifted index")
-        oth = [j for j in range(len(names)) if j != mi and self.mult_bare[j]]
+        oth = self.other_mults([mi])
         binders = _join(self.sp_binders, *(f"({names[j]} : ℕ)" for j in oth))
         args = _join(self.sp_args, *(names[j] for j in oth))
         self.binders, self.args = binders, args
@@ -3286,7 +3311,7 @@ class _Export:
             for j in range(len(names))
         ):
             raise NetUnsupported("a box whose multiplicity depends on the induction index")
-        oth = [j for j in range(len(names)) if j != mi and self.mult_bare[j]]
+        oth = self.other_mults([mi])
         binders = _join(self.sp_binders, *(f"({names[j]} : ℕ)" for j in oth))
         args = _join(self.sp_args, *(names[j] for j in oth))
         self.binders, self.args = binders, args
@@ -3621,7 +3646,7 @@ class _Export:
         taken = set(self.mult_names) | {n for n, _ in self.sym.params.values()}
         names = list(self.mult_names)
         for k in range(len(names)):
-            if not self.mult_bare[k]:
+            if not self.mult_bare[k] or str(self.mult_exprs[k]) in self.mults_bound:
                 c = f"c{k}"
                 while c in taken:
                     c += "'"
@@ -3757,10 +3782,17 @@ class _Export:
             f"(Equal.rescale {chain_t} (by norm_num) (by ring))"
         )
         cur = vals[mb]
+
+        def here(text: str) -> str:
+            for k, own in enumerate(self.mult_names):
+                if names[k] != own:
+                    text = re.sub(rf"(?<![\w.']){re.escape(names[k])}(?![\w'])", vals[k], text)
+            return text
+
         k_model = _Named(
-            f"({k1}) ^ {_paren(cur)}",
+            f"({here(k1)}) ^ {_paren(cur)}",
             self.flat(inner.k) ** syms[mb],
-            f"(pow_ne_zero _ {self.nonzero(inner.k)})",
+            f"(pow_ne_zero _ {here(self.nonzero(inner.k))})",
         )
         applied = _join(
             name, self.sp_args, *(_paren(vals[k]) for k in oth), _paren(cur), self.sp_hyp_args
@@ -3958,16 +3990,53 @@ class _Export:
         if self.where_mults:
             raise NetUnsupported(f"the scalars are defined only where {self.where_mults[0].text()}")
 
+    def table_mults(self) -> frozenset[str]:
+        """The multiplicities that a dimension, phase or weight table names."""
+        texts = [*self.table_defs, *self.dims, *self.phases, *self.weight_tab.values()]
+        words = {w for t in texts for w in re.findall(r"[^\W\d][\w']*", t)}
+        return frozenset(
+            raw for raw in self.mults if raw in self.sym.params and self.sym.params[raw][0] in words
+        )
+
+    def param_items(self) -> list[tuple[str, str, str]]:
+        """The ``(raw, name, type)`` of every parameter of the tables."""
+        return [
+            (raw, n, ty)
+            for raw, (n, ty) in self.sym.params.items()
+            if raw != "k_lean_index" and (raw not in self.mults or raw in self.mults_bound)
+        ]
+
+    def free_mults(self) -> list[tuple[str, str]]:
+        """The ``(raw, name)`` of every multiplicity symbol that is no parameter of the tables."""
+        return [
+            (str(e), n)
+            for n, e, b in zip(self.mult_names, self.mult_exprs, self.mult_bare, strict=True)
+            if b and str(e) not in self.mults_bound
+        ]
+
+    def other_mults(self, own: Sequence[int]) -> list[int]:
+        """The indices of :meth:`free_mults` outside ``own``."""
+        free = {raw for raw, _ in self.free_mults()}
+        return [j for j, e in enumerate(self.mult_exprs) if j not in own and str(e) in free]
+
+    def bind_table_mults(self) -> None:
+        """Makes each of :meth:`table_mults` a parameter of the tables, from 0 where every
+        dimension stays nonzero there."""
+        self.mults_bound = self.table_mults()
+        for raw in self.mults_bound:
+            at0 = [
+                e.xreplace({x: sp.Integer(0) for x in e.free_symbols if str(x) == raw})
+                for e in map(sp.sympify, self.dim_exprs)
+            ]
+            if all(e != 0 for e in at0):
+                self.from_zero.add(raw)
+
     def set_params(self, *sides: Diagram) -> None:
         """The binders and hypotheses of every parameter: the counts of ``sides`` start at 0,
         and every scalar of ``sides`` is defined."""
         self.set_range(*sides)
         where, where_args = self.where_hyps(self.where)
-        params = [
-            (n, ty)
-            for raw, (n, ty) in self.sym.params.items()
-            if raw != "k_lean_index" and raw not in self.mults
-        ]
+        params = [(n, ty) for _, n, ty in self.param_items()]
         nats = self.positive(params)
         self.binders = " ".join(f"({n} : {ty})" for n, ty in params)
         self.args = " ".join(n for n, _ in params)
@@ -3994,14 +4063,12 @@ class _Export:
     ) -> str:
         """The file: header with ``lead``, notes and ``imports``, tables and declarations;
         ``drain`` writes the declarations through a temporary file, emptying :attr:`decls`."""
+        if self.table_mults() != self.mults_bound:
+            raise NetUnsupported("a dimension, phase or weight holds the multiplicity of a box")
         if self.original is not None:
             self.decls.append(self.original_block())
             self.original = None
-        params = [
-            (n, ty)
-            for raw, (n, ty) in self.sym.params.items()
-            if raw != "k_lean_index" and raw not in self.mults
-        ]
+        params = [(n, ty) for _, n, ty in self.param_items()]
         binders = " ".join(f"({n} : {ty})" for n, ty in params)
         args = " ".join(n for n, _ in params)
         dims = "\n".join(f"  | {i} => {text}" for i, text in enumerate(self.dims))
