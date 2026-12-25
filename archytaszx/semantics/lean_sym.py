@@ -5297,6 +5297,30 @@ _CLOSE_OM = (
 )
 """The closing step of a scalar proof that reads ``om m`` as ``ex (1/m)``."""
 
+_CLOSE_QUARTER = (
+    " <;> (try (simp only [one_div, show ex (4 : ℝ)⁻¹ = Complex.I from (ex_of 4 1 0 (by decide) "
+    "(by norm_num)).trans (I_sub 4 1 (by decide) rfl).symm] <;> try ring_nf)) <;> (try simp)"
+)
+"""The closing step of a scalar proof left with ``ex (1 / 4)`` for ``Complex.I``."""
+
+_CLOSE_OR = " <;> (try simp)"
+"""The closing step of a scalar proof left with ``True ∨ d = 0``."""
+
+
+def _one_scaled_i(e: sp.Expr) -> bool:
+    """Whether one term of ``e`` alone has ``I``, with a size as a factor."""
+    turned = [t for t in sp.Add.make_args(sp.expand(e)) if t.has(II)]
+    return len(turned) == 1 and bool(turned[0].free_symbols - {II})
+
+
+def _close_turned(e: sp.Expr) -> str:
+    """The last closing step of a scalar ``e`` with ``I`` that `_CLOSE_I` leaves open."""
+    if not e.has(II):
+        return ""
+    if any(isinstance(p.base, Om) for p in e.atoms(sp.Pow)):
+        return _CLOSE_QUARTER
+    return _CLOSE_OR if _one_scaled_i(e) and not e.has(Om) else ""
+
 
 def _bare_om(e: sp.Expr) -> bool:
     """Whether ``e`` holds a root ``Om m`` that is not the base of a power."""
@@ -8361,6 +8385,23 @@ class _SymExport:
             )
         return out
 
+    def exponentials(self, model: sp.Expr, rho: str) -> tuple[str, str]:
+        """The facts reading each exponential of ``model`` over a parameter off its ``phC`` factor,
+        and their names."""
+        gsa = f"(GS {self.args})" if self.args else "GS"
+        facts, names = "", ""
+        for f in sorted(model.atoms(Ex), key=str):
+            if not f.free_symbols - {II}:
+                continue
+            q, ks, _ = self.atoms.ks(sp.expand(f.args[0] / (2 * sp.pi * sp.I)))
+            name, at = f"hx{names.count(',')}", f"{_lean_q(q)} {_lean_ints(ks)}"
+            facts += (
+                f"have {name} : (phC {at}).den {rho} = {self.out.text(f)} := by\n"
+                f"    rw [phC_den {rho} {gsa} hg {at} _ rfl] <;> simp [ex, lin, GS] <;> ring_nf\n  "
+            )
+            names += f"{name}, "
+        return facts, names
+
     def scalar_proof(self, model: sp.Expr, rho: str, tab: str = "S0, S1") -> str:
         """The tactic proving a scalar equal to its constant terms; roots of unity of
         symbolic order (:meth:`root_facs`) read through ``phV``."""
@@ -8368,15 +8409,18 @@ class _SymExport:
             isinstance(x, Om) and not x.args[0].is_number for x in sp.preorder_traversal(model)
         )
         more = "phV, ipDen, imDen, List.prod_cons, " if roots else ""
+        facts, names = self.exponentials(model, rho)
         return (
-            f"simp (disch := decide) only [{tab}, exDen, List.map_cons, List.map_nil, "
-            f"List.sum_cons, List.sum_nil, add_zero, den_zero, bodyOf, List.prod_nil, "
-            f"{more}mul_one, CMon.den_mul {rho} hρ, ofQ_den, exQ_den, rtD_den, dP_den, "
-            f"phC_den {rho} _ hg] <;> "
+            f"{facts}simp (disch := decide) only [{names}{tab}, exDen, List.map_cons, "
+            f"List.map_nil, List.sum_cons, List.sum_nil, add_zero, den_zero, bodyOf, "
+            f"List.prod_nil, {more}mul_one, CMon.den_mul {rho} hρ, ofQ_den, exQ_den, rtD_den, "
+            f"dP_den, phC_den {rho} _ hg] <;> "
             f"simp [DMon.den, npow, ρ, zpow_neg, inv_pow] <;> push_cast <;> ring_nf <;> "
             "(try simp) <;> (try (simp only [om_eq_ex]; norm_num))"
             + (_CLOSE_I if model.has(II) else "")
+            + (turned := _close_turned(model))
             + (_CLOSE_OM if _bare_om(model) else "")
+            + (" <;> (try ring)" if turned == _CLOSE_QUARTER and _bare_om(model) else "")
         )
 
 

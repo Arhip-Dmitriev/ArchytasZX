@@ -771,3 +771,54 @@ def test_a_compact_table_without_a_packed_table_gets_its_closed_form() -> None:
     assert "old" not in out.phases[1]
     out.phase_specs[1] = (ents, sp.Integer(1))
     assert not fake.cp_exact(1, 9, q)
+
+
+def _scaled(scalar: str) -> str:
+    """The normaliser export of a spider fusion under ``scalar``."""
+    from archytaszx.repl.parser import parse_diagram
+
+    left = f"""dim d
+a = Z(0 -> 1, d)
+b = Z(1 -> 2, d)
+wire a.out0 -- b.in0
+outputs b.out0, b.out1
+scalar {scalar}"""
+    right = f"dim d\nc = Z(0 -> 2, d)\nscalar {scalar}"
+    return S.export_symbolic(parse_diagram(left), parse_diagram(right))
+
+
+@pytest.mark.parametrize(
+    ("scalar", "extra"),
+    [
+        ("3^(1/2)*I/2*d^(1/2)", True),
+        ("1+I*d", True),
+        ("I", False),
+        ("3^(1/2)*d^(1/2)", False),
+        ("I*d+I*d^2", False),
+        ("I*d+exp(2*pi*I/8)*d", False),
+    ],
+)
+def test_a_scalar_with_i_and_a_size_gets_the_closing_step(scalar: str, extra: bool) -> None:
+    steps = [x for x in _scaled(scalar).splitlines() if x.startswith("  simp (disch := decide)")]
+    assert len(steps) == 2
+    assert all(x.endswith(S._CLOSE_OR) is extra for x in steps)
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize(
+    "scalar",
+    [
+        "1/2*I*d^(1/2)",
+        "3^(1/2)*I*d^(1/2)",
+        "1/2*2^(1/2)*I*d^(1/2)",
+        "I*d+d^2+1",
+        "I*d+exp(6*pi*I/8)*d",
+        "I*d+exp(2*pi*I/5)^2+exp(2*pi*I/5)",
+        "I*d^(1/2)*exp(2*pi*I/d)",
+        "exp(2*pi*I/3+2*pi*I/d)",
+    ],
+)
+def test_lean_accepts_a_scalar_with_i_or_a_root_of_a_size(scalar: str, tmp_path: Path) -> None:
+    ok, message = L.check(_scaled(scalar), str(tmp_path / "scaled.lean"))
+    assert ok, message
