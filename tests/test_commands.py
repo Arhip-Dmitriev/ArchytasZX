@@ -32,6 +32,7 @@ from archytaszx.repl.commands import (
     ALIASES,
     COMMANDS,
     HELP,
+    LEAN_SAYS,
     CommandDomainError,
     CommandError,
     CommandGrammarError,
@@ -831,7 +832,7 @@ class TestProve:
         outcome = ok(s, "prove")
         lines = texts(outcome)
         assert lines[0].startswith("prove: proved: ")
-        assert lines[1] == "proof by search; certificate emits it"
+        assert lines[1] == "proof by search; certificate emits it" + LEAN_SAYS
         assert isinstance(s.last_proof, ProofOutcome | InductionResult) and s.last_proof.proved
         assert not outcome.changed
 
@@ -860,7 +861,7 @@ class TestProve:
         s.names.update(l=left, r=right)
         ok(s, "load @l")
         lines = texts(ok(s, "prove against @r"))
-        assert lines[1] == "proof by induction; certificate emits it"
+        assert lines[1] == "proof by induction; certificate emits it" + LEAN_SAYS
         emitted = ok(s, "certificate emit")
         assert isinstance(emitted.detail, InductionProof)
         assert texts(emitted)[0] == "certificate: induction proof over n, 3 steps"
@@ -882,7 +883,7 @@ class TestInduct:
         assert lines[0].startswith("induct: proved")
         assert " over n from 0 " in lines[0]
         assert lines[1] == "witness: d = 2"
-        assert lines[2] == "induction certificate available; certificate emits it"
+        assert lines[2] == "induction certificate available; certificate emits it" + LEAN_SAYS
 
     def test_against_target(self) -> None:
         s = session(BOXED, "name b")
@@ -939,19 +940,59 @@ class TestDecisionProofs:
         kernel_lines = texts(ok(s, "certificate kernel"))
         assert any(line.startswith("kernel: theorem ") for line in kernel_lines)
 
-    def test_a_proof_lean_only_assumes_is_named(self) -> None:
+    @pytest.mark.parametrize(
+        ("left", "right", "why"),
+        [
+            ("Zp(1 -> 1, d) phase{x, y: x^2*y/d}", "Zp(1 -> 1, d) phase{x, y: x^2*y/d}", ""),
+            (
+                "Zp(1 -> 1, d) phase{x, y: x*y*(x-y)/(x-y)/d}",
+                "Zp(1 -> 1, d) phase{x, y: x*y/d}",
+                "",
+            ),
+            (
+                "Z(1 -> 1, d)\nscalar exp(I*pi*n)",
+                "Z(1 -> 1, d)\nscalar (-1)^n",
+                " (no Lean proof here that the two scalars are equal)",
+            ),
+            (
+                "Z(1 -> 1, d)\nscalar (4^(n*d)-1)/(2^(n*d)-1)",
+                "Z(1 -> 1, d)\nscalar 2^(n*d)+1",
+                " (no Lean proof here that the two scalars are equal)",
+            ),
+        ],
+    )
+    def test_the_proof_line_names_what_lean_assumes(self, left: str, right: str, why: str) -> None:
         from archytaszx.repl.parser import parse_dsl
 
-        text = "dim d\ncount n\na = Z(1 -> 1, d)\nscalar "
         s = Session()
-        s.names.update(
-            l=parse_dsl(text + "(4^(n*d)-1)/(2^(n*d)-1)"), r=parse_dsl(text + "2^(n*d)+1")
-        )
+        for name, text in (("l", left), ("r", right)):
+            s.names[name] = parse_dsl(f"dim d\ncount n\na = {text}")
         ok(s, "load @l")
         proof = next(t for t in texts(ok(s, "decide against @r")) if t.startswith("proof: "))
-        assert proof.endswith(
-            "Lean states the steps as axioms, as it has no proof here that the "
-            "two scalars are equal"
+        lean = next(
+            t for t in texts(ok(s, "certificate lean notexts")) if t.startswith("lean: opaque")
+        )
+        assert proof.endswith(f"; Lean: {lean.removeprefix('lean: ')}{why}")
+
+    def test_the_proof_line_of_a_family_points_to_the_export(self) -> None:
+        from archytaszx.repl.parser import parse_dsl
+
+        s = Session()
+        s.names["r"] = parse_dsl("dim d\ncount n\na = Z(1 -> 1, d)\nrepeat n: a")
+        ok(s, "load @r")
+        assert any(
+            t.endswith("certificate lean" + LEAN_SAYS) for t in texts(ok(s, "decide against @r"))
+        )
+
+    def test_a_proof_by_search_names_what_lean_assumes(self) -> None:
+        from archytaszx.repl.parser import parse_dsl
+
+        s = Session()
+        s.names["r"] = parse_dsl("dim d\na = Zp(1 -> 1, d) phase{x, y: x^2*y/d}")
+        ok(s, "load @r")
+        assert any(
+            t.endswith("certificate emits it; Lean: opaque diagrams, every step an axiom")
+            for t in texts(ok(s, "prove @r"))
         )
 
     def test_symbolic_contraction_verdict_is_a_normal_form_proof(self, tmp_path: Path) -> None:

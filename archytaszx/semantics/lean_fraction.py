@@ -524,9 +524,29 @@ def same_fraction(left: Diagram, right: Diagram) -> bool:
     return True
 
 
+def _plain(e: sp.Expr) -> bool:
+    """Whether ``e`` is a sum of products of numbers, sizes, their half powers and powers of a
+    positive number or a size with a sum of counts as exponent."""
+    if e.is_Add or e.is_Mul:
+        return all(_plain(x) for x in e.args)
+    if not e.is_Pow or e.is_number:
+        return bool(e.is_Rational or e.is_Symbol or (e.is_Pow and e.base.is_Rational))
+    base, exponent = e.args
+    if not exponent.is_number:
+        linear = sp.Poly(exponent, *exponent.free_symbols).total_degree() == 1
+        return linear and bool(base.is_Symbol or (base.is_Rational and base > 0))
+    if exponent.is_Integer and exponent > 0:
+        return _plain(base)
+    return bool((2 * exponent).is_Integer and (base.is_Symbol or base.is_Mul) and _plain(base))
+
+
 def unproved_scalars(left: Diagram, right: Diagram) -> bool:
-    """Whether the scalars differ as written and are no :func:`same_fraction`."""
-    return bool(left.scalar != right.scalar) and not same_fraction(left, right)
+    """Whether the scalars differ as written, hold a size, are not both :func:`_plain`, and are
+    no :func:`same_fraction`."""
+    a, b = left.scalar.to_sympy(), right.scalar.to_sympy()
+    if a == b or not a.free_symbols | b.free_symbols or (_plain(a) and _plain(b)):
+        return False
+    return not same_fraction(left, right)
 
 
 def _unscaled(diagram: Diagram) -> Diagram:

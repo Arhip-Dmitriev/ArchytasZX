@@ -40,6 +40,7 @@ one exists, otherwise the furthest-simplified states and the bound that was hit.
 
 from __future__ import annotations
 
+import copy
 import difflib
 import os
 import re
@@ -172,6 +173,7 @@ from archytaszx.semantics.interop import (
 )
 from archytaszx.semantics.lean_fraction import unproved_scalars
 from archytaszx.semantics.lean_imports import named_imports
+from archytaszx.semantics.lean_net import has_conditions, has_network, without_lemma
 from archytaszx.semantics.lean_restrict import header
 from archytaszx.semantics.lean_text import UNREAD, TextUnread, stated, with_text
 from archytaszx.semantics.prove import (
@@ -1267,10 +1269,9 @@ def _decide(
                 )
             )
         else:
+            assumed = _lean_note(session)
             line = "proof: re-checkable; certificate kernel / certificate lean"
-            if _by_axioms(evidence, left, right):
-                line += f"; {NO_NETWORK_PROOF}"
-            blocks.append(Text(line))
+            blocks.append(Text(line + assumed))
             condition = _symbolic_condition(evidence)
             if condition:
                 blocks.append(Text(f"proof: conditional on {condition}"))
@@ -1368,21 +1369,50 @@ def _refutation(
     return kernel.Refutation(left, right, dict(point or {}), source, pinned)
 
 
-NO_NETWORK_PROOF = (
-    "Lean states the steps as axioms, as it has no proof here that the two scalars are equal"
-)
+_ASSUMED = re.compile(r"lean: (.*(?:an axiom|unproved step).*)")
+
+LEAN_SAYS = "; certificate lean says which steps Lean proves"
+"""The end of the proof line of a family, or of a proof by a rule without a Lean lemma, whose
+export decide does not make."""
 
 
-def _by_axioms(evidence: object, left: Diagram, right: Diagram) -> bool:
-    """Whether the Lean export of ``evidence`` for a pair of :func:`unproved_scalars` is over
-    opaque diagrams."""
-    if not unproved_scalars(left, right):
-        return False
+def _lean_note(session: Session) -> str:
+    """``; Lean: `` and what the Lean export of the latest proof takes as axioms, as
+    ``certificate lean`` says it, or :data:`LEAN_SAYS`; empty when it proves every step. The
+    export is made only for a pair with a node, scalars or a condition that has no Lean form."""
+    held, proof = session.compared, session.last_proof
+    if held is None:
+        return ""
+    if isinstance(proof, kernel.RestrictedProof):
+        proof = proof.proof
+    if isinstance(proof, kernel.Symbolic):
+        assumed = _axioms_how(proof.source)
+        return f"; Lean: {assumed}" if assumed else ""
+    if held.left.bang_boxes or held.right.bang_boxes:
+        return LEAN_SAYS
+    scalars = unproved_scalars(held.left, held.right)
+    known = has_network(held.left) and has_network(held.right)
+    if not scalars and known and has_conditions(held.left, held.right):
+        rules = proof.axioms() if isinstance(proof, kernel.Theorem) else ()
+        return LEAN_SAYS if without_lemma(rules) else ""
+    probe = copy.copy(session)
+    probe.certificate, probe.certified = None, None
     try:
-        checked = evidence if isinstance(evidence, kernel.Symbolic) else kernel.check(evidence)
-        return "axiom Diagram : Type" in kernel.lean(checked)
-    except kernel.KernelError:
-        return True
+        outcome = _kernel(probe, "lean", "notexts")
+    except CommandError as exc:
+        return f"; no Lean export: {_one_line(exc)}"
+    if not outcome.ok:
+        last = outcome.blocks[-1]
+        return f"; no Lean export: {last.text if isinstance(last, Text) else 'none'}"
+    lines = [_ASSUMED.fullmatch(b.text) for b in outcome.blocks[:-1] if isinstance(b, Text)]
+    said = next((m[1] for m in lines if m), "")
+    if not said:
+        return ""
+    why = f" ({SCALARS_UNPROVED})" if scalars else ""
+    return f"; Lean: {said}{why}"
+
+
+SCALARS_UNPROVED = "no Lean proof here that the two scalars are equal"
 
 
 def _disproof(ref: kernel.Refutation | None, method: str) -> Text:
@@ -1529,7 +1559,7 @@ def _prove(
         sized = _sizes_proof(outcome, left, right)
         if sized is not None:
             session.hold(sized, sides)
-        blocks.append(Text(f"proof by {kind}; certificate emits it"))
+        blocks.append(Text(f"proof by {kind}; certificate emits it{_lean_note(session)}"))
         return _ok("prove", blocks, payload)
     point = outcome.counterexample
     if outcome.restriction is not None and outcome.counterexample_original is not None:
@@ -1695,7 +1725,7 @@ def _induct(
     if result.proved:
         blocks.append(
             Text(
-                "induction certificate available; certificate emits it"
+                f"induction certificate available; certificate emits it{_lean_note(session)}"
                 if result.derivation is not None
                 else "no induction certificate was built"
             )
@@ -2176,16 +2206,13 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
             blocks.append(
                 Text("lean: tensor-network semantics, the normal form computed by the Lean kernel")
             )
-        elif f"namespace {kernel.OPAQUE_NS}" in source:
-            blocks.append(Text(f"lean: {_opaque_how(source)}"))
-        elif "import ArchytasZX" in source:
-            unproved = source.count("\naxiom unproved_")
-            note = f"{unproved} unproved step(s)" if unproved else "every step proved"
+        elif assumed := _axioms_how(source):
+            blocks.append(Text(f"lean: {assumed}"))
+        else:
+            note = "every step proved"
             if "scalars are not compared" in _head(source):
                 note += ", the diagrams' scalars not compared"
             blocks.append(Text(f"lean: tensor-network semantics, {note}"))
-        else:
-            blocks.append(Text("lean: opaque diagrams, every step an axiom"))
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
         if kernel.UNLINKED in _head(source):
@@ -2217,13 +2244,18 @@ def _count_subst(theorem: kernel.Theorem) -> int:
     return own + sum(_count_subst(p) for p in theorem.inference.premises)
 
 
-def _opaque_how(source: str) -> str:
-    """The proof kind of an export over opaque diagrams, for the lean line."""
-    proved = source.count("\naxiom net")
-    return (
-        "opaque diagrams, every step an axiom but "
-        f"{_count(proved, 'symbolic contraction')} proved over networks"
-    )
+def _axioms_how(source: str) -> str:
+    """What a Lean export takes as axioms, for the lean line and the proof line; empty when it
+    declares none."""
+    if "\naxiom " not in source:
+        return ""
+    if f"namespace {kernel.OPAQUE_NS}" in source:
+        proved = _count(source.count("\naxiom net"), "symbolic contraction")
+        return f"opaque diagrams, every step an axiom but {proved} proved over networks"
+    if "import ArchytasZX" not in source:
+        return "opaque diagrams, every step an axiom"
+    unproved = source.count("\naxiom ")
+    return f"tensor-network semantics, {unproved} unproved step(s)"
 
 
 _PATH_SUM_HEAD = re.compile(r"path-sum proof|path sum|qudit network proof", re.IGNORECASE)
@@ -2275,7 +2307,7 @@ def _kernel_symbolic(
             source = _texted(read, source, blocks)
         source = named_imports(_channel_noted(source) if channels else source)
         how = f"tensor-network semantics, {_symbolic_how(source)[0]}"
-        blocks.append(Text(f"lean: {_opaque_how(source) if opaque else how}"))
+        blocks.append(Text(f"lean: {_axioms_how(source) or how}"))
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
         if kernel.UNLINKED in _head(source):

@@ -43,7 +43,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from typing import Any, cast
@@ -548,6 +548,54 @@ def _sides(t: object) -> tuple[Diagram, Diagram]:
     return t.lhs, t.rhs
 
 
+def pair_coefficient(node: Node) -> sp.Expr:
+    """``c/M`` for a pair-phase node of phase ``c x y / M``; :class:`NetUnsupported` for any
+    other pair phase."""
+    phase = node.phase
+    if len(node.outputs) + len(node.inputs) != 2 or not isinstance(phase, PairPhase):
+        raise NetUnsupported("a Zp node without two legs and a pair phase")
+    coef = sp.cancel(sp.sympify(phase.pair.to_sympy_turns()) / (INDEX * INDEX2))
+    num = sp.fraction(sp.together(coef))[0]
+    if coef.has(INDEX) or coef.has(INDEX2) or not num.is_Integer or num == 0:
+        raise NetUnsupported(f"a pair phase {phase} that is not c x y / M")
+    return coef
+
+
+def has_network(diagram: Diagram) -> bool:
+    """Whether every node of ``diagram`` but its discards has a Lean kind."""
+    try:
+        for node in diagram.nodes.values():
+            name = node.generator_type.name
+            if name == "Zp":
+                pair_coefficient(node)
+            elif name != "G" and name not in _KINDS:
+                return False
+    except NetUnsupported:
+        return False
+    return True
+
+
+def has_conditions(*diagrams: Diagram) -> bool:
+    """Whether the Lean export can state where every scalar of ``diagrams`` is defined."""
+    out = _Export(lambda d: "")
+    try:
+        for c in defined_conditions(*diagrams):
+            for e in (c.base, c.exponent, *(d for _, d in c.ranges)):
+                for x in e.free_symbols - {k for k, _ in c.ranges} if e is not None else ():
+                    if x.is_integer:
+                        out.sc.nats.add(str(x))
+                    out.sym.name(x, "ℕ" if x.is_integer else "ℂ")
+            out.condition(c)
+    except NetUnsupported:
+        return False
+    return True
+
+
+def without_lemma(rules: Iterable[str]) -> list[str]:
+    """The names in ``rules`` that the export has no lemma for."""
+    return [r for r in rules if r not in _RULES and r.removesuffix("_converse") not in _RULES]
+
+
 def scalar_counts(*diagrams: Diagram) -> set[str]:
     """The nonnegative integer symbols of the scalars of ``diagrams``."""
     found = {s for d in diagrams for s in d.scalar.to_sympy().free_symbols}
@@ -960,15 +1008,7 @@ class _Export:
         """A pair-phase node's kind ``("ZP", dx, dy, c)`` and modulus index, its phase
         ``c x y / M``; :class:`NetUnsupported` for any other pair phase."""
         legs = (*node.outputs, *node.inputs)
-        phase = node.phase
-        if len(legs) != 2 or not isinstance(phase, PairPhase):
-            raise NetUnsupported("a Zp node without two legs and a pair phase")
-        coef = sp.cancel(sp.sympify(phase.pair.to_sympy_turns()) / (INDEX * INDEX2))
-        if coef.has(INDEX) or coef.has(INDEX2):
-            raise NetUnsupported(f"a pair phase {phase} that is not c x y / M")
-        num, den = sp.fraction(sp.together(coef))
-        if not num.is_Integer or num == 0:
-            raise NetUnsupported(f"a pair phase {phase} that is not c x y / M")
+        num, den = sp.fraction(sp.together(pair_coefficient(node)))
         dx, dy = self.dim(legs[0].dim), self.dim(legs[1].dim)
         return ("ZP", dx, dy, int(num)), self.dim_expr(den)
 
