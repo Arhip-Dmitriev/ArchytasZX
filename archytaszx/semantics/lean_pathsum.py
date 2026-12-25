@@ -1813,6 +1813,25 @@ def _start(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]
     return lines, f"(pinsS pins{tag} {data})", [rewrite]
 
 
+def _start_amp(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]:
+    """:func:`_start` with atoms, through ``pinsA``."""
+    data = f"(netDataA dig{tag} N{tag} (ps{tag}.map (·.2.1)) (ps{tag}.map (·.2.2)))"
+    if not side.table:
+        return [], data, []
+    lines = [
+        f"def pins{tag} : RenT := {side.table}",
+        "",
+        f"theorem pins{tag}_ok : pinsOK pins{tag} (releaseAll {data}).s = true := by",
+        "  decide +kernel",
+        "",
+    ]
+    return (
+        lines,
+        f"(pinsA pins{tag} {data})",
+        [f"pinsA_sound {m} _ A pins{tag} {data} _ pins{tag}_ok"],
+    )
+
+
 def _net_side(
     diagram: Diagram,
     m: int,
@@ -3239,17 +3258,31 @@ def _anet_lines(tag: str, side: _NetSide, m: int) -> list[str]:
     ]
 
 
-def _net_run(side: _NetSide, coefs: Any) -> Any:
+def _net_run(side: _NetSide, coefs: Any, together: bool = False) -> Any:
     """The AmpRun of a network side from its held digits, fragment paths and atoms through its
     pins: a pinned digit an atom reads is substituted in the atoms along its pin constraint,
-    its parent held first when on the path."""
+    its parent held first when on the path; with ``together`` more than PIN_TABLE pins of digits
+    no atom comes to read go to ``side.table`` and the run starts after them (``pinsA``)."""
     from archytaszx.algebra.pathsum import f2_substitute
     from archytaszx.semantics.lean_amp import AmpRun
 
     atoms = [a for node in side.node_atoms for a in node]
     run = AmpRun(coefs, list(side.cur0), list(side.held0), atoms)
+    pins = side.pins
+    read = run.avars()
+    for x, p in pins:
+        if x in read:
+            read.add(p)
+    free = [(x, p) for x, p in pins if x not in read]
+    if together and len(free) > PIN_TABLE:
+        side.table = _pin_table(free)
+        pins = [(x, p) for x, p in pins if x in read]
+        keys, held = {x for x, _p in free}, run.avars()
+        path = [*(v for v in run.held if v not in held), *run.cur]
+        run.cur = [v for v in path if v not in keys]
+        run.held = [v for v in run.held if v in held]
     run.release()
-    for x, p in side.pins:
+    for x, p in pins:
         if x in run.avars():
             if p in run.cur:
                 rest = [v for v in run.cur if v != p]
@@ -3430,7 +3463,7 @@ def net_amp_body(
         side_r.k_of[i] for i in range(side_r.boundary)
     ]:
         raise PathSumUnsupported("the boundary ports carry different dimensions")
-    run_l, run_r = _net_run(side_l, amp), _net_run(side_r, amp)
+    run_l, run_r = _net_run(side_l, amp, True), _net_run(side_r, amp, True)
     plan: AmpPlan | None = None
     table: list[tuple[Tally, Tally]] = []
     saved = (run_l.snapshot(), run_r.snapshot(), len(amp.values))
@@ -3450,8 +3483,8 @@ def net_amp_body(
     lhs = f_l * side_l.scalar * w_l * Inv(Rt(2)) ** side_l.sqrt2_inv * Om(m) ** k_l
     rhs = f_r * side_r.scalar * w_r * Inv(Rt(2)) ** side_r.sqrt2_inv * Om(m) ** k_r
     bnd = list(range(side_l.bnd_vars))
-    t_l = "(netDataA digL NL (psL.map (·.2.1)) (psL.map (·.2.2)))"
-    t_r = "(netDataA digR NR (psR.map (·.2.1)) (psR.map (·.2.2)))"
+    pins_l, t_l, rw_l = _start_amp("L", side_l, m)
+    pins_r, t_r, rw_r = _start_amp("R", side_r, m)
     const_l = (
         f"({sc.text(f_l)}) * (({s_l}) * ({_weights_text(side_l)}(rt 2)⁻¹ ^ {side_l.sqrt2_inv}))"
     )
@@ -3497,12 +3530,15 @@ def net_amp_body(
         *qreqs_lines("L", run_l, sc, "stepsL"),
         *qreqs_lines("R", run_r, sc, "stepsR"),
         *compared,
-        *_chain_lines("aruns", m, t_l, t_r),
+        *pins_l,
+        *pins_r,
+        *_chain_lines("aruns", m, t_l, t_r, (len(run_l.steps), len(run_r.steps))),
         "/-- The two networks are equal. -/",
         f"theorem {name} : Equal E ({s_l}) NL ({s_r}) NR := by",
         "  apply equal_psda2 _ _ netL netR rfl",
         "  intro σ",
         "  rw [cL, cR, ← valA_smul, ← valA_smul,",
+        *(f"    {step}," for step in (*rw_l, *rw_r)),
         "    aruns_eq (by norm_num) reqsL qreqsL arunsL_ok arunsL_eq,",
         "    aruns_eq (by norm_num) reqsR qreqsR arunsR_ok arunsR_eq,",
         *ending,
@@ -3526,22 +3562,32 @@ DEEP_OPTIONS = [x.replace("maxRecDepth 100000", "maxRecDepth 2000000") for x in 
 CHAIN_BLOCK = 20
 """The steps between two checkpoints of run_chain and aruns_chain (ArchytasZX/PathSumChain)."""
 
-RUN_BLOCK = 16
+RUN_BLOCK = 4
 """The steps between two checkpoints of the run_chain and aruns_chain of a side's reduction."""
+
+LONG_RUN = 300
+"""The most steps of a network side with atoms checked in blocks of RUN_BLOCK."""
+
+LONG_BLOCK = 16
+"""The steps between two checkpoints of a network side's aruns_chain past LONG_RUN steps."""
 
 CHAIN_OPTION = "set_option maxHeartbeats 0 in"
 """The line before every run_chain, aruns_chain and qrun_chain command."""
 
 
-def _chain_lines(kind: str, m: int, start_l: str, start_r: str) -> list[str]:
+def _chain_lines(
+    kind: str, m: int, start_l: str, start_r: str, steps: tuple[int, int] = (0, 0)
+) -> list[str]:
     """The run_chain (``kind`` "run"), aruns_chain ("aruns") or qrun_chain ("qrun") commands stating
     ``{kind}L_ok``, ``{kind}L_eq``, ``{kind}R_ok`` and ``{kind}R_eq`` for ``stepsL`` from
-    ``start_l`` and ``stepsR`` from ``start_r``."""
+    ``start_l`` and ``stepsR`` from ``start_r``, in blocks of LONG_BLOCK for a side whose count
+    in ``steps`` is past LONG_RUN."""
+    block_l, block_r = (LONG_BLOCK if n > LONG_RUN else RUN_BLOCK for n in steps)
     return [
         CHAIN_OPTION,
-        f"{kind}_chain {kind}L {m} stepsL {start_l} {RUN_BLOCK}",
+        f"{kind}_chain {kind}L {m} stepsL {start_l} {block_l}",
         CHAIN_OPTION,
-        f"{kind}_chain {kind}R {m} stepsR {start_r} {RUN_BLOCK}",
+        f"{kind}_chain {kind}R {m} stepsR {start_r} {block_r}",
         "",
     ]
 

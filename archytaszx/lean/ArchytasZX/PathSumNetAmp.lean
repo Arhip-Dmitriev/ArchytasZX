@@ -424,6 +424,35 @@ theorem valA_agree (M : ℕ) (c : ℂ) (A : ℕ → ℂ) (t : AData) (vs : List 
   rw [val_agree M c t.s vs τ τ' hp hv h, aval_agree A τ τ' t.atoms fun x hx =>
     h x (by simpa using List.all_eq_true.1 ha x hx)]
 
+/-- The held variables no atom reads moved to the front of the path. -/
+def releaseAll (t : AData) : AData :=
+  ⟨{ t.s with path := (t.held.filter fun y => !decide (y ∈ avars t.atoms)) ++ t.s.path },
+    t.held.filter fun y => decide (y ∈ avars t.atoms), t.atoms⟩
+
+theorem releaseAll_sound (M : ℕ) (c : ℂ) (A : ℕ → ℂ) (t : AData) (σ : ℕ → ZMod 2) :
+    valA M c A t σ = valA M c A (releaseAll t) σ := by
+  unfold valA releaseAll
+  dsimp only
+  rw [bsum_perm _ (List.filter_append_perm (fun y => decide (y ∈ avars t.atoms)) t.held).symm,
+    bsum_append]
+  apply bsum_congr
+  intro τ
+  rw [bsum_mul_left _ _ _ (fun τ' y hy b => aval_update_not A τ' y b t.atoms
+    (by simpa using (List.mem_filter.1 hy).2))]
+  unfold val
+  rw [bsum_append]
+  rfl
+
+/-- `releaseAll`, then the keys of `T` renamed to their roots in the path sum. -/
+def pinsA (T : RenT) (t : AData) : AData :=
+  { releaseAll t with s := pinsS T (releaseAll t).s }
+
+theorem pinsA_sound (M : ℕ) (c : ℂ) (A : ℕ → ℂ) (T : RenT) (t : AData) (σ : ℕ → ZMod 2)
+    (h : pinsOK T (releaseAll t).s = true) : valA M c A t σ = valA M c A (pinsA T t) σ := by
+  rw [releaseAll_sound]
+  unfold valA pinsA
+  exact bsum_congr _ _ (fun τ => by rw [pins_sound M c T (releaseAll t).s τ h]) _ _
+
 /-- `aruns_sound` with the run's result `t'`; the steps and `t` are read off `h`. -/
 theorem aruns_eq {M : ℕ} (hM : 2 ≤ M) {A : ℕ → ℂ} {sts : List AStep} {t t' : AData}
     (hr : ∀ r ∈ areqs sts, reqHolds A r) (hq : ∀ p ∈ aqreqs M sts, qreqHolds M A p)

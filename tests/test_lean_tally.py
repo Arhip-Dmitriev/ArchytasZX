@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra import pathsum
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.phase import PhaseVector
@@ -93,11 +94,21 @@ def _export(left: Diagram, right: Diagram) -> str:
     return L.export_net(left, right, diagrams=True)
 
 
+def _ungated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Path variables left to the tables: no gated reduction of a sum with atoms."""
+    monkeypatch.setattr(pathsum, "GATE_MONOS", -1)
+
+
+@pytest.mark.parametrize("tables", [False, True])
 @pytest.mark.parametrize(("a", "b"), [(_R2, 1 / _R2), (1 / _R3, _R3)])
-def test_square_root_weights_export_over_the_diagrams(a: sp.Expr, b: sp.Expr) -> None:
+def test_square_root_weights_export_over_the_diagrams(
+    a: sp.Expr, b: sp.Expr, tables: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if tables:
+        _ungated(monkeypatch)
     for right in (_value(a, b), _chain(a, b)):
         source = _export(_chain(a, b), right)
-        assert "exact tfinal" in source and "main_diagrams" in source
+        assert ("exact tfinal" in source) == tables and "main_diagrams" in source
         assert "axiom" not in source and "sorry" not in source
 
 
@@ -123,6 +134,7 @@ def test_other_weights_do_not_export(left: Diagram, right: Diagram) -> None:
 
 
 def test_too_many_values_do_not_export(monkeypatch: pytest.MonkeyPatch) -> None:
+    _ungated(monkeypatch)
     monkeypatch.setattr(L, "TABLE_BITS", 0)
     with pytest.raises(PathSumUnsupported):
         _export(_chain(_R2, 1 / _R2), _value(_R2, 1 / _R2))
@@ -135,8 +147,13 @@ needs_lean = pytest.mark.skipif(
 
 
 @needs_lean
+@pytest.mark.parametrize("tables", [False, True])
 @pytest.mark.parametrize("weight", ["", "rt 3", "-(om 8 ^ 7 + om 8)"])
-def test_lean_refuses_a_changed_weight(weight: str, tmp_path: Path) -> None:
+def test_lean_refuses_a_changed_weight(
+    weight: str, tables: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if tables:
+        _ungated(monkeypatch)
     source = _export(_chain(_R2, 1 / _R2), _value(_R2, 1 / _R2))
     line = "  | 0 => (((om 8) ^ 7) + (om 8))\n"
     assert line in source

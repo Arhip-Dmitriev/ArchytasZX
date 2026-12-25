@@ -289,12 +289,19 @@ class Cyclo:
 
 
 SQRT2 = Cyclo(8, {1: Fraction(1), 7: Fraction(1)})
+"""sqrt(2) = zeta_8 + zeta_8^-1."""
+
+GAUSS_TERMS = 1 << 20
+"""Most terms of the product of the quadratic Gauss sums that write a square root, and the
+largest prime under one."""
 
 
 @lru_cache(maxsize=64)
 def _root_sum(r: int) -> Cyclo:
     """``sqrt(r)``, ``r`` squarefree: the product of its odd primes' quadratic Gauss sums and
-    :data:`SQRT2` for an even ``r``."""
+    :data:`SQRT2` for an even ``r``; PathSumUnsupported above ``GAUSS_TERMS`` terms."""
+    if math.prod(max(p - 1, 1) for p in _primes(r)) > GAUSS_TERMS:
+        raise PathSumUnsupported(f"the Gauss sums of sqrt({r}) are too long")
     out = Cyclo.rational(1)
     for p in _primes(r):
         if p == 2:
@@ -420,9 +427,6 @@ class Surd(Cyclo):
         return f"Surd({self.q}, {self.t}, {self.r})"
 
 
-"""sqrt(2) = zeta_8 + zeta_8^-1."""
-
-
 def with_sqrt2(c: Cyclo, k: int) -> Cyclo:
     """``c * sqrt(2)^k`` as one cyclotomic number."""
     out = c
@@ -433,24 +437,19 @@ def with_sqrt2(c: Cyclo, k: int) -> Cyclo:
     return out.scale(Fraction(2) ** half)
 
 
-GAUSS_TERMS = 1 << 20
-"""Most terms of the product of the quadratic Gauss sums that write a square root."""
-
-
 def _sqrt_integer(n: int) -> tuple[Cyclo, int]:
     """sqrt(n) as (cyclotomic number, power of sqrt 2), the odd part under the root a
-    :class:`Surd`; PathSumUnsupported when it has more than `GAUSS_TERMS` terms."""
-    q, r, m, p, terms = 1, 1, n, 2, 1
+    :class:`Surd`; PathSumUnsupported when a prime above `GAUSS_TERMS` is left under it."""
+    q, r, m, p = 1, 1, n, 2
     while m > 1:
+        if p > GAUSS_TERMS:
+            raise PathSumUnsupported(f"the Gauss sums of sqrt({n}) are too long")
         e = 0
         while m % p == 0:
             m //= p
             e += 1
         q *= p ** (e // 2)
         r *= p ** (e % 2)
-        terms *= max(p - 1, 1) if e % 2 else 1
-        if terms > GAUSS_TERMS:
-            raise PathSumUnsupported(f"the Gauss sums of sqrt({n}) are too long")
         p += 1
     return Surd.of(Fraction(q), Fraction(0), r if r % 2 else r // 2), 1 - r % 2
 
@@ -1844,8 +1843,24 @@ def _try_hh_constraint(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]
     return False
 
 
-def _try_hh_nl(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> bool:
-    """[HHnl]: y Q / 2 + y' Q' / 2, y and y' in neither quotient: y' := y + y Q, factor 2."""
+PAIR_MONOS = 64
+"""The longest [HHnl] value :func:`reduce` takes before it tries the gated reduction."""
+
+
+GATE_MONOS = 4096
+"""The most monomials of the amplitude exponents, and of a product of a context's polynomials,
+in the gated reduction."""
+
+
+class _LongPair(Exception):
+    """An [HHnl] value or the amplitude exponents above their limit."""
+
+
+def _try_hh_nl(
+    ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]], limit: float = math.inf
+) -> bool:
+    """[HHnl]: y Q / 2 + y' Q' / 2, y and y' in neither quotient: y' := y + y Q, factor 2;
+    _LongPair for a value of more than ``limit`` monomials."""
     forms = {}
     for y in sorted(ps.path):
         q = _quotient(occ, y)
@@ -1857,6 +1872,8 @@ def _try_hh_nl(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> b
             if y2 <= y or y2 in qv or y in {v for m in q2 for v in m}:
                 continue
             value = frozenset({frozenset({y})} ^ {m | {y} for m in q})
+            if len(value) > limit:
+                raise _LongPair
             ps.phase.substitute(y2, value)
             ps.path.discard(y2)
             ps.sqrt2 += 2
@@ -2243,51 +2260,100 @@ def ctx_value(g: F2Poly, ctx: Sequence[F2Poly], n: int) -> int | None:
     return const ^ ((n >> ctx.index(rest)) & 1)
 
 
-def _try_average_ctx(ps: PathSum) -> bool:
+def _try_gate(ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]]) -> bool:
+    """[Turn] with one digit: y in no constraint or amplitude exponent, its phase terms y Q / 2:
+    Sum_y = 2 0^Q, for the y whose Q reads the fewest variables."""
+    cons_vars = {v for c in ps.constraints for m in c for v in m}
+    best: tuple[int, int, int] | None = None
+    for y in ps.path - cons_vars - ps.amp_vars():
+        q = _quotient(occ, y)
+        if not q:
+            continue
+        key = (len({v for m in q for v in m}), len(q), y)
+        if best is None or key < best:
+            best = key
+    if best is None:
+        return False
+    y = best[2]
+    q = _quotient(occ, y) or frozenset()
+    _drop_terms(ps, occ[y])
+    ps.amps.append((Cyclo.rational(0), q))
+    ps.path.discard(y)
+    ps.sqrt2 += 2
+    ps.trace.append(Step("turn_held", y, None, None, values=(q,)))
+    return True
+
+
+type _CtxParts = list[tuple[int, Cyclo, F2Poly, F2Poly]]
+
+
+def _ctx_plan(
+    ps: PathSum, occ: Mapping[int, list[tuple[Mono, Fraction]]], y: int, inner: bool
+) -> tuple[F2Poly, _CtxParts, list[F2Poly]] | None:
+    """The quotient Q of ``y``, its atoms (index, base, exponent at y = 0, at y = 1) and its
+    context for :func:`_try_average_ctx`, or None when the rule does not apply."""
+    terms = occ.get(y, [])
+    q = _hh_quotient(y, terms) if terms else frozenset()
+    if q is None:
+        return None
+    parts = []
+    for i, (a, f) in enumerate(ps.amps):
+        if any(y in m for m in f):
+            f0 = frozenset(m for m in f if y not in m)
+            parts.append((i, a, f0, f2_add(f0, frozenset(m - {y} for m in f if y in m))))
+    read = [q] + [g for _i, _a, f0, f1 in parts for g in (f0, f1)]
+    if not inner and any(v in ps.path for g in read for m in g for v in m):
+        return None
+    ctx: list[F2Poly] = []
+    for g in read:
+        rest = frozenset(m for m in g if m)
+        if rest and rest not in ctx:
+            ctx.append(rest)
+    if len(ctx) > 4 or inner and math.prod(len(g) + 1 for g in ctx) > GATE_MONOS:
+        return None
+    return q, parts, ctx
+
+
+def _try_average_ctx(ps: PathSum, inner: bool = False) -> bool:
     """[Average] on a context: y in no constraint, its phase terms y Q / 2 (or none), its atoms
     alpha^(F0 + y F1), Q, F0, F1 free of path variables and each 0, 1, C_i or 1 + C_i for at most
     four polynomials C_i: Sum_y = 2 Prod_N ((v0(N) + (-1)^Q(N) v1(N)) / 2)^[C = N], v_b(N) the
-    product of the atoms on 1 at y = b and C = N."""
+    product of the atoms on 1 at y = b and C = N; with ``inner`` Q, F0, F1 may read path
+    variables, and the y of the shortest context is taken."""
     cons_vars = {v for c in ps.constraints for m in c for v in m}
     occ = _occurrences(ps.phase, ps.path)
+    best: tuple[int, int, int] | None = None
+    plan = None
     for y in sorted(ps.path & ps.amp_vars() - cons_vars):
-        terms = occ.get(y, [])
-        q = _hh_quotient(y, terms) if terms else frozenset()
-        if q is None or any(v in ps.path for m in q for v in m):
+        found = _ctx_plan(ps, occ, y, inner)
+        if found is None:
             continue
-        parts = []
-        for i, (a, f) in enumerate(ps.amps):
-            if any(y in m for m in f):
-                f0 = frozenset(m for m in f if y not in m)
-                parts.append((i, a, f0, f2_add(f0, frozenset(m - {y} for m in f if y in m))))
-        if any(v in ps.path for _i, _a, f0, f1 in parts for g in (f0, f1) for m in g for v in m):
-            continue
-        ctx: list[F2Poly] = []
-        for g in [q] + [g for _i, _a, f0, f1 in parts for g in (f0, f1)]:
-            rest = frozenset(m for m in g if m)
-            if rest and rest not in ctx:
-                ctx.append(rest)
-        if len(ctx) > 4:
-            continue
-        new: list[tuple[Cyclo, F2Poly]] = []
-        for n in range(1 << len(ctx)):
-            v0, v1 = Cyclo.rational(1), Cyclo.rational(1)
-            for _i, a, f0, f1 in parts:
-                if ctx_value(f0, ctx, n):
-                    v0 = v0 * a
-                if ctx_value(f1, ctx, n):
-                    v1 = v1 * a
-            tot = v0 - v1 if ctx_value(q, ctx, n) else v0 + v1
-            new.append((tot.scale(Fraction(1, 2)), turn_indicator(ctx, n)))
-        hit = {i for i, *_ in parts}
-        _drop_terms(ps, terms)
-        ps.amps = [t for i, t in enumerate(ps.amps) if i not in hit] + new
-        ps.path.discard(y)
-        ps.sqrt2 += 2
-        ps.trace.append(Step("average_ctx", y, None, q, values=tuple(ctx)))
-        _fold_amps(ps)
-        return True
-    return False
+        key = (len(found[2]), len({v for g in found[2] for m in g for v in m}), y)
+        if best is None or key < best:
+            best, plan = key, found
+        if not inner:
+            break
+    if best is None or plan is None:
+        return False
+    y, (q, parts, ctx) = best[2], plan
+    new: list[tuple[Cyclo, F2Poly]] = []
+    for n in range(1 << len(ctx)):
+        v0, v1 = Cyclo.rational(1), Cyclo.rational(1)
+        for _i, a, f0, f1 in parts:
+            if ctx_value(f0, ctx, n):
+                v0 = v0 * a
+            if ctx_value(f1, ctx, n):
+                v1 = v1 * a
+        tot = v0 - v1 if ctx_value(q, ctx, n) else v0 + v1
+        new.append((tot.scale(Fraction(1, 2)), turn_indicator(ctx, n)))
+    hit = {i for i, *_ in parts}
+    _drop_terms(ps, occ.get(y, []))
+    ps.amps = [t for i, t in enumerate(ps.amps) if i not in hit] + new
+    ps.path.discard(y)
+    ps.sqrt2 += 2
+    ps.trace.append(Step("average_ctx", y, None, q, values=tuple(ctx)))
+    _fold_amps(ps)
+    return True
 
 
 def reduce(ps: PathSum) -> PathSum:
@@ -2298,39 +2364,52 @@ def reduce(ps: PathSum) -> PathSum:
     through a half phase ([Indicator] in :func:`zero_indicators`), and substitutions reach the
     exponents. When path variables are left,
     the reduction again with [Turn] on S reading path variables tried first and [Average] on a
-    context, taken when it leaves none."""
-    out = _reduce(ps, False)
-    if out.path and not out.is_zero:
-        alt = _reduce(ps, True)
-        if not alt.path:
-            return alt
-    return out
+    context, then with [Turn] on one digit in place of [HHnl], each taken when it leaves none;
+    an [HHnl] value above PAIR_MONOS puts these two first."""
+    out: PathSum | None = None
+    try:
+        out = _reduce(ps, False, limit=PAIR_MONOS)
+    except _LongPair:
+        pass
+    if out is None or (out.path and not out.is_zero):
+        paired = out is None or any(step.rule == "hh_nl" for step in out.trace)
+        for start, gated in ((ps, False), (ps if out is None or paired else out, True)):
+            try:
+                alt = _reduce(start, not gated, gated, PAIR_MONOS)
+            except _LongPair:
+                continue
+            if not alt.path:
+                return alt
+    return _reduce(ps, False) if out is None else out
 
 
-def _reduce(ps: PathSum, held: bool) -> PathSum:
+def _reduce(ps: PathSum, held: bool, gated: bool = False, limit: float = math.inf) -> PathSum:
     """reduce's rules to a fixpoint, with ``held`` [Turn] on S reading path variables first and
-    [Average] on a context."""
+    [Average] on a context, with ``gated`` _try_gate in place of [HHnl], whose values have at
+    most ``limit`` monomials."""
     out = ps.copy()
     out.phase.terms = _Indexed(out.phase.terms)
     _fold_amps(out)
     try:
-        _reduce_loop(out, held)
+        _reduce_loop(out, held, gated, limit)
     finally:
         out.phase.terms = dict(out.phase.terms)
     return out
 
 
-def _reduce_loop(out: PathSum, held: bool) -> None:
+def _reduce_loop(out: PathSum, held: bool, gated: bool, limit: float) -> None:
     """:func:`_reduce`'s rounds on ``out`` in place, the path variables of amplitude exponents
     and constraints kept from the balanced rules."""
     carried = bool(out.path & _carried_vars(out))
     while out.path and not out.is_zero:
         if out.amps or carried:
             carried = True
+            if gated and sum(len(f) for _a, f in out.amps) > GATE_MONOS:
+                raise _LongPair
             blocked = out.path & _carried_vars(out)
             out.path -= blocked
             before = (frozenset(out.path), len(out.trace))
-            _reduce_round(out, held)
+            _reduce_round(out, held, gated, limit)
             stepped = len(out.trace) != before[1]
             out.path |= blocked
             if stepped:
@@ -2346,12 +2425,12 @@ def _reduce_loop(out: PathSum, held: bool) -> None:
                 continue
             if _INDICATORS.get() and _try_indicator(out):
                 continue
-            if held and _try_average_ctx(out):
+            if (held or gated) and _try_average_ctx(out, gated):
                 continue
             if _turn_round(out):
                 continue
             break
-        if not _reduce_round(out, held) and not _turn_round(out):
+        if not _reduce_round(out, held, gated, limit) and not _turn_round(out):
             break
         carried = out.trace[-1].rule == "turn_held"
 
@@ -2372,9 +2451,11 @@ def _turn_round(out: PathSum) -> bool:
         out.path |= blocked
 
 
-def _reduce_round(out: PathSum, held: bool = False) -> bool:
+def _reduce_round(
+    out: PathSum, held: bool = False, gated: bool = False, limit: float = math.inf
+) -> bool:
     """One rule application of reduce's balanced rules, with ``held`` [Turn] on S reading path
-    variables first, or False."""
+    variables first, with ``gated`` _try_gate in place of [HHnl], or False."""
     if not out.path:
         return False
     occ = _occurrences(out.phase, out.path)
@@ -2387,7 +2468,7 @@ def _reduce_round(out: PathSum, held: bool = False) -> bool:
         or _try_dyadic(out, occ)
         or _try_rem(out, occ)
         or _try_hh_constraint(out, occ)
-        or _try_hh_nl(out, occ)
+        or (_try_gate(out, occ) if gated else _try_hh_nl(out, occ, limit))
         or _try_quarter(out, occ)
     )
 
