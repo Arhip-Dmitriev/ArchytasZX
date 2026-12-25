@@ -312,7 +312,11 @@ class Phase:
 
     def at(self, index: int) -> Phase:
         """This phase with :data:`INDEX` replaced by ``index``."""
-        return Phase(self._turns.xreplace({INDEX: sp.Integer(index)}))
+        turns = self._turns.xreplace({INDEX: sp.Integer(index)})
+        if turns.has(sp.zoo, sp.nan):
+            shown = str(self._turns.xreplace({INDEX: sp.Symbol("k")})).replace("**", "^")
+            raise PhaseGrammarError(f"the phase {shown} is undefined at k = {index}")
+        return Phase(turns)
 
     def scale(self, factor: int) -> Phase:
         """Scale this phase by an exact integer (e.g. doubling for a squared spider)."""

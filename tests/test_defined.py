@@ -21,12 +21,13 @@ from pathlib import Path
 import pytest
 
 from archytaszx.diagram.graph import Diagram
-from archytaszx.repl.parser import parse_diagram
+from archytaszx.repl.parser import ParseError, parse_diagram
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.decide import DecideGrammarError, EqualityVerdict, decide_equal
 from archytaszx.semantics.defined import defined_text, holds_where, undefined_at
 from archytaszx.semantics.lean_refute import export_refutation
+from archytaszx.semantics.prove import ProveGrammarError, prove
 from archytaszx.semantics.restrict import parse_restriction, validate
 
 from .test_lean_net import needs_lean
@@ -186,6 +187,37 @@ def test_a_cancelled_divisor_stays_in_the_claim(scalar: str, other: str, text: s
     assert decide_equal(left, right).reason.endswith(f"holds where the scalars are defined: {text}")
     assert _theorem(left, right).statement().endswith(f"where {text}")
     assert len(left.divisors) == 1 and not parse_diagram(f"{HEAD}scalar 1/n+3*n/3").divisors
+
+
+UNDEFINED = [
+    ("phase{k: k/n}", 0, "the phase k/n is undefined at n = 0 (n != 0 fails)"),
+    ("phase{k: k/(n-1)}", 1, "the phase k/(n - 1) is undefined at n = 1 (n != 1 fails)"),
+    ("weight{k: k/n}", 0, "the weight k/n is undefined at n = 0 (n != 0 fails)"),
+    ("\nscalar 1/n", 0, "the scalar 1/n is undefined at n = 0 (n != 0 fails)"),
+]
+
+
+@pytest.mark.parametrize(("part", "value", "text"), UNDEFINED[:2])
+def test_a_written_size_where_a_phase_is_undefined_is_named(
+    part: str, value: int, text: str
+) -> None:
+    with pytest.raises(ParseError) as refused:
+        parse_diagram(f"dim d\ncount n = {value}\na = Z(1 -> 1, d) {part}")
+    assert str(refused.value) == text
+
+
+@pytest.mark.parametrize(("part", "value", "text"), UNDEFINED)
+def test_a_clause_at_which_a_part_is_undefined_is_named(part: str, value: int, text: str) -> None:
+    diagram = parse_diagram(f"dim d\ncount n\na = Z(1 -> 1, d) {part}")
+    for run in (decide_equal, prove):
+        with pytest.raises((DecideGrammarError, ProveGrammarError)) as refused:
+            run(diagram, diagram, restrict={"n": f"= {value}"})
+        assert str(refused.value) == text
+
+
+def test_a_phase_undefined_at_an_index_names_it() -> None:
+    with pytest.raises(ParseError, match=r"the phase 1/\(k - 1\) is undefined at k = 1$"):
+        parse_diagram("dim d\na = Z(1 -> 1, d) phase{k: 1/(k-1)}")
 
 
 @pytest.mark.parametrize(

@@ -399,7 +399,8 @@ def test_a_clause_value_of_a_real_symbol(left: str, right: str) -> None:
 def test_every_open_answer_has_its_reason() -> None:
     _session, text = compared(*scalar_pair("count n = 0; ", "1/n", "1"))
     assert text.splitlines()[-1] == (
-        "as written (d = 3, n = 0): not decided (a scalar or phase is undefined at these sizes)"
+        "as written (d = 3, n = 0): not decided "
+        "(the scalar 1/n is undefined at n = 0 (n != 0 fails))"
     )
     left, right = (NODE.format("count n = 5; ", "", s) for s in ("exp(pi*I*n^2)", "exp(pi*I*n)"))
     for command, tail in (("decide", ""), ("decide", " for n >= 2"), ("prove", "")):

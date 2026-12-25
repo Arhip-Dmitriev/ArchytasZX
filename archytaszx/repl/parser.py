@@ -1254,8 +1254,12 @@ def _set_phases(
 
 def _check_bound_phases(diagram: Diagram, names: Sequence[str] = ()) -> None:
     """Substitute the parameter values into every phase not provably real, refusing a
-    non-real result."""
+    non-real result, and a phase undefined at them."""
+    from archytaszx.semantics.defined import undefined_expression
+
     values = diagram.parameters
+    if values and (undefined := undefined_expression(diagram, values, ["phase"])):
+        raise ParseDomainError(undefined)
     for i, node in sorted(diagram.nodes.items()):
         phase = node.phase
         if phase is None or not (bound := values.keys() & phase.free_symbols):

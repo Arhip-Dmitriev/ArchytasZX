@@ -34,6 +34,7 @@ __all__ = [
     "defined_text",
     "holds_where",
     "undefined_at",
+    "undefined_expression",
 ]
 
 
@@ -180,45 +181,45 @@ def _allowed(x: sp.Symbol, value: sp.Expr) -> bool:
     )
 
 
-def _expressions(
-    diagram: Diagram,
-) -> Iterator[tuple[sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]]]:
-    """Every scalar, weight and phase of ``diagram`` with the ranges of its index symbols."""
-    yield diagram.scalar.to_sympy(), ()
+_Ranges = tuple[tuple[sp.Symbol, sp.Expr], ...]
+
+
+def _named_expressions(diagram: Diagram) -> Iterator[tuple[str, sp.Expr, _Ranges]]:
+    """Every scalar, weight and phase of ``diagram`` as its kind, its expression and the ranges
+    of its index symbols."""
+    yield "scalar", diagram.scalar.to_sympy(), ()
     for divisor in diagram.divisors:
-        yield divisor, ()
+        yield "scalar", divisor, ()
     for box in diagram.bang_boxes.values():
         if box.copy_scalar is not None:
-            yield box.copy_scalar.to_sympy(), ()
+            yield "scalar", box.copy_scalar.to_sympy(), ()
     for node in diagram.nodes.values():
         vector = node.phase
         if vector is None:
             continue
         size = vector.dim.to_sympy()
         if isinstance(vector, PairPhase):
-            yield (
-                vector.pair.to_sympy_turns(),
-                ((INDEX, size), (INDEX2, vector.dim2.to_sympy())),
-            )
+            pair_ranges = ((INDEX, size), (INDEX2, vector.dim2.to_sympy()))
+            yield "phase", vector.pair.to_sympy_turns(), pair_ranges
             continue
         if vector.stored_rule is not None:
-            yield vector.stored_rule.to_sympy_turns(), ((INDEX, size),)
+            yield "phase", vector.stored_rule.to_sympy_turns(), ((INDEX, size),)
         else:
             for phase in vector.entries().values():
-                yield phase.to_sympy_turns(), ()
+                yield "phase", phase.to_sympy_turns(), ()
         if vector.weight_rule is not None:
-            yield vector.weight_rule.to_sympy(), ((INDEX, size),)
+            yield "weight", vector.weight_rule.to_sympy(), ((INDEX, size),)
         for weight in vector.weights().values():
-            yield weight.to_sympy(), ()
+            yield "weight", weight.to_sympy(), ()
 
 
 def defined_conditions(*diagrams: Diagram) -> tuple[Defined, ...]:
     """The conditions under which every scalar, weight and phase of ``diagrams`` is defined,
     without those that always hold."""
     out: dict[Defined, None] = {}
-    seen: set[tuple[sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]]] = set()
+    seen: set[tuple[sp.Expr, _Ranges]] = set()
     for diagram in diagrams:
-        for expr, ranges in _expressions(diagram):
+        for _, expr, ranges in _named_expressions(diagram):
             if expr.is_number or (expr, ranges) in seen:
                 continue
             seen.add((expr, ranges))
@@ -226,7 +227,7 @@ def defined_conditions(*diagrams: Diagram) -> tuple[Defined, ...]:
     return tuple(out)
 
 
-def _conditions(expr: sp.Expr, ranges: tuple[tuple[sp.Symbol, sp.Expr], ...]) -> Iterator[Defined]:
+def _conditions(expr: sp.Expr, ranges: _Ranges) -> Iterator[Defined]:
     """The conditions under which every power in ``expr`` is defined."""
     for power in sorted(expr.atoms(sp.Pow), key=str):
         base, exponent = power.args
@@ -302,3 +303,24 @@ def holds_where(left: Diagram, right: Diagram, restriction: Restriction | None =
 def undefined_at(values: Mapping[str, object], *diagrams: Diagram) -> str:
     """The first condition of ``diagrams`` that fails at ``values``, empty when none does."""
     return next((c.text() for c in defined_conditions(*diagrams) if not c.holds(values)), "")
+
+
+KINDS = ("scalar", "phase", "weight")
+
+
+def undefined_expression(
+    diagram: Diagram, values: Mapping[str, object], kinds: Sequence[str] = KINDS
+) -> str:
+    """``the phase k/n is undefined at n = 0 (n != 0 fails)`` for the first scalar, phase or
+    weight of ``diagram`` with a condition that fails at ``values``, empty when none does."""
+    seen: set[tuple[sp.Expr, _Ranges]] = set()
+    for kind, expr, ranges in _named_expressions(diagram):
+        if kind not in kinds or (expr, ranges) in seen or not expr.free_symbols:
+            continue
+        seen.add((expr, ranges))
+        for condition in _conditions(expr, ranges):
+            if not condition.holds(values):
+                names = sorted(name for name in condition.free_symbols if name in values)
+                at = ", ".join(f"{name} = {values[name]}" for name in names)
+                return f"the {kind} {_shown(expr)} is undefined at {at} ({condition.text()} fails)"
+    return ""

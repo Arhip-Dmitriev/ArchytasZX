@@ -428,11 +428,18 @@ def validate(restriction: Restriction, left: Diagram, right: Diagram) -> Restric
     """``restriction`` with every clause's kind resolved against both diagrams, clauses equal to
     no constraint (``n >= 0``, ``d >= 1``) dropped and a fresh symbol chosen for each ``n >= c``;
     clauses of the new forms and on phase or exponent symbols intersected per symbol and
-    planned (module docstring); DecideGrammarError naming the clause on any rule broken."""
+    planned (module docstring); DecideGrammarError naming the clause on any rule broken, or the
+    scalar, phase or weight undefined at the values of its ``=`` clauses."""
+    from archytaszx.semantics.defined import undefined_expression
+
     if not isinstance(restriction, Restriction):
         raise DecideGrammarError(
             f"restrict must be a Restriction, got {type(restriction).__name__}"
         )
+    point = {c.symbol: c.c for c in restriction.clauses if c.form == EQ}
+    for side in (left, right) if point else ():
+        if undefined := undefined_expression(side, point):
+            raise DecideGrammarError(undefined)
     dims_l, mults_l, _ = _free_symbols(left)
     dims_r, mults_r, _ = _free_symbols(right)
     mults = mults_l | mults_r
