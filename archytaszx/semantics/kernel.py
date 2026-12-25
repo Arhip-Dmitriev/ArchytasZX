@@ -74,7 +74,8 @@ import itertools
 import math
 import re
 import weakref
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
@@ -87,11 +88,14 @@ from archytaszx.algebra.algebraic import NotAlgebraicError
 from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
-from archytaszx.diagram.bangbox import free_mult_symbols, index_symbols
+from archytaszx.diagram import family_moves
+from archytaszx.diagram.bangbox import BangBoxDomainError, free_mult_symbols, index_symbols
 from archytaszx.diagram.compare import isomorphic, isomorphism
+from archytaszx.diagram.general import GeneralDiagram, general_issues
 from archytaszx.diagram.generators import MIXED_ONLY
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
-from archytaszx.diagram.ranges import show_cond
+from archytaszx.diagram.links import LinkError
+from archytaszx.diagram.ranges import RangeError, equal, num, show_cond, var
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
@@ -668,6 +672,97 @@ def relabel(a: Diagram, b: Diagram) -> Theorem:
     if a.family is None or not _same(a, b):
         raise KernelError("relabel: the general boxes differ")
     return Theorem(_TOKEN, a, b, Inference("relabel"))
+
+
+def _of_moves(t: Theorem, name: str) -> None:
+    """KernelError unless ``t`` holds for all values, without assumptions."""
+    if t.assumptions or t.domain:
+        raise KernelError(f"{name}: a premise with assumptions or a restriction")
+
+
+@_trace.traced("kernel.tidy")
+def tidied(t: Theorem, a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` when ``t`` joins their tidy forms
+    (:func:`~archytaszx.diagram.family_moves.tidy`)."""
+    _of_moves(t, "tidy")
+    with _moving("tidy"):
+        _valid(a, b)
+        if not (_same(t.lhs, family_moves.tidy(a)) and _same(t.rhs, family_moves.tidy(b))):
+            raise KernelError("tidy: the premise is not about the tidy forms")
+    return Theorem(_TOKEN, a, b, Inference("tidy", (t,)))
+
+
+def _valid(*sides: Diagram) -> None:
+    """KernelError on a side with a port copy without exactly one partner."""
+    for side in sides:
+        if isinstance(side, GeneralDiagram) and (issues := general_issues(side)):
+            raise KernelError("; ".join(issues))
+
+
+@contextmanager
+def _moving(name: str) -> Iterator[None]:
+    """Errors of a family move as KernelError."""
+    try:
+        yield
+    except (family_moves.MoveError, RangeError, LinkError, BangBoxDomainError) as exc:
+        raise KernelError(f"{name}: {exc}") from exc
+
+
+def removal_rests(
+    a: Diagram,
+    b: Diagram,
+    count: str,
+    step: int,
+    least: int,
+    maps: tuple[family_moves.Embedding, family_moves.Embedding],
+) -> tuple[Diagram, Diagram]:
+    """What is left of ``a`` and of ``b`` at ``count + step`` without their copies at ``count``;
+    KernelError when a removal fails or the two meet those copies at different slots."""
+    with _moving("removal"):
+        left = family_moves.remove(a, count, step, least, maps[0])
+        right = family_moves.remove(b, count, step, least, maps[1])
+        if left.tags != right.tags:
+            raise KernelError("removal: the two sides meet the smaller diagram at different slots")
+        rest = family_moves.aligned(left.rest, right.rest)
+        assert a.family is not None
+        at = family_moves.assumed_at_step(a.family, count, step, least)
+        family_moves.same_kept(left, right, at)
+    return left.rest, rest
+
+
+@_trace.traced("kernel.removal")
+def removal(
+    a: Diagram,
+    b: Diagram,
+    count: str,
+    step: int,
+    least: int,
+    maps: tuple[family_moves.Embedding, family_moves.Embedding],
+    bases: Sequence[Theorem],
+    rest: Theorem,
+) -> Theorem:
+    """``a = b`` for every value of ``count``: ``bases`` for the values below ``least + step``
+    the conditions allow, in order, and ``rest`` for the :func:`removal_rests`, both sides at
+    ``count + step`` being the sides at ``count`` joined to them at the same slots."""
+    if a.family is None or b.family is None:
+        raise KernelError("removal: a side without general boxes")
+    for t in (*bases, rest):
+        _of_moves(t, "removal")
+    with _moving("removal"):
+        _valid(a, b)
+        family_moves.aligned(a, b)
+        at = [k for k in range(least + step) if a.family.may(equal(var(count), num(k)))]
+        if len(at) != len(bases):
+            raise KernelError(f"removal: base cases needed at {count} = {at}")
+        for k, t in zip(at, bases, strict=True):
+            put = {count: k}
+            if not (_same(t.lhs, a.substitute(put)) and _same(t.rhs, b.substitute(put))):
+                raise KernelError(f"removal: the base case at {count} = {k} is another equation")
+    left, right = removal_rests(a, b, count, step, least, maps)
+    if not (_same(rest.lhs, left) and _same(rest.rhs, right)):
+        raise KernelError("removal: the step is not about what the removals leave")
+    data: dict[str, object] = {"count": count, "step": step, "least": least, "maps": maps}
+    return Theorem(_TOKEN, a, b, Inference("removal", (*bases, rest), data=data))
 
 
 @_trace.traced("kernel.rule")
