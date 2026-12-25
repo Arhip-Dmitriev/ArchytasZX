@@ -1976,7 +1976,8 @@ def _restricted_ladder(
     family_first: bool,
     **options: object,
 ) -> Decision:
-    """The restricted decision: the family decided first, its EQUAL kept and an in-range
+    """The restricted decision: for a point claim first :func:`_point_sums`; then the family
+    decided first, its EQUAL kept and an in-range
     counterexample kept, otherwise the ladder on the restricted pair under the restriction's
     floors; ``family_first=False``, or a point claim whose restricted pair the oracle refutes
     (:func:`_point_refuted`), runs the ladder on the restricted pair alone. An undecided
@@ -2059,6 +2060,10 @@ def _restricted_ladder(
             instances=tuple(held),
         )
     family: Decision | None = None
+    if family_first and restriction.instance and options.get("use_symbolic", True):
+        at_point = _point_sums(left, right, restriction)
+        if at_point is not None:
+            return at_point
     if family_first and restriction.instance and options.get("samples") is None:
         with _trace.span("decide.restriction.point_oracle"):
             family_first = not _point_refuted(left, right, restriction, options)
@@ -2343,6 +2348,41 @@ def _point_witness(
     except _SYMBOLIC_ERRORS:
         return None
     return None
+
+
+def _point_sums(left: Diagram, right: Diagram, restriction: Restriction) -> Decision | None:
+    """The decision of the pair at the values of ``restriction`` by :func:`_compare_early`, None
+    when that gives no answer."""
+    from archytaszx.semantics.restrict import subst_pair, to_original
+
+    if len(left.nodes) + len(right.nodes) <= EARLY_NODES or not (is_pure(left) and is_pure(right)):
+        return None
+    with _trace.span("decide.restriction.point_sums"):
+        pair = subst_pair(left, right, restriction)
+        found = _compare_early(*pair)
+    if not isinstance(found, PathSumComparison):
+        return None
+    if found.status == "equal":
+        inner = Decision(
+            EqualityVerdict.EQUAL,
+            DecisionMethod.PATH_SUM,
+            found.reason,
+            stops=(("path_sum", "equal"),),
+        )
+    elif _entries_differ(found):
+        inner = _entry_decision(found, True)
+    else:
+        return None
+    return replace(
+        inner,
+        restriction=restriction,
+        restricted_pair=pair,
+        counterexample_original=(
+            None
+            if inner.counterexample is None
+            else MappingProxyType(to_original(restriction, inner.counterexample))
+        ),
+    )
 
 
 def _point_refuted(
