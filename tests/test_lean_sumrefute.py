@@ -114,6 +114,19 @@ def test_large_tables_take_the_path_sums(monkeypatch: pytest.MonkeyPatch) -> Non
     left, right = (parse_diagram(text) for text in CASES["global_phase"])
     assert SUM_LINE not in lean_refute.export_refutation(left, right, {})
     monkeypatch.setattr(lean_refute, "SUM_MIN", -1)
+    assert SUM_LINE not in lean_refute.export_refutation(left, right, {})
+    monkeypatch.setattr(lean_refute, "OTHER_TEXT", 0)
+    assert SUM_LINE in lean_refute.export_refutation(left, right, {})
+
+
+def test_a_short_refutation_without_sums_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    left, right = (parse_diagram(text) for text in CASES["flip"])
+    monkeypatch.setattr(lean_refute, "RESIDUE_BUDGET", -1)
+    assert SUM_LINE not in lean_refute.export_refutation(left, right, {})
+    monkeypatch.setattr(lean_refute, "OTHER_TEXT", 0)
+    assert SUM_LINE in lean_refute.export_refutation(left, right, {})
+    monkeypatch.setattr(lean_refute, "OTHER_TEXT", 300_000)
+    monkeypatch.setattr(lean_refute, "SUM_TEXT", 0)
     assert SUM_LINE in lean_refute.export_refutation(left, right, {})
 
 

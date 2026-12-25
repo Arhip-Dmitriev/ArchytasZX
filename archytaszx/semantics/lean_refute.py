@@ -232,12 +232,14 @@ def export_refutation(
     refuter in turn, :func:`_rooted` before it above :data:`ROOT_DEGREE`, a source above
     :func:`_gated_min` characters replaced by a shorter one of
     :func:`~archytaszx.semantics.lean_gated.export_gated_refutation` without its search, one of
-    more than :data:`SUM_MIN` table entries by
+    more than :data:`SUM_MIN` table entries and :data:`OTHER_TEXT` characters by
     :func:`~archytaszx.semantics.lean_sumrefute.export_sum_refutation`; then a concrete pair takes
-    the latter, then the former with its search; then each wide one (:meth:`_Refuter.wide`) takes
-    the :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each, costs above the budget
-    last by cost, takes the numeric refuter; then the points above the budget take the first
-    refuter and the wide ones; then a concrete pair takes
+    the latter above :data:`SUM_TEXT` characters, a shorter one only when the steps below give
+    none up to :data:`OTHER_TEXT` characters; then it takes the former with its search; then each
+    wide one (:meth:`_Refuter.wide`) takes the :attr:`_Refuter.sparse_all` refuter and
+    :func:`_rooted`; then each, costs above the budget last by cost, takes the numeric refuter;
+    then the points above the budget take the first refuter and the wide ones; then a concrete
+    pair takes
     :func:`~archytaszx.semantics.lean_scaled.export_scaled_refutation`; last, every point takes
     the first refuter with substitution plans counted from 0
     (:data:`~archytaszx.semantics.lean_subst.FRESH_COUNTS`). A MemoryError ends
@@ -342,51 +344,68 @@ def export_refutation(
     deferred = [i for i, c in enumerate(costs) if c > RESIDUE_BUDGET]
     for i in range(len(seen)):
         if i not in deferred and (src := residue(i)) is not None:
-            if entries > SUM_MIN and (sums := through_sums()) is not None:
+            costly = entries > SUM_MIN and len(src) > OTHER_TEXT
+            if costly and (sums := through_sums()) is not None:
                 return sums
             short = through_gates(False) if len(src) > _gated_min(right) else None
             return short if short is not None and len(short) < len(src) else src
-    if (src := through_sums() or through_gates(True)) is not None:
-        return src
-    out = _wide_attempts(left, right, wide, describe, name)
-    if isinstance(out, str):
-        return out
-    failed = failed or out
-    from archytaszx.semantics.lean_numeric import export_numeric_refutation
 
-    by_cost = sorted(range(len(seen)), key=lambda i: costs[i] if costs[i] > RESIDUE_BUDGET else 0)
-    for i in by_cost:
-        try:
-            return export_numeric_refutation(left, right, seen[i], name, describe)
-        except RecheckFailed as exc:
-            failed = failed or exc
-        except (NetUnsupported, MemoryError):
-            pass
-    wide.clear()
-    for i in deferred:
-        if (src := residue(i)) is not None:
+    def without_sums() -> str:
+        nonlocal failed
+        if (src := through_gates(True)) is not None:
             return src
-    out = _wide_attempts(left, right, wide, describe, name)
-    if isinstance(out, str):
-        return out
-    failed = failed or out
-    from archytaszx.semantics.lean_scaled import export_scaled_refutation
+        out = _wide_attempts(left, right, wide, describe, name)
+        if isinstance(out, str):
+            return out
+        failed = failed or out
+        from archytaszx.semantics.lean_numeric import export_numeric_refutation
 
-    try:
-        return export_scaled_refutation(left, right, name, describe)
-    except (NetUnsupported, ScalarUnsupported, MemoryError):
-        pass
-    from archytaszx.semantics.lean_subst import FRESH_COUNTS
-
-    token = FRESH_COUNTS.set(True)
-    try:
-        for i in range(len(seen)):
+        by_cost = sorted(
+            range(len(seen)), key=lambda i: costs[i] if costs[i] > RESIDUE_BUDGET else 0
+        )
+        for i in by_cost:
+            try:
+                return export_numeric_refutation(left, right, seen[i], name, describe)
+            except RecheckFailed as exc:
+                failed = failed or exc
+            except (NetUnsupported, MemoryError):
+                pass
+        wide.clear()
+        for i in deferred:
             if (src := residue(i)) is not None:
                 return src
-    finally:
-        FRESH_COUNTS.reset(token)
-    assert first is not None
-    raise failed or first
+        out = _wide_attempts(left, right, wide, describe, name)
+        if isinstance(out, str):
+            return out
+        failed = failed or out
+        from archytaszx.semantics.lean_scaled import export_scaled_refutation
+
+        try:
+            return export_scaled_refutation(left, right, name, describe)
+        except (NetUnsupported, ScalarUnsupported, MemoryError):
+            pass
+        from archytaszx.semantics.lean_subst import FRESH_COUNTS
+
+        token = FRESH_COUNTS.set(True)
+        try:
+            for i in range(len(seen)):
+                if (src := residue(i)) is not None:
+                    return src
+        finally:
+            FRESH_COUNTS.reset(token)
+        assert first is not None
+        raise failed or first
+
+    by_sums = through_sums()
+    if by_sums is None:
+        return without_sums()
+    if len(by_sums) > SUM_TEXT:
+        return by_sums
+    try:
+        src = without_sums()
+    except (NetUnsupported, ScalarUnsupported, MemoryError):
+        return by_sums
+    return src if len(src) <= OTHER_TEXT else by_sums
 
 
 def differ_at(left: Diagram, right: Diagram, index: Sequence[int]) -> bool:
@@ -427,6 +446,12 @@ SUMMED_RATIO = 2
 
 SUM_MIN = 100_000
 """Most table entries of a residue refutation kept without trying the pair's path sums."""
+
+SUM_TEXT = 400_000
+"""Longest refutation through path sums that is compared with one without them."""
+
+OTHER_TEXT = 300_000
+"""Longest refutation without path sums kept when the pair has one through them."""
 
 GATED_MIN = 2_300_000
 """Longest residue refutation kept without trying gates on the right side's legs."""
