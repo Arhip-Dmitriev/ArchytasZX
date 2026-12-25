@@ -128,7 +128,6 @@ def test_diagrams() -> None:
     assert found is not None and found.status == "unequal"
     assert found.index == (1, 1) and found.left != found.right
     twice = "a = F(literal 2); b = F(literal 2); wire a.out0 -- b.in0"
-    same = open_difference(parse_diagram(twice), parse_diagram(plain))
-    assert same is not None and same.status == "equal"
+    assert open_difference(parse_diagram(twice), parse_diagram(plain)) is None
     odd = parse_diagram("a = Z(1 -> 1, literal 3)")
     assert open_difference(odd, odd) is None

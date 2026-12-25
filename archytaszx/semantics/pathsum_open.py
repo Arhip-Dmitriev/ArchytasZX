@@ -200,8 +200,8 @@ def sum_difference(left: PathSum, right: PathSum) -> tuple[str, dict[int, int] |
 
 
 def open_difference(left: Diagram, right: Diagram) -> PathSumComparison | None:
-    """:func:`sum_difference` of two concrete qubit diagrams, both entries with an unequal;
-    None when it is unknown or a side is outside the class."""
+    """The unequal of :func:`sum_difference` on two concrete qubit diagrams with both entries,
+    else None."""
     if is_mixed(left) or is_mixed(right):
         return None
     try:
@@ -212,9 +212,8 @@ def open_difference(left: Diagram, right: Diagram) -> PathSumComparison | None:
         raw_l, raw_r = (ps for ps in sums if isinstance(ps, PathSum))
         red_l, red_r = (reduce(counted(ps)) for ps in (raw_l, raw_r))
         status, point = sum_difference(red_l, red_r)
-        if point is None:
-            text = "path sums reduce to the same check equations, constant and phase on them"
-            return PathSumComparison(status, text) if status == "equal" else None
+        if status != "unequal" or point is None:
+            return None
         entries = entry_at(raw_l, point), entry_at(raw_r, point)
         if entries[0] == entries[1]:
             return None
