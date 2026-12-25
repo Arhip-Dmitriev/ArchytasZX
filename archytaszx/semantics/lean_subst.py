@@ -24,6 +24,7 @@ boundary assignment and :func:`sym_decls` writes its Lean declarations.
 from __future__ import annotations
 
 import difflib
+import itertools
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -81,6 +82,10 @@ TREE_KINDS = ("D", "G", "XF", "X", "XA", "GN", "GA")
 """Step kinds of a tree run."""
 SHIFT_KINDS = ("XA", "GN", "GA")
 """Step kinds whose plan runs its leading steps as one `sym_prunA`, however few."""
+TREE_WORK = 120_000
+"""Work per theorem of a tree run (:func:`_tree_works`); a run with more is cut into parts."""
+TREE_STEP = 200
+"""Work of one step of a tree run besides the expression terms it rewrites."""
 LEAF_WALK_MIN = 1 << 18
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
@@ -1834,25 +1839,152 @@ def _src_text(tag: str, src: tuple[Any, ...]) -> str:
     return f"(Src.cn ({src[1][0]}, {text(src[1][1])}))"
 
 
-def _tree_run(
-    plan: Plan,
-) -> tuple[list[str], list[int], list[int], int, int, list[tuple[int, int, int]]] | None:
-    """The leading delta, geometric and X-Fourier steps of ``plan`` as a tree run of
-    `sym_prun`, in a plan with a step of `SHIFT_KINDS` the leading steps of `TREE_KINDS` as one
-    of `sym_prunA`: their Lean `RSt` texts, the node slots and constraint keys of the state after
-    them, the first key, the tree depth and the phase tables of `shOK`."""
-    s0, net = plan.states[0], plan.net
+@dataclass
+class TreeRun:
+    """The steps from ``a`` to ``b`` as a tree run: their Lean `RSt` texts, the node slots and
+    constraint keys of the last state, the first key, the tree depth and the phase tables of
+    `shOK`."""
+
+    a: int
+    b: int
+    steps: list[str]
+    slots: list[int]
+    keys: list[int]
+    first: int
+    depth: int
+    tabs: list[tuple[int, int, int]]
+
+
+def _terms(e: Ex) -> int:
+    """The number of nodes of ``e``."""
+    n, todo = 0, [e]
+    while todo:
+        e = todo.pop()
+        n += 1
+        if e[0] == "add":
+            todo += (e[1], e[2])
+        elif e[0] not in ("v", "c"):
+            todo.append(e[2] if e[0] == "mul" else e[1])
+    return n
+
+
+def _tree_works(plan: Plan, stop: int) -> list[int]:
+    """`TREE_STEP` plus the number of rewritten expression terms, for each of ``stop`` steps."""
+    works = []
+    for s, t in itertools.pairwise(plan.states[: stop + 1]):
+        old = {id(q) for q in (*s.bs, *s.cs)}
+        new = (q for q in (*t.bs, *t.cs) if id(q) not in old)
+        works.append(TREE_STEP + sum(_terms(q[1]) for q in new))
+    return works
+
+
+def _spiders_first(refuter: Any, plan: Plan, stop: int) -> None:
+    """The delta steps on Z spiders in the leading delta and X steps of ``plan`` taken before the
+    others, when the state after them stays the same."""
+    kinds = [s[0] if s[0] != "D" else s[2][0] for s in plan.steps[:stop]]
+    end = next((k for k, h in enumerate(kinds) if h not in ("X", "XA", "zz", "cn")), stop)
+    order = sorted(range(end), key=lambda k: kinds[k] != "zz")
+    net, d = plan.net, refuter.labdim
+    if net is None or order == list(range(end)):
+        return
+    st = plan.states[0]
+    states, frees, steps = [st], [plan.frees[0]], []
+    for k in order:
+        step = plan.steps[k]
+        if step[0] == "D":
+            _, l, src, _ = step
+            if src[0] == "cn":
+                src = ("cn", st.cs[plan.states[k].cs.index(src[1])])
+            e = _solve(st, net, refuter.dimv, d, l, src, True, refuter.mult)
+            if e is None or l in vars_(e) or ub(e, d) >= d(l):
+                return
+            steps.append(("D", l, src, e))
+            bs = [(l, lnorm(e, (), {})), *_rebind(st.bs, l, e, set(), {})]
+            st = State(bs, list(st.ns), _rebind(st.cs, l, e, set(), {}), st.c)
+            frees.append(_erase(frees[-1], l))
+        else:
+            n = net.nodes[step[1]]
+            dn, a = refuter.dimv(n.dim), step[3] if step[0] == "XA" else 0
+            x = ("add", _xexpr(st, n, dn), ("c", a)) if a else _xexpr(st, n, dn)
+            ns = [i for i in st.ns if i != step[1]]
+            st = State(list(st.bs), ns, [*st.cs, (dn, x)], st.c * dn % refuter.p)
+            steps.append(step)
+            frees.append(list(frees[-1]))
+        states.append(st)
+    old = plan.states[end]
+
+    def same(xs: Sequence[tuple[int, Ex]], ys: Sequence[tuple[int, Ex]]) -> bool:
+        return [(i, lnorm(e, (), {})) for i, e in xs] == [(i, lnorm(e, (), {})) for i, e in ys]
+
+    if (
+        dict(st.bs) == dict(old.bs)
+        and same(st.cs, old.cs)
+        and (st.ns, st.c) == (old.ns, old.c)
+        and frees[-1] == plan.frees[end]
+    ):
+        plan.steps[:end] = steps
+        plan.states[:end] = states[:-1]
+        plan.frees[:end] = frees[:-1]
+
+
+def _tree_cuts(refuter: Any, plan: Plan, stop: int) -> list[int]:
+    """The ends of the parts of a tree run of ``stop`` steps, at most about `TREE_WORK` in each;
+    a run in parts takes :func:`_spiders_first`, and the constraints of the states between its
+    parts are simplified in place."""
+    works = _tree_works(plan, stop)
+    if sum(works) <= TREE_WORK:
+        return [stop]
+    _spiders_first(refuter, plan, stop)
+    works = _tree_works(plan, stop)
+    part = sum(works) / -(-sum(works) // TREE_WORK)
+    cuts: list[int] = []
+    done = 0
+    raw = any(s[0] in ("G", "XF") for s in plan.steps[:stop])
+    for k, w in enumerate(works[:-1]):
+        done += w
+        if done < part * (len(cuts) + 1):
+            continue
+        s = plan.states[k + 1]
+        cs = [(n, lnorm(e, (), {})) for n, e in s.cs]
+        if cs != s.cs:
+            if raw:
+                continue
+            plan.states[k + 1] = replace(s, cs=cs, ix=None)
+        cuts.append(k + 1)
+    return [*cuts, stop]
+
+
+def _tree_runs(refuter: Any, plan: Plan) -> list[TreeRun] | None:
+    """The leading delta, geometric and X-Fourier steps of ``plan`` as tree runs of `sym_prun`,
+    in a plan with a step of `SHIFT_KINDS` the leading steps of `TREE_KINDS` as runs of
+    `sym_prunA`; the parts after the first are runs of `sym_prunS`."""
+    s0 = plan.states[0]
     shift = any(s[0] in SHIFT_KINDS for s in plan.steps)
     kinds = TREE_KINDS if shift else ("D", "G", "XF")
     stop = next((k for k, s in enumerate(plan.steps) if s[0] not in kinds), None)
     stop = len(plan.steps) if stop is None else stop
-    if net is None or (stop < TREE_STEPS and not shift) or s0.bs or s0.cs or s0.c != 1:
+    if plan.net is None or (stop < TREE_STEPS and not shift) or s0.bs or s0.cs or s0.c != 1:
         return None
     end = plan.states[stop]
     if stop == 0 or (shift and any(lnorm(e, (), {}) != e for _, e in end.cs)):
         return None
+    ends = _tree_cuts(refuter, plan, stop)
+    runs = []
+    for a, b in zip([0, *ends], ends, strict=False):
+        run = _tree_run(plan, a, b)
+        if run is None:
+            return None
+        runs.append(run)
+    return runs
+
+
+def _tree_run(plan: Plan, a: int, b: int) -> TreeRun | None:
+    """The steps of ``plan`` from ``a`` to ``b`` as one tree run."""
+    s0, end, net = plan.states[a], plan.states[b], plan.net
+    assert net is not None
     slot = {i: j for j, i in enumerate(s0.ns)}
-    labels = {x for i in s0.ns for x in _legs(net, i)} | set(plan.frees[0]) | set(net.bnd)
+    labels = {x for i in plan.states[0].ns for x in _legs(net, i)}
+    labels |= {*plan.frees[0], *net.bnd}
     first = max(labels) + 1
     tabs: dict[tuple[int, int, int], None] = {}
     out: list[str] = []
@@ -1860,8 +1992,8 @@ def _tree_run(
     def slots(ns: Sequence[int]) -> str:
         return "[" + ", ".join(str(slot[i]) for i in reversed(ns)) + "]"
 
-    for k, step in enumerate(plan.steps[:stop]):
-        s, t = plan.states[k], plan.states[k + 1]
+    for k in range(a, b):
+        step, s, t = plan.steps[k], plan.states[k], plan.states[k + 1]
         if step[0] == "D":
             _, l, src, _ = step
             if src[0] == "zz":
@@ -1869,7 +2001,8 @@ def _tree_run(
             elif src[0] == "bs":
                 out.append(f".bs {l} {slot[src[1]]} {src[2]}")
             else:
-                out.append(f".cn {l} {first + s.cs.index(src[1])}")
+                q = src[1] if src[1] in s.cs else (src[1][0], lnorm(src[1][1], (), {}))
+                out.append(f".cn {l} {first + s.cs.index(q)}")
             if len(t.cs) != len(s.cs):
                 return None
             continue
@@ -1877,9 +2010,9 @@ def _tree_run(
             return None
         new_c = f"{t.cs[-1][0]} {first + len(s.cs)} {t.c}"
         if step[0] in ("X", "XA"):
-            n, a = net.nodes[step[1]], step[3] if step[0] == "XA" else 0
-            tabs[(n.dim, n.ph, a)] = None
-            out.append(f".xa {slot[step[1]]} {a} {first + len(s.cs)} {t.c}")
+            n, sh = net.nodes[step[1]], step[3] if step[0] == "XA" else 0
+            tabs[(n.dim, n.ph, sh)] = None
+            out.append(f".xa {slot[step[1]]} {sh} {first + len(s.cs)} {t.c}")
             continue
         if step[0] == "GN":
             _, l, fs, zs = step[:4]
@@ -1900,7 +2033,7 @@ def _tree_run(
             slot[new] = slot[i1]
     keys = [first + j for j in range(len(end.cs))]
     depth = max(first + len(keys), len(s0.ns)).bit_length()
-    return out, [slot[i] for i in end.ns], keys, first, depth, list(tabs)
+    return TreeRun(a, b, out, [slot[i] for i in end.ns], keys, first, depth, list(tabs))
 
 
 def _relabel(e: Ex, ix: Mapping[int, int]) -> Ex:
@@ -1989,7 +2122,7 @@ def sym_decls(
 
     big = len(plan.states) >= BS_SET_STATES
     segs = _segments(plan.steps, pinned)
-    tree = None if pinned else _tree_run(plan)
+    tree = None if pinned else _tree_runs(refuter, plan)
     last = len(plan.steps)
     if (
         plan.combos
@@ -2002,8 +2135,8 @@ def sym_decls(
         tree = None
     batches: dict[int, list[int]] = {}
     if (last >= BATCH_STATES or tree is not None) and not pinned:
-        merged: list[tuple[int, int]] = [] if tree is None else [(0, len(tree[0]))]
-        i0 = 0 if tree is None else len(tree[0])
+        merged: list[tuple[int, int]] = [] if tree is None else [(r.a, r.b) for r in tree]
+        i0 = 0 if tree is None else tree[-1].b
         while i0 < last:
             i1 = i0
             while i1 < last and plan.steps[i1][0] == "D":
@@ -2130,22 +2263,26 @@ def sym_decls(
         head = (
             f"sumR {dim} {tag}R{k} ({sv} {tag}s{k}) σ0 = sumR {dim} {tag}R{b} ({sv} {tag}s{b}) σ0"
         )
-        if tree is not None and k == 0:
-            run_, slots, keys, first, depth, tabs = tree
-            lemma, ta, tb = "sym_prun", "", ""
-            if any(s[0] in SHIFT_KINDS for s in plan.steps):
-                tl = ", ".join(map(str, tabs))
+        tr = next((r for r in tree or () if r.a == k), None)
+        if tr is not None:
+            name = f"{tag}run{k or ''}"
+            lemma, ta, tb, start = "sym_prun", "", "", f"{tag}s{k}.ns"
+            if k or any(s[0] in SHIFT_KINDS for s in plan.steps):
+                tl = ", ".join(map(str, tr.tabs))
                 lemma, tb = "sym_prunA", "(by decide +kernel) "
-                ta = f"[{tl}] " if tabs else "([] : List (ℕ × ℕ × ℕ)) "
-            out.append(f"def {tag}run : List RSt := [{', '.join(run_)}]")
+                ta = f"[{tl}] " if tr.tabs else "([] : List (ℕ × ℕ × ℕ)) "
+            if k:
+                ks = [tr.first + j for j in range(len(plan.states[k].cs))]
+                lemma, start = "sym_prunS", f"{tag}s{k} {nat_list(ks)}"
+            out.append(f"def {name} : List RSt := [{', '.join(tr.steps)}]")
             out.append(
-                f"set_option maxHeartbeats 0 in\ntheorem {tag}t0 [Fact (Nat.Prime {p})] "
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}t{k} [Fact (Nat.Prime {p})] "
                 f"(hw : IsPrimitiveRoot (({w} : ℕ) : ZMod {p}) {M}) : {head} :=\n"
-                f"  {lemma} {shape} {M} Pt Ct {p} {w} hw (by norm_num) {first} {depth} {unbnd} "
-                f"{tag}R0 {tag}s0.ns {tag}run {tag}R{b} {tag}s{b} {nat_list(slots)} "
-                f"{nat_list(keys)} {ta}σ0 {tb}{tag}hU (by decide +kernel)"
+                f"  {lemma} {shape} {M} Pt Ct {p} {w} hw (by norm_num) {tr.first} {tr.depth} "
+                f"{unbnd} {tag}R{k} {start} {name} {tag}R{b} {tag}s{b} {nat_list(tr.slots)} "
+                f"{nat_list(tr.keys)} {ta}σ0 {tb}{tag}hU (by decide +kernel)"
             )
-            links.append(f"({tag}t0 hw)")
+            links.append(f"({tag}t{k} hw)")
         elif k in batches:
             pairs = [(s[1], s[3]) for s in plan.steps[k:b]]
             out.append(pack_bs(f"{tag}de{k}", pairs))
@@ -2422,7 +2559,7 @@ def sym_decls(
         li, lt, qi_, qt = _leaf_templates(refuter, net, plan, names)
         out.append(f"noncomputable def {xt}Tl : List LTm := [{', '.join(lt)}]")
         out.append(f"noncomputable def {xt}Tq : List QTm := [{', '.join(qt)}]")
-        f, n1, n2 = tree[4], nat_list(li), nat_list(qi_)
+        f, n1, n2 = tree[-1].depth, nat_list(li), nat_list(qi_)
         leaves = f"σ0 {st_last} L{xt} {scs} {n1} {xt}Tl {sqs} {n2} {xt}Tq"
         for name, check in (
             ("T", f"finT {shape} {M} Pt Ct {p} {w} {xt}Tl {xt}Tq"),

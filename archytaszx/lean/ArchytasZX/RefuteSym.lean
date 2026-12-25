@@ -7037,6 +7037,161 @@ theorem sym_prun (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
     sumR S.dim R (sval S M P C p w ⟨[], ns, [], 1⟩) σ = sumR S.dim RL (sval S M P C p w tl) σ :=
   sym_prunA S M P C p w hw hM K f U R ns ss RL tl is qs [] σ rfl hU h
 
+/-- `B` with the bindings `bs`, no label twice, and `O` with their labels. -/
+def bindT (k : PT LX → PT (List ℕ) → Bool) : List (ℕ × LX) → PT LX → PT (List ℕ) → Bool
+  | [], B, O => k B O
+  | b :: bs, B, O => (B.look b.1).isNone && (B.set b.1 b.2).seq fun B' =>
+      addO b.1 b.2.vars O fun O' => bindT k bs B' O'
+
+theorem OcB.set {B : PT LX} {O O' : PT (List ℕ)} (x : ℕ) (e : LX) (hO : OcB B O)
+    (h1 : ∀ v ∈ e.vars, x ∈ O'.oc v) (h2 : ∀ v y, y ∈ O.oc v → y ∈ O'.oc v) :
+    OcB (B.set x e) O' := by
+  intro y a v hy hv
+  rw [PT.look_set] at hy
+  split_ifs at hy with hxy
+  · simp only [Option.some.injEq] at hy
+    subst hy hxy
+    exact h1 v hv
+  · exact h2 v y (hO y a v hy hv)
+
+theorem bindT_spec (k : PT LX → PT (List ℕ) → Bool) : ∀ (bs : List (ℕ × LX)) (B : PT LX)
+    (O : PT (List ℕ)), bindT k bs B O = true → OcB B O → B.Ord →
+    ∃ B' O', k B' O' = true ∧ OcB B' O' ∧ B'.Ord ∧
+      ∀ x, B'.look x = (B.look x).orElse fun _ => blook bs x
+  | [], B, O, h, ho, hb => ⟨B, O, h, ho, hb, fun x => by cases B.look x <;> rfl⟩
+  | (a, e) :: bs, B, O, h, ho, hb => by
+    simp only [bindT, PT.seq_eq, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+    obtain ⟨O₁, a1, a2, a3⟩ := addO_spec a (fun O' => bindT k bs (B.set a e) O') e.vars O
+    rw [a1] at h
+    obtain ⟨B', O', h1, h2, h3, h4⟩ := bindT_spec k bs _ _ h.2 (ho.set a e a2 a3)
+      (PT.ord_set _ _ _ hb)
+    refine ⟨B', O', h1, h2, h3, fun x => ?_⟩
+    rw [h4, PT.look_set]
+    by_cases hx : x = a
+    · subst hx; simp [h.1, blook]
+    · simp [hx, blook, Ne.symm hx]
+
+/-- The trees with the constraints `cs` at the keys `qs`. -/
+def consT (K : ℕ) (k : PT LX → PT (List ℕ) → PT (ℕ × ℕ) → Bool) :
+    List (ℕ × LX) → List ℕ → PT LX → PT (List ℕ) → PT (ℕ × ℕ) → Bool
+  | [], [], B, O, CT => k B O CT
+  | c :: cs, q :: qs, B, O, CT => Nat.ble K q && (B.look q).isNone && (CT.look q).isNone &&
+      (B.set q c.2).seq fun B' => addO q c.2.vars O fun O' => (CT.set q (c.1, q)).seq fun CT' =>
+        consT K k cs qs B' O' CT'
+  | _, _, _, _, _ => false
+
+theorem consT_spec (K : ℕ) (k : PT LX → PT (List ℕ) → PT (ℕ × ℕ) → Bool) :
+    ∀ (cs : List (ℕ × LX)) (qs : List ℕ) (B : PT LX) (O : PT (List ℕ)) (CT : PT (ℕ × ℕ)),
+    consT K k cs qs B O CT = true → OcB B O → B.Ord → CT.Ord →
+    (∀ q ∈ CT.items, K ≤ q.2.2 ∧ ∃ a, B.look q.2.2 = some a) →
+    (∀ q ∈ CT.items, q.1 = q.2.2) →
+    ∃ B' O' CT', k B' O' CT' = true ∧ OcB B' O' ∧ B'.Ord ∧ CT'.Ord ∧
+      (∀ q ∈ CT'.items, K ≤ q.2.2 ∧ ∃ a, B'.look q.2.2 = some a) ∧
+      (∀ q ∈ CT'.items, q.1 = q.2.2) ∧ (∀ x < K, B'.look x = B.look x) ∧
+      (∀ x a, B.look x = some a → B'.look x = some a) ∧
+      (CT'.items.map fun q => (q.2.1, B'.tx q.2.2)).Perm
+        (cs ++ CT.items.map fun q => (q.2.1, B'.tx q.2.2))
+  | [], [], B, O, CT, h, ho, hb, hc, h1, h2 =>
+    ⟨B, O, CT, h, ho, hb, hc, h1, h2, fun _ _ => rfl, fun _ _ h => h, List.Perm.refl _⟩
+  | c :: cs, q :: qs, B, O, CT, h, ho, hb, hc, h1, h2 => by
+    simp only [consT, PT.seq_eq, Bool.and_eq_true, Option.isNone_iff_eq_none, PT.bleE,
+      decide_eq_true_eq] at h
+    obtain ⟨⟨⟨g1, g2⟩, g3⟩, g4⟩ := h
+    obtain ⟨O₁, a1, a2, a3⟩ := addO_spec q
+      (fun O' => consT K k cs qs (B.set q c.2) O' (CT.set q (c.1, q))) c.2.vars O
+    rw [a1] at g4
+    obtain ⟨B', O', CT', r1, r2, r3, r4, r5, r6, r7, r8, r9⟩ := consT_spec K k cs qs _ _ _ g4
+      (ho.set q c.2 a2 a3) (PT.ord_set _ _ _ hb) (PT.ord_set _ _ _ hc) (by
+        intro r hr
+        rcases PT.key_set _ _ _ _ hr with h' | hr
+        · subst h'; exact ⟨g1, c.2, by simp [PT.look_set]⟩
+        · obtain ⟨h3, a, h4⟩ := h1 r hr
+          refine ⟨h3, a, ?_⟩
+          rw [PT.look_set, if_neg, h4]
+          rintro rfl; rw [g2] at h4; exact (nomatch h4)) (by
+        intro r hr
+        rcases PT.key_set _ _ _ _ hr with h' | hr
+        · subst h'; rfl
+        · exact h2 r hr)
+    refine ⟨B', O', CT', r1, r2, r3, r4, r5, r6, fun x hx => ?_, fun x a hx => ?_, r9.trans ?_⟩
+    · rw [r7 x hx, PT.look_set, if_neg]; omega
+    · refine r8 x a ?_
+      rw [PT.look_set, if_neg, hx]
+      rintro rfl; rw [g2] at hx; exact (nomatch hx)
+    · refine (((PT.items_set _ _ _ g3).map _).append_left cs).trans ?_
+      have : B'.tx q = c.2 := by
+        rw [PT.tx, r8 q c.2 (by simp [PT.look_set])]; rfl
+      simp only [List.map_cons, this]
+      exact List.perm_middle
+  | [], _ :: _, _, _, _, h, _, _, _, _, _ => by simp [consT] at h
+  | _ :: _, [], _, _, _, h, _, _, _, _, _ => by simp [consT] at h
+
+/-- `pall` from the state `s`, its constraints at the keys `ks`. -/
+def pallS (S : Shape) (M p K f : ℕ) (U R : List ℕ) (s : SSt) (ks : List ℕ) (ss : List RSt)
+    (RL : List ℕ) (tl : SSt) (is qs : List ℕ) (A : List (ℕ × ℕ × ℕ)) : Bool :=
+  permK f R RL (rlabs ss) && (PT.skel f 0).seq fun T₀ => labT (fun T =>
+    (PT.skel f 0).seq fun N₀ => (PT.skel f 0).seq fun O₀ => mkN K (fun ND L =>
+      (PT.skel f 0).seq fun V₀ => setV false (setV true (fun V =>
+        (PT.skel f 0).seq fun B₀ => (PT.skel f 0).seq fun C₀ =>
+          bindT (fun B₁ O₁ => consT K (fun B O CT =>
+            prun S M p (fun x => S.dimv ((T.look x).getD 0)) K L A (finS K tl is qs) ss
+              B O ND CT V s.c) s.cs ks B₁ O₁ C₀) s.bs B₀ O₀) R) U V₀)
+      s.ns 0 N₀ O₀) S.labs T₀
+
+/-- The run from a state with bindings, constraints and a constant. -/
+theorem sym_prunS (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    [Fact p.Prime] (hw : IsPrimitiveRoot (w : ZMod p) M) (hM : 0 < M) (K f : ℕ) (U R : List ℕ)
+    (s : SSt) (ks : List ℕ) (ss : List RSt) (RL : List ℕ) (tl : SSt) (is qs : List ℕ)
+    (A : List (ℕ × ℕ × ℕ)) (σ : ℕ → ℕ) (hA : shOK S M P A = true) (hU : ∀ x ∈ U, σ x < S.dim x)
+    (h : pallS S M p K f U R s ks ss RL tl is qs A = true) :
+    sumR S.dim R (sval S M P C p w s) σ = sumR S.dim RL (sval S M P C p w tl) σ := by
+  rw [pallS, Bool.and_eq_true] at h
+  simp only [PT.seq_eq] at h
+  obtain ⟨T, h1, hT⟩ := labT_spec _ _ _ h.2
+  have hD : (fun x => S.dimv ((T.look x).getD 0)) = S.dim := by
+    funext x
+    rw [hT, PT.look_skel]
+    rfl
+  rw [hD] at h1
+  obtain ⟨ND, L, h2, n1, n2, n3⟩ := mkN_spec K _ _ _ _ _ h1 (PT.ord_skel f 0)
+    (by simp [PT.items_skel])
+  obtain ⟨V₀, h3, v1⟩ := setV_spec _ _ _ _ h2
+  obtain ⟨V, h4, v2⟩ := setV_spec _ _ _ _ h3
+  have hp := permK_perm f R RL _ h.1
+  have hV : VI V (RL ++ rlabs ss) U := by
+    intro x b hx
+    rcases v2 x b hx with ⟨h5, _⟩ | h5
+    · exact ⟨Or.inl (hp.subset h5), fun _ => hp.subset h5⟩
+    · rcases v1 x b h5 with ⟨h6, rfl⟩ | h6
+      · exact ⟨Or.inr h6, fun h => Bool.noConfusion h⟩
+      · rw [PT.look_skel] at h6; exact (nomatch h6)
+  obtain ⟨B₁, O₁, b0, b1, b2, b3⟩ := bindT_spec _ _ _ _ h4
+    (by intro x a v hx; rw [PT.look_skel] at hx; exact (nomatch hx)) (PT.ord_skel f 0)
+  obtain ⟨B, O, CT, c0, c1, c2, c3, c4, c5, c6, _, c8⟩ := consT_spec K _ _ _ _ _ _ b0 b1 b2
+    (PT.ord_skel f 0) (by simp [PT.items_skel]) (by simp [PT.items_skel])
+  have hR : Rl K L B O ND CT := ⟨c2, n1, c1, n2, c4, c3, c5⟩
+  rw [sumR_perm S.dim hp, ← prun_sound S M P C p w hw hM S.dim K L A hA _ U RL σ tl hU
+    (fun B O ND CT c hR h τ => finS_spec S M P C p w K L tl is qs B O ND CT c hR h τ)
+    ss _ _ _ _ _ _ c0 hR hV]
+  congr 1
+  funext τ
+  apply sval_ext
+  · rw [PT.items_skel, List.map_nil, List.append_nil] at n3
+    exact n3.symm
+  · intro n hn x hx
+    have hn' : n ∈ ND.items.map Prod.snd := by
+      rw [PT.items_skel, List.map_nil, List.append_nil] at n3
+      exact n3.symm.subset hn
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hn'
+    have hxK := (n2 r.1 r.2 x hr hx).1
+    simp only [mkS]
+    rw [texpr_items B c2, PT.tx, c6 x hxK, b3, PT.look_skel]
+    rfl
+  · simp only [mkS]
+    rw [PT.items_skel, List.map_nil, List.append_nil] at c8
+    simpa [List.map_map, Function.comp_def] using (c8.map fun q => cval p q τ).symm
+  · rfl
+
 /-! ### The last state's leaves by templates -/
 
 /-- `e` with its labels read through `f`. -/

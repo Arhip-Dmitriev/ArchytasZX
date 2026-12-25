@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 import sympy as sp  # type: ignore[import-untyped]
@@ -762,3 +763,55 @@ def test_lean_checks_exports_over_a_hostile_size_name(name: str, tmp_path: Path)
     proof = K.from_decision(decide_equal(decided[0], decided[1]), decided[0], decided[1])
     ok, message = L.check(K.lean(proof), str(tmp_path / "prove.lean"))
     assert ok, message
+
+
+def _hidden_string(n: int) -> str:
+    """The refutation of ``n`` controlled X gates on a phased X box with a wrong scalar."""
+    nodes = ["h = X(0 -> 1, literal 2) phase {k: -k/2}", "h1 = F(literal 2)"]
+    wires, ends = ["h.out0 -- h1.in0"], []
+    last = "h1.out0"
+    for i in range(n):
+        nodes += [f"a{i} = X(0 -> 1, literal 2)", f"b{i} = F(literal 2)", f"c{i} = F(literal 2)"]
+        nodes += [f"z{i} = Z(1 -> 2, literal 2)", f"x{i} = X(2 -> 1, literal 2)"]
+        wires += [f"a{i}.out0 -- b{i}.in0", f"b{i}.out0 -- z{i}.in0", f"z{i}.out0 -- c{i}.in0"]
+        wires += [f"{last} -- x{i}.in0", f"z{i}.out1 -- x{i}.in1"]
+        ends.append(f"c{i}.out0")
+        last = f"x{i}.out0"
+    outs = f"outputs {', '.join([*ends, last])}"
+    text = "; ".join([*nodes, f"wire {', '.join(wires)}", outs, "scalar -1/sqrt(2)"])
+    right = [f"p{i} = X(0 -> 1, literal 2) phase {{k: -k/2}}" for i in range(n)]
+    right += ["y = Z(0 -> 1, literal 2) phase {k: k/2}", f"scalar 1/sqrt(2)^{n + 1}"]
+    left, other = parse_diagram(text), parse_diagram("; ".join(right))
+    return export_refutation(left, other, {})
+
+
+def _x_steps(monkeypatch: pytest.MonkeyPatch, work: int) -> str:
+    """:func:`_hidden_string` by X steps on every X box, at most ``work`` in one run."""
+    from archytaszx.semantics import lean_refute, lean_subst
+
+    plain = lean_subst._sym_plan
+
+    def wide(refuter: Any, net: Any, sigma: Any, *_: Any, **__: Any) -> Any:
+        return plain(refuter, net, sigma, False, True, xwide=True)
+
+    monkeypatch.setattr(lean_refute, "SYM_FIRST", 0)
+    monkeypatch.setattr(lean_subst, "_sym_plan", wide)
+    monkeypatch.setattr(lean_subst, "TREE_WORK", work)
+    monkeypatch.setattr(lean_subst, "TREE_STEP", 100)
+    return _hidden_string(3)
+
+
+def test_a_long_run_is_cut_into_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    whole = _x_steps(monkeypatch, 10**6)
+    assert whole.count("sym_prunA") == 1 and "sym_prunS" not in whole
+    assert "def N0run : List RSt := [.xa " in whole
+    source = _x_steps(monkeypatch, 1500)
+    assert source.count("sym_prunA") == 1 and source.count("sym_prunS") >= 1
+    assert "def N0run : List RSt := [.zz " in source
+
+
+@pytest.mark.slow
+@needs_lean
+def test_lean_checks_a_run_in_parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    passed, message = L.check(_x_steps(monkeypatch, 1500), str(tmp_path / "parts.lean"))
+    assert passed, message
