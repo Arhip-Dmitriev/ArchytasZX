@@ -82,8 +82,8 @@ def _in(node: NodeId, index: int = 0) -> PortRef:
 
 def _shift(d: Diagram, dim: Dim, sign: int) -> NodeId:
     """An X(1 -> 1) over ``dim`` with phase ``-sign k / dim``: the shift by ``sign``."""
-    turns = -sign * INDEX / dim.to_sympy()
-    return d.add_node(X_SPIDER, [dim], [dim], phase=PhaseVector(dim, rule=Phase(turns)))
+    rule = Phase(-sign * INDEX / dim.to_sympy()) if sign else None
+    return d.add_node(X_SPIDER, [dim], [dim], phase=PhaseVector(dim, rule=rule))
 
 
 def _carry_sides(p: sp.Expr) -> tuple[Diagram, Diagram]:
@@ -321,12 +321,14 @@ def _radix_dims(value: sp.Expr) -> tuple[Dim, Dim]:
     return Dim.symbol("d"), Dim.from_sympy(value)
 
 
-def _cooley_tukey_sides(value: sp.Expr, amount: int = 1) -> tuple[Diagram, Diagram]:
+def _cooley_tukey_sides(
+    value: sp.Expr, amount: int = 1, shifted: bool = True
+) -> tuple[Diagram, Diagram]:
     """Left: (top, low) of dims ``(s, t)`` bound by B(s, t), shifted by ``amount`` over ``s*t``,
     split by S(s, t). Right: F on top, a Z spider of phase ``amount k/(s t)`` with two pair
     legs, F^3; low through a Z spider, shifted by ``amount`` over ``t``, through a Z spider; pair
     phases ``x y/(s t)`` from the top spider to the low input spider and ``-x y/(s t)`` to the
-    low output spider."""
+    low output spider. Without ``shifted``, no phase and a wire for each shift."""
     from archytaszx.algebra.phase import INDEX2, PairPhase
     from archytaszx.diagram.generators import PAIR_PHASE
 
@@ -336,10 +338,12 @@ def _cooley_tukey_sides(value: sp.Expr, amount: int = 1) -> tuple[Diagram, Diagr
 
     left = Diagram()
     b = left.add_node(DIM_BINDER, [top, low], [reg])
-    x = _shift(left, reg, amount)
+    end = b
+    if shifted:
+        end = _shift(left, reg, amount)
+        left.add_wire(_out(b), _in(end))
     s = left.add_node(DIM_SPLITTER, [reg], [top, low])
-    left.add_wire(_out(b), _in(x))
-    left.add_wire(_out(x), _in(s))
+    left.add_wire(_out(end), _in(s))
     left.set_boundary_inputs([_in(b, 0), _in(b, 1)])
     left.set_boundary_outputs([_out(s, 0), _out(s, 1)])
 
@@ -349,11 +353,14 @@ def _cooley_tukey_sides(value: sp.Expr, amount: int = 1) -> tuple[Diagram, Diagr
         Z_SPIDER,
         [top],
         [top, top, top],
-        phase=PhaseVector(top, rule=Phase(amount * INDEX / whole)),
+        phase=PhaseVector(top, rule=Phase(amount * INDEX / whole)) if amount else None,
     )
     f1, f2, f3 = (right.add_node(FOURIER_BOX, [top], [top]) for _ in range(3))
     zi = right.add_node(Z_SPIDER, [low, low], [low])
-    lx = _shift(right, low, amount)
+    end = zi
+    if shifted:
+        end = _shift(right, low, amount)
+        right.add_wire(_out(zi), _in(end))
     zo = right.add_node(Z_SPIDER, [low, low], [low])
     p0, p1 = (
         right.add_node(
@@ -373,8 +380,7 @@ def _cooley_tukey_sides(value: sp.Expr, amount: int = 1) -> tuple[Diagram, Diagr
         (p0, 0, zi, 1),
         (m, 2, p1, 0),
         (p1, 0, zo, 1),
-        (zi, 0, lx, 0),
-        (lx, 0, zo, 0),
+        (end, 0, zo, 0),
     ):
         right.add_wire(_out(a, i), _in(z, j))
     right.set_boundary_inputs([_in(f), _in(zi)])
@@ -461,6 +467,235 @@ COOLEY_TUKEY_2 = Lemma(
     build=lambda value: _cooley_tukey_sides(value, 2),
     prove=_prove_two_shift,
     values=_cooley_tukey_values,
+    proves_instances=True,
+)
+
+
+def _binder_values(
+    diagram: Diagram, path: Sequence[object], flipped: bool = False
+) -> list[sp.Expr]:
+    """``(s, t)`` per binder B(s, t) of ``diagram`` (B(t, s) when ``flipped``) followed on its
+    output by single-output nodes of the generator types ``path``."""
+    partners = _partners(diagram)
+    found: list[sp.Expr] = []
+    for node_id, node in sorted(diagram.nodes.items()):
+        if node.generator_type is not DIM_BINDER:
+            continue
+        at: NodeId | None = node_id
+        for kind in path:
+            nxt = None if at is None else partners.get(_out(at))
+            at = nxt.node_id if nxt is not None else None
+            if at is None or diagram.nodes[at].generator_type is not kind:
+                at = None
+                break
+        if at is None:
+            continue
+        dims = [port.dim.to_sympy() for port in node.inputs]
+        value = sp.Tuple(*(reversed(dims) if flipped else dims))
+        if value not in found:
+            found.append(value)
+    return found
+
+
+def _contracted(left: Diagram, right: Diagram, _symbol: str) -> object:
+    """``left = right`` by :func:`~archytaszx.semantics.kernel.contraction`."""
+    from archytaszx.semantics import kernel
+
+    return kernel.contraction(left, right)
+
+
+def _shift_amount(phase: PhaseVector | None, whole: sp.Expr) -> int | None:
+    """The integer ``a`` of an X spider's phase ``-a k/whole``, else None."""
+    if phase is None:
+        return None
+    if phase.is_weighted or phase.entries():
+        return None
+    if phase.rule is None:
+        return 0
+    amount = sp.simplify(-phase.rule.to_sympy_turns() * whole / INDEX)
+    return int(amount) if amount.is_Integer else None
+
+
+def _shift_sides(value: sp.Expr) -> tuple[Diagram, Diagram]:
+    """:func:`_cooley_tukey_sides` at a value ``(s, t, amount)``, or at ``t`` and amount 3."""
+    if isinstance(value, sp.Tuple):
+        return _cooley_tukey_sides(sp.Tuple(value[0], value[1]), int(value[2]))
+    return _cooley_tukey_sides(value, 3)
+
+
+def _shift_values(diagram: Diagram) -> list[sp.Expr]:
+    """``(s, t, a)`` per binder B(s, t) of ``diagram`` feeding a shift by an integer ``a``, not
+    1 or 2, over ``s*t``."""
+    partners = _partners(diagram)
+    found: list[sp.Expr] = []
+    for node_id, node in sorted(diagram.nodes.items()):
+        if node.generator_type is not DIM_BINDER:
+            continue
+        nxt = partners.get(_out(node_id))
+        if nxt is None or diagram.nodes[nxt.node_id].generator_type is not X_SPIDER:
+            continue
+        amount = _shift_amount(diagram.nodes[nxt.node_id].phase, node.outputs[0].dim.to_sympy())
+        if amount is None or amount in (1, 2):
+            continue
+        value = sp.Tuple(*(port.dim.to_sympy() for port in node.inputs), sp.Integer(amount))
+        if value not in found:
+            found.append(value)
+    return found
+
+
+COOLEY_TUKEY_N = Lemma(
+    name="cooley_tukey_n",
+    symbol="t",
+    statement=(
+        "the shift by a fixed integer a over s*t, with the top s register and the low t register "
+        "bound by B(s, t), is the low register shifted by a over t, its input and output values "
+        "read into pair phases x y/(s t) and -x y/(s t) against the Fourier side of the top "
+        "register, which carries phase a k/(s t)"
+    ),
+    build=_shift_sides,
+    prove=_contracted,
+    values=_shift_values,
+    proves_instances=True,
+)
+
+
+def _fourier_radix_sides(value: sp.Expr) -> tuple[Diagram, Diagram]:
+    """Left: (top, low) of dims ``(s, t)`` bound by B(s, t), F over ``s*t``, split by S(t, s),
+    the s output first. Right: F on top into a Z copy, its first leg out, its second through a
+    pair phase ``x y/(s t)`` onto a Z spider on low, then F over ``t``."""
+    from archytaszx.algebra.phase import INDEX2, PairPhase
+    from archytaszx.diagram.generators import PAIR_PHASE
+
+    top, low = _radix_dims(value)
+    reg = Dim.from_sympy(top.to_sympy() * low.to_sympy())
+
+    left = Diagram()
+    b = left.add_node(DIM_BINDER, [top, low], [reg])
+    f = left.add_node(FOURIER_BOX, [reg], [reg])
+    s = left.add_node(DIM_SPLITTER, [reg], [low, top])
+    left.add_wire(_out(b), _in(f))
+    left.add_wire(_out(f), _in(s))
+    left.set_boundary_inputs([_in(b, 0), _in(b, 1)])
+    left.set_boundary_outputs([_out(s, 1), _out(s, 0)])
+
+    right = Diagram()
+    ft = right.add_node(FOURIER_BOX, [top], [top])
+    hub = right.add_node(Z_SPIDER, [top], [top, top])
+    turns = Phase(INDEX * INDEX2 / reg.to_sympy())
+    pair = right.add_node(PAIR_PHASE, [top], [low], phase=PairPhase(low, top, turns))
+    zi = right.add_node(Z_SPIDER, [low, low], [low])
+    fl = right.add_node(FOURIER_BOX, [low], [low])
+    right.add_wire(_out(ft), _in(hub))
+    right.add_wire(_out(hub, 1), _in(pair))
+    right.add_wire(_out(pair), _in(zi, 1))
+    right.add_wire(_out(zi), _in(fl))
+    right.set_boundary_inputs([_in(ft), _in(zi)])
+    right.set_boundary_outputs([_out(hub), _out(fl)])
+    return left, right
+
+
+FOURIER_RADIX = Lemma(
+    name="fourier_radix",
+    symbol="t",
+    statement=(
+        "F over s*t between B(s, t) and S(t, s) is F over s on the top input, whose value is the "
+        "low output and is read into a pair phase x y/(s t) against the low input, and F over t "
+        "on the low input, whose value is the top output"
+    ),
+    build=_fourier_radix_sides,
+    prove=_contracted,
+    values=lambda diagram: _binder_values(diagram, (FOURIER_BOX, DIM_SPLITTER)),
+    proves_instances=True,
+)
+
+
+def _inverse_radix_sides(value: sp.Expr) -> tuple[Diagram, Diagram]:
+    """Left: (low, top) of dims ``(s, t)`` bound by B(t, s), three F over ``s*t``, split by
+    S(s, t). Right: the s input into a Z copy, its first leg through three F, its second through
+    a pair phase ``-x y/(s t)`` onto a Z spider after three F over ``t`` on the t input."""
+    from archytaszx.algebra.phase import INDEX2, PairPhase
+    from archytaszx.diagram.generators import PAIR_PHASE
+
+    top, low = _radix_dims(value)
+    reg = Dim.from_sympy(top.to_sympy() * low.to_sympy())
+
+    def cube(d: Diagram, start: PortRef | None, dim: Dim) -> tuple[NodeId, NodeId]:
+        nodes = [d.add_node(FOURIER_BOX, [dim], [dim]) for _ in range(3)]
+        if start is not None:
+            d.add_wire(start, _in(nodes[0]))
+        for a, z in pairwise(nodes):
+            d.add_wire(_out(a), _in(z))
+        return nodes[0], nodes[-1]
+
+    left = Diagram()
+    b = left.add_node(DIM_BINDER, [low, top], [reg])
+    _first, last = cube(left, _out(b), reg)
+    s = left.add_node(DIM_SPLITTER, [reg], [top, low])
+    left.add_wire(_out(last), _in(s))
+    left.set_boundary_inputs([_in(b, 1), _in(b, 0)])
+    left.set_boundary_outputs([_out(s, 0), _out(s, 1)])
+
+    right = Diagram()
+    hub = right.add_node(Z_SPIDER, [top], [top, top])
+    _first, ft = cube(right, _out(hub, 0), top)
+    turns = Phase(-INDEX * INDEX2 / reg.to_sympy())
+    pair = right.add_node(PAIR_PHASE, [top], [low], phase=PairPhase(low, top, turns))
+    first, fl = cube(right, None, low)
+    zo = right.add_node(Z_SPIDER, [low, low], [low])
+    right.add_wire(_out(hub, 1), _in(pair))
+    right.add_wire(_out(fl), _in(zo, 0))
+    right.add_wire(_out(pair), _in(zo, 1))
+    right.set_boundary_inputs([_in(hub), _in(first)])
+    right.set_boundary_outputs([_out(ft), _out(zo)])
+    return left, right
+
+
+INVERSE_RADIX = Lemma(
+    name="inverse_radix",
+    symbol="t",
+    statement=(
+        "F^3 over s*t between B(t, s) and S(s, t) is F^3 over s on the low input, whose value is "
+        "read into a pair phase -x y/(s t) against the low output, and F^3 over t on the top input"
+    ),
+    build=_inverse_radix_sides,
+    prove=_contracted,
+    values=lambda diagram: _binder_values(
+        diagram, (FOURIER_BOX, FOURIER_BOX, FOURIER_BOX, DIM_SPLITTER), flipped=True
+    ),
+    proves_instances=True,
+)
+
+RADIX_PASS = Lemma(
+    name="radix_pass",
+    symbol="t",
+    statement=(
+        "B(s, t) then S(s, t) is, on the top wire, F, a Z spider and F^3, and on the low wire two "
+        "Z spiders taking pair phases x y/(s t) and -x y/(s t) from the top Z spider"
+    ),
+    build=lambda value: _cooley_tukey_sides(value, 0, shifted=False),
+    prove=_contracted,
+    values=lambda diagram: _binder_values(diagram, (DIM_SPLITTER,)),
+    proves_instances=True,
+)
+
+
+def _pair_wires_sides(value: sp.Expr) -> tuple[Diagram, Diagram]:
+    """Left: B(s, t) then S(s, t). Right: a Z(1 -> 1) on each wire."""
+    left, _right = _cooley_tukey_sides(value, 0, shifted=False)
+    right = Diagram()
+    ends = [right.add_node(Z_SPIDER, [dim], [dim]) for dim in _radix_dims(value)]
+    right.set_boundary_inputs([_in(z) for z in ends])
+    right.set_boundary_outputs([_out(z) for z in ends])
+    return left, right
+
+
+PAIR_WIRES = Lemma(
+    name="pair_wires",
+    symbol="t",
+    statement="B(s, t) then S(s, t) is the identity on both wires",
+    build=_pair_wires_sides,
+    prove=_contracted,
+    values=lambda diagram: _binder_values(diagram, (DIM_SPLITTER,)),
     proves_instances=True,
 )
 
@@ -646,6 +881,108 @@ TOP_SPLIT = Lemma(
     values=_radix_values,
 )
 
+_LOW_SPLIT_LEFT = """
+dim d
+count p
+s = S(d, d^(j + 1))
+s0 = S(d, literal 1)
+e = Z(1 -> 0, literal 1)
+wire s.out1 -- s0.in0, s0.out1 -- e.in0
+repeat p as U index j: s
+chain U: s.in0 -> s.out1
+inputs s.in0
+outputs s0.out0, s.out0
+"""
+
+_LOW_SPLIT_RIGHT = """
+dim d
+count p
+low = S(d^p, d)
+s = S(d, d^j)
+e = Z(1 -> 0, literal 1)
+wire low.out0 -- s.in0, s.out1 -- e.in0
+repeat p as U index j: s
+chain U: s.in0 -> s.out1
+inputs low.in0
+outputs low.out1, s.out0
+"""
+
+LOW_SPLIT = Lemma(
+    name="low_split",
+    symbol="p",
+    statement=(
+        "a d^(p + 1) register split into p digits by an S(d, d^(j + 1)) chain and the low digit "
+        "by S(d, 1) is the low digit split off by S(d^p, d), the rest by an S(d, d^j) chain"
+    ),
+    build=lambda p: _dsl_sides(_LOW_SPLIT_LEFT, _LOW_SPLIT_RIGHT, p),
+    prove=lambda left, right, index: induct_by_insertion(left, right, index),
+    values=_radix_values,
+)
+
+_LOW_BIND_LEFT = """
+dim d
+count p
+h = Z(0 -> 1, literal 1)
+b0 = B(d, literal 1)
+b = B(d, d^(j + 1))
+wire h.out0 -- b0.in1, b0.out0 -- b.in1
+repeat p as V index j: b
+chain V: b.out0 -> b.in1
+inputs b0.in0, b.in0
+outputs b.out0
+"""
+
+_LOW_BIND_RIGHT = """
+dim d
+count p
+h = Z(0 -> 1, literal 1)
+b = B(d, d^j)
+low = B(d^p, d)
+wire h.out0 -- b.in1, b.out0 -- low.in0
+repeat p as V index j: b
+chain V: b.out0 -> b.in1
+inputs low.in1, b.in0
+outputs low.out0
+"""
+
+LOW_BIND = Lemma(
+    name="low_bind",
+    symbol="p",
+    statement=(
+        "a low digit bound by B(d, 1), then p digits by a B(d, d^(j + 1)) chain, is the p digits "
+        "bound by a B(d, d^j) chain over the low digit by B(d^p, d)"
+    ),
+    build=lambda p: _dsl_sides(_LOW_BIND_LEFT, _LOW_BIND_RIGHT, p),
+    prove=lambda left, right, index: induct_by_insertion(left, right, index),
+    values=_radix_values,
+)
+
+_BOUND_DIGITS = """
+count {n}
+h = Z(0 -> 1, literal 1)
+b = B({d}^j, {d})
+s = S({d}^j, {d})
+e = Z(1 -> 0, literal 1)
+wire h.out0 -- b.in0, b.out0 -- s.in0, s.out0 -- e.in0
+repeat {n} as V index j: b
+chain V: b.out0 -> b.in0
+repeat {n} as U index j: s
+chain U: s.in0 -> s.out0
+inputs b.in1
+outputs s.out1
+"""
+
+
+def bound_digits(dim: Dim, index: str) -> Diagram:
+    """``index`` digits over ``dim`` bound by a B(dim^j, dim) chain, digit 0 the top one, and
+    split again by an S(dim^j, dim) chain."""
+    from archytaszx.repl.parser import parse_dsl
+
+    value = dim.to_sympy()
+    token = f"literal {value}" if value.is_Integer else str(value)
+    return parse_dsl(_BOUND_DIGITS.format(n=index, d=token))
+
+
 _RADIX_ADD_LEFT = """
 dim d
 count p
@@ -727,6 +1064,11 @@ LIBRARY: tuple[Lemma, ...] = (
     TOP_SPLIT,
     RADIX_ADD,
     ROW_SPLIT_UP,
+    COOLEY_TUKEY_N,
+    FOURIER_RADIX,
+    LOW_SPLIT,
+    INVERSE_RADIX,
+    LOW_BIND,
 )
 
 _SPLIT_BIND_LEFT = """
@@ -765,9 +1107,206 @@ SPLIT_BIND = Lemma(
 INSERTIONS: tuple[Lemma, ...] = (SPLIT_BIND,)
 
 
+_QFT_LEFT = """
+dim d
+count p
+a = Z(2 -> 1, d)
+f = F(d)
+c = Z(1 -> 2, d)
+w = Zp(1 -> 1, d) phase{x, y: d^(j - m - 1)*x*y}
+wire a.out0 -- f.in0, f.out0 -- c.in0, c.out1 -- w.in0, w.out0 -- a.in1
+repeat p as C index j: a, f, c
+pairs P of C index m: w
+left P: c.out1
+right P: a.in1
+inputs a.in0
+outputs c.out0
+"""
+
+_QFT_RIGHT = """
+dim d
+count p
+h = Z(0 -> 1, literal 1)
+b = B(d^j, d)
+f = F(d^p)
+t = S(d, d^j)
+e = Z(1 -> 0, literal 1)
+wire h.out0 -- b.in0, b.out0 -- f.in0, f.out0 -- t.in0, t.out1 -- e.in0
+repeat p as V index j: b
+chain V: b.out0 -> b.in0
+repeat p as U index j: t
+chain U: t.in0 -> t.out1
+inputs b.in1
+outputs t.out0
+"""
+
+_INVERSE_QFT_LEFT = """
+dim d
+count p
+c = Z(1 -> 2, d)
+f0 = F(d)
+f1 = F(d)
+f2 = F(d)
+a = Z(2 -> 1, d)
+w = Zp(1 -> 1, d) phase{x, y: -d^(j - m - 1)*x*y}
+wire c.out0 -- f0.in0, f0.out0 -- f1.in0, f1.out0 -- f2.in0, f2.out0 -- a.in0
+wire c.out1 -- w.in0, w.out0 -- a.in1
+repeat p as C index j: c, f0, f1, f2, a
+pairs P of C index m: w
+left P: c.out1
+right P: a.in1
+inputs c.in0
+outputs a.out0
+"""
+
+_INVERSE_QFT_RIGHT = """
+dim d
+count p
+h = Z(0 -> 1, literal 1)
+b = B(d, d^j)
+f0 = F(d^p)
+f1 = F(d^p)
+f2 = F(d^p)
+t = S(d^j, d)
+e = Z(1 -> 0, literal 1)
+wire h.out0 -- b.in1, b.out0 -- f0.in0, f0.out0 -- f1.in0, f1.out0 -- f2.in0
+wire f2.out0 -- t.in0, t.out0 -- e.in0
+repeat p as V index j: b
+chain V: b.out0 -> b.in1
+repeat p as U index j: t
+chain U: t.in0 -> t.out0
+inputs b.in0
+outputs t.out1
+"""
+
+_LOW_SPLIT_BIND_LEFT = """
+dim d
+count p
+s = S(d, d^j)
+e = Z(1 -> 0, literal 1)
+h = Z(0 -> 1, literal 1)
+b = B(d, d^j)
+wire s.out1 -- e.in0, h.out0 -- b.in1, s.out0 -- b.in0
+repeat p as U index j: s
+chain U: s.in0 -> s.out1
+repeat p as V index j: b
+chain V: b.out0 -> b.in1
+align V with U
+inputs s.in0
+outputs b.out0
+"""
+
+_LOW_SPLIT_BIND_RIGHT = """
+dim d
+count p
+z = Z(1 -> 1, d^p)
+inputs z.in0
+outputs z.out0
+"""
+
+
+def _pair_counts(diagram: Diagram) -> list[sp.Expr]:
+    """The symbolic multiplicities of the boxes of ``diagram`` that a pair box is over."""
+    owners = {box.pair_of for box in diagram.bang_boxes.values() if box.pair_of is not None}
+    found: list[sp.Expr] = []
+    for owner in sorted(owners):
+        value = diagram.bang_boxes[owner].multiplicity.to_sympy()
+        if value.is_Symbol and value not in found:
+            found.append(value)
+    return found
+
+
+def _windowed(left: Diagram, right: Diagram, index: str) -> object:
+    """``left = right`` by :func:`~archytaszx.semantics.radix_window._window_induction` on
+    ``right``, reversed."""
+    from archytaszx.semantics import kernel
+    from archytaszx.semantics.radix_window import _window_induction
+
+    return kernel.symm(_window_induction(right, left, index, "k"))
+
+
+QFT_FOURIER = Lemma(
+    name="qft_fourier",
+    symbol="p",
+    statement=(
+        "F on wire j, then the pair phases x_m y_j/d^(m - j + 1) for m > j, over p wires, is F "
+        "over d^p with wire 0 the top digit of its input and the low digit of its output"
+    ),
+    build=lambda p: _dsl_sides(_QFT_LEFT, _QFT_RIGHT, p),
+    prove=_windowed,
+    values=_pair_counts,
+)
+
+INVERSE_QFT_FOURIER = Lemma(
+    name="inverse_qft_fourier",
+    symbol="p",
+    statement=(
+        "the pair phases -x_m y_j/d^(m - j + 1) for m > j, then F^3 on wire j, over p wires, is "
+        "F^3 over d^p with wire 0 the low digit of its input and the top digit of its output"
+    ),
+    build=lambda p: _dsl_sides(_INVERSE_QFT_LEFT, _INVERSE_QFT_RIGHT, p),
+    prove=_windowed,
+    values=_pair_counts,
+)
+
+LOW_SPLIT_BIND = Lemma(
+    name="low_split_bind",
+    symbol="p",
+    statement=(
+        "a d^p register split by an S(d, d^j) chain, low digit first, and bound back by an "
+        "aligned B(d, d^j) chain is the identity"
+    ),
+    build=lambda p: _dsl_sides(_LOW_SPLIT_BIND_LEFT, _LOW_SPLIT_BIND_RIGHT, p),
+    values=_radix_values,
+)
+
+
+def _fourier_values(diagram: Diagram) -> list[sp.Expr]:
+    """The dimensions of the F boxes of ``diagram`` followed by three more."""
+    partners = _partners(diagram)
+    found: list[sp.Expr] = []
+    for node_id, node in sorted(diagram.nodes.items()):
+        at: PortRef | None = _in(node_id)
+        for _ in range(4):
+            if at is None or diagram.nodes[at.node_id].generator_type is not FOURIER_BOX:
+                break
+            at = partners.get(_out(at.node_id))
+        else:
+            value = node.inputs[0].dim.to_sympy()
+            if value not in found:
+                found.append(value)
+    return found
+
+
+def _four_fourier_sides(value: sp.Expr) -> tuple[Diagram, Diagram]:
+    """Left: four F over dimension ``value`` in series. Right: a Z(1 -> 1)."""
+    theorem = cast("Theorem", _fourier_identity(Dim.from_sympy(value)))
+    return theorem.lhs, theorem.rhs
+
+
+FOUR_FOURIER = Lemma(
+    name="four_fourier",
+    symbol="d",
+    statement="four F over d in series are the identity",
+    build=_four_fourier_sides,
+    prove=lambda left, _right, _symbol: _fourier_identity(
+        next(iter(left.nodes.values())).inputs[0].dim
+    ),
+    values=_fourier_values,
+    proves_instances=True,
+)
+
+REGISTERS: tuple[Lemma, ...] = (
+    QFT_FOURIER,
+    INVERSE_QFT_FOURIER,
+    LOW_SPLIT_BIND,
+    FOUR_FOURIER,
+)
+
+
 def lemma(name: str) -> Lemma:
-    """The library, insertion or per-copy lemma called ``name``."""
-    for entry in (*LIBRARY, *INSERTIONS, *COPIES):
+    """The library, insertion, register or per-copy lemma called ``name``."""
+    for entry in (*LIBRARY, *INSERTIONS, *REGISTERS, *COPIES):
         if entry.name == name:
             return entry
     raise LemmaError(f"no lemma named {name!r}")

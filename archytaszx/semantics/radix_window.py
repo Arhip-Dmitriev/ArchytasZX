@@ -27,9 +27,10 @@ re-peel reaches the other successor.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import (
     BangBoxId,
     Diagram,
@@ -48,6 +49,9 @@ from archytaszx.semantics.induction import (
     find_cut_region,
     replace_cut_region,
 )
+
+if TYPE_CHECKING:
+    from archytaszx.semantics.lemmas import Lemma
 
 MAX_ROUNDS = 12
 
@@ -153,11 +157,12 @@ def _pair_splits(t: kernel.Theorem) -> Iterator[kernel.Theorem]:
                 yield kernel.trans(t, split)
 
 
-def _lemma_round(t: kernel.Theorem) -> kernel.Theorem | None:
-    """``t`` continued by the first library lemma rewrite of its right side, else None."""
+def _lemma_round(t: kernel.Theorem, extra: tuple[Lemma, ...] = ()) -> kernel.Theorem | None:
+    """``t`` continued by the first rewrite of its right side by a library lemma or one of
+    ``extra``, else None."""
     from archytaszx.semantics.lemmas import _PROVING, LIBRARY, LemmaError, rewrite
 
-    for entry in LIBRARY:
+    for entry in (*LIBRARY, *extra):
         if entry.name in _PROVING:
             continue
         try:
@@ -169,11 +174,31 @@ def _lemma_round(t: kernel.Theorem) -> kernel.Theorem | None:
     return None
 
 
+def _wires_joined(t: kernel.Theorem) -> kernel.Theorem:
+    """``t`` continued by removing unboxed identities off the boundary while any is left."""
+    while True:
+        d = t.rhs
+        slots = {r.node_id for r in (*d.boundary_inputs, *d.boundary_outputs)}
+        for match in IDENTITY_REMOVAL.pattern.find_matches(d):
+            step = apply(d, IDENTITY_REMOVAL, match).step
+            if any(_boxed(d, n) or n in slots for n in step.consumed_node_ids):
+                continue
+            t = kernel.trans(t, kernel.rule(d, step))
+            break
+        else:
+            return t
+
+
 def expose(
-    peeled: Diagram | None, first: kernel.Theorem, own_k: Diagram, k: str
+    peeled: Diagram | None,
+    first: kernel.Theorem,
+    own_k: Diagram,
+    k: str,
+    extra: tuple[Lemma, ...] = (),
 ) -> tuple[kernel.Theorem, CutRegion]:
     """``peeled = exposed`` and the cut region of ``exposed`` reading as ``own_k``, from the
-    first-copy peel ``first`` (``first.rhs`` is ``peeled``) by lemma rounds and pair splits."""
+    first-copy peel ``first`` (``first.rhs`` is ``peeled``) by lemma rounds (the library's and
+    ``extra``) and pair splits, unboxed identities removed when no lemma applies."""
     t = kernel.symm(first)
     if peeled is not None and not kernel._same(t.lhs, peeled):
         raise RadixWindowError("the re-peel does not end at the peeled successor")
@@ -183,9 +208,13 @@ def expose(
             cut = find_cut_region(t.rhs, core, own_k) if core else None
             if cut is not None:
                 return t, cut
-        nxt = _lemma_round(t)
+        nxt = _lemma_round(t, extra)
         if nxt is None:
-            nxt = next((r for s in _pair_splits(t) if (r := _lemma_round(s)) is not None), None)
+            splits = (_lemma_round(s, extra) for s in _pair_splits(t))
+            nxt = next((r for r in splits if r is not None), None)
+        if nxt is None and extra:
+            joined = _wires_joined(t)
+            nxt = None if joined is t else joined
         if nxt is None:
             raise RadixWindowError("no library lemma applies and the core is not the hypothesis")
         t = nxt
@@ -374,11 +403,12 @@ def step(
     other_peeled: Diagram | None,
     other_k: Diagram,
     k: str,
+    extra: tuple[Lemma, ...] = (),
 ) -> tuple[kernel.Theorem, CutRegion, kernel.Theorem]:
-    """The exposing theorem, its cut region and the step theorem of the radix window; a peeled
-    successor given as None is not checked."""
+    """The exposing theorem, its cut region and the step theorem of the radix window, with the
+    lemmas ``extra`` after the library's; a peeled successor given as None is not checked."""
     try:
-        exposing, cut = expose(own_peeled, _first_peels(own_source, k), own_k, k)
+        exposing, cut = expose(own_peeled, _first_peels(own_source, k), own_k, k, extra)
         replaced = replace_cut_region(exposing.rhs, cut, own_k, other_k)
         return exposing, cut, close(replaced, other_source, other_peeled, k)
     except (kernel.KernelError, InductionDomainError) as exc:
@@ -490,3 +520,136 @@ def regrouped_induction(left: Diagram, right: Diagram, index: str, k: str) -> ke
         except (RadixWindowError, kernel.KernelError, InductionDomainError) as exc:
             reasons.append(f"side {own_at}: {exc}")
     raise RadixWindowError("; ".join(reasons))
+
+
+def _window_induction(
+    own: Diagram, other: Diagram, index: str, k: str, extra: tuple[Lemma, ...] = ()
+) -> kernel.Theorem:
+    """``own = other`` by the kernel's induction over ``index`` with the exposed side of
+    :func:`step` on ``own``; the base by :func:`~archytaszx.semantics.kernel.contraction`."""
+    from archytaszx.semantics.prove import (
+        InductionSide,
+        induction_base,
+        induction_hypothesis,
+        induction_renamed,
+        induction_successor,
+    )
+
+    exposing, cut, st = step(
+        induction_renamed(own, index, k),
+        induction_successor(own, index, k),
+        induction_hypothesis(own, index, k),
+        induction_renamed(other, index, k),
+        induction_successor(other, index, k),
+        induction_hypothesis(other, index, k),
+        k,
+        extra,
+    )
+    base = kernel.contraction(induction_base(own, index), induction_base(other, index))
+    return kernel.induction(
+        own, other, index, k, base, InductionSide.START, exposing, cut.region, st, cut=cut
+    )
+
+
+def _digit_wires(d: Diagram) -> tuple[Dim, str] | None:
+    """The dimension and multiplicity symbol of ``d`` when it is one plain box holding one
+    phaseless Z(1 -> 1) with both slots, else None."""
+    if len(d.nodes) != 1 or len(d.bang_boxes) != 1 or d.scalar != Scalar.one():
+        return None
+    (node,), (box,) = d.nodes.values(), d.bang_boxes.values()
+    mult = box.multiplicity.to_sympy()
+    if node.generator_type.name != "Z" or node.phase is not None or not mult.is_Symbol:
+        return None
+    if len(node.inputs) != 1 or len(node.outputs) != 1:
+        return None
+    return node.inputs[0].dim, str(mult.name)
+
+
+def _onto_wires(
+    own: Diagram, wires: Diagram, index: str, k: str, extra: tuple[Lemma, ...]
+) -> kernel.Theorem:
+    """:func:`_window_induction` onto ``wires`` with its box given a copy index, then onto
+    ``wires`` as it is."""
+    from archytaszx.semantics.decide import EqualityVerdict, decide_general
+
+    (box_id,) = wires.bang_boxes
+    if wires.bang_boxes[box_id].index is not None:
+        return _window_induction(own, wires, index, k, extra)
+    named = wires.copy()
+    named.set_bang_box_extension(box_id, index="j" if index != "j" else "j1")
+    decision = decide_general(named, wires, samples=[], value_check=False)
+    if decision.verdict is not EqualityVerdict.EQUAL:
+        raise RadixWindowError("the indexed wires are not shown equal to the wires")
+    return kernel.trans(
+        _window_induction(own, named, index, k, extra),
+        kernel.from_decision(decision, named, wires),
+    )
+
+
+def digits_induction(left: Diagram, right: Diagram, index: str, k: str) -> kernel.Theorem:
+    """``left = right`` for two sides that are digits passed through a register: a side with a
+    chain box against ``index`` wires by :data:`~archytaszx.semantics.lemmas.PAIR_WIRES`,
+    against any other side by :data:`~archytaszx.semantics.lemmas.RADIX_PASS`, and wires against
+    a side with no chain box through
+    :func:`~archytaszx.semantics.lemmas.bound_digits`; each in :func:`_window_induction`."""
+    from archytaszx.semantics.lemmas import PAIR_WIRES, RADIX_PASS, bound_digits
+
+    reasons = ["no side is a register or a box of wires"]
+    for own, other in ((left, right), (right, left)):
+        wires = _digit_wires(other)
+        chained = any(box.links for box in own.bang_boxes.values())
+        try:
+            if wires is not None and wires[1] == index:
+                if chained:
+                    t = _onto_wires(own, other, index, k, (PAIR_WIRES,))
+                else:
+                    register = bound_digits(wires[0], index)
+                    crossed = _window_induction(register, own, index, k, (RADIX_PASS,))
+                    straight = _onto_wires(register, other, index, k, (PAIR_WIRES,))
+                    t = kernel.trans(kernel.symm(crossed), straight)
+            elif chained:
+                t = _window_induction(own, other, index, k, (RADIX_PASS,))
+            else:
+                continue
+            return t if own is left else kernel.symm(t)
+        except (RadixWindowError, kernel.KernelError, InductionDomainError) as exc:
+            reasons.append(str(exc))
+    raise RadixWindowError("; ".join(reasons))
+
+
+def _register_form(d: Diagram) -> kernel.Theorem:
+    """``d = d'`` by the :data:`~archytaszx.semantics.lemmas.REGISTERS` lemmas while one
+    applies, at most ``MAX_ROUNDS`` times, unboxed identities removed after each."""
+    from archytaszx.semantics.lemmas import REGISTERS, LemmaError, rewrite
+
+    t = kernel.refl(d)
+    for _ in range(MAX_ROUNDS):
+        nxt: kernel.Theorem | None = None
+        for entry in REGISTERS:
+            try:
+                step = cast("kernel.Theorem | None", rewrite(t.rhs, entry))
+            except (LemmaError, kernel.KernelError, InductionDomainError):
+                continue
+            if step is not None:
+                nxt = _wires_joined(kernel.trans(t, step))
+                break
+        if nxt is None:
+            break
+        t = nxt
+    return t
+
+
+def register_rewrite(left: Diagram, right: Diagram, index: str, k: str) -> kernel.Theorem:
+    """``left = right`` when their register forms (:func:`_register_form`), one of them not the
+    side itself, are isomorphic or meet by :func:`digits_induction`."""
+    try:
+        a, b = _register_form(left), _register_form(right)
+        if a.rhs is left and b.rhs is right:
+            raise RadixWindowError("no register lemma applies")
+        try:
+            meet = kernel.iso(a.rhs, b.rhs)
+        except kernel.KernelError:
+            meet = digits_induction(a.rhs, b.rhs, index, k)
+        return kernel.trans(kernel.trans(a, meet), kernel.symm(b))
+    except (kernel.KernelError, InductionDomainError) as exc:
+        raise RadixWindowError(str(exc)) from exc

@@ -3469,7 +3469,9 @@ def _decide_by_induction(
 def _regrouped_induction(
     left: Diagram, right: Diagram
 ) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | None:
-    """An EQUAL carrying :func:`~archytaszx.semantics.radix_window.regrouped_induction`'s
+    """An EQUAL carrying :func:`~archytaszx.semantics.radix_window.digits_induction`'s,
+    :func:`~archytaszx.semantics.radix_window.register_rewrite`'s or
+    :func:`~archytaszx.semantics.radix_window.regrouped_induction`'s
     kernel theorem over the one free multiplicity; None when it does not settle."""
     from archytaszx.semantics import radix_window
 
@@ -3479,6 +3481,19 @@ def _regrouped_induction(
     (index,) = mults
     k = "k" if index != "k" else "k1"
     errors: tuple[type[Exception], ...] = (radix_window.RadixWindowError, *_INDUCTION_ERRORS)
+    for route, how in (
+        (radix_window.digits_induction, "digits passed through one register"),
+        (radix_window.register_rewrite, "digit circuits read as maps of one register"),
+    ):
+        with _trace.span("decide.induction.digits"):
+            try:
+                proof = route(left, right, index, k)
+            except errors:
+                continue
+        how += f"; induction over {index} by the radix window; holds for {index} >= 0; "
+        how += "kernel proof built"
+        evidence: dict[str, object] = {"induction_proof": proof, "assumptions": proof.assumptions}
+        return EqualityVerdict.EQUAL, DecisionMethod.INDUCTION, how, evidence
     with _trace.span("decide.induction.regrouped"):
         try:
             theorem = radix_window.regrouped_induction(left, right, index, k)
