@@ -395,8 +395,7 @@ def _through(
         return None
     names = frozenset[str]().union(*map(names_of, out)) if out else frozenset[str]()
     extra = set(f.ports[port].names) - set(f.boxes[home].range.names)
-    constant = not whole and not names and bool(f.boxes[home].range.vars)
-    return None if names & extra or constant else out
+    return None if names & extra else out
 
 
 def _copy_places(a: Diagram, b: Diagram) -> Iterator[tuple[Range, tuple[Places, Places]]]:
@@ -414,17 +413,36 @@ def _copy_places(a: Diagram, b: Diagram) -> Iterator[tuple[Range, tuple[Places, 
         if mine.keys() != set(f.homes):
             continue
         other: dict[int, tuple[Term, ...]] = {}
-        for whole, (x, y) in itertools.product((True, False), items):
-            home = g.homes[int(y.ends[0][0].node_id)]
-            assert home is not None
-            if home in other:
-                continue
-            found = _through(g, y, 0, _place(f, mine, x.ends[0]), whole)
-            if found is not None:
-                other[home] = found
-                _spread(g, other)
+        while (found := _best_place(f, g, mine, other, items)) is not None:
+            other[found[0]] = found[1]
+            _spread(g, other)
         if other.keys() == set(g.homes):
             yield rng, (mine, other)
+
+
+def _best_place(
+    f: Family,
+    g: Family,
+    mine: Places,
+    other: Places,
+    items: Sequence[tuple[Wires[PortRef], Wires[PortRef]]],
+) -> tuple[int, tuple[Term, ...]] | None:
+    """A home box of ``g`` without a place and its place read off a boundary item: one that
+    meets every copy first, then the one that reads the most indices bare."""
+    found = []
+    for whole, (x, y) in itertools.product((True, False), items):
+        home = g.homes[int(y.ends[0][0].node_id)]
+        assert home is not None
+        if home in other:
+            continue
+        at = _through(g, y, 0, _place(f, mine, x.ends[0]), whole)
+        if at is not None:
+            bare = {t.name for t in at if not (isinstance(t, Word) and t.steps)}
+            found.append((whole, len(bare & set(g.boxes[home].range.names)), home, at))
+    if not found:
+        return None
+    best = max(found, key=lambda q: q[:2])
+    return best[2], best[3]
 
 
 def _bare(v: Term) -> Term:
