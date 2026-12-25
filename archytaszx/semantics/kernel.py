@@ -78,7 +78,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -88,14 +88,14 @@ from archytaszx.algebra.algebraic import NotAlgebraicError
 from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
-from archytaszx.diagram import family_moves
+from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.bangbox import BangBoxDomainError, free_mult_symbols, index_symbols
 from archytaszx.diagram.compare import isomorphic, isomorphism
 from archytaszx.diagram.general import GeneralDiagram, general_issues
 from archytaszx.diagram.generators import MIXED_ONLY
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
-from archytaszx.diagram.links import LinkError
-from archytaszx.diagram.ranges import RangeError, equal, num, show_cond, var
+from archytaszx.diagram.links import LinkError, Range
+from archytaszx.diagram.ranges import Cond, RangeError, equal, negated, num, show_cond, var
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
@@ -166,7 +166,8 @@ class Inference:
     path_sum, peel, repeel, identity_slide, align_merge, power_split, box_split, chain_split,
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
     bounded_width, induction, induction_offset, induction_param, induction_offset_param,
-    phase_instance, subst or shift."""
+    phase_instance, subst, shift, or for general boxes relabel, tidy, removal, cut, parts, copies,
+    join_items, cases, no_values and without_boxes."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -763,6 +764,177 @@ def removal(
         raise KernelError("removal: the step is not about what the removals leave")
     data: dict[str, object] = {"count": count, "step": step, "least": least, "maps": maps}
     return Theorem(_TOKEN, a, b, Inference("removal", (*bases, rest), data=data))
+
+
+def _alike(name: str, a: Diagram, b: Diagram) -> Diagram:
+    """``b`` with the boundary items of ``a``; KernelError when a side is not well formed, the
+    items differ, or the scalars or parameters do."""
+    _valid(a, b)
+    if repr(a.scalar) != repr(b.scalar) or a.parameters or b.parameters:
+        raise KernelError(f"{name}: different scalars, or a parameter with a value")
+    return family_moves.aligned(a, b)
+
+
+def _expects(name: str, t: Theorem, a: Diagram, b: Diagram) -> None:
+    _of_moves(t, name)
+    if not (_same(t.lhs, a) and _same(t.rhs, b)):
+        raise KernelError(f"{name}: a premise is about other diagrams")
+
+
+Cuts: TypeAlias = Sequence[tuple[int, bool]]
+
+
+def opened(a: Diagram, b: Diagram, cuts_a: Cuts, cuts_b: Cuts) -> tuple[Diagram, Diagram]:
+    """``a`` and ``b`` with these links cut open, the same boundary items on both."""
+    with _moving("cut"):
+        _valid(a, b)
+        left = family_parts.cut_links(a, cuts_a)
+        return left, family_moves.aligned(left, family_parts.cut_links(b, cuts_b))
+
+
+@_trace.traced("kernel.cut")
+def cut(t: Theorem, a: Diagram, b: Diagram, cuts_a: Cuts, cuts_b: Cuts) -> Theorem:
+    """``a = b`` when ``t`` joins the :func:`opened` sides: the cut ends joined again in the
+    same pairs."""
+    _expects("cut", t, *opened(a, b, cuts_a, cuts_b))
+    data: dict[str, object] = {"cuts": (tuple(cuts_a), tuple(cuts_b))}
+    return Theorem(_TOKEN, a, b, Inference("cut", (t,), data=data))
+
+
+Pair: TypeAlias = tuple[Diagram, Diagram]
+
+
+def split_parts(
+    a: Diagram, b: Diagram, nodes_a: frozenset[int], nodes_b: frozenset[int]
+) -> tuple[Pair, Pair]:
+    """The pair of these nodes and the pair of the others, each part of ``a`` with the same
+    boundary items as that of ``b``; no link joins two parts."""
+    with _moving("parts"):
+        b = _alike("parts", a, b)
+        assert a.family is not None and b.family is not None
+        out = []
+        for inside in (True, False):
+            sides = []
+            for d, nodes in ((a, nodes_a), (b, nodes_b)):
+                assert d.family is not None
+                every = frozenset(range(len(d.family.nodes)))
+                sides.append(family_parts.part(d, nodes & every if inside else every - nodes))
+            (left, tags), (right, others) = sides
+            if tags != others:
+                raise KernelError("parts: the parts have different boundary items")
+            out.append((left, family_moves.aligned(left, right)))
+    return out[0], out[1]
+
+
+@_trace.traced("kernel.parts")
+def parts(
+    first: Theorem,
+    second: Theorem,
+    a: Diagram,
+    b: Diagram,
+    nodes_a: frozenset[int],
+    nodes_b: frozenset[int],
+) -> Theorem:
+    """``a = b`` from the two equations of :func:`split_parts`."""
+    one, two = split_parts(a, b, nodes_a, nodes_b)
+    _expects("parts", first, *one)
+    _expects("parts", second, *two)
+    data: dict[str, object] = {"nodes": (nodes_a, nodes_b)}
+    return Theorem(_TOKEN, a, b, Inference("parts", (first, second), data=data))
+
+
+def copy_pair(
+    a: Diagram,
+    b: Diagram,
+    index: Range,
+    places: tuple[family_parts.Places, family_parts.Places],
+    names: Sequence[str],
+) -> Pair:
+    """The nodes of each side at the place ``names`` of ``index``, their boundary slots at the
+    same places."""
+    with _moving("copies"):
+        b = _alike("copies", a, b)
+        if set(names) & (family_parts.names_in(a) | family_parts.names_in(b)):
+            raise KernelError("copies: the names of the copy are not fresh")
+        left, at = family_parts.one_copy(a, index, places[0], names)
+        right, there = family_parts.one_copy(b, index, places[1], names)
+        if at != there:
+            raise KernelError("copies: a boundary slot has two places")
+        return left, family_moves.aligned(left, right)
+
+
+@_trace.traced("kernel.copies")
+def each_copy(
+    t: Theorem,
+    a: Diagram,
+    b: Diagram,
+    index: Range,
+    places: tuple[family_parts.Places, family_parts.Places],
+    names: Sequence[str],
+) -> Theorem:
+    """``a = b`` when ``t`` is the :func:`copy_pair` equation for every tuple of ``index``: the
+    sides are products of the copies."""
+    _expects("copies", t, *copy_pair(a, b, index, places, names))
+    data: dict[str, object] = {"index": index, "places": places, "names": tuple(names)}
+    return Theorem(_TOKEN, a, b, Inference("copies", (t,), data=data))
+
+
+def joined_items(a: Diagram, b: Diagram, groups: Sequence[Sequence[int]]) -> Pair:
+    """Each group of boundary items as one, on both sides."""
+    with _moving("join_items"):
+        _valid(a, b)
+        b = family_moves.aligned(a, b)
+        left = family_parts.join_items(a, groups)
+        return left, family_moves.aligned(left, family_parts.join_items(b, groups))
+
+
+@_trace.traced("kernel.join_items")
+def join_items(t: Theorem, a: Diagram, b: Diagram, groups: Sequence[Sequence[int]]) -> Theorem:
+    """``a = b`` when ``t`` joins the :func:`joined_items`: for all counts exactly one item of a
+    group is there, the same one on both sides."""
+    _expects("join_items", t, *joined_items(a, b, groups))
+    data: dict[str, object] = {"groups": tuple(map(tuple, groups))}
+    return Theorem(_TOKEN, a, b, Inference("join_items", (t,), data=data))
+
+
+def two_cases(a: Diagram, b: Diagram, cond: Cond) -> tuple[Pair, Pair]:
+    """The sides where ``cond`` holds, and where it does not."""
+    yes, no = cond, negated(cond)
+    pairs = [tuple(family_parts.with_condition(d, c) for d in (a, b)) for c in (yes, no)]
+    return (pairs[0][0], pairs[0][1]), (pairs[1][0], pairs[1][1])
+
+
+@_trace.traced("kernel.cases")
+def cases(first: Theorem, second: Theorem, a: Diagram, b: Diagram, cond: Cond) -> Theorem:
+    """``a = b`` from the equations of :func:`two_cases`."""
+    with _moving("cases"):
+        _valid(a, b)
+        family_moves.aligned(a, b)
+        one, two = two_cases(a, b, cond)
+    _expects("cases", first, *one)
+    _expects("cases", second, *two)
+    return Theorem(_TOKEN, a, b, Inference("cases", (first, second), data={"cond": cond}))
+
+
+@_trace.traced("kernel.no_values")
+def no_values(a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` when the conditions on the counts exclude every value."""
+    with _moving("no_values"):
+        family_moves.aligned(a, b)
+        if a.family is None or a.family.may():
+            raise KernelError("no_values: the conditions allow a value")
+    return Theorem(_TOKEN, a, b, Inference("no_values"))
+
+
+@_trace.traced("kernel.without_boxes")
+def without_boxes(t: Theorem, a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` when no index is left and ``t`` joins the plain diagrams."""
+    with _moving("without_boxes"):
+        _valid(a, b)
+        family_moves.aligned(a, b)
+        pair = family_parts.plain_pair(a, b)
+    _expects("without_boxes", t, *pair)
+    return Theorem(_TOKEN, a, b, Inference("without_boxes", (t,)))
 
 
 @_trace.traced("kernel.rule")

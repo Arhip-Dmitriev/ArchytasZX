@@ -76,32 +76,26 @@ def joined(
     for wire in rest.wires:
         out.add_wire(placed(wire.a), placed(wire.b))
     items = blocks_of(diagram)
-    order = [
-        (s, i)
-        for s, w in enumerate(diagram.family.wires)
-        if w.kind != "link"
-        for i in range(len(w.ends))
-    ]
     slot = {
-        key: dict(zip(points(w.range, at), ports, strict=True))
-        for key, w, ports in zip(order, items, here, strict=True)
+        k: dict(zip(points(w.range, at), ports, strict=True))
+        for k, (w, ports) in enumerate(zip(items, here, strict=True))
     }
-    ends: dict[tuple[int, int], dict[object, PortRef]] = {key: {} for key in order}
-    for (what, s, i), block, ports in zip(found.tags, blocks_of(found.rest), there, strict=True):
+    ends: list[dict[object, PortRef]] = [{} for _ in items]
+    for (what, k), block, ports in zip(found.tags, blocks_of(found.rest), there, strict=True):
         for point, ref in zip(points(block.range, at), ports, strict=True):
             if what == "slot":
-                out.add_wire(slot[s, i][point], placed(ref))
+                out.add_wire(slot[k][point], placed(ref))
             else:
-                ends[s, i][point] = placed(ref)
+                ends[k][point] = placed(ref)
     for key, stays in found.kept.items():
-        for s, e, rng, terms in stays:
+        for k, rng, terms in stays:
             for point in points(rng, at):
                 values = {**at, **dict(zip(rng.names, point, strict=True))}
-                ends[s, e][tuple(term_value(t, values) for t in terms)] = slot[key][point]
+                ends[k][tuple(term_value(t, values) for t in terms)] = slot[key][point]
     sides: dict[str, list[PortRef]] = {"inputs": [], "outputs": []}
     big = {**at, count: at[count] + step}
-    for key, w in zip(order, items, strict=True):
-        sides[w.kind] += [ends[key][p] for p in points(w.range, big)]
+    for k, w in enumerate(items):
+        sides[w.kind] += [ends[k][p] for p in points(w.range, big)]
     out.set_boundary_inputs(sides["inputs"])
     out.set_boundary_outputs(sides["outputs"])
     return diagram.substitute(dict(big)), out

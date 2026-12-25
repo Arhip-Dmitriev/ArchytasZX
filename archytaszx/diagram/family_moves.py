@@ -76,6 +76,22 @@ class MoveError(Exception):
     """A condition of a move that does not hold, or is not shown."""
 
 
+class LostLink(MoveError):
+    """R1 fails for the link at position ``at`` among the wires."""
+
+    def __init__(self, at: int, text: str) -> None:
+        super().__init__(text)
+        self.at = at
+
+
+class NeedsSlot(MoveError):
+    """R2 fails for the node at position ``node``."""
+
+    def __init__(self, node: int, text: str) -> None:
+        super().__init__(text)
+        self.node = node
+
+
 # -- drafts --------------------------------------------------------------------------------------
 
 
@@ -439,18 +455,18 @@ class Embedding:
     slots: Mapping[int, PortRef] = field(default_factory=dict)
 
 
-Kept: TypeAlias = dict[tuple[int, int], list[tuple[int, int, Range, tuple[Term, ...]]]]
+Kept: TypeAlias = dict[int, list[tuple[int, Range, tuple[Term, ...]]]]
 
 
 @dataclass(frozen=True)
 class Removal:
-    """``rest`` is what is left. ``tags`` names each of its boundary blocks: ``("slot", s, i)``
-    for the slots of end ``i`` of wires ``s`` at the smaller count, ``("end", s, i)`` for those of
-    the diagram. ``kept`` maps the other slots at the smaller count to boundary slots of the
-    diagram."""
+    """``rest`` is what is left. ``tags`` names each of its boundary items: ``("slot", k)`` for
+    the slots of item ``k`` at the smaller count, ``("end", k)`` for those of the diagram, items
+    counted one per end. ``kept`` maps the other slots at the smaller count to boundary slots
+    of the diagram."""
 
     rest: GeneralDiagram
-    tags: tuple[tuple[str, int, int], ...]
+    tags: tuple[tuple[str, int], ...]
     kept: Kept
 
 
@@ -489,9 +505,7 @@ class _Remover:
         self.up: dict[str, Term] = {count: var(count) + step}
         self.assumed = assumed_at_step(f, count, step, least)
         self.big = [box.range.given(self.up) for box in f.boxes]
-        self.blocks = [
-            (s, i, w) for s, w in enumerate(f.wires) if w.kind != "link" for i in range(len(w.ends))
-        ]
+        self.blocks = [(i, w) for w in f.wires if w.kind != "link" for i in range(len(w.ends))]
         self.legs = dict(f.legs)
         self.maps = embedding.maps
         self.slots = dict(embedding.slots)
@@ -608,17 +622,19 @@ class _Remover:
         """R2: a Z spider whose slot is open in every copy."""
         slot = self.slots.get(i)
         if slot is None or node.generator_type is not Z_SPIDER:
-            raise MoveError(f"R2: {name} has new legs and is no Z spider with an open slot")
+            raise NeedsSlot(i, f"R2: {name} has new legs and is no Z spider with an open slot")
         if int(slot.node_id) != i or slot in self.legs or slot not in self.f.ports:
             raise MoveError(f"R2: {name}: the slot is no single port of the node")
-        opened = [member(w, e, rng.vars)[0] for _, e, w in self.blocks if w.ends[e][0] == slot]
+        opened = [member(w, e, rng.vars)[0] for e, w in self.blocks if w.ends[e][0] == slot]
         if satisfiable(own, *map(negated, opened)):
             raise MoveError(f"R2: the slot of {name} is not open in every copy")
 
     def check_links(self) -> None:
         """R1 for every link."""
         links = [w for w in self.f.wires if w.kind == "link"]
-        for w in links:
+        for i, w in enumerate(self.f.wires):
+            if w.kind != "link":
+                continue
             (p0, t0), (p1, t1) = w.ends
             a, b = self.moved(p0, t0), self.moved(p1, t1)
             found = []
@@ -631,33 +647,33 @@ class _Remover:
                     found.append(both(cond, _all_equal(other, b)))
             own = both(self.assumed, _own(w.range))
             if satisfiable(own, *map(negated, found)):
-                raise MoveError(f"R1: the image of {w.text!r} is no link at {self.count} + step")
+                raise LostLink(i, f"R1: the image of {w.text!r} is no link at {self.count} + step")
 
     def run(self) -> Removal:
         """The rest, once R1, R2 and R3 hold."""
         self.check_links()
         gained = self.check_nodes()
-        blocks: list[tuple[tuple[str, int, int], Wires[Key]]] = []
+        blocks: list[tuple[tuple[str, int], Wires[Key]]] = []
         kept: Kept = {}
-        for s, i, w in self.blocks:
+        for k, (i, w) in enumerate(self.blocks):
             found, stay = self._slot(w, i)
-            blocks += [(("slot", s, i), x) for x in found]
+            blocks += [(("slot", k), x) for x in found]
             if stay:
-                kept[s, i] = stay
-        for s, i, w in self.blocks:
+                kept[k] = stay
+        for k, (i, w) in enumerate(self.blocks):
             big = w.given(self.up)
             port, terms = big.ends[i]
             for cond, key in self.places(port, terms)[0]:
                 rng = Range(big.range.vars, both(big.range.guard, cond))
                 if satisfiable(self.assumed, _own(rng)):
-                    blocks.append((("end", s, i), Wires(w.kind, rng, ((key, terms),), w.text)))
+                    blocks.append((("end", k), Wires(w.kind, rng, ((key, terms),), w.text)))
         links = [x for w in self.f.wires if w.kind == "link" for x in self._link(w.given(self.up))]
         rest = self._draft_of(gained, [*(w for _, w in blocks), *links]).finish(False)
         return Removal(rest, tuple(tag for tag, _ in blocks), kept)
 
     def _slot(
         self, w: Wires[PortRef], i: int
-    ) -> tuple[list[Wires[Key]], list[tuple[int, int, Range, tuple[Term, ...]]]]:
+    ) -> tuple[list[Wires[Key]], list[tuple[int, Range, tuple[Term, ...]]]]:
         """The open slots of end ``i`` of ``w`` at ``count``: the blocks of the rest that meet
         them, and the boundary slots of the diagram they stay."""
         port, terms = w.ends[i]
@@ -690,14 +706,14 @@ class _Remover:
                     if satisfiable(inside, cond, part):
                         block(key, other.direction, there, cond, part)
         stay = []
-        for s, e, x in self.blocks:
+        for k, (e, x) in enumerate(self.blocks):
             big = x.given(self.up)
             if big.ends[e][0] != port:
                 continue
             cond, at = member(big, e, image)
             if satisfiable(inside, cond):
                 rng = Range(w.range.vars, both(guard, cond))
-                stay.append((s, e, rng, tuple(at[n] for n in big.range.names)))
+                stay.append((k, rng, tuple(at[n] for n in big.range.names)))
         return out, stay
 
     def _link(self, big: Wires[PortRef]) -> list[Wires[Key]]:
@@ -856,9 +872,9 @@ def same_kept(left: Removal, right: Removal, assumed: Cond) -> None:
         raise MoveError("the two sides keep different slots")
     for key, here in left.kept.items():
         there = right.kept[key]
-        if [x[:2] for x in here] != [x[:2] for x in there]:
+        if [x[0] for x in here] != [x[0] for x in there]:
             raise MoveError("the two sides keep different slots")
-        for (_, _, r, terms), (_, _, q, others) in zip(here, there, strict=True):
+        for (_, r, terms), (_, q, others) in zip(here, there, strict=True):
             values = dict(zip(q.names, r.vars, strict=True))
             guard = subst_cond(q.guard, values)
             moved = [subst_term(t, values) for t in others]
@@ -870,7 +886,9 @@ def same_kept(left: Removal, right: Removal, assumed: Cond) -> None:
 
 __all__ = [
     "Embedding",
+    "LostLink",
     "MoveError",
+    "NeedsSlot",
     "Removal",
     "aligned",
     "assumed_at_step",

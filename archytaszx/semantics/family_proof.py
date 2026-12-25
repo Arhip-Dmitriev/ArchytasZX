@@ -11,17 +11,505 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Kernel proofs of equations between diagrams with general boxes, for every value of the counts."""
+"""Search for kernel proofs of equations between diagrams with general boxes, for every value of
+the counts.
+
+An equation is made tidy, then split: by a condition without indices, into parts no link joins,
+into its copies once the links both sides share are cut, or by induction on a count, what a
+removal leaves being the next equation. Without an index left it goes to
+:func:`~archytaszx.semantics.decide.decide_equal`.
+"""
 
 from __future__ import annotations
 
-from archytaszx.diagram.graph import Diagram
+import itertools
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+
+from archytaszx.diagram.family_moves import (
+    Embedding,
+    LostLink,
+    MoveError,
+    NeedsSlot,
+    aligned,
+    blocks_of,
+    tidy,
+)
+from archytaszx.diagram.family_parts import Places, names_in, plain_pair
+from archytaszx.diagram.general import Family
+from archytaszx.diagram.graph import Diagram, PortRef
+from archytaszx.diagram.links import LinkError, Range, Wires, member
+from archytaszx.diagram.ranges import (
+    Cond,
+    Lin,
+    RangeError,
+    Term,
+    Word,
+    names_of,
+    negated,
+    subst_term,
+    var,
+)
 from archytaszx.semantics import kernel
 
+DEPTH = 10
+"""The most equations one inside the other."""
 
-def general_proof(left: Diagram, right: Diagram) -> kernel.Theorem | None:
+GOALS = 120
+"""The most equations of one search."""
+
+
+@dataclass
+class _Search:
+    """One search: ``ways`` lists what is tried on an equation with indices, in order."""
+
+    ways: Sequence[str] = ("copies", "induction")
+    left: int = GOALS
+    notes: list[str] = field(default_factory=list)
+
+    def solve(self, a: Diagram, b: Diagram, depth: int = 0) -> kernel.Theorem | None:
+        """A theorem ``a = b``, or None."""
+        self.left -= 1
+        if depth > DEPTH or self.left < 0:
+            return None
+        if a.family is None or b.family is None:
+            return self.plain(a, b)
+        for attempt in (kernel.relabel, kernel.no_values):
+            try:
+                return attempt(a, b)
+            except (kernel.KernelError, MoveError, RangeError, LinkError):
+                pass
+        try:
+            x, y = tidy(a), tidy(aligned(a, b))
+            found = self.solve_tidy(x, y, depth)
+            return None if found is None else kernel.tidied(found, a, b)
+        except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
+            self.notes.append(str(exc))
+            return None
+
+    def plain(self, a: Diagram, b: Diagram) -> kernel.Theorem | None:
+        """The answer of ``decide_equal`` when it is a theorem for all values."""
+        from archytaszx.semantics.decide import decide_equal
+
+        if a.family is not None or b.family is not None:
+            return None
+        proof = decide_equal(a, b).proof
+        if isinstance(proof, kernel.Theorem) and not proof.domain and not proof.assumptions:
+            return proof
+        self.notes.append("an equation without general boxes is left without a proof")
+        return None
+
+    def solve_tidy(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        try:
+            return kernel.relabel(a, b)
+        except kernel.KernelError:
+            pass
+        assert a.family is not None and b.family is not None
+        groups = _joinable(a, b)
+        if groups:
+            x, y = kernel.joined_items(a, b, groups)
+            found = self.solve(x, y, depth)
+            if found is not None:
+                return kernel.join_items(found, a, b, groups)
+        cond = _open_condition(a.family) or _open_condition(b.family)
+        if cond is not None:
+            one, two = kernel.two_cases(a, b, cond)
+            first = self.solve(*one, depth + 1)
+            second = None if first is None else self.solve(*two, depth + 1)
+            if first is None or second is None:
+                return None
+            return kernel.cases(first, second, a, b, cond)
+        if not a.family.boxes and not b.family.boxes:
+            found = self.plain(*plain_pair(a, b))
+            return None if found is None else kernel.without_boxes(found, a, b)
+        for way in self.ways:
+            found = getattr(self, way)(a, b, depth)
+            if found is not None:
+                return found
+        return None
+
+    # -- copies --------------------------------------------------------------------------------
+
+    def copies(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """Parts, else the copies, else the same with every shared link cut."""
+        found = self.product(a, b, depth)
+        if found is not None:
+            return found
+        cuts_a, cuts_b = _shared_links(a, b)
+        if not cuts_a:
+            return None
+        x, y = kernel.opened(a, b, cuts_a, cuts_b)
+        found = self.product(x, y, depth)
+        return None if found is None else kernel.cut(found, a, b, cuts_a, cuts_b)
+
+    def product(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """By parts, or by the copies of one part."""
+        split = _parts(a, b)
+        if split is not None:
+            one, two = kernel.split_parts(a, b, *split)
+            first = self.solve(*one, depth + 1)
+            second = None if first is None else self.solve(*two, depth + 1)
+            if first is None or second is None:
+                return None
+            return kernel.parts(first, second, a, b, *split)
+        for index, places in _copy_places(a, aligned(a, b)):
+            taken = names_in(a) | names_in(b)
+            fresh = [f"copy_{k}" for k in range(len(index.vars) + len(taken))]
+            names = tuple([n for n in fresh if n not in taken][: len(index.vars)])
+            try:
+                x, y = kernel.copy_pair(a, b, index, places, names)
+            except kernel.KernelError as exc:
+                self.notes.append(str(exc))
+                continue
+            found = self.solve(x, y, depth + 1)
+            if found is not None:
+                return kernel.each_copy(found, a, b, index, places, names)
+        return None
+
+    # -- induction -----------------------------------------------------------------------------
+
+    def induction(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """By a removal on one of the counts."""
+        f = a.family
+        assert f is not None and b.family is not None
+        b = aligned(a, b)
+        for count, step in itertools.product((n for n in f.counts if n in f.open), (1, 2)):
+            found = self.induct(a, b, count, step, depth)
+            if found is not None:
+                return found
+        return None
+
+    def induct(
+        self, a: Diagram, b: Diagram, count: str, step: int, depth: int
+    ) -> kernel.Theorem | None:
+        """By a removal at ``count + step`` from 1 on; a closing link both sides have is cut."""
+        maps = []
+        lost: list[int | None] = []
+        for d in (a, b):
+            found, at = _embedding(d, count, step)
+            maps.append(found)
+            lost.append(at)
+        if maps[0] is None or maps[1] is None:
+            pair = _pair_with(a, b, lost)
+            if pair is None:
+                return None
+            x, y = kernel.opened(a, b, *pair)
+            opened = self.induct(x, y, count, step, depth + 1) if depth < DEPTH else None
+            return None if opened is None else kernel.cut(opened, a, b, *pair)
+        pair_of = maps[0], maps[1]
+        try:
+            rests = kernel.removal_rests(a, b, count, step, 1, pair_of)
+        except kernel.KernelError as exc:
+            self.notes.append(str(exc))
+            return None
+        assert a.family is not None
+        bases = []
+        for k in range(1 + step):
+            if not a.family.may(Cond("eq", term=var(count) - k)):
+                continue
+            base = self.solve(a.substitute({count: k}), b.substitute({count: k}), depth + 1)
+            if base is None:
+                return None
+            bases.append(base)
+        rest = self.solve(*rests, depth + 1)
+        if rest is None:
+            return None
+        return kernel.removal(a, b, count, step, 1, pair_of, bases, rest)
+
+
+def _joinable(a: Diagram, b: Diagram) -> list[tuple[int, ...]]:
+    """Groups of boundary items without indices that meet one port on both sides."""
+    found: dict[tuple[PortRef, PortRef], list[int]] = {}
+    for k, (x, y) in enumerate(zip(blocks_of(a), blocks_of(aligned(a, b)), strict=True)):
+        if not x.range.vars and not x.ends[0][1] and not y.ends[0][1]:
+            found.setdefault((x.ends[0][0], y.ends[0][0]), []).append(k)
+    out = [tuple(ks) for ks in found.values() if len(ks) > 1]
+    good = []
+    for group in out:
+        try:
+            kernel.joined_items(a, b, [group])
+        except kernel.KernelError:
+            continue
+        good.append(group)
+    return good
+
+
+def _open_condition(f: Family) -> Cond | None:
+    """A condition on counts alone inside a guard, or None."""
+    guards = [(w.range, w.range.guard) for w in f.wires]
+    guards += [(b.range, b.range.guard) for b in f.boxes]
+    for rng, guard in guards:
+        for term, kind in _conditions(guard):
+            names = names_of(term)
+            if names and not names & set(rng.names):
+                cond = Cond(kind, term=term)
+                if f.may(cond) and f.may(negated(cond)):
+                    return cond
+    return None
+
+
+def _conditions(cond: Cond) -> Iterator[tuple[Lin, str]]:
+    if cond.kind in ("and", "or"):
+        for part in cond.parts:
+            yield from _conditions(part)
+    else:
+        yield cond.term, cond.kind
+
+
+# -- links both sides have ---------------------------------------------------------------------
+
+
+def _links(d: Diagram) -> list[int]:
+    assert d.family is not None
+    return [i for i, w in enumerate(d.family.wires) if w.kind == "link"]
+
+
+def _cut_pair(a: Diagram, b: Diagram, i: int, j: int) -> bool | None:
+    """Whether the ends of link ``j`` of ``b`` are turned against link ``i`` of ``a``, None when
+    the two do not have the same ends open."""
+    for turned in (False, True):
+        try:
+            kernel.opened(a, b, [(i, False)], [(j, turned)])
+        except kernel.KernelError:
+            continue
+        return turned
+    return None
+
+
+def _nearness(a: Diagram, b: Diagram, i: int, j: int) -> int:
+    """How many ends of the two links have the same terms at a port of the same name."""
+    assert a.family is not None and b.family is not None
+    x, y = a.family.wires[i], b.family.wires[j]
+    names = dict(zip(y.range.names, x.range.vars, strict=False))
+    ends = {(b.family.port_names[p], tuple(subst_term(t, names) for t in ts)) for p, ts in y.ends}
+    return sum((a.family.port_names[p], ts) in ends for p, ts in x.ends)
+
+
+def _shared_links(a: Diagram, b: Diagram) -> tuple[list[tuple[int, bool]], list[tuple[int, bool]]]:
+    """Pairs of links to cut on both sides, each link once, the most alike first."""
+    pairs = [(-_nearness(a, b, i, j), i, j) for i in _links(a) for j in _links(b)]
+    cuts_a: list[tuple[int, bool]] = []
+    cuts_b: list[tuple[int, bool]] = []
+    for near, i, j in sorted(pairs):
+        if not near or any(i == k for k, _ in cuts_a) or any(j == k for k, _ in cuts_b):
+            continue
+        turned = _cut_pair(a, b, i, j)
+        if turned is not None:
+            cuts_a.append((i, False))
+            cuts_b.append((j, turned))
+    return cuts_a, cuts_b
+
+
+def _pair_with(
+    a: Diagram, b: Diagram, lost: Sequence[int | None]
+) -> tuple[list[tuple[int, bool]], list[tuple[int, bool]]] | None:
+    """The link of one side that no embedding keeps, with one of the other side."""
+    if lost[0] is not None:
+        pairs = [(lost[0], j) for j in _links(b)]
+    elif lost[1] is not None:
+        pairs = [(i, lost[1]) for i in _links(a)]
+    else:
+        return None
+    for i, j in sorted(pairs, key=lambda p: -_nearness(a, b, *p)):
+        turned = _cut_pair(a, b, i, j)
+        if turned is not None:
+            return [(i, False)], [(j, turned)]
+    return None
+
+
+# -- parts and copies --------------------------------------------------------------------------
+
+
+def _parts(a: Diagram, b: Diagram) -> tuple[frozenset[int], frozenset[int]] | None:
+    """The nodes of both sides joined, by links or by boundary items in the same place, to the
+    first node of ``a``, unless these are all."""
+    assert a.family is not None and b.family is not None
+    up: dict[object, object] = {}
+
+    def root(x: object) -> object:
+        while up.setdefault(x, x) != x:
+            x = up[x]
+        return x
+
+    for side, d in enumerate((a, b)):
+        assert d.family is not None
+        for i in range(len(d.family.nodes)):
+            root((side, i))
+        for w in d.family.wires:
+            if w.kind == "link":
+                (p, _), (q, _) = w.ends
+                up[root((side, int(p.node_id)))] = root((side, int(q.node_id)))
+        for k, item in enumerate(blocks_of(d)):
+            up[root((side, int(item.ends[0][0].node_id)))] = root(("item", k))
+    if not a.family.nodes:
+        return None
+    first = root((0, 0))
+    mine = [
+        frozenset(i for i in range(len(d.family.nodes)) if root((side, i)) == first)  # type: ignore[union-attr]
+        for side, d in enumerate((a, b))
+    ]
+    if len(mine[0]) == len(a.family.nodes) and len(mine[1]) == len(b.family.nodes):
+        return None
+    return mine[0], mine[1]
+
+
+def _spread(f: Family, places: dict[int, tuple[Term, ...]]) -> None:
+    """Adds the place of each home box that a link joins to one with a place, links that meet
+    every copy first."""
+    links = [w for w in f.wires if w.kind == "link"]
+    for whole in (True, False):
+        for w in links * len(f.boxes):
+            for e in (0, 1):
+                here = f.homes[int(w.ends[e][0].node_id)]
+                there = f.homes[int(w.ends[1 - e][0].node_id)]
+                if here in places and there is not None and there not in places:
+                    found = _through(f, w, 1 - e, _place(f, places, w.ends[e]), whole)
+                    if found is not None:
+                        places[there] = found
+
+
+def _place(f: Family, places: Places, end: tuple[PortRef, tuple[Term, ...]]) -> tuple[Term, ...]:
+    """The place of the node at an end of a wire, over the names of the wire."""
+    home = f.homes[int(end[0].node_id)]
+    assert home is not None
+    rng = f.boxes[home].range
+    at = rng.bind(end[1][: len(rng.vars)])
+    return tuple(subst_term(t, at) for t in places[home])
+
+
+def _through(
+    f: Family, w: Wires[PortRef], end: int, at: Sequence[Term], whole: bool
+) -> tuple[Term, ...] | None:
+    """The place ``at``, over the names of ``w``, over the indices of the node at ``end``; with
+    ``whole`` only when ``w`` meets every copy of the port."""
+    port = w.ends[end][0]
+    home = f.homes[int(port.node_id)]
+    assert home is not None
+    rng = f.ports[port]
+    try:
+        cond, found = member(w, end, rng.vars)
+        if whole and f.may(rng.at(rng.vars), negated(cond)):
+            return None
+        out = tuple(subst_term(t, found) for t in at)
+    except (LinkError, RangeError):
+        return None
+    names = frozenset[str]().union(*map(names_of, out)) if out else frozenset[str]()
+    extra = set(f.ports[port].names) - set(f.boxes[home].range.names)
+    constant = not whole and not names and bool(f.boxes[home].range.vars)
+    return None if names & extra or constant else out
+
+
+def _copy_places(a: Diagram, b: Diagram) -> Iterator[tuple[Range, tuple[Places, Places]]]:
+    """Candidates: the indices of one box of ``a``, and the place of every node of both sides."""
+    f, g = a.family, b.family
+    assert f is not None and g is not None
+    if None in f.homes or None in g.homes:
+        return
+    homes = sorted({h for h in f.homes if h is not None}, key=lambda h: -len(f.boxes[h].range.vars))
+    items = list(zip(blocks_of(a), blocks_of(b), strict=True))
+    for start in homes:
+        rng = f.boxes[start].range
+        mine: dict[int, tuple[Term, ...]] = {start: tuple(_bare(v) for v in rng.vars)}
+        _spread(f, mine)
+        if mine.keys() != set(f.homes):
+            continue
+        other: dict[int, tuple[Term, ...]] = {}
+        for whole, (x, y) in itertools.product((True, False), items):
+            home = g.homes[int(y.ends[0][0].node_id)]
+            assert home is not None
+            if home in other:
+                continue
+            found = _through(g, y, 0, _place(f, mine, x.ends[0]), whole)
+            if found is not None:
+                other[home] = found
+                _spread(g, other)
+        if other.keys() == set(g.homes):
+            yield rng, (mine, other)
+
+
+def _bare(v: Term) -> Term:
+    return Word(v.name, v.size, v.base) if isinstance(v, Word) else v
+
+
+# -- embeddings --------------------------------------------------------------------------------
+
+
+def _embedding(d: Diagram, count: str, step: int) -> tuple[Embedding | None, int | None]:
+    """An embedding for the removal at ``count + step``: each index as it is or plus ``step``,
+    per box; else a link that the first one loses."""
+    from archytaszx.diagram.family_moves import remove
+
+    f = d.family
+    assert f is not None
+    lost: int | None = None
+    names = sorted(
+        {
+            n
+            for b in f.boxes
+            for v, n in zip(b.range.vars, b.range.names, strict=True)
+            if isinstance(v, Lin)
+        }
+    )
+    shifts: list[tuple[str, ...]] = [()]
+    shifts += [c for k in (len(names), 1) for c in itertools.combinations(names, k)]
+    roots = [i for i, b in enumerate(f.boxes) if b.parent is None]
+    choices: list[dict[int, tuple[str, ...]]] = [dict.fromkeys(roots, s) for s in shifts]
+    if len(roots) <= 3:
+        choices += [
+            dict(zip(roots, c, strict=True))
+            for c in itertools.product(((), tuple(names)), repeat=len(roots))
+        ]
+    for choice in choices:
+        maps = []
+        for i, b in enumerate(f.boxes):
+            top = i
+            while (parent := f.boxes[top].parent) is not None:
+                top = parent
+            up: dict[str, Term] = {n: var(n) + step for n in choice[top] if n in b.range.names}
+            maps.append(tuple(subst_term(v, up) for v in b.range.vars))
+        slots: dict[int, PortRef] = {}
+        while True:
+            embedding = Embedding(tuple(maps), dict(slots))
+            try:
+                remove(d, count, step, 1, embedding)
+            except NeedsSlot as exc:
+                slot = _slot(f, exc.node) if exc.node not in slots else None
+                if slot is None:
+                    break
+                slots[exc.node] = slot
+                continue
+            except LostLink as exc:
+                if lost is None:
+                    lost = exc.at
+                break
+            except MoveError:
+                break
+            return embedding, None
+    return None, lost
+
+
+def _slot(f: Family, node: int) -> PortRef | None:
+    """The first single port of the node that a boundary item lists."""
+    legs = {p for p, _ in f.legs}
+    for w in f.wires:
+        if w.kind != "link":
+            for port, _ in w.ends:
+                if int(port.node_id) == node and port not in legs:
+                    return port
+    return None
+
+
+def general_proof(
+    left: Diagram, right: Diagram, ways: Sequence[str] = ("copies", "induction")
+) -> kernel.Theorem | None:
     """A theorem ``left = right``, or None."""
     try:
         return kernel.relabel(left, right)
     except kernel.KernelError:
+        pass
+    if left.family is None or right.family is None:
         return None
+    return _Search(ways).solve(left, right)
+
+
+__all__ = ["DEPTH", "GOALS", "general_proof"]

@@ -1,0 +1,316 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Pieces of a diagram with general boxes: links cut open, the nodes of one part, the nodes of
+one copy, one case of a condition, and the plain diagram once no index is left."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from typing import Literal, TypeAlias
+
+from archytaszx.algebra.scalar import Scalar
+from archytaszx.diagram.family_moves import (
+    Key,
+    MoveError,
+    _all_equal,
+    _Draft,
+    _draft,
+    _family,
+    _own,
+    _with_values,
+    _without,
+)
+from archytaszx.diagram.general import (
+    Family,
+    GeneralDiagram,
+    Reading,
+    _scalar_read,
+    node_read,
+)
+from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.diagram.links import LinkError, Range, Wires, member
+from archytaszx.diagram.ranges import (
+    TRUE,
+    Cond,
+    Lin,
+    RangeError,
+    Term,
+    Word,
+    below,
+    both,
+    conjuncts,
+    equal,
+    names_of,
+    negated,
+    num,
+    satisfiable,
+    subst_cond,
+    subst_term,
+    var,
+)
+
+Places: TypeAlias = Mapping[int, tuple[Term, ...]]
+
+
+def _kind(port: PortRef) -> Literal["inputs", "outputs"]:
+    return "inputs" if port.direction is Direction.INPUT else "outputs"
+
+
+def cut_links(diagram: Diagram, links: Sequence[tuple[int, bool]]) -> GeneralDiagram:
+    """``diagram`` without the links at these positions among its wires, both ends of each open:
+    two more boundary items per link over its range, the second end first when marked."""
+    f = _family(diagram)
+    if len({i for i, _ in links}) != len(links):
+        raise MoveError("a link is cut twice")
+    wires = [w for i, w in enumerate(f.wires) if i not in {j for j, _ in links}]
+    for i, turned in links:
+        if not 0 <= i < len(f.wires) or f.wires[i].kind != "link":
+            raise MoveError("no link at this position")
+        w = f.wires[i]
+        for port, terms in reversed(w.ends) if turned else w.ends:
+            wires.append(Wires(_kind(port), w.range, ((port, terms),), f"cut {w.text}"))
+    return GeneralDiagram(replace(f, wires=tuple(wires)), diagram.scalar, diagram.parameters)
+
+
+def part(diagram: Diagram, nodes: frozenset[int]) -> tuple[GeneralDiagram, tuple[int, ...]]:
+    """The nodes at these positions with their wires, scalar 1, and the positions of their
+    boundary items; MoveError when a link leaves them."""
+    d = _draft(diagram)
+    inside = {p.key for i, piece in enumerate(d.pieces) if i in nodes for p in piece.ports}
+    homes = {piece.home for piece in d.pieces}
+    if any(b.copy_scalar is not None and i not in homes for i, b in enumerate(d.boxes)):
+        raise MoveError("a scalar on a box without nodes")
+    mine = {d.pieces[i].home for i in nodes}
+    for i, b in enumerate(d.boxes):
+        shared = i in {p.home for j, p in enumerate(d.pieces) if j not in nodes}
+        if b.copy_scalar is not None and (
+            i not in mine
+            or (shared and min(j for j, p in enumerate(d.pieces) if p.home == i) not in nodes)
+        ):
+            d.boxes[i] = replace(b, copy_scalar=None)
+    wires, tags = [], []
+    at = 0
+    for w in d.wires:
+        held = {key in inside for key, _ in w.ends}
+        if len(held) != 1:
+            raise MoveError(f"{w.text!r} joins two parts")
+        if held == {True}:
+            wires.append(w)
+            if w.kind != "link":
+                tags.append(at)
+        at += w.kind != "link"
+    d.pieces = [p for i, p in enumerate(d.pieces) if i in nodes]
+    d.wires = wires
+    d.scalar = Scalar.one()
+    return d.finish(False), tuple(tags)
+
+
+def join_items(diagram: Diagram, groups: Sequence[Sequence[int]]) -> GeneralDiagram:
+    """``diagram`` with each group of boundary items, all without indices and at one port, as
+    one item without a condition in the place of the first."""
+    d = _draft(diagram)
+    places = [i for i, w in enumerate(d.wires) if w.kind != "link"]
+    drop = set[int]()
+    for group in groups:
+        at = [places[k] for k in group]
+        items = [d.wires[i] for i in at]
+        if len(set(at)) != len(at) or drop & set(at) or len({w.ends for w in items}) != 1:
+            raise MoveError("the items are not at one port")
+        if any(w.range.vars or w.ends[0][1] for w in items):
+            raise MoveError("an item with indices")
+        d.wires[at[0]] = replace(items[0], range=Range())
+        drop |= set(at[1:])
+    d.wires = [w for i, w in enumerate(d.wires) if i not in drop]
+    return d.finish()
+
+
+def with_condition(diagram: Diagram, cond: Cond) -> GeneralDiagram:
+    """``diagram`` with one more stated condition."""
+    f = _family(diagram)
+    family = replace(f, stated=(*f.stated, *conjuncts(cond)))
+    return GeneralDiagram(family, diagram.scalar, diagram.parameters)
+
+
+def names_in(diagram: Diagram) -> frozenset[str]:
+    """Every name the family, its phases or its scalars use."""
+    f = _family(diagram)
+    out = {*f.counts, *f.dims, *f.indices, *diagram.scalar.free_symbols}
+    for cond in (*f.stated, *(w.range.guard for w in f.wires), *(b.range.guard for b in f.boxes)):
+        out |= names_of(cond)
+    for w in f.wires:
+        out |= set(w.range.names)
+        for _, terms in w.ends:
+            out = out.union(*map(names_of, terms))
+    for _, node in f.nodes:
+        out |= set() if node.phase is None else node.phase.free_symbols
+    for b in f.boxes:
+        out |= set() if b.copy_scalar is None else b.copy_scalar.free_symbols
+    return frozenset(out)
+
+
+def one_copy(
+    diagram: Diagram, index: Range, places: Places, names: Sequence[str]
+) -> tuple[GeneralDiagram, tuple[tuple[Term, ...], ...]]:
+    """The nodes whose place is the tuple ``names`` of ``index``, scalar 1, and the place of the
+    end of each boundary item. ``places`` gives per home box the place of a copy; MoveError when
+    a place is outside ``index`` or a link joins two places."""
+    d = _draft(diagram)
+    f = _family(diagram)
+    assumed = d.assumed
+    if len(names) != len(index.vars) or set(names) & names_in(diagram):
+        raise MoveError("the names of the copy are not fresh")
+    tuple_: list[Term] = []
+    values: dict[str, Term] = {}
+    for v, name in zip(index.vars, names, strict=True):
+        new: Term = var(name)
+        if isinstance(v, Word):
+            held = subst_term(v, values)
+            assert isinstance(held, Word)
+            new = Word(name, held.size, held.base)
+        values[str(v.name)] = new
+        tuple_.append(new)
+    homes = {p.home for p in d.pieces}
+    if None in homes or homes != set(places):
+        raise MoveError("a place is needed for every node")
+    for i, b in enumerate(d.boxes):
+        if b.copy_scalar is not None and i not in homes:
+            raise MoveError("a scalar on a box without nodes")
+    box_of = {}
+    for piece in d.pieces:
+        for port in piece.ports:
+            box_of[port.key] = piece.home
+
+    def place(end: tuple[Key, tuple[Term, ...]]) -> tuple[Term, ...]:
+        home = box_of[end[0]]
+        assert home is not None
+        rng = f.boxes[home].range
+        at = rng.bind(end[1][: len(rng.vars)])
+        return tuple(subst_term(t, at) for t in places[home])
+
+    def pinned(rng: Range, at: Sequence[Term]) -> tuple[dict[str, Term], Cond]:
+        """The indices of ``rng`` that the place ``at`` fixes, and the other equations."""
+        gone: dict[str, Term] = {}
+        rest = []
+        for term, goal in zip(at, tuple_, strict=True):
+            name = term.name
+            if (
+                name
+                and name in rng.names
+                and name not in gone
+                and not (isinstance(term, Word) and term.steps)
+            ):
+                gone[name] = goal
+            elif isinstance(term, Word) or isinstance(goal, Word):
+                raise MoveError("a place that is no bare word")
+            else:
+                rest.append(equal(term, goal))
+        return gone, subst_cond(both(*rest), gone)
+
+    def solved(w: Wires[Key], at: tuple[Term, ...]) -> tuple[dict[str, Term], Cond]:
+        """The one tuple of ``w`` with the place ``at`` and when there is one, else as
+        ``pinned``."""
+        placed = Wires(w.kind, w.range, ((None, at),), w.text)
+        try:
+            cond, back = member(placed, 0, at)
+            same = [equal(back[str(v.name)], v) for v in w.range.vars]
+            if not satisfiable(assumed, _own(w.range), negated(both(cond, *same))):
+                cond, back = member(placed, 0, tuple_)
+                return back, subst_cond(cond, {})
+        except (LinkError, RangeError):
+            pass
+        return pinned(w.range, at)
+
+    order = [b.range.names for b in d.boxes]
+    gone: list[dict[str, Term]] = []
+    extra: list[Cond] = []
+    for i, b in enumerate(d.boxes):
+        if i in homes:
+            if satisfiable(assumed, _own(b.range), negated(index.at(places[i]))):
+                raise MoveError(f"{b.name}: a copy without a place")
+            fixed, rest = pinned(b.range, places[i])
+        elif b.parent is not None:
+            fixed, rest = dict(gone[b.parent]), extra[b.parent]
+        else:
+            fixed, rest = {}, TRUE
+        gone.append(fixed)
+        extra.append(rest)
+        rng, _ = _without(b.range, {}, fixed)
+        d.boxes[i] = replace(b, range=Range(rng.vars, both(rng.guard, rest)))
+    wires: list[Wires[Key]] = []
+    ends: list[tuple[Term, ...]] = []
+    for w in d.wires:
+        first = place(w.ends[0])
+        if w.kind == "link":
+            if satisfiable(assumed, _own(w.range), negated(_all_equal(first, place(w.ends[1])))):
+                raise MoveError(f"{w.text!r} joins two places")
+        else:
+            ends.append(first)
+        fixed, rest = solved(w, first)
+        rng, _ = _without(w.range, {}, fixed)
+        at = tuple((k, tuple(subst_term(t, fixed) for t in terms)) for k, terms in w.ends)
+        wires.append(Wires(w.kind, Range(rng.vars, both(rng.guard, rest)), at, w.text))
+    d.wires = wires
+    d.scalar = Scalar.one()
+    d.counts += tuple(n for n, v in zip(names, index.vars, strict=True) if isinstance(v, Lin))
+    inside = subst_cond(index.at(tuple_), {})
+    d.stated += conjuncts(inside)
+    d.stated = tuple(c for c in d.stated if c != TRUE)
+    alive = [True] * len(d.boxes)
+    return _with_values(d, order, gone, alive).finish(False), tuple(ends)
+
+
+def plain_pair(left: Diagram, right: Diagram) -> tuple[Diagram, Diagram]:
+    """Both diagrams without families once no index and no condition is left, a digit that a
+    phase reads named by what it reads, alike on both sides."""
+    known: list[Reading] = []
+    taken = names_in(left) | names_in(right)
+
+    def symbol(reading: Reading, assumed: Cond) -> str:
+        if isinstance(reading, Lin) and satisfiable(assumed, below(reading, num(0))):
+            raise MoveError("a phase reads a number that can be negative")
+        if reading not in known:
+            known.append(reading)
+        stem = "digits"
+        while any(n.startswith(stem) for n in taken):
+            stem += "'"
+        return f"{stem}{known.index(reading)}"
+
+    def plain(diagram: Diagram) -> Diagram:
+        f = _family(diagram)
+        if f.boxes or any(w.range != Range() for w in f.wires) or diagram.parameters:
+            raise MoveError("an index or a condition is left")
+        read = {n: var(symbol(r, f.assumed)) for n, r in f.readings}
+        nodes = tuple((name, node_read(node, read)) for name, node in f.nodes)
+        family = replace(f, nodes=nodes, readings=(), stated=())
+        out, _ = Family.expand(family)
+        scalar = _scalar_read(diagram.scalar, read)
+        assert scalar is not None
+        out.set_scalar(scalar)
+        return out
+
+    return plain(left), plain(right)
+
+
+__all__ = [
+    "Places",
+    "_Draft",
+    "cut_links",
+    "join_items",
+    "names_in",
+    "one_copy",
+    "part",
+    "plain_pair",
+    "with_condition",
+]
