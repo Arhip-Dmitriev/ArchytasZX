@@ -795,6 +795,13 @@ theorem passL_ok {c : ℕ} (hc : 0 < c) {q : ℕ → ℚ} {k : List ℕ}
         exact ⟨h0 ▸ den_mod hc h.1, passL_ok hc hq n _ _ _ ht h.2⟩
     | (.p _, _) :: _, h => exact absurd h (by simp [passL])
 
+/-- A phase class without a phase, at any dimension. -/
+theorem PhC.ok_zero {E : Env} {es : List (Tok × Ex)} {v d b : ℕ} (he : es = [])
+    (h : ∀ k, E.phase b k = 0) : PhC.OK E (false, es, v, d, b) := by
+  intro k _
+  rw [h, he]
+  simp [phv, phaseAt, at_]
+
 /-- A phase class read off a list of whole numbers over `c`. -/
 theorem PhC.ok_list {E : Env} {es : List (Tok × Ex)} {d b D : ℕ} (l : List ℕ) (c : ℕ) (hD : E.dimv d = D)
     (hq : ∀ k, E.phase b k = ((l.getD k 0 : ℕ) : ℝ) / ((c : ℕ) : ℝ))
@@ -1418,6 +1425,7 @@ theorem ite_rat {p : Prop} [Decidable p] {a x : ℝ} {b y : ℚ} (h : a = (b : �
 macro "text_phases " q:term:max " [" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   repeat' (first
     | exact fun _ h => absurd h List.not_mem_nil
+    | refine List.forall_mem_cons.2 ⟨PhC.ok_zero rfl fun _ => rfl, ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_list _ _ rfl (fun _ => rfl) (by decide +kernel), ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_of $q rfl (fun k => ?_) (by decide +kernel), ?_⟩)
   all_goals first
@@ -1447,6 +1455,7 @@ macro "text_weights " q:term:max " [" ps:Lean.Parser.Tactic.simpLemma,* "]"
     " [" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   repeat' (first
     | exact fun _ h => absurd h List.not_mem_nil
+    | refine List.forall_mem_cons.2 ⟨PhC.ok_zero rfl fun _ => rfl, ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_list _ _ rfl (fun _ => rfl) (by decide +kernel), ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_of $q rfl (fun k => ?_) (by decide +kernel), ?_⟩
     | refine List.forall_mem_cons.2 ⟨show PhC.OK _ (true, _) by text_weight [$ls,*], ?_⟩)

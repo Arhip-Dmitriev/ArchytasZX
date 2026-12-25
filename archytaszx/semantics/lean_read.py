@@ -279,8 +279,15 @@ def _whole(toks: _Toks, ps: dict[str, int], sums: bool) -> tuple[int, _Toks]:
         raise _Refused("a count in this form" if sums else "a dimension in this form")
     value = _nat(e, ps)
     if value is None:
-        raise _Refused("a dimension or a count that is no whole number")
+        zero = " with a power of 0" if _power_of_zero(e, ps) else " that is no whole number"
+        raise _Refused(f"a dimension or a count{zero}")
     return value, toks[at:]
+
+
+def _power_of_zero(e: _Ex, ps: dict[str, int]) -> bool:
+    if e[0] == "^" and _nat(e[1], ps) == 0:
+        return True
+    return any(_power_of_zero(x, ps) for x in e[1:] if isinstance(x, tuple))
 
 
 def _base_may_be_zero(e: _Ex, free: _Free) -> bool:

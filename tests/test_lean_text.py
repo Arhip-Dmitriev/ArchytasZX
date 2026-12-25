@@ -376,7 +376,7 @@ def test_named_scalars_are_opened_before_they_are_compared() -> None:
     last = source[source.index("theorem main_text ") :]
     names = re.findall(r"def (main_s\w) ", source)
     assert names
-    assert f"simp only [{', '.join(names)}]; scal_any" in last
+    assert f"simp only [{', '.join(names)}]; scal_form 2" in last
 
 
 CERT = "certificate lean"

@@ -209,6 +209,7 @@ import ArchytasZX.LinTab
 import ArchytasZX.Detach
 import ArchytasZX.BridgeChunk
 import ArchytasZX.BridgeRead
+import ArchytasZX.ReadForm
 import ArchytasZX.ReadPage
 import ArchytasZX.ReadPerm
 import ArchytasZX.ReadSize

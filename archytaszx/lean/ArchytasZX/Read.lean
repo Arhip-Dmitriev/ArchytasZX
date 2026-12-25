@@ -181,6 +181,17 @@ def Ex.real : Ex → Bool
   | div a b => a.real && b.real
   | pow a b => a.real && (b.nat []).isSome || (a.nat []).isSome && b.real
 
+/-- Surely zero at level 0 by the level alone, no number looked at but in an exponent. -/
+def Ex.lead (lv : ℕ) : Ex → Bool
+  | var c => Nat.beq c lv
+  | neg a => a.lead lv
+  | add a b => a.lead lv && b.lead lv
+  | sub a b => a.lead lv && b.lead lv
+  | mul a b => a.lead lv || b.lead lv
+  | div a _ => a.lead lv
+  | pow a b => a.lead lv && b.nz
+  | _ => false
+
 /-- Surely zero at level 0, the level being the name `lv`. -/
 def Ex.zero (lv : ℕ) : Ex → Bool
   | num n => Nat.beq n 0
@@ -188,7 +199,7 @@ def Ex.zero (lv : ℕ) : Ex → Bool
   | neg a => a.zero lv
   | add a b => a.zero lv && b.zero lv
   | sub a b => a.zero lv && b.zero lv
-  | mul a b => a.zero lv || b.zero lv
+  | mul a b => a.lead lv || b.lead lv || a.zero lv || b.zero lv
   | div a _ => a.zero lv
   | pow a b => a.zero lv && b.nz
   | call _ _ => false

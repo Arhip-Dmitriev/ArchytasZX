@@ -449,7 +449,7 @@ def test_an_exponential_weight_has_a_text_theorem() -> None:
     left, right = (f"a = Z(1 -> 1, 3) weight{{1: {w}, 2: 1/3}}" for w in ("exp(5*pi*I)", "-1"))
     session, _ = compared(left, right)
     out = format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
-    assert "theorem main_text" in out and "text_weights_exp" in out
+    assert "theorem main_text" in out and "text_weights_form 2" in out
 
 
 LAYERS = "count {}; v0 = S(d^n, d); v1 = T(d^n); repeat {} as V: v0, v1; scalar sqrt(d-2)"

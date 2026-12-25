@@ -32,6 +32,7 @@ from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics.lean_meet import WIRE_NODES
 from archytaszx.semantics.lean_net import _KINDS, OWN_NAME, parameter_name
 from archytaszx.semantics.lean_read import TOO_LARGE, unread, used_in
+from archytaszx.semantics.lean_text_form import form_tactic, weight_order
 from archytaszx.semantics.lean_text_open import (
     MOST,
     SMALL,
@@ -42,7 +43,7 @@ from archytaszx.semantics.lean_text_open import (
     side,
     used_names,
 )
-from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic, phase_sums
+from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic
 from archytaszx.semantics.lean_text_size import missing_size
 
 READ_MOST = 6_000
@@ -56,6 +57,12 @@ READ_LIMIT_UNLISTED = 20_000
 
 PIECE = 2_048
 """The most characters of one piece."""
+
+MOST_LEVELS = 64
+"""The largest dimension of a node with weights."""
+
+MOST_READ = 40_000
+"""The most levels of all phases together, a rule counted once per operation."""
 
 UNREAD = "the diagram texts were not read by Lean"
 
@@ -1144,6 +1151,7 @@ def with_text(
     declared = [*_declared(texts), *given_l, *given_r]
     spelt = _spelt(declared, parameter_name)
     source, point = at_point(source, spelt)
+    source = _kept_names(source)
     known = {x: v for x, v in (where or {}).items() if isinstance(v, int) and v >= 0}
     written = {int(x) for text in texts for x in re.findall(r"\d+", text)}
     ending = _ending(source, values, spelt, written)
@@ -1157,21 +1165,22 @@ def with_text(
     if any("weight" in text for text in texts):
         used = [x for x in ("Δ", "Ψ", "A") if f"def {x} " in source[ending.start :]]
         names = ", ".join([*unfold.split(", ")[:-1], *used])
-        word = "text_weights"
-        if any(re.search(r"\bweight\s*\{[^}]*\bexp\(", text) for text in texts):
-            word += "_exp"
-        phase = f"{phase.replace('text_phases', word)} [{names}]"
+        phase = f"{phase.replace('text_phases', 'text_weights_form {}')} [{names}]"
     out = [_HEAD, f"\n/-- The phases, rational. -/\n{phases}\n"]
     keyed = []
     modules = ["ReadPage"]
+    phase_of = phase
+    levels = 0
     for i, text in enumerate(texts):
         _covered(text, dict(at.point))
-        if not held[i]:
-            _phase_sums(text, ending.scalars[i], dict(at.point))
         read = parse_dsl(text)
+        levels += _phase_levels(text, read, at)
+        if levels > MOST_READ:
+            raise TextUnread(f"the phases are read at more than {MOST_READ} levels in all")
         name, _, form = _args(_bare(ending.diagrams[i]))[0].partition(".")
         raw = _raw(source[ending.start :], name)
         moved = [n[0] for n in raw.nodes] != sorted(n[0] for n in raw.nodes)
+        phase = phase_of.replace("{}", str(_weights(text, read, source[ending.start :], raw, at)))
         if form == "" and f"theorem {name}_chk " not in "".join([source, *out]) and not moved:
             out.append(
                 f"\ntheorem {name}_chk : {name}.check {name}.slotDims {name}.bnd.length = true"
@@ -1207,7 +1216,7 @@ def with_text(
     if keyed:
         proof = f"(by have h := {proof}; rw [{', '.join(keyed)}] at h; exact h)"
     last = _DIFFER if ending.differ else _SAME
-    modules.append("ReadScal")
+    modules.append("ReadForm")
     named = [
         x
         for x in re.findall(r"\ndef (\w+) [^\n]*: ℂ :=", source.replace("noncomputable ", ""))
@@ -1215,7 +1224,8 @@ def with_text(
     ]
     opened = f"simp only [{', '.join(named)}]; " if named else ""
     scal = [
-        f"{opened if any(x in s for x in named) else ''}{_fixed_tactic(text)}"
+        (opened if any(x in s for x in named) else "")
+        + _fixed_tactic(text, _written(source, s, named), dict(at.point), any(held))
         for text, s in zip(texts, ending.scalars, strict=True)
     ]
     out.append(
@@ -1401,22 +1411,119 @@ def _said_scalars(text: str, values: Mapping[str, str]) -> list[tuple[str, str]]
     return scalars
 
 
-def _fixed_tactic(text: str) -> str:
-    """The tactic for the scalar of ``text`` at fixed sizes."""
-    scalars = " ".join(row for row in _statements(text) if "scalar" in row)
-    if re.search(r"\bexp\(.*\)\s*\^", scalars):
-        return "first | (scal_power; done) | scal_any"
-    return "scal_any"
+def _written(source: str, scalar: str, names: Sequence[str]) -> str:
+    """``scalar`` with the export's definitions ``names`` written out."""
+    plain = source.replace("noncomputable ", "")
+    for x in names:
+        found = re.search(rf"\ndef {x} ([^\n]*?): ℂ :=\s*([\s\S]*?)\n\n", plain)
+        said = _args(_bare(scalar))
+        if found is None or said[0] != x:
+            continue
+        binders = _split_binders(found[1])[0] if found[1].strip() else []
+        given = dict(zip([y for ys, _ in binders for y in ys], said[1:], strict=False))
+        scalar = f"({_substituted(found[2], given)})"
+    return scalar
 
 
-def _phase_sums(text: str, scalar: str, point: Mapping[str, int]) -> None:
-    """TextUnread when ``scal_any`` does not prove a sum of phases in ``text``, its open names at
-    ``point``, to be ``scalar``."""
+def _fixed_tactic(text: str, scalar: str, point: Mapping[str, int], doubled: bool) -> str:
+    """The tactic that proves ``text``'s scalar, its open names at ``point``, to be ``scalar``;
+    TextUnread without one."""
     scalars = _said_scalars(text, {x: str(v) for x, v in point.items()})
     try:
-        phase_sums(scalars, scalar)
+        return form_tactic(scalars, scalar, doubled)
     except Uncovered as exc:
-        raise TextUnread(f"the scalar {' * '.join(x for x, _ in scalars)}: {exc}") from exc
+        said = " * ".join(x for x, _ in scalars) or "1"
+        raise TextUnread(f"the scalar {said} is of a form that is not covered: {exc}") from exc
+
+
+def _phase_levels(text: str, read: Diagram, at: _At) -> int:
+    """The levels at which Lean evaluates the phases of ``read``, once per operation of a rule."""
+    values = {**dict(at.point), **{x: int(v) for x, v in _own_values(text).items()}}
+    held = set()
+    for node in read.nodes.values():
+        if node.phase is not None and not node.phase.is_zero:
+            size = (*node.inputs, *node.outputs)[0].dim.to_sympy()
+            size = size.subs({x: values.get(str(x), x) for x in size.free_symbols})
+            if size.is_Integer:
+                held.add((str(node.phase), int(size)))
+    listed = re.compile(r"\(\{\d")
+    return sum(n * (1 if listed.search(x) else 1 + len(re.findall(r"[-+*/]", x))) for x, n in held)
+
+
+def _table_weights(source: str) -> dict[str, str]:
+    """The weights that ``source`` writes by a table of phases and one of factors, by level."""
+    atoms = re.search(r"\nnoncomputable def A : ℕ → ℂ\n([\s\S]*?)\n\n", source)
+    factors = dict(re.findall(r"  \| (\d+) => (.*)", atoms[1] if atoms else ""))
+    phases = {
+        i: ([int(x) for x in re.findall(r"\d+", entries)], m)
+        for i, entries, m in re.findall(
+            r"\n  \| (\d+) => fun v => \(*\[([\d, ]*)\] : List ℕ\)\.getD v 0 : ℕ\)"
+            r"(?: : ℝ\))? / \(\((\d+) : ℕ\) : ℝ\)",
+            source,
+        )
+    }
+    row = re.compile(
+        r"\n  \| (\d+) => fun v => (.*) \* ex \(Φ \1 v\)"
+        r"(?: \* \(\(\((.*) : List \(List ℕ\)\)\.getD v \[\]\)\.map A\)\.prod)?(?=\n)"
+    )
+    out = {}
+    for i, factor, table in row.findall(source):
+        turns, m = phases.get(i, ([], "1"))
+        lists = [re.findall(r"\d+", x) for x in re.findall(r"\[([\d, ]*)\]", table)]
+        levels = []
+        for k in range(max(len(turns), len(lists), 1)):
+            turn = turns[k] if k < len(turns) else 0
+            terms = [f"({factor})", f"Complex.exp (2 * (Real.pi : ℂ) * Complex.I * ({turn} / {m}))"]
+            terms += [f"({factors.get(j, '?')})" for j in (lists[k] if k < len(lists) else [])]
+            levels.append(" * ".join(terms))
+        said = f"({factor})"
+        for k, value in reversed(list(enumerate(levels))):
+            said = f"if k = {k} then {value} else {said}"
+        out[i] = said
+    return out
+
+
+def _kept_names(source: str) -> str:
+    """``source`` with its own definitions ``T0`` and ``T1``, the names of the texts, renamed."""
+    if re.search(r"^[a-z_ ]*def T[01]\b", source, re.MULTILINE) is None:
+        return source
+    return re.sub(r"\bT([01])\b", r"T\1_own", source)
+
+
+def _weights(text: str, read: Diagram, source: str, raw: _Raw, at: _At) -> int:
+    """The order over which the weights of ``text`` have the forms of the export's; TextUnread
+    without one."""
+    said = [
+        [(k.strip(), v) for k, _, v in (x.partition(":") for x in _listed(held))]
+        for held in re.findall(r"\bweight[^{\n]*\{([^}]*)\}", text)
+    ]
+    if not said:
+        return 1
+    values = {**{x: str(v) for x, v in at.point}, **_own_values(text)}
+    said = [
+        [(k, re.sub(r"\b[A-Za-z_]\w*\b", lambda m: values.get(m[0], m[0]), v)) for k, v in entry]
+        for entry in said
+    ]
+    table = re.search(r"\nnoncomputable def Ψ [^\n]*\n([\s\S]*?)\n\n", source)
+    here = {x: int(v) for x, v in values.items()}
+    sizes = [
+        size.subs({x: here.get(str(x), x) for x in size.free_symbols})
+        for node in read.nodes.values()
+        if node.phase is not None and node.phase.is_weighted
+        for size in [(*node.inputs, *node.outputs)[0].dim.to_sympy()]
+    ]
+    if not all(x.is_Integer for x in sizes):
+        raise TextUnread("a weight on a node whose dimension is no number")
+    size = max(map(int, sizes), default=2)
+    if size > MOST_LEVELS:
+        raise TextUnread(f"a weight has {size} levels, more than {MOST_LEVELS}")
+    rows = dict(re.findall(r"  \| (\d+) => fun k => (.*)", table[1] if table else ""))
+    rows.update(_table_weights(source))
+    held = [rows.get(str(p), "1") for _, kind, _, p, _, _ in raw.nodes if kind == "ZW"] or ["1"]
+    try:
+        return weight_order(said, [(row, size) for row in dict.fromkeys(held)])
+    except Uncovered as exc:
+        raise TextUnread(f"a weight is of a form that is not covered: {exc}") from exc
 
 
 def _scalar_tactic(text: str, scalar: str, free: Open, doubled: bool) -> str:
@@ -1426,7 +1533,8 @@ def _scalar_tactic(text: str, scalar: str, free: Open, doubled: bool) -> str:
     try:
         return closing_tactic(scalars, scalar, names, free.positive, doubled)
     except Uncovered as exc:
-        raise TextUnread(f"the scalar {' * '.join(x for x, _ in scalars) or '1'}: {exc}") from exc
+        said = " * ".join(x for x, _ in scalars) or "1"
+        raise TextUnread(f"the scalar {said} is of a form that is not covered: {exc}") from exc
 
 
 def _unsaid(texts: Sequence[str], names: Iterable[str]) -> None:
@@ -1450,7 +1558,7 @@ def _sums_of_roots(value: str) -> None:
             stop += 1
         inner = value[m.end() : stop - 1]
         if re.search(r"sqrt|[-+]|\bI\b|\bpi\b", inner):
-            raise TextUnread("a scalar has the root of a sum")
+            raise TextUnread("a scalar has the root of a root, of a sum or of a phase")
 
 
 def _plain(text: str) -> str:
@@ -1508,7 +1616,7 @@ def _covered(text: str, values: Mapping[str, int], positive: Sequence[str] | Non
             raise TextUnread(f"the text has a {word} statement")
         if re.match(r"\s*repeat\b[^:]*\sin\s", row):
             raise TextUnread("the text has a repeated part in another one")
-        if "scalar " in row or "weight" in row:
+        if positive is not None and "scalar " in row:
             _sums_of_roots(row)
     why = unread(text, values, positive)
     if why is not None:

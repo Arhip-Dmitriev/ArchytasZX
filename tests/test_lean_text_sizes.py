@@ -28,6 +28,7 @@ from archytaszx.repl.commands import Session, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics.lean_net import check as lean_check
 from archytaszx.semantics.lean_net import lean_project
+from archytaszx.semantics.lean_text import _kept_names
 
 SIZES = [
     ("d*e", "e*d"),
@@ -55,6 +56,21 @@ SIZES = [
     ("2^(n+1)", "2*2^n"),
     ("d^(n+m)", "d^n*d^m"),
     ("d^(2*n+3)", "d^(3+2*n)"),
+    ("d^100", "(d^50)^2"),
+    ("d^(n+70)", "d^n*d^70"),
+    ("2^(n+64)", "2^n*2^64"),
+    ("d^257*e^69*d^(4*n)", "d^(4*n)*e^69*d^257"),
+]
+FIXED = [
+    ("exp(2*pi*I/5)^-1", "exp(-2*pi*I/5)"),
+    ("exp(pi*I/5)^(1/2)", "exp(pi*I/10)"),
+    ("exp(pi*I/5)^(-3/2)", "exp(-3*pi*I/10)"),
+    ("4^(1/2)*exp(pi*I/5)", "2*exp(pi*I/5)"),
+    ("sqrt(exp(2*pi*I/5))", "exp(pi*I/5)"),
+    ("(1+exp(2*pi*I/5))^4", "(1+exp(2*pi*I/5))^4"),
+    ("(1+exp(2*pi*I/7))^6", "(1+exp(2*pi*I/7))^6"),
+    ("sqrt(2)*sqrt(3)+sqrt(6)*exp(pi*I/5)", "sqrt(6)*(1+exp(pi*I/5))"),
+    ("2^300", "4^150"),
 ]
 POWERS = [("exp(2*pi*I/d)^d", "1"), ("exp(pi*I/d)^d", "-1"), ("exp(2*pi*I/d)^d", "exp(2*pi*I)")]
 HALVES = ["-1/8", "-1/5", "-1/4", "-1/3", "-5/24", "23/12", "31/16"]
@@ -123,11 +139,32 @@ def _cases() -> dict[str, tuple[str, str]]:
     for p in PHASES:
         node = f"{_head('d', p)}\na = Z(1 -> 1, d) phase{{k: {p}}}"
         cases[f"phase {p}"] = (f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0", node)
+    for p in ("n*k/d", "2*n*k^2/d", "n*(k^2+k)/d", "n^2*k^3/d"):
+        node = f"dim d\ncount n\na = Z(1 -> 1, d) phase{{k: {p}}}"
+        cases[f"phase {p} in n copies"] = (
+            f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nrepeat n: a, b",
+            f"{node}\nrepeat n: a",
+        )
     for a, b in POWERS:
         node = "dim d\na = Z(1 -> 1, d)"
         cases[f"scalar {a} against {b}"] = (
             f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nscalar {a}",
             f"{node}\nscalar {b}",
+        )
+    for a, b in FIXED:
+        node = "dim d = 3\na = Z(1 -> 1, d)"
+        cases[f"fixed scalar {a} against {b}"] = (
+            f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nscalar {a}",
+            f"{node}\nscalar {b}",
+        )
+    cases["size 2^223 against 2^100*2^123"] = (
+        "a = Z(1 -> 1, 2^223)\nb = Z(1 -> 1, 2^223)\nwire a.out0 -- b.in0",
+        "a = Z(1 -> 1, 2^100*2^123)",
+    )
+    for a, b in (("sqrt(9/4)*5^(1/2)", "3/2*sqrt(5)"), ("sqrt(12/7)", "2*sqrt(3)/sqrt(7)")):
+        cases[f"weight {a} against {b}"] = (
+            f"dim d = 2\na = Z(1 -> 1, d) weight{{1: {a}}}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0",
+            f"dim d = 2\na = Z(1 -> 1, d) weight{{1: {b}}}",
         )
     for q, (a, b) in product(
         HALVES, (("exp({}*pi*I)", "-exp({}*pi*I)"), ("(1-exp({}*pi*I))^2", "(1+exp({}*pi*I))^2"))
@@ -189,6 +226,12 @@ def test_an_open_size_is_read_or_refused_with_a_reason(name: str, tmp_path: Path
     assert ("theorem main_text" in source) == ("lean: main_text states" in message)
     assert ("theorem main_text" in source) != ("not read" in message)
     assert "opaque_" not in source.partition("def T0 : String")[2]
+
+
+def test_the_names_of_the_texts_are_kept_from_the_export() -> None:
+    source = "def T0 : ℕ := 3\n\ntheorem a : T0 = 3 := rfl\n"
+    assert _kept_names(source) == source.replace("T0", "T0_own")
+    assert _kept_names("theorem a : T0 = 3 := rfl\n") == "theorem a : T0 = 3 := rfl\n"
 
 
 @pytest.mark.skipif(

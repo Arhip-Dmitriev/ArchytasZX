@@ -484,7 +484,7 @@ exponents, which `eq` compares; `h : 0 < d`. -/
 macro "scal_by " eq:term:max : tactic => `(tactic| (
   simp only [totL, Ex.val_num, Ex.val_pi, Ex.val_I, Ex.val_sqrt, Ex.val_exp, Ex.val_neg, Ex.val_add,
     Ex.val_sub, Ex.val_mul, Ex.val_div, Ex.val_pow, List.map, List.prod_cons, List.prod_nil,
-    mul_one, one_mul, Nat.cast_one, Complex.cpow_natCast]
+    mul_one, one_mul, Nat.cast_one, Complex.cpow_one, Complex.cpow_natCast]
   all_goals first
     | done
     | with_reducible rfl
@@ -770,8 +770,21 @@ simproc_decl prime_base ((_ : ℕ) ^ (_ : ℕ)) := fun e => do
   let some (_, _, t) := (← instantiateMVars (← inferType pr)).eq? | return .continue
   return .visit { expr := t, proof? := some pr }
 
+/-- Puts a variable for `x + 1`, for each number `x` of the context. -/
+elab "whole_names" : tactic => Tactic.withMainContext do
+  let mut g ← Tactic.getMainGoal
+  for d in ← getLCtx do
+    if !d.isImplementationDetail && d.type.isConstOf ``Nat then
+      let e ← mkAppM ``HAdd.hAdd #[d.toExpr, mkNatLit 1]
+      if (← kabstract (← instantiateMVars (← g.getType)) e).hasLooseBVars then
+        g := (← g.generalize #[{ expr := e }]).2
+  Tactic.replaceMainGoal [g]
+
 /-- Closes an equation of sums of products of powers, by the powers of the primes. -/
 macro "size_ring" : tactic => `(tactic| first
+  | (whole_names; first
+      | ring1
+      | (simp only [prime_base, mul_pow, ← pow_mul] <;> ring1))
   | ring1
   | (simp only [prime_base, mul_pow, ← pow_mul] <;> ring1)
   | omega)
@@ -780,9 +793,10 @@ macro "size_ring" : tactic => `(tactic| first
 macro "text_sizes " "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   size_pairs
   all_goals first
-    | rfl
+    | with_reducible rfl
     | (simp only [$ls,*]; done)
     | (simp only [$ls,*]; size_ring)
-    | size_ring))
+    | size_ring
+    | rfl))
 
 end ArchytasZX.Read

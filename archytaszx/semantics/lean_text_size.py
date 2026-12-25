@@ -30,6 +30,12 @@ Form = frozenset[tuple[Any, int]]
 _LARGEST = 64
 """The largest number written out as an exponent of a sum."""
 
+_LARGEST_POWER = 3_000
+"""The largest number written out as another exponent."""
+
+_MOST_BITS = 4_000
+"""The most bits of a number."""
+
 
 def _sum(terms: list[tuple[Any, int]]) -> Form:
     out: dict[Any, int] = {}
@@ -50,6 +56,8 @@ def _product(a: Form, b: Form) -> Form:
 
 
 def _number(n: int) -> Form:
+    if n.bit_length() > _MOST_BITS:
+        raise Uncovered(f"a number has more than {_MOST_BITS} bits")
     return _sum([(frozenset(), n)])
 
 
@@ -68,11 +76,15 @@ def _power(base: Form, exponent: Form) -> Form:
     whole = dict(exponent).get(frozenset(), 0)
     rest = frozenset((k, n) for k, n in exponent if k)
     if whole > _LARGEST and len(base) > 1:
-        raise Uncovered("a sum has a large exponent")
+        raise Uncovered(f"a sum has an exponent of more than {_LARGEST}")
+    if whole > _LARGEST_POWER:
+        raise Uncovered(f"an exponent is more than {_LARGEST_POWER}")
     out = _number(1)
     if len(base) == 1:
         ((powers, n),) = base
         raised = {b: _product(e, _number(whole)) for b, e in powers} if whole else {}
+        if whole * n.bit_length() > _MOST_BITS + whole:
+            raise Uncovered(f"a number has more than {_MOST_BITS} bits")
         out = _sum([(frozenset(raised.items()), n**whole)])
     else:
         for _ in range(whole):
