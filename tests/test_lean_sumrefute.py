@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 
 import pytest
+import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.repl.parser import parse_diagram
 from archytaszx.semantics import kernel as K
@@ -88,6 +89,25 @@ def test_the_pins_come_before_the_boundary_value() -> None:
     assert ".pin [[0]]" in source.split("def stepsPL")[1].split("\n")[0]
     assert ".pin" not in source.split("def stepsL")[1].split("\n")[0]
     assert "(fixS [0, 1, 2, 3] [0, 2] preL)" in source
+
+
+def test_a_long_power_of_the_root_is_halved() -> None:
+    from archytaszx.semantics.lean_pathsum import _scalars
+    from archytaszx.semantics.lean_scalar import Inv, Om, Rt
+    from archytaszx.semantics.lean_sumrefute import HALVES, _key_lines
+
+    root, w = Inv(Rt(sp.Integer(2))), Om(sp.Integer(8))
+    long = _key_lines(_scalars(), sp.Integer(2) ** 3000 * root**6001 * w, root * w)
+    assert "half_pow 3000 1" in "".join(long)
+    assert sum(map(len, long)) < 9000
+    short = _key_lines(_scalars(), 2 * root ** (HALVES - 1), 2 * root ** (HALVES - 1))
+    assert "half_pow" not in "".join(short)
+
+
+def test_a_large_pair_takes_the_path_sums_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    left, right = (parse_diagram(text) for text in CASES["global_phase"])
+    monkeypatch.setattr(lean_refute, "SUM_NODES", 1)
+    assert SUM_LINE in lean_refute.export_refutation(left, right, {})
 
 
 def test_a_residual_sum_is_not_evaluated_for_a_boundary_value() -> None:

@@ -27,6 +27,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -56,6 +57,8 @@ SUM_ORDER = 1024
 """Largest order of the root of unity both sides are written over."""
 PRIMES = 4
 """Most primes tried."""
+HALVES = 64
+"""Least power of (rt 2)⁻¹ that :func:`_key_lines` halves by ``half_pow``."""
 LABELS = {"L": 1 << 16, "R": 1 << 17}
 """The first label of each side's wires."""
 K = "(by decide +kernel)"
@@ -209,6 +212,30 @@ def _vectors(values: Sequence[Cyclo], m: int) -> tuple[Fraction, list[list[int]]
     return scale, out
 
 
+def _key_lines(sc: Any, lhs: sp.Expr, poly: sp.Expr) -> list[str]:
+    """The proof that ``lhs = poly``, a power of (rt 2)⁻¹ from :data:`HALVES` on first joined
+    to its rational factor by ``half_pow``."""
+    root = Inv(Rt(sp.Integer(2)))
+    coef, rest = lhs.as_coeff_Mul()
+    powers = rest.as_powers_dict()
+    n = powers.get(root, 0)
+    if not coef.is_Rational or not coef or not (sp.sympify(n).is_Integer and n >= HALVES):
+        return ["      " + ln for ln in sc.prove(lhs, poly).splitlines()]
+    k, odd = divmod(int(n), 2)
+    top = abs(int(coef.p))
+    half = Fraction(top, 1 << k)
+    a, b = half.numerator, half.denominator
+    other = sp.Mul(sp.Rational(1 if coef > 0 else -1, coef.q), rest / root**n)
+    small = other * sp.Rational(a, b) * root**odd
+    return [
+        "      by",
+        f"      have half := half_pow {k} {odd} {top} {a} {b} (by norm_num) {K}",
+        f"      have small : ({sc.text(small)} : ℂ) = {sc.text(poly)} :=",
+        *("        " + ln for ln in sc.prove(small, poly).splitlines()),
+        f"      linear_combination ({sc.text(other)}) * half + small",
+    ]
+
+
 def _prime(
     rows: Sequence[Sequence[int]], sides: Sequence[_Side], m: int
 ) -> tuple[int, int, list[int]]:
@@ -351,7 +378,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
         lhs = lam * net.scalar * side.scale
         goals += [
             f"  · have key : ({sc.text(lhs)} : ℂ) = {sc.text(poly)} :=",
-            *("      " + ln for ln in sc.prove(lhs, poly).splitlines()),
+            *_key_lines(sc, lhs, poly),
             "    simp only [cvz]",
             "    push_cast",
             "    linear_combination key",
