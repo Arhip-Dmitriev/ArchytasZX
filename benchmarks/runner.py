@@ -518,6 +518,7 @@ class UnitRun:
         self.unit, self.inst, self.ctx = unit, inst, ctx
         self.cfg = ctx.cfg
         self.eq = inst.id
+        self.harness_errors = 0
         self.source = sources.source_digest(inst, unit.false, self.cfg["subjects"]["catalogue"])
 
     def version(self, point: Any) -> str:
@@ -618,6 +619,15 @@ class UnitRun:
         if trace and share > 0 and _sampled(f"{self.eq}|{self.unit.tool}|{point}", share):
             self.run(point, 0, False, phase)
 
+    def harness_stopped(self) -> bool:
+        """Whether the unit's harness_error points reached points.harness_errors_limit."""
+        return self.harness_errors >= int(self.cfg["points"]["harness_errors_limit"])
+
+    def harness_count(self, rec: dict[str, Any]) -> bool:
+        """Counts ``rec`` when a harness_error, then harness_stopped."""
+        self.harness_errors += rec.get("outcome") == "harness_error"
+        return self.harness_stopped()
+
     def execute(self) -> None:
         """Symbolic run, phase 1, phase 2, then the unit record."""
         tool = self.unit.tool
@@ -647,6 +657,7 @@ class UnitRun:
         if pc["symbolic"] and subject.has_symbolic(self.inst):
             rec = self.run(None, 0, trace, "symbolic")
             symbolic = _row(None, rec, "symbolic")
+            self.harness_count(rec)
             if _success(rec):
                 self.repeats(None, rec, "symbolic")
         dims = getattr(tools.adapter(tool), "DIMENSIONS", None)
@@ -683,6 +694,8 @@ class UnitRun:
                     fails.append(_row(p, rec, None))
                 else:
                     skipped.append(_row(p, rec, None))
+                    if self.harness_count(rec):
+                        break
             self._finish(
                 unit_key,
                 {
@@ -710,6 +723,8 @@ class UnitRun:
                     fails.append(row)
                 else:
                     skipped.append(row)
+                    if self.harness_count(rec):
+                        break
             self._finish(
                 unit_key,
                 {
@@ -742,6 +757,8 @@ class UnitRun:
             rec = self.run(p, 0, trace, "ladder")
             if not _success(rec) and not outcomes.counted(rec):
                 skipped.append(_row(p, rec, 1))
+                if self.harness_count(rec):
+                    break
                 continue
             if not _success(rec):
                 failed.append(p)
@@ -751,7 +768,7 @@ class UnitRun:
             succeeded.append(_row(p, rec, 1))
             self.repeats(p, rec, "ladder")
         exhausted = False
-        if succ < k_target:
+        if succ < k_target and not self.harness_stopped():
             sampler = points.Phase2.of(ax, self.cfg, self.eq, tool)
             p2_fail = 0
             while succ < k_target:
@@ -767,6 +784,8 @@ class UnitRun:
                     self.repeats(p, rec, "random")
                 elif not outcomes.counted(rec):
                     skipped.append(_row(p, rec, 2))
+                    if self.harness_count(rec):
+                        break
                 else:
                     failed.append(p)
                     fails.append(_row(p, rec, 2))
@@ -846,6 +865,8 @@ class UnitRun:
             "differs_checked": self.unit.false is not None,
             **fields,
         }
+        if self.harness_stopped():
+            rec |= {"stopped": "harness_errors", "harness_errors": self.harness_errors}
         self.ctx.writer().append(rec)
         self.ctx.done[unit_key] = rec
 

@@ -26,6 +26,7 @@ d_max = 2048
 distribution = "log_uniform"         # not read (the draw is log-uniform)
 seed = 20261106
 phase2_extra_failures = 32            # cap on failed phase 2 draws per equation and tool
+harness_errors_limit = 32             # harness_error points ending an equation and tool; unhashed
 symbolic = true                       # run the symbolic version too, outside K
 
 [stages]

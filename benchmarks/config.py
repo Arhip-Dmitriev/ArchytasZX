@@ -32,6 +32,7 @@ UNHASHED = (
     ("output", "plots"),
     ("tools", "enabled"),
     ("slurm", "commit"),
+    ("points", "harness_errors_limit"),
 )
 
 

@@ -370,6 +370,8 @@ def units_table(units: list[dict[str, Any]], rows: list[dict[str, Any]]) -> list
                 "successes": u.get("successes"),
                 "K_reached": u.get("successes") == u.get("K"),
                 "region_exhausted": u.get("region_exhausted"),
+                "stopped": u.get("stopped"),
+                "harness_errors": u.get("harness_errors"),
                 "unsupported": u.get("unsupported"),
                 "frontier": u.get("failures"),
                 "n_max_ok": b.get("n_max"),
