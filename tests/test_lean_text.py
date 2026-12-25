@@ -148,6 +148,22 @@ def test_a_long_text_goes_in_pieces_that_join_to_it(monkeypatch: pytest.MonkeyPa
     assert "theorem T0_side : Side false false" in source
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        re.sub(r"\ba\b", "z", SPIDERS),
+        "\n".join(r for r in SPIDERS.splitlines() if not r.startswith("inputs")),
+        "\n".join(r for r in SPIDERS.splitlines() if not r.startswith("outputs")),
+    ],
+)
+def test_a_long_text_in_another_order_is_read_as_one(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    monkeypatch.setattr(lean_text, "READ_MOST", 0)
+    source, _ = _export(_decided(text, FUSED), "certificate lean")
+    assert "theorem main_text" in source and "def T0_a : String" not in source
+
+
 def test_a_pair_of_other_wires_is_not_taken_for_the_proof() -> None:
     session = _decided(SPIDERS, FUSED)
     source, _ = _export(session, "certificate lean")

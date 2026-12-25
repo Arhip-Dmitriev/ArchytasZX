@@ -22,6 +22,7 @@ writes out from the diagram (``ArchytasZX/ReadPage.lean``).
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -46,6 +47,9 @@ READ_MOST = 6_000
 
 READ_LIMIT = 30_000
 """The most characters of a text read character by character."""
+
+READ_LIMIT_UNLISTED = 20_000
+"""The most characters of such a text whose open legs are not all in ``inputs`` and ``outputs``."""
 
 PIECE = 2_048
 """The most characters of one piece."""
@@ -683,6 +687,23 @@ def _lines(text: str) -> _Lines | None:
     )
 
 
+def _legs_listed(text: str, raw: _Raw) -> bool:
+    """Whether ``text`` has a line for each kind of open leg."""
+    words = {row.split()[0] for row in text.splitlines() if row.strip()}
+    return ("outputs" in words or not raw.outs) and ("inputs" in words or not raw.ins)
+
+
+def _pageable(lines: _Lines, raw: _Raw) -> bool:
+    """Whether the pieces cover ``lines``: no weights, names that increase as numbers, and a line
+    for each kind of open leg."""
+    codes = [_code(name) for name, _ in lines.nodes]
+    return (
+        all(n[1] != "ZW" for n in raw.nodes)
+        and all(a < b for a, b in itertools.pairwise(codes))
+        and _legs_listed(lines.after, raw)
+    )
+
+
 _Kind = tuple[str, int, int, tuple[int, ...], tuple[int, ...]]
 
 
@@ -1140,11 +1161,15 @@ def with_text(
         _agree(double(read) if any(held) else read, raw)
         plain = form == "" and not any(held) and not at.values
         lines = _lines(text) if plain and len(text) > READ_MOST else None
-        if lines is not None and all(n[1] != "ZW" for n in raw.nodes):
+        if lines is not None and _pageable(lines, raw):
             out.append(_paged(i, lines, raw, ending, phase))
             continue
-        if len(text) > READ_LIMIT:
-            raise TextUnread(f"side {i} has {len(text)} characters")
+        listed = _legs_listed(text, raw)
+        most = READ_LIMIT if listed else READ_LIMIT_UNLISTED
+        if len(text) > most:
+            unlisted = "" if listed else " without the lines inputs and outputs"
+            size = f"side {i} has {len(text)} characters"
+            raise TextUnread(f"{size}, more than the {most} read in one piece{unlisted}")
         out.append(_read(i, text, source, ending, (any(held), held[i]), phase, at))
         if form in ("expand", "expandKs"):
             keyed.append(f"T{i}_keys")
