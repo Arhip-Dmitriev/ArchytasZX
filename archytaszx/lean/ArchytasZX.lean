@@ -210,6 +210,9 @@ import ArchytasZX.Detach
 import ArchytasZX.BridgeChunk
 import ArchytasZX.BridgeRead
 import ArchytasZX.ReadPage
+import ArchytasZX.ReadPerm
+import ArchytasZX.ReadSize
+import ArchytasZX.ReadSym
 import ArchytasZX.ReadTest
 import ArchytasZX.ReadChainEnd
 import ArchytasZX.RadixChain

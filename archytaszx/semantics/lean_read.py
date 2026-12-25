@@ -20,6 +20,7 @@ boxes) and says why ``read`` gives no diagram for a text, or None when it gives 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 _TAKEN = frozenset(
@@ -265,16 +266,16 @@ def _names(toks: _Toks) -> list[tuple[int, str]]:
     return _bracketed(rest)
 
 
-def _whole_text(lines: list[_Toks], ps: dict[str, int]) -> None:
+def _whole_text(lines: list[_Toks], ps: dict[str, int], given: Mapping[str, int]) -> None:
     """The refusals over all lines: nothing said, and names without a use or with two roles."""
     if all(toks[0] in ("dim", "count", "let") and toks[1:2] != ["="] for toks in lines):
         raise _Refused("a text that says nothing")
     uses = {u for toks in lines for u in _names(toks)}
     for name in ps:
         has = [(i, name) in uses for i in range(5)]
-        if not any(has[:4]) and any(toks[0] == "box" and toks[1:2] != ["="] for toks in lines):
-            raise _Refused("a statement box")
-        if not any(has[:4]):
+        if name not in given and not any(has[:4]):
+            if any(toks[0] == "box" and toks[1:2] != ["="] for toks in lines):
+                raise _Refused("a statement box")
             raise _Refused(f"the name {name} that has a value and no use")
         if has[1] and (has[2] or has[3]) or has[3] and has[4]:
             raise _Refused(f"the name {name} for a dimension and for a count or an exponent")
@@ -531,9 +532,13 @@ class _Text:
             raise _Refused("a chain link at a leg wired in its box")
 
 
-def _values(lines: list[_Toks]) -> dict[str, int]:
-    """The values of the lines ``dim``, ``count`` and ``let``."""
-    ps: dict[str, int] = {}
+def _values(lines: list[_Toks], given: Mapping[str, int]) -> dict[str, int]:
+    """The values of the lines ``dim``, ``count`` and ``let``, and the ``given`` ones of names that
+    the lines leave open."""
+    ps = dict(given)
+    for name in given:
+        if not _is_name(name):
+            raise _Refused(f"the name {name}")
     left = set()
     for toks in lines:
         if toks[1:2] == ["="] or toks[0] not in ("dim", "count", "let"):
@@ -548,20 +553,27 @@ def _values(lines: list[_Toks]) -> dict[str, int]:
                 raise _Refused(f"two values for {item[0]}")
             ps[item[0]] = int(item[2])
     if left - ps.keys():
-        raise _Refused(f"no value for {min(left - ps.keys())}")
+        raise _Refused(f"the name {min(left - ps.keys())} without a value")
     return ps
 
 
-def unread(text: str) -> str | None:
-    """Why the Lean reader does not read ``text``; None when it does."""
+def used_in(text: str, name: str) -> bool:
+    """Whether a line of ``text`` uses ``name``."""
+    lines = [toks for row in re.split(r"[\n;]", text) if (toks := _WORD.findall(row))]
+    return any(u == (i, name) for toks in lines for u in _names(toks) for i in range(4))
+
+
+def unread(text: str, given: Mapping[str, int] | None = None) -> str | None:
+    """Why the Lean reader does not read ``text`` with the names it leaves open at the values
+    ``given``; None when it does."""
     if re.search(r"[^\n -~]", text):
         return "the text has characters that Lean does not read"
     if _GAP.search(text):
         return "the Lean reader does not read a blank inside -- or -> or beside a dot"
     lines = [toks for row in re.split(r"[\n;]", text) if (toks := _WORD.findall(row))]
     try:
-        values = _values(lines)
-        _whole_text(lines, values)
+        values = _values(lines, given or {})
+        _whole_text(lines, values, given or {})
         held = _Text(values)
         for toks in lines:
             held.line(toks)

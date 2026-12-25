@@ -20,10 +20,17 @@ import ast
 import re
 
 import pytest
+from sympy import Rational  # type: ignore[import-untyped]
 
+from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.phase import Phase, PhaseVector
+from archytaszx.diagram.generators import Z_SPIDER
+from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.repl.commands import Session, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel, lean_text
+from archytaszx.semantics.lean_net import parameter_name
+from archytaszx.semantics.lean_read import unread
 
 GHZ = """dim d = 2
 count n = 3
@@ -151,13 +158,18 @@ def test_a_pair_of_other_wires_is_not_taken_for_the_proof() -> None:
         lean_text.with_text(body, parse_dsl(turned), parse_dsl(FUSED))
 
 
-def test_a_refutation_says_that_the_texts_are_not_read() -> None:
+OPEN = "dim d\ng = F(d)\nh = F(d)\nwire g.out0 -- h.in0\ninputs g.in0\noutputs h.out0"
+TURNED = "dim d\ng = X(1 -> 1, d) phase{k: k/d}"
+OPEN_GHZ = GHZ.replace("d = 2", "d").replace("n = 3", "n")
+OPEN_STATE = GHZ_STATE.replace("d = 2", "d").replace("n = 3", "n")
+
+
+def _refuted(left: str, right: str) -> Session:
     session = Session()
-    session.names["lhs"], session.names["rhs"] = parse_dsl(FUSED), parse_dsl(FUSED[:-3] + "2/3}")
+    session.names["lhs"], session.names["rhs"] = parse_dsl(left), parse_dsl(right)
     assert run(session, "load @lhs").ok
     run(session, "decide against @rhs")
-    _, lines = _export(session, "certificate lean")
-    assert lines[0].startswith(f"lean: {lean_text.UNREAD}: ")
+    return session
 
 
 HALVES = """dim d = 3
@@ -253,3 +265,308 @@ def test_a_name_of_lean_in_a_text_stays_out_of_the_text_theorems(name: str) -> N
     assert lines[0] == f"lean: {lean_text.stated(source)}"
     theorems = [t.split(":=")[0] for t in source.split("## The texts")[1].split("theorem ")[1:]]
     assert not any(f"({name} : ℕ)" in t for t in theorems)
+
+
+def _stated(source: str) -> str:
+    found = re.search(r"^theorem main_text ([\s\S]*?) :=", source, re.MULTILINE)
+    assert found is not None
+    return " ".join(found[1].split())
+
+
+def test_texts_with_open_names_are_the_same_for_every_value() -> None:
+    source, lines = _export(_decided(OPEN_GHZ, OPEN_STATE), "certificate lean")
+    assert "T0 and T1, for every d >= 1 and every n >= 0, are the same tensor;" in lines[0]
+    said = '(u_d u_n : ℕ) (h_d : 0 < u_d) : SameAt [("d", u_d), ("n", u_n)] T0 T1'
+    assert _stated(source) == said
+    assert _literal(source, "T0") == OPEN_GHZ + "\n"
+    assert "import ArchytasZX.ReadSym\n" in source
+
+
+def test_a_refutation_without_open_names_is_over_the_texts() -> None:
+    source, lines = _export(_refuted(FUSED, FUSED[:-3] + "2/3}"), "certificate lean")
+    assert any("at the sizes they give, are different tensors;" in line for line in lines)
+    assert _stated(source) == ": Differ T0 T1"
+    assert "theorem main_not_same : ¬ Same T0 T1 := not_sameAt main_text" in source
+
+
+def test_a_refutation_of_open_names_names_the_values() -> None:
+    source, lines = _export(_refuted(OPEN, TURNED), "certificate lean")
+    found = re.fullmatch(r': DifferAt \[\("d", (\d+)\)\] T0 T1', _stated(source))
+    assert found is not None
+    assert any(f"T0 and T1, at d = {found[1]}, are different tensors;" in line for line in lines)
+
+
+@pytest.mark.parametrize("pair", [(GHZ, GHZ_STATE), (SPIDERS, FUSED), (OPEN_GHZ, OPEN_STATE)])
+def test_an_equal_pair_has_no_theorem_that_it_differs(pair: tuple[str, str]) -> None:
+    source, _ = _export(_decided(*pair), "certificate lean")
+    assert "Differ" not in source and "main_not_same" not in source
+
+
+def test_an_export_over_axioms_has_no_theorem_over_the_texts() -> None:
+    source, _ = _export(_decided(SPIDERS, FUSED), "certificate lean notexts")
+    held = source[source.index("import ") :].replace(
+        "\ntheorem ", "\naxiom held : True\n\ntheorem ", 1
+    )
+    with pytest.raises(lean_text.TextUnread, match="rests on axioms"):
+        lean_text.with_text(held, parse_dsl(SPIDERS), parse_dsl(FUSED))
+
+
+def test_open_names_are_read_at_given_values_only() -> None:
+    assert unread(OPEN + "\n", {"d": 3}) is None
+    assert unread(OPEN + "\n") == "the Lean reader does not read the name d without a value"
+    assert unread(OPEN.replace("dim d", "dim d = 3") + "\n", {"d": 3}) is not None
+    assert unread(OPEN + "\n", {"d": 0}) is not None
+    assert unread(OPEN + "\n", {"d": 3, "pi": 1}) is not None
+
+
+PLUS = """dim d = 2
+count n = 3
+g0 = X(0 -> 1, d)
+g1 = F(d)
+wire g0.out0 -- g1.in0
+repeat n: g0, g1
+outputs g1.out0
+scalar ((d - 4)*(d - 3)*(d - 2)*(d - 1) + 1)/d^(n/2)"""
+PLUS_STATE = """dim d = 2
+count n = 3
+repeat n: Z(0 -> 1, d)
+scalar d^(-n/2)"""
+
+
+def test_named_scalars_are_opened_before_they_are_compared() -> None:
+    session = Session()
+    session.names["lhs"], session.names["rhs"] = parse_dsl(PLUS), parse_dsl(PLUS_STATE)
+    assert run(session, "load @lhs").ok
+    assert run(session, "decide against @rhs for d = 2, n = 3").ok
+    source, _ = _export(session, "certificate lean")
+    last = source[source.index("theorem main_text ") :]
+    names = re.findall(r"def (main_s\w) ", source)
+    assert names
+    assert f"simp only [{', '.join(names)}]; scal_any" in last
+
+
+CERT = "certificate lean"
+STAR = "dim d\ncount n\ng = Z(0 -> 2, d)\nrepeat n: g.out1\nscalar "
+
+
+def _starred(name: str, scalar: str) -> str:
+    text = STAR.replace("count n", f"count {name}").replace("repeat n", f"repeat {name}")
+    return text + scalar.replace("n", name)
+
+
+@pytest.mark.parametrize("name", ["T0", "Nat", "SameAt", "Read", "mult", "k", "u_d", "rt"])
+def test_an_open_name_of_lean_is_only_in_the_strings(name: str) -> None:
+    source, _ = _export(_decided(_starred(name, "d^(-1/2)"), _starred(name, "1/sqrt(d)")), CERT)
+    assert _stated(source) == (
+        f'(u_d u_{name} : ℕ) (h_d : 0 < u_d) : SameAt [("d", u_d), ("{name}", u_{name})] T0 T1'
+    )
+
+
+@pytest.mark.parametrize(
+    ("clause", "scalars"),
+    [("k >= 1", ("0^n", "0")), ("k = 2*m + 1", ("(-1)^n", "-1")), ("k = 2*m", ("(-1)^n", "1"))],
+)
+def test_a_proof_for_some_sizes_gives_no_theorem_for_all(
+    clause: str, scalars: tuple[str, str]
+) -> None:
+    session = Session()
+    left, right = (_starred("k", s) for s in scalars)
+    session.names["lhs"], session.names["rhs"] = parse_dsl(left), parse_dsl(right)
+    assert run(session, "load @lhs").ok
+    assert run(session, f"decide against @rhs for {clause}").ok
+    source, lines = _export(session, CERT)
+    assert "main_text" not in source and not any("main_text states" in line for line in lines)
+    assert any("which the texts do not declare" in line for line in lines)
+
+
+WIRES = "dim a, b\ng = Z(1 -> 1, a)\nh = Z(1 -> 1, b)\ninputs g.in0, h.in0\noutputs g.out0, h.out0"
+JOINED = """dim a, b
+g = Z(1 -> 1, a)
+f = Z(1 -> 1, a)
+h = Z(1 -> 1, b)
+wire g.out0 -- f.in0
+inputs g.in0, h.in0
+outputs f.out0, h.out0"""
+
+
+def test_two_open_dimensions_have_two_hypotheses() -> None:
+    source, lines = _export(_decided(JOINED, WIRES), CERT)
+    said = '(u_a u_b : ℕ) (h_a : 0 < u_a) (h_b : 0 < u_b) : SameAt [("a", u_a), ("b", u_b)] T0 T1'
+    assert _stated(source) == said
+    assert "for every a >= 1 and every b >= 1, are the same tensor;" in lines[0]
+
+
+@pytest.mark.parametrize(
+    "main",
+    [
+        '(u_n : ℕ) (h : 2 ≤ u_n) : SameAt [("n", u_n)]',
+        '(u_n u_m : ℕ) : SameAt [("n", u_n)]',
+        '(u_n : ℕ) : SameAt [("n", u_n + 1)]',
+        "(u_n : ℕ) : Same",
+        "(h : False) : Same",
+    ],
+)
+def test_the_line_claims_nothing_of_another_statement(main: str) -> None:
+    assert lean_text.stated(f"theorem main_text {main} T0 T1 := by\n") is None
+
+
+def test_statements_on_one_line_leave_the_same_names_open() -> None:
+    left, right = (t.replace("\n", "; ") for t in (OPEN_GHZ, OPEN_STATE))
+    source, _ = _export(_decided(left, right), CERT)
+    assert _stated(source).endswith('SameAt [("d", u_d), ("n", u_n)] T0 T1')
+
+
+def _path(count: int) -> str:
+    wires = ", ".join(f"a{i}.out0 -- a{i + 1}.in0" for i in range(count - 1))
+    nodes = [f"a{i} = Z(1 -> 1, 2)" for i in range(count)]
+    return "\n".join([*nodes, f"wire {wires}", "inputs a0.in0", f"outputs a{count - 1}.out0"])
+
+
+W_NODE = "w = W(1 -> 2, 2)"
+W_WIRED = """w = W(1 -> 2, 2)
+a = Z(1 -> 1, 2)
+wire w.out0 -- a.in0
+inputs w.in0
+outputs a.out0, w.out1"""
+WEIGHTS = """a = Z(1 -> 1, 2) weight {1: 2}
+b = Z(1 -> 1, 2) weight {1: 3}
+wire a.out0 -- b.in0
+inputs a.in0
+outputs b.out0"""
+CHAIN = """dim d = 2
+count n = 3
+g = Z(1 -> 1, d)
+repeat n as c: g
+chain c: g.out0 -> g.in0
+inputs g.in0
+outputs g.out0"""
+PHASED = " phase{1: 1/2}"
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (_path(150), "b = Z(1 -> 1, 2)"),
+        (W_WIRED, W_NODE),
+        (WEIGHTS, "c = Z(1 -> 1, 2) weight {1: 6}"),
+    ],
+)
+def test_long_texts_w_nodes_and_weights_are_stated(left: str, right: str) -> None:
+    source, lines = _export(_decided(left, right), CERT)
+    assert _stated(source) == ": Same T0 T1"
+    assert "at the sizes they give, are the same tensor;" in lines[0]
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (_path(150), f"b = Z(1 -> 1, 2){PHASED}"),
+        (W_WIRED.replace("a = Z(1 -> 1, 2)", f"a = Z(1 -> 1, 2){PHASED}"), W_NODE),
+        (CHAIN, f"dim d = 2\nb = Z(1 -> 1, d){PHASED}"),
+    ],
+)
+def test_long_texts_w_nodes_and_chains_that_differ_are_stated(left: str, right: str) -> None:
+    source, lines = _export(_refuted(left, right), CERT)
+    assert _stated(source) == ": Differ T0 T1"
+    assert any("at the sizes they give, are different tensors;" in line for line in lines)
+
+
+def test_a_chain_proof_over_axioms_says_that_no_text_is_read() -> None:
+    source, lines = _export(_decided(CHAIN, "dim d = 2\nb = Z(1 -> 1, d)"), CERT)
+    assert "main_text" not in source
+    assert any(line.startswith(f"lean: {lean_text.UNREAD}: ") for line in lines)
+
+
+def test_saved_and_loaded_sides_keep_their_texts() -> None:
+    session = Session()
+    session.names["lhs"], session.names["rhs"] = parse_dsl(HALVES), parse_dsl(_turned("1/3"))
+    for command in ("load @lhs", "save kept", "load @rhs", "load @kept", "decide against @rhs"):
+        assert run(session, command).ok
+    source, _ = _export(session, CERT)
+    assert _literal(source, "T0") == HALVES + "\n"
+    assert _literal(source, "T1") == _turned("1/3") + "\n"
+
+
+def test_diagrams_built_in_python_are_said_to_be_written_out() -> None:
+    session = Session()
+    dim = Dim.concrete(2)
+    for name in ("lhs", "rhs"):
+        built = Diagram()
+        node = built.add_node(Z_SPIDER, input_dims=[dim], output_dims=[dim])
+        built.set_phase(node, PhaseVector(dim, {1: Phase.turns(Rational(1, 3))}))
+        built.set_boundary_inputs([PortRef(node, Direction.INPUT, 0)])
+        built.set_boundary_outputs([PortRef(node, Direction.OUTPUT, 0)])
+        session.names[name] = built
+    assert run(session, "load @lhs").ok
+    assert run(session, "decide against @rhs").ok
+    source, lines = _export(session, CERT)
+    assert _stated(source) == ": Same T0 T1"
+    assert "T0 is written by ArchytasZX; T1 is written by ArchytasZX;" in lines[0]
+
+
+def test_names_of_two_letters_or_more_get_a_prefix_in_the_proof() -> None:
+    names = ["d", "n2", "theta", "phi1", "rt", "D0", "N", "Nat", "p_rt", "d_1", "k", "h"]
+    variables = [parameter_name(x) for x in names]
+    assert variables[:4] == names[:4]
+    assert variables[4:] == [f"p_{x}" for x in names[4:]]
+    assert len(set(variables)) == len(names)
+    assert parameter_name("table_n") == "p_table_n"
+    assert parameter_name("table.n") == "table_n"
+
+
+@pytest.mark.parametrize("name", ["alg_theta", "opaque_1", "x_lean_1"])
+def test_a_parameter_of_the_exporter_is_no_open_name_of_a_text(name: str) -> None:
+    left, right = (
+        t.replace("count n", f"count {name}").replace("repeat n", f"repeat {name}")
+        for t in (OPEN_GHZ, OPEN_STATE)
+    )
+    source, lines = _export(_decided(left, right), "certificate lean")
+    assert "main_text" not in source
+    assert any("not read" in line for line in lines)
+
+
+@pytest.mark.parametrize("name", ["Nat", "theta", "rt", "D0", "table_n", "k_1"])
+def test_an_open_name_is_read_with_its_code_apart_from_its_value(name: str) -> None:
+    left, right = (
+        t.replace("count n", f"count {name}").replace("repeat n", f"repeat {name}")
+        for t in (OPEN_GHZ, OPEN_STATE)
+    )
+    source, _ = _export(_decided(left, right), "certificate lean")
+    code = int.from_bytes(name.encode(), "big")
+    assert f'SameAt [("d", u_d), ("{name}", u_{name})] T0 T1' in source
+    assert f"[100, {code}] [(u_d + 1), u_{name}]" in source
+    assert f"({parameter_name(name)} : ℕ)" in source
+
+
+@pytest.mark.parametrize("name", ["x_1", "k_0", "k_1", "x_n", "xi_1", "table_a", "lift_d"])
+def test_a_size_with_a_value_may_have_any_legal_name(name: str) -> None:
+    left, right = (
+        t.replace("dim d", f"dim {name}").replace(", d)", f", {name})") for t in (SPIDERS, FUSED)
+    )
+    source, lines = _export(_decided(left, right), "certificate lean")
+    assert "theorem main_text : Same T0 T1" in source, lines
+
+
+def test_a_number_of_the_text_stands_for_no_open_name() -> None:
+    left = "dim d = 10007, e\na = Z(1 -> 1, d*e)\nb = Z(1 -> 1, d*e)\nwire a.out0 -- b.in0"
+    source, _ = _export(_decided(left, "dim d = 10007, e\na = Z(1 -> 1, d*e)"), "certificate lean")
+    assert "theorem main_text" in source
+    assert "u_e := 10007" not in source
+
+
+def test_the_reason_names_the_limit_and_the_unused_name() -> None:
+    names = "abcpqr"
+    spiders = "\n".join(f"z{x} = Z(1 -> 1, {x})" for x in names)
+    legs = ", ".join(f"z{x}.in0" for x in names)
+    outs = ", ".join(f"z{x}.out0" for x in names[1:])
+    six = f"dim {chr(44).join(names)}\n{spiders}\ninputs {legs}\noutputs za.out0, {outs}"
+    more = six.replace("outputs za.out0", "outputs w.out0").replace(
+        "\ninputs", "\nw = Z(1 -> 1, a)\nwire za.out0 -- w.in0\ninputs"
+    )
+    source, lines = _export(_decided(more, six), "certificate lean")
+    assert "main_text" not in source
+    assert any("more than 5 names open" in x for x in lines)
+    left = "dim d, e\na = Z(1 -> 1, d)\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0"
+    source, lines = _export(_decided(left, "dim d\na = Z(1 -> 1, d)"), "certificate lean")
+    assert "main_text" not in source
+    assert any("does not speak of e" in x for x in lines)

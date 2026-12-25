@@ -1,0 +1,288 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""``main_text`` for texts that leave dimensions or counts open.
+
+An export that ends in ``∀ d n, DEqual …`` over its diagrams gets
+``theorem main_text (u_d u_n : ℕ) (h_d : 0 < u_d) : SameAt [("d", u_d), ("n", u_n)] T0 T1``. The
+variable of a name ``n`` of the texts is ``u_n``. The reader's
+result at variables is written out by ``sym%`` (``ArchytasZX/ReadSym.lean``) and checked by the
+kernel at ``d + 1`` for each dimension ``d`` with a positivity hypothesis.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+NUMBERS = (10007, 10163, 10429, 10711, 11003, 11393, 11789, 12227, 12689, 13177, 13681, 14221)
+"""The numbers that can stand for the open names while a text is read by the elaborator."""
+
+MOST = 5
+"""The most open names."""
+
+
+PREFIX = "u_"
+"""What the Lean variable of a text's name starts with."""
+
+
+def bound(name: str) -> str:
+    """The Lean variable of the text's name ``name``."""
+    return PREFIX + name
+
+
+@dataclass(frozen=True, slots=True)
+class Open:
+    """The names a theorem leaves open: all of them in order, those with a positivity hypothesis,
+    and the hypotheses as ``(name, statement)``."""
+
+    names: tuple[str, ...]
+    positive: tuple[str, ...]
+    hyps: tuple[tuple[str, str], ...]
+    numbers: tuple[int, ...]
+
+    @property
+    def bound(self) -> list[str]:
+        """The Lean variables of the names."""
+        return [bound(x) for x in self.names]
+
+    @property
+    def binder(self) -> str:
+        """The names as a binder."""
+        return f"({' '.join(self.bound)} : ℕ)"
+
+    @property
+    def values(self) -> str:
+        """The values in ``SameAt``."""
+        return "[" + ", ".join(f'("{x}", {bound(x)})' for x in self.names) + "]"
+
+    @property
+    def standing(self) -> str:
+        """The names with their numbers for ``sym%``."""
+        return "[" + ", ".join(f"{x} := {k}" for x, k in zip(self.bound, self.numbers)) + "]"
+
+    @property
+    def least(self) -> dict[str, int]:
+        """The least values the theorem speaks of."""
+        return {x: int(x in self.positive) for x in self.names}
+
+    def shifted(self) -> list[str]:
+        """The names, ``x + 1`` for a positive one."""
+        return [f"({bound(x)} + 1)" if x in self.positive else bound(x) for x in self.names]
+
+
+def opened(names: list[str], hyps: list[tuple[str, str]], held: Iterable[int]) -> Open | None:
+    """The open names with their hypotheses, none of the numbers that stand for them in ``held``;
+    None for a hypothesis other than ``0 < x``."""
+    positive = []
+    for _, said in hyps:
+        m = re.fullmatch(rf"(?:0 < |1 ≤ ){PREFIX}(\w+)", said)
+        if m is None or m[1] not in names:
+            return None
+        positive.append(m[1])
+    held = set(held)
+    numbers = [n for n in NUMBERS if n not in held][: len(names)]
+    return Open(tuple(names), tuple(positive), tuple(hyps), tuple(numbers))
+
+
+def side(
+    i: int,
+    quoted: str,
+    free: Open,
+    env: str,
+    diagram: tuple[str, str, str],
+    boxed: bool,
+    doubled: tuple[bool, bool],
+    unfold: str,
+    scalar: str,
+    tactic: str,
+) -> str:
+    """The Lean text of side ``i``: ``diagram`` is the diagram's name, its form in the theorem
+    (empty for a plain one, else the expansion) and its copy counts; ``boxed``: whether it has
+    boxes; ``doubled``: whether the pair and this side hold a discard; ``tactic`` proves its
+    scalar."""
+    name, form, counts = diagram
+    both, own = (str(x).lower() for x in doubled)
+    t = f"T{i}"
+    vs = " ".join(free.bound)
+    at = " ".join(free.shifted())
+    codes = ", ".join(
+        f"({int.from_bytes(x.encode(), 'big')}, {y})"
+        for x, y in zip(free.names, free.shifted(), strict=True)
+    )
+    plus = ", ".join(str(int.from_bytes(x.encode(), "big")) for x in free.positive)
+    values = dict(zip(free.names, free.shifted(), strict=True))
+    given = f"[{codes}]"
+    held = "PosIn.nil _"
+    for x in reversed(free.positive):
+        key = int.from_bytes(x.encode(), "big")
+        at_x = f"(c := {key}) (v := {values[x]}) (cs := {given})"
+        held = f"PosIn.cons {at_x} rfl (Nat.succ_pos _) ({held})"
+    held = f"({held})"
+    quotes = ", ".join(f'"{x}"' for x in free.names)
+    keys = ", ".join(str(int.from_bytes(x.encode(), "big")) for x in free.names)
+    named = ", ".join(f'("{x}", {y})' for x, y in zip(free.names, free.shifted(), strict=True))
+
+    def sym(what: str) -> str:
+        return f"sym% {what} {t} {both} {name} ({env}) {free.standing}"
+
+    def fact(tail: str, said: str) -> str:
+        return f"theorem {t}_{tail} : ∀ {vs} : ℕ, {said} := krfl\n"
+
+    src = f"({t}_src {vs})"
+    up = f"({src}.up {both})"
+    k, dl = f"{t}_pairs", f"{t}_dims"
+    out = [
+        f"\n/-- The text of side {i}. -/\ndef {t} : String := {quoted}\n",
+        f"theorem {t}_chars : {t} = String.ofList (chars% {t}) := krfl\n",
+        (
+            f"/-- What side {i} says. -/\nnoncomputable def {t}_src {free.binder} : Read.Src :=\n"
+            f"  {sym('src')}\n"
+        ),
+        (
+            f"/-- Side {i} by the indices of {name}. -/\ndef {t}_dia {free.binder} : Diagram :=\n"
+            f"  {sym('dia')}\n"
+        ),
+        f"def {k} {free.binder} : List PhI := {sym('pairs')}\n",
+        f"def {dl} {free.binder} : List ℕ := {sym('dims')}\n",
+        f"def {t}_scalars {free.binder} : List Ex := {sym('scalars')}\n",
+        f"noncomputable def {t}_copies {free.binder} : List (Ex × ℕ) := {sym('copies')}\n",
+        f"def {t}_classes {free.binder} : List PhC := {sym('classes')}\n",
+        (
+            f"theorem {t}_codes {free.binder} : codes [{named}] = some [{codes}] :=\n"
+            f"  codes_zip [{quotes}] [{keys}] [{', '.join(free.shifted())}] krfl krfl\n"
+        ),
+        (
+            f"/-- What side {i} says, its sizes as typed. -/\n"
+            f"noncomputable def {t}_text {free.binder} : Read.Src :=\n  {sym('text')}\n"
+        ),
+        fact("keyed", f"readV [{plus}] [{keys}] [{codes}] (chars% {t}) = some ({t}_text {at})"),
+        (
+            f"theorem {t}_form {free.binder} : {t}_text {at} = {t}_src {at} := by\n"
+            f"  text_sizes [{unfold}]\n"
+        ),
+        (
+            f"theorem {t}_read {free.binder} :\n"
+            f"    readC [{codes}] (chars% {t}) = some ({t}_src {at}) :=\n"
+            f"  (readC_ofV (ks := [{keys}]) {held} rfl ({t}_keyed {vs})).trans\n"
+            f"    (congrArg some ({t}_form {vs}))\n"
+        ),
+        fact("once", f"{src}.onceb = true"),
+        fact("mixed", f"{src}.mixed = {own}"),
+        fact(
+            "typed",
+            f"{src}.wires.map (fun w => {src}.dia.portDim w.1) = "
+            f"{src}.wires.map fun w => {src}.dia.portDim w.2",
+        ),
+        fact(
+            "ends",
+            f"({src}.outs.all (·.out) && {src}.ins.all (!·.out) && {src}.fit) = true",
+        ),
+        fact("sc", f"{src}.scalar = {t}_scalars {vs}"),
+        fact("ec", f"{src}.eachC = {t}_copies {vs}"),
+        fact("shape", f"{up}.dia = subD ({env}).dimv ({env}).mult ({t}_dia {vs})"),
+        fact("cls", f"({k} {vs}).map (PhI.cls {src}) = {t}_classes {vs}"),
+        fact(
+            "dimS",
+            f"({k} {vs}).map (PhI.dimS ({env}) {src}) = ({k} {vs}).map fun p => ({env}).dimv p.2.1",
+        ),
+    ]
+    hyps = "".join(
+        f" ({h} : 0 < {bound(x)})" for (h, _), x in zip(free.hyps, free.positive, strict=True)
+    )
+    out.append(
+        f"theorem {t}_pos {free.binder}{hyps} : ∀ i ∈ {dl} {vs}, 0 < ({env}).dimv i := by\n"
+        f"  unfold {dl}\n  text_dims\n"
+    )
+    out.append(
+        f"theorem {t}_phases {free.binder}{hyps} : ∀ c ∈ {t}_classes {vs}, PhC.OK ({env}) c := by\n"
+        f"  unfold {t}_classes\n  text_rules [{unfold}]\n"
+    )
+    outs = f"(outN {counts} ({sym('outs')}))" if form else f"{name}.outs.length"
+    target = f"({name}.{form} {counts})" if form else name
+    total = f"totL ({t}_scalars {vs}) ({t}_copies {vs})"
+    value = f"({total} * (starRingEnd ℂ) ({total}))" if doubled[0] else f"({total})"
+    pos = " ".join(f"(Nat.succ_pos {bound(x)})" for x in free.positive)
+    own_ = ", ".join(f"{t}_{x} {at}" for x in ("once", "mixed", "typed", "ends", "sc", "ec"))
+    if boxed:
+        out.append(fact("links", f"{up}.links = []"))
+        out.append(
+            fact(
+                "fit", f"chkSB ({k} {vs}) ({dl} {vs}) ({sym('outs')}) ({t}_dia {vs}) {name} = true"
+            )
+        )
+        proof = (
+            f"sideSB_ok ({t}_codes {vs}) (Diagram.WF_of_WFb {name}_ok.1) {t}_chars\n    "
+            f"({t}_read {vs}) ⟨{own_}⟩\n"
+            f"    ({t}_shape {at}) ({t}_links {at}) ({t}_fit {at})\n"
+        )
+    else:
+        out.append(
+            fact("fit", f"chkSP ({sym('tab')}) ({k} {vs}) ({dl} {vs}) ({t}_dia {vs}) {name} = true")
+        )
+        if form:
+            out.append(fact("plain", f"{target} = {name}"))
+            well = f"(Diagram.WF_of_WFb {name}_ok.1)"
+            proof = f"sideSP_ok ({t}_codes {vs}) (wired_of_WF {well}) {well}.wdim ({t}_plain {at})"
+        else:
+            proof = f"sideSP_ok ({t}_codes {vs}) (wired_of_fit {name}_chk ({t}_fit {at}))"
+            proof += f" (dims_of_check {name}_chk) rfl"
+        proof += f" {t}_chars ({t}_read {vs}) ⟨{own_}⟩\n    ({t}_shape {at}) ({t}_fit {at})\n"
+    proof += f"    ({t}_pos {at} {pos}) ({t}_cls {at}) ({t}_dimS {at}) ({t}_phases {at} {pos})\n"
+    said = f"SideAt [{named}] {both} {own} {{outs}} {t} {{env}}\n    {{value}} {{target}}"
+    said = said.format(
+        outs=_at(outs, free),
+        env=f"({_at(env, free)})",
+        value=_at(value, free),
+        target=_at(target, free),
+    )
+    out.append(f"theorem {t}_side {free.binder} :\n    {said} :=\n  {proof}")
+    out.append(
+        f"theorem {t}_total {free.binder}{hyps} :\n    {value} = 1 * {scalar} := by\n"
+        f"  unfold {t}_scalars {t}_copies\n  {tactic}\n"
+    )
+    return "\n".join(out)
+
+
+def used_names(names: Sequence[str]) -> str:
+    """The proof that one of the texts uses each of ``names``."""
+    rows = ", ".join(f'"{x}"' for x in names)
+    codes = ", ".join(str(int.from_bytes(x.encode(), "big")) for x in names)
+    return f"(ns := [{rows}]) rfl\n    (uses_chars (cs := [{codes}]) T0_chars T1_chars krfl krfl)"
+
+
+def closing(free: Open, proof: str) -> str:
+    """The Lean text of ``main_text``."""
+    vs = " ".join(free.bound)
+    hyps = "".join(f" ({h} : {said})" for h, said in free.hyps)
+    shift = "".join(
+        f"  obtain ⟨{x}, rfl⟩ : ∃ m, {x} = m + 1 := ⟨{x} - 1, by omega⟩\n"
+        for x in map(bound, free.positive)
+    )
+    pos = "".join(f" (Nat.succ_pos {bound(x)})" for x in free.positive)
+    at = " ".join(free.shifted())
+    return f"""
+/-- For these values of the open names the two texts are read and are the same tensor. -/
+theorem main_text {free.binder}{hyps} : SameAt {free.values} T0 T1 := by
+{shift}  exact sameAt_of (c := 1) {used_names(free.names)}
+    ({proof}) rfl (T0_side {vs}) (T1_side {vs})
+    (T0_total {at}{pos}) (T1_total {at}{pos})
+"""
+
+
+def _at(term: str, free: Open) -> str:
+    """``term`` with each positive name ``x`` as ``x + 1``."""
+    for x in map(bound, free.positive):
+        term = re.sub(rf"(?<![\w.'\"]){re.escape(x)}(?![\w'\"]| :=)", f"({x} + 1)", term)
+    return term

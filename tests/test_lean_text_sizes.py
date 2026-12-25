@@ -1,0 +1,152 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""``certificate lean`` over sizes, counts, scalars and phases written in many ways: the text
+theorem is accepted by Lean, or the export stays as it is with the reason."""
+
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from archytaszx.repl.commands import Session, run
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics.lean_net import check as lean_check
+from archytaszx.semantics.lean_net import lean_project
+
+SIZES = [
+    ("d*e", "e*d"),
+    ("e*d", "e*d"),
+    ("d*d", "d^2"),
+    ("d*2", "2*d"),
+    ("2*d*2", "4*d"),
+    ("d^2*e", "e*d^2"),
+    ("d*e*d", "d*e*d"),
+    ("(d*e)^2", "d^2*e^2"),
+    ("2^n", "2^n"),
+    ("d^n", "d^n"),
+    ("2*d^n", "d^n*2"),
+    ("d^(2*n)", "d^(2*n)"),
+    ("10007*d", "d*10007"),
+    ("x_1*k_0", "k_0*x_1"),
+]
+SCALARS = [
+    "1/(n+1)",
+    "1/(n+d)",
+    "1/(2*d+3)",
+    "1/(d*(n+1))",
+    "n-d",
+    "sqrt(n)",
+    "(n-3)^2",
+    "(n-2)^n",
+    "d^(n^2)",
+    "1/sqrt(d)",
+    "d^(-n/2)",
+    "d^((n+1)/2)",
+    "(d-1)/(d+1)",
+    "sqrt(2*d)",
+    "2^(-n/2)",
+    "1/(sqrt(d)+1)",
+    "(1+I)/sqrt(2)",
+    "exp(2*pi*I*n/d)",
+    "(-1)^n*sqrt(d)",
+    "1/(d+10007)",
+]
+COUNTS = ["n", "n+1", "2*n", "2*n+1", "n+m", "2^n", "2^(n+1)"]
+PHASES = ["k/d", "k^2/d", "k*2/d", "k*(k-1)/d", "n*k/d", "k/(d+1)", "k/(n+1)", "k/2^n"]
+NAMES = {"dim": ["d", "e", "x_1", "k_0"], "count": ["n", "m"]}
+
+
+def _head(*parts: str) -> str:
+    """The ``dim`` and ``count`` lines of the names in ``parts``."""
+    text = " ".join(parts)
+    lines = []
+    for word, names in NAMES.items():
+        used = [x for x in names if x in text.replace("dim", "").replace("exp", "")]
+        lines += [f"{word} {', '.join(used)}"] if used else []
+    return "\n".join(lines)
+
+
+def _cases() -> dict[str, tuple[str, str]]:
+    cases = {}
+    for a, b in SIZES:
+        cases[f"size {a} against {b}"] = (
+            f"{_head(a)}\na = Z(1 -> 1, {a})\nb = Z(1 -> 1, {a})\nwire a.out0 -- b.in0",
+            f"{_head(a)}\na = Z(1 -> 1, {b})",
+        )
+    for s in SCALARS:
+        head = "dim d\ncount n\ng = Z(0 -> 1, d)"
+        cases[f"scalar {s}"] = (
+            f"{head}\nh = Z(1 -> 1, d)\nwire g.out0 -- h.in0\nrepeat n: h.out0\nscalar {s}",
+            f"{head}\nrepeat n: g.out0\nscalar {s}",
+        )
+    for c in COUNTS:
+        cases[f"count {c}"] = (
+            (
+                f"{_head('d', c)}\na = Z(1 -> 1, d)\nb = Z(1 -> 1, d)\n"
+                f"wire a.out0 -- b.in0\nrepeat {c}: a, b"
+            ),
+            f"{_head('d', c)}\nrepeat {c}: a = Z(1 -> 1, d)",
+        )
+    for p in PHASES:
+        node = f"{_head('d', p)}\na = Z(1 -> 1, d) phase{{k: {p}}}"
+        cases[f"phase {p}"] = (f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0", node)
+    cases["split of a product in the other order"] = (
+        (
+            "dim d, e\nb = B(e, d)\ns = S(e, d)\nwire b.out0 -- s.in0\ninputs b.in0, b.in1\n"
+            "outputs s.out0, s.out1"
+        ),
+        "dim d, e\na = Z(1 -> 1, e)\nc = Z(1 -> 1, d)\ninputs a.in0, c.in0\noutputs a.out0, c.out0",
+    )
+    return cases
+
+
+CASES = _cases()
+
+
+def _export(name: str, path: str) -> str:
+    """The message of the export of a case, written to ``path``."""
+    session = Session()
+    left, right = CASES[name]
+    session.names["lhs"], session.names["rhs"] = parse_dsl(left), parse_dsl(right)
+    assert run(session, "load @lhs").ok
+    assert run(session, "decide against @rhs").ok
+    out = run(session, f"certificate lean {path}")
+    assert out.ok
+    return "\n".join(str(b.text) for b in out.blocks if hasattr(b, "text"))
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_an_open_size_is_read_or_refused_with_a_reason(name: str, tmp_path: Path) -> None:
+    path = tmp_path / "x.lean"
+    message = _export(name, str(path))
+    source = path.read_text()
+    assert ("theorem main_text" in source) == ("lean: main_text states" in message)
+    assert ("theorem main_text" in source) != ("not read" in message)
+    assert "opaque_" not in source.partition("def T0 : String")[2]
+
+
+@pytest.mark.skipif(
+    not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
+    reason="needs the built Lean library",
+)
+def test_lean_accepts_the_export_of_every_open_size(tmp_path: Path) -> None:
+    paths = {name: str(tmp_path / f"x{i}.lean") for i, name in enumerate(CASES)}
+    for name, path in paths.items():
+        _export(name, path)
+    with ThreadPoolExecutor(2) as pool:
+        results = pool.map(lambda p: lean_check(Path(p).read_text(), p), paths.values())
+        assert not [name for name, (ok, _) in zip(paths, results, strict=True) if not ok]

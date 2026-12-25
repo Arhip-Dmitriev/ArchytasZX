@@ -353,8 +353,8 @@ theorem side_page {ps : List (ℕ × ℕ)} {T : Tab} {tb : ℕ → Tm} {wb : ℕ
         rw [this, w5]; rfl
       simp [block, this, app_nil]
     rw [read_eq]
-    unfold readL
-    simp only [e1, e2]
+    unfold readL readC
+    simp only [e1, e2, List.nil_append]
     rw [params_app, params_app, params_app, a3, n5, hpW, b2]
     simp only [List.append_nil]
     have hcl : clear (la ++ (ls.flatten ++ ("    wire ".toList ++ (lw.flatten ++ lb))))

@@ -4196,7 +4196,8 @@ ENCODING_ONLY_LINE = (
 
 def diagram_level(source: str) -> bool:
     """Whether the final theorem of a Lean export is over the diagrams: opaque diagrams, a
-    ``DEqual`` statement, ``Same`` over their texts or the values of two ``GFam``."""
+    ``DEqual`` statement, one that their texts are the same or different tensors, or the
+    values of two ``GFam``."""
     if "import ArchytasZX" not in source or f"namespace {OPAQUE_NS}" in source:
         return True
     starts = [m.start() for m in _FINAL_DECL.finditer(source)]
@@ -4206,7 +4207,7 @@ def diagram_level(source: str) -> bool:
     stmt = source[starts[-1] : end if end >= 0 else None]
     if ": GFam where" in source and len(re.findall(r"\(F\d+ .*?\)\.ev σ", stmt)) == 2:
         return True
-    return re.search(r"\bDEqual\w*\b|\bSame\b", stmt) is not None
+    return re.search(r"\bDEqual\w*\b|\b(?:Same|Differ)(?:At)?\b", stmt) is not None
 
 
 CHAIN_STEPS = 12

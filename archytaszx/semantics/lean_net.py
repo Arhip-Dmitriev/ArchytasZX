@@ -542,8 +542,8 @@ def _perm_to_bijection(mapping: dict[int, int]) -> list[tuple[int, int]]:
     return [(a, b) for a, b in pairs if a != b]
 
 
-OWN_NAME = re.compile(r"(?:table|lift|alg|opaque|k|x|xi)_\w*")
-"""The parameters that the exporters make themselves."""
+OWN_NAME = re.compile(r"alg_theta|opaque_\d+|k_(?:lean_index|chain|pair)?|(?:x|xi)_lean_\d+")
+"""Parameters that the exporters make themselves; others have a raw name ``table.n``, ``lift.n``."""
 
 
 GREEK = (
@@ -555,7 +555,7 @@ def parameter_name(raw: str) -> str:
     """The Lean variable of the parameter ``raw``: ``p_`` before all but a small letter or Greek
     word with digits and the exporters' own parameters."""
     plain = re.sub(r"[^A-Za-z0-9_]", "_", raw)
-    if OWN_NAME.fullmatch(plain):
+    if raw.startswith(("table.", "lift.")) or OWN_NAME.fullmatch(plain):
         return plain
     kept = re.fullmatch(rf"(?:[a-z]|{GREEK})[0-9]*", plain) and plain not in _RESERVED
     return plain if kept else f"p_{plain}"
@@ -1001,7 +1001,7 @@ class _Export:
     def table_sym(self, sym: sp.Symbol) -> sp.Symbol:
         """``sym``, or inside a node table the parameter standing for a box multiplicity."""
         if self.in_table and str(sym.name) in self.box_syms:
-            new = sp.Symbol(f"table_{sym.name}", integer=True, nonnegative=True)
+            new = sp.Symbol(f"table.{sym.name}", integer=True, nonnegative=True)
             self.own_tables.add(self.sym.name(new, "ℕ"))
             self.sc.nats.add(str(new.name))
             return new
@@ -2380,7 +2380,7 @@ class _Export:
         self.linked_lemmas()
         subs: dict[str, str] = {}
         for idx in sorted(self.linked):
-            raw = f"table_{idx}"
+            raw = f"table.{idx}"
             if raw in self.sym.params and idx in self.mult_ix:
                 subs[self.sym.params[raw][0]] = self.mult_names[self.mult_ix[idx]]
 
@@ -3710,7 +3710,7 @@ class _Export:
         jv = "j"
         while jv in taken:
             jv += "'"
-        jsym = sp.Symbol(f"lift_{jv}", integer=True, nonnegative=True)
+        jsym = sp.Symbol(f"lift.{jv}", integer=True, nonnegative=True)
         vals_j = [jv if k == mb else names[k] for k in range(len(names))]
         syms_j = [jsym if k == mb else self.mult_exprs[k] for k in range(len(names))]
         env_j = self.env_text(vals_j)

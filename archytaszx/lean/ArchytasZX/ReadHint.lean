@@ -87,8 +87,14 @@ unsafe def diaOfU (n : Ident) : TermElabM Diagram := do
 unsafe def chnOfU (n : Ident) : TermElabM DChain := do evalConst DChain (← resolveGlobalConstNoOverload n)
 @[implemented_by chnOfU] opaque chnOf (n : Ident) : TermElabM DChain
 
+unsafe def valsOfU (c : Name) : TermElabM (List (String × ℕ)) := evalConst _ c
+@[implemented_by valsOfU] opaque valsOf (c : Name) : TermElabM (List (String × ℕ))
+
+/-- What the text `n` says, its open names at the values `n_at` if that is defined. -/
 def srcOf (n : Ident) : TermElabM Src := do
-  let some s := read (← strOf n) | throwError "the text {n} is not read"
+  let at_ := (← resolveGlobalConstNoOverload n).appendAfter "_at"
+  let vs ← if (← getEnv).contains at_ then valsOf at_ else pure []
+  let some s := readAt vs (← strOf n) | throwError "the text {n} is not read"
   return s
 
 elab "tab% " m:ident t:ident d:ident : term => do

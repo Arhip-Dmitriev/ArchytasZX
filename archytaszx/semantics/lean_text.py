@@ -23,15 +23,23 @@ writes out from the diagram (``ArchytasZX/ReadPage.lean``).
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-
-import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics.lean_meet import WIRE_NODES
-from archytaszx.semantics.lean_net import _KINDS, parameter_name
-from archytaszx.semantics.lean_read import unread
+from archytaszx.semantics.lean_net import _KINDS, OWN_NAME, parameter_name
+from archytaszx.semantics.lean_read import unread, used_in
+from archytaszx.semantics.lean_text_open import (
+    MOST,
+    Open,
+    bound,
+    closing,
+    opened,
+    side,
+    used_names,
+)
+from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic
 
 READ_MOST = 6_000
 """The most characters of a text read character by character when it can go in pieces."""
@@ -47,23 +55,71 @@ UNREAD = "the diagram texts were not read by Lean"
 _NOTEXTS = "certificate lean notexts leaves this part out and needs less time and memory"
 
 
+_MAIN = re.compile(
+    r"^theorem main_text(?P<given>(?: \([^()]*\))*) : "
+    r"(?P<kind>Same|Differ)(?:At \[(?P<at>[^\]]*)\])? T0 T1 :=",
+    re.MULTILINE,
+)
+
+
+def _sizes_said(given: str, at: str) -> str | None:
+    """The values ``at`` of ``SameAt`` or ``DifferAt`` in words, the variables of ``given`` for
+    all their values; None for another form."""
+    groups, rest = _split_binders(given)
+    if rest:
+        return None
+    free = {x for names, kind in groups if kind == "ℕ" for x in names}
+    least = {}
+    for _, kind in groups:
+        if kind != "ℕ":
+            m = re.fullmatch(r"(?:0 < |1 ≤ )(\w+)", kind)
+            if m is None or m[1] not in free:
+                return None
+            least[m[1]] = 1
+    every, fixed = [], []
+    for item in re.findall(r"\([^()]*\)", at):
+        m = re.fullmatch(r"\(\"(\w+)\", (\w+)\)", item)
+        if m is None or not (m[2].isdigit() or m[2] in free):
+            return None
+        if m[2].isdigit():
+            fixed.append(f"{m[1]} = {m[2]}")
+        else:
+            every.append(f"every {m[1]} >= {least.get(m[2], 0)}")
+            free.remove(m[2])
+    if free:
+        return None
+    parts = [f"for {' and '.join(every)}"] * bool(every) + [f"at {', '.join(fixed)}"] * bool(fixed)
+    return " and ".join(parts)
+
+
 def stated(source: str) -> str | None:
     """What the ``main_text`` of ``source`` says and where its texts come from, or None when it
     has none of a known form."""
-    if not re.search(r"^theorem main_text : Same T0 T1 :=$", source, re.MULTILINE):
+    main = _MAIN.search(source)
+    if main is None:
+        return None
+    sizes = "at the sizes they give"
+    if main["at"] is not None:
+        said = _sizes_said(main["given"], main["at"])
+        if not said:
+            return None
+        sizes = said
+    elif main["given"]:
         return None
     origins = [
         re.search(rf"^/-- The text of side {i}, ([^.:]*)[.:]", source, re.MULTILINE) for i in (0, 1)
     ]
     texts = "; ".join(f"T{i} is {m[1]}" for i, m in enumerate(origins) if m is not None)
-    what = "channel" if "(cls% true T0 " in source else "tensor"
+    mixed = re.search(r"\bcls% true T0 |\bsym% \w+ T0 true ", source) is not None
+    what = "channel" if mixed else "tensor"
+    same = f"different {what}s" if main["kind"] == "Differ" else f"the same {what}"
     return (
-        "main_text states that the diagram texts T0 and T1, at the sizes they give, are the same "
-        f"{what}; {texts}; {_NOTEXTS}"
+        f"main_text states that the diagram texts T0 and T1, {sizes}, are {same}; "
+        f"{texts}; {_NOTEXTS}"
     )
 
 
-_ENDINGS = ("main_at", "main_diagrams")
+_ENDINGS = ("main_at", "main_diagrams", "main_diagrams_at", "inst")
 
 _HEAD = """
 /-! ## The texts -/
@@ -75,6 +131,34 @@ set_option exponentiation.threshold 1000000
 set_option linter.all false
 """
 
+_SAME = """
+/-- {said}. -/
+theorem main_text : {same} T0 T1 :=
+  sameAt_of (c := 1) {used} {proof} rfl T0_side T1_side (by {left}) (by {right})
+
+end {space}
+"""
+
+_DIFFER = """
+/-- {said}. -/
+theorem main_text : {differ} T0 T1 :=
+  {how}
+
+/-- The two texts are not the same tensor. -/
+theorem main_not_same : ¬ {same} T0 T1 := not_sameAt main_text
+
+end {space}
+"""
+
+
+_KINDS_OF = {False: "the same tensor", True: "different tensors"}
+
+_BY_VALUE = (
+    "differAt_of (c := 1) {} {} (by decide +kernel) rfl T0_side T1_side one_ne_zero (by {}) (by {})"
+)
+
+_BY_SIZE = "differAt_of_size {} rfl T0_side T1_side (by decide +kernel)"
+
 
 class TextUnread(Exception):
     """An export or a text that :func:`with_text` does not cover."""
@@ -82,8 +166,8 @@ class TextUnread(Exception):
 
 @dataclass(frozen=True, slots=True)
 class _Ending:
-    """The last theorem ``DEqual env s0 d0 s1 d1`` of an export, its proof term, its statement
-    and the namespace it is in."""
+    """The last theorem ``DEqual env s0 d0 s1 d1`` of an export or, for ``differ``, the negation
+    of it; its proof term, its statement and the namespace it is in."""
 
     proof: str
     stated: str
@@ -92,6 +176,8 @@ class _Ending:
     diagrams: tuple[str, str]
     space: str
     start: int
+    differ: bool = False
+    free: Open | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,9 +247,48 @@ def _split_binders(text: str) -> tuple[list[tuple[list[str], str]], str]:
     return groups, text
 
 
-def _at_values(name: str, stated: str, values: Mapping[str, int]) -> tuple[str, str]:
+def _spelt(names: Iterable[str], rule: Callable[[str], str]) -> dict[str, str]:
+    """The names of the texts by the Lean variables that the exporter with ``rule`` gives them,
+    without those that it may use for a parameter of its own."""
+    out: dict[str, str] = {}
+    for name in names:
+        if OWN_NAME.fullmatch(name):
+            continue
+        if out.setdefault(rule(name), name) != name:
+            raise TextUnread(
+                f"the names {out[rule(name)]} and {name} are one variable in the proof"
+            )
+    return out
+
+
+def _own_sizes(stated: str) -> None:
+    """TextUnread when ``stated``, an equality of diagrams or its negation, is over sizes made
+    from its variables."""
+    parts = _args(stated)
+    env = parts[(parts[:1] == ["¬"]) + 1] if len(parts) > 2 else ""
+    if re.search(r"[-+*/^]", env):
+        raise TextUnread("the proof is over the restricted sizes only")
+
+
+def _substituted(text: str, values: Mapping[str, str]) -> str:
+    """``text`` with its variables replaced, all at once."""
+    if not values:
+        return text
+    names = "|".join(sorted(map(re.escape, values), key=len, reverse=True))
+    return re.sub(rf"(?<![\w.'])(?:{names})(?![\w'])", lambda m: values[m[0]], text)
+
+
+def _at_values(
+    name: str,
+    stated: str,
+    values: Mapping[str, int],
+    spelt: Mapping[str, str],
+    held: Iterable[int],
+) -> tuple[str, str, Open | None]:
     """``stated``, the text of theorem ``name`` after its name, at ``values``: the statement
-    without binders and the proof of it."""
+    without binders, the proof of it, and the names that ``values`` leaves open, None without any;
+    the proof is at ``x + 1`` for an open name ``x`` that must be positive. ``spelt`` has the
+    texts' names by variable, ``held`` the numbers written in the texts."""
     given, rest = _split_binders(re.sub(r"\s+", " ", stated))
     if not rest.startswith(":"):
         raise TextUnread("the export's last theorem has another form")
@@ -171,25 +296,128 @@ def _at_values(name: str, stated: str, values: Mapping[str, int]) -> tuple[str, 
     if rest.startswith("∀"):
         more, rest = _split_binders(rest[1:])
         given, rest = given + more, rest.removeprefix(",").strip()
+    kinds = {x: kind for names, kind in given for x in names}
+    counts = [x for x, kind in kinds.items() if kind == "ℕ"]
+    if other := [x for x in counts if x not in spelt]:
+        raise TextUnread(f"the proof is over {', '.join(other)}, which the texts do not declare")
+    if counts:
+        _own_sizes(rest)
+    names = [x for x in counts if spelt[x] not in values]
+    put = {x: bound(spelt[x]) if x in names else f"({values[spelt[x]]} : ℕ)" for x in counts}
+    rest = _substituted(rest, put)
+    about = {
+        x: _substituted(kind, put)
+        for x, kind in kinds.items()
+        if kind != "ℕ" and any(re.search(rf"\b{re.escape(y)}\b", kind) for y in names)
+    }
+    if len(names) > MOST:
+        raise TextUnread(f"the proof leaves more than {MOST} names open")
+    free = opened([spelt[x] for x in names], list(about.items()), held)
+    if free is None:
+        raise TextUnread(f"the theorem assumes {', '.join(about.values())}")
+    shifted = dict(zip(free.names, free.shifted(), strict=True))
     used = []
-    for names, kind in given:
-        for x in names:
-            if kind in ("ℝ", "ℂ"):
-                raise TextUnread(f"the proof is over the number {x}")
-            if kind != "ℕ":
-                used.append("(by decide)")
-            elif x in values:
-                used.append(f"({values[x]} : ℕ)")
-                rest = re.sub(rf"(?<![\w.']){re.escape(x)}(?![\w'])", f"({values[x]} : ℕ)", rest)
-            else:
-                raise TextUnread(f"the texts give {x} no value")
-    return rest, " ".join([name, *used])
+    for x, kind in kinds.items():
+        if x in about:
+            used.append(f"(Nat.succ_pos {bound(free.positive[list(about).index(x)])})")
+        elif kind != "ℕ":
+            used.append("(by decide)")
+        else:
+            used.append(shifted[spelt[x]] if x in names else put[x])
+    return rest, " ".join([name, *used]), free if names else None
 
 
-def _ending(source: str, values: Mapping[str, int]) -> _Ending:
+def _by_size(source: str) -> bool:
+    """Whether the export's diagrams differ in their boundary dimensions."""
+    ends = ("exact not_DEqual_of_dims", "exact absurd (congrArg List.length h.1)")
+    return any(x in source for x in ends)
+
+
+_NEGATED = re.compile(r"\ntheorem (main|main_diagrams) :\s+¬ ∀ ([\s\S]*?) := by\n  intro h\n")
+
+
+def at_point(source: str, spelt: Mapping[str, str]) -> tuple[str, dict[str, int]]:
+    """``source`` with its refutation of a statement for all values also stated at the values
+    where it fails, as ``main_diagrams_at``, and these values by the texts' names; ``source`` and
+    no values without such a refutation. ``spelt`` has the texts' names by variable."""
+    found = {m[1]: m for m in _NEGATED.finditer(source)}
+    if "main_diagrams" not in found:
+        return source, {}
+    if "\ntheorem main_restricted " in source:
+        raise TextUnread("the refutation is over the restricted sizes only")
+    last = found["main_diagrams"]
+    proof = source[last.end() : source.index("\n\n", last.end())]
+    binders, rest = _split_binders(re.sub(r"\s+", " ", last[2]))
+    names = [(x, kind) for xs, kind in binders for x in xs]
+    rest = rest.removeprefix(",").strip()
+    used = None
+    if "main" in found:
+        used = re.compile(r"  have he := h (.*)\n").match(source, found["main"].end())
+    ending = re.search(r"\(h (.*)\)$", proof)
+    given = used[1] if used else ending[1] if ending else ""
+    args = _args(given)
+    if len(args) != len(names):
+        raise TextUnread("the refutation names no values")
+    _own_sizes(rest)
+    point = {}
+    here = {}
+    for (x, kind), arg in zip(names, args, strict=True):
+        m = re.fullmatch(r"\(?(\d+)(?: : ℕ)?\)?", arg)
+        if kind == "ℕ" and m is None:
+            raise TextUnread("the refutation names no values")
+        if kind == "ℕ" and m is not None:
+            if x not in spelt:
+                raise TextUnread(f"the refutation is over {x}, which the texts do not declare")
+            point[spelt[x]] = int(m[1])
+        here[x] = f"({m[1]} : ℕ)" if kind == "ℕ" and m else "(by decide)"
+
+    def put(text: str) -> str:
+        return _substituted(text, here)
+
+    whole = " ".join(["(h", *(x for x, _ in names)]) + ")"
+    if used:
+        body = re.sub(r"^  intro .*\n", "", proof, flags=re.MULTILINE).replace(whole, "h")
+        if "(h " in body or "have h := h" in body:
+            body = re.sub(r"^  have h := h .*\n", "", body, flags=re.MULTILINE)
+        body = put(re.sub(r"^  apply main$", "  apply main_at", body, flags=re.MULTILINE))
+    else:
+        body = proof.replace(f"(h {given})", "h")
+    extra = (
+        "\n\n/-- The refutation at its values. -/\ntheorem main_diagrams_at :\n"
+        f"    ¬ {put(rest)} := by\n  intro h\n{body}"
+    )
+    stop = last.end() + len(proof)
+    source = source[:stop] + extra + source[stop:]
+    if used:
+        main = found["main"]
+        end = source.index("\n\n", main.end())
+        stated = _split_binders(re.sub(r"\s+", " ", main[2]))[1].removeprefix(",").strip()
+        head = f"\ntheorem main_at :\n    ¬ {put(stated)} := by\n  intro he\n"
+        tail = f"\n\ntheorem main :\n    ¬ ∀ {main[2]} :=\n  fun h => main_at (h {given})"
+        source = source[: main.start()] + head + source[used.end() : end] + tail + source[end:]
+    return source, point
+
+
+def _said(source: str, at: int) -> str:
+    """The text from ``at`` to the first ``:=`` outside brackets."""
+    depth = 0
+    for i in range(at, len(source)):
+        c = source[i]
+        depth += (c in "([⟨{") - (c in ")]⟩}")
+        if depth == 0 and source.startswith(":=", i):
+            return source[at:i]
+    raise TextUnread("the export's last theorem has another form")
+
+
+def _ending(
+    source: str, values: Mapping[str, int], spelt: Mapping[str, str], written: Iterable[int] = ()
+) -> _Ending:
     """The export's last theorem over its diagrams, its variables at ``values``; TextUnread for
-    another form."""
-    at, name = max((source.rfind(f"\ntheorem {n} "), n) for n in _ENDINGS)
+    another form. ``spelt`` has the texts' names by variable, ``written`` the numbers written in the
+    texts."""
+    small = source.find("\nnamespace ArchytasZX.Export.Size0\n")
+    held = source if small < 0 else source[:small].rstrip() + "\n"
+    at, name = max((held.rfind(f"\ntheorem {n} "), n) for n in _ENDINGS)
     if re.search(r"import ArchytasZX\.Open(Width|Pattern)\b", source):
         raise TextUnread("the theorem is over templates and their copies, at every dimension")
     if at < 0 and "import ArchytasZX.BoundedWidth" in source:
@@ -200,10 +428,11 @@ def _ending(source: str, values: Mapping[str, int]) -> _Ending:
         raise TextUnread("the theorem is over the boxed diagram at every count")
     if at < 0:
         raise TextUnread("the export does not end in a theorem over the diagrams")
-    stated, proof = _at_values(
-        name, source[at + len(f"\ntheorem {name} ") : source.index(":=", at)], values
-    )
+    said = _said(source, at + len(f"\ntheorem {name} "))
+    stated, proof, free = _at_values(name, said, values, spelt, written)
     parts = _args(stated)
+    differ = parts[:1] == ["¬"]
+    parts = parts[differ:]
     if len(parts) != 6 or parts[0] != "DEqual":
         raise TextUnread("the export's last theorem is not an equality of diagrams")
     open_at: list[tuple[str, int]] = []
@@ -215,10 +444,11 @@ def _ending(source: str, values: Mapping[str, int]) -> _Ending:
     if not open_at:
         raise TextUnread("an export outside a namespace")
     space, start = open_at[-1]
-    if not source.rstrip().endswith(f"\nend {space}"):
+    closed = [f"end {x}" for x, _ in reversed(open_at)]
+    if [x for x in held.splitlines() if x][-len(closed) :] != closed:
         raise TextUnread("the export goes on after its theorem over the diagrams")
     _, env, s0, d0, s1, d1 = parts
-    return _Ending(proof, stated, env, (s0, s1), (d0, d1), space, start)
+    return _Ending(proof, stated, env, (s0, s1), (d0, d1), space, start, differ, free)
 
 
 _PORT = re.compile(r"⟨(\d+), (true|false), (\d+)⟩")
@@ -292,7 +522,8 @@ def _agree(read: Diagram, raw: _Raw) -> None:
 def _phases(source: str, ending: _Ending) -> tuple[str, str, str]:
     """The phase table with rational values as ``ΦQ``, the parameters it takes, and the names that
     unfold the environment to it."""
-    f = _args(_bare(ending.env))
+    env = re.sub(r"^\{ (.*) with .* \}$", r"\1", _bare(ending.env))
+    f = _args(_bare(env))
     while len(f) == 1 and _bare(f[0]) != f[0]:
         f = _args(_bare(f[0]))
     flat = re.search(
@@ -302,13 +533,22 @@ def _phases(source: str, ending: _Ending) -> tuple[str, str, str]:
         return "def ΦQ : ℕ → ℕ → ℚ := fun _ _ => 0", "", f"{f[0]}, ΦQ"
     at = source.find("\nnoncomputable def Φ ", ending.start)
     if at < 0:
+        at = source.rfind("\nnoncomputable def Φ ", 0, ending.start)
+    if at < 0:
         raise TextUnread("no phase table")
     body = source[at + len("\nnoncomputable def Φ ") : source.index("\n\n", at)]
+    named = ""
+    if other := re.search(r":= ([\w.]+)\.Φ$", body):
+        named = f", {other[0][3:]}"
+        at = source.find("\nnoncomputable def Φ ", source.find(f"\nnamespace {other[1]}\n"))
+        if f"\nnamespace {other[1]}\n" not in source or at < 0:
+            raise TextUnread("no phase table")
+        body = source[at + len("\nnoncomputable def Φ ") : source.index("\n\n", at)]
     if f[0].endswith(".env"):
         given, unfold = _args(_bare(f[0][:-4]))[1:], "F, Fam.env, Φ, ΦQ"
     else:
         given, unfold = f[1:], "E, Φ, ΦQ"
-    return "def ΦQ " + body.replace("ℝ", "ℚ"), " ".join(given), unfold
+    return "def ΦQ " + body.replace("ℝ", "ℚ"), " ".join(given), unfold + named
 
 
 def _chunked(items: Iterable[tuple[str, int, int]]) -> list[list[tuple[str, int, int]]]:
@@ -593,10 +833,16 @@ theorem {tag}_side : Side false false {name}.outs.length {tag} {env}
 
 
 def _read(
-    i: int, text: str, source: str, ending: _Ending, doubled: tuple[bool, bool], phase: str
+    i: int,
+    text: str,
+    source: str,
+    ending: _Ending,
+    doubled: tuple[bool, bool],
+    phase: str,
+    at: _At,
 ) -> str:
-    """The Lean text of side ``i`` read character by character; ``doubled``: whether the pair
-    and this side hold a discard."""
+    """The Lean text of side ``i`` read character by character, its open names at ``at``;
+    ``doubled``: whether the pair and this side hold a discard."""
     dia, env = ending.diagrams[i], ending.env
     parts = _args(_bare(dia))
     name, _, form = parts[0].partition(".")
@@ -609,29 +855,43 @@ def _read(
     outs = f"(outs% {both} T{i})"
     target = f"({dia})" if parts[1:] else name
     keys = ""
-    if form not in ("", "expandK", "expandKs", "expandOpen"):
+    well = f"{name}_ok.1" if f"theorem {name}_ok " in source else "(by decide +kernel)"
+    well = f"(Diagram.WF_of_WFb {well})"
+    if form not in ("", "expand", "expandK", "expandKs", "expandOpen"):
         raise TextUnread(f"the proof expands a diagram by {form}")
     if form == "expandOpen":
         chain, copies = parts[1], parts[2]
         outs = f"(outc% {name} {chain} {copies})"
         check = f"chkO (legs% {name}) {outs} {copies} {env}"
         given += f" {chain}"
-        side = "sideO_ok (by decide +kernel) (fun _ => rfl)"
+        side = f"sideO_ok {at.codes(i)} (by decide +kernel) (fun _ => rfl)"
     elif form == "" or not _raw(source[ending.start :], name).boxes:
         check = f"chkP (tab% {both} T{i} {name}) (Env.dimv {env})"
-        well = f"(Diagram.WF_of_WFb {name}_ok.1)"
-        side = f"sideP_ok {name}_chk" if form == "" else f"sideN_ok {well} (by decide +kernel)"
+        side = (
+            f"sideP_ok {at.codes(i)} {name}_chk"
+            if form == ""
+            else f"sideN_ok {at.codes(i)} {well} (by decide +kernel)"
+        )
     else:
         check = f"chkB (legs% {name}) {outs} {env}"
-        side = f"sideB_ok (Diagram.WF_of_WFb {name}_ok.1)"
+        side = f"sideB_ok {at.codes(i)} {well}"
         if form == "expandKs":
             target = f"({name}.expandK {parts[2]})"
             keys = f"\ntheorem T{i}_keys : {_bare(parts[1])} = {name}.keySig := by decide +kernel\n"
+        elif form == "expand":
+            target = f"({name}.expandK {parts[1]})"
+            copied = f"{{ {env} with mult := {parts[1]} }}"
+            check = f"chkB (legs% {name}) {outs} {copied}"
+            side = f"sideB_ok (E := {copied}) {at.codes(i)} {well}"
+            keys = (
+                f"\ntheorem T{i}_keys :\n    {_bare(dia)} = {name}.expandK {parts[1]} := by\n"
+                "  decide +kernel\n"
+            )
     return f"""
 /-- The text of side {i}. -/
 def T{i} : String := {_quote(text)}
 
-theorem T{i}_chars : T{i} = String.ofList (chars% T{i}) := krfl
+{at.head(i)}theorem T{i}_chars : T{i} = String.ofList (chars% T{i}) := krfl
 
 theorem T{i}_phases : ∀ p ∈ {classes}, PhC.OK {env} p := by
   {phase}
@@ -639,19 +899,157 @@ theorem T{i}_phases : ∀ p ∈ {classes}, PhC.OK {env} p := by
 /-- What the text of side {i} says. -/
 def T{i}_src : ArchytasZX.Read.Src := src% T{i}
 
-theorem T{i}_read : readL (chars% T{i}) = some T{i}_src := krfl
+theorem T{i}_read : {at.read} (chars% T{i}) = some T{i}_src := krfl
 
 theorem T{i}_src_chk : {check} {classes} {given}
     (some T{i}_src) = true := krfl
 
 theorem T{i}_chk : {check} {classes} {given}
-    (readL (chars% T{i})) = true :=
+    ({at.read} (chars% T{i})) = true :=
   chk_of (f := {check} {classes} {given}) T{i}_read T{i}_src_chk
 
-theorem T{i}_side : Side {both} {own} {outs} T{i} {env}
+theorem T{i}_side : {at.side} {both} {own} {outs} T{i} {env}
     {value} {target} :=
   {side} T{i}_phases rfl T{i}_chars T{i}_chk
 {keys}"""
+
+
+@dataclass(frozen=True, slots=True)
+class _At:
+    """The values at which texts with open names are read."""
+
+    point: tuple[tuple[str, int], ...]
+
+    @property
+    def values(self) -> str:
+        """The values as ``SameAt`` takes them; empty without any."""
+        rows = ", ".join(f'("{x}", {v})' for x, v in self.point)
+        return f"[{rows}]" if rows else ""
+
+    @property
+    def said(self) -> str:
+        """The values in words."""
+        return "".join(
+            " at " * (not i) + ", " * (i > 0) + f"{x} = {v}" for i, (x, v) in enumerate(self.point)
+        )
+
+    @property
+    def side(self) -> str:
+        """The statement of a side without its arguments."""
+        return f"SideAt {self.values}" if self.point else "Side"
+
+    @property
+    def read(self) -> str:
+        """The reader on characters."""
+        rows = ", ".join(f"({int.from_bytes(x.encode(), 'big')}, {v})" for x, v in self.point)
+        return f"readC [{rows}]" if rows else "readL"
+
+    @property
+    def used(self) -> str:
+        """The proof that one of the texts uses each name."""
+        return used_names([x for x, _ in self.point]) if self.point else "rfl rfl"
+
+    def codes(self, i: int) -> str:
+        """The proof that the names have their codes."""
+        return f"T{i}_codes" if self.point else "rfl"
+
+    def head(self, i: int) -> str:
+        """The values for the elaborators and the codes of the names."""
+        if not self.point:
+            return ""
+        return (
+            f"/-- The values at which side {i} is read. -/\n"
+            f"def T{i}_at : List (String × ℕ) := {self.values}\n\n"
+            f"theorem T{i}_codes :\n"
+            f"    codes {self.values} = some {self.read.removeprefix('readC ')} := krfl\n\n"
+        )
+
+
+def _statements(text: str) -> list[str]:
+    """The statements of ``text``, one line or several on a line."""
+    return re.split(r"[\n;]", text)
+
+
+def _declared(texts: Sequence[str]) -> list[str]:
+    """The names in the ``dim`` and ``count`` statements of ``texts``."""
+    rows = [
+        m[1]
+        for text in texts
+        for row in _statements(text)
+        if (m := re.fullmatch(r"\s*(?:dim|count)\s+(.*)", row))
+    ]
+    return list(
+        dict.fromkeys(item.partition("=")[0].strip() for row in rows for item in row.split(","))
+    )
+
+
+def _open_values(
+    texts: Sequence[str], point: Mapping[str, int], given: Sequence[Mapping[str, int]]
+) -> tuple[tuple[str, int], ...]:
+    """The names that ``texts`` leave open with their values in ``point``; ``given`` has the sizes
+    of each side."""
+    free = [
+        name.strip()
+        for text in texts
+        for row in _statements(text)
+        if (m := re.fullmatch(r"\s*(?:dim|count)\s+(.*)", row))
+        for name in m[1].split(",")
+        if "=" not in name
+    ]
+    fixed: dict[str, list[int]] = {}
+    for sizes in given:
+        for x, v in sizes.items():
+            fixed.setdefault(x, []).append(v)
+    if both := fixed.keys() & set(free):
+        raise TextUnread(f"one text alone gives {', '.join(sorted(both))}")
+    if other := [x for x, v in fixed.items() if x in point and point[x] not in v]:
+        x = other[0]
+        at = " and ".join(str(v) for v in dict.fromkeys(fixed[x]))
+        raise TextUnread(f"the proof is at {x} = {point[x]}, the texts at {x} = {at}")
+    if missing := [x for x in free if x not in point]:
+        raise TextUnread(f"the proof gives no value of {', '.join(sorted(set(missing)))}")
+    return tuple((x, point[x]) for x in dict.fromkeys(free))
+
+
+def _copied(i: int, text: str, ending: _Ending, phase: str, point: _At, moved: bool) -> str:
+    """The Lean text of side ``i`` against a diagram that has every box copied; ``moved``: whether
+    that lists its nodes out of order."""
+    name, env = _bare(ending.diagrams[i]), ending.env
+    well = f"{name}_chk"
+    side, held = "sideU_ok", name
+    given = ""
+    if moved:
+        side, held = "sideV_ok", f"S{i}"
+        given = f"/-- {name}, its nodes in order. -/\ndef S{i} : Diagram :=\n"
+        given += f"  reord (sort% {name}) {name}\n\n"
+        well = "(by decide +kernel) (Diagram.WF_of_WFb (by decide +kernel))"
+    at = f"false T{i} {held} (Env.dimv {env})"
+    lists = f"(scs% T{i}) (ecs% T{i})"
+    check = f"chkCopy (tabU% {at}) (pick% {at}) (Env.dimv {env}) (clsU% {at}) {lists} false false"
+    check = f"{check}\n    {held}"
+    return f"""
+/-- The text of side {i}. -/
+def T{i} : String := {_quote(text)}
+
+{point.head(i)}{given}theorem T{i}_chars : T{i} = String.ofList (chars% T{i}) := krfl
+
+theorem T{i}_phases : ∀ p ∈ (clsU% {at}), PhC.OK {env} p := by
+  {phase}
+
+/-- What the text of side {i} says. -/
+def T{i}_src : ArchytasZX.Read.Src := src% T{i}
+
+theorem T{i}_read : {point.read} (chars% T{i}) = some T{i}_src := krfl
+
+theorem T{i}_src_chk : {check} (some T{i}_src) = true := krfl
+
+theorem T{i}_chk : {check} ({point.read} (chars% T{i})) = true :=
+  chk_of (f := {check}) T{i}_read T{i}_src_chk
+
+theorem T{i}_side : {point.side} false false {name}.outs.length T{i} {env}
+    (totL {lists}) {name} :=
+  {side} {point.codes(i)} {well} T{i}_phases rfl T{i}_chars T{i}_chk
+"""
 
 
 def _imported(source: str, module: str) -> str:
@@ -676,16 +1074,24 @@ def with_text(source: str, left: Diagram, right: Diagram) -> str:
         for side in (left, right)
     )
     values = {s: v for s, v in {**given_l, **given_r}.items() if v == given_r.get(s, v)}
-    ending = _ending(source, {parameter_name(x): v for x, v in values.items()})
     texts, origins = [], []
-    for side in (left, right):
+    for pair_side in (left, right):
         try:
-            text = source_text(side)
+            text = source_text(pair_side)
             texts.append(_plain(text))
-            origins.append(_origin(side, text, texts[-1]))
+            origins.append(_origin(pair_side, text, texts[-1]))
         except BlockTextError as exc:
             raise TextUnread(str(exc)) from exc
-    held = [bool(discards(side)) for side in (left, right)]
+    declared = [*_declared(texts), *given_l, *given_r]
+    spelt = _spelt(declared, parameter_name)
+    source, point = at_point(source, spelt)
+    written = {int(x) for text in texts for x in re.findall(r"\d+", text)}
+    ending = _ending(source, values, spelt, written)
+    held = [bool(discards(pair_side)) for pair_side in (left, right)]
+    if ending.free is not None:
+        return _open(source, ending, texts, (held[0], held[1]), origins)
+    at = _At(_open_values(texts, point, (given_l, given_r)))
+    _named(texts, dict(at.point))
     phases, given, unfold = _phases(source, ending)
     phase = f"text_phases ({f'ΦQ {given}' if given else 'ΦQ'}) [{unfold}]"
     if any("weight" in text for text in texts):
@@ -694,48 +1100,194 @@ def with_text(source: str, left: Diagram, right: Diagram) -> str:
         phase = f"{phase.replace('text_phases', 'text_weights')} [{names}]"
     out = [_HEAD, f"\n/-- The phases, rational. -/\n{phases}\n"]
     keyed = []
+    modules = ["ReadPage"]
     for i, text in enumerate(texts):
-        _covered(text, (given_l, given_r)[i])
+        _covered(text, dict(at.point))
         read = parse_dsl(text)
         name, _, form = _args(_bare(ending.diagrams[i]))[0].partition(".")
         raw = _raw(source[ending.start :], name)
-        if any(held) and read.bang_boxes:
-            raise TextUnread("a repeated part together with a discard")
+        moved = [n[0] for n in raw.nodes] != sorted(n[0] for n in raw.nodes)
+        if form == "" and f"theorem {name}_chk " not in "".join([source, *out]) and not moved:
+            out.append(
+                f"\ntheorem {name}_chk : {name}.check {name}.slotDims {name}.bnd.length = true"
+            )
+            out.append(" :=\n  by decide +kernel\n")
+        if form == "" and not raw.boxes and (read.bang_boxes or moved):
+            if any(held):
+                raise TextUnread("a repeat or chain in a text with discards")
+            out.append(_copied(i, text, ending, phase, at, moved))
+            modules.append("ReadPerm")
+            continue
+        if any(held) and any(not box.is_node_scope for box in read.bang_boxes.values()):
+            raise TextUnread("a repeated leg in a text with discards")
         _agree(double(read) if any(held) else read, raw)
-        lines = _lines(text) if form == "" and not any(held) and len(text) > READ_MOST else None
+        plain = form == "" and not any(held) and not at.values
+        lines = _lines(text) if plain and len(text) > READ_MOST else None
         if lines is not None and all(n[1] != "ZW" for n in raw.nodes):
             out.append(_paged(i, lines, raw, ending, phase))
             continue
         if len(text) > READ_LIMIT:
             raise TextUnread(f"side {i} has {len(text)} characters")
-        out.append(_read(i, text, source, ending, (any(held), held[i]), phase))
-        if form == "expandKs":
+        out.append(_read(i, text, source, ending, (any(held), held[i]), phase, at))
+        if form in ("expand", "expandKs"):
             keyed.append(f"T{i}_keys")
-    for i, origin in enumerate(origins):
-        mark = f"/-- The text of side {i}"
-        at = next(k for k, part in enumerate(out) if mark in part)
-        out[at] = out[at].replace(mark, f"{mark}, {origin}", 1)
+    _marked(out, origins)
     out.append("\n/-- The export at the texts' values. -/\ntheorem main_here :\n")
     out.append(f"    {ending.stated} :=\n  {ending.proof}\n")
     proof = "main_here"
     if keyed:
         proof = f"(by have h := {proof}; rw [{', '.join(keyed)}] at h; exact h)"
-    out.append(f"""
-/-- The two texts are read and are the same tensor. -/
-theorem main_text : Same T0 T1 :=
-  same_of (c := 1) {proof} rfl T0_side T1_side (by scal) (by scal)
+    last = _DIFFER if ending.differ else _SAME
+    modules.append("ReadScal")
+    named = [
+        x
+        for x in re.findall(r"\ndef (\w+) [^\n]*: ℂ :=", source.replace("noncomputable ", ""))
+        if re.search(rf"\b{x}\b", " ".join(ending.scalars))
+    ]
+    opened = f"simp only [{', '.join(named)}]; " if named else ""
+    scal = [f"{opened if any(x in s for x in named) else ''}scal_any" for s in ending.scalars]
+    out.append(
+        last.format(
+            proof=proof,
+            space=ending.space,
+            left=scal[0],
+            right=scal[1],
+            said=f"The two texts are read{at.said} and are {_KINDS_OF[ending.differ]}",
+            same=f"SameAt {at.values}" if at.values else "Same",
+            differ=f"DifferAt {at.values}" if at.values else "Differ",
+            used=at.used,
+            how=(_BY_SIZE if _by_size(source) else _BY_VALUE).format(at.used, proof, *scal),
+        )
+    )
+    source = source.rstrip() + "\n"
+    stop = source.rindex(f"\nend {ending.space}\n")
+    whole = source[:stop] + "\n" + "".join(out) + source[stop + len(f"\nend {ending.space}\n") :]
+    for module in dict.fromkeys(modules):
+        whole = _imported(whole, f"ArchytasZX.{module}")
+    return whole
 
-end {ending.space}
-""")
+
+def _marked(out: list[str], origins: Sequence[str]) -> None:
+    """Writes into the comments of ``out`` where the two texts come from."""
+    for i, origin in enumerate(origins):
+        mark = f"/-- The text of side {i}"
+        k = next(k for k, part in enumerate(out) if mark in part)
+        out[k] = out[k].replace(mark, f"{mark}, {origin}", 1)
+
+
+def _open(
+    source: str,
+    ending: _Ending,
+    texts: Sequence[str],
+    held: tuple[bool, bool],
+    origins: Sequence[str],
+) -> str:
+    """:func:`with_text` for texts that leave names open."""
+    from archytaszx.diagram.mixed import double
+    from archytaszx.repl.parser import parse_dsl
+
+    free = ending.free
+    assert free is not None
+    if ending.differ:
+        raise TextUnread("a refutation at open names")
+    _, _, unfold = _phases(source, ending)
+    unfold = f"{unfold.removesuffix(', ΦQ')}, Δ"
+    if "Fam.env" in unfold:
+        unfold += ", Fam.dimv"
+    out = [_HEAD]
+    _unsaid(texts, free.names)
+    _named(texts, free.names)
+    for i, text in enumerate(texts):
+        _sizes_covered(text)
+        for values in (dict(zip(free.names, free.numbers, strict=True)), free.least):
+            _covered(text, values)
+        if "weight" in text:
+            raise TextUnread("weights in a text with open names")
+        read = parse_dsl(text)
+        if any(held) and read.bang_boxes:
+            raise TextUnread("a repeat or chain in a text with discards")
+        parts = _args(_bare(ending.diagrams[i]))
+        name, _, form = parts[0].partition(".")
+        if form not in ("", "expandK"):
+            raise TextUnread(f"the proof expands a diagram by {form} at open names")
+        raw = _raw(source[ending.start :], name)
+        _agree(double(read) if any(held) else read, raw)
+        shape = (name, form, " ".join(parts[1:]))
+        out.append(
+            side(
+                i,
+                _quote(text),
+                free,
+                ending.env,
+                shape,
+                raw.boxes > 0,
+                (any(held), held[i]),
+                unfold,
+                ending.scalars[i],
+                _scalar_tactic(text, ending.scalars[i], free, any(held)),
+            )
+        )
+    _marked(out, origins)
+    out.append(closing(free, ending.proof))
     body = source.rstrip()
-    body = body[: body.rindex(f"\nend {ending.space}")]
-    return _imported(body + "\n" + "".join(out), "ArchytasZX.ReadPage")
+    end = f"\nend {ending.space}"
+    if body.endswith(end):
+        body = body[: -len(end)]
+    else:
+        body += f"\n\nnamespace {ending.space}\n\nopen ArchytasZX\n"
+    return _imported(f"{body}\n{''.join(out)}{end}\n", "ArchytasZX.ReadSym")
+
+
+def _sizes_covered(text: str) -> None:
+    """TextUnread for a size with a power in an exponent."""
+    for row in _statements(text):
+        if "scalar" not in row and re.search(r"\^\s*\([^()]*\^|\^\s*\w+\s*\^", row):
+            raise TextUnread("a size has a power in an exponent")
+
+
+def _own_values(text: str) -> dict[str, str]:
+    """The numbers that ``text`` gives its names."""
+    rows = [row for row in _statements(text) if re.match(r"\s*(dim|count|let)\b", row)]
+    return dict(m for row in rows for m in re.findall(r"(\w+)\s*=\s*(\d+)", row))
+
+
+def _scalar_tactic(text: str, scalar: str, free: Open, doubled: bool) -> str:
+    """The tactic that proves ``text``'s scalar to be ``scalar``; TextUnread without one."""
+    own = _own_values(text)
+
+    def put(value: str) -> str:
+        return re.sub(r"\b[A-Za-z_]\w*\b", lambda m: own.get(m[0], m[0]), value.strip())
+
+    counts, scalars = {}, []
+    for row in _statements(text):
+        if m := re.match(r"\s*repeat\s+(?:literal\s+)?([^:]*?)\s+as\s+(\w+)", row):
+            counts[m[2]] = put(m[1])
+        elif m := re.match(r"\s*scalar\s+(.*)", row):
+            scalars.append((put(m[1]), "1"))
+        elif m := re.match(r"\s*copy\s+scalar\s+(\w+)\s*:\s*(.*)", row):
+            if m[1] not in counts:
+                raise TextUnread(f"no repeated part {m[1]} before its scalar")
+            scalars.append((put(m[2]), counts[m[1]]))
+    names = dict(zip(free.bound, free.names, strict=True))
+    try:
+        return closing_tactic(scalars, scalar, names, free.positive, doubled)
+    except Uncovered as exc:
+        raise TextUnread(f"the scalar {' * '.join(x for x, _ in scalars) or '1'}: {exc}") from exc
+
+
+def _unsaid(texts: Sequence[str], names: Iterable[str]) -> None:
+    """TextUnread for a name without a value that the proof does not speak of."""
+    for text in texts:
+        own = _own_values(text)
+        for name in _declared([text]):
+            if name not in own and name not in names:
+                raise TextUnread(f"the proof does not speak of {name}, which a text leaves open")
 
 
 def _sums_of_roots(value: str) -> None:
     """TextUnread when the constant ``value`` holds a root of a root or of a sum, or a fractional
     power of a negative number."""
-    if re.search(r"\(-\s*\d+\)\s*\^\s*\([^()]*/", value):
+    if re.search(r"\(-\s*(?!1\))\d+\)\s*\^\s*\([^()]*/", value):
         raise TextUnread("a scalar has a fractional power of a negative number")
     for m in re.finditer(r"sqrt\(", value):
         depth, stop = 1, m.end()
@@ -745,25 +1297,6 @@ def _sums_of_roots(value: str) -> None:
         inner = value[m.end() : stop - 1]
         if re.search(r"sqrt|[-+]|\bI\b|\bpi\b", inner):
             raise TextUnread("a scalar has the root of a sum")
-
-
-def _exponentials(row: str, sizes: Mapping[str, int]) -> None:
-    """TextUnread when a weight in ``row`` holds an exponential, or a scalar one of another angle
-    than 0 to pi without pi/2, 2*pi and -pi, with its names at ``sizes``."""
-    if re.search(r"\bweight\s*\{[^}]*\bexp\(", row):
-        raise TextUnread("a weight has an exponential")
-    for m in re.finditer(r"\bexp\(", row):
-        depth, stop = 1, m.end()
-        while depth and stop < len(row):
-            depth += (row[stop] == "(") - (row[stop] == ")")
-            stop += 1
-        inner = row[m.end() : stop - 1]
-        names = {x: sp.Symbol(x) for x in re.findall(r"[A-Za-z_]\w*", inner)}
-        names.update({x: sp.Integer(v) for x, v in sizes.items() if x in names})
-        names.update({"pi": sp.pi, "I": sp.I, "sqrt": sp.sqrt, "exp": sp.exp})
-        turn = sp.simplify(sp.sympify(inner.replace("^", "**"), locals=names) / (sp.I * sp.pi))
-        if turn.is_Rational and turn not in (-1, 2) and (not 0 <= turn <= 1 or turn.q == 2):
-            raise TextUnread(f"a scalar has the exponential of {inner}")
 
 
 def _plain(text: str) -> str:
@@ -784,9 +1317,17 @@ def _origin(side: Diagram, text: str, plain: str) -> str:
 _UNREAD_WORDS = ("tree", "pairs", "align", "left", "right", "let")
 
 
-def _covered(text: str, sizes: Mapping[str, int]) -> None:
-    """TextUnread when the Lean reader does not read ``text``, or the proofs do not cover it."""
-    for row in text.splitlines():
+def _named(texts: Sequence[str], names: Iterable[str]) -> None:
+    """Raises TextUnread for a name that no text uses."""
+    for name in names:
+        if not any(used_in(text, name) for text in texts):
+            raise TextUnread(f"no text uses the name {name}")
+
+
+def _covered(text: str, values: Mapping[str, int]) -> None:
+    """TextUnread when the Lean reader does not read ``text`` with its open names at ``values``, or
+    the proofs do not cover it."""
+    for row in _statements(text):
         word = row.split(None, 1)[0] if row.strip() else ""
         if word in _UNREAD_WORDS:
             raise TextUnread(f"the text has a {word} statement")
@@ -794,7 +1335,6 @@ def _covered(text: str, sizes: Mapping[str, int]) -> None:
             raise TextUnread("the text has a repeated part in another one")
         if "scalar " in row or "weight" in row:
             _sums_of_roots(row)
-            _exponentials(row, sizes)
-    why = unread(text)
+    why = unread(text, values)
     if why is not None:
         raise TextUnread(why)

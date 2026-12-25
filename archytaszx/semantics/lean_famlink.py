@@ -129,7 +129,7 @@ class Linked(lean_sym._SymExport):
         self.mults = [n for n, bare in zip(out.mult_ix, out.mult_bare, strict=True) if bare]
         if self.mults != [idx] or idx not in out.mult_ix:
             raise NetUnsupported("a linked induction beside other multiplicities")
-        self.tsym = sp.Symbol(f"table_{idx}", integer=True, nonnegative=True)
+        self.tsym = sp.Symbol(f"table.{idx}", integer=True, nonnegative=True)
         if str(self.tsym) not in out.sym.params:
             raise NetUnsupported("the induction index reads no phase table")
         self.tname = out.sym.params[str(self.tsym)][0]

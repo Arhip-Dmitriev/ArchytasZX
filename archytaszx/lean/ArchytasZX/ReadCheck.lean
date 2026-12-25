@@ -528,19 +528,49 @@ theorem placed_of {D : Diagram} (h : D.Good) : Placed D := h
 theorem Matches.placed {ν π : ℕ → ℕ} {sw : ℕ → Bool} {E' E : Env} {X D : Diagram}
     (M : Matches E' X E D ν π sw) : Placed X := ⟨M.ids, M.once⟩
 
-/-- `read` on the characters. -/
-def readL (l : List Char) : Option Src :=
+/-- `readAt` on the characters, the values by code. -/
+def readC (cs : List (ℕ × ℕ)) (l : List Char) : Option Src :=
   let ls := lines (lex l 0 0 0)
-  let ps := ls.flatMap param
-  if (ps.map (·.1)).Nodup ∧ clear l ls ps ps = true then
+  let ps := cs ++ ls.flatMap param
+  if (ps.map (·.1)).Nodup ∧ clear l ls ps (ls.flatMap param) = true then
     (block ps ls).bind fun s => if (s.boxes.isEmpty || (ordered [] ls && known ls)) = true then s.fin else none
   else none
 
-theorem read_eq (t : String) : read t = readL t.toList := by
-  simp [read, readAt, codes, readL]
+theorem codes_zip (ns : List String) (ks xs : List ℕ) (hn : ns.all isName = true)
+    (hk : ns.map (fun n => code n.toList) = ks) : codes (ns.zip xs) = some (ks.zip xs) := by
+  subst hk
+  have h : (ns.zip xs).all (fun v => isName v.1) = true := List.all_eq_true.2 fun v hv =>
+    List.all_eq_true.1 hn v.1 (List.of_mem_zip (a := v.1) (b := v.2) hv).1
+  rw [codes, if_pos h, List.zip_map_left]
+  rfl
 
-theorem read_ofList (l : List Char) : read (String.ofList l) = readL l := by
-  rw [read_eq, String.toList_ofList]
+/-- `readC` with the codes of `cs` given as `ks` too. -/
+def readK (ks : List ℕ) (cs : List (ℕ × ℕ)) (l : List Char) : Option Src :=
+  let ls := lines (lex l 0 0 0)
+  let own := ls.flatMap param
+  let us := ls.flatMap names
+  let kk := ks ++ own.map (·.1)
+  if (kk.Nodup ∧ ((gaps l 0).isSome && ls.any stated && own.all (fun e => used us e.1) &&
+      kk.all (role us)) = true) then
+    (block (cs ++ own) ls).bind fun s =>
+      if (s.boxes.isEmpty || (ordered [] ls && known ls)) = true then s.fin else none
+  else none
+
+theorem readC_of {ks : List ℕ} {cs : List (ℕ × ℕ)} {l : List Char} {s : Src}
+    (hk : cs.map (·.1) = ks) (h : readK ks cs l = some s) : readC cs l = some s := by
+  subst hk
+  simpa only [readK, readC, clear, List.map_append, List.all_append, List.all_map,
+    Function.comp_def] using h
+
+/-- `read` on the characters. -/
+abbrev readL (l : List Char) : Option Src := readC [] l
+
+theorem read_eq (t : String) : read t = readL t.toList := by
+  simp [read, readAt, codes, readC]
+
+theorem readAt_ofList {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (h : codes vs = some cs)
+    (l : List Char) : readAt vs (String.ofList l) = readC cs l := by
+  simp [readAt, readC, h, String.toList_ofList]
 
 /-- The text or, for `m`, its doubled text. -/
 def Src.up (m : Bool) (s : Src) : Src := if m then s.dbl else s
@@ -549,27 +579,107 @@ def Src.up (m : Bool) (s : Src) : Src := if m then s.dbl else s
 noncomputable def Src.upt (m : Bool) (s : Src) : ℂ :=
   if m then s.tot * (starRingEnd ℂ) s.tot else s.tot
 
-/-- The text `t`, with discards if `g`, is read, doubled if `m`, as `D` over `E` with the scalar
-`s` and `o` outputs. -/
-def Side (m g : Bool) (o : ℕ) (t : String) (E : Env) (s : ℂ) (D : Diagram) : Prop :=
-  ∃ S x, read t = some S ∧ S.Once ∧ S.good ∧ S.mixed = g ∧ S.meant m = some x ∧ Placed x ∧
-    x.outs.length = o ∧ x.bdims.map S.env.dimv = D.bdims.map E.dimv ∧ S.upt m = s ∧
+/-- The text `t`, with discards if `g`, is read at `vs`, doubled if `m`, as `D` over `E` with the
+scalar `s` and `o` outputs. -/
+def SideAt (vs : List (String × ℕ)) (m g : Bool) (o : ℕ) (t : String) (E : Env) (s : ℂ)
+    (D : Diagram) : Prop :=
+  ∃ S x, readAt vs t = some S ∧ S.Once ∧ S.good ∧ S.mixed = g ∧ S.meant m = some x ∧
+    Placed x ∧ x.outs.length = o ∧ x.bdims.map S.env.dimv = D.bdims.map E.dimv ∧ S.upt m = s ∧
     ∀ σ, D.InRange E σ → x.eval S.env σ = D.eval E σ
+
+/-- `SideAt` of a text that leaves no name open. -/
+abbrev Side : Bool → Bool → ℕ → String → Env → ℂ → Diagram → Prop := SideAt []
+
+theorem uses_of {vs : List (String × ℕ)} {L R : String} {ns : List String}
+    (hn : vs.map (·.1) = ns) (hu : ns.all (fun n => usesIn L n || usesIn R n) = true) :
+    ∀ v ∈ vs, (usesIn L v.1 || usesIn R v.1) = true := fun v hv =>
+  List.all_eq_true.1 hu v.1 (hn ▸ List.mem_map_of_mem hv)
+
+/-- The names used, from the characters of the texts. -/
+theorem uses_chars {L R : String} {l r : List Char} {ns : List String} {cs : List ℕ}
+    (hL : L = String.ofList l) (hR : R = String.ofList r)
+    (hc : ns.map (fun n => code n.toList) = cs)
+    (h : (cs.all fun c => used ((lines (lex l 0 0 0)).flatMap names) c ||
+      used ((lines (lex r 0 0 0)).flatMap names) c) = true) :
+    ns.all (fun n => usesIn L n || usesIn R n) = true := by
+  subst hL hR hc
+  simpa [usesIn, String.toList_ofList, List.all_map, Function.comp_def] using h
+
+theorem compare_of {P : Prop → Prop} {vs : List (String × ℕ)} {L R : String} {m g g' : Bool} {o : ℕ}
+    {E : Env} {t t' : ℂ} {D D' : Diagram} {ns : List String}
+    (hn : vs.map (·.1) = ns) (hu : ns.all (fun n => usesIn L n || usesIn R n) = true)
+    (hm : m = (g || g')) (a : SideAt vs m g o L E t D) (b : SideAt vs m g' o R E t' D')
+    (h : P (D.bdims.map E.dimv = D'.bdims.map E.dimv ∧
+      ∀ σ, D.InRange E σ → t * D.eval E σ = t' * D'.eval E σ)) : Compare P vs L R := by
+  obtain ⟨A, x, a1, a2, a3, a4, a5, a0, a6, a7, a8, a9⟩ := a
+  obtain ⟨B, y, b1, b2, b3, b4, b5, b0, b6, b7, b8, b9⟩ := b
+  unfold Compare
+  refine ⟨uses_of hn hu, A, B, a1, b1, a2, b2, a3, b3, ?_⟩
+  simp only [a4, b4, ← hm]
+  refine ⟨x, y, a5, b5, a0, b0, ?_⟩
+  have ea : (if m then A.tot * (starRingEnd ℂ) A.tot else A.tot) = t := a8
+  have eb : (if m then B.tot * (starRingEnd ℂ) B.tot else B.tot) = t' := b8
+  rw [ea, eb, a6, b6, a7, b7]
+  refine (congrArg P (propext ?_)).mp h
+  constructor
+  · rintro ⟨h1, h2⟩
+    refine ⟨rfl, h1, fun σ hσ => ?_⟩
+    have hD := (inRange_iff a7 σ).1 hσ
+    rw [a9 σ hD, b9 σ ((inRange_iff h1 σ).1 hD), h2 σ hD]
+  · rintro ⟨-, h1, h2⟩
+    refine ⟨h1, fun σ hD => ?_⟩
+    have := h2 σ ((inRange_iff a7 σ).2 hD)
+    rwa [a9 σ hD, b9 σ ((inRange_iff h1 σ).1 hD)] at this
+
+theorem sameAt_of {vs : List (String × ℕ)} {L R : String} {m g g' : Bool} {o : ℕ} {E : Env}
+    {s s' t t' c : ℂ} {D D' : Diagram} {ns : List String}
+    (hn : vs.map (·.1) = ns) (hu : ns.all (fun n => usesIn L n || usesIn R n) = true)
+    (h : DEqual E s D s' D') (hm : m = (g || g'))
+    (a : SideAt vs m g o L E t D) (b : SideAt vs m g' o R E t' D')
+    (h1 : t = c * s) (h2 : t' = c * s') : SameAt vs L R :=
+  compare_of (P := fun p => p) hn hu hm a b ⟨by rw [h.1], fun σ hσ => by
+    rw [h1, h2, mul_assoc, mul_assoc, h.2 σ hσ]⟩
 
 theorem same_of {L R : String} {m g g' : Bool} {o : ℕ} {E : Env} {s s' t t' c : ℂ} {D D' : Diagram}
     (h : DEqual E s D s' D') (hm : m = (g || g')) (a : Side m g o L E t D) (b : Side m g' o R E t' D')
-    (h1 : t = c * s) (h2 : t' = c * s') : Same L R := by
-  obtain ⟨A, x, a1, a2, a3, a4, a5, a0, a6, a7, a8, a9⟩ := a
-  obtain ⟨B, y, b1, b2, b3, b4, b5, b0, b6, b7, b8, b9⟩ := b
-  unfold Same SameAt Compare
-  refine ⟨by simp, A, B, a1, b1, a2, b2, a3, b3, ?_⟩
-  simp only [a4, b4, ← hm]
-  refine ⟨x, y, a5, b5, a0, b0, by rw [a6, b6], by rw [a7, b7, h.1], fun σ hσ => ?_⟩
-  have hD := (inRange_iff a7 σ).1 hσ
-  have hD' : D'.InRange E σ := (inRange_iff (by rw [h.1]) σ).1 hD
-  have ea : (if m then A.tot * (starRingEnd ℂ) A.tot else A.tot) = t := a8
-  have eb : (if m then B.tot * (starRingEnd ℂ) B.tot else B.tot) = t' := b8
-  rw [ea, eb, a9 σ hD, b9 σ hD', h1, h2, mul_assoc, mul_assoc, h.2 σ hD]
+    (h1 : t = c * s) (h2 : t' = c * s') : Same L R := sameAt_of (ns := []) rfl rfl h hm a b h1 h2
+
+/-- Two texts whose diagrams, on the same boundary, are not equal. -/
+theorem differAt_of {vs : List (String × ℕ)} {L R : String} {m g g' : Bool} {o : ℕ} {E : Env}
+    {s s' t t' c : ℂ} {D D' : Diagram} {ns : List String}
+    (hn : vs.map (·.1) = ns) (hu : ns.all (fun n => usesIn L n || usesIn R n) = true)
+    (h : ¬ DEqual E s D s' D') (hb : D.bdims = D'.bdims)
+    (hm : m = (g || g')) (a : SideAt vs m g o L E t D) (b : SideAt vs m g' o R E t' D')
+    (h0 : c ≠ 0) (h1 : t = c * s) (h2 : t' = c * s') : DifferAt vs L R :=
+  compare_of (P := Not) hn hu hm a b fun ⟨_, H⟩ => h ⟨hb, fun σ hσ => by
+    have := H σ hσ
+    rw [h1, h2, mul_assoc, mul_assoc] at this
+    exact mul_left_cancel₀ h0 this⟩
+
+/-- Two texts with different numbers of outputs or different boundary dimensions. -/
+theorem differAt_of_size {vs : List (String × ℕ)} {L R : String} {m g g' : Bool} {o o' : ℕ}
+    {E : Env} {t t' : ℂ} {D D' : Diagram} {ns : List String}
+    (hn : vs.map (·.1) = ns) (hu : ns.all (fun n => usesIn L n || usesIn R n) = true)
+    (hm : m = (g || g')) (a : SideAt vs m g o L E t D)
+    (b : SideAt vs m g' o' R E t' D') (h : o ≠ o' ∨ D.bdims.map E.dimv ≠ D'.bdims.map E.dimv) :
+    DifferAt vs L R := by
+  obtain ⟨S, x, a1, a2, a3, a4, a5, a0, a6, a7, a8, -⟩ := a
+  obtain ⟨S', y, b1, b2, b3, b4, b5, b0, b6, b7, b8, -⟩ := b
+  subst hm a4 b4
+  refine ⟨uses_of hn hu, S, S', a1, b1, a2, b2, a3, b3, x, y, a5, b5, a0, b0, fun ⟨h1, h2, _⟩ => ?_⟩
+  rw [a6, b6] at h1
+  rw [a7, b7] at h2
+  exact h.elim (· h1) (· h2)
+
+theorem not_sameAt {vs : List (String × ℕ)} {L R : String} (h : DifferAt vs L R) :
+    ¬ SameAt vs L R := by
+  rintro ⟨-, a, b, a1, b1, -, -, -, -, x, y, x1, y1, -, -, H⟩
+  obtain ⟨-, a', b', a1', b1', -, -, -, -, x', y', x1', y1', -, -, H'⟩ := h
+  obtain rfl := Option.some.inj (a1.symm.trans a1')
+  obtain rfl := Option.some.inj (b1.symm.trans b1')
+  obtain rfl := Option.some.inj (x1.symm.trans x1')
+  obtain rfl := Option.some.inj (y1.symm.trans y1')
+  exact H' H
 
 /-- The copy scalars with their counts. -/
 def Src.eachC (s : Src) : List (Ex × ℕ) :=
@@ -764,14 +874,15 @@ theorem chk_of {f : Option Src → Bool} {r : Option Src} {S : Src} (h : r = som
 
 theorem once_ok {S : Src} (h : S.onceb = true) : S.Once := List.isPerm_iff.1 h
 
-theorem sideW_ok {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
+theorem sideW_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs)
+    {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
     {D : Diagram} {E : Env} {s : ℂ} {t : String} {l : List Char}
     (hw : Wired D) (hdim : ∀ w ∈ D.wires, D.portDim w.1 = D.portDim w.2) (hp : ∀ p ∈ PL, p.OK E)
     (hs : (if m then totL sc ec * (starRingEnd ℂ) (totL sc ec) else totL sc ec) = s)
-    (ht : t = String.ofList l) (h : chkP T E.dimv PL sc ec m g D (readL l) = true) :
-    Side m g D.outs.length t E s D := by
+    (ht : t = String.ofList l) (h : chkP T E.dimv PL sc ec m g D (readC cs l) = true) :
+    SideAt vs m g D.outs.length t E s D := by
   subst ht
-  cases hr : readL l with
+  cases hr : readC cs l with
   | none => rw [hr] at h; exact absurd h Bool.false_ne_true
   | some S =>
     rw [hr] at h
@@ -781,7 +892,7 @@ theorem sideW_ok {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)
     obtain ⟨h1, h2, h3, h4⟩ := h'
     obtain ⟨o1, o2, o3⟩ := own_ok (m := m) h1
     have M := matches_of_chk' hw rfl (env_dimv S) (phbL_ok hp) h4
-    refine ⟨S, (S.up m).dia, by rw [read_ofList, hr], once_ok h2, o1, o2,
+    refine ⟨S, (S.up m).dia, by rw [readAt_ofList hv, hr], once_ok h2, o1, o2,
       (by cases m; exacts [if_pos h3, if_pos h3]), M.placed,
       by rw [M.outs, List.length_map], ?_, o3.trans hs, fun σ _ => ?_⟩
     · unfold Diagram.bdims
@@ -789,14 +900,15 @@ theorem sideW_ok {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)
       exact List.map_congr_left fun p hp => M.portDim (List.mem_append_left _ hp)
     · exact M.eval hdim σ
 
-theorem sideP_ok {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
+theorem sideP_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs)
+    {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
     {D : Diagram} {E : Env} {s : ℂ} {L : List (ℕ × ℕ)} {off : ℕ} {t : String} {l : List Char}
     (hc : D.check L off = true) (hp : ∀ p ∈ PL, p.OK E)
     (hs : (if m then totL sc ec * (starRingEnd ℂ) (totL sc ec) else totL sc ec) = s)
-    (ht : t = String.ofList l) (h : chkP T E.dimv PL sc ec m g D (readL l) = true) :
-    Side m g D.outs.length t E s D := by
+    (ht : t = String.ofList l) (h : chkP T E.dimv PL sc ec m g D (readC cs l) = true) :
+    SideAt vs m g D.outs.length t E s D := by
   have hw : Wired D := by
-    cases hr : readL l with
+    cases hr : readC cs l with
     | none => rw [hr] at h; exact absurd h Bool.false_ne_true
     | some S =>
       rw [hr] at h
@@ -804,7 +916,7 @@ theorem sideP_ok {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)
         (andK (decide ((S.up m).boxes = [])) (chk T E.dimv (phbL PL E.dimv S) (S.up m).dia D))) = true := h
       simp only [andK_eq, Bool.and_eq_true] at h'
       exact (matches_of_chk hc rfl (env_dimv S) (phbL_ok hp) h'.2.2.2).wired
-  refine sideW_ok hw (fun w hw => ?_) hp hs ht h
+  refine sideW_ok hv hw (fun w hw => ?_) hp hs ht h
   simp only [Diagram.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hc
   exact hc.1.1.2 w hw
 
@@ -840,14 +952,15 @@ noncomputable def chkB (c o : ℕ) (E : Env) (PL : List PhC) (sc : List Ex) (ec 
       (andK (Nat.beq ((S.up m).dia.expand id).outs.length o)
         (relB c E (phbL PL E.dimv S) (S.up m).dia D))))) r
 
-theorem sideB_ok {c o : ℕ} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
+theorem sideB_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs)
+    {c o : ℕ} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
     {D : Diagram} {E : Env} {s : ℂ} {t : String} {l : List Char}
     (hW : WF D) (hp : ∀ p ∈ PL, p.OK E)
     (hs : (if m then totL sc ec * (starRingEnd ℂ) (totL sc ec) else totL sc ec) = s)
-    (ht : t = String.ofList l) (h : chkB c o E PL sc ec m g D (readL l) = true) :
-    Side m g o t E s (D.expandK E.mult) := by
+    (ht : t = String.ofList l) (h : chkB c o E PL sc ec m g D (readC cs l) = true) :
+    SideAt vs m g o t E s (D.expandK E.mult) := by
   subst ht
-  cases hr : readL l with
+  cases hr : readC cs l with
   | none => rw [hr] at h; exact absurd h Bool.false_ne_true
   | some S =>
     rw [hr] at h
@@ -861,7 +974,7 @@ theorem sideB_ok {c o : ℕ} {PL : List PhC} {sc : List Ex} {ec : List (Ex × �
     obtain ⟨o1, o2, o3⟩ := own_ok (m := false) h1
     obtain ⟨R, hd⟩ := relB_ok (env_dimv S) (phbL_ok hp) h4
     obtain ⟨hb, he⟩ := expandK_rel R hW hd rfl
-    refine ⟨S, _, by rw [read_ofList, hr], once_ok h2, o1, o2, (if_neg h3).trans (if_pos h3'),
+    refine ⟨S, _, by rw [readAt_ofList hv, hr], once_ok h2, o1, o2, (if_neg h3).trans (if_pos h3'),
       placed_of (Diagram.good_expandK (Rel.wf R (WF_numb E.mult D hW) hd) id), ?_, hb, o3.trans hs, he⟩
     rw [← h5]
     exact expandK_outs (Rel.wf R (WF_numb E.mult D hW) hd) id
@@ -1296,6 +1409,11 @@ macro "scal" : tactic => `(tactic| (
 
 theorem cast_div (a c : ℕ) : (a : ℝ) / (c : ℝ) = (((a : ℚ) / (c : ℚ) : ℚ) : ℝ) := by push_cast; rfl
 
+/-- One entry of a phase table over the rationals and over the reals. -/
+theorem ite_rat {p : Prop} [Decidable p] {a x : ℝ} {b y : ℚ} (h : a = (b : ℝ)) (g : x = (y : ℝ)) :
+    (if p then a else x) = ((if p then b else y : ℚ) : ℝ) := by
+  split_ifs <;> assumption
+
 /-- Proves the phase classes, the diagram's phases being the rational `q`. -/
 macro "text_phases " q:term:max " [" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   repeat' (first
@@ -1306,6 +1424,11 @@ macro "text_phases " q:term:max " [" ls:Lean.Parser.Tactic.simpLemma,* "]" : tac
     | exact (Rat.cast_zero).symm
     | exact cast_div _ _
     | (simp only [$ls,*]; push_cast; rfl)
+    | (simp only [$ls,*]
+       repeat refine ite_rat (by push_cast; rfl) ?_
+       first
+         | exact (Rat.cast_zero).symm
+         | (push_cast; rfl))
     | (simp only [$ls,*]; push_cast; try split_ifs <;> push_cast <;> ring)))
 
 /-- Proves a weight class level by level with `ls`. -/
@@ -1331,6 +1454,11 @@ macro "text_weights " q:term:max " [" ps:Lean.Parser.Tactic.simpLemma,* "]"
     | exact (Rat.cast_zero).symm
     | exact cast_div _ _
     | (simp only [$ps,*]; push_cast; rfl)
+    | (simp only [$ps,*]
+       repeat refine ite_rat (by push_cast; rfl) ?_
+       first
+         | exact (Rat.cast_zero).symm
+         | (push_cast; rfl))
     | (simp only [$ps,*]; push_cast; try split_ifs <;> push_cast <;> ring)))
 
 end ArchytasZX.Read

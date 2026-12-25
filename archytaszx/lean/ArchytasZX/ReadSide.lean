@@ -17,6 +17,10 @@ namespace ArchytasZX.Read
 
 open Diagram DBridge KRec
 
+/-- The dimensions of the boundary legs and then of the wires, numbered. -/
+def _root_.ArchytasZX.Diagram.slotDims (D : Diagram) : List (ℕ × ℕ) :=
+  (D.bdims ++ (List.range D.wires.length).map D.wireDim).zipIdx.map fun p => (p.2, p.1)
+
 /-- `Sim`, computed: `c` counts the legs of `D`. -/
 noncomputable def simB (c : ℕ) (E : Env) (phb : Bool → ℕ → ℕ → ℕ → Bool) (X D : Diagram) : Bool :=
   andK (goN id E.dimv phb X.nodes D.nodes 0 0 c)
@@ -42,14 +46,15 @@ noncomputable def chkO (c o k : ℕ) (E : Env) (PL : List PhC) (sc : List Ex) (e
       (andK (Nat.beq (S.env.dimv 0) (E.dimv 0)) (andK (Nat.beq (D.expandOpen cD k).outs.length o)
         (simB c E (phbL PL E.dimv S) (S.up m).srt D)))))) r
 
-theorem sideO_ok {c o k : ℕ} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
+theorem sideO_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs)
+    {c o k : ℕ} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
     {D : Diagram} {cD : DChain} {E : Env} {s : ℂ} {t : String} {l : List Char}
     (hF : D.OpenWF cD) (h0 : ∀ j, E.phase 0 j = 0) (hp : ∀ p ∈ PL, p.OK E)
     (hs : (if m then totL sc ec * (starRingEnd ℂ) (totL sc ec) else totL sc ec) = s)
-    (ht : t = String.ofList l) (h : chkO c o k E PL sc ec m g D cD (readL l) = true) :
-    Side m g o t E s (D.expandOpen cD k) := by
+    (ht : t = String.ofList l) (h : chkO c o k E PL sc ec m g D cD (readC cs l) = true) :
+    SideAt vs m g o t E s (D.expandOpen cD k) := by
   subst ht
-  cases hr : readL l with
+  cases hr : readC cs l with
   | none => rw [hr] at h; exact absurd h Bool.false_ne_true
   | some S =>
     rw [hr] at h
@@ -78,7 +83,7 @@ theorem sideO_ok {c o k : ℕ} {PL : List PhC} {sc : List Ex} {ec : List (Ex × 
     have r3 := R.eval h7
     have r4 := placed_of (R.good (Diagram.good_expandOpen hF k))
     generalize D.expandOpen cD k = Z at r1 r2 r3 r4 ⊢
-    refine ⟨S, _, (read_ofList l).trans hr, once_ok h2, o1, o2, ?_, r4, r1, r2, o3.trans hs,
+    refine ⟨S, _, (readAt_ofList hv l).trans hr, once_ok h2, o1, o2, ?_, r4, r1, r2, o3.trans hs,
       fun σ _ => r3 σ⟩
     have hb' : S.boxes = [b] := hb
     have h3' : S.links ≠ [] := h3
@@ -91,13 +96,14 @@ theorem sideO_ok {c o k : ℕ} {PL : List PhC} {sc : List Ex} {ec : List (Ex × 
 theorem wired_of_WF {D : Diagram} (h : WF D) : Wired D :=
   ⟨h.ids, ends_nodup_of_WF h, fun _ => ((BBridge.perm_ends _ _).symm.trans h.perm).mem_iff⟩
 
-theorem sideN_ok {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
+theorem sideN_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs)
+    {T : Tab} {PL : List PhC} {sc : List Ex} {ec : List (Ex × ℕ)} {m g : Bool}
     {D D' : Diagram} {E : Env} {s : ℂ} {t : String} {l : List Char} (hW : WF D) (hD : D' = D)
     (hp : ∀ p ∈ PL, p.OK E)
     (hs : (if m then totL sc ec * (starRingEnd ℂ) (totL sc ec) else totL sc ec) = s)
-    (ht : t = String.ofList l) (h : chkP T E.dimv PL sc ec m g D (readL l) = true) :
-    Side m g D.outs.length t E s D' := by
+    (ht : t = String.ofList l) (h : chkP T E.dimv PL sc ec m g D (readC cs l) = true) :
+    SideAt vs m g D.outs.length t E s D' := by
   subst hD
-  exact sideW_ok (wired_of_WF hW) hW.wdim hp hs ht h
+  exact sideW_ok hv (wired_of_WF hW) hW.wdim hp hs ht h
 
 end ArchytasZX.Read

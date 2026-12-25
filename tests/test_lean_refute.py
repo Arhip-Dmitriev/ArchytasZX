@@ -797,13 +797,20 @@ def test_lean_checks_a_refutation_at_zero(left: str, right: str, tmp_path: Path)
     assert ok, message
 
 
-HOSTILE = ["List", "N0", "h", "Nat", "rt", "D0", "h_d", "k", "main", "fun", "Equal"]
+HOSTILE = ["List", "N0", "h", "Nat", "rt", "D0", "h_d", "k", "main", "fun", "Equal", "table_n"]
 
 
 def test_a_size_name_never_meets_a_name_of_the_export() -> None:
-    names = [*HOSTILE, "d", "n2", "p_List", "x", "theta", "phi2", "table_n"]
+    names = [*HOSTILE, "d", "n2", "p_List", "x", "theta", "phi2", "table.n"]
     variables = [L.parameter_name(x) for x in names]
-    assert variables == [*(f"p_{x}" for x in HOSTILE), "d", "n2", "p_p_List"] + names[-4:]
+    assert variables == [
+        *(f"p_{x}" for x in HOSTILE),
+        "d",
+        "n2",
+        "p_p_List",
+        *names[-4:-1],
+        "table_n",
+    ]
     left, right = (f"dim List\na = Z(1 -> 1, List)\n{t}" for t in ("", "scalar List"))
     source = export_refutation(parse_diagram(left), parse_diagram(right), {"List": 2})
     assert "(p_List : ℕ)" in source and "(List : ℕ)" not in source
@@ -811,7 +818,7 @@ def test_a_size_name_never_meets_a_name_of_the_export() -> None:
 
 @pytest.mark.slow
 @needs_lean
-@pytest.mark.parametrize("name", [*HOSTILE, "table_n", "i", "x1"])
+@pytest.mark.parametrize("name", [*HOSTILE, "i", "x1"])
 def test_lean_checks_exports_over_a_hostile_size_name(name: str, tmp_path: Path) -> None:
     spider = f"dim {name}\na = Z(1 -> 1, {name})"
     pair = [parse_diagram(t) for t in (spider, f"{spider}\nscalar {name}")]

@@ -2330,9 +2330,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
         session.certificate = session.emit("")
         blocks.append(Text(f"emitted {_artefact_line(session.certificate)}"))
     if isinstance(session.certificate, kernel.Refutation):
-        if read is not None:
-            blocks.append(Text(f"lean: {UNREAD}: the certificate is a refutation"))
-        return _kernel_refutation(session.certificate, action, path, blocks)
+        return _kernel_refutation(session.certificate, action, path, blocks, read)
     if isinstance(session.certificate, kernel.Symbolic):
         return _kernel_symbolic(session.certificate, action, path, blocks, session.channels, read)
     if isinstance(session.certificate, kernel.RestrictedProof) and isinstance(
@@ -2537,9 +2535,14 @@ def _kernel_symbolic(
 
 
 def _kernel_refutation(
-    ref: kernel.Refutation, action: str, path: str, blocks: list[Block]
+    ref: kernel.Refutation,
+    action: str,
+    path: str,
+    blocks: list[Block],
+    read: Session | None = None,
 ) -> Outcome:
-    """``certificate kernel`` states a refutation; ``certificate lean`` exports its Lean proof."""
+    """``certificate kernel`` states a refutation; ``certificate lean`` exports its Lean proof,
+    over the texts of ``read``'s pair when given."""
     point = _assignment_text(ref.point) if ref.point else "no parameters"
     left, right = _math(ref.lhs, False), _math(ref.rhs, False)
     blocks.append(Text(f"kernel: refutation of {left} = {right}, differing at {point}"))
@@ -2562,6 +2565,8 @@ def _kernel_refutation(
         blocks.append(Text(f"lean: tensor-network semantics, {how}"))
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
+        if read is not None:
+            source = _texted(read, source, blocks)
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as handle:
