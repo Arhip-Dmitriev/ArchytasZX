@@ -445,7 +445,11 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             "",
             "import ArchytasZX.PathSumNetW",
             *(["import ArchytasZX.PathSumNodes", "import ArchytasZX.Lit"] if listed else []),
-            *(["import ArchytasZX.BridgeRead"] if large else []),
+            *(
+                ["import ArchytasZX.BridgeRead", "import ArchytasZX.PathSumPinBlocks"]
+                if large
+                else []
+            ),
             "import ArchytasZX.PathSumRefute",
             *(["import ArchytasZX.RefuteSym"] if prime.startswith("prime_lucas") else []),
             *(["import ArchytasZX.PathSumZero"] if None in (side_l.terms, side_r.terms) else []),

@@ -217,6 +217,8 @@ def test_a_large_congruence_proof_lists_its_nodes(
     assert text.count("theorem ndL") == 0 and text.count("theorem ndR") == 2 * ruled
     assert text.count("nodes_sound_off") == 2 * ruled
     assert text.count("disjF_pairwise") == 2
+    assert text.count("\npins_chain ") == text.count("pinsB_sound ") == 2
+    assert "import ArchytasZX.PathSumPinBlocks" in text and "theorem pinsL_ok" not in text
     rows = re.findall(
         r"\[[^\[\]]*\]", text.split("def PTs : List (List ℕ) := [", 1)[1].split("\n", 1)[0]
     )
@@ -228,6 +230,7 @@ def test_a_small_congruence_proof_has_one_theorem_per_node() -> None:
     left, right = stages.diagrams(subject.script(DRAPER, 4, 2).text)
     text = export_net(left, right)
     assert "finalC_sound" in text and "NS.node" not in text and "theorem ndL0" in text
+    assert "pins_chain" not in text
 
 
 @pytest.mark.parametrize("n", [3, 4])

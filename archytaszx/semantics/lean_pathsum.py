@@ -1910,10 +1910,14 @@ def _start(
     lines += [
         f"def pins{tag} : RenT := {side.table}",
         "",
-        f"theorem pins{tag}_ok : pinsOK pins{tag} {data} = true := by decide +kernel",
+        f"pins_chain pins{tag} {data} {PIN_BLOCK}"
+        if stated
+        else f"theorem pins{tag}_ok : pinsOK pins{tag} {data} = true := by decide +kernel",
         "",
     ]
-    rewrites.append(f"pins_sound {m} _ pins{tag} {data} _ pins{tag}_ok")
+    rewrites.append(
+        f"{'pinsB_sound' if stated else 'pins_sound'} {m} _ pins{tag} {data} _ pins{tag}_ok"
+    )
     data = f"(pinsS pins{tag} {data})"
     if stated:
         more, data, used = _stated(f"pinned{tag}", data)
@@ -3970,6 +3974,9 @@ CHAIN_BLOCK = 20
 RUN_BLOCK = 4
 """The steps between two checkpoints of the run_chain and aruns_chain of a side's reduction."""
 
+PIN_BLOCK = 512
+"""The path variables and the constraints checked by one theorem of pins_chain."""
+
 LONG_RUN = 300
 """The most steps of a network side with atoms checked in blocks of RUN_BLOCK."""
 
@@ -4296,7 +4303,11 @@ def export_net(
         *(["import ArchytasZX.PathSumSupport"] if support else []),
         *(["import ArchytasZX.PathSumCong"] if congruences else []),
         *(["import ArchytasZX.PathSumNodes", "import ArchytasZX.Lit"] if body.table else []),
-        *(["import ArchytasZX.BridgeRead"] if body.large else []),
+        *(
+            ["import ArchytasZX.BridgeRead", "import ArchytasZX.PathSumPinBlocks"]
+            if body.large
+            else []
+        ),
         "",
         "/-!",
         f"# Path-sum proof `{name}` over the networks",

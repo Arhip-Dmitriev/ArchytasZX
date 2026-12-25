@@ -220,21 +220,28 @@ theorem pinKey_spec (T : RenT) (q : F2) (x : ℕ) (h : x ∈ pinKey T q) :
           exact z2_eq_of_add _ _ (by simpa [fz, mz, add_comm] using h0)
   · simp at h
 
-theorem pins_sound (M : ℕ) (c : ℂ) (T : RenT) (s : Data) (σ : ℕ → ZMod 2)
-    (h : pinsOK T s = true) : val M c s σ = val M c (pinsS T s) σ := by
+/-- The keys of `T` are the path's variables of positive rank, without repeats, and each is held
+by a constraint. -/
+structure PinsB (T : RenT) (s : Data) : Prop where
+  nodup : (s.path.filter T.has).Nodup
+  mem : ∀ x, x ∈ s.path.filter T.has ↔ x ∈ T.keys
+  held : ∀ x ∈ T.keys, x ∈ s.cons.flatMap (pinKey T)
+
+theorem PinsB.of_ok {T : RenT} {s : Data} (h : pinsOK T s = true) : PinsB T s := by
   simp only [pinsOK, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hinc, hpath⟩, hcons⟩ := h
-  have hK : ∀ x, x ∈ s.path.filter T.has ↔ x ∈ T.keys := fun x => by
-    rw [← hpath]; exact (sortB_perm _ _).mem_iff.symm
-  have hnd : (s.path.filter T.has).Nodup :=
-    (sortB_perm Nat.ble _).nodup_iff.1 (by rw [hpath]; exact (incB_nodup _ hinc).1)
-  have hhas : ∀ x, x ∈ T.keys → T.has x = true := fun x hx => (List.mem_filter.1 ((hK x).2 hx)).2
+  refine ⟨(sortB_perm Nat.ble _).nodup_iff.1 (by rw [hpath]; exact (incB_nodup _ hinc).1),
+    fun x => by rw [← hpath]; exact (sortB_perm _ _).mem_iff.symm, fun x hx => ?_⟩
+  rw [← hcons] at hx
+  exact (sortB_perm Nat.ble _).mem_iff.1 (mem_squash x _ hx)
+
+theorem pinsB_sound (M : ℕ) (c : ℂ) (T : RenT) (s : Data) (σ : ℕ → ZMod 2)
+    (h : PinsB T s) : val M c s σ = val M c (pinsS T s) σ := by
+  obtain ⟨hnd, hK, hheld⟩ := h
   have hedge : ∀ x ∈ T.keys, ∃ p, T.rank p < T.rank x ∧ T.root x = T.root p ∧
       ∀ τ : ℕ → ZMod 2, (∀ q ∈ s.cons, fz τ q = 0) → τ x = τ p := by
     intro x hx
-    rw [← hcons] at hx
-    have := (sortB_perm Nat.ble _).mem_iff.1 (mem_squash x _ hx)
-    obtain ⟨q, hq, hxq⟩ := List.mem_flatMap.1 this
+    obtain ⟨q, hq, hxq⟩ := List.mem_flatMap.1 (hheld x hx)
     obtain ⟨p, h1, h2, h3⟩ := pinKey_spec T q x hxq
     exact ⟨p, h1, h2, fun τ h0 => h3 τ (h0 q hq)⟩
   have hroot : ∀ n x, T.rank x = n → x ∈ T.keys → T.root x ∉ T.keys ∧
@@ -292,6 +299,10 @@ theorem pins_sound (M : ℕ) (c : ℂ) (T : RenT) (s : Data) (σ : ℕ → ZMod 
     obtain ⟨a, b⟩ := hroot _ x rfl ((hK x).1 hx)
     rw [b ρ hz]
     exact ho _ fun q => a ((hK _).1 q)
+
+theorem pins_sound (M : ℕ) (c : ℂ) (T : RenT) (s : Data) (σ : ℕ → ZMod 2)
+    (h : pinsOK T s = true) : val M c s σ = val M c (pinsS T s) σ :=
+  pinsB_sound M c T s σ (.of_ok h)
 
 end PSem
 end ArchytasZX
