@@ -74,7 +74,7 @@ import itertools
 import math
 import re
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
@@ -361,12 +361,13 @@ def _refuse_on(
     theorems: Sequence[Theorem],
     symbols: frozenset[str],
     by: Restriction | None = None,
+    carried: Collection[Clause] = (),
 ) -> None:
-    """Raise when a restricting clause of one of ``theorems`` names one of ``symbols`` and is
-    not :func:`_discharged` by ``by``."""
+    """Raise when a restricting clause of one of ``theorems`` names one of ``symbols``, is not
+    in ``carried`` and is not :func:`_discharged` by ``by``."""
     for t in theorems:
         for c in restricting(t):
-            if by is not None and _discharged(c, by):
+            if c in carried or (by is not None and _discharged(c, by)):
                 continue
             if _clause_symbols(c) & symbols:
                 raise KernelError(f"{where}: a premise holds only under {c.text() or c.symbol}")
@@ -427,7 +428,7 @@ def _with_box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> 
     either side are negative below ``v`` (boxes reading a copy index left out); KernelError
     when a box multiplicity is negative under every floor."""
     from archytaszx.diagram.bangbox import index_symbols
-    from archytaszx.semantics.restrict import MULTIPLICITY, SIDE, Domain
+    from archytaszx.semantics.restrict import MULTIPLICITY, SIDE
 
     def implied(c: Clause) -> bool:
         return c.form == SIDE and c.kind == MULTIPLICITY and c.source.startswith(f"{c.symbol} >= ")
@@ -449,11 +450,15 @@ def _with_box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> 
                 needed[found[0]] = max(needed.get(found[0], 0), found[1])
     if not needed:
         return domain
-    extra = tuple(
-        Clause(x, MULTIPLICITY, SIDE, source=f"{x} >= {v}", domain=Domain(lo=Fraction(v), q=1))
-        for x, v in sorted(needed.items())
-    )
-    return (*domain, *extra)
+    return (*domain, *(_floor_clause(x, v) for x, v in sorted(needed.items())))
+
+
+def _floor_clause(name: str, low: int) -> Clause:
+    """The side clause ``name >= low`` on a multiplicity."""
+    from archytaszx.semantics.restrict import MULTIPLICITY, SIDE, Domain
+
+    domain = Domain(lo=Fraction(low), q=1)
+    return Clause(name, MULTIPLICITY, SIDE, source=f"{name} >= {low}", domain=domain)
 
 
 @_trace.traced("kernel.refl")
@@ -1338,7 +1343,8 @@ def subst(
         raise KernelError(f"subst: {clause.text()} substitutes nothing")
     if clause.fresh and clause.fresh in _all_symbols(t.lhs, t.rhs):
         raise KernelError(f"subst: {clause.fresh} is not fresh for the theorem")
-    _refuse_on("subst", (t,), frozenset({clause.symbol}), Restriction((clause,)))
+    carried = _carried_floors(t, clause)
+    _refuse_on("subst", (t,), frozenset({clause.symbol}), Restriction((clause,)), carried)
     if clause.kind == MULTIPLICITY and clause.fresh and clause.fresh_domain is None:
         if clause.a < 1 or (clause.c < 0 and clause.a != 1):
             raise KernelError(f"subst: {clause.text()} leaves the naturals")
@@ -1365,9 +1371,25 @@ def subst(
         new_r if rhs is None else rhs,
         inference,
         t.assumptions,
-        (*t.domain, clause),
+        (*t.domain, clause, *(c for c in carried.values() if c is not None)),
         origin,
     )
+
+
+def _carried_floors(t: Theorem, clause: Clause) -> dict[Clause, Clause | None]:
+    """Each box floor ``n >= v`` of ``t`` with the floor ``m >= ceil((v - c)/a)`` it puts on the
+    fresh symbol of ``clause``, ``n = a*m + c`` on a multiplicity; None when every ``m``
+    meets it."""
+    from archytaszx.semantics.restrict import AFFINE, GE, MULTIPLICITY
+
+    if clause.kind != MULTIPLICITY or clause.form not in (AFFINE, GE) or not clause.fresh:
+        return {}
+    out: dict[Clause, Clause | None] = {}
+    for c in restricting(t):
+        if _box_floor(c) and c.symbol == clause.symbol:
+            low = -((clause.c - _lows([c])[c.symbol]) // clause.a)
+            out[c] = _floor_clause(clause.fresh, low) if low > 0 else None
+    return out
 
 
 def restricted(
@@ -1656,7 +1678,13 @@ def finite_symbolic(
         if isinstance(inner.proof, Symbolic):
             source = restricted_symbolic(inner, describe).source
         else:
-            source = lean(check(inner), describe=describe)
+            theorem = check(inner)
+            own = inner.restriction.clauses
+            if any(
+                c not in own and not _discharged(c, inner.restriction) for c in restricting(theorem)
+            ):
+                raise KernelError("an instance holds only under a further restriction")
+            source = lean(theorem, describe=describe)
         sources.append((at, source))
     integral = {
         c.symbol: c.kind in (MULTIPLICITY, DIMENSION)
@@ -1696,6 +1724,19 @@ def _discharged(clause: Clause, restriction: Restriction) -> bool:
     return False
 
 
+def _kept(clause: Clause, restriction: Restriction) -> bool:
+    """Whether ``clause`` is :func:`_discharged`, or one the theorem states: a box floor that no
+    ``eq`` value breaks, or a shift whose symbols ``restriction`` leaves alone."""
+    from archytaszx.semantics.restrict import EQ, SHIFT
+
+    if _box_floor(clause):
+        fixed = [r.c for r in restriction.clauses if r.symbol == clause.symbol and r.form == EQ]
+        return clause.domain is not None and all(clause.domain.contains(v) for v in fixed)
+    named = {s for r in restriction.clauses for s in _clause_symbols(r)}
+    free = clause.form == SHIFT and clause.fresh_domain is not None
+    return _discharged(clause, restriction) or (free and not named & _clause_symbols(clause))
+
+
 @_trace.traced("proof.kernel_check")
 def check(artefact: object) -> Theorem:
     """The theorem a certificate, proof certificate, induction proof or restricted proof
@@ -1731,19 +1772,21 @@ def _check(artefact: object) -> Theorem:
                 inner, artefact.left, artefact.right, artefact.restriction, artefact.floors_used
             )
         held = restricting(inner)
-        if any(not _discharged(c, artefact.restriction) for c in held):
+        if any(not _kept(c, artefact.restriction) for c in held):
             raise KernelError("a family proof holds only under a restriction")
         out = inner
         for clause in artefact.restriction.clauses:
             if clause.substitutes and not _pinned_box(inner, clause):
                 out = subst(out, clause)
+        known = {*held, *artefact.restriction.clauses}
+        carried = tuple(c for c in out.domain if _box_floor(c) and c not in known)
         return Theorem(
             _TOKEN,
             out.lhs,
             out.rhs,
             out.inference,
             out.assumptions,
-            (*held, *artefact.restriction.clauses),
+            (*held, *artefact.restriction.clauses, *carried),
             (inner.lhs, inner.rhs),
         )
     if isinstance(artefact, Certificate):
@@ -3298,7 +3341,10 @@ def _lean_restricted(
         origin is not None and family_base.lhs is origin[0] and family_base.rhs is origin[1]
     ):
         family_base = family_base.inference.premises[0]
-    ranged = tuple(c for c in theorem.domain if _guard_shift(c))
+    variables = family_base.variables
+    ranged = tuple(
+        c for c in theorem.domain if _guard_shift(c) or (_box_floor(c) and c.symbol in variables)
+    )
     own = tuple(c for c in theorem.domain if c not in ranged)
     unpaired = Theorem(
         _TOKEN,
@@ -3482,6 +3528,7 @@ def _chain_export(theorem: Theorem, text: str, fewest: int = CHAIN_NODES) -> str
     in its header, when both sides have ``fewest`` to :data:`CHAIN_MOST` nodes there;
     else None."""
     from archytaszx.algebra.pathsum import PathSumUnsupported
+    from archytaszx.semantics.check import CheckError
     from archytaszx.semantics.lean_chain import export_chain, export_ends
     from archytaszx.semantics.lean_restrict import header
     from archytaszx.semantics.restrict import EQ
@@ -3503,7 +3550,7 @@ def _chain_export(theorem: Theorem, text: str, fewest: int = CHAIN_NODES) -> str
     if proof.inference.data.get("window") == "cut":
         try:
             source = export_chain(proof, vals, checks=(k,))
-        except (PathSumUnsupported, KernelError, RecursionError):
+        except (PathSumUnsupported, KernelError, CheckError, RecursionError):
             pass
         else:
             return header(
@@ -3511,7 +3558,7 @@ def _chain_export(theorem: Theorem, text: str, fewest: int = CHAIN_NODES) -> str
             )
     try:
         source = export_ends(*theorem.origin, vals, checks=(k,))
-    except (PathSumUnsupported, KernelError, RecursionError):
+    except (PathSumUnsupported, KernelError, CheckError, RecursionError):
         return None
     return header(
         source, f"restricted to {text}: the two-ended chain families, checked at {index} = {k}"
@@ -3675,20 +3722,26 @@ def _guard_shift(c: Clause) -> bool:
     )
 
 
+def _box_floor(c: Clause) -> bool:
+    """Whether ``c`` is a multiplicity side clause ``n >= v``, ``v > 0``."""
+    from archytaszx.semantics.restrict import MULTIPLICITY, SIDE
+
+    return c.kind == MULTIPLICITY and c.form == SIDE and _floor_only(c.domain)
+
+
 def _guards(theorem: Theorem) -> dict[str, int] | None:
     """Each fresh symbol ``n`` with its least value ``-c``, each floored symbol with its floor,
     when the theorem has no restricted pair and every clause of its domain is a multiplicity
     shift ``s = n + c`` with ``c < 0`` or a multiplicity side clause ``n >= v`` (a box floor),
     ``n`` one of its variables; else None."""
-    from archytaszx.semantics.restrict import MULTIPLICITY, SHIFT, SIDE
+    from archytaszx.semantics.restrict import MULTIPLICITY, SHIFT
 
     if theorem.origin is not None or not theorem.domain:
         return None
     for c in theorem.domain:
         shift = c.kind == MULTIPLICITY and c.form == SHIFT and c.a == 1 and c.c < 0
-        floor = c.kind == MULTIPLICITY and c.form == SIDE and _floor_only(c.domain)
         if not (shift and c.fresh in theorem.variables) and not (
-            floor and c.symbol in theorem.variables
+            _box_floor(c) and c.symbol in theorem.variables
         ):
             return None
     return _floors_of(theorem.domain, theorem.variables)

@@ -417,6 +417,196 @@ def test_lean_checks_a_box_floor(tmp_path: object) -> None:
         assert ok, output
 
 
+@pytest.mark.parametrize(
+    ("clause", "floors"),
+    [("n = 2*r", ["r >= 1"]), ("n = 2*r + 1", []), ("n >= 3", []), ("n = 3*r", ["r >= 1"])],
+)
+def test_subst_carries_a_box_floor_to_the_fresh_symbol(clause: str, floors: list[str]) -> None:
+    """The floor n >= 1 of a premise becomes the floor of the substituted symbol, also where a
+    later step drops the clause."""
+    from archytaszx.repl.parser import parse_dsl
+    from archytaszx.semantics.restrict import parse_restriction, validate
+
+    left = parse_dsl(_TWOS.replace("{count}", "n - 1"))
+    right = parse_dsl(_TWOS.replace("{count}", "n") + "scalar 1/2\n")
+    (c,) = validate(parse_restriction(clause), left, right).clauses
+    theorem = K.subst(K.contraction(left, right), c)
+    held = K.restricting(K.symm(theorem))
+    assert [x.text() for x in held if x.form == "side"] == floors
+
+
+_REPEATS = {
+    "same": ("a = Z(1 -> 1, d)\nrepeat n - 1: a\n", "a = Z(1 -> 1, d)\nrepeat n - 1: a\n"),
+    "fused": (
+        "a = Z(1 -> 1, d)\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nrepeat n - 1: a, b\n",
+        "a = Z(1 -> 1, d)\nrepeat n - 1: a\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("pair", sorted(_REPEATS))
+@pytest.mark.parametrize(
+    ("clause", "hypothesis"),
+    [
+        ("n >= 2", "1 ≤ n"),
+        ("n = 2*r", "1 ≤ (2 * r + 0)"),
+        ("n = 2*r + 1", "1 ≤ (2 * r + 1)"),
+        ("d = 2", "1 ≤ n"),
+        ("n = 3", ""),
+    ],
+)
+def test_a_restricted_repeat_of_n_minus_one_exports(
+    pair: str, clause: str, hypothesis: str
+) -> None:
+    """Every certificate command decide points to works under a clause; the Lean theorem of a
+    family keeps the box floor as a hypothesis."""
+    session = _decided_repeat(*_REPEATS[pair], clause)
+    assert run(session, "certificate kernel").ok
+    out = run(session, "certificate lean notexts")
+    assert out.ok
+    source = out.blocks[-1].text
+    assert hypothesis in source.rsplit("theorem main", 1)[1]
+
+
+_RING = (
+    """dim d
+count n = 3
+g0 = X(0 -> 1, d)
+g1 = F(d)
+g2 = X(0 -> 1, d)
+g3 = F(d)
+g4 = Z(1 -> 2, d)
+g5 = Z(2 -> 1, d)
+g6 = F(d)
+g7 = X(0 -> 1, d)
+g8 = F(d)
+g9 = Z(1 -> 2, d)
+g10 = Z(2 -> 1, d)
+g11 = F(d)
+g12 = Z(1 -> 2, d)
+g13 = Z(2 -> 1, d)
+g14 = F(d)
+wire g0.out0 -- g1.in0, g2.out0 -- g3.in0, g1.out0 -- g4.in0, g3.out0 -- g5.in0
+wire g4.out1 -- g6.in0, g6.out0 -- g5.in1, g7.out0 -- g8.in0, g5.out0 -- g9.in0
+wire g8.out0 -- g10.in0, g9.out1 -- g11.in0, g11.out0 -- g10.in1, g10.out0 -- g12.in0
+wire g4.out0 -- g13.in0, g12.out1 -- g14.in0, g14.out0 -- g13.in1
+repeat n as C0: g7, g8, g9, g10, g11
+chain C0: g10.out0 -> g9.in0
+outputs g13.out0, g9.out0, g12.out0
+""",
+    """dim d
+count n = 3
+a = Z(0 -> 3, d)
+fa = F(d)
+h = Z(1 -> 1, d)
+repeat n as V: v = Z(1 -> 2, d), f = F(d), w = Z(1 -> 1, d)
+t = Z(1 -> 2, d)
+fb = F(d)
+wire a.out1 -- fa.in0, fa.out0 -- h.in0, h.out0 -- v.in0, v.out1 -- f.in0, f.out0 -- w.in0
+wire w.out0 -- t.in0, t.out1 -- fb.in0, fb.out0 -- a.out2
+chain V: w.out0 -> v.in0
+outputs a.out0, v.out0, t.out0
+""",
+)
+_GRID = (
+    """dim d = 2
+count n
+g0 = X(0 -> 1, d)
+g1 = F(d)
+g2 = Z(2 -> 2, d)
+g3 = F(d)
+g4 = X(0 -> 1, d)
+g5 = Z(1 -> 0, d)
+g6 = X(0 -> 1, d)
+g7 = F(d)
+g8 = Z(2 -> 2, d)
+g9 = F(d)
+g10 = X(0 -> 1, d)
+g11 = Z(1 -> 0, d)
+g12 = Z(1 -> 2, d)
+g13 = Z(2 -> 1, d)
+g14 = F(d)
+g15 = Z(1 -> 1, d)
+wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g3.out0 -- g2.in1, g4.out0 -- g3.in0
+wire g2.out1 -- g5.in0, g6.out0 -- g7.in0, g7.out0 -- g8.in0, g9.out0 -- g8.in1
+wire g10.out0 -- g9.in0, g8.out1 -- g11.in0, g2.out0 -- g12.in0, g8.out0 -- g13.in0
+wire g12.out1 -- g14.in0, g14.out0 -- g13.in1, g13.out0 -- g15.in0
+repeat n as C0: g0, g1, g2, g3, g15
+chain C0: g2.out1 -> g3.in0
+repeat n - 1 as C1: g6, g7, g8, g9, g10, g11, g12, g13, g14
+chain C1: g13.out0 -> g12.in0
+repeat n as C1i in C1: g6, g7, g8, g9, g12, g13, g14
+chain C1i: g8.out1 -> g9.in0
+outputs g12.out0, g15.out0
+scalar d^(n*(n - 1)/2 - n/2)
+""",
+    """dim d = 2
+count n
+v = Z(2 -> 3, d)
+hv = F(d)
+hh = F(d)
+hs = X(0 -> 1, d)
+he = Z(1 -> 0, d)
+vs = X(0 -> 1, d)
+ve = Z(1 -> 0, d)
+wire hv.out0 -- v.in0, hh.out0 -- v.in1, hs.out0 -- hh.in0, v.out1 -- he.in0
+wire vs.out0 -- hv.in0, v.out2 -- ve.in0
+repeat n as R: v, hv, hh, hs, he
+repeat n as C in R: v, hv, hh
+chain C: v.out1 -> hh.in0
+chain R: v.out2 -> hv.in0
+repeat n as PH: vs
+repeat n as PT: ve
+outputs v.out0
+scalar d^(((n)^2 - 2*(n))/2)
+""",
+)
+
+
+@pytest.mark.parametrize(
+    ("pair", "clause", "stated"), [(_RING, "n = 3", "DEqual"), (_GRID, "d = 2", "1 ≤ n")]
+)
+def test_a_restricted_chain_family_exports(pair: tuple[str, str], clause: str, stated: str) -> None:
+    """A chain family at one length with d free, and a family with a floor on n at one d."""
+    session = Session()
+    session.names["a"], session.names["b"] = _parsed(pair[0]), _parsed(pair[1])
+    run(session, "load @a")
+    decided = run(session, f"decide against @b for {clause}")
+    assert any("certificate kernel" in b.text for b in decided.blocks)
+    assert run(session, "certificate kernel").ok
+    out = run(session, "certificate lean notexts")
+    assert out.ok
+    assert stated in out.blocks[-1].text.rsplit("theorem main", 1)[1]
+
+
+def _parsed(text: str) -> Diagram:
+    from archytaszx.repl.parser import parse_dsl
+
+    return parse_dsl(text)
+
+
+def _decided_repeat(left: str, right: str, clause: str) -> Session:
+    from archytaszx.repl.parser import parse_dsl
+
+    session = Session()
+    head = "dim d\ncount n\n"
+    session.names["a"], session.names["b"] = parse_dsl(head + left), parse_dsl(head + right)
+    run(session, "load @a")
+    decided = run(session, f"decide against @b for {clause}")
+    assert any("certificate kernel" in b.text for b in decided.blocks)
+    return session
+
+
+def test_a_box_floor_is_kept_unless_a_value_breaks_it() -> None:
+    """A box floor broken by an eq value is not kept; one left alone is."""
+    from archytaszx.semantics.restrict import parse_restriction
+
+    floor = K._floor_clause("n", 2)
+    assert K._kept(floor, parse_restriction("d = 2"))
+    assert K._kept(floor, parse_restriction("n = 2"))
+    assert not K._kept(floor, parse_restriction("n = 1"))
+
+
 def test_a_shift_range_discharges_only_values_inside_it() -> None:
     from fractions import Fraction
 
