@@ -20,7 +20,7 @@ boxes) and says why ``read`` gives no diagram for a text, or None when it gives 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 _TAKEN = frozenset(
@@ -35,6 +35,7 @@ _STRENGTH = {"+": 1, "-": 1, "*": 2, "/": 2, "^": 4}
 _Toks = list[str]
 _Ex = tuple[Any, ...]
 _Port = tuple[str, bool, int]
+_Free = tuple[Collection[str], Collection[str]]
 
 
 class _Refused(Exception):
@@ -177,7 +178,78 @@ def _zero(e: _Ex, level: str) -> bool:
     return e[0] == "^" and _zero(e[1], level) and _nonzero(e[2])
 
 
-def _close(e: _Ex, ps: dict[str, int], level: str | None) -> _Ex:
+def _low(e: _Ex, positive: Collection[str]) -> int:
+    """A lower bound of ``e``, the names ``positive`` being at least 1."""
+    if e[0] == "num":
+        return int(e[1])
+    if e[0] == "var":
+        return int(e[1] in positive)
+    if e[0] == "-":
+        return max(_low(e[1], positive) - e[2][1], 0) if e[2][0] == "num" else 0
+    if e[0] not in ("+", "*", "^"):
+        return 0
+    a, b = (_low(x, positive) for x in e[1:])
+    return a + b if e[0] == "+" else a * b if e[0] == "*" else a**b if a else 0
+
+
+def _whole_for_all(e: _Ex, positive: Collection[str], level: str | None) -> bool:
+    """Whether ``e`` is a whole number for all values of its names."""
+    if e[0] == "num":
+        return True
+    if e[0] == "var":
+        return e[1] not in ("pi", "I", level)
+    if e[0] == "-":
+        return (
+            _whole_for_all(e[1], positive, level)
+            and e[2][0] == "num"
+            and bool(e[2][1] <= _low(e[1], positive))
+        )
+    return (
+        e[0] in ("+", "*", "^")
+        and all(_whole_for_all(x, positive, level) for x in e[1:])
+        and (e[0] != "^" or _low(e[1], positive) > 0)
+    )
+
+
+def _nonzero_for_all(e: _Ex, positive: Collection[str], level: str | None) -> bool:
+    """`_nonzero` for all values of the names."""
+    if e[0] == "var":
+        return e[1] in ("pi", "I") or (e[1] != level and e[1] in positive)
+    if e[0] == "neg":
+        return _nonzero_for_all(e[1], positive, level)
+    if e[0] == "call":
+        return e[1] == "exp" or _nonzero_for_all(e[2], positive, level)
+    if e[0] in ("*", "/"):
+        return all(_nonzero_for_all(x, positive, level) for x in e[1:])
+    if e[0] == "^":
+        return _nonzero_for_all(e[1], positive, level)
+    return _whole_for_all(e, positive, level) and _low(e, positive) > 0
+
+
+def _safe_for_all(e: _Ex, positive: Collection[str], level: str | None) -> bool:
+    """`_safe` for all values of the names."""
+    if e[0] in ("num", "var"):
+        return True
+    if not all(_safe_for_all(x, positive, level) for x in e[1:] if isinstance(x, tuple)):
+        return False
+    if e[0] == "/":
+        return _nonzero_for_all(e[2], positive, level)
+    return (
+        e[0] != "^"
+        or _nonzero_for_all(e[1], positive, level)
+        or _whole_for_all(e[2], positive, level)
+    )
+
+
+def _named(e: _Ex, names: Collection[str]) -> bool:
+    if e[0] == "var":
+        return e[1] in names
+    return any(_named(x, names) for x in e[1:] if isinstance(x, tuple))
+
+
+def _close(e: _Ex, ps: dict[str, int], level: str | None, free: _Free) -> _Ex:
+    if _named(e, free[0]) and not _safe_for_all(e, free[1], level):
+        raise _Refused("a divisor or a power of what may be zero")
     e = _put(e, ps, level)
     if not _safe(e):
         raise _Refused("a divisor or a power of what may be zero")
@@ -298,8 +370,8 @@ def _bare(lines: list[_Toks]) -> None:
 class _Text:
     """What a text says."""
 
-    def __init__(self, ps: dict[str, int]) -> None:
-        self.ps = ps
+    def __init__(self, ps: dict[str, int], free: _Free) -> None:
+        self.ps, self.free = ps, free
         self.nodes: list[tuple[str, str, list[int], list[int]]] = []
         self.wires: list[tuple[_Port, _Port]] = []
         self.sides: dict[str, list[_Port]] = {}
@@ -326,7 +398,7 @@ class _Text:
                 if not last < int(level) < dim:
                     raise _Refused("levels out of order, or outside 1 to the dimension")
                 last = int(level)
-            e = _close(e, self.ps, level)
+            e = _close(e, self.ps, level, self.free)
             if word == "phase" and not (_real(e) and (not rule or _zero(e, level))):
                 raise _Refused("a phase that may be not real, or not zero at level 0")
         if (word, kind) not in (("phase", "Z"), ("phase", "X"), ("weight", "Z")):
@@ -422,7 +494,7 @@ class _Text:
         e, at = _expr(toks, 0, 0)
         if at != len(toks):
             raise _Refused("a scalar that goes on after its value")
-        _close(e, self.ps, None)
+        _close(e, self.ps, None, self.free)
 
     def known(self, box: str) -> None:
         """A box named by a line before."""
@@ -563,9 +635,13 @@ def used_in(text: str, name: str) -> bool:
     return any(u == (i, name) for toks in lines for u in _names(toks) for i in range(4))
 
 
-def unread(text: str, given: Mapping[str, int] | None = None) -> str | None:
+def unread(
+    text: str,
+    given: Mapping[str, int] | None = None,
+    positive: Sequence[str] | None = None,
+) -> str | None:
     """Why the Lean reader does not read ``text`` with the names it leaves open at the values
-    ``given``; None when it does."""
+    ``given``; None when it does. With ``positive``, for all their values, those at least 1."""
     if re.search(r"[^\n -~]", text):
         return "the text has characters that Lean does not read"
     if _GAP.search(text):
@@ -574,7 +650,9 @@ def unread(text: str, given: Mapping[str, int] | None = None) -> str | None:
     try:
         values = _values(lines, given or {})
         _whole_text(lines, values, given or {})
-        held = _Text(values)
+        named = () if positive is None else tuple(given or ())
+        sure = {*(positive or ()), *(x for x, v in values.items() if v > 0 and x not in named)}
+        held = _Text(values, (named, sure))
         for toks in lines:
             held.line(toks)
         if held.boxes:

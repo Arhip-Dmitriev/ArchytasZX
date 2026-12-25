@@ -23,6 +23,9 @@ def Ex.lb (P : List ℕ) : Ex → ℕ
   | add a b => a.lb P + b.lb P
   | mul a b => a.lb P * b.lb P
   | pow a b => if Nat.blt 0 (a.lb P) then a.lb P ^ b.lb P else 0
+  | sub a b => match b with
+    | num k => a.lb P - k
+    | _ => 0
   | _ => 0
 
 /-- The names in `P` have positive values in `ps`. -/
@@ -58,7 +61,16 @@ theorem Ex.lb_le {P : List ℕ} {ps : List (ℕ × ℕ)} (hP : Pos P ps) :
     · exact Nat.zero_le _
   | neg _, _, _ => Nat.zero_le _
   | call _ _, _, _ => Nat.zero_le _
-  | sub _ _, _, _ => Nat.zero_le _
+  | sub a b, z, h => by
+    cases b with
+    | num k =>
+      simp only [Ex.nat, Option.bind_eq_some_iff] at h
+      obtain ⟨x, hx, y, hy, hz⟩ := h
+      obtain rfl := Option.some.inj hy
+      split_ifs at hz with h0
+      obtain rfl := Option.some.inj hz
+      exact Nat.sub_le_sub_right (a.lb_le hP x hx) _
+    | _ => exact Nat.zero_le _
   | div _ _, _, _ => Nat.zero_le _
 
 /-- `c` stays a name when values are put for names, the level being `lv`. -/
@@ -70,6 +82,9 @@ def Ex.arith (P : List ℕ) (lv : ℕ) : Ex → Bool
   | var c => !kept lv c
   | add a b | mul a b => a.arith P lv && b.arith P lv
   | pow a b => a.arith P lv && b.arith P lv && Nat.blt 0 (a.lb P)
+  | sub a b => a.arith P lv && match b with
+    | num k => Nat.ble k (a.lb P)
+    | _ => false
   | _ => false
 
 theorem kept_iff (lv c : ℕ) :
@@ -124,7 +139,17 @@ theorem Ex.arith_nat {P : List ℕ} {ps : List (ℕ × ℕ)} {lv : ℕ} (hP : Po
     exact (Nat.pow_le_pow_left lx _).trans (Nat.pow_le_pow_right (h0.trans_le lx) ly)
   | neg _, _, ha, _ => absurd ha Bool.false_ne_true
   | call _ _, _, ha, _ => absurd ha Bool.false_ne_true
-  | sub _ _, _, ha, _ => absurd ha Bool.false_ne_true
+  | sub a b, e', ha, h => by
+    cases b with
+    | num k =>
+      simp only [Ex.arith, Bool.and_eq_true] at ha
+      simp only [Ex.put, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+      obtain ⟨a', h1, b', h2, rfl⟩ := h
+      obtain rfl := Option.some.inj h2
+      obtain ⟨x, hx, lx⟩ := a.arith_nat hP a' ha.1 h1
+      have hk : k ≤ a.lb P := Nat.le_of_ble_eq_true ha.2
+      exact ⟨x - k, by simp [Ex.nat, hx, hk.trans lx], Nat.sub_le_sub_right lx _⟩
+    | _ => simp [Ex.arith] at ha
   | div _ _, _, ha, _ => absurd ha Bool.false_ne_true
 
 /-- `nz` once values are put for names. -/
@@ -134,7 +159,7 @@ def Ex.nzV (P : List ℕ) (lv : ℕ) : Ex → Bool
   | neg a => a.nzV P lv
   | call f a => Nat.beq f (code ['e', 'x', 'p']) || a.nzV P lv
   | add a b => (add a b).arith P lv && Nat.blt 0 ((add a b).lb P)
-  | sub _ _ => false
+  | sub a b => (sub a b).arith P lv && Nat.blt 0 ((sub a b).lb P)
   | mul a b | div a b => a.nzV P lv && b.nzV P lv
   | pow a _ => a.nzV P lv
 
@@ -183,7 +208,14 @@ theorem Ex.nz_put {P : List ℕ} {ps : List (ℕ × ℕ)} {lv : ℕ} (hP : Pos P
     obtain ⟨a', h1, b', h2, rfl⟩ := h
     simp only [Ex.nz, hx]
     simpa using h0.trans_le lx
-  | sub _ _, _, hz, _ => absurd hz Bool.false_ne_true
+  | sub a b, e', hz, h => by
+    simp only [Ex.nzV, Bool.and_eq_true] at hz
+    obtain ⟨x, hx, lx⟩ := (sub a b).arith_nat hP e' hz.1 h
+    have h0 : 0 < (sub a b).lb P := by simpa using hz.2
+    simp only [Ex.put, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+    obtain ⟨a', h1, b', h2, rfl⟩ := h
+    simp only [Ex.nz, hx]
+    simpa using h0.trans_le lx
   | mul a b, e', hz, h => by
     simp only [Ex.nzV, Bool.and_eq_true] at hz
     simp only [Ex.put, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
@@ -505,15 +537,22 @@ def blockG (G : ℕ → ℕ → List Tok → Option Src) (C : ℕ → Ex → Opt
 theorem blockG_eq : ∀ ps : List (ℕ × ℕ),
     blockG (gen ps) (fun lv e => e.close ps lv) ps = block ps := krfl
 
+/-- The names of `own` with positive values in `cs ++ own`. -/
+def ownP (cs own : List (ℕ × ℕ)) : List ℕ :=
+  (own.map (·.1)).filter fun n => match (cs ++ own).lookup n with
+    | some v => Nat.blt 0 v
+    | none => false
+
 /-- `readK` with the tests answered from the expressions, `P` the positive names of `cs`. -/
 def readV (P ks : List ℕ) (cs : List (ℕ × ℕ)) (l : List Char) : Option Src :=
   let ls := lines (lex l 0 0 0)
   let own := ls.flatMap param
   let us := ls.flatMap names
   let kk := ks ++ own.map (·.1)
+  let Q := P ++ ownP cs own
   if (kk.Nodup ∧ ((gaps l 0).isSome && ls.any stated && own.all (fun e => used us e.1) &&
       kk.all (role us)) = true) then
-    (blockG (genT P (cs ++ own)) (closeV P (cs ++ own)) (cs ++ own) ls).bind fun s =>
+    (blockG (genT Q (cs ++ own)) (closeV Q (cs ++ own)) (cs ++ own) ls).bind fun s =>
       if (s.boxes.isEmpty || (ordered [] ls && known ls)) = true then s.fin else none
   else none
 
@@ -536,9 +575,21 @@ theorem PosIn.pos {P : List ℕ} {cs own : List (ℕ × ℕ)} (h : PosIn P cs) :
   rw [List.lookup_append, hw, Option.some_or, Option.some.injEq] at hv
   exact hv ▸ h0
 
+theorem PosIn.pos_own {P : List ℕ} {cs own : List (ℕ × ℕ)} (h : PosIn P cs) :
+    Pos (P ++ ownP cs own) (cs ++ own) := by
+  intro c v hc hv
+  rw [List.any_append, Bool.or_eq_true] at hc
+  rcases hc with hc | hc
+  · exact h.pos c v hc hv
+  · obtain ⟨x, hx, hb⟩ := List.any_eq_true.1 hc
+    obtain rfl : c = x := by simpa using hb
+    have h1 := (List.mem_filter.1 hx).2
+    simp only [hv] at h1
+    exact Nat.le_of_ble_eq_true h1
+
 theorem readC_ofV {P ks : List ℕ} {cs : List (ℕ × ℕ)} {l : List Char} {s : Src} (hP : PosIn P cs)
     (hk : cs.map (·.1) = ks) (h : readV P ks cs l = some s) : readC cs l = some s := by
   refine readC_of hk ?_
-  simpa only [readV, readK, genT_eq hP.pos, closeV_eq hP.pos, blockG_eq] using h
+  simpa only [readV, readK, genT_eq hP.pos_own, closeV_eq hP.pos_own, blockG_eq] using h
 
 end ArchytasZX.Read

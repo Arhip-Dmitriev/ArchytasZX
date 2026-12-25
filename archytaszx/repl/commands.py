@@ -2289,16 +2289,20 @@ def _rederive(session: Session) -> kernel.Theorem | None:
 
 
 def _texted(
-    session: Session, source: str, blocks: list[Block], domain: Sequence[Clause] = ()
+    session: Session,
+    source: str,
+    blocks: list[Block],
+    domain: Sequence[Clause] = (),
+    point: Mapping[str, object] | None = None,
 ) -> str:
-    """``source`` ending over the texts of the compared pair, or as it is; ``blocks`` gets the
-    line that says which; for a theorem without parameters the header note on the substituted
-    clauses of ``domain`` follows it."""
+    """``source`` ending over the texts of the compared pair, a refutation at ``point``, or as it
+    is; ``blocks`` gets the line that says which; for a theorem without parameters the header note
+    on the substituted clauses of ``domain`` follows it."""
     try:
         sides = session.certified
         if sides is None or sides.proof is not session.certificate:
             raise TextUnread("the certificate is not of a compared pair")
-        texted = with_text(source, sides.left, sides.right)
+        texted = with_text(source, sides.left, sides.right, point)
     except TextUnread as exc:
         blocks.append(Text(f"lean: {UNREAD}: {_one_line(exc)}"))
         return source
@@ -2566,7 +2570,7 @@ def _kernel_refutation(
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))
         if read is not None:
-            source = _texted(read, source, blocks)
+            source = _texted(read, source, blocks, point=ref.point)
         if path:
             try:
                 with open(path, "w", encoding="utf-8") as handle:

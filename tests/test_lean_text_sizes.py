@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -64,9 +66,13 @@ SCALARS = [
     "exp(2*pi*I*n/d)",
     "(-1)^n*sqrt(d)",
     "1/(d+10007)",
+    "0^n",
+    "1/(2^n-1)",
+    "2^n/n",
 ]
 COUNTS = ["n", "n+1", "2*n", "2*n+1", "n+m", "2^n", "2^(n+1)"]
 PHASES = ["k/d", "k^2/d", "k*2/d", "k*(k-1)/d", "n*k/d", "k/(d+1)", "k/(n+1)", "k/2^n"]
+TURNS = ["1/2", "-1/2", "5/2", "5", "-7/4", "5/3", "25/6", "11/5", "13/8", "-13/7"]
 NAMES = {"dim": ["d", "e", "x_1", "k_0"], "count": ["n", "m"]}
 
 
@@ -87,9 +93,9 @@ def _cases() -> dict[str, tuple[str, str]]:
             f"{_head(a)}\na = Z(1 -> 1, {a})\nb = Z(1 -> 1, {a})\nwire a.out0 -- b.in0",
             f"{_head(a)}\na = Z(1 -> 1, {b})",
         )
-    for s in SCALARS:
-        head = "dim d\ncount n\ng = Z(0 -> 1, d)"
-        cases[f"scalar {s}"] = (
+    for dim, s in product(("dim d", "dim d = 2"), SCALARS):
+        head = f"{dim}\ncount n\ng = Z(0 -> 1, d)"
+        cases[f"{dim}, scalar {s}"] = (
             f"{head}\nh = Z(1 -> 1, d)\nwire g.out0 -- h.in0\nrepeat n: h.out0\nscalar {s}",
             f"{head}\nrepeat n: g.out0\nscalar {s}",
         )
@@ -104,6 +110,23 @@ def _cases() -> dict[str, tuple[str, str]]:
     for p in PHASES:
         node = f"{_head('d', p)}\na = Z(1 -> 1, d) phase{{k: {p}}}"
         cases[f"phase {p}"] = (f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0", node)
+    for q in TURNS:
+        node = "dim d = 3\na = Z(1 -> 1, d)"
+        more = "\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0"
+        low = f"exp({Fraction(q) % 2}*pi*I)"
+        cases[f"scalar exp({q}*pi*I)"] = (
+            f"{node}{more}\nscalar 2*exp({q}*pi*I)",
+            f"{node}\nscalar {low}*2",
+        )
+        cases[f"weight exp({q}*pi*I)"] = (
+            f"{node} weight{{1: exp({q}*pi*I), 2: 1/3}}{more}",
+            f"{node} weight{{1: {low}, 2: 1/3}}",
+        )
+        ground = "g = G(1 -> 0, d)\nwire {}.out0 -- g.in0"
+        cases[f"discard exp({q}*pi*I)"] = (
+            f"{node}{more}\n{ground.format('b')}\nscalar exp({q}*pi*I)",
+            f"{node}\n{ground.format('a')}",
+        )
     cases["split of a product in the other order"] = (
         (
             "dim d, e\nb = B(e, d)\ns = S(e, d)\nwire b.out0 -- s.in0\ninputs b.in0, b.in1\n"

@@ -26,8 +26,6 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
-
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics.lean_meet import WIRE_NODES
 from archytaszx.semantics.lean_net import _KINDS, OWN_NAME, parameter_name
@@ -989,10 +987,13 @@ def _declared(texts: Sequence[str]) -> list[str]:
 
 
 def _open_values(
-    texts: Sequence[str], point: Mapping[str, int], given: Sequence[Mapping[str, int]]
+    texts: Sequence[str],
+    point: Mapping[str, int],
+    known: Mapping[str, int],
+    given: Sequence[Mapping[str, int]],
 ) -> tuple[tuple[str, int], ...]:
-    """The names that ``texts`` leave open with their values in ``point``; ``given`` has the sizes
-    of each side."""
+    """The names that ``texts`` leave open with their values in ``point``, else in ``known``;
+    ``given`` has the sizes of each side."""
     free = [
         name.strip()
         for text in texts
@@ -1011,6 +1012,7 @@ def _open_values(
         x = other[0]
         at = " and ".join(str(v) for v in dict.fromkeys(fixed[x]))
         raise TextUnread(f"the proof is at {x} = {point[x]}, the texts at {x} = {at}")
+    point = {**{x: known[x] for x in free if x in known}, **point}
     if missing := [x for x in free if x not in point]:
         raise TextUnread(f"the proof gives no value of {', '.join(sorted(set(missing)))}")
     return tuple((x, point[x]) for x in dict.fromkeys(free))
@@ -1065,7 +1067,9 @@ def _imported(source: str, module: str) -> str:
     return f"{source[: at.start()]}import {module}\n{source[at.start() :]}"
 
 
-def with_text(source: str, left: Diagram, right: Diagram) -> str:
+def with_text(
+    source: str, left: Diagram, right: Diagram, where: Mapping[str, object] | None = None
+) -> str:
     """``source`` ending in ``main_text`` over the block texts of ``left`` and ``right``;
     TextUnread when the export or a text is not covered."""
     from archytaszx.diagram.mixed import discards, double
@@ -1094,19 +1098,23 @@ def with_text(source: str, left: Diagram, right: Diagram) -> str:
     declared = [*_declared(texts), *given_l, *given_r]
     spelt = _spelt(declared, parameter_name)
     source, point = at_point(source, spelt)
+    known = {x: v for x, v in (where or {}).items() if isinstance(v, int) and v >= 0}
     written = {int(x) for text in texts for x in re.findall(r"\d+", text)}
     ending = _ending(source, values, spelt, written)
     held = [bool(discards(pair_side)) for pair_side in (left, right)]
     if ending.free is not None:
         return _open(source, ending, texts, (held[0], held[1]), origins)
-    at = _At(_open_values(texts, point, (given_l, given_r)))
+    at = _At(_open_values(texts, point, known, (given_l, given_r)))
     _named(texts, dict(at.point))
     phases, given, unfold = _phases(source, ending)
     phase = f"text_phases ({f'ΦQ {given}' if given else 'ΦQ'}) [{unfold}]"
     if any("weight" in text for text in texts):
         used = [x for x in ("Δ", "Ψ", "A") if f"def {x} " in source[ending.start :]]
         names = ", ".join([*unfold.split(", ")[:-1], *used])
-        phase = f"{phase.replace('text_phases', 'text_weights')} [{names}]"
+        word = "text_weights"
+        if any(re.search(r"\bweight\s*\{[^}]*\bexp\(", text) for text in texts):
+            word += "_exp"
+        phase = f"{phase.replace('text_phases', word)} [{names}]"
     out = [_HEAD, f"\n/-- The phases, rational. -/\n{phases}\n"]
     keyed = []
     modules = ["ReadPage"]
@@ -1209,7 +1217,7 @@ def _open(
     for i, text in enumerate(texts):
         _sizes_covered(text)
         for values in (dict(zip(free.names, free.numbers, strict=True)), free.least):
-            _covered(text, values)
+            _covered(text, values, free.positive)
         if "weight" in text:
             raise TextUnread("weights in a text with open names")
         read = parse_dsl(text)
@@ -1308,25 +1316,6 @@ def _sums_of_roots(value: str) -> None:
             raise TextUnread("a scalar has the root of a sum")
 
 
-def _exponentials(row: str, sizes: Mapping[str, int]) -> None:
-    """TextUnread when a weight in ``row`` holds an exponential, or a scalar one of an odd multiple
-    of pi/2 or of more than 2*pi, with its names at ``sizes``."""
-    if re.search(r"\bweight\s*\{[^}]*\bexp\(", row):
-        raise TextUnread("a weight has an exponential")
-    for m in re.finditer(r"\bexp\(", row):
-        depth, stop = 1, m.end()
-        while depth and stop < len(row):
-            depth += (row[stop] == "(") - (row[stop] == ")")
-            stop += 1
-        inner = row[m.end() : stop - 1]
-        names = {x: sp.Symbol(x) for x in re.findall(r"[A-Za-z_]\w*", inner)}
-        names.update({x: sp.Integer(v) for x, v in sizes.items() if x in names})
-        names.update({"pi": sp.pi, "I": sp.I, "sqrt": sp.sqrt, "exp": sp.exp})
-        turn = sp.simplify(sp.sympify(inner.replace("^", "**"), locals=names) / (sp.I * sp.pi))
-        if turn.is_Rational and (abs(turn) > 2 or turn.q == 2):
-            raise TextUnread(f"a scalar has the exponential of {inner}")
-
-
 def _plain(text: str) -> str:
     """``text`` without its comments; TextUnread for other characters than printable ASCII."""
     if re.search(r"[^\n -~]", text):
@@ -1373,15 +1362,9 @@ def _named(texts: Sequence[str], names: Iterable[str]) -> None:
             raise TextUnread(f"no text uses the name {name}")
 
 
-def _covered(text: str, values: Mapping[str, int]) -> None:
+def _covered(text: str, values: Mapping[str, int], positive: Sequence[str] | None = None) -> None:
     """TextUnread when the Lean reader does not read ``text`` with its open names at ``values``, or
     the proofs do not cover it."""
-    given = {
-        x: int(v)
-        for row in _statements(text)
-        if re.match(r"\s*(?:dim|count)\s", row)
-        for x, v in re.findall(r"(\w+)\s*=\s*(\d+)", row)
-    }
     for row in _statements(text):
         word = row.split(None, 1)[0] if row.strip() else ""
         if word in _UNREAD_WORDS:
@@ -1390,7 +1373,6 @@ def _covered(text: str, values: Mapping[str, int]) -> None:
             raise TextUnread("the text has a repeated part in another one")
         if "scalar " in row or "weight" in row:
             _sums_of_roots(row)
-            _exponentials(row, {**values, **given})
-    why = unread(text, values)
+    why = unread(text, values, positive)
     if why is not None:
         raise TextUnread(why)

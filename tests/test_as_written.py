@@ -426,33 +426,30 @@ def test_a_count_only_in_a_scalar_exports_no_order_on_complex_numbers(tail: str)
     for m in re.finditer(r"\((\w+) : ℂ\)", out):
         if f"({m[1]} : ℕ)" not in out:
             assert not re.search(rf"\(h_\w+ : \d+ [≤<] {m[1]}\)", out)
-        assert "theorem main_text" not in out
+            assert "theorem main_text" not in out
 
 
 @pytest.mark.parametrize(
-    ("left", "right", "why"),
+    ("left", "right"),
     [
-        ("scalar exp(5*pi*I)", "scalar -1", "a scalar has the exponential of 5*pi*I"),
-        ("count n = 5; scalar exp(pi*I*n)", "scalar -1", "a scalar has the exponential of pi*I*n"),
-        ("scalar exp(-pi*I/2)", "scalar -I", "a scalar has the exponential of -pi*I/2"),
-        ("scalar exp(-pi*I)", "scalar -1", ""),
+        ("scalar exp(5*pi*I)", "scalar -1"),
+        ("count n = 5; scalar exp(pi*I*n)", "scalar -1"),
+        ("scalar exp(-pi*I/2)", "scalar -I"),
+        ("scalar 2*exp(5*pi*I/3)", "scalar exp(-pi*I/3)*2"),
     ],
 )
-def test_text_theorem_refuses_an_exponential_it_does_not_close(
-    left: str, right: str, why: str
-) -> None:
+def test_an_exponential_scalar_has_a_text_theorem(left: str, right: str) -> None:
     session, text = compared(f"a = Z(1 -> 1, 3); {left}", f"a = Z(1 -> 1, 3); {right}")
     assert text.startswith("decide: equal")
     out = format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
-    assert ("theorem main_text" in out) is (why == "")
-    assert why in out
+    assert "theorem main_text" in out
 
 
-def test_text_theorem_refuses_an_exponential_weight() -> None:
+def test_an_exponential_weight_has_a_text_theorem() -> None:
     left, right = (f"a = Z(1 -> 1, 3) weight{{1: {w}, 2: 1/3}}" for w in ("exp(5*pi*I)", "-1"))
     session, _ = compared(left, right)
     out = format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
-    assert "a weight has an exponential" in out and "theorem main_text" not in out
+    assert "theorem main_text" in out and "text_weights_exp" in out
 
 
 LAYERS = "count {}; v0 = S(d^n, d); v1 = T(d^n); repeat {} as V: v0, v1; scalar sqrt(d-2)"

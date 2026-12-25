@@ -256,10 +256,10 @@ def closing_tactic(
     positive: Sequence[str],
     doubled: bool,
 ) -> str:
-    """The tactic, ``scal_at`` or ``scal_ring``, that proves the product of a text's scalars, each
-    with its count in ``texts``, equal to the export's ``scalar``; Uncovered when neither does.
-    ``names`` has the texts' names by Lean variable, ``positive`` those that are at least 1;
-    ``doubled``: the text's side is the product with its conjugate."""
+    """The tactic, ``scal_at``, ``scal_by`` or ``scal_ring``, that proves the product of a text's
+    scalars, each with its count in ``texts``, equal to the export's ``scalar``; Uncovered when
+    neither does. ``names`` has the texts' names by Lean variable, ``positive`` those that are at
+    least 1; ``doubled``: the text's side is the product with its conjugate."""
     parts = [(_Parser(t, lean=False).whole(), _Parser(n, lean=False).whole()) for t, n in texts]
     goal = _renamed(_Parser(scalar, lean=True).whole(), names)
     try:
@@ -268,9 +268,10 @@ def closing_tactic(
             said = _joined(said, _scaled(_exponents(tree, positive), _plain(count)))
         if doubled:
             said = {k: 2 * v for k, v in said.items() if k != TURN}
-        want = _joined(_exponents(goal, positive), _scaled(said, sp.S.NegativeOne))
-        if all(sp.simplify(v) == 0 for v in want.values()):
-            return "scal_at"
+        want = _joined(said, _scaled(_exponents(goal, positive), sp.S.NegativeOne))
+        turns = sp.simplify(want.pop(TURN, sp.S.Zero) / 2)
+        if turns.is_Integer and all(sp.simplify(v) == 0 for v in want.values()):
+            return f"scal_by (eq_of_exp_turn ({turns}))" if turns else "scal_at"
         why = "its powers are not written as those of the proof"
     except Uncovered as exc:
         why = str(exc)

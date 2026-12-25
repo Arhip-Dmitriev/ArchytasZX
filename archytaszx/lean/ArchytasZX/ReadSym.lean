@@ -432,10 +432,10 @@ theorem cpow_exp {z : ℂ} {r : ℝ} (h : Lc z r) (x : ℂ) : z ^ x = Complex.ex
 /-- Proves `Lc` of a product of powers of names and numbers. -/
 macro "log_of" : tactic => `(tactic| (
   repeat' first
-    | exact Lc.cast (by assumption)
-    | exact Lc.one
-    | exact Lc.lit _
-    | exact Lc.cast (by norm_num)
+    | (with_reducible apply Lc.cast; assumption)
+    | with_reducible exact Lc.one
+    | with_reducible exact Lc.lit _
+    | (with_reducible apply Lc.cast; norm_num; done)
     | with_reducible apply Lc.root
     | with_reducible apply Lc.castMul
     | with_reducible apply Lc.castPow
@@ -470,39 +470,49 @@ theorem conj_eq_exp {z a : ℂ} (hz : z = Complex.exp a) :
 theorem eq_of_exp {z w a b : ℂ} (hz : z = Complex.exp a) (hw : w = Complex.exp b) (h : a = b) :
     z = w := by rw [hz, hw, h]
 
+/-- Two exponentials `m` turns apart. -/
+theorem eq_of_exp_turn (m : ℤ) {z w a b : ℂ} (hz : z = Complex.exp a) (hw : w = Complex.exp b)
+    (h : a = b + m * (2 * Real.pi * Complex.I)) : z = w := by
+  rw [hz, hw, h]
+  exact Complex.exp_eq_exp_iff_exists_int.2 ⟨m, rfl⟩
+
 /-- Closes the reading of a scalar that is a product of powers of `d` and roots of one, by its
-exponents; `h : 0 < d`. -/
-macro "scal_at" : tactic => `(tactic| (
+exponents, which `eq` compares; `h : 0 < d`. -/
+macro "scal_by " eq:term:max : tactic => `(tactic| (
   simp only [totL, Ex.val_num, Ex.val_pi, Ex.val_I, Ex.val_sqrt, Ex.val_exp, Ex.val_neg, Ex.val_add,
     Ex.val_sub, Ex.val_mul, Ex.val_div, Ex.val_pow, List.map, List.prod_cons, List.prod_nil,
     mul_one, one_mul, Nat.cast_one, Complex.cpow_natCast]
   all_goals first
     | done
-    | rfl
-    | (apply eq_of_exp
+    | with_reducible rfl
+    | (apply ($eq)
        iterate 2
          on_goal 1 =>
            repeat' first
-             | exact rfl
-             | exact Complex.exp_zero.symm
-             | exact I_exp
-             | exact om_exp _
-             | exact Lc.exp (Lc.cast (by assumption))
-             | exact Lc.exp (Lc.lit _)
-             | exact Lc.exp (Lc.root (by log_of; done))
-             | exact Lc.exp (Lc.castMul (by log_of; done) (by log_of; done))
-             | exact Lc.exp (Lc.castPow (by log_of; done) _)
-             | exact cpow_exp (by log_of; done) _
-             | apply neg_eq_exp
-             | apply conj_eq_exp
-             | apply inv_eq_exp
-             | apply pow_eq_exp
-             | apply mul_eq_exp
-             | apply div_eq_exp
+             | with_reducible exact rfl
+             | with_reducible exact Complex.exp_zero.symm
+             | with_reducible exact I_exp
+             | with_reducible exact om_exp _
+             | (with_reducible apply Lc.exp; with_reducible apply Lc.cast; assumption)
+             | with_reducible exact Lc.exp (Lc.lit _)
+             | (with_reducible apply Lc.exp; with_reducible apply Lc.cast; norm_num; done)
+             | (with_reducible apply Lc.exp; with_reducible apply Lc.root; log_of; done)
+             | (with_reducible apply Lc.exp; with_reducible apply Lc.castMul; log_of; done)
+             | (with_reducible apply Lc.exp; with_reducible apply Lc.castPow; log_of; done)
+             | (with_reducible apply cpow_exp; log_of; done)
+             | with_reducible apply neg_eq_exp
+             | with_reducible apply conj_eq_exp
+             | with_reducible apply inv_eq_exp
+             | with_reducible apply pow_eq_exp
+             | with_reducible apply mul_eq_exp
+             | with_reducible apply div_eq_exp
        all_goals try simp only [map_mul, map_div₀, map_neg, map_zero, map_one, map_add, map_sub,
          map_natCast, map_ofNat, Complex.conj_I, Complex.conj_ofReal]
        all_goals try push_cast
        all_goals ring)))
+
+/-- `scal_by` for equal exponents. -/
+macro "scal_at" : tactic => `(tactic| scal_by eq_of_exp)
 
 theorem half_neg (n : ℕ) : (n : ℂ) ^ (-1 / 2 : ℂ) = (rt n)⁻¹ := by
   rw [show (-1 / 2 : ℂ) = -(1 / 2) by ring, Complex.cpow_neg, half_one]

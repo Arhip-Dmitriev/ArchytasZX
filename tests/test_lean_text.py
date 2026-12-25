@@ -588,3 +588,15 @@ def test_the_reason_names_the_limit_and_the_unused_name() -> None:
     source, lines = _export(_decided(left, "dim d\na = Z(1 -> 1, d)"), "certificate lean")
     assert "main_text" not in source
     assert any("does not speak of e" in x for x in lines)
+
+
+def test_a_refutation_at_no_copies_names_the_count() -> None:
+    left = OPEN_GHZ.replace("dim d", "dim d = 2").replace("scalar 1/", "scalar 2/")
+    right = OPEN_STATE.replace("dim d", "dim d = 2")
+    session = Session()
+    session.names["lhs"], session.names["rhs"] = parse_dsl(left), parse_dsl(right)
+    assert run(session, "load @lhs").ok
+    run(session, "decide against @rhs")
+    source, lines = _export(session, "certificate lean")
+    assert "refuted exactly at d = 2, n = 0" in " ".join(lines)
+    assert 'theorem main_text : DifferAt [("n", 0)] T0 T1' in source
