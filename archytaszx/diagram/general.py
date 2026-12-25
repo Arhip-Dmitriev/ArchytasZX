@@ -29,7 +29,7 @@ import itertools
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
-from typing import NoReturn, TypeAlias
+from typing import Any, NoReturn, TypeAlias
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -667,9 +667,11 @@ def _scalar_read(scalar: Scalar | None, values: Values) -> Scalar | None:
     if scalar is None:
         return None
     images = _expressions(scalar.free_symbols, values)
-    apart = {n: Scalar(Mult.symbol(f"{n}_apart").to_sympy()) for n in images}
+    apart: dict[str | Scalar, Any] = {
+        n: Scalar(Mult.symbol(f"{n}_apart").to_sympy()) for n in images
+    }
     scalar = scalar.substitute(apart) if apart else scalar
-    back = {f"{n}_apart": Scalar(expr) for n, expr in images.items()}
+    back: dict[str | Scalar, Any] = {f"{n}_apart": Scalar(e) for n, e in images.items()}
     return scalar.substitute(back) if back else scalar
 
 

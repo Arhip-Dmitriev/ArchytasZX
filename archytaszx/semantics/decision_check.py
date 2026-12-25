@@ -280,9 +280,9 @@ def _check_pair(
             return ValueCheck(what, "not run", (), "no small counts the general boxes take"), 0
         at, a, b = expanded
         clauses = [c for c in clauses if c.symbol not in at]
-        found, used = _check_pair(what, a, b, clauses, work, floors, equations, channels)
-        points = tuple((MappingProxyType({**at, **dict(p)}), c) for p, c in found.points)
-        return replace(found, points=points), used
+        whole, used = _check_pair(what, a, b, clauses, work, floors, equations, channels)
+        shown = tuple((MappingProxyType({**at, **dict(p)}), c) for p, c in whole.points)
+        return replace(whole, points=shown), used
     left, right, clauses = _at_values(left, right, clauses)
     try:
         choices, dims = _choices(left, right, clauses, floors or {})

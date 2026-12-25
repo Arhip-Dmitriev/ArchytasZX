@@ -612,7 +612,7 @@ def test_a_general_box_equals_itself_up_to_index_names() -> None:
         a, b = parse_dsl(text), parse_dsl(text.replace(old, new))
         assert text != text.replace(old, new) and canonical_key(a) == canonical_key(b)
         found = decide_equal(a, b)
-        assert found.verdict is EqualityVerdict.EQUAL and found.proof is not None
+        assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
         kernel.check(found.proof)
         with pytest.raises(kernel.KernelError, match="general boxes"):
             kernel.lean(found.proof)
