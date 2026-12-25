@@ -102,6 +102,19 @@ SCALARS = [
 COUNTS = ["n", "n+1", "2*n", "2*n+1", "n+m", "2^n", "2^(n+1)"]
 PHASES = ["k/d", "k^2/d", "k*2/d", "k*(k-1)/d", "n*k/d", "k/(d+1)", "k/(n+1)", "k/2^n"]
 TURNS = ["1/2", "-1/2", "5/2", "5", "-7/4", "5/3", "25/6", "11/5", "13/8", "-13/7"]
+UNSCALED = [("(6^n-2^n)/(3^n-1)", "2^n", 1), ("sqrt(n^2+n)", "sqrt(n)*sqrt(n+1)", 0)]
+ROOTS = [
+    ("sqrt(d-1)", "sqrt(d-1)"),
+    ("sqrt(1-d)", "sqrt(1-d)"),
+    ("d*sqrt(d-1)", "sqrt(d-1)*d"),
+    ("sqrt(d-1)*sqrt(d-1)", "d-1"),
+    ("(d-1)^n", "(d-1)^n"),
+]
+UNREAD = [
+    ("1/sqrt(d-1)", "1/sqrt(d-1)", "the theorem assumes 0 < d, d ≠ 1"),
+    ("(d-1)^(n/2)", "sqrt(d-1)^n", "a divisor or a power of what may be zero"),
+    ("sqrt((d-1)^2)", "d-1", "sqrt((d-1)^2) is of a form that is not covered"),
+]
 NAMES = {"dim": ["d", "e", "x_1", "k_0"], "count": ["n", "m"]}
 
 
@@ -113,6 +126,12 @@ def _head(*parts: str) -> str:
         used = [x for x in names if x in text.replace("dim", "").replace("exp", "")]
         lines += [f"{word} {', '.join(used)}"] if used else []
     return "\n".join(lines)
+
+
+def _scaled(a: str, b: str) -> tuple[str, str]:
+    """Two wires in a row with the scalar ``a``, one wire with ``b``."""
+    node = f"{_head('d', a)}\na = Z(1 -> 1, d)"
+    return f"{node}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nscalar {a}", f"{node}\nscalar {b}"
 
 
 def _cases() -> dict[str, tuple[str, str]]:
@@ -200,6 +219,8 @@ def _cases() -> dict[str, tuple[str, str]]:
         ),
         "dim d, e\na = Z(1 -> 1, e)\nc = Z(1 -> 1, d)\ninputs a.in0, c.in0\noutputs a.out0, c.out0",
     )
+    for a, b, *_ in (*UNSCALED, *ROOTS, *UNREAD):
+        cases[f"{a} against {b}"] = _scaled(a, b)
     return cases
 
 
@@ -226,6 +247,26 @@ def test_an_open_size_is_read_or_refused_with_a_reason(name: str, tmp_path: Path
     assert ("theorem main_text" in source) == ("lean: main_text states" in message)
     assert ("theorem main_text" in source) != ("not read" in message)
     assert "opaque_" not in source.partition("def T0 : String")[2]
+
+
+@pytest.mark.parametrize("pair", [*ROOTS, *((a, b) for a, b, _ in UNSCALED)])
+def test_the_scalar_is_read(pair: tuple[str, str], tmp_path: Path) -> None:
+    assert "lean: main_text states" in _export(" against ".join(pair), str(tmp_path / "x.lean"))
+
+
+@pytest.mark.parametrize("a, b, least", UNSCALED)
+def test_the_least_count_is_named(a: str, b: str, least: int, tmp_path: Path) -> None:
+    path = tmp_path / "x.lean"
+    assert f"every n >= {least}," in _export(f"{a} against {b}", str(path))
+    stated = path.read_text().partition("theorem main_text")[2].partition(":=")[0]
+    assert ("0 < u_n" in stated) == (least == 1)
+
+
+@pytest.mark.parametrize("a, b, reason", UNREAD)
+def test_the_scalar_is_refused(a: str, b: str, reason: str, tmp_path: Path) -> None:
+    path = tmp_path / "x.lean"
+    assert reason in _export(f"{a} against {b}", str(path))
+    assert "theorem main_text" not in path.read_text()
 
 
 def test_the_names_of_the_texts_are_kept_from_the_export() -> None:

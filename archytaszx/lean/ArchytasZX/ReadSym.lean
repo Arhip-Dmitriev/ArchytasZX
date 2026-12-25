@@ -561,6 +561,25 @@ macro "scal_ring" : tactic => `(tactic| (
   try push_cast
   try ring1))
 
+theorem cpow_half_pow (x : ℂ) {k : ℕ} (_h : 2 ≤ k) :
+    (x ^ (1 / 2 : ℂ)) ^ k = x ^ (k / 2) * (x ^ (1 / 2 : ℂ)) ^ (k % 2) := by
+  have h2 : (x ^ (1 / 2 : ℂ)) ^ 2 = x := by
+    have := Complex.cpow_nat_inv_pow x (n := 2) two_ne_zero
+    simpa using this
+  conv_lhs => rw [← Nat.div_add_mod k 2, pow_add, pow_mul, h2]
+
+/-- Closes the reading of a scalar with square roots of sums, each root as one atom whose square is
+the sum. -/
+macro "scal_root" : tactic => `(tactic| (
+  try simp only [totL, Ex.val_num, Ex.val_sqrt, Ex.val_neg, Ex.val_add, Ex.val_sub, Ex.val_mul,
+    Ex.val_div, Ex.val_pow, List.map, List.prod_cons, List.prod_nil, mul_one, one_mul, Nat.cast_one,
+    Nat.cast_ofNat, ← half_one, Complex.cpow_ofNat, Complex.cpow_one, Complex.cpow_natCast]
+  try push_cast
+  try ring_nf
+  all_goals
+    try simp (discharger := norm_num) only [cpow_half_pow, Nat.reduceDiv, Nat.reduceMod, pow_zero, pow_one]
+    ring1))
+
 /-! ## The terms -/
 
 deriving instance Lean.ToExpr for Diagram

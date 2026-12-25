@@ -39,6 +39,7 @@ TURN = "pi*I"
 _TOKEN = re.compile(r"\s*(?:(\d+)|([A-Za-z_][\w.']*)|(⁻¹)|(\S))")
 _ONE: Tree = ("num", 1)
 _HALF: Tree = ("div", _ONE, ("num", 2))
+_INVERSE_TWO: Tree = ("inv", ("num", 2))
 _MINUS_HALF: Tree = ("div", ("neg", _ONE), ("num", 2))
 
 
@@ -214,33 +215,45 @@ def _has_name(tree: Tree) -> bool:
     return tree[0] == "name" or any(_has_name(x) for x in tree[1:] if isinstance(x, tuple))
 
 
-def _element(tree: Tree) -> sp.Expr:
-    """The scalar as an element of the ring; Uncovered for another scalar."""
+def _element(tree: Tree, roots: dict[sp.Expr, sp.Expr] | None = None) -> sp.Expr:
+    """The scalar as an element of the ring; Uncovered for another scalar. With ``roots`` the square
+    root of a sum is an atom too, entered there with the sum."""
     kind, *args = tree
     if kind == "num":
         return sp.Integer(args[0])
     if kind == "name":
         return _symbol(args[0])
     if kind in ("add", "sub"):
-        a, b = map(_element, args)
+        a, b = (_element(x, roots) for x in args)
         return sp.expand(a + b if kind == "add" else a - b)
     if kind == "mul":
-        return sp.expand(_element(args[0]) * _element(args[1]))
+        return sp.expand(_element(args[0], roots) * _element(args[1], roots))
     if kind == "neg":
-        return sp.expand(-_element(args[0]))
+        return sp.expand(-_element(args[0], roots))
     if kind == "div":
-        return sp.expand(_element(args[0]) * _inverse(_element(args[1])))
+        return sp.expand(_element(args[0], roots) * _inverse(_element(args[1], roots)))
     if kind == "inv":
-        return sp.expand(_inverse(_element(args[0])))
+        return sp.expand(_inverse(_element(args[0], roots)))
+    if roots is not None and (
+        kind == "sqrt" or (kind == "pow" and args[1] in (_HALF, _INVERSE_TWO))
+    ):
+        inside = _element(args[0])
+        root = _symbol(f"sqrt({inside})")
+        roots[root] = inside
+        return root
     if kind == "sqrt" or (kind == "pow" and args[1] in (_HALF, _MINUS_HALF)):
         if args[0][0] != "name":
             raise Uncovered("it holds a sum and the root of an expression")
         root = _symbol(f"sqrt {args[0][1]}")
         return root if kind == "sqrt" or args[1] == _HALF else _inverse(root)
     if kind == "pow" and args[1][0] == "num":
-        return sp.expand(_element(args[0]) ** args[1][1])
+        return sp.expand(_element(args[0], roots) ** args[1][1])
     if kind == "pow" and args[1][0] == "name" and args[0][0] in ("num", "name"):
         return _symbol(f"{args[0][1]}^{args[1][1]}")
+    if kind == "pow" and args[1][0] == "name" and args[0][0] in ("add", "sub"):
+        base = _element(args[0], roots)
+        if base.is_Add:
+            return _symbol(f"({base})^{args[1][1]}")
     raise Uncovered("it holds a sum, and a phase or a power that is not covered")
 
 
@@ -256,6 +269,18 @@ def _inverse(value: sp.Expr) -> sp.Expr:
         return _inverse(value.args[0]) ** value.args[1]
     content, rest = value.as_content_primitive()
     return _symbol(f"1/({rest})") / content
+
+
+def _squared(value: sp.Expr, roots: Mapping[sp.Expr, sp.Expr]) -> sp.Expr:
+    """``value`` with the square of each of ``roots`` written as the sum under it."""
+
+    def put(power: sp.Expr) -> sp.Expr:
+        k = int(power.args[1])
+        return roots[power.args[0]] ** (k // 2) * power.args[0] ** (k % 2)
+
+    return sp.expand(
+        sp.expand(value).replace(lambda x: x.is_Pow and x.args[0] in roots and x.args[1] >= 2, put)
+    )
 
 
 def _renamed(tree: Tree, names: Mapping[str, str]) -> Tree:
@@ -279,10 +304,10 @@ def closing_tactic(
     positive: Sequence[str],
     doubled: bool,
 ) -> str:
-    """The tactic, ``scal_at``, ``scal_by`` or ``scal_ring``, that proves the product of a text's
-    scalars, each with its count in ``texts``, equal to the export's ``scalar``; Uncovered when
-    neither does. ``names`` has the texts' names by Lean variable, ``positive`` those that are at
-    least 1; ``doubled``: the text's side is the product with its conjugate."""
+    """The tactic, ``scal_at``, ``scal_by``, ``scal_ring`` or ``scal_root``, that proves the product
+    of a text's scalars, each with its count in ``texts``, equal to the export's ``scalar``;
+    Uncovered when none does. ``names`` has the texts' names by Lean variable, ``positive`` those
+    that are at least 1; ``doubled``: the text's side is the product with its conjugate."""
     parts = [(_Parser(t, lean=False).whole(), _Parser(n, lean=False).whole()) for t, n in texts]
     goal = read_lean(scalar, names)
     try:
@@ -300,15 +325,14 @@ def closing_tactic(
         why = str(exc)
     if doubled or any(count != _ONE for _, count in parts):
         raise Uncovered(why)
-    try:
-        value: sp.Expr = sp.S.One
-        for tree, _ in parts:
-            value = sp.expand(value * _element(tree))
-        same = sp.expand(value - _element(goal)) == 0
-    except Uncovered:
-        if any(_has_sum(tree) for tree in (goal, *(tree for tree, _ in parts))):
-            raise
-        same = False
-    if not same:
-        raise Uncovered(why)
-    return "scal_ring"
+    for tactic, roots in (("scal_ring", None), ("scal_root", dict[sp.Expr, sp.Expr]())):
+        try:
+            value: sp.Expr = sp.S.One
+            for tree, _ in parts:
+                value = sp.expand(value * _element(tree, roots))
+            if _squared(value - _element(goal, roots), roots or {}) == 0:
+                return tactic
+        except Uncovered as exc:
+            if roots is not None and any(_has_sum(x) for x in (goal, *(x for x, _ in parts))):
+                why = str(exc)
+    raise Uncovered(why)

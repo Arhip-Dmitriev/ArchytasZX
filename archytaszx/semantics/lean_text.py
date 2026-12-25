@@ -1658,13 +1658,13 @@ def _bracketed(text: str, start: int) -> str:
 
 
 def _sums_of_roots(value: str) -> None:
-    """TextUnread when the constant ``value`` holds a root of a root or of a sum, or a fractional
+    """TextUnread when the constant ``value`` holds a root of a root or of a phase, or a fractional
     power of a negative number."""
     if re.search(r"\(-\s*(?!1\))\d+\)\s*\^\s*\([^()]*/", value):
         raise TextUnread("a scalar has a fractional power of a negative number")
     for m in re.finditer(r"sqrt\(", value):
-        if re.search(r"sqrt|[-+]|\bI\b|\bpi\b", _bracketed(value, m.end())):
-            raise TextUnread("a scalar has the root of a root, of a sum or of a phase")
+        if re.search(r"sqrt|\bI\b|\bpi\b", _bracketed(value, m.end())):
+            raise TextUnread("a scalar has the root of a root or of a phase")
 
 
 def _plain(text: str) -> str:
