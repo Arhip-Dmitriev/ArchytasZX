@@ -231,6 +231,12 @@ def addThm (n : Name) (type value : Expr) : MetaM Unit :=
   withOptions (fun o => o.setBool `Elab.async false) do
     addDecl (.thmDecl { name := n, levelParams := [], type, value })
 
+/-- The literal the constant `e` names, when `e` has an equation `e_eq`. -/
+def givenLit (ty : Name) (e : Expr) : MetaM (Option Expr) := do
+  let some c := e.constName? | return none
+  unless (← getEnv).contains (c.appendAfter "_eq") do return none
+  return (← getConstInfo c).value?.filter fun v => v.getAppFn.isConstOf (ty.str "mk")
+
 /-- The checkpoint declarations of `sts` from `start` in the blocks of `blocks M k w`, under
 the prefix `n`. -/
 def chain (kind : ChainKind) (states : ℕ → ℕ → ℕ → Expr → Expr → MetaM (Array (Expr × ℕ)))
@@ -238,10 +244,14 @@ def chain (kind : ChainKind) (states : ℕ → ℕ → ℕ → Expr → Expr →
   let some M ← evalNat ME | throwError "chain: {ME} is not a numeral"
   let name := fun (s : String) => n.appendAfter s
   let ty := mkConst kind.ty
-  let s0 ← knorm startE
-  addLit (name "_s0") ty s0
+  let given ← givenLit kind.ty startE
+  let stated := given.isSome
+  let s0 ← match given with
+    | some v => pure v
+    | none => knorm startE
+  addLit (name "_s0") ty (if stated then startE else s0)
   let e0T ← mkEq startE (mkConst (name "_s0"))
-  addDecided (name "_e0") e0T
+  if stated then addThm (name "_e0") e0T (← mkEqRefl startE) else addDecided (name "_e0") e0T
   let vals ← states M k w s0 stsE
   let stepTy := mkConst kind.step
   let okOf := fun R s => mkApp3 (mkConst kind.ok) ME R s
@@ -275,6 +285,17 @@ def chain (kind : ChainKind) (states : ℕ → ℕ → ℕ → Expr → Expr →
   let runP ← mkEqTrans (← mkCongrArg (mkApp2 (mkConst kind.run) ME stsE) e0)
     (← mkEqTrans runC (mkConst (name "_qend")))
   addThm (name "_eq") runT runP
+
+/-- `n`: the literal of the path sum `s`, with `n_eq : s = n` checked by the kernel. -/
+elab "data_lit " n:ident s:term:max : command =>
+  liftTermElabM do
+    let ty := mkConst ``Data
+    let e ← Term.elabTerm s (some ty)
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let e ← instantiateMVars e
+    let name := (← getCurrNamespace) ++ n.getId
+    addLit name ty (← knorm e)
+    addThm (name.appendAfter "_eq") (← mkEq e (mkConst name)) (← mkEqRefl (mkConst name))
 
 /-- `n_ok : runOK M sts s = true` and `n_eq : run M sts s = n`, through checkpoints after
 blocks of at most `k` steps, a step whose state sizes sum above `w` (default: none) a block
