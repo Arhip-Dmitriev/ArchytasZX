@@ -104,10 +104,11 @@ def _reduced(raw: PathSum) -> tuple[PathSum, list[str], list[int]]:
 def _witness(left: Diagram, right: Diagram, index: Sequence[int] | None) -> frozenset[int]:
     """The boundary digits that are 1 at ``index``, else at the entry
     :func:`~archytaszx.semantics.pathsum_diagram.compare_path_sums` finds."""
+    from archytaszx.semantics.decide import _RESIDUAL_PATHS
     from archytaszx.semantics.pathsum_diagram import compare_path_sums, port_bits
 
     if index is None:
-        index = compare_path_sums(left, right, 1 << LEFT_BITS).index
+        index = compare_path_sums(left, right, _RESIDUAL_PATHS.get()).index
     bits = port_bits(left)
     if index is None or len(index) != len(bits) or bits != port_bits(right):
         raise NetUnsupported("no boundary value where the two path sums differ")
