@@ -3358,6 +3358,9 @@ NET_OPTIONS = [
 ]
 """The options of a network proof file."""
 
+DEEP_OPTIONS = [x.replace("maxRecDepth 100000", "maxRecDepth 2000000") for x in NET_OPTIONS]
+"""The options of a network proof file with lists above LIST_SPLIT entries."""
+
 CHAIN_BLOCK = 20
 """The steps between two checkpoints of run_chain and aruns_chain (ArchytasZX/PathSumChain)."""
 
@@ -3601,6 +3604,7 @@ def export_cuccaro(
     """The Lean source of ``left = right`` when it is a cuccaro adder instance
     (:func:`~archytaszx.semantics.lean_cucc.proof_lines`), read off the networks; None else."""
     from archytaszx.semantics import lean_cucc
+    from archytaszx.semantics.lean_net import LIST_SPLIT
 
     sides = _cuccaro_sides(left, right)
     lines = None if sides is None else lean_cucc.proof_lines(*sides.args(), name=name)
@@ -3628,7 +3632,7 @@ def export_cuccaro(
             "",
             "open ArchytasZX ArchytasZX.PSem ArchytasZX.CuccSpec ArchytasZX.CuccInst",
             "",
-            *NET_OPTIONS,
+            *(NET_OPTIONS if len(left.nodes) <= LIST_SPLIT else DEEP_OPTIONS),
             "",
             *net_env(phases, labs, "2 ^ k", m),
             *lines,
