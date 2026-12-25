@@ -76,6 +76,23 @@ def test_antipodes_alone_are_tried_without_the_search(monkeypatch: pytest.Monkey
     assert gated(left, right, search=False, flips=True) is None
 
 
+def test_other_leg_counts_are_not_contracted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from archytaszx.semantics import contract_symbolic as module
+
+    def fail(*_: object) -> None:
+        raise AssertionError
+
+    right = _copy()
+    left = Diagram()
+    dim = Dim(D)
+    z = left.add_node(Z_SPIDER, [dim], [dim] * 3)
+    left.set_boundary_inputs([PortRef(z, Direction.INPUT, 0)])
+    left.set_boundary_outputs([PortRef(z, Direction.OUTPUT, i) for i in range(3)])
+    monkeypatch.setattr(module, "contract_symbolic", fail)
+    assert gated(left, right) is None
+    assert gated(right, left) is None
+
+
 def test_no_gate_gives_another_scalar() -> None:
     from archytaszx.algebra.scalar import Scalar
 

@@ -164,14 +164,18 @@ def gated(
 ) -> tuple[Diagram, tuple[Gate, ...]] | None:
     """``right`` with the first gates of :func:`_ratio_gates` and :func:`_gate_sets` whose
     symbolic contraction is ``left``'s, and those gates; None when none of the first
-    :data:`MAX_GATED` is; without ``search`` only the former are tried, with ``flips`` also those
-    of :func:`_flip_sets` on up to :data:`MAX_WIDE_SLOTS` legs."""
+    :data:`MAX_GATED` is, and when the two sides have different numbers of legs; without ``search``
+    only the former are tried, with ``flips`` also those of :func:`_flip_sets` on up to
+    :data:`MAX_WIDE_SLOTS` legs."""
     from archytaszx.semantics.check import compare_symbolic
     from archytaszx.semantics.contract_symbolic import contract_symbolic
     from archytaszx.semantics.decide import _SYMBOLIC_ERRORS
 
     errors: tuple[type[Exception], ...] = (*_SYMBOLIC_ERRORS, GraphError, PhaseDomainError)
     slots = len(right.boundary_outputs) + len(right.boundary_inputs)
+    sides = [(len(d.boundary_outputs), len(d.boundary_inputs)) for d in (left, right)]
+    if sides[0] != sides[1]:
+        return None
     if slots > MAX_SLOTS or len({*right.boundary_outputs, *right.boundary_inputs}) != slots:
         return None
     try:
