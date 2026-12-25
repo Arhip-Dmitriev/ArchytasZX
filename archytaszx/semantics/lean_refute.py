@@ -231,9 +231,11 @@ def export_refutation(
     candidate points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
     refuter in turn, :func:`_rooted` before it above :data:`ROOT_DEGREE`, a source above
     :func:`_gated_min` characters replaced by a shorter one of
-    :func:`~archytaszx.semantics.lean_gated.export_gated_refutation` without its search; then a
-    concrete pair takes that export with it; then each wide one (:meth:`_Refuter.wide`) takes the
-    :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each, costs above the budget
+    :func:`~archytaszx.semantics.lean_gated.export_gated_refutation` without its search, one of
+    more than :data:`SUM_MIN` table entries by
+    :func:`~archytaszx.semantics.lean_sumrefute.export_sum_refutation`; then a concrete pair takes
+    the latter, then the former with its search; then each wide one (:meth:`_Refuter.wide`) takes
+    the :attr:`_Refuter.sparse_all` refuter and :func:`_rooted`; then each, costs above the budget
     last by cost, takes the numeric refuter; then the points above the budget take the first
     refuter and the wide ones; then a concrete pair takes
     :func:`~archytaszx.semantics.lean_scaled.export_scaled_refutation`; last, every point takes
@@ -272,6 +274,7 @@ def export_refutation(
             seen.append(candidate)
     costs = [_lean_cost(left, right, c, describe) for c in seen]
     wide: list[tuple[dict[str, object], _Refuter]] = []
+    entries = 0
 
     def summed(src: str, refuter: _Refuter, at: dict[str, object]) -> tuple[str, _Refuter]:
         """``src`` and ``refuter``, or those of :func:`sum_plan` at the same boundary values when
@@ -288,7 +291,7 @@ def export_refutation(
         return (out, other) if len(out) * SUMMED_RATIO <= len(src) else (src, refuter)
 
     def residue(i: int) -> str | None:
-        nonlocal first, failed
+        nonlocal first, failed, entries
         candidate = seen[i]
         refuter: _Refuter | None = None
         try:
@@ -306,6 +309,7 @@ def export_refutation(
                 refuter.hint = hint
                 src = refuter.run(name)
             src, refuter = summed(src, refuter, candidate)
+            entries = getattr(refuter, "entries", 0)
             return refutation_imports(
                 checked_residue(src, left, right, candidate, describe, refuter)
             )
@@ -320,6 +324,7 @@ def export_refutation(
         return None
 
     from archytaszx.semantics.lean_gated import export_gated_refutation
+    from archytaszx.semantics.lean_sumrefute import export_sum_refutation
 
     def through_gates(search: bool) -> str | None:
         try:
@@ -328,12 +333,20 @@ def export_refutation(
         except (NetUnsupported, ScalarUnsupported, MemoryError):
             return None
 
+    def through_sums() -> str | None:
+        try:
+            return export_sum_refutation(left, right, name, index)
+        except (NetUnsupported, MemoryError):
+            return None
+
     deferred = [i for i, c in enumerate(costs) if c > RESIDUE_BUDGET]
     for i in range(len(seen)):
         if i not in deferred and (src := residue(i)) is not None:
+            if entries > SUM_MIN and (sums := through_sums()) is not None:
+                return sums
             short = through_gates(False) if len(src) > _gated_min(right) else None
             return short if short is not None and len(short) < len(src) else src
-    if (src := through_gates(True)) is not None:
+    if (src := through_sums() or through_gates(True)) is not None:
         return src
     out = _wide_attempts(left, right, wide, describe, name)
     if isinstance(out, str):
@@ -411,6 +424,9 @@ SUMMED_ENTRIES = 5_000
 
 SUMMED_RATIO = 2
 """How many times shorter a refutation by :func:`sum_plan` is than the one it replaces."""
+
+SUM_MIN = 100_000
+"""Most table entries of a residue refutation kept without trying the pair's path sums."""
 
 GATED_MIN = 2_300_000
 """Longest residue refutation kept without trying gates on the right side's legs."""
@@ -2433,6 +2449,11 @@ class _Refuter:
         self.hyp_diff: dict[str, sp.Expr] = {}
         self.bezout = []
 
+    def table_entries(self, steps: Sequence[tuple[int, list[Any], Any]]) -> int:
+        """The entries of the tables of the elimination ``steps``."""
+        scopes = ({x for f in ins for x in f[0]} - {l} for l, ins, _new in steps)
+        return sum(math.prod(self.labdim(x) for x in scope) for scope in scopes)
+
     def run(self, name: str) -> str:
         if self.arity:
             return self.arity_source(name)
@@ -2472,6 +2493,7 @@ class _Refuter:
             raise NetUnsupported("the networks agree mod p at every assignment checked")
         sigma, plans = found[0], found[1]
         self.sigma, self.residues = sigma, [pl[2] for pl in plans]
+        self.entries = sum(self.table_entries(pl[1][1]) for pl in plans if pl[0] == "res")
         if self.root:
             self.plans2 = found[2]
             self.residues2 = [pl[2] for pl in self.plans2]
