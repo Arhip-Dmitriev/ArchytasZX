@@ -53,6 +53,7 @@ from archytaszx.algebra.pathsum import (
 )
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.boundary import same_boundary
+from archytaszx.semantics.lean_scalar import EXP_THRESHOLD
 from archytaszx.semantics.pathsum_diagram import from_diagram
 
 _LEMMA = {
@@ -1300,6 +1301,7 @@ class _NetSide:
     table: str = ""
     batch: list[tuple[list[int], list[tuple[int, int]]]] = field(default_factory=list)
     truth: _Truth | None = None
+    rows: list[str] = field(default_factory=list)
 
     @property
     def summed_at_once(self) -> int:
@@ -1705,14 +1707,18 @@ def _net_data(tag: str) -> str:
     return f"(netDataD dig{tag} N{tag} (ps{tag}.map Prod.snd))"
 
 
-def _batched(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]:
+def _batched(
+    tag: str, side: _NetSide, m: int, large: bool = False
+) -> tuple[list[str], str, list[str]]:
     """:func:`_start` followed by the side's :func:`_batch` rounds, each on the normal form of
     the sum before it, and its table: the lines, with ``start<tag>`` carrying the value over
-    all of them."""
-    lines, data, rewrites = _start(tag, side, m)
+    all of them; ``large`` reads a round's quotients off one sort (``hhsF``)."""
+    lines, data, rewrites = _start(tag, side, m, large)
     if not side.batch and side.truth is None:
         return lines, data, rewrites
     first, simps = _net_data(tag), []
+    hhs = "hhsF" if large else "hhsS"
+    ok, sound = ("hhsFOK", "hhsF_sound") if large else ("hhsOK", "hhs_sound")
     for k, (ys, edges) in enumerate(side.batch):
         run, half, pin = f"run{k}{tag}", f"half{k}{tag}", f"tie{k}{tag}"
         steps = ", ".join(side.steps) if k == 0 else ".norm"
@@ -1726,25 +1732,31 @@ def _batched(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str
             f"def {pin} : RenT := {_pin_table(edges)}",
             "",
             (
-                f"theorem {half}_ok : (hhsOK {m} {half} {run} && "
-                f"pinsOK {pin} (hhsS {half} {run})) = true := by decide +kernel"
+                f"theorem {half}_ok : ({ok} {m} {half} {run} && "
+                f"pinsOK {pin} ({hhs} {half} {run})) = true := by decide +kernel"
             ),
             f"theorem {half}_len : {half}.keys.length = {len(ys)} := by decide +kernel",
             "",
         ]
         rewrites += [
             f"run_sound {m} (by norm_num) steps{k}{tag} {data} _ _ {run}_ok, {run}_eq",
-            f"hhs_sound {m} _ {half} {run} _ (Bool.and_eq_true_iff.1 {half}_ok).1, {half}_len",
-            f"pins_sound {m} _ {pin} (hhsS {half} {run}) _ (Bool.and_eq_true_iff.1 {half}_ok).2",
+            f"{sound} {m} _ {half} {run} _ (Bool.and_eq_true_iff.1 {half}_ok).1, {half}_len",
+            f"pins_sound {m} _ {pin} ({hhs} {half} {run}) _ (Bool.and_eq_true_iff.1 {half}_ok).2",
         ]
         simps.append(f"steps{k}{tag}")
-        data = f"(pinsS {pin} (hhsS {half} {run}))"
+        data = f"(pinsS {pin} ({hhs} {half} {run}))"
+        if large:
+            more, data, used = _stated(f"tied{k}{tag}", data)
+            lines += more
+            rewrites += used
     if side.truth is not None:
         more, data, used = _truth_lines(tag, side, m, data)
         lines += more
         rewrites += used
         simps.append(f"steps{len(side.batch)}{tag}")
     total = 2**side.summed_at_once
+    top = side.summed_at_once
+    lines += [f"set_option exponentiation.threshold {top} in"] if top > EXP_THRESHOLD else []
     lines += [
         f"theorem start{tag} (c : ℂ) (σ : ℕ → ZMod 2) :",
         f"    PSem.val {m} c {first} σ = PSem.val {m} (({total} : ℂ) * c) {data} σ := by",
@@ -1797,20 +1809,39 @@ def _truth_lines(tag: str, side: _NetSide, m: int, data: str) -> tuple[list[str]
     return lines, f"({{ path := [], phase := [], cons := cut{tag}, rows := [] }} : Data)", rewrites
 
 
-def _start(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]:
+def _start(
+    tag: str, side: _NetSide, m: int, stated: bool = False
+) -> tuple[list[str], str, list[str]]:
     """The path sum side ``tag``'s steps run on, the lines defining its pin table and the
-    rewrites from the network's sum to it."""
+    rewrites from the network's sum to it; ``stated`` writes the network's sum out as the
+    literal ``raw<tag>``."""
     data = _net_data(tag)
     if not side.table:
         return [], data, []
-    lines = [
+    lines: list[str] = []
+    rewrites: list[str] = []
+    if stated:
+        more, data, rewrites = _stated(f"raw{tag}", data)
+        lines += more
+    lines += [
         f"def pins{tag} : RenT := {side.table}",
         "",
         f"theorem pins{tag}_ok : pinsOK pins{tag} {data} = true := by decide +kernel",
         "",
     ]
-    rewrite = f"pins_sound {m} _ pins{tag} {data} _ pins{tag}_ok"
-    return lines, f"(pinsS pins{tag} {data})", [rewrite]
+    rewrites.append(f"pins_sound {m} _ pins{tag} {data} _ pins{tag}_ok")
+    data = f"(pinsS pins{tag} {data})"
+    if stated:
+        more, data, used = _stated(f"pinned{tag}", data)
+        lines += more
+        rewrites += used
+    return lines, data, rewrites
+
+
+def _stated(name: str, data: str) -> tuple[list[str], str, list[str]]:
+    """The lines writing the path sum ``data`` out as the literal ``name``, the name and the
+    rewrite to it."""
+    return [f"data_lit {name} {data}", ""], name, [f"{name}_eq"]
 
 
 def _start_amp(tag: str, side: _NetSide, m: int) -> tuple[list[str], str, list[str]]:
@@ -1974,6 +2005,7 @@ def _net_side(
     nodes, frags, proofs = [], [], []
     side_atoms: list[list[Any]] = []
     weights: list[sp.Expr] = []
+    rows: dict[Any, str] = {}
     k_inv = 0
     common = "E σ ownL labsL digL hown hσ _ rfl"
     own_ys = {**lay["fresh"], **lay.get("zdigits", {})}
@@ -2026,6 +2058,7 @@ def _net_side(
         if kind == ".F":
             nodes.append(f"⟨.F, {os_}, {is_}, {k}, 0⟩")
             frags.append(f"fFragD {m} {1 << k} {k} digL {os_[0]} {is_[0]}")
+            rows[nid] = f"⟨.F, {os_}, {is_}, {k}, 0, [], []⟩"
             proofs.append(
                 f"f_frag_dig {common} {k} rfl {os_[0]} {is_[0]} rfl rfl {DK} {DK} "
                 f"rfl rfl {m} {1 << k} {m >> k} (by norm_num) (by norm_num) (by norm_num)"
@@ -2112,6 +2145,9 @@ def _net_side(
             k_inv += k * len(legs)
         if legless:
             proof = f"(val_z_legless E σ _ rfl rfl rfl).trans ({proof})"
+        elif not (big or weighted or amp is not None):
+            at = as_ if kind == ".Z" else ys
+            rows[nid] = f"⟨{kind}, {os_}, {is_}, {k}, {ph}, {at}, {poly}⟩"
         node_atoms: list[Any] = []
         if weighted:
             w = sp.Rational(mag.numerator, mag.denominator) * Rt(2) ** mag_k
@@ -2240,6 +2276,7 @@ def _net_side(
         _const_model(c, kc),
         weights,
         table=_pin_table(pairs) if len(pairs) > PIN_TABLE else "",
+        rows=[rows[nid] for nid in sorted(d.nodes)] if len(rows) == len(d.nodes) else [],
     )
     return side, raw
 
@@ -2383,17 +2420,41 @@ def _dig_tree(es: Sequence[tuple[int, list[int]]]) -> str:
     return f"(.node {_dig_tree(es[:m])} {k} {v} {_dig_tree(es[m + 1 :])})"
 
 
-def _own_lines(tag: str, side: _NetSide) -> list[str]:
+def _digit_table(tag: str, side: _NetSide) -> list[str]:
+    """``dig<tag>`` read off one packed number, else the empty list: every label one digit, the
+    labels the boundary and one run."""
+    nb, labs = side.boundary, side.labels
+    off = labs[nb] if len(labs) > nb else nb
+    if labs != [*range(nb), *range(off, off + len(labs) - nb)]:
+        return []
+    if any(len(side.dig[lab]) != 1 for lab in labs):
+        return []
+    digits = [side.dig[lab][0] for lab in labs]
+    w = max(digits, default=0).bit_length() or 1
+    packed = int("".join(format(x, f"0{w}b") for x in reversed(digits)) or "0", 2)
+    return [
+        f"def digW{tag} : ℕ := 0x{packed:x}",
+        f"def dig{tag} (l : ℕ) : List ℕ := digP {w} {nb} {off} digW{tag} l",
+    ]
+
+
+def _own_lines(tag: str, side: _NetSide, packed: bool = False) -> list[str]:
     """The owner table, labels, digit table and its search tree of one side, the tree's agreement
-    with the table and their ownOK fact by `ownOK_tabF`."""
+    with the table and their ownOK fact by `ownOK_tabF`; with ``packed`` the digits by
+    :func:`_digit_table` where it applies."""
     own = [(x, (lab, j)) for lab in side.labels for j, x in enumerate(side.dig[lab])]
     dig_tbl = [(lab, side.dig[lab]) for lab in side.labels]
     return [
         f"def own{tag} : Own := {own}",
         f"def labs{tag} : List ℕ := {side.labels}",
         f"def digT{tag} : List (ℕ × List ℕ) := {dig_tbl}",
-        f"def digB{tag} : DigT := {_dig_tree(sorted(dig_tbl))}",
-        f"def dig{tag} (l : ℕ) : List ℕ := digB{tag}.find l",
+        *(
+            (_digit_table(tag, side) if packed else [])
+            or [
+                f"def digB{tag} : DigT := {_dig_tree(sorted(dig_tbl))}",
+                f"def dig{tag} (l : ℕ) : List ℕ := digB{tag}.find l",
+            ]
+        ),
         "",
         f"theorem dig{tag}OK : digAgree digT{tag} dig{tag} = true := by decide +kernel",
         "",
@@ -2486,6 +2547,66 @@ def _net_lines(tag: str, side: _NetSide, m: int) -> list[str]:
     ]
     return out
 
+
+def _listed_lines(tag: str, side: _NetSide, m: int) -> list[str]:
+    """:func:`_net_lines` with every node fact from one check of the node list, over the phase
+    table ``PT``."""
+    size = LIST_CHUNK
+    chunks = [side.rows[k : k + size] for k in range(0, len(side.rows), size)]
+    joined = f"ns{tag}{len(chunks) - 1}"
+    for j in reversed(range(len(chunks) - 1)):
+        joined = f"ns{tag}{j} ++ ({joined})"
+    own, labs, dig = f"own{tag}", f"labs{tag}", f"dig{tag}"
+    return [
+        *_own_lines(tag, side, True),
+        *(f"def ns{tag}{j} : List NS := [{', '.join(ch)}]" for j, ch in enumerate(chunks)),
+        f"def ns{tag} : List NS := {joined}",
+        "",
+        (f"def N{tag} : Net := ⟨ns{tag}.map NS.node, {side.summed}, {list(range(side.boundary))}⟩"),
+        "",
+        f"noncomputable def ps{tag} : List (Node × Frag) := ns{tag}.map (NS.pair {m} {dig})",
+        "",
+        f"theorem net{tag} : NetPSD E N{tag} {m} {own} {labs} {dig} ps{tag} where",
+        f"  ownok := {own}OK",
+        f"  nodes := nodes_fst {m} {dig} ns{tag}",
+        (
+            f"  node := nodes_sound E {own} {labs} {dig} {own}OK {m} (by norm_num) PT "
+            f"(fun _ => rfl) PT_ok ns{tag} {DK}"
+        ),
+        f"  disj := disjB_pairwise _ {DK}",
+        f"  dims := dims_tabF E {labs} digT{tag} {dig} {DK} {dig}OK",
+        f"  cover := cover_of N{tag} {DK}",
+        f"  sub := sub_of N{tag} {labs} {DK}",
+        "",
+        f"theorem c{tag} : (joinAll (ps{tag}.map Prod.snd)).c = (rt 2)⁻¹ ^ {side.sqrt2_inv} :=",
+        f"  (nodes_c {m} {dig} ns{tag}).trans (congrArg _ {DK})",
+        "",
+    ]
+
+
+def _phase_table(phases: Sequence[tuple[str, int]], m: int) -> list[str]:
+    """The numerators over ``m`` of the phase vectors of :func:`net_env`; empty when one is no
+    table over ``m``."""
+    out = ["/-- Numerators of the phase vectors. -/", "def PT : ℕ → List ℕ"]
+    for i, (body, order) in enumerate(phases):
+        ts = body.removeprefix("((").removesuffix(" : List ℕ).getD v 0 : ℕ)")
+        if order != m or body != f"(({ts} : List ℕ).getD v 0 : ℕ)":
+            return []
+        out.append(f"  | {i + 1} => {ts}")
+    cases = "|".join(["_"] * (len(phases) + 1) + ["i"]) if phases else "i"
+    split = f"  rcases i with {cases} <;> rfl" if phases else "  rfl"
+    return [
+        *out,
+        "  | _ => []",
+        "",
+        f"theorem PT_ok (i v : ℕ) : E.phase i v = (((PT i).getD v 0 : ℕ) : ℝ) / ({m} : ℕ) := by",
+        split,
+        "",
+    ]
+
+
+LIST_CHUNK = 200
+"""Nodes per definition of a side's node list."""
 
 NODE_CHUNK = 25
 """Nodes per chunk theorem of a NetPSD node fact."""

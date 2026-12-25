@@ -44,6 +44,7 @@ from archytaszx.algebra.pathsum import (
 )
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics import lean_pathsum as lp
+from archytaszx.semantics.lean_literals import table_defs
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_scalar import Inv, Om, Rt, ScalarUnsupported
 from archytaszx.semantics.lean_scaled import guarded
@@ -58,7 +59,11 @@ SUM_ORDER = 1024
 PRIMES = 4
 """Most primes tried."""
 HALVES = 64
-"""Least power of (rt 2)⁻¹ that :func:`_key_lines` halves by ``half_pow``."""
+"""Least power of (rt 2)⁻¹ that :func:`_key_lines` halves."""
+
+LIST_NODES = 400
+"""Fewest nodes of a pair whose node facts come from one check of each side's node list and
+whose rounds from one sort."""
 LABELS = {"L": 1 << 16, "R": 1 << 17}
 """The first label of each side's wires."""
 K = "(by decide +kernel)"
@@ -174,13 +179,14 @@ def _side(
     phases: list[tuple[str, int]],
     coefs: dict[int, str],
     tag: str,
+    large: bool,
 ) -> _Side:
     """The side ``tag`` of ``diagram`` over the phase modulus ``m``."""
     batch, raw = lp._batch(_pure_sum(diagram))
     red, steps, path = _reduced(_fixed(raw, ones))
     net, _ = lp._net_side(diagram, m, phases, LABELS[tag], coefs)
     net.batch = batch
-    rounds = lp._batched(tag, net, m)
+    rounds = lp._batched(tag, net, m, large)
     pins = [] if net.summed_at_once else net.steps
     net.steps = [".norm", *([f".perm {sorted(raw.path)}"] if raw.path else []), *steps]
     pin_factor, factor = (lp._fac_model(s, m) for s in (pins, net.steps))
@@ -276,11 +282,12 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
 
     ones = _witness(left, right, index)
     m = _modulus((left, right))
+    large = len(left.nodes) + len(right.nodes) >= LIST_NODES
     while True:
         phases: list[tuple[str, int]] = []
         coefs: dict[int, str] = {}
-        side_l = _side(left, m, ones, phases, coefs, "L")
-        side_r = _side(right, m, ones, phases, coefs, "R")
+        side_l = _side(left, m, ones, phases, coefs, "L", large)
+        side_r = _side(right, m, ones, phases, coefs, "R", large)
         values = [_value(side.net.scalar * side.scale) for side in (side_l, side_r)]
         order = math.lcm(m, *(v.n for v in values))
         if order == m:
@@ -298,6 +305,10 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
     lam = sp.Rational(scale.numerator, scale.denominator)
     at = {i: sum((v in ones) << j for j, v in enumerate(net_l.dig[i])) for i in ports}
     bnd, set_ones = list(range(net_l.bnd_vars)), sorted(ones)
+    listed: list[str] = []
+    if large and net_l.rows and net_r.rows:
+        listed = lp._phase_table(phases, m)
+    net_lines = lp._listed_lines if listed else lp._net_lines
     lines = [
         "/-- The boundary assignment where the diagrams differ. -/",
         (
@@ -339,14 +350,19 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             ]
             data, const = f"pre{tag}", f"(({sc.text(side.pin_factor)}) * {const})"
         fixed = f"(fixS {bnd} {set_ones} {data})"
+        start: list[str] = []
+        used: list[str] = []
+        if large:
+            start, fixed, used = lp._stated(f"fixed{tag}", fixed)
         scale_text = f"({sc.text(side.factor)}) * {const}"
         lines += [
-            *lp._net_lines(tag, net, m),
+            *net_lines(tag, net, m),
             *table,
             *pinned,
             f"def steps{tag} : List Step := [{', '.join(net.steps)}]",
             "",
             *lp._fac_lines(tag, net.steps, m, sc.text(side.factor)),
+            *start,
             lp.CHAIN_OPTION,
             f"run_chain run{tag} {m} steps{tag} {fixed} {lp.RUN_BLOCK}",
             "",
@@ -362,6 +378,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             *(f"    {rw}," for rw in rewrites),
             *first,
             f"    fix_sound {m} _ {data} {K} hτ,",
+            *(f"    {rw}," for rw in used),
             (
                 f"    run_sound {m} (by norm_num) steps{tag} {fixed} _ _ run{tag}_ok, run{tag}_eq, "
                 f"fac{tag}]"
@@ -392,16 +409,18 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
         m,
         sides=((left, net_l, LABELS["L"]), (right, net_r, LABELS["R"])),
     )
-    diagrams = lp.diagram_lines(body, name, negated=True)
+    diagrams = lp.diagram_lines(body, name, reads=large, negated=True)
     if not diagrams:
         raise NetUnsupported("a diagram has no literal")
     where = ", ".join(str(v) for v in at.values())
     ns = "ArchytasZX.PathSumRefutation"
-    return "\n".join(
+    source = "\n".join(
         [
             f"/-\n{SUM_LINE}({where}), ζ = om {m}, mod {p}\n-/",
             "",
             "import ArchytasZX.PathSumNetW",
+            *(["import ArchytasZX.PathSumNodes", "import ArchytasZX.Lit"] if listed else []),
+            *(["import ArchytasZX.BridgeRead"] if large else []),
             "import ArchytasZX.PathSumRefute",
             "",
             f"namespace {ns}",
@@ -413,6 +432,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             "set_option linter.all false",
             "",
             *lp.net_env(phases, body.labs, "2 ^ k", m, coefs),
+            *listed,
             *lines,
             "set_option maxHeartbeats 0 in",
             "/-- The two networks are not equal: they differ at `σ0`. -/",
@@ -427,6 +447,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             "",
         ]
     )
+    return table_defs(source) if listed else source
 
 
 __all__ = ["SUM_LINE", "export_sum_refutation"]

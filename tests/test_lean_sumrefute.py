@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import sympy as sp  # type: ignore[import-untyped]
@@ -24,7 +25,8 @@ import sympy as sp  # type: ignore[import-untyped]
 from archytaszx.repl.parser import parse_diagram
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics import lean_refute
+from archytaszx.semantics import lean_pathsum as lp
+from archytaszx.semantics import lean_refute, lean_sumrefute
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_sumrefute import SUM_LINE, export_sum_refutation
 
@@ -124,6 +126,24 @@ def test_equal_diagrams_and_agreeing_entries_are_refused() -> None:
         export_sum_refutation(left, right, index=(0, 0))
 
 
+@pytest.mark.parametrize("name", list(CASES))
+def test_a_large_pair_lists_its_nodes(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lean_sumrefute, "LIST_NODES", 1)
+    source = _source(name)
+    assert "NS.node" in source and "theorem ndL0" not in source
+    assert K.diagram_level(source)
+
+
+def test_a_round_is_read_off_one_sort_in_a_large_pair() -> None:
+    for large, word in ((False, "hhsS"), (True, "hhsF")):
+        net = SimpleNamespace(
+            batch=[([2, 3], [(4, 0)])], truth=None, table="", steps=[".norm"], summed_at_once=2
+        )
+        lines, data, rewrites = lp._batched("L", net, 8, large)
+        assert any(word in line for line in lines) and data.startswith("tied") == large
+        assert any(("hhsF_sound" if large else "hhs_sound") in line for line in rewrites + lines)
+
+
 def test_an_odd_dimension_is_refused() -> None:
     left, right = (parse_diagram(f"a = {k}(0 -> 1, literal 3)") for k in "ZX")
     with pytest.raises(NetUnsupported):
@@ -152,8 +172,12 @@ def test_a_short_refutation_without_sums_is_kept(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.slow
 @pytest.mark.skipif(not _mathlib(), reason="the Lean project has no Mathlib")
+@pytest.mark.parametrize("nodes", [1, 400])
 @pytest.mark.parametrize("name", list(CASES))
-def test_lean_checks_the_refutation(name: str, tmp_path: Path) -> None:
+def test_lean_checks_the_refutation(
+    name: str, nodes: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lean_sumrefute, "LIST_NODES", nodes)
     source = _source(name)
     ok, message = L.check(source, str(tmp_path / f"{name}.lean"))
     assert ok, message
