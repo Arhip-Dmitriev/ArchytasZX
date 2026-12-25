@@ -65,4 +65,18 @@ def literal_defs(source: str) -> str:
     return "".join(out)
 
 
-__all__ = ["LIT_MIN", "literal_defs"]
+_TABLE = re.compile(r"^def (\S+ : (?!List Step\b)[^\n:]+ :=) (?=[\[(])", re.MULTILINE)
+"""The head of a table without parameters on one line."""
+
+_DIAGRAM = re.compile(r"^def (\S+ : Diagram :=\n  \{ nodes := .*?) \}$", re.MULTILINE | re.DOTALL)
+
+
+def table_defs(source: str) -> str:
+    """``source`` with its one-line tables and its diagrams by ``lit_def`` and every other
+    definition but the step lists noncomputable."""
+    out = _TABLE.sub(r"lit_def \1 ", source)
+    out = _DIAGRAM.sub(r"lit_def \1,\n    boxes := [] }", out)
+    return re.sub(r"^def (?!\S+ : List Step\b)", "noncomputable def ", out, flags=re.MULTILINE)
+
+
+__all__ = ["LIT_MIN", "literal_defs", "table_defs"]

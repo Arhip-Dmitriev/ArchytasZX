@@ -20,7 +20,7 @@ import os
 import pytest
 
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics.lean_literals import LIT_MIN, literal_defs
+from archytaszx.semantics.lean_literals import LIT_MIN, literal_defs, table_defs
 
 HEAD = "import ArchytasZX\n\nnamespace ArchytasZX.Export\n\n"
 LONG = "[" + ", ".join(str(i) for i in range(LIT_MIN)) + "]"
@@ -75,6 +75,8 @@ def test_proofs_unfold_a_literal(tmp_path: object) -> None:
     source = _export(
         "lit_def H0 : List ℕ := [3, 4, 5]",
         "lit_def N0 : Net := ⟨[⟨.Z, [1], [2], 0, 0⟩], [3], [1, 2]⟩",
+        "lit_def G0 : PSem.DigT := (.node (.node .leaf 1 [5] .leaf) 2 [6] .leaf)",
+        "theorem g : G0.find 1 = [5] := by decide +kernel",
         "theorem a : H0.length = 3 := by simp [H0]",
         "theorem b : H0.length = 3 := by unfold H0; rfl",
         "theorem c : 3 ∈ H0 := by rw [H0]; simp",
@@ -83,3 +85,21 @@ def test_proofs_unfold_a_literal(tmp_path: object) -> None:
     )
     ok, output = L.check(source, f"{tmp_path}/literal.lean")
     assert ok, output
+
+
+def test_tables_of_a_file_that_runs_steps() -> None:
+    src = (
+        "def T0 : DigT := (.node .leaf 3 [1] .leaf)\n"
+        "def S0 : List Step := [.norm]\n"
+        "def D0 : Diagram :=\n  { nodes := [],\n    ins := [] }\n"
+        "def f (l : ℕ) : List ℕ := T0.find l"
+    )
+    assert table_defs(src).split("\n") == [
+        "lit_def T0 : DigT := (.node .leaf 3 [1] .leaf)",
+        "def S0 : List Step := [.norm]",
+        "lit_def D0 : Diagram :=",
+        "  { nodes := [],",
+        "    ins := [],",
+        "    boxes := [] }",
+        "noncomputable def f (l : ℕ) : List ℕ := T0.find l",
+    ]
