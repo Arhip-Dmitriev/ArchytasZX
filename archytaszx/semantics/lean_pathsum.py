@@ -2986,10 +2986,12 @@ def _read_bridge(
     ]
 
 
-def diagram_lines(body: NetBody, name: str, reads: bool = False) -> list[str]:
-    """The theorem ``name_diagrams``: the ``Equal`` of ``name`` restated as ``DEqual`` of the
-    engine's diagrams through ``DEqual_iff``; empty when either diagram has no literal (see
-    :func:`literal`, also for ``reads``)."""
+def diagram_lines(
+    body: NetBody, name: str, reads: bool = False, negated: bool = False
+) -> list[str]:
+    """The theorem ``name_diagrams``: the ``Equal`` of ``name``, or ``¬ Equal`` when
+    ``negated``, restated over ``DEqual`` of the engine's diagrams through ``DEqual_iff``; empty
+    when either diagram has no literal (see :func:`literal`, also for ``reads``)."""
     if len(body.sides) != 2:
         return []
     (dl, sl, ol), (dr, sr, orr) = body.sides
@@ -3001,7 +3003,10 @@ def diagram_lines(body: NetBody, name: str, reads: bool = False) -> list[str]:
         *lit_l.lines,
         *lit_r.lines,
         "/-- The theorem on the engine's diagrams, through `DEqual_iff`. -/",
-        f"theorem {name}_diagrams : DEqual E ({body.s_l}) DL ({body.s_r}) DR := by",
+        (
+            f"theorem {name}_diagrams : {'¬ ' if negated else ''}DEqual E ({body.s_l}) DL "
+            f"({body.s_r}) DR := by"
+        ),
         (
             f"  rw [DEqual_iff (o₁ := {lit_l.off}) (o₂ := {lit_r.off}) (L := labs) rfl DL_chk "
             "DR_chk, DL_net, DR_net]"

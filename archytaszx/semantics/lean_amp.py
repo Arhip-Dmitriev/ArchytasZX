@@ -580,38 +580,54 @@ def reduce_run(run: AmpRun, trace: Sequence[Step], left: bool = False) -> None:
         raise PathSumUnsupported(f"the held variables {run.held} remain")
 
 
+def _subsets(vs: Sequence[int], base: frozenset[int]) -> list[frozenset[int]]:
+    """``base`` with every subset of ``vs`` added, in the order of PSem.subs reversed."""
+    out = [base]
+    for v in reversed(vs):
+        out = [*out, *(s | {v} for s in out)]
+    return out
+
+
+def tally_at(
+    phase: Sequence[tuple[Mono, int]],
+    constraints: Iterable[F2Poly],
+    path: Sequence[int],
+    atoms: Sequence[Atom],
+    m: int,
+    base: frozenset[int],
+) -> list[tuple[int, tuple[int, tuple[int, ...]]]]:
+    """PSem.tally of a sum over ``path`` with the boundary digits in ``base`` 1."""
+
+    def odd(s: frozenset[int], f: F2Poly) -> bool:
+        return sum(mono <= s for mono in f) % 2 == 1
+
+    constraints = list(constraints)
+    order: list[tuple[int, tuple[int, ...]]] = []
+    count: dict[tuple[int, tuple[int, ...]], int] = {}
+    for s in reversed(_subsets(path, base)):
+        if any(odd(s, c) for c in constraints):
+            continue
+        term = (
+            sum(e for mono, e in phase if mono <= s) % m,
+            tuple(j for j, f in atoms if odd(s, f)),
+        )
+        if term not in count:
+            order.append(term)
+        count[term] = count.get(term, 0) + 1
+    return [(count[t], t) for t in order]
+
+
 def tallies(
     run: AmpRun, red: PathSum, boundary: Sequence[int]
 ) -> list[list[tuple[int, tuple[int, tuple[int, ...]]]]]:
     """PSem.tally of the state ``run`` reached on ``red`` at every subset of ``boundary``."""
     m = run.coefs.m
     phase = [(mono, int(c * m) % m) for mono, c in red.phase.terms.items()]
-
-    def subsets(vs: Sequence[int], base: frozenset[int]) -> list[frozenset[int]]:
-        out = [base]
-        for v in reversed(vs):
-            out = [*out, *(s | {v} for s in out)]
-        return out
-
-    def odd(s: frozenset[int], f: F2Poly) -> bool:
-        return sum(mono <= s for mono in f) % 2 == 1
-
-    found = []
-    for base in subsets(boundary, frozenset()):
-        order: list[tuple[int, tuple[int, ...]]] = []
-        count: dict[tuple[int, tuple[int, ...]], int] = {}
-        for s in reversed(subsets([*run.held, *run.cur], base)):
-            if any(odd(s, c) for c in red.constraints):
-                continue
-            term = (
-                sum(e for mono, e in phase if mono <= s) % m,
-                tuple(j for j, f in run.atoms if odd(s, f)),
-            )
-            if term not in count:
-                order.append(term)
-            count[term] = count.get(term, 0) + 1
-        found.append([(count[t], t) for t in order])
-    return found
+    path = [*run.held, *run.cur]
+    return [
+        tally_at(phase, red.constraints, path, run.atoms, m, base)
+        for base in _subsets(boundary, frozenset())
+    ]
 
 
 KERNEL_STEPS = 100
