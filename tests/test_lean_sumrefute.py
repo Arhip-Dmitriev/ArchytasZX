@@ -56,13 +56,17 @@ CASES: dict[str, tuple[str, str]] = {
 }
 
 
+INDEX = {"gate_phase": (0, 0)}
+"""The boundary value of a case whose sums keep a path variable."""
+
+
 def _mathlib() -> bool:
     return os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib"))
 
 
 def _source(name: str) -> str:
     left, right = (parse_diagram(text) for text in CASES[name])
-    return export_sum_refutation(left, right)
+    return export_sum_refutation(left, right, index=INDEX.get(name))
 
 
 @pytest.mark.parametrize("name", list(CASES))
@@ -84,6 +88,12 @@ def test_the_pins_come_before_the_boundary_value() -> None:
     assert ".pin [[0]]" in source.split("def stepsPL")[1].split("\n")[0]
     assert ".pin" not in source.split("def stepsL")[1].split("\n")[0]
     assert "(fixS [0, 1, 2, 3] [0, 2] preL)" in source
+
+
+def test_a_residual_sum_is_not_evaluated_for_a_boundary_value() -> None:
+    left, right = (parse_diagram(text) for text in CASES["gate_phase"])
+    with pytest.raises(NetUnsupported, match="no boundary value"):
+        export_sum_refutation(left, right)
 
 
 def test_equal_diagrams_and_agreeing_entries_are_refused() -> None:
