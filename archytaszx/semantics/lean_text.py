@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
 from archytaszx.semantics.lean_meet import WIRE_NODES
 from archytaszx.semantics.lean_net import _KINDS, OWN_NAME, parameter_name
 from archytaszx.semantics.lean_read import TOO_LARGE, unread, used_in
@@ -1436,16 +1436,24 @@ def _fixed_tactic(text: str, scalar: str, point: Mapping[str, int], doubled: boo
         raise TextUnread(f"the scalar {said} is of a form that is not covered: {exc}") from exc
 
 
+def _node_size(node: Node, read: Diagram, values: Mapping[str, int]) -> int | None:
+    """The dimension of a leg of ``node`` at ``values`` and at the numbers ``read`` holds; None
+    when it stays open."""
+    size = (*node.inputs, *node.outputs)[0].dim.to_sympy()
+    given = {**read.parameters, **values}
+    size = size.subs({x: given.get(str(x), x) for x in size.free_symbols})
+    return int(size) if size.is_Integer else None
+
+
 def _phase_levels(text: str, read: Diagram, at: _At) -> int:
     """The levels at which Lean evaluates the phases of ``read``, once per operation of a rule."""
     values = {**dict(at.point), **{x: int(v) for x, v in _own_values(text).items()}}
     held = set()
     for node in read.nodes.values():
         if node.phase is not None and not node.phase.is_zero:
-            size = (*node.inputs, *node.outputs)[0].dim.to_sympy()
-            size = size.subs({x: values.get(str(x), x) for x in size.free_symbols})
-            if size.is_Integer:
-                held.add((str(node.phase), int(size)))
+            size = _node_size(node, read, values)
+            if size is not None:
+                held.add((str(node.phase), size))
     listed = re.compile(r"\(\{\d")
     return sum(n * (1 if listed.search(x) else 1 + len(re.findall(r"[-+*/]", x))) for x, n in held)
 
@@ -1506,15 +1514,14 @@ def _weights(text: str, read: Diagram, source: str, raw: _Raw, at: _At) -> int:
     ]
     table = re.search(r"\nnoncomputable def Ψ [^\n]*\n([\s\S]*?)\n\n", source)
     here = {x: int(v) for x, v in values.items()}
-    sizes = [
-        size.subs({x: here.get(str(x), x) for x in size.free_symbols})
+    sizes = {
+        _node_size(node, read, here)
         for node in read.nodes.values()
         if node.phase is not None and node.phase.is_weighted
-        for size in [(*node.inputs, *node.outputs)[0].dim.to_sympy()]
-    ]
-    if not all(x.is_Integer for x in sizes):
+    }
+    if None in sizes:
         raise TextUnread("a weight on a node whose dimension is no number")
-    size = max(map(int, sizes), default=2)
+    size = max((x for x in sizes if x is not None), default=2)
     if size > MOST_LEVELS:
         raise TextUnread(f"a weight has {size} levels, more than {MOST_LEVELS}")
     rows = dict(re.findall(r"  \| (\d+) => fun k => (.*)", table[1] if table else ""))

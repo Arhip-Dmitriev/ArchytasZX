@@ -477,6 +477,14 @@ outputs g.out0"""
 PHASED = " phase{1: 1/2}"
 
 
+def test_phases_at_many_levels_are_refused_at_a_plain_dimension() -> None:
+    node = "Z(1 -> 1, 50000)"
+    left = f"a = {node} phase{{k: k/7}}\nb = {node}\nwire a.out0 -- b.in0"
+    source, lines = _export(_decided(left, f"a = {node} phase{{k: k/7}}"), CERT)
+    assert "main_text" not in source
+    assert "more than 40000 levels" in " ".join(lines)
+
+
 @pytest.mark.parametrize(
     ("left", "right"),
     [
