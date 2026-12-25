@@ -21,6 +21,7 @@ and the claim's clauses; other symbols stay generic. A pass is recorded and prov
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import hashlib
 import os
@@ -30,6 +31,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import sympy as sp  # type: ignore[import-untyped]
@@ -245,6 +247,20 @@ def _at_values(
     return subst_one(left, at), subst_one(right, at), [c for c in clauses if c not in fixed]
 
 
+def _at_small_counts(
+    left: Diagram, right: Diagram
+) -> tuple[dict[str, int], Diagram, Diagram] | None:
+    """The counts of the general boxes of a pair, each 2, 1 or 3, and the pair expanded there."""
+    from archytaszx.diagram.bangbox import BangBoxDomainError
+
+    names = {n for d in (left, right) if d.family is not None for n in d.family.open}
+    for value in (2, 1, 3):
+        at = dict.fromkeys(sorted(names), value)
+        with contextlib.suppress(BangBoxDomainError):
+            return at, left.substitute(at), right.substitute(at)
+    return None
+
+
 def _check_pair(
     what: str,
     left: Diagram,
@@ -256,7 +272,17 @@ def _check_pair(
     channels: bool = False,
 ) -> tuple[ValueCheck, int]:
     """The check of ``left = right`` at up to :data:`_POINTS` points where ``equations`` vanish,
-    with at most ``work`` units, and the units used."""
+    with at most ``work`` units, and the units used; a pair with general boxes expanded at small
+    counts."""
+    if left.family is not None or right.family is not None:
+        expanded = _at_small_counts(left, right)
+        if expanded is None:
+            return ValueCheck(what, "not run", (), "no small counts the general boxes take"), 0
+        at, a, b = expanded
+        clauses = [c for c in clauses if c.symbol not in at]
+        found, used = _check_pair(what, a, b, clauses, work, floors, equations, channels)
+        points = tuple((MappingProxyType({**at, **dict(p)}), c) for p, c in found.points)
+        return replace(found, points=points), used
     left, right, clauses = _at_values(left, right, clauses)
     try:
         choices, dims = _choices(left, right, clauses, floors or {})
@@ -338,7 +364,7 @@ def _conditions(theorem: Theorem | Symbolic) -> tuple[dict[str, int], str]:
 
 def _has_discard(*sides: Diagram) -> bool:
     """Whether a side holds a discard at some size."""
-    return any(n.generator_type.name == "G" for side in sides for n in side.nodes.values())
+    return not all(side.is_pure() for side in sides)
 
 
 def _check_theorem(what: str, theorem: Theorem | Symbolic, work: int) -> tuple[ValueCheck, int]:

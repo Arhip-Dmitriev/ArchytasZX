@@ -413,14 +413,19 @@ SUPPORTED = {
     "as_written": {"written"},
     "bangbox": {"expand_concrete_boxes", "free_mult_symbols", "index_symbols"},
     "blocktext": {"block_text", "source_text"},
+    "boundary": {"general_boundary", "mismatch"},
+    "bounded_width": {"family"},
     "cache": {"diagram_key"},
+    "certify_decision": {"path_sum_proof"},
     "certificate": {"compare_structure"},
     "compare": {"canonical_form", "canonical_key", "compare_structure"},
     "cuccaro_cell": {"cell_difference"},
     "decide": {"decide_equal", "decide_general", "interface_reason", "sample_grid"},
     "defined": {"holds_where"},
     "discard_sizes": {"discard_free", "size_restrictions"},
+    "family_proof": {"general_proof"},
     "induction": {"choose_index", "lemma_decision"},
+    "kernel": {"refl"},
     "lean_fraction": {"same_fraction", "unproved_scalars"},
     "lean_pathsum": {"cuccaro_cells", "export_cuccaro"},
     "match_hypothesis": {"embeddings", "port_embeddings"},
@@ -591,11 +596,42 @@ OTHER = CHAIN.replace("t = Z(1 -> 0)", "t = X(1 -> 0)")
 
 def test_decide_with_symbolic_counts_is_unknown() -> None:
     chain, closed = parse_dsl(CHAIN), parse_dsl(CLOSED)
-    for a, b in ((chain, closed), (closed, chain), (chain, parse_dsl(OTHER))):
+    for a, b in ((chain, closed), (closed, chain)):
         for restrict in (None, "n >= 2", "d = 2"):
             found = decide_equal(a, b, restrict=restrict)
             assert found.verdict is EqualityVerdict.UNKNOWN
             assert found.proof is None and "symbolic n" in found.reason
+
+
+def test_a_general_box_equals_itself_up_to_index_names() -> None:
+    for text, old, new in [
+        (MIRROR, "repeat j<n as U", "repeat i<n as U"),
+        (TREE, "repeat l<n, w in b^l", "repeat m<n, r in b^m"),
+        (FFT, "inputs g.in0[l,r], g.in1[l,r] when l=0", "inputs g.in0[m,s], g.in1[m,s] when m=0"),
+    ]:
+        a, b = parse_dsl(text), parse_dsl(text.replace(old, new))
+        assert text != text.replace(old, new) and canonical_key(a) == canonical_key(b)
+        found = decide_equal(a, b)
+        assert found.verdict is EqualityVerdict.EQUAL and found.proof is not None
+        kernel.check(found.proof)
+        with pytest.raises(kernel.KernelError, match="general boxes"):
+            kernel.lean(found.proof)
+    with pytest.raises(kernel.KernelError):
+        kernel.relabel(parse_dsl(MIRROR), parse_dsl(MIRROR.replace("[n-1-j]", "[j]")))
+
+
+def test_a_small_count_refutes_a_general_box() -> None:
+    chain, other = parse_dsl(CHAIN), parse_dsl(OTHER)
+    found = decide_equal(chain, other)
+    assert found.verdict is EqualityVerdict.UNEQUAL and found.counterexample is not None
+    assert found.counterexample["n"] == 0
+    found = decide_equal(chain, other, restrict="n >= 2")
+    assert found.verdict is EqualityVerdict.UNEQUAL and found.counterexample is not None
+    assert found.counterexample["n"] >= 2
+    mirror = parse_dsl(MIRROR.replace("[n-1-j]", "[j]"))
+    found = decide_equal(parse_dsl(MIRROR), mirror)
+    assert found.verdict is EqualityVerdict.UNEQUAL and found.counterexample is not None
+    assert found.counterexample["n"] == 2
 
 
 def test_decide_at_numbers_uses_the_expansion() -> None:

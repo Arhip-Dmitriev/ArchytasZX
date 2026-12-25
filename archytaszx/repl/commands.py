@@ -1473,6 +1473,8 @@ def _lean_note(session: Session) -> str:
     if isinstance(proof, kernel.Symbolic):
         assumed = _axioms_how(proof.source)
         return f"; Lean: {assumed}" if assumed else ""
+    if held.left.family is not None or held.right.family is not None:
+        return f"; no Lean export: {kernel.NO_GENERAL_EXPORT}"
     if held.left.bang_boxes or held.right.bang_boxes:
         return LEAN_SAYS
     scalars = unproved_scalars(held.left, held.right)

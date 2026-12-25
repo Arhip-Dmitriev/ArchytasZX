@@ -1655,6 +1655,55 @@ def numbers_put_in(
     return subst_pair(left, right, fixed), fixed, rest
 
 
+def _decide_open_counts(
+    left: Diagram, right: Diagram, at: Restriction, rest: Restriction
+) -> Decision:
+    """EQUAL with a kernel proof, else UNEQUAL at sampled counts, else UNKNOWN; ``at`` is what was
+    put in, ``rest`` the clauses the samples keep to."""
+    from archytaszx.semantics.restrict import Restriction
+    from archytaszx.semantics.restrict import validate as validate_restriction
+
+    fixed = {c.symbol: c.c for c in at.clauses}
+    where = f"at {at.text()}: " if fixed else ""
+    from archytaszx.semantics.family_proof import general_proof
+
+    proof = general_proof(left, right)
+    if proof is not None:
+        names = ", ".join(proof.variables)
+        return Decision(
+            EqualityVerdict.EQUAL,
+            DecisionMethod.INDUCTION if proof.size() > 1 else DecisionMethod.NORMAL_FORM,
+            f"{where}the general boxes agree for every allowed {names}",
+            proof=proof,
+            restriction=None if at.empty else at,
+            restricted_pair=None if at.empty else (left, right),
+        )
+    samples = sample_grid(left, right)
+    if not rest.empty:
+        rest = validate_restriction(rest, left, right)
+        samples = tuple(
+            s
+            for s in samples
+            if all(c.symbol not in s or c.contains(s[c.symbol]) for c in rest.clauses)
+        )
+    run = _run_oracle(
+        left, right, samples, 24, DEFAULT_TOLERANCE, DEFAULT_MAX_ELEMENTS, by_size=True
+    )
+    if run.mismatch is None:
+        return Decision(EqualityVerdict.UNKNOWN, DecisionMethod.NONE, general_reason(left, right))
+    said = run.comparison.reason if run.comparison is not None else ""
+    return Decision(
+        EqualityVerdict.UNEQUAL,
+        DecisionMethod.ORACLE_COUNTEREXAMPLE,
+        f"{where}general boxes expanded, oracle mismatch at {dict(run.mismatch)!r}: {said}",
+        counterexample=run.mismatch,
+        counterexample_original=MappingProxyType({**fixed, **run.mismatch}),
+        comparison=run.comparison,
+        samples_checked=len(run.evaluated),
+        restriction=None if at.empty and rest.empty else Restriction((*at.clauses, *rest.clauses)),
+    )
+
+
 def _decide_general_boxes(
     left: Diagram,
     right: Diagram,
@@ -1663,16 +1712,11 @@ def _decide_general_boxes(
 ) -> Decision:
     """The decision of ``again`` on the pair with the ``=`` clauses of ``restrict`` put in, UNKNOWN
     while a side keeps a general box."""
+    from archytaszx.semantics.decision_check import checked
+
     pair, at, rest = numbers_put_in(left, right, restrict)
     if any(side.family is not None for side in pair):
-        from archytaszx.semantics.undecided import general_boxes
-
-        return Decision(
-            EqualityVerdict.UNKNOWN,
-            DecisionMethod.NONE,
-            general_reason(*pair),
-            asked=general_boxes(pair),
-        )
+        return checked(_decide_open_counts(*pair, at, rest), *pair)
     found = again(*pair, None if rest.empty else rest)
     point = found.counterexample_original or found.counterexample
     return replace(

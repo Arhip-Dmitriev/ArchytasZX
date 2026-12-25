@@ -91,6 +91,7 @@ from archytaszx.diagram.bangbox import free_mult_symbols, index_symbols
 from archytaszx.diagram.compare import isomorphic, isomorphism
 from archytaszx.diagram.generators import MIXED_ONLY
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
+from archytaszx.diagram.ranges import show_cond
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
@@ -271,6 +272,11 @@ def _claim_text(claim: Theorem | Symbolic) -> str:
 
     said = statement(claim.domain, claim.variables, claim.assumptions)
     sides = (claim.lhs, claim.rhs)
+    families = [d.family for d in sides if d.family is not None]
+    if families:
+        names = ", ".join(sorted({n for f in families for n in f.open}))
+        stated = dict.fromkeys(show_cond(c) for f in families for c in f.stated)
+        return f"for all {names}" + (f" with {' and '.join(stated)}" if stated else "")
     counts = counts_from_zero(*sides)
     known = {name for c in claim.domain for name in (c.symbol, c.fresh)}
     for side in sides:
@@ -603,6 +609,8 @@ def _with_box_floors(
     lows = _lows(domain)
     needed: dict[str, int] = {}
     for d in (lhs, rhs):
+        if d.family is not None:
+            continue
         indices = index_symbols(d) if d.bang_boxes else frozenset()
         for box in d.bang_boxes.values():
             names = box.multiplicity.free_symbols
@@ -653,6 +661,13 @@ def _floor_clause(name: str, low: int) -> Clause:
 def refl(d: Diagram) -> Theorem:
     """``d = d``."""
     return Theorem(_TOKEN, d, d, Inference("refl"))
+
+
+def relabel(a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` for general boxes that differ only in the names of nodes, boxes and indices."""
+    if a.family is None or not _same(a, b):
+        raise KernelError("relabel: the general boxes differ")
+    return Theorem(_TOKEN, a, b, Inference("relabel"))
 
 
 @_trace.traced("kernel.rule")
@@ -3078,6 +3093,9 @@ def _expanded_export(
     return "/-\n  Every phase is written as a sum.\n" + source.removeprefix("/-\n")
 
 
+NO_GENERAL_EXPORT = "there is none for general boxes with counts left open"
+
+
 def lean(
     theorem: Theorem | Refutation | Symbolic,
     name: str = "main",
@@ -3107,6 +3125,8 @@ def _lean(
     guards: Mapping[str, int] | None,
 ) -> str:
     """:func:`lean` inside one :func:`lean_sym.memo` scope."""
+    if theorem.lhs.family is not None or theorem.rhs.family is not None:
+        raise KernelError(f"no Lean export: {NO_GENERAL_EXPORT}")
     if isinstance(theorem, Symbolic):
         if name == "main":
             return theorem.source

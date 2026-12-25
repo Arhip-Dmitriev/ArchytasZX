@@ -25,7 +25,8 @@ index tuple in lexicographic order; the legs of a leg range follow the same orde
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import itertools
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import NoReturn, TypeAlias
@@ -70,6 +71,7 @@ from archytaszx.diagram.ranges import (
     show_cond,
     subst,
     subst_cond,
+    subst_term,
     subst_word,
     value,
     var,
@@ -234,9 +236,46 @@ class Family:
             by = ""
         return f"{text}: {what}{f' at {where}' if where else ''}{by}"
 
+    def may(self, *conds: Cond) -> bool:
+        """Whether some allowed counts satisfy ``conds``."""
+        return satisfiable(self.assumed, *conds)
+
+    @cached_property
+    def normal(self) -> Family:
+        """The family with its indices, and those of its wires, named by position."""
+        taken = {*self.counts, *self.dims, *(n for n, _ in self.readings)}
+        names = (n for k in itertools.count() if (n := f"index_{k}") not in taken)
+        found: list[dict[str, Term]] = []
+        boxes: list[Box] = []
+        for box in self.boxes:
+            values = dict(found[box.parent]) if box.parent is not None else {}
+            rng = _range_named(box.range, values, names)
+            found.append(values)
+            boxes.append(replace(box, range=rng, copy_scalar=_scalar_read(box.copy_scalar, values)))
+        wires = []
+        for w in self.wires:
+            values = {}
+            rng = _range_named(w.range, values, (f"wire_{k}" for k in itertools.count()))
+            ends = tuple((p, tuple(subst_term(t, values) for t in terms)) for p, terms in w.ends)
+            wires.append(Wires(w.kind, rng, ends, w.text))
+        every = {n: t for values in found for n, t in values.items()}
+        nodes = []
+        for (name, node), home in zip(self.nodes, self.homes, strict=True):
+            nodes.append((name, node if home is None else node_read(node, found[home])))
+        readings = tuple(
+            (n, subst(r, every) if isinstance(r, Lin) else r.given(every)) for n, r in self.readings
+        )
+        return replace(
+            self, boxes=tuple(boxes), wires=tuple(wires), nodes=tuple(nodes), readings=readings
+        )
+
     @cached_property
     def key(self) -> tuple[object, ...]:
-        """The content up to node and box names; the names of indices count."""
+        """The content up to the names of nodes, boxes and indices."""
+        return self.normal._content
+
+    @property
+    def _content(self) -> tuple[object, ...]:
         ports = {p: port_text(str(int(p.node_id)), p) for p in self.ports}
         return (
             self.counts,
@@ -566,6 +605,72 @@ def _node_at(node: Node, numbers: Mapping[str, int]) -> Node:
     ins, outs = _dims(node)
     held.add_node(node.generator_type, [dim(d) for d in ins], [dim(d) for d in outs], phase)
     return replace(held.nodes[NodeId(0)], id=node.id)
+
+
+def _range_named(rng: Range, values: dict[str, Term], names: Iterator[str]) -> Range:
+    """``rng`` with each index not in ``values`` under the next of ``names``, added there."""
+    out: list[Term] = []
+    for name, v in zip(rng.names, rng.vars, strict=True):
+        if name not in values:
+            new = next(names)
+            values[name] = (
+                Word(new, subst(v.size, values), subst(v.base, values))
+                if isinstance(v, Word)
+                else var(new)
+            )
+        out.append(values[name])
+    return Range(tuple(out), subst_cond(rng.guard, values))
+
+
+def _expressions(names: Collection[str], values: Values) -> dict[str, sp.Expr]:
+    """The values of the integer names among ``names`` as expressions; RangeError on one that
+    reads a word or a quotient."""
+    out: dict[str, sp.Expr] = {}
+    for name in sorted(set(names) & values.keys()):
+        term = values[name]
+        expr = _sympy(term) if isinstance(term, Lin) else None
+        if expr is None:
+            raise RangeError(f"{name} := {show(term)} is no expression of a phase or a scalar")
+        if expr != Mult.symbol(name).to_sympy():
+            out[name] = expr
+    return out
+
+
+def node_read(node: Node, values: Values) -> Node:
+    """``node`` with index names and counts replaced by terms, all at once."""
+    from archytaszx.diagram.bangbox import substitute_index_phases
+
+    legs = [*node.inputs, *node.outputs]
+    names = {n for p in legs for n in p.dim.free_symbols}
+    if node.phase is not None:
+        names |= node.phase.free_symbols | node.phase.dim.free_symbols
+    images = _expressions(names, values)
+    if not images:
+        return node
+    held = Diagram()
+    held.add_node(node.generator_type, *_dims(node), node.phase)
+    apart = {n: f"{n}_apart" for n in images}
+    steps = [(n, Mult.symbol(new).to_sympy()) for n, new in apart.items()]
+    steps += [(apart[n], expr) for n, expr in images.items()]
+    for name, expr in steps:
+        held = substitute_index_phases(held, name, Mult._from_expr(expr))
+        (got,) = held.nodes.values()
+        if any(name in p.dim.free_symbols for p in (*got.inputs, *got.outputs)):
+            ins, outs = _dims(got)
+            ins, outs = [[_dim_at(d, name, expr) for d in side] for side in (ins, outs)]
+            held.set_port_dims(NodeId(0), ins, outs)
+    return replace(held.nodes[NodeId(0)], id=node.id)
+
+
+def _scalar_read(scalar: Scalar | None, values: Values) -> Scalar | None:
+    """:func:`node_read` for a scalar."""
+    if scalar is None:
+        return None
+    images = _expressions(scalar.free_symbols, values)
+    apart = {n: Scalar(Mult.symbol(f"{n}_apart").to_sympy()) for n in images}
+    scalar = scalar.substitute(apart) if apart else scalar
+    back = {f"{n}_apart": Scalar(expr) for n, expr in images.items()}
+    return scalar.substitute(back) if back else scalar
 
 
 def _node_with(node: Node, mapping: Mapping[str, object]) -> Node:

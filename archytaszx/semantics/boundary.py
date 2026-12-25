@@ -22,6 +22,7 @@ from archytaszx.diagram.bangbox import (
 )
 from archytaszx.diagram.generators import GeneratorError
 from archytaszx.diagram.graph import Diagram, GraphError, PortRef
+from archytaszx.diagram.ranges import TRUE
 from archytaszx.diagram.validate import ValidateError
 
 DOMAIN_ERRORS: tuple[type[Exception], ...] = (
@@ -238,12 +239,48 @@ def first_difference(
     return None
 
 
+def general_boundary(diagram: Diagram) -> tuple[object, ...]:
+    """Per side the blocks of the boundary in order: range up to index names and leg dimensions;
+    a plain boundary has one block without indices per port."""
+    from archytaszx.diagram.general import node_read
+
+    family = diagram.family
+    if family is None:
+        return tuple(
+            tuple(
+                ((), (repr(diagram.nodes[r.node_id].legs(r.direction)[r.index].dim),)) for r in refs
+            )
+            for refs in (diagram.boundary_inputs, diagram.boundary_outputs)
+        )
+    family = family.normal
+    out: dict[str, list[object]] = {"inputs": [], "outputs": []}
+    for wires in family.wires:
+        if wires.kind == "link" or not family.may(wires.range.guard):
+            continue
+        dims = []
+        for port, terms in wires.ends:
+            node = node_read(family.nodes[int(port.node_id)][1], family.ports[port].bind(terms))
+            dims.append(repr(node.legs(port.direction)[port.index].dim))
+        if wires.range.vars:
+            out[wires.kind].append((wires.range, tuple(dims)))
+        else:
+            out[wires.kind] += [(wires.range.guard, (d,)) for d in dims]
+    return tuple(
+        tuple(((), b[1]) if b[0] == TRUE else b for b in out[side])  # type: ignore[index]
+        for side in ("inputs", "outputs")
+    )
+
+
 def mismatch(left: Diagram, right: Diagram, conditional: bool = False) -> str | None:
     """Why ``left = right`` compares different boundaries, or None: input and output counts,
     then the dimension at each position, or the ports of each dimension when a boundary port is
     boxed and no dimension reads a box index. A ``conditional`` claim, and one over bound
     parameters, is refused only by :func:`never_agree`, or for counts differing by a constant
-    when a boundary port is boxed."""
+    when a boundary port is boxed. With general boxes the blocks of the two sides are compared
+    in order, up to index names."""
+    if left.family is not None or right.family is not None:
+        same = general_boundary(left) == general_boundary(right)
+        return None if same else "the boundary blocks of the general boxes are not the same"
     boxed = _in_box_scope(left) or _in_box_scope(right)
     conditional = conditional or bool(left.parameters or right.parameters)
     if boxed and conditional:
