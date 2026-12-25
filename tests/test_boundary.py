@@ -19,6 +19,7 @@ from archytaszx.semantics import (
     lean_chainnode,
     lean_copyphase,
     lean_linked,
+    lean_meet,
     lean_merge,
     lean_pairs,
     lean_pathsum,
@@ -115,6 +116,7 @@ def test_exporters_refuse(d: int, a: tuple[int, int], b: tuple[int, int]) -> Non
         lean_pairs.export_pair_family,
         lean_chain.export_ends,
         lean_copyphase.export_copy_phase,
+        lean_meet.export_meeting,
     ]
     x, y = _spider(d, a), _spider(d, b)
     for export in raising:

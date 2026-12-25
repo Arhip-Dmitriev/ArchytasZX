@@ -3423,6 +3423,10 @@ def _decide_by_induction(
             lifted = _generalized_induction(left, right, **options)
             if lifted is not None:
                 return lifted
+        if outer and unproved:
+            met = _meeting_induction(left, right, **options)
+            if met is not None:
+                return met
         return settled
     finally:
         _INDUCING.reset(token)
@@ -3457,6 +3461,91 @@ def _regrouped_induction(
         reason,
         {"induction_proof": theorem, "assumptions": ()},
     )
+
+
+REFUTED_SIZES = (1, 2)
+"""The copy counts at which :func:`_refuted_at` compares the two sides."""
+
+REFUTED_NODES = 12
+"""The most nodes of both sides at one size that :func:`_refuted_at` gives to the ladder."""
+
+
+def _refuted_at(
+    left: Diagram, right: Diagram, index: str, size: int, tolerance: float, max_elements: int
+) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | None:
+    """The UNEQUAL of both sides at ``index = size`` by path sums, or where they do not apply
+    by the ladder without induction and contraction, confirmed on the sides; else None."""
+    try:
+        pair = _instantiate_index(left, index, size), _instantiate_index(right, index, size)
+    except DOMAIN_ERRORS:
+        return None
+    point: Mapping[str, CheckAssignmentValue] | None = None
+    try:
+        compared = _compare_sums(*pair)
+    except _SAMPLE_ERRORS:
+        return None
+    if isinstance(compared, str):
+        if len(pair[0].nodes) + len(pair[1].nodes) > REFUTED_NODES:
+            return None
+        token = _NESTED.set(True)
+        try:
+            found = decide_general(
+                *pair, samples=[], use_induction=False, use_symbolic=False, value_check=False
+            )
+        except DecideError:
+            return None
+        finally:
+            _NESTED.reset(token)
+        point = found.counterexample if found.verdict is EqualityVerdict.UNEQUAL else None
+    elif compared.status == "unequal":
+        point = dict(compared.point)
+    if point is None:
+        return None
+    lifted = MappingProxyType({**dict(point), index: size})
+    confirmed = _confirm_mismatch(left, right, lifted, tolerance, max_elements)
+    if confirmed is None:
+        return None
+    return (
+        EqualityVerdict.UNEQUAL,
+        DecisionMethod.ORACLE_COUNTEREXAMPLE,
+        f"the instance {index}={size} refuted at {dict(lifted)!r}",
+        {"counterexample": lifted, "comparison": confirmed, "assumptions": ()},
+    )
+
+
+def _meeting_induction(
+    left: Diagram, right: Diagram, *, tolerance: float, max_elements: int, **_: Any
+) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | None:
+    """The refutation of :func:`_refuted_at` at :data:`REFUTED_SIZES`, else an EQUAL carrying
+    :func:`~archytaszx.semantics.meeting.meeting_induction`'s kernel theorem over the first
+    multiplicity that settles; None when none does."""
+    from archytaszx.semantics import meeting
+
+    mults = free_mult_symbols(left) | free_mult_symbols(right)
+    names = itertools.chain(("k",), (f"k{i}" for i in itertools.count(1)))
+    k = next(name for name in names if name not in mults)
+    errors: tuple[type[Exception], ...] = (meeting.MeetingError, *_INDUCTION_ERRORS)
+    with _trace.span("decide.induction.meeting"):
+        for index in sorted(mults):
+            for size in REFUTED_SIZES:
+                refuted = _refuted_at(left, right, index, size, tolerance, max_elements)
+                if refuted is not None:
+                    return refuted
+            try:
+                theorem = meeting.meeting_induction(left, right, index, k)
+            except errors:
+                continue
+            reason = (
+                f"induction over {index} with several copies peeled per step, cancelled "
+                f"where they meet or regrouped; holds for {index} >= 0; kernel proof built"
+            )
+            return (
+                EqualityVerdict.EQUAL,
+                DecisionMethod.INDUCTION,
+                reason,
+                {"induction_proof": theorem, "assumptions": ()},
+            )
+    return None
 
 
 def _generalized_induction(

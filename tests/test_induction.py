@@ -140,14 +140,13 @@ def _refuse_at_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(induction, "compare", refusing)
 
 
-def _build_non_bare_multiplicity_diagram(offset: bool = False) -> Diagram:
-    """One phased Z spider node-scope boxed under the multiplicity ``2 m`` (``m + 1`` with
-    ``offset``)."""
+def _build_non_bare_multiplicity_diagram(count: Mult) -> Diagram:
+    """One phased Z spider node-scope boxed under the multiplicity ``count``."""
     d = Dim("d")
     diagram = Diagram()
     node = diagram.add_node(Z_SPIDER, input_dims=[], output_dims=[d], phase=PhaseVector(d, {}))
     diagram.set_boundary_outputs([PortRef(node, Direction.OUTPUT, 0)])
-    diagram.add_bang_box(Mult("m") + 1 if offset else Mult("m") * 2, node_scope=frozenset({node}))
+    diagram.add_bang_box(count, node_scope=frozenset({node}))
     return diagram
 
 
@@ -199,13 +198,22 @@ class TestErrorTaxonomy:
         with pytest.raises(InductionGrammarError, match="no live bang box"):
             choose_index(pre, post, index="nonexistent")
 
-    def test_a_non_bare_multiplicity_symbol_is_rejected(self) -> None:
-        diagram = _build_non_bare_multiplicity_diagram()
+    def test_a_multiple_of_the_index_is_renamed(self) -> None:
+        renamed = rename_multiplicity(
+            _build_non_bare_multiplicity_diagram(Mult("m") * 2), "m", Mult("k") + 1
+        )
+        (box,) = renamed.bang_boxes.values()
+        assert box.multiplicity == Mult("k") * 2 + 2
+
+    def test_a_product_with_another_symbol_is_rejected(self) -> None:
+        diagram = _build_non_bare_multiplicity_diagram(Mult("m") * Mult("p"))
         with pytest.raises(InductionDomainError, match="n \\+ c"):
             rename_multiplicity(diagram, "m", Mult("k"))
 
     def test_an_offset_multiplicity_is_renamed(self) -> None:
-        renamed = rename_multiplicity(_build_non_bare_multiplicity_diagram(True), "m", Mult("k"))
+        renamed = rename_multiplicity(
+            _build_non_bare_multiplicity_diagram(Mult("m") + 1), "m", Mult("k")
+        )
         assert [b.multiplicity for b in renamed.bang_boxes.values()] == [Mult("k") + 1]
 
     def test_an_unbound_free_symbol_is_rejected_before_the_oracle_sees_it(self) -> None:

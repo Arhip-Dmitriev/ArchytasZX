@@ -293,6 +293,29 @@ def _offset(expr: sp.Expr, symbol: sp.Symbol) -> int | None:
     return int(rest) if rest.is_Integer else None
 
 
+def _scaled_offset(expr: sp.Expr, symbol: sp.Symbol) -> tuple[int, int] | None:
+    """``(a, c)`` when ``expr`` is ``a symbol + c`` for integers ``a > 0`` and ``c``, else
+    None."""
+    whole = sp.expand(expr)
+    a = whole.coeff(symbol)
+    rest = whole - a * symbol
+    return (int(a), int(rest)) if a.is_Integer and a > 0 and rest.is_Integer else None
+
+
+def _single_steps(*diagrams: Diagram, index: str) -> None:
+    """InductionDomainError when a box multiplicity is ``a index + c`` with ``a > 1``."""
+    for diagram in diagrams:
+        for box in diagram.bang_boxes.values():
+            expr = box.multiplicity.to_sympy()
+            for symbol in expr.free_symbols:
+                found = _scaled_offset(expr, symbol) if str(symbol) == index else None
+                if found is not None and found[0] > 1:
+                    raise InductionDomainError(
+                        f"a step over one copy needs a multiplicity {index} + c or a power "
+                        f"b^{index}, got {box.multiplicity!r}"
+                    )
+
+
 def _least_offset(left: Diagram, right: Diagram, index: str) -> int:
     """The least ``c`` over the multiplicities ``index + c`` of both diagrams' boxes (0 when
     none)."""
@@ -318,12 +341,12 @@ def rename_multiplicity(diagram: Diagram, index: str, replacement: Mult) -> Diag
             continue
         expr = box.multiplicity.to_sympy()
         symbol = next(s for s in expr.free_symbols if str(s) == index)
-        if _offset(expr, symbol) is None and not (
+        if _scaled_offset(expr, symbol) is None and not (
             expr.is_Pow and expr.base.is_Integer and expr.exp == symbol
         ):
             raise InductionDomainError(
-                "induction requires a multiplicity n + c (c an integer) or a power b^n, got "
-                f"{box.multiplicity!r}"
+                "induction requires a multiplicity a*n + c (a > 0 and c integers) or a power "
+                f"b^n, got {box.multiplicity!r}"
             )
         try:
             renamed = Mult._from_expr(
@@ -456,6 +479,7 @@ def build_obligation(
         raise InductionDomainError(
             f"a box of multiplicity {idx} + c is negative at the base {idx} = {base}"
         )
+    _single_steps(left, right, index=idx)
     step = _fresh_step_symbol(left, right, idx, step_symbol)
     obligation = InductionObligation(
         index=idx,
@@ -1305,6 +1329,97 @@ def find_cut_region(
     return None
 
 
+def slot_runs(
+    diagram: Diagram,
+) -> tuple[list[tuple[tuple[sp.Expr, Dim], tuple[PortRef, ...]]], ...] | None:
+    """Per boundary list, its runs in order: an unboxed slot, or all slots of one top-level box,
+    each with its number of instantiated slots and their one dimension; None when a run has
+    slots of two dimensions or of a dimension reading a box index, or its box is nested, holds
+    a box, or is grouped, doubled, a pair, tree or fed box."""
+    out: list[list[tuple[tuple[sp.Expr, Dim], tuple[PortRef, ...]]]] = []
+    if boundary_layout(diagram) is None:
+        return None
+    indices = {b.index for b in diagram.bang_boxes.values() if b.index is not None}
+    parents = {b.parent for b in diagram.bang_boxes.values()}
+    for refs in (diagram.boundary_inputs, diagram.boundary_outputs):
+        rows: list[tuple[BangBoxId | None, Dim, list[PortRef]]] = []
+        for ref in refs:
+            owners = _slot_owners(diagram, ref)
+            dim = _ref_dim(diagram, ref)
+            if len(owners) > 1 or dim.free_symbols & indices:
+                return None
+            if not owners:
+                rows.append((None, dim, [ref]))
+                continue
+            box = diagram.bang_boxes[owners[0]]
+            if (
+                box.parent is not None
+                or box.id in parents
+                or box.groups
+                or box.sheets
+                or box.is_pair
+                or box.is_tree
+                or box.is_fed
+            ):
+                return None
+            if rows and rows[-1][0] == box.id:
+                if rows[-1][1] != dim:
+                    return None
+                rows[-1][2].append(ref)
+            else:
+                rows.append((box.id, dim, [ref]))
+        out.append(
+            [
+                (
+                    (
+                        sp.Integer(1)
+                        if b is None
+                        else sp.expand(len(held) * diagram.bang_boxes[b].multiplicity.to_sympy()),
+                        dim,
+                    ),
+                    tuple(held),
+                )
+                for b, dim, held in rows
+            ]
+        )
+    return tuple(out)
+
+
+def _matched_runs(
+    diagram: Diagram, cut: CutRegion, hypothesis: Diagram, replacement: Diagram
+) -> list[tuple[tuple[PortRef, ...], tuple[PortRef, ...]]]:
+    """Each run of ``cut``'s boundary lists, read as ``hypothesis``'s :func:`slot_runs`, with
+    the run of ``replacement`` in its place; InductionDomainError unless they agree in number,
+    sizes and dimensions, and every run longer than one slot is a stretch of ``diagram``'s own
+    slots."""
+    old, new = slot_runs(hypothesis), slot_runs(replacement)
+    if old is None or new is None:
+        raise InductionDomainError("the replacement's boundary layout differs from the region's")
+    out: list[tuple[tuple[PortRef, ...], tuple[PortRef, ...]]] = []
+    for ends, slots, held, mine, theirs in zip(
+        (cut.inputs, cut.outputs),
+        (diagram.boundary_inputs, diagram.boundary_outputs),
+        (hypothesis.boundary_inputs, hypothesis.boundary_outputs),
+        old,
+        new,
+        strict=True,
+    ):
+        if len(ends) != len(held) or [r[0] for r in mine] != [r[0] for r in theirs]:
+            raise InductionDomainError(
+                "the replacement's boundary layout differs from the region's"
+            )
+        at = 0
+        for (_, refs), (_, others) in zip(mine, theirs, strict=True):
+            run = ends[at : at + len(refs)]
+            at += len(refs)
+            single = len(refs) == len(others) == 1 and not _slot_owners(hypothesis, refs[0])
+            i = slots.index(run[0]) if run[0] in slots else len(slots)
+            if not single and slots[i : i + len(run)] != run:
+                raise InductionDomainError("a box's slots are no stretch of the boundary")
+            out.append((run, others))
+    return out
+
+
 def replace_cut_region(
     diagram: Diagram,
     cut: CutRegion,
@@ -1317,15 +1432,17 @@ def replace_cut_region(
     ``replacement``'s boundary lists takes slot ``i`` of ``cut``'s, a cut end's far port wired
     to it, the scalar times ``replacement.scalar / hypothesis.scalar``, a box off the region
     aligned to one in it aligned with the grafted box its cut wires reach (:func:`_realign`);
-    ``contiguous=False`` accepts a ``diagram`` whose box slots are not contiguous."""
-    if (len(replacement.boundary_inputs), len(replacement.boundary_outputs)) != (
+    ``contiguous=False`` accepts a ``diagram`` whose box slots are not contiguous. A box's slots
+    may stand for as many slots of another box (:func:`slot_runs`)."""
+    layout = boundary_layout(hypothesis)
+    runs = None
+    if layout is None or layout != boundary_layout(replacement):
+        runs = _matched_runs(diagram, cut, hypothesis, replacement)
+    elif (len(replacement.boundary_inputs), len(replacement.boundary_outputs)) != (
         len(cut.inputs),
         len(cut.outputs),
     ):
         raise InductionDomainError("the replacement's interface does not fit the cut region")
-    layout = boundary_layout(hypothesis)
-    if layout is None or layout != boundary_layout(replacement):
-        raise InductionDomainError("the replacement's boundary layout differs from the region's")
     if contiguous and boundary_layout(diagram) is None:
         raise InductionDomainError("a box's boundary slots are not contiguous")
     working = diagram.copy()
@@ -1351,14 +1468,24 @@ def replace_cut_region(
     box_count = len(working.bang_boxes)
     fresh = _graft(working, replacement)
     grafted = sorted(working.bang_boxes)[box_count:]
-    for mine, theirs in (
-        (cut.inputs, replacement.boundary_inputs),
-        (cut.outputs, replacement.boundary_outputs),
-    ):
-        for ref, other in zip(mine, theirs, strict=True):
-            slot_of[ref] = _moved_ref(other, fresh)
-    inputs = [slot_of.get(r, r) for r in working.boundary_inputs]
-    outputs = [slot_of.get(r, r) for r in working.boundary_outputs]
+    if runs is None:
+        for mine, theirs in (
+            (cut.inputs, replacement.boundary_inputs),
+            (cut.outputs, replacement.boundary_outputs),
+        ):
+            for ref, other in zip(mine, theirs, strict=True):
+                slot_of[ref] = _moved_ref(other, fresh)
+        inputs = [slot_of.get(r, r) for r in working.boundary_inputs]
+        outputs = [slot_of.get(r, r) for r in working.boundary_outputs]
+    else:
+        filled: dict[PortRef, list[PortRef]] = {}
+        for old_run, new_run in runs:
+            filled.update({r: [] for r in old_run[1:]})
+            filled[old_run[0]] = [_moved_ref(r, fresh) for r in new_run]
+            if len(old_run) == len(new_run) == 1:
+                slot_of[old_run[0]] = _moved_ref(new_run[0], fresh)
+        inputs = [q for r in working.boundary_inputs for q in filled.get(r, [r])]
+        outputs = [q for r in working.boundary_outputs for q in filled.get(r, [r])]
     for node_id in sorted(cut.region):
         working.remove_node(node_id)
     for inside_end, far in sorted(cut.cuts.items(), key=lambda item: item[0].sort_key()):

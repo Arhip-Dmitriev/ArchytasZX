@@ -53,12 +53,12 @@ and :func:`subst` refuse a premise restricted on a symbol they quantify or subst
 
 :func:`lean` emits Lean 4 source. A theorem without free multiplicities goes through
 :mod:`archytaszx.semantics.lean_net`: diagrams as tensor networks over ℂ in the bundled
-``ArchytasZX`` library, each rule step an instance of a lemma proved there. Otherwise, or when
-that export does not cover the theorem, the source has no imports: an opaque ``Diagram``
+``ArchytasZX`` library, each rule step an instance of a lemma proved there. An induction whose
+chain boxes cancel or regroup goes through :mod:`archytaszx.semantics.lean_meet`. Otherwise, or
+when that export does not cover the theorem, the source has no imports: an opaque ``Diagram``
 type, one constant per diagram (a function of its free multiplicities), one axiom per rule
 instance, isomorphism, algebraic meet, symbolic contraction, instantiation at 0, peeling and
-context plug the kernel checked, and
-the theorem as their composition by ``Eq.trans``, ``Eq.symm``, ``congrArg`` and ``induction``.
+context plug the kernel checked, and the theorem as their composition.
 
 :func:`symbolic` proves ``left = right`` for every value of the dimensions and phases by the
 normaliser of symbolic sums in ``ArchytasZX.SymNet`` (:class:`Symbolic`), through
@@ -736,16 +736,25 @@ def repeel(
 
 
 @_trace.traced("kernel.peel")
-def peel(d: Diagram, index: str, last: frozenset[BangBoxId] = frozenset()) -> Theorem:
+def peel(
+    d: Diagram,
+    index: str,
+    last: frozenset[BangBoxId] = frozenset(),
+    first: frozenset[BangBoxId] = frozenset(),
+) -> Theorem:
     """``d = d'`` for ``d'`` the joint peel of ``d``'s boxes carrying ``index``
-    (:func:`~archytaszx.diagram.bangbox.peel_owners`), each box's multiplicity's constant term
-    at least one; the boxes of ``last`` peel their last copy."""
+    (:func:`~archytaszx.diagram.bangbox.peel_owners`; when not all peel, of those whose
+    multiplicity has a positive constant term); the boxes of ``last`` peel their last copy,
+    those of ``first`` their first."""
     from archytaszx.diagram.bangbox import BangBoxError, peel_owners
 
     try:
-        after = peel_owners(d, index, last=last).diagram
-    except BangBoxError as exc:
-        raise KernelError(f"peel: {exc}") from exc
+        after = peel_owners(d, index, last=last, first=first).diagram
+    except BangBoxError:
+        try:
+            after = peel_owners(d, index, last=last, partial=True, first=first).diagram
+        except BangBoxError as exc:
+            raise KernelError(f"peel: {exc}") from exc
     data: dict[str, object] = {"index": index, "last": last}
     return Theorem(_TOKEN, d, after, Inference("peel", data=data))
 
@@ -3083,6 +3092,14 @@ def _lean(
             return expanded
         if source is not None:
             return source
+        if theorem.variables and not theorem.assumptions:
+            from archytaszx.algebra.pathsum import PathSumUnsupported
+            from archytaszx.semantics.lean_meet import export_meeting
+
+            try:
+                return export_meeting(theorem.lhs, theorem.rhs, name)
+            except (PathSumUnsupported, lean_net.NetUnsupported, ScalarUnsupported):
+                pass
     out = _Lean(describe or _summary, semantic)
     out.guards = dict(guards or {})
     if theorem.inference.kind == "induction":
