@@ -2406,6 +2406,13 @@ theorem bounded_counts {FL FR : FamDiagram} (c : Cert2) (gs : List ℝ) {f g : L
     ev z xs (Cert2.uR C FL FR c r) * ev z xs w ^ (n / c.p) * _ * _
   rw [eL, eR, hkill]; ring
 
+theorem per_zero (F : FamDiagram) (q p : ℕ) : Per F (0 * q) (0 * p) := by
+  intro e _ n c
+  simp
+
+theorem scal_zero (C : Cal) (gs : List ℝ) (t : List Sc) (g : Sc) :
+    scal C gs t g 0 = scal C gs [t.getD 0 {}] {} 0 := by simp [scal]
+
 end counts
 
 end BW

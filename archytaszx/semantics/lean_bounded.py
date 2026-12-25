@@ -24,7 +24,7 @@ import itertools
 import math
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any
 
@@ -96,7 +96,8 @@ class _Node:
 @dataclass
 class _Side:
     """A side as a ``FamDiagram``: nodes, wires, boundary, boxes and links ``(l1, l2, e1, e2)``,
-    its scalar at each residue and over one period, its number ``a n + b`` of copies."""
+    its scalar at each residue and over one period, its number ``a n + b`` of copies, and
+    which links are closed."""
 
     nodes: dict[int, _Node] = field(default_factory=dict)
     wires: list[tuple[Port, Port]] = field(default_factory=list)
@@ -108,6 +109,7 @@ class _Side:
     ratio: Terms = field(default_factory=list)
     a: int = 1
     b: int = 0
+    rings: set[int] = field(default_factory=set)
 
     @property
     def copies(self) -> str:
@@ -235,8 +237,24 @@ def _read(side: bw.Side, p: int, q: int, ratio: Terms) -> _Side:
     out.wires = [(_port(a), _port(b)) for a, b in wires if frozenset((a, b)) not in taken]
     out.outs = [boundary.get(r) or _port(r) for r in d.boundary_outputs]
     out.ins = [boundary.get(r) or _port(r) for r in d.boundary_inputs]
+    out.rings = {t for t, x in enumerate(side.links) if x.cyclic}
     out.scalars, out.ratio = _scalars(side, p, ratio, out.a, out.b)
     return out
+
+
+def _bare(side: _Side) -> _Side:
+    """``side`` without copies: its outside, each open link one wire, each closed link gone."""
+    inside = side.boxed
+    gone = inside | {side.links[t][2][0] for t in side.rings}
+    nodes = {
+        x: replace(node, phase=node.phase and node.phase[:1])
+        for x, node in side.nodes.items()
+        if x not in gone
+    }
+    wires = [w for w in side.wires if w[0][0] not in inside]
+    wires += [(e2, e1) for t, (_p, _q, e1, e2) in enumerate(side.links) if t not in side.rings]
+    outs, ins = ([p for p in side_ if p[0] not in inside] for side_ in (side.outs, side.ins))
+    return _Side(nodes, wires, outs, ins)
 
 
 def _values(side: bw.Side, index: str | None, run: int, copy: int) -> dict[str, int]:
@@ -890,13 +908,33 @@ def _certificate(
     return _Certificate(math.lcm(1, *dens), math.lcm(1, *over), ks, kg, rows, path_used)
 
 
+def _empty(
+    sides: Sequence[_Side], ring: LaurentRing, p: int, q: int, values: Sequence[Any]
+) -> tuple[list[_Side], _Factor, tuple[Matrix, Matrix]]:
+    """Both sides at the count 0, their scalars' factor and the pair of matrices of their copies,
+    checked against both outsides."""
+    bare = [s if s.b else _bare(s) for s in sides]
+    zero = [next(iter(_block(s, ring, p, q, 0, 0, s.b).values())) for s in bare]
+    rads = [s.rad(False) * s.rad(True) ** s.b for s in bare]
+    both = _factor(ring, values[0][0][0], values[1][0][0], rads[0], rads[1])
+    outer = [_matrices(s, False, s.at(p, q, 0, 0) if s.b else 0, ring) for s in bare]
+    for at in outer[0]:
+        total = ring.zero
+        for made, m, c in zip(outer, zero, (both.left, -both.right), strict=True):
+            for x, v in m.items():
+                total = total + c * made[at].get(x, ring.zero) * v
+        if total:
+            raise NetUnsupported("the two sides without copies differ")
+    return bare, both, (zero[0], zero[1])
+
+
 _HEADER = """import ArchytasZX.BoundedWidth
 
 /-!
 # A family of bounded width
 
 `{name}`: the two sides, `FL` and `FR`, are the same tensor up to the scalars `scal`, at every
-count `n{least}` and all real parameters. Each side is one template with its copies linked in a
+count `n` and all real parameters. Each side is one template with its copies linked in a
 chain: `FamDiagram.famExpand n` is the diagram with `n` copies. An open link end, and the closing
 wire of a ring, stands behind a phaseless `Z(1 -> 1)`.{ring}
 
@@ -933,6 +971,7 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
             ([bw.element(ring, t) for t in s.scalars], bw.element(ring, s.ratio)) for s in sides
         ]
         cert = _certificate(sides, ring, p, q, fam.least, values)
+        none = _empty(sides, ring, p, q, values) if fam.least else None
     except LaurentError as exc:
         raise NetUnsupported(str(exc)) from exc
     tabs = _Tables(ring)
@@ -944,11 +983,13 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
         _HEADER.format(
             name=name,
             lemma=lemma,
-            least=" ≥ 1" if fam.least else "",
-            ring="\nA ring without copies is not part of the statement." if fam.least else "",
+            ring="\nAt `n = 0` a side whose ring has no copies is its outside, `FL0` or `FR0`."
+            if fam.least
+            else "",
         )
     ]
     texts = [_diagram(side, tabs) for side in sides]
+    empty = [] if none is None else [_diagram(side, tabs) for side in none[0]]
     phi, quotient, rest, primes = _polynomials(ring.m)
     for tag, word, side, (base, phases) in zip("LR", ("left", "right"), sides, texts, strict=True):
         lines += [
@@ -1034,15 +1075,19 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
         "",
         *_each("step", q * p),
         *_each("stop", p),
+        *(_none(none, [t for t, _p in empty], ring) if none else []),
     ]
     floor = f"(hn : {fam.least} ≤ n) " if fam.least else ""
     goal = [
         "1" if unit else f"(scal cal {params} cert.s{tag} cert.g{tag} n)"
         for tag, (_s, _g, unit) in zip("LR", scalars, strict=True)
     ]
-    proof = (
-        f"bounded_{lemma} cert {params} (f := {_list(quotient)}) (g := {_list(rest)})\n"
+    polynomials = (
+        f"(f := {_list(quotient)}) (g := {_list(rest)})\n"
         f"    (ps := {_list(primes)}) (by decide +kernel) (by decide +kernel) (by decide +kernel)\n"
+    )
+    proof = (
+        f"bounded_{lemma} cert {params} {polynomials}"
         f"    (per_of rfl) (per_of rfl) shape_ok base_ok step_ok stop_ok n "
         + ("hn" if fam.least else "(Nat.zero_le n)")
     )
@@ -1058,7 +1103,7 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
     ]
     lines += [
         f"/-- The two sides equal at every count{' from 1 on' if fam.least else ''}. -/",
-        f"theorem {name} {bind}(n : ℕ) {floor}:",
+        f"theorem {name}{'_pos' if none else ''} {bind}(n : ℕ) {floor}:",
         f"    DEqual (cal.env {params}) {goal[0]} (FL.famExpand {sides[0].number})",
         f"      {goal[1]} (FR.famExpand {sides[1].number}) := by",
         f"  have h := {proof}",
@@ -1066,10 +1111,107 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
         *([f"  rw [{', '.join(ones)}] at h"] if ones else []),
         "  exact h",
         "",
+        *(_at_every_count(name, bind, names, params, goal, sides, polynomials) if none else []),
         "end ArchytasZX.Export",
         "",
     ]
     return "\n".join(lines)
+
+
+def _none(
+    none: tuple[list[_Side], _Factor, tuple[Matrix, Matrix]], texts: list[str], ring: LaurentRing
+) -> list[str]:
+    """Both sides at the count 0 and their certificate ``cert0``."""
+    sides, both, rows = none
+    out = []
+    for tag, word, side, text in zip("LR", ("left", "right"), sides, texts, strict=True):
+        if side.b:
+            out += [f"def F{tag}0 : FamDiagram := F{tag}", ""]
+        else:
+            out += [f"/-- The {word} side without copies. -/"]
+            out += [f"def F{tag}0 : FamDiagram where\n{text}", ""]
+    one = _element(ring.one)
+    l, r = (_matrix(m, math.prod(s.cut), 1) for m, s in zip(rows, sides, strict=True))
+    return [
+        *out,
+        "/-- The scalars and the pair of matrices at the count 0. -/",
+        "def cert0 : Cert2 where",
+        "  lo := 0",
+        "  q := 1",
+        "  p := 1",
+        "  D := 1",
+        "  sL := [cert.sL.getD 0 {}]",
+        "  gL := {}",
+        "  sR := [cert.sR.getD 0 {}]",
+        "  gR := {}",
+        f"  ks := [({both.k}, {_list(both.primes)})]",
+        "  kg := (1, [])",
+        f"  rows := [[[{{ l := {l}, r := {r}, nxt := [{one}] }}]]]",
+        f"  fst := [{one}]",
+        "  aL := 0",
+        f"  bL := {sides[0].b}",
+        "  aR := 0",
+        f"  bR := {sides[1].b}",
+        "",
+    ]
+
+
+def _at_every_count(
+    name: str,
+    bind: str,
+    names: Sequence[str],
+    params: str,
+    goal: Sequence[str],
+    sides: Sequence[_Side],
+    polynomials: str,
+) -> list[str]:
+    """The theorem at every count from those at 0 and above."""
+    zero = [g.replace(" n)", " 0)") for g in goal]
+    scalars = [
+        f"scal_one cal {params} (t := cert0.s{t}) (g := cert0.g{t}) (by decide +kernel) rfl 0"
+        if g == "1"
+        else f"← scal_zero cal {params} cert.s{t} cert.g{t}"
+        for t, g in zip("LR", goal, strict=True)
+    ]
+    wide = [
+        f"  have h{t} : scal cal {params} cert0.s{t} cert0.g{t} 0 =\n"
+        f"      scal cal {params} [cert.s{t}.getD 0 {{}}] {{}} 0 := rfl"
+        for t, g in zip("LR", goal, strict=True)
+        if g != "1"
+    ]
+    turned = [
+        text if g == "1" else f"h{t}, {text}"
+        for t, g, text in zip("LR", goal, scalars, strict=True)
+    ]
+    checks = (
+        "    (per_zero _ _ _) (per_zero _ _ _) (by decide +kernel) (by decide +kernel)\n"
+        "    (by decide +kernel) (by decide +kernel) 0 (Nat.zero_le 0)"
+    )
+    return [
+        "/-- The two sides equal at the count 0. -/",
+        f"theorem {name}_zero {bind}:",
+        f"    DEqual (cal.env {params}) {zero[0]} (FL0.famExpand {sides[0].b})",
+        f"      {zero[1]} (FR0.famExpand {sides[1].b}) := by",
+        f"  have h := bounded_counts (C := cal) (FL := FL0) (FR := FR0) cert0 {params}",
+        f"    {polynomials}{checks}",
+        *wide,
+        f"  rw [{', '.join(turned)}] at h",
+        "  exact h",
+        "",
+        "/-- The left side at the count `n`. -/",
+        "def sideL : ℕ → FamDiagram\n  | 0 => FL0\n  | _ + 1 => FL",
+        "",
+        "/-- The right side at the count `n`. -/",
+        "def sideR : ℕ → FamDiagram\n  | 0 => FR0\n  | _ + 1 => FR",
+        "",
+        "/-- The two sides equal at every count. -/",
+        f"theorem {name} {bind}: ∀ n : ℕ,",
+        f"    DEqual (cal.env {params}) {goal[0]} ((sideL n).famExpand {sides[0].number})",
+        f"      {goal[1]} ((sideR n).famExpand {sides[1].number})",
+        f"  | 0 => {' '.join([f'{name}_zero', *names])}",
+        f"  | n + 1 => {' '.join([f'{name}_pos', *names])} (n + 1) (Nat.succ_pos n)",
+        "",
+    ]
 
 
 def _after(path: _Path, run: int, i: int, at: int, p: int, scale: int) -> str:

@@ -41,7 +41,13 @@ GROWN = (
     ).replace("chain A: v.out0 -> u.in0", "chain A: e.out0 -> a.in0"),
 )
 
-CASES = {**EQUAL, "ring with scalars": SCALED, "2n + 1 against n and one": GROWN}
+CASES = {
+    **EQUAL,
+    "ring with scalars": SCALED,
+    "2n + 1 against n and one": GROWN,
+    "ring with legs": (ring("1/8", "s", legs=True), ring("1/8", "s", legs=True)),
+    "ring of 2n": (ring("1/8", "1/3", count="2*n"), ring("1/8", "1/3", "1/8", "1/3")),
+}
 
 
 def source(name: str) -> str:
@@ -57,7 +63,9 @@ def test_the_export_is_a_theorem_about_the_diagrams(name: str) -> None:
     assert "sorry" not in text and "axiom" not in text and "native_decide" not in text
     statement = text[text.index("theorem main") :]
     assert "DEqual" in statement and "FL.famExpand" in statement and "FR.famExpand" in statement
-    assert ("(hn : 1 ≤ n)" in statement) == ("ring" in name)
+    closed = "ring" in name
+    assert ("theorem main : ∀ n : ℕ," in text or "ℝ) : ∀ n : ℕ," in text) == closed
+    assert ("(FL0.famExpand 0)" in text) == closed
 
 
 def test_the_statement_names_the_counts_the_symbols_and_the_scalars() -> None:
@@ -133,6 +141,7 @@ def test_lean_proves_the_export(name: str, tmp_path: object) -> None:
         ("strip mirrored", ".Z, 0, 1,", ".Z, 0, 2,"),
         ("n + 1 against n and one", "bL := 1", "bL := 2"),
         ("2n against n doubled", "aL := 2", "aL := 3"),
+        ("ring with scalars", "d := 2", "d := 4"),
     ],
 )
 def test_lean_refuses_an_altered_copy(name: str, old: str, new: str, tmp_path: object) -> None:
