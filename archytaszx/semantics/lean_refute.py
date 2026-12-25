@@ -227,8 +227,10 @@ def export_refutation(
     """Lean 4 source proving that ``left`` and ``right`` are not equal for every value of
     their parameters, at ``point`` or else at the first default sample point that works;
     ``pinned`` refutes the two diagrams with ``point`` substituted (:func:`_pinned_refutation`);
-    ``index``, a boundary value per slot, is the first assignment tried at ``point``. The
-    candidate points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
+    ``index``, a boundary value per slot, is the first assignment tried at ``point``. A pair of
+    more than :data:`SUM_NODES` nodes takes
+    :func:`~archytaszx.semantics.lean_sumrefute.export_sum_refutation` first. The candidate
+    points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
     refuter in turn, :func:`_rooted` before it above :data:`ROOT_DEGREE`, a source above
     :func:`_gated_min` characters replaced by a shorter one of
     :func:`~archytaszx.semantics.lean_gated.export_gated_refutation` without its search, one of
@@ -341,6 +343,9 @@ def export_refutation(
         except (NetUnsupported, MemoryError):
             return None
 
+    large = len(left.nodes) + len(right.nodes) > SUM_NODES
+    if large and (sums := through_sums()) is not None:
+        return sums
     deferred = [i for i, c in enumerate(costs) if c > RESIDUE_BUDGET]
     for i in range(len(seen)):
         if i not in deferred and (src := residue(i)) is not None:
@@ -396,7 +401,7 @@ def export_refutation(
         assert first is not None
         raise failed or first
 
-    by_sums = through_sums()
+    by_sums = None if large else through_sums()
     if by_sums is None:
         return without_sums()
     if len(by_sums) > SUM_TEXT:
@@ -452,6 +457,9 @@ SUM_TEXT = 400_000
 
 OTHER_TEXT = 300_000
 """Longest refutation without path sums kept when the pair has one through them."""
+
+SUM_NODES = 400
+"""Most nodes of a pair whose path sums are not tried before its residue refutations."""
 
 GATED_MIN = 2_300_000
 """Longest residue refutation kept without trying gates on the right side's legs."""
