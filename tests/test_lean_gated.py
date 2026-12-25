@@ -22,6 +22,7 @@ from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.algebra.scalar import ModDelta
 from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.semantics import lean_gated
 from archytaszx.semantics.check import _same_congruences
 from archytaszx.semantics.lean_gated import (
     GATED_LINE,
@@ -74,6 +75,14 @@ def test_antipodes_alone_are_tried_without_the_search(monkeypatch: pytest.Monkey
     assert all(p is None for p, _, _ in found[1])
     monkeypatch.setattr("archytaszx.semantics.lean_gated.MAX_WIDE_SLOTS", 1)
     assert gated(left, right, search=False, flips=True) is None
+
+
+def test_the_search_is_bounded_by_its_nodes(monkeypatch: pytest.MonkeyPatch) -> None:
+    right = _copy()
+    left = with_gate(right, (None, 2, -1))
+    assert gated(left, right) is not None
+    monkeypatch.setattr(lean_gated, "GATED_NODES", len(left.nodes) + len(right.nodes) - 1)
+    assert gated(left, right) is None
 
 
 def test_other_leg_counts_are_not_contracted(monkeypatch: pytest.MonkeyPatch) -> None:

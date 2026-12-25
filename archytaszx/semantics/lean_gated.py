@@ -45,6 +45,8 @@ MAX_WIDE_SLOTS = 8
 """Most boundary legs of a pair whose antipodes are tried without a search."""
 MAX_GATED = 300
 """Most gated diagrams contracted in one search."""
+GATED_NODES = 5_000
+"""Most nodes of both sides, counted once per gated diagram, in one search."""
 
 Gate = tuple[PhaseVector | int | None, int, int]
 """A Z phase, None for the antipode, or a number of Fourier boxes between the copies of two
@@ -164,9 +166,9 @@ def gated(
 ) -> tuple[Diagram, tuple[Gate, ...]] | None:
     """``right`` with the first gates of :func:`_ratio_gates` and :func:`_gate_sets` whose
     symbolic contraction is ``left``'s, and those gates; None when none of the first
-    :data:`MAX_GATED` is, and when the two sides have different numbers of legs; without ``search``
-    only the former are tried, with ``flips`` also those of :func:`_flip_sets` on up to
-    :data:`MAX_WIDE_SLOTS` legs."""
+    :data:`MAX_GATED` is, fewer within :data:`GATED_NODES`, and when the two sides have different
+    numbers of legs; without ``search`` only the former are tried, with ``flips`` also those of
+    :func:`_flip_sets` on up to :data:`MAX_WIDE_SLOTS` legs."""
     from archytaszx.semantics.check import compare_symbolic
     from archytaszx.semantics.contract_symbolic import contract_symbolic
     from archytaszx.semantics.decide import _SYMBOLIC_ERRORS
@@ -183,9 +185,10 @@ def gated(
         first = _ratio_gates(left, target, contract_symbolic(right))
     except errors:
         return None
+    tries = min(MAX_GATED, GATED_NODES // (len(left.nodes) + len(right.nodes)))
     for gates in itertools.chain(
         [first] if first else [],
-        itertools.islice(_gate_sets(left, slots), MAX_GATED if search else 0),
+        itertools.islice(_gate_sets(left, slots), tries if search else 0),
         _flip_sets(slots) if flips and not first and slots <= MAX_WIDE_SLOTS else (),
     ):
         middle = right
