@@ -1653,6 +1653,9 @@ def _decide_equal(
     }
     if _extended(left) or _extended(right):
         left, right = expand_concrete_boxes(left), expand_concrete_boxes(right)
+    settled = _congruence_first(left, right) if restrict is None and not mixed else None
+    if settled is not None:
+        return _certify(settled, left, right, describe, prove_equal)
     early = _compare_early(left, right) if restrict is None else None
     if isinstance(early, PathSumComparison) and _entries_differ(early):
         return _certify(_entry_decision(early, True), left, right, describe, prove_equal)
@@ -2555,18 +2558,43 @@ def _path_sum_difference(left: Diagram, right: Diagram) -> PathSumComparison | N
     return found if differ and not isinstance(found, str) else None
 
 
+def _concrete_pure(left: Diagram, right: Diagram) -> bool:
+    """Whether path sums are on and both sides are pure, of one interface, without a bang box or
+    a symbolic dimension."""
+    return (
+        _USE_PATH_SUM.get()
+        and is_pure(left)
+        and is_pure(right)
+        and not any(d.bang_boxes or _dimension_names(d) for d in (left, right))
+        and symbolic_mismatch(left, right) is None
+    )
+
+
+def _congruence_first(left: Diagram, right: Diagram) -> Decision | None:
+    """EQUAL for a concrete pair that
+    :func:`~archytaszx.semantics.pathsum_congruence.congruent_diagrams` settles, else None."""
+    from archytaszx.semantics.pathsum_congruence import congruent_diagrams
+
+    if left.parameters or right.parameters or not _concrete_pure(left, right):
+        return None
+    reason = congruent_diagrams(left, right)
+    if reason is None:
+        return None
+    return Decision(
+        EqualityVerdict.EQUAL,
+        DecisionMethod.PATH_SUM,
+        reason,
+        parameters_agree=True,
+        stops=(("path_sum", "equal"),),
+    )
+
+
 def _compare_early(left: Diagram, right: Diagram) -> PathSumComparison | str | None:
     """:func:`_compare_sums` of a concrete pair of more than :data:`EARLY_NODES` nodes that
     :func:`~archytaszx.semantics.lean_pathsum.cuccaro_cells` does not accept, else None."""
     from archytaszx.semantics.lean_pathsum import cuccaro_cells
 
-    if (
-        len(left.nodes) + len(right.nodes) <= EARLY_NODES
-        or not _USE_PATH_SUM.get()
-        or not (is_pure(left) and is_pure(right))
-        or any(d.bang_boxes or _dimension_names(d) for d in (left, right))
-        or symbolic_mismatch(left, right) is not None
-    ):
+    if len(left.nodes) + len(right.nodes) <= EARLY_NODES or not _concrete_pure(left, right):
         return None
     left, right = _family(left), _family(right)
     return None if cuccaro_cells(left, right) is not None else _compare_sums(left, right)
