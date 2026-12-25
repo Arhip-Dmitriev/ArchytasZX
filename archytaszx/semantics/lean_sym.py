@@ -59,6 +59,7 @@ from archytaszx.semantics.lean_net import (
     _paren,
     _split_list,
     batched,
+    scalar_counts,
 )
 from archytaszx.semantics.lean_scalar import (
     II,
@@ -5426,6 +5427,7 @@ class _SymExport:
             for p in (*n.inputs, *n.outputs)
             for x in p.dim.to_sympy().free_symbols
         }
+        out.sym.counts = scalar_counts(left, right)
         for d in (left, right):
             for n in d.nodes.values():
                 if n.phase is None:
@@ -5433,7 +5435,7 @@ class _SymExport:
                 for ph in n.phase.entries().values():
                     for x in sorted(ph.to_sympy_turns().free_symbols, key=str):
                         if x.is_integer and x not in dim_syms:
-                            out.sym.name(x, "ℤ")
+                            out.sym.name(x, "ℕ" if str(x) in out.sym.counts else "ℤ")
         for m in _family_mults(left, right):
             out.mult_of(m)
         self.mults = [n for n, bare in zip(out.mult_ix, out.mult_bare, strict=True) if bare]

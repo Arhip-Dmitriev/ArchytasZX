@@ -56,6 +56,7 @@ from archytaszx.semantics.lean_net import (
     _outcs,
     _paren,
     parameter_name,
+    scalar_counts,
 )
 from archytaszx.semantics.lean_scalar import II, NC, Ex, Inv, Om, Rt, ScalarUnsupported
 from archytaszx.semantics.lean_subst import (
@@ -1094,6 +1095,7 @@ class _Refuter:
         self.out.sc.closed = self.closed
         self.hint: tuple[int, ...] | None = None
         self.point = {str(k): point_value(v) for k, v in point.items()}
+        self.out.sym.counts = scalar_counts(left, right)
         for d in (left, right):
             for box in d.bang_boxes.values():
                 for s in sorted(box.multiplicity.to_sympy().free_symbols, key=str):

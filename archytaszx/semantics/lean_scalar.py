@@ -55,6 +55,12 @@ EXP_THRESHOLD = 256
 """Lean's default ``exponentiation.threshold``: its tactics evaluate no larger power."""
 
 
+def signed_parts(e: sp.Expr) -> tuple[sp.Expr, sp.Expr]:
+    """``(p, q)`` with ``e = p - q``, no term of either having a negative coefficient."""
+    down = [t for t in sp.Add.make_args(e) if t.as_coeff_Mul()[0].is_negative]
+    return e + sp.Add(*(-t for t in down)), sp.Add(*(-t for t in down))
+
+
 def raised_power(exponent: int, end: str = " ") -> str:
     """The option before a tactic that evaluates a power up to ``exponent``, followed by ``end``;
     "" when Lean's default allows it."""
@@ -183,6 +189,8 @@ class Scalars:
         if expr.is_Pow and expr.args[1].free_symbols:
             base, exp = expr.args
             const, rest = exp.as_coeff_Add()
+            if base == 0 and const.is_negative:
+                raise ScalarUnsupported(f"the power {expr}")
             out = self.model(base**const) if const != 0 else sp.Integer(1)
             for term in sp.Add.make_args(rest):
                 coeff, sym = term.as_coeff_Mul()
@@ -287,6 +295,12 @@ class Scalars:
         if expr.is_Pow and expr.args[1].is_Integer and int(expr.args[1]) >= 0:
             return f"({self.text(expr.args[0])} ^ {int(expr.args[1])})"
         if expr.is_Pow and expr.args[1].free_symbols:
+            up, down = signed_parts(expr.args[1])
+            if down != 0:
+                if not expr.args[0].is_Rational or expr.args[0] == 0:
+                    raise ScalarUnsupported(f"the exponent {expr.args[1]}")
+                below = f"({self.text(1 / expr.args[0])} ^ {self.nat_text(down)})"
+                return below if up == 0 else f"({self.text(expr.args[0] ** up)} * {below})"
             return f"({self.text(expr.args[0])} ^ {self.nat_text(expr.args[1])})"
         if isinstance(expr, Rt):
             return f"(rt {self.nat_text(expr.args[0])})"
@@ -320,9 +334,9 @@ class Scalars:
             return f"(({expr.p} : ℝ) / {expr.q})"
         if expr.is_Symbol:
             name, ty = self.other(expr)
-            if ty != "ℝ":
+            if ty == "ℂ":
                 raise ScalarUnsupported(f"the symbol {expr} is not real")
-            return name
+            return name if ty == "ℝ" else f"({name} : ℝ)"
         if expr.is_Add:
             return "(" + " + ".join(self.real_text(a) for a in expr.args) + ")"
         if expr.is_Mul:

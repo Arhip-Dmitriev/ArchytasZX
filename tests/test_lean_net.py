@@ -32,10 +32,12 @@ from archytaszx.diagram.generators import (
     GeneratorType,
 )
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.repl.parser import parse_diagram
 from archytaszx.rewrite.engine import apply
 from archytaszx.rewrite.rules_library import RULES, lookup_rule
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.decide import decide_equal
 
 from .test_incremental_match import fourier_chain
 from .test_rules_library_phase11 import (
@@ -636,4 +638,40 @@ def test_lean_proves_box_shapes(name: str, tmp_path: object) -> None:
 @pytest.mark.slow
 def test_lean_proves_a_nested_induction(tmp_path: object) -> None:
     ok, output = L.check(L.export(_nested_induction()), f"{tmp_path}/nested_induction.lean")
+    assert ok, output
+
+
+COUNTS = {
+    "2^(-n)*d^(1/2)": "((1 : ℂ) / 2) ^ n",
+    "n*2^n": "(n : ℂ)",
+    "2^(m-n)": "((1 : ℂ) / 2) ^ n",
+    "exp(2*pi*I*n/3)*2^n": "(2 : ℂ) ^ n",
+    "n": "(n : ℂ)",
+}
+
+
+def _counted(scalar: str, turns: str = "") -> K.Theorem:
+    head = f"dim d\ncount n, m\na = Z(1 -> 1, d){turns}\n"
+    left, right = (
+        parse_diagram(f"{head}{more}scalar {scalar}")
+        for more in ("b = Z(1 -> 1, d)\nwire a.out0 -- b.in0\n", "")
+    )
+    proof = decide_equal(left, right).proof
+    assert isinstance(proof, K.Theorem)
+    return proof
+
+
+@pytest.mark.parametrize("scalar", COUNTS)
+def test_a_count_is_natural_in_the_theorem(scalar: str) -> None:
+    source = L.export(_counted(scalar))
+    assert "(n : ℕ)" in source and COUNTS[scalar] in source and "-1 * n" not in source
+
+
+@needs_lean
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("scalar", "turns"), [*((s, "") for s in COUNTS), ("2^n", " phase{1: n/3}")]
+)
+def test_lean_checks_a_count_in_a_scalar(scalar: str, turns: str, tmp_path: object) -> None:
+    ok, output = L.check(L.export(_counted(scalar, turns)), f"{tmp_path}/count.lean")
     assert ok, output

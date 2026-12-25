@@ -422,7 +422,8 @@ def test_a_count_only_in_a_scalar_exports_no_order_on_complex_numbers(tail: str)
     assert text.startswith("decide: equal")
     out = format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
     for m in re.finditer(r"\((\w+) : ℂ\)", out):
-        assert not re.search(rf"\(h_\w+ : \d+ [≤<] {m[1]}\)", out)
+        if f"({m[1]} : ℕ)" not in out:
+            assert not re.search(rf"\(h_\w+ : \d+ [≤<] {m[1]}\)", out)
         assert "theorem main_text" not in out
 
 

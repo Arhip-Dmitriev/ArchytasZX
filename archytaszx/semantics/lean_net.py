@@ -73,6 +73,7 @@ from archytaszx.semantics.lean_scalar import (
     Rt,
     Scalars,
     ScalarUnsupported,
+    signed_parts,
 )
 
 __all__ = ["NetUnsupported", "check", "export", "lean_project"]
@@ -539,11 +540,25 @@ def parameter_name(raw: str) -> str:
     return plain if kept else f"p_{plain}"
 
 
+def scalar_counts(*diagrams: Diagram) -> set[str]:
+    """The nonnegative integer symbols of the scalars of ``diagrams``."""
+    found = {s for d in diagrams for s in d.scalar.to_sympy().free_symbols}
+    return {str(s.name) for s in found if s.is_integer and s.is_nonnegative}
+
+
 class _Sym:
     """Sympy expressions written as Lean terms over the export's parameters."""
 
     def __init__(self) -> None:
         self.params: dict[str, tuple[str, str]] = {}
+        self.counts: set[str] = set()
+
+    def own_kind(self, sym: sp.Symbol, kind: str) -> str:
+        """``kind``, ℕ for a count of a scalar where a real or complex type is asked for."""
+        count = str(sym.name) in self.counts
+        if kind == "ℂ":
+            count = count or bool(sym.is_integer and sym.is_nonnegative)
+        return "ℕ" if count and kind in ("ℝ", "ℂ") else kind
 
     def name(self, sym: sp.Symbol, kind: str) -> str:
         raw = str(sym.name)
@@ -553,12 +568,12 @@ class _Sym:
         taken = {v[0] for v in self.params.values()}
         while plain in taken:
             plain += "'"
-        self.params[raw] = (plain, kind)
+        self.params[raw] = (plain, self.own_kind(sym, kind))
         return plain
 
     def kind_of(self, sym: sp.Symbol, default: str) -> str:
         raw = str(sym.name)
-        return self.params[raw][1] if raw in self.params else default
+        return self.params[raw][1] if raw in self.params else self.own_kind(sym, default)
 
     def render(self, expr: sp.Expr, ty: str, sym_kind: str) -> str:
         """``expr`` as a Lean term of type ``ty`` (ℕ, ℝ or ℂ)."""
@@ -597,6 +612,15 @@ class _Sym:
             if exp.is_Integer and int(exp) >= 0:
                 return f"({self.render(base, ty, sym_kind)} ^ {int(exp)})"
             if not exp.is_number:
+                up, down = signed_parts(exp)
+                if down != 0:
+                    if ty == "ℕ" or base.is_zero is not False:
+                        raise NetUnsupported(f"the power {expr}")
+                    low = self.render(base, ty, sym_kind)
+                    below = f"({low} ^ {self.render(down, 'ℕ', sym_kind)})⁻¹"
+                    if up == 0:
+                        return below
+                    return f"({self.render(base**up, ty, sym_kind)} * {below})"
                 try:
                     power = self.render(exp, "ℕ", sym_kind)
                 except NetUnsupported:
@@ -2524,6 +2548,7 @@ class _Export:
         assert isinstance(theorem, Theorem)
         self.env = "E"
         self.binders = self.args = self.hyps = self.hyp_args = ""
+        self.sym.counts = scalar_counts(theorem.lhs, theorem.rhs)
         if theorem.inference.kind == "induction":
             return self.finish_induction(theorem, name)
         if theorem.inference.kind == "shift":

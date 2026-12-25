@@ -235,6 +235,10 @@ def corollary(
             m = var(clause.fresh)
             fresh[v] = m
             values[v] = f"({clause.a} * {m} + {clause.c})"
+    naturals = {n for b in binders if b.type in ("ℕ", "Nat") for n in b.names}
+    for clause in clauses:
+        if clause.form == SHIFT and clause.c < 0 and var(clause.symbol) in naturals:
+            raise RestrictUnsupported("a natural number shifted below 0")
     stated: list[_Binder] = []
     args: list[str] = []
     for b in binders:
@@ -267,6 +271,8 @@ def corollary(
             hyps = after.get(n, [])
             stated.extend(h for h in hyps if b.type != "ℂ" or not re.search("[≤<]", h.type))
     for v, value in values.items():
+        if v in fresh and fresh[v] not in integral and v in naturals:
+            body = re.sub(rf"\({re.escape(v)} : ([ℂℝ])\)", rf"(({value} : ℕ) : \1)", body)
         body = _sub(body, v, value)
     label = "at" if all(c.form == EQ for c in clauses if c.substitutes) else "restricted"
     text = ", ".join(t for t in (c.text() for c in clauses) if t)
