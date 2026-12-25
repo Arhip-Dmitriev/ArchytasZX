@@ -318,7 +318,28 @@ FRACTIONS = [
     ("(4^n-9^n)/(2^n-3^n)", "2^n+3^n", "(h_n : 0 < n)"),
     ("exp(I*pi*n)", "(-1)^n", ""),
     ("(-6)^n", "exp(I*pi*n)*6^n", ""),
+    ("(n^2-1)/(sqrt(n-1)*(n+1))", "sqrt(n-1)", "(h_def0 : n ≠ 1)"),
+    ("(d-2)/(sqrt(d-1)-1)", "sqrt(d-1)+1", "(h_def0 : "),
+    ("((d-1)^(2*n)-1)/((d-1)^n-1)", "(d-1)^n+1", "(h_def0 : "),
 ]
+
+
+ROOTS = ["sqrt(d-1)", "sqrt(d^2-1)", "1/sqrt(d-1)", "(d-1)^(n/2)"]
+
+
+@pytest.mark.parametrize("scalar", ROOTS)
+def test_the_root_of_a_difference_is_the_principal_complex_root(scalar: str) -> None:
+    source = _fraction(scalar, scalar)
+    assert "\naxiom " not in source
+    assert " ^ ((2 : ℕ) : ℂ)⁻¹)" in source.rsplit("theorem main_diagrams", 1)[1]
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("scalar", ROOTS)
+def test_lean_checks_the_root_of_a_difference(scalar: str, tmp_path: Path) -> None:
+    ok, message = L.check(_fraction(scalar, scalar), str(tmp_path / "root.lean"))
+    assert ok, message
 
 
 def _fraction(scalar: str, other: str) -> str:

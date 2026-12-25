@@ -30,7 +30,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_net import NetUnsupported, _Export, _paren, scalar_counts
-from archytaszx.semantics.lean_scalar import Ex, Inv, Rt, ScalarUnsupported, signed_parts
+from archytaszx.semantics.lean_scalar import Cr, Ex, Inv, Rt, ScalarUnsupported, signed_parts
 
 __all__ = ["export_fraction", "same_fraction", "unproved_scalars"]
 
@@ -46,8 +46,9 @@ CASES = 32
 @dataclass
 class _Ring:
     """Scalar models as polynomials: a generator per size ``n``, power ``p^n`` of a prime or a
-    size, root ``rt d``, power ``(rt d)^n`` and sign ``(-1)^n``, and ``w`` for the inverse of
-    ``whole``; with ``split`` the root of a product is the product of the roots."""
+    size, root ``rt d`` or ``(d - 1)^(1/2)``, power ``(rt d)^n`` or ``(d - 1)^n``, sign
+    ``(-1)^n``, and ``w`` for the inverse of ``whole``; with ``split`` the root of a product is
+    the product of the roots."""
 
     out: _Export
     split: bool = False
@@ -70,7 +71,18 @@ class _Ring:
         sc = self.out.sc
         x = sp.Symbol(f"g{len(self.known)}")
         self.known[key], self.kinds[x] = x, key
-        size = sc.nat_text(base)
+        if kind == "difference root":
+            self.texts[x] = sc.text(Cr(base))
+            square = self.poly(base)
+            proof = (
+                f"by\n    have h := Complex.cpow_nat_inv_pow {sc.text(base)} (n := 2) two_ne_zero"
+                "\n    linear_combination h"
+            )
+            return self.related(x, square, proof)
+        if kind == "difference power":
+            self.texts[x] = f"({sc.text(base)} ^ {sc.nat_text(exponent)})"
+            return x
+        size = sc.nat_text(abs(base) if kind == "sign" else base)
         real, root = f"({size} : ℝ)", f"(rt {size})"
         if kind == "size":
             self.texts[x], self.reals[x] = sc.text(base), real
@@ -99,6 +111,10 @@ class _Ring:
                 f"by\n    have h : {self.texts[x]} ^ 2 = ({sc.text(base)} ^ {power}) := by\n"
                 f"      rw [pow_right_comm, {self.relations[low][1]}]\n    rw [h]{then}"
             )
+        return self.related(x, square, proof)
+
+    def related(self, x: sp.Symbol, square: sp.Expr, proof: str) -> sp.Symbol:
+        """The generator ``x`` with ``x^2 = square`` stated."""
         tag = f"hr{len(self.relations)}"
         self.relations[x] = (square, tag)
         self.lines.append(f"  have {tag} : {self.texts[x]} ^ 2 = {self.text(square)} := {proof}")
@@ -147,6 +163,8 @@ class _Ring:
             return sp.expand(e.func(*(self.poly(x) for x in e.args)))
         if isinstance(e, Rt):
             return self.root(e) if self.split else self.generator("root", e.args[0])
+        if isinstance(e, Cr):
+            return self.generator("difference root", e.args[0])
         if isinstance(e, Ex):
             return self.turn(e)
         if not e.is_Pow:
@@ -160,6 +178,8 @@ class _Ring:
             return sp.Mul(*parts)
         if self.count(base):
             return sp.Mul(*(self.generator("power", base, x) ** c for x, c in counts))
+        if base.is_Add and all(self.count(x) for x in base.free_symbols):
+            return sp.Mul(*(self.generator("difference power", base, x) ** c for x, c in counts))
         if base == -1:
             return sp.Mul(*(self.generator("sign", base, x) ** c for x, c in counts))
         if not base.is_Integer or base in (0, 1):
@@ -445,7 +465,7 @@ def _factor_nonzero(ring: _Ring, f: sp.Expr, tag: str) -> list[str]:
         return bool(base.is_Integer) or str(base) in facts.positive
 
     poly = sp.Poly(f, *sorted(f.free_symbols, key=str))
-    signed = any(ring.kinds[x][0] == "sign" for x in poly.gens)
+    signed = any(x not in ring.reals for x in poly.gens)
     if (
         not signed
         and all(c > 0 for c in poly.coeffs())
@@ -479,7 +499,7 @@ def _factor_nonzero(ring: _Ring, f: sp.Expr, tag: str) -> list[str]:
         return _powers_nonzero(ring, poly, facts, tag, head)
     (x,) = poly.gens
     kind, base, exponent = ring.kinds[x]
-    if kind == "power" and not base.is_Integer:
+    if kind != "size" and not base.is_Integer:
         raise NetUnsupported(f"no proof that {text} is not 0")
     count = base if kind == "size" else exponent
     return [*_count_nonzero(ring, f, count, facts.values(count), tag, head)]

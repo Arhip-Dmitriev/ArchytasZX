@@ -14,6 +14,7 @@
 """Exact scalars written in Lean, and Lean proofs of identities between them.
 
 A scalar is a sympy expression over the atoms ``Rt(x)`` (``√x`` for a natural ``x``),
+``Cr(x)`` (the principal root ``x^(1/2)`` of a difference ``x``),
 ``Om(m)`` (``e^{2πi/m}``), ``Inv(e)`` (``e⁻¹``), ``Ex(t)`` (``e^t``), the imaginary unit,
 free symbols and, with a :class:`Field`, a real root ``θ`` of an integer polynomial ``p`` over
 which the field's atoms are written. An identity ``a = b`` is proved by ``linear_combination``
@@ -44,6 +45,7 @@ class ScalarUnsupported(Exception):
 
 
 Rt = sp.Function("Rt")
+Cr = sp.Function("Cr")
 Om = sp.Function("Om")
 Inv = sp.Function("Inv")
 Ex = sp.Function("Ex")
@@ -213,7 +215,7 @@ class Scalars:
                     return sp.expand(self.alg.inverse(inner) ** (-int(exp)))
                 return Inv(inner) ** (-int(exp))
             if exp.is_Rational and exp.q == 2 and self._natural(base):
-                root = Rt(base)
+                root = Rt(base) if self._nat_arg(base) else Cr(base)
                 return root**exp.p if exp.p > 0 else Inv(root) ** (-exp.p)
             root = _closed_root(expr) if expr.is_number else None
             if root is not None:
@@ -266,7 +268,7 @@ class Scalars:
     def nat_text(self, expr: sp.Expr) -> str:
         """A natural-number expression as a Lean ℕ term."""
         expr = sp.sympify(expr)
-        if expr.is_Integer:
+        if expr.is_Integer and int(expr) >= 0:
             return str(int(expr))
         if expr.is_Symbol:
             return self.nat(expr)
@@ -313,6 +315,8 @@ class Scalars:
             return f"({self.text(expr.args[0])} ^ {self.nat_text(expr.args[1])})"
         if isinstance(expr, Rt):
             return f"(rt {self.nat_text(expr.args[0])})"
+        if isinstance(expr, Cr):
+            return f"({self.text(expr.args[0])} ^ ((2 : ℕ) : ℂ)⁻¹)"
         if isinstance(expr, Om):
             return f"(om {self.nat_text(expr.args[0])})"
         if isinstance(expr, NC):
@@ -521,7 +525,7 @@ class Scalars:
                 return sym(sp.Pow(base, rest, evaluate=False)) * poly(base) ** int(const)
             if isinstance(expr, NC):
                 return poly(expr.args[0])
-            if isinstance(expr, (Rt, Om, Ex, Inv, GS, ModDelta, ModGcd)):
+            if isinstance(expr, (Rt, Cr, Om, Ex, Inv, GS, ModDelta, ModGcd)):
                 return sym(expr)
             raise ScalarUnsupported(f"no polynomial model for {expr}")
 
@@ -542,6 +546,13 @@ class Scalars:
                 x = atom.args[0]
                 before = set(atoms)
                 relations.append((s**2 - poly(x), f"(rt_sq' {self.nat_text(x)})"))
+                queue += [a for a in atoms if a not in before]
+            elif isinstance(atom, Cr):
+                before = set(atoms)
+                square = (
+                    f"(Complex.cpow_nat_inv_pow {self.text(atom.args[0])} (n := 2) two_ne_zero)"
+                )
+                relations.append((s**2 - poly(atom.args[0]), square))
                 queue += [a for a in atoms if a not in before]
             elif isinstance(atom, Om) and not atom.args[0].is_number:
                 continue
