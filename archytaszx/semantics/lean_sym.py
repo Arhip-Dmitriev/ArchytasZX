@@ -6497,6 +6497,7 @@ class _SymExport:
         span = any(combs)
         if span:
             decls += cdecls
+        A, B = self.a.name, self.b.name
         qck, eqq, cs = ("qCheckC", "equal_qC", " C0 C1") if span else ("qCheck", "equal_q", "")
         nr = len(out.phases)
         cases = " | ".join(["_"] * (nr + 1))
@@ -6513,11 +6514,10 @@ class _SymExport:
             ),
             (
                 "set_option maxHeartbeats 0 in\n/-- The final terms agree. -/\n"
-                f"theorem qc : {qck} N0 N1 H0 H1 q0_fin q1_fin {sc} P0 P1{cs} = true := "
+                f"theorem qc : {qck} {A} {B} H0 H1 q0_fin q1_fin {sc} P0 P1{cs} = true := "
                 "by decide +kernel"
             ),
         ]
-        A, B = self.a.name, self.b.name
         stated = [self.stated_s(0), self.stated_s(1)]
         form = [f"((({a} : ℤ) : ℂ) / (({b} : ℕ) : ℂ) * rt 2 ^ ({k} : ℤ))" for a, b, k in scal]
         theorem = (

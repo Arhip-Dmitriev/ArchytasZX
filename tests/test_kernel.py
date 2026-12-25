@@ -585,6 +585,15 @@ def _parsed(text: str) -> Diagram:
     return parse_dsl(text)
 
 
+def test_equal_qubit_networks_export_over_one_net() -> None:
+    """Both sides one network: every declaration names the one net the export defines."""
+    pair = _REPEATS["same"]
+    session = _decided_repeat(*pair, "n = 3, d = 2")
+    source = run(session, "certificate lean notexts").blocks[-1].text
+    assert "qCheck N0 N0 " in source
+    assert "def N1" not in source and not re.search(r"\bN1\b", source)
+
+
 def _decided_repeat(left: str, right: str, clause: str) -> Session:
     from archytaszx.repl.parser import parse_dsl
 
