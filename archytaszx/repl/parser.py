@@ -509,6 +509,11 @@ _MAX_ROOT_BITS = 4096
 _MAX_TERMS = 4096
 _SCALAR_BITS_PER_NODE = 64
 _INT_CHUNK_DIGITS = 4000
+_DIVISORS: contextvars.ContextVar[dict[sp.Expr, None] | None] = contextvars.ContextVar(
+    "_DIVISORS", default=None
+)
+"""Each power with a symbol read so far whose exponent is not known to be nonnegative."""
+
 _EXTRA_BITS: contextvars.ContextVar[int] = contextvars.ContextVar("_EXTRA_BITS", default=0)
 """Bits a numeral, product or power may hold beyond the fixed bounds."""
 
@@ -737,6 +742,16 @@ def _check_terms(expr: sp.Expr, role: str) -> sp.Expr:
     return expr
 
 
+def _divided(base: sp.Expr, exponent: sp.Expr) -> None:
+    """Notes ``base^exponent`` in `_DIVISORS` when it can be undefined."""
+    found = _DIVISORS.get()
+    if found is None or exponent.is_nonnegative or base.is_nonzero:
+        return
+    power = sp.Pow(base, exponent, evaluate=False)
+    if power.free_symbols:
+        found[power] = None
+
+
 def _sympy_of(node: _Expr, resolve: Callable[[str], sp.Expr]) -> sp.Expr:
     """The sympy value of ``node``, names through ``resolve``."""
     if isinstance(node, _Num):
@@ -763,11 +778,14 @@ def _sympy_of(node: _Expr, resolve: Callable[[str], sp.Expr]) -> sp.Expr:
             if divided:
                 if value.is_zero:
                     raise ParseDomainError("division by zero")
+                _divided(value, sp.Integer(-1))
                 value = sp.Pow(value, -1)
             factors.append(value)
         return _product(factors)
     if isinstance(node, _Pow):
-        return _power(_sympy_of(node.base, resolve), _sympy_of(node.exponent, resolve))
+        base, exponent = _sympy_of(node.base, resolve), _sympy_of(node.exponent, resolve)
+        _divided(base, exponent)
+        return _power(base, exponent)
     value = _sympy_of(node.arg, resolve)
     if node.fn in ("cos", "sin"):
         if not (value / sp.pi).is_Rational:
@@ -2328,6 +2346,7 @@ def parse_dsl(source: str) -> Diagram:
     if not statements:
         raise ParseGrammarError("empty DSL program")
     pre = _dsl_prepass(statements)
+    divisors: dict[sp.Expr, None] = {}
 
     def read(reserved: str) -> _Dsl:
         dsl = _Dsl(_Abstraction(f"{source} {reserved}", pre.reuse), pre.mults, pre.default_dim)
@@ -2337,12 +2356,21 @@ def parse_dsl(source: str) -> Diagram:
                 dsl.statement(text)
         return dsl
 
-    dsl = read("")
-    if dsl.used_default:
-        dsl = read(pre.default_dim)
-    with _trace.span("input.build"):
-        built = dsl.build()
+    token = _DIVISORS.set(divisors)
+    try:
+        dsl = read("")
+        if dsl.used_default:
+            divisors.clear()
+            dsl = read(pre.default_dim)
+        with _trace.span("input.build"):
+            built = dsl.build()
+    finally:
+        _DIVISORS.reset(token)
     built.set_source(source)
+    if divisors:
+        from archytaszx.semantics.defined import cancelled
+
+        built.set_divisors(cancelled(built, divisors))
     return _finish(_check_phase_range(built))
 
 

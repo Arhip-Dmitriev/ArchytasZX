@@ -62,6 +62,7 @@ from archytaszx.diagram.bangbox import _mult_symbol
 from archytaszx.diagram.compare import isomorphism
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, Node, NodeId, PortRef, Wire
 from archytaszx.rewrite.engine import RewriteStep
+from archytaszx.semantics.defined import Defined, defined_conditions
 from archytaszx.semantics.denote import DenoteDomainError, resolve_dim
 from archytaszx.semantics.digit_poly import DigitPoly, digit_poly
 from archytaszx.semantics.lean_scalar import (
@@ -540,6 +541,13 @@ def parameter_name(raw: str) -> str:
     return plain if kept else f"p_{plain}"
 
 
+def _sides(t: object) -> tuple[Diagram, Diagram]:
+    from archytaszx.semantics.kernel import Theorem
+
+    assert isinstance(t, Theorem)
+    return t.lhs, t.rhs
+
+
 def scalar_counts(*diagrams: Diagram) -> set[str]:
     """The nonnegative integer symbols of the scalars of ``diagrams``."""
     found = {s for d in diagrams for s in d.scalar.to_sympy().free_symbols}
@@ -718,6 +726,9 @@ class _Export:
         self.shadow_pairs: list[tuple[int, int]] = []
         self.mults: set[str] = set()
         self.from_zero: set[str] = set()
+        self.nonzero_counts: set[str] = set()
+        self.where: list[Defined] = []
+        self.where_mults: list[Defined] = []
         self.own_tables: set[str] = set()
         self.sp_binders = self.sp_args = ""
         self.sp_hyps = self.sp_hyp_args = ""
@@ -1166,7 +1177,7 @@ class _Export:
 
     def fpos(self) -> str:
         """``Fpos`` applied to the family's parameters and their ``0 < n`` hypotheses."""
-        hyps = [h for h in self.sp_hyp_args.split() if h.startswith("h_")]
+        hyps = [h for h in self.sp_hyp_args.split() if re.match(r"h_(?!def\d)", h)]
         return _join("Fpos", self.sp_args, *hyps)
 
     def bund_pos(self) -> str:
@@ -2573,7 +2584,7 @@ class _Export:
         for value in self.engine_scalars or ():
             for sym in sorted(value.free_symbols & opaque, key=str):
                 self.sym.name(sym, "ℂ")
-        self.set_params()
+        self.set_params(theorem.lhs, theorem.rhs)
         if self.family:
             self.sp_binders, self.sp_args = self.binders, self.args
             self.sp_hyps, self.sp_hyp_args = self.hyps, self.hyp_args
@@ -2582,6 +2593,7 @@ class _Export:
             self.ks_syms = list(self.mult_exprs)
             self.binders = _join(self.binders, *(f"({n} : ℕ)" for n in bare))
             self.args = _join(self.args, *bare)
+            self.range_mults()
             self.env = self.env_text(self.ks_vals)
         if self.alias and self.family and not self.wire_alias:
             self.wire_alias = True
@@ -2788,7 +2800,8 @@ class _Export:
             self.wire_alias = True
         self.prepare_induction(t, top=True)
         self.collect(t)
-        self.set_params()
+        self.set_params(*_sides(t))
+        self.no_range_mults()
         self.sp_binders, self.sp_args = self.binders, self.args
         self.sp_hyps, self.sp_hyp_args = self.hyps, self.hyp_args
         self.induction_lemma(t, name, "")
@@ -2828,7 +2841,8 @@ class _Export:
             idx, ks = str(data["index"]), str(data["step"])
             self.mult_ix[str(a * _mult_symbol(ks))] = self.mult_ix[idx]
         self.collect(t)
-        self.set_params()
+        self.set_params(*_sides(t))
+        self.no_range_mults()
         self.sp_binders, self.sp_args = self.binders, self.args
         self.sp_hyps, self.sp_hyp_args = self.hyps, self.hyp_args
         if a == 0:
@@ -3797,7 +3811,78 @@ class _Export:
         free = {self.sym.params[raw][0] for raw in self.from_zero & self.sym.params.keys()}
         return [n for n, ty in params if ty == "ℕ" and n not in self.own_tables | free]
 
-    def set_params(self) -> None:
+    def set_range(self, *sides: Diagram) -> None:
+        """Sets `from_zero`, `where` and `where_mults` for the pair ``sides``."""
+        from archytaszx.semantics.decide import counts_from_zero
+
+        if not sides:
+            return
+        self.from_zero |= counts_from_zero(*sides)
+        for c in defined_conditions(*sides):
+            if not c.free_symbols <= self.sym.params.keys() | self.mults:
+                continue
+            point = c.excluded
+            if (
+                point is not None
+                and point[1] == 0
+                and str(point[0]) not in self.mults
+                and self.sym.kind_of(point[0], "ℕ") == "ℕ"
+            ):
+                self.nonzero_counts.add(str(point[0]))
+                continue
+            (self.where_mults if c.free_symbols & self.mults else self.where).append(c)
+        self.from_zero -= self.nonzero_counts
+
+    def condition(self, c: Defined) -> str:
+        """The condition ``c`` as a Lean proposition."""
+        before = len(self.sc.opaques)
+        point = c.excluded
+        if point is not None and self.sym.kind_of(point[0], "ℕ") in ("ℕ", "ℤ"):
+            return f"{self.sym.name(point[0], 'ℕ')} ≠ {point[1]}"
+        try:
+            rename = {}
+            for x, _ in c.ranges:
+                k = sp.Symbol("k_lean_index", integer=True, nonnegative=True)
+                self.sym.params.setdefault(str(k.name), ("k", "ℕ"))
+                self.sc.nats.add(str(k.name))
+                rename[x] = k
+            if len(rename) > 1:
+                raise NetUnsupported("a scalar undefined at pairs of indices")
+            parts = []
+            if c.base != 0:
+                parts.append(f"{self.sc.text(self.sc.model(c.base.xreplace(rename)))} ≠ 0")
+            if c.exponent is not None:
+                up, down = (self.sc.nat_text(e) for e in signed_parts(c.exponent))
+                parts.append(f"{down} ≤ {up}")
+            out = " ∨ ".join(parts)
+            for _, d in c.ranges:
+                out = f"∀ k, 1 ≤ k → k < {self.sc.nat_text(d)} → {out}"
+        except ScalarUnsupported as exc:
+            raise NetUnsupported(str(exc)) from exc
+        if len(self.sc.opaques) > before:
+            raise NetUnsupported(f"the condition {c.text()} is outside the exact model")
+        return out
+
+    def where_hyps(self, conditions: Sequence[Defined], start: int = 0) -> tuple[str, str]:
+        """The hypotheses ``h_def`` of ``conditions`` numbered from ``start``, and their names."""
+        named = [(f"h_def{i}", self.condition(c)) for i, c in enumerate(conditions, start)]
+        return " ".join(f"({n} : {t})" for n, t in named), " ".join(n for n, _ in named)
+
+    def range_mults(self) -> None:
+        """The conditions on multiplicities as hypotheses, once these are bound."""
+        hyps, names = self.where_hyps(self.where_mults, len(self.where))
+        self.hyps, self.hyp_args = _join(self.hyps, hyps), _join(self.hyp_args, names)
+
+    def no_range_mults(self) -> None:
+        """Refuses a condition on a multiplicity."""
+        if self.where_mults:
+            raise NetUnsupported(f"the scalars are defined only where {self.where_mults[0].text()}")
+
+    def set_params(self, *sides: Diagram) -> None:
+        """The binders and hypotheses of every parameter: the counts of ``sides`` start at 0,
+        and every scalar of ``sides`` is defined."""
+        self.set_range(*sides)
+        where, where_args = self.where_hyps(self.where)
         params = [
             (n, ty)
             for raw, (n, ty) in self.sym.params.items()
@@ -3808,6 +3893,7 @@ class _Export:
         self.args = " ".join(n for n, _ in params)
         self.hyps = " ".join(f"(h_{n} : 0 < {n})" for n in nats)
         self.hyp_args = " ".join(f"h_{n}" for n in nats)
+        self.hyps, self.hyp_args = _join(self.hyps, where), _join(self.hyp_args, where_args)
         if self.alg_cert is not None:
             self.hyps = _join(self.hyps, _THETA_HYPS)
             self.hyp_args = _join(self.hyp_args, "hθ hθlo hθhi")

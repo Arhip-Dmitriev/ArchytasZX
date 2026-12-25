@@ -60,7 +60,7 @@ hashable, being looked up and de-duplicated by value throughout.
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NewType, cast
@@ -341,6 +341,7 @@ class Diagram:
         "_bang_boxes",
         "_boundary_inputs",
         "_boundary_outputs",
+        "_divisors",
         "_next_bang_box_id",
         "_next_id",
         "_nodes",
@@ -367,6 +368,7 @@ class Diagram:
         self._bang_boxes: dict[BangBoxId, BangBox] = {}
         self._next_bang_box_id: int = 0
         self._source: str | None = None
+        self._divisors: tuple[sp.Expr, ...] = ()
 
     # -- read-only views -----------------------------------------------------------
 
@@ -393,11 +395,12 @@ class Diagram:
         return order
 
     def __getstate__(self) -> tuple[None, dict[str, object]]:
-        """The set slots without the sorted-wire cache and the source text."""
+        """The set slots without the sorted-wire cache, the source text and empty divisors."""
         return None, {
             name: getattr(self, name)
             for name in Diagram.__slots__
             if name not in ("_wires_order", "_source") and hasattr(self, name)
+            if name != "_divisors" or self.divisors
         }
 
     @property
@@ -438,6 +441,16 @@ class Diagram:
     def set_source(self, text: str | None) -> None:
         """Record the DSL text this diagram was read from."""
         self._source = text
+
+    @property
+    def divisors(self) -> tuple[sp.Expr, ...]:
+        """The divisors of the text this diagram was read from that its scalars no longer show; a
+        change of the diagram leaves them as they were."""
+        return getattr(self, "_divisors", ())
+
+    def set_divisors(self, found: Iterable[sp.Expr]) -> None:
+        """Record the cancelled divisors of the text this diagram was read from."""
+        self._divisors = tuple(found)
 
     def is_pure(self) -> bool:
         """True iff no node is of a generator without pure denotation (the discard G)."""
@@ -890,6 +903,7 @@ class Diagram:
         clone._bang_boxes = dict(self._bang_boxes)
         clone._next_bang_box_id = self._next_bang_box_id
         clone._source = self.source
+        clone._divisors = self.divisors
         return clone
 
 

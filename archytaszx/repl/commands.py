@@ -153,6 +153,7 @@ from archytaszx.semantics.decide import (
     sample_grid,
 )
 from archytaszx.semantics.decision_check import ValueCheck
+from archytaszx.semantics.defined import defined_text, holds_where
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.discard_sizes import size_restrictions
 from archytaszx.semantics.induction import (
@@ -1192,6 +1193,15 @@ def _decide_at(
     return _decide(session, left, right, restriction, False, said, command)
 
 
+def _family_line(
+    command: str, left: Diagram, right: Diagram, restriction: Restriction | None
+) -> str:
+    """The line of a restricted claim that its family proof covers."""
+    where = defined_text(left, right)
+    at = f"where the scalars are defined, {where} " if where else ""
+    return f"{command}: holds for every {_every(restriction)} {at}(family proof specialised)"  # type: ignore[arg-type]
+
+
 def _decide(
     session: Session,
     left: Diagram,
@@ -1236,12 +1246,7 @@ def _decide(
     if decision.claims_equal:
         blocks: list[Block] = [Text(head)]
         if restricted and decision.family_holds:
-            blocks.append(
-                Text(
-                    f"{command}: holds for every {_every(decision.restriction)} "  # type: ignore[arg-type]
-                    "(family proof specialised)"
-                )
-            )
+            blocks.append(Text(_family_line(command, left, right, decision.restriction)))
         if decision.doubled is not None and decision.inner_method is not None:
             blocks.append(Text("proof: of the doubled diagrams (DOUBLED)"))
         for size, one in decision.sizes:
@@ -1487,18 +1492,13 @@ def _prove(
             kind = f"{kind} on the doubled diagrams (DOUBLED)"
         elif outcome.mixed is not None:
             kind = f"{kind} with the discard rules (NATIVE)"
-        blocks: list[Block] = [Text(head)]
+        blocks: list[Block] = [Text(head + holds_where(left, right, outcome.restriction))]
         for label, one in outcome.instances:
             blocks.append(Text(f"prove: instance {label}: {one.reason}"))
         if outcome.restriction is not None:
             artefact = outcome.certificate if outcome.certificate is not None else outcome.induction
             if outcome.family_holds:
-                blocks.append(
-                    Text(
-                        f"prove: holds for every {_every(outcome.restriction)} "
-                        "(family proof specialised)"
-                    )
-                )
+                blocks.append(Text(_family_line("prove", left, right, outcome.restriction)))
             whole = said is not None and said.whole
             if artefact is not None and outcome.mixed is None and not whole:
                 restricted = kernel.RestrictedProof(
@@ -1660,9 +1660,11 @@ def _induct(
         f"{result.base_value} "
         f"via {discharge}: {result.reason}"
     )
+    if result.proved:
+        line += holds_where(left, right, rr)
     blocks: list[Block] = [Text(line), Text(f"witness: {_assignment_text(result.witness)}")]
     if rr is not None and result.family_holds and result.proved:
-        blocks.append(Text(f"induct: holds for every {_every(rr)} (family proof specialised)"))
+        blocks.append(Text(_family_line("induct", left, right, rr)))
     if result.proved and mixed:
         blocks.append(Text(f"induct: {kernel.CHANNELS_NOTE}"))
         differs = _size_failure(*given, rr)

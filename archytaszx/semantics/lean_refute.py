@@ -1107,6 +1107,7 @@ class _Refuter:
         if self.arity and (left.bang_boxes or right.bang_boxes):
             raise NetUnsupported("the boundaries differ in size within a family")
         self.b_diagram = right
+        self.sides = (left, right)
         if self.arity or interface:
             base = self.out.next_label
             self.b = self.out.labelled(right, list(range(base, base + n_r)))
@@ -1124,13 +1125,20 @@ class _Refuter:
         self.set_params()
 
     def set_params(self) -> None:
-        """The export's binders, without ``0 < n`` for a parameter that is 0 at the point."""
+        """The export's binders, without ``0 < n`` for a count or a parameter that is 0 at the
+        point."""
         self.out.from_zero = {raw for raw, v in self.point.items() if v == 0}
-        self.out.set_params()
+        self.out.set_params(*self.sides)
 
     def positive_args(self, params: Sequence[tuple[str, str, str]]) -> list[str]:
-        """Proofs that the ``(raw, name, type)`` assumed positive are."""
-        return ["(by norm_num)"] * len(self.out.positive([(n, ty) for _, n, ty in params]))
+        """Proofs that the ``(raw, name, type)`` assumed positive are, and that every scalar is
+        defined."""
+        proofs = ["(by norm_num)"] * len(self.out.positive([(n, ty) for _, n, ty in params]))
+        for c in (*self.out.where, *self.out.where_mults):
+            proofs.append(
+                "(by intro k h1 h2; interval_cases k <;> norm_num)" if c.ranges else "(by norm_num)"
+            )
+        return proofs
 
     # values at the point
 
@@ -4089,6 +4097,7 @@ class _Refuter:
             out.ks_syms = list(out.mult_exprs)
             out.binders = _join(out.binders, *(f"({n} : ℕ)" for n in bare))
             out.args = _join(out.args, *bare)
+            out.range_mults()
             out.env = out.env_text(out.ks_vals)
         stmt = out.statement(self.scalar_text(self.s0), self.a, self.scalar_text(self.s1), self.b)
         binders = _join(out.binders, out.hyps)
@@ -4230,6 +4239,8 @@ class _Refuter:
 
     def zero_args(self) -> str:
         """Arguments instantiating every binder at 1."""
+        if self.out.where or self.out.where_mults:
+            raise NetUnsupported("an interface refutation with a scalar undefined at some values")
         params = [
             (raw, n, ty)
             for raw, (n, ty) in self.out.sym.params.items()

@@ -722,11 +722,11 @@ def test_a_refutation_at_zero_does_not_assume_the_count_positive(left: str, righ
     assert "0 < n" not in source
 
 
-def test_a_refutation_at_a_positive_count_keeps_its_assumption() -> None:
+def test_a_refutation_at_a_positive_count_covers_the_count_zero() -> None:
     left, right = (
         parse_diagram(f"dim d\ncount n\na = Z(1 -> 1, d)\nscalar {t}") for t in ("2^n", "1")
     )
-    assert "(h_n : 0 < n)" in export_refutation(left, right, {"d": 2, "n": 1})
+    assert "(h_n : 0 < n)" not in export_refutation(left, right, {"d": 2, "n": 1})
 
 
 @pytest.mark.slow

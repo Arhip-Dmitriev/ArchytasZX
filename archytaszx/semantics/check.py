@@ -865,7 +865,7 @@ def _vanishes(
         return True
     if not folded.free_symbols:
         return _cyclotomic_zero(folded)
-    if _grouped_zero(folded):
+    if _grouped_zero(folded) or _quotient_zero(folded):
         return True
     if len(folded.free_symbols) == 1 and not folded.atoms(ModDelta) and _uw_zero(folded):
         return True
@@ -892,6 +892,13 @@ def _grouped_zero(expr: sp.Expr) -> bool:
     if len(groups) == len(sp.Add.make_args(expr)):
         return False
     return all(_cyclotomic_zero(sp.Add(*coefficients)) for coefficients in groups.values())
+
+
+def _quotient_zero(expr: sp.Expr) -> bool:
+    """Whether ``expr`` with a sum in a denominator is zero over its common denominator."""
+    if not any(p.base.is_Add and p.exp.is_negative for p in expr.atoms(sp.Pow)):
+        return False
+    return bool(sp.expand(sp.together(expr).as_numer_denom()[0]) == 0)
 
 
 def _cyclotomic_zero(expr: sp.Expr) -> bool:
@@ -1899,6 +1906,8 @@ def find_entry_witness(
                 exact_r = at_r.value_at(point, max_steps=max_steps)
                 value_l, value_r = exact_l.to_complex(), exact_r.to_complex()
             except (SymbolicContractionError, ScalarError, TypeError, ValueError):
+                continue
+            if any(v.to_sympy().has(sp.zoo, sp.nan) for v in (exact_l, exact_r)):
                 continue
             scale = max(1.0, abs(value_l), abs(value_r))
             if abs(value_l - value_r) > tolerance * scale or _exactly_nonzero(exact_l - exact_r):

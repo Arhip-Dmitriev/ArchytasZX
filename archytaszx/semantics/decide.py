@@ -394,6 +394,25 @@ def _symbol_table(*diagrams: Diagram) -> dict[str, frozenset[sp.Symbol]]:
     return {name: frozenset(symbols) for name, symbols in table.items()}
 
 
+def counts_from_zero(*diagrams: Diagram) -> frozenset[str]:
+    """The integer symbols of ``diagrams`` declared nonnegative but not positive that are no
+    multiplicity and leave every dimension nonzero at 0."""
+    mults: frozenset[str] = frozenset().union(*map(free_mult_symbols, diagrams))
+    dims = {
+        port.dim.to_sympy()
+        for diagram in diagrams
+        for node in diagram.nodes.values()
+        for port in (*node.outputs, *node.inputs)
+    }
+    return frozenset(
+        name
+        for name, symbols in _symbol_table(*diagrams).items()
+        if name not in mults
+        and all(s.is_integer and s.is_nonnegative and not s.is_positive for s in symbols)
+        and all(e.xreplace({s: sp.Integer(0) for s in symbols}) != 0 for e in dims)
+    )
+
+
 def _satisfies(value: CheckAssignmentValue, symbols: frozenset[sp.Symbol]) -> bool:
     """Whether ``value`` meets every stated sympy assumption of every symbol in ``symbols``."""
     expr = sp.sympify(value)
@@ -808,7 +827,9 @@ def _run_oracle(
     ``_SIZE_GROWTH * max_planned`` elements."""
     if math.isfinite(max_planned):
         max_elements = min(max_elements, int(_SIZE_GROWTH * max_planned))
-    table = _symbol_table(left, right)
+    from archytaszx.semantics.defined import defined_conditions
+
+    table, conditions = _symbol_table(left, right), defined_conditions(left, right)
     evaluated: list[Mapping[str, CheckAssignmentValue]] = []
     refusals: list[str] = []
     seen = [dict(c) for c in candidates]
@@ -839,7 +860,12 @@ def _run_oracle(
                 f"over {_SIZE_GROWTH} x the largest evaluated {largest:g})"
             )
             continue
-        refusal, mismatch = _oracle_compare(left, right, assignment, table, tolerance, max_elements)
+        failed = next((c.text() for c in conditions if not c.holds(assignment)), None)
+        refusal, mismatch = (
+            _oracle_compare(left, right, assignment, table, tolerance, max_elements)
+            if failed is None
+            else (f"a scalar is undefined ({failed} fails)", None)
+        )
         if refusal is not None:
             refusals.append(f"{dict(assignment)!r}: {refusal}")
             if fallback is not None and dict(fallback) not in seen:
@@ -1133,8 +1159,11 @@ def _witness_assignments(
     restricted: Mapping[str, int] | None = None,
 ) -> tuple[Mapping[str, CheckAssignmentValue], ...]:
     """``candidates`` that meet every symbol's assumptions, every dimension floor and every
-    floor in ``restricted``."""
+    floor in ``restricted``, and at which every scalar is defined."""
+    from archytaszx.semantics.defined import defined_conditions
+
     table = _symbol_table(left, right)
+    conditions = defined_conditions(left, right)
     floors = _merged_floors(left, right, restricted)
     return tuple(
         candidate
@@ -1144,6 +1173,7 @@ def _witness_assignments(
             not isinstance(candidate.get(name), int) or candidate[name] >= low
             for name, low in floors.items()
         )
+        and all(c.holds(candidate) for c in conditions)
     )
 
 
@@ -1473,6 +1503,7 @@ def decide_general(
     finally:
         _RESIDUAL_PATHS.reset(residual)
         _USE_PATH_SUM.reset(token)
+    decision = _where_defined(decision, left, right)
     if not value_check:
         return decision
     seeded = decision_check.SEED.set(
@@ -1482,6 +1513,14 @@ def decide_general(
         return decision_check.checked(decision, left, right, channels=mixed)
     finally:
         decision_check.SEED.reset(seeded)
+
+
+def _where_defined(decision: Decision, left: Diagram, right: Diagram) -> Decision:
+    """``decision``, an EQUAL naming the values at which every scalar of the pair is defined."""
+    from archytaszx.semantics.defined import holds_where
+
+    note = holds_where(left, right, decision.restriction) if decision.claims_equal else ""
+    return replace(decision, reason=decision.reason + note) if note else decision
 
 
 def decide_equal(

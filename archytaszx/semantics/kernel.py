@@ -247,15 +247,18 @@ def statement(
 
 def _claim_text(claim: Theorem | Symbolic) -> str:
     """:func:`statement` of ``claim``, then its integer symbols that are no multiplicity and no
-    dimension, each with its declared sign and parity."""
-    from archytaszx.semantics.decide import _free_symbols, _symbol_table
+    dimension, each with its declared sign and parity, then where its scalars are defined."""
+    from archytaszx.semantics.decide import _free_symbols, _symbol_table, counts_from_zero
+    from archytaszx.semantics.defined import defined_text
+    from archytaszx.semantics.restrict import DIMENSION
 
     said = statement(claim.domain, claim.variables, claim.assumptions)
     sides = (claim.lhs, claim.rhs)
+    counts = counts_from_zero(*sides)
     known = {name for c in claim.domain for name in (c.symbol, c.fresh)}
     for side in sides:
         dims, mults, _others = _free_symbols(side)
-        known |= dims | mults | index_symbols(side)
+        known |= (dims - counts) | mults | index_symbols(side)
     parts = [said] if said else []
     for name, symbols in sorted(_symbol_table(*sides).items()):
         if name in known or not any(s.is_integer for s in symbols):
@@ -269,7 +272,8 @@ def _claim_text(claim: Theorem | Symbolic) -> str:
             else ""
         )
         parts.append(f"for every {' '.join([*kinds, 'integer'])} {name}{low}")
-    return ", ".join(parts)
+    where = defined_text(*sides, clauses=[c for c in claim.domain if c.kind != DIMENSION])
+    return ", ".join([*parts, *([f"where {where}"] if where else [])])
 
 
 def _range_text(name: str, domain: object) -> str:

@@ -1,0 +1,304 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The values at which every scalar, weight and phase of a diagram is defined."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
+from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase
+from archytaszx.diagram.graph import Diagram
+
+if TYPE_CHECKING:
+    from archytaszx.semantics.restrict import Clause, Restriction
+
+__all__ = [
+    "Defined",
+    "cancelled",
+    "defined_conditions",
+    "defined_text",
+    "holds_where",
+    "undefined_at",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Defined:
+    """``base != 0``, or ``exponent >= 0`` when one is given; ``ranges`` maps each index symbol
+    in them, from 1, to its dimension."""
+
+    base: sp.Expr
+    exponent: sp.Expr | None = None
+    ranges: tuple[tuple[sp.Symbol, sp.Expr], ...] = ()
+
+    @property
+    def excluded(self) -> tuple[sp.Symbol, sp.Integer] | None:
+        """``(x, v)`` when the condition is ``x != v`` for an integer symbol ``x``."""
+        found = self.base.free_symbols
+        if self.exponent is not None or self.ranges or len(found) != 1:
+            return None
+        (x,) = found
+        if not x.is_integer or not self.base.is_polynomial(x) or sp.degree(self.base, x) != 1:
+            return None
+        root = -self.base.subs(x, 0) / self.base.coeff(x, 1)
+        return (x, root) if root.is_Integer else None
+
+    @property
+    def free_symbols(self) -> frozenset[str]:
+        """The names of the symbols, the indices excluded."""
+        exprs = [self.base, *(d for _, d in self.ranges)]
+        if self.exponent is not None:
+            exprs.append(self.exponent)
+        bound = {x for x, _ in self.ranges}
+        return frozenset(str(s.name) for e in exprs for s in e.free_symbols - bound)
+
+    def text(self) -> str:
+        """The condition as the claims print it."""
+        point = self.excluded
+        if point is not None:
+            return f"{point[0]} != {point[1]}"
+        parts = [] if self.base == 0 else [f"{_shown(self.base)} != 0"]
+        if self.exponent is not None:
+            parts.append(f"{_shown(self.exponent)} >= 0")
+        said = " or ".join(parts)
+        if self.ranges:
+            said += " for every " + ", ".join(
+                f"1 <= {_index(x)} < {_shown(d)}" for x, d in self.ranges
+            )
+        return said
+
+    def holds(self, values: Mapping[str, object]) -> bool:
+        """Whether the condition holds at ``values``; True when a symbol stays free."""
+        at = {
+            s: sp.sympify(values[str(s.name)])
+            for e in (self.base, self.exponent or sp.Integer(0), *(d for _, d in self.ranges))
+            for s in e.free_symbols
+            if str(s.name) in values
+        }
+        points: list[dict[sp.Symbol, sp.Expr]] = [at]
+        for x, d in self.ranges:
+            size = sp.sympify(d).xreplace(at)
+            if not size.is_Integer:
+                return True
+            poly = self.base.xreplace(at)
+            if poly.free_symbols != {x} or not poly.is_polynomial(x):
+                return True
+            roots = sp.roots(poly, x, filter="Z")
+            points = [{**at, x: r} for r in roots if 1 <= r < size]
+        return all(self._at(p) for p in points)
+
+    def _at(self, point: Mapping[sp.Symbol, sp.Expr]) -> bool:
+        base = sp.sympify(self.base).xreplace(dict(point))
+        if base.is_zero is None and not base.free_symbols:
+            base = sp.simplify(base)
+        if not base.is_zero:
+            return True
+        if self.exponent is None:
+            return False
+        return bool(sp.sympify(self.exponent).xreplace(dict(point)).is_negative) is False
+
+
+def _index(x: sp.Symbol) -> str:
+    return {INDEX: "k", INDEX2: "k2"}.get(x, str(x))
+
+
+def _shown(e: sp.Expr) -> str:
+    named = e.xreplace({INDEX: sp.Symbol("k"), INDEX2: sp.Symbol("k2")})
+    return str(named).replace("**", "^")
+
+
+def _factors(base: sp.Expr) -> list[sp.Expr]:
+    """The factors of ``base`` that can be 0 where its symbols' assumptions hold."""
+    if base.is_zero:
+        return [sp.Integer(0)]
+    if base.is_zero is False:
+        return []
+    try:
+        parts = [sp.sympify(f) for f, _ in sp.factor_list(sp.together(base).as_numer_denom()[0])[1]]
+    except (sp.PolynomialError, NotImplementedError):
+        parts = [base]
+    out = []
+    for f in parts:
+        if f.is_zero is False:
+            continue
+        found = f.free_symbols
+        if len(found) == 1:
+            (x,) = found
+            if x.is_integer and f.is_polynomial(x):
+                poly = sp.Poly(f, x)
+                if poly.domain.is_Exact and not any(_allowed(x, r) for r in poly.ground_roots()):
+                    continue
+            zeros = _exponential_zeros(f, x) if x.is_integer and x.is_nonnegative else None
+            if zeros is not None:
+                out += [x - z for z in zeros]
+                continue
+        out.append(-f if f.could_extract_minus_sign() else f)
+    return out
+
+
+_ZERO_SEARCH = 32
+
+
+def _exponential_zeros(e: sp.Expr, x: sp.Symbol) -> list[int] | None:
+    """The zeros of a sum of terms ``c b^x`` over the integers ``x`` at least 0, None when the
+    form is another or no term outgrows the others."""
+    terms = []
+    for term in sp.Add.make_args(sp.expand(e)):
+        ratio = sp.powsimp(sp.expand(term.xreplace({x: x + 1}) / term, power_exp=True))
+        first = term.subs(x, 0)
+        if ratio.free_symbols or first.free_symbols:
+            return None
+        terms.append((abs(complex(ratio)), abs(complex(first))))
+    terms.sort(reverse=True)
+    (growth, size), rest = terms[0], terms[1:]
+    for low in range(_ZERO_SEARCH):
+        if size * growth**low > sum(c * b**low for b, c in rest) * (1 + 1e-9):
+            values = [sp.expand_complex(e.subs(x, v)) for v in range(low)]
+            return [v for v, value in enumerate(values) if value.equals(0) is not False]
+    return None
+
+
+def _allowed(x: sp.Symbol, value: sp.Expr) -> bool:
+    """Whether ``value`` is an integer meeting ``x``'s assumptions."""
+    return bool(value.is_Integer) and not (
+        ((x.is_positive or x in (INDEX, INDEX2)) and value <= 0) or (x.is_nonnegative and value < 0)
+    )
+
+
+def _expressions(
+    diagram: Diagram,
+) -> Iterator[tuple[sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]]]:
+    """Every scalar, weight and phase of ``diagram`` with the ranges of its index symbols."""
+    yield diagram.scalar.to_sympy(), ()
+    for divisor in diagram.divisors:
+        yield divisor, ()
+    for box in diagram.bang_boxes.values():
+        if box.copy_scalar is not None:
+            yield box.copy_scalar.to_sympy(), ()
+    for node in diagram.nodes.values():
+        vector = node.phase
+        if vector is None:
+            continue
+        size = vector.dim.to_sympy()
+        if isinstance(vector, PairPhase):
+            yield (
+                vector.pair.to_sympy_turns(),
+                ((INDEX, size), (INDEX2, vector.dim2.to_sympy())),
+            )
+            continue
+        if vector.stored_rule is not None:
+            yield vector.stored_rule.to_sympy_turns(), ((INDEX, size),)
+        else:
+            for phase in vector.entries().values():
+                yield phase.to_sympy_turns(), ()
+        if vector.weight_rule is not None:
+            yield vector.weight_rule.to_sympy(), ((INDEX, size),)
+        for weight in vector.weights().values():
+            yield weight.to_sympy(), ()
+
+
+def defined_conditions(*diagrams: Diagram) -> tuple[Defined, ...]:
+    """The conditions under which every scalar, weight and phase of ``diagrams`` is defined,
+    without those that always hold."""
+    out: dict[Defined, None] = {}
+    seen: set[tuple[sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]]] = set()
+    for diagram in diagrams:
+        for expr, ranges in _expressions(diagram):
+            if expr.is_number or (expr, ranges) in seen:
+                continue
+            seen.add((expr, ranges))
+            out.update(dict.fromkeys(_conditions(expr, ranges)))
+    return tuple(out)
+
+
+def _conditions(expr: sp.Expr, ranges: tuple[tuple[sp.Symbol, sp.Expr], ...]) -> Iterator[Defined]:
+    """The conditions under which every power in ``expr`` is defined."""
+    for power in sorted(expr.atoms(sp.Pow), key=str):
+        base, exponent = power.args
+        if exponent.is_nonnegative:
+            continue
+        kept = None if exponent.is_negative else exponent
+        for factor in _factors(base):
+            used = factor.free_symbols | (kept.free_symbols if kept is not None else set())
+            yield Defined(factor, kept, tuple(r for r in ranges if r[0] in used))
+
+
+def cancelled(diagram: Diagram, divisors: Iterable[sp.Expr]) -> list[sp.Expr]:
+    """The ``divisors`` over the diagram's symbols alone whose conditions it does not state."""
+    stated = {c.text() for c in defined_conditions(diagram)}
+    return [
+        power
+        for power in divisors
+        if not power.free_symbols & {INDEX, INDEX2}
+        and any(c.text() not in stated for c in _conditions(power, ()))
+    ]
+
+
+def defined_text(*diagrams: Diagram, clauses: Sequence[Clause] = ()) -> str:
+    """``n != 0, d != 2``: the conditions of :func:`defined_conditions` that ``clauses`` leave
+    open, empty when none."""
+    return ", ".join(
+        sorted({c.text() for c in defined_conditions(*diagrams) if not _covered(c, clauses)})
+    )
+
+
+def _covered(condition: Defined, clauses: Sequence[Clause]) -> bool:
+    """Whether a clause leaves out the one value that ``condition`` excludes."""
+    point = condition.excluded
+    return point is not None and any(
+        c.symbol == str(point[0]) and not c.contains(int(point[1])) for c in clauses
+    )
+
+
+def _under(condition: Defined, clauses: Sequence[Clause]) -> Iterator[Defined]:
+    """What ``condition`` leaves to state under ``clauses``, in their own symbols."""
+    from archytaszx.semantics.restrict import EQ, MULTIPLICITY
+
+    symbols = {str(s): s for e in (condition.base, condition.exponent) if e for s in e.free_symbols}
+    fixed: dict[sp.Symbol, sp.Expr] = {}
+    shifted: dict[sp.Symbol, sp.Expr] = {}
+    for clause in clauses:
+        x = symbols.get(clause.symbol)
+        if x is None:
+            continue
+        if clause.form == EQ:
+            fixed[x] = sp.sympify(clause.c)
+        elif clause.substitutes and clause.kind == MULTIPLICITY and clause.fresh:
+            fresh = sp.Symbol(clause.fresh, integer=True, nonnegative=True)
+            shifted[x] = clause.a * fresh + clause.c
+    exponent = None if condition.exponent is None else condition.exponent.xreplace(fixed)
+    if exponent is not None and exponent.xreplace(shifted).is_nonnegative:
+        return
+    ranges = tuple((x, sp.sympify(d).xreplace(fixed)) for x, d in condition.ranges)
+    for factor in _factors(condition.base.xreplace(fixed)):
+        if _factors(factor.xreplace(shifted)):
+            yield Defined(factor, exponent, ranges)
+
+
+def holds_where(left: Diagram, right: Diagram, restriction: Restriction | None = None) -> str:
+    """``; holds where the scalars are defined: n != 0`` for a claim of the pair under
+    ``restriction``, empty when they always are."""
+    clauses = () if restriction is None else restriction.clauses
+    found = (u for c in defined_conditions(left, right) for u in _under(c, clauses))
+    text = ", ".join(sorted({c.text() for c in found if not _covered(c, clauses)}))
+    return f"; holds where the scalars are defined: {text}" if text else ""
+
+
+def undefined_at(values: Mapping[str, object], *diagrams: Diagram) -> str:
+    """The first condition of ``diagrams`` that fails at ``values``, empty when none does."""
+    return next((c.text() for c in defined_conditions(*diagrams) if not c.holds(values)), "")

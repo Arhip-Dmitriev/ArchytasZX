@@ -5443,6 +5443,9 @@ class _SymExport:
         self.b = out.labelled(right)
         out.register(left)
         out.register(right)
+        out.set_range(left, right)
+        out.from_zero |= out.nonzero_counts
+        out.no_range_mults()
         self.joined = joined is not None
         if joined is not None:
             own = [n.phase for d in (left, right) for n in d.nodes.values()]
@@ -6233,15 +6236,20 @@ class _SymExport:
         for i, nm in enumerate(self.dnames[: self.nsym]):
             low = self.fl[i] if i < len(self.fl) else 0
             hyps.append(f"(h_{nm} : {max(low, 1)} ≤ {nm})")
+        positive = [n for raw, n, _ in self.params if raw in out.nonzero_counts]
         hyps += [f"(hc{j} : {c})" for j, c in enumerate(self.constraints)]
+        hyps += [f"(h_{n} : 0 < {n})" for n in positive]
+        where, where_args = out.where_hyps(out.where)
         hyp_args = " ".join(
             [
                 *(f"h_{nm}" for nm in self.dnames[: self.nsym]),
                 *(f"hc{j}" for j in range(len(self.constraints))),
+                *(f"h_{n}" for n in positive),
             ]
         )
         self.binders, self.args = binders, args
-        self.bh, self.ah = _join(binders, *hyps), _join(args, hyp_args)
+        self.bh = _join(binders, *hyps, where)
+        self.ah = _join(args, hyp_args, where_args)
         self.rho = f"(ρ {args})" if args else "ρ"
         self.hr = self.call("rhoOK")
         self.s0t, self.s1t = _paren(out.text(self.m0)), _paren(out.text(self.m1))
