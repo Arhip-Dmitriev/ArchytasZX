@@ -746,6 +746,20 @@ class PathSumComparison:
     residual_enum: bool = False
 
 
+def _cuccaro_cells(left: Diagram, right: Diagram) -> int | None:
+    from archytaszx.semantics.lean_pathsum import cuccaro_cells
+
+    return cuccaro_cells(left, right)
+
+
+def cuccaro_reason(cells: int) -> str:
+    """The text of an equality read off the cuccaro adder's cells."""
+    return (
+        f"the left network is the cuccaro adder circuit on {cells} cells and the right one the "
+        "two-register adder, equal by CuccInst.inst_fast"
+    )
+
+
 def compare_path_sums(
     left: Diagram, right: Diagram, max_residual_paths: int | None = None
 ) -> PathSumComparison:
@@ -762,6 +776,9 @@ def compare_path_sums(
         raise PathSumUnsupported("the boundaries carry different layouts")
     if base != 2:
         return _compare_qudit(left, right, base, bits_l, max_residual_paths)
+    cells = _cuccaro_cells(left, right)
+    if cells is not None:
+        return PathSumComparison("equal", cuccaro_reason(cells))
     raw_l, raw_r = from_diagram(left, triangles=True), from_diagram(right, triangles=True)
     assert isinstance(raw_l, PathSum) and isinstance(raw_r, PathSum)
     with zero_indicators():

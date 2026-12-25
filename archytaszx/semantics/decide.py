@@ -2278,6 +2278,24 @@ def _point_refuted(
     return oracle.mismatch is not None
 
 
+def _cuccaro_first(left: Diagram, right: Diagram, parameters_agree: bool) -> Decision | None:
+    """EQUAL for a pair that :func:`~archytaszx.semantics.lean_pathsum.cuccaro_cells` accepts;
+    else None."""
+    from archytaszx.semantics.lean_pathsum import cuccaro_cells
+    from archytaszx.semantics.pathsum_diagram import cuccaro_reason
+
+    cells = cuccaro_cells(left, right)
+    if cells is None:
+        return None
+    return Decision(
+        EqualityVerdict.EQUAL,
+        DecisionMethod.PATH_SUM,
+        cuccaro_reason(cells),
+        parameters_agree=parameters_agree,
+        stops=(("path_sum", "equal"),),
+    )
+
+
 def _mixed_path_sum_first(left: Diagram, right: Diagram, parameters_agree: bool) -> Decision | None:
     """The path-sum rung's decision on a pair that
     :func:`~archytaszx.semantics.pathsum_mixed.is_mixed_pair` accepts, when it settles; else
@@ -2444,7 +2462,9 @@ def _decide(
         )
 
     if _USE_PATH_SUM.get():
-        early = _mixed_path_sum_first(family_l, family_r, parameters_agree)
+        early = _cuccaro_first(family_l, family_r, parameters_agree) or _mixed_path_sum_first(
+            family_l, family_r, parameters_agree
+        )
         if early is not None:
             return early
 

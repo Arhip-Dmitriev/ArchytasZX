@@ -28,7 +28,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import sympy as sp  # type: ignore[import-untyped]
 
@@ -3520,6 +3520,81 @@ def _shared_phases(diagram: Diagram, m: int) -> tuple[list[tuple[str, int]], dic
     return own, index
 
 
+class _CuccSides(NamedTuple):
+    """The two networks of a pair, their phase vectors, label bit counts and scalars."""
+
+    left: _NetSide
+    right: _NetSide
+    phases: list[tuple[str, int]]
+    labs: dict[int, int]
+    scalars: tuple[str, str]
+
+    def args(
+        self,
+    ) -> tuple[
+        tuple[list[str], list[int]],
+        tuple[list[str], list[int]],
+        int,
+        tuple[str, str],
+        list[tuple[str, int]],
+        dict[int, int],
+    ]:
+        """The arguments of :func:`~archytaszx.semantics.lean_cucc.match`."""
+        return (
+            (self.left.nodes, self.left.summed),
+            (self.right.nodes, self.right.summed),
+            self.left.boundary,
+            self.scalars,
+            self.phases,
+            self.labs,
+        )
+
+
+def _cuccaro_sides(left: Diagram, right: Diagram) -> _CuccSides | None:
+    """The networks of a pair with the counts of a cuccaro adder instance, None else."""
+    from archytaszx.semantics import lean_cucc
+
+    n_out, n_in = len(left.boundary_outputs), len(left.boundary_inputs)
+    ports = n_in + n_out
+    if lean_cucc.copies(len(left.nodes), ports) is None:
+        return None
+    if (len(right.boundary_outputs), len(right.boundary_inputs)) != (n_out, n_in):
+        return None
+    if any(node.phase is not None for node in right.nodes.values()):
+        return None
+    if _table_modulus(left) != 8:
+        return None
+    phases, index = _shared_phases(left, 8)
+    side_l, _ = _net_side(left, 8, phases, 1 << 16, prefer=index)
+    side_r, _ = _net_side(right, 8, [], 1 << 17)
+    side_r.nodes = [
+        re.sub(r"\d+⟩$", "0⟩", t) if t.startswith(("⟨.X", "⟨.Z")) else t for t in side_r.nodes
+    ]
+    if side_l.boundary != ports or side_r.boundary != ports:
+        return None
+    if any(side_l.k_of[x] != side_r.k_of[x] for x in range(ports)):
+        return None
+    sc = _scalars()
+    labs = dict(sorted({**side_l.k_of, **side_r.k_of}.items()))
+    scalars = (sc.text(side_l.scalar), sc.text(side_r.scalar))
+    return _CuccSides(side_l, side_r, phases, labs, scalars)
+
+
+def cuccaro_cells(left: Diagram, right: Diagram) -> int | None:
+    """The cell count n when ``left`` is the cuccaro adder circuit on n cells and ``right`` the
+    two-register adder, by the side conditions of ``CuccInst.inst_fast``; None else."""
+    from archytaszx.algebra.pathsum import PathSumError
+    from archytaszx.semantics import lean_cucc
+    from archytaszx.semantics.lean_scalar import ScalarUnsupported
+
+    try:
+        sides = _cuccaro_sides(left, right)
+        found = None if sides is None else lean_cucc.match(*sides.args())
+    except (PathSumError, ScalarUnsupported, ValueError):
+        return None
+    return None if found is None else found.n
+
+
 def export_cuccaro(
     left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False
 ) -> str | None:
@@ -3527,36 +3602,12 @@ def export_cuccaro(
     (:func:`~archytaszx.semantics.lean_cucc.proof_lines`), read off the networks; None else."""
     from archytaszx.semantics import lean_cucc
 
-    ports = len(left.boundary_inputs) + len(left.boundary_outputs)
-    if lean_cucc.copies(len(left.nodes), ports) is None:
+    sides = _cuccaro_sides(left, right)
+    lines = None if sides is None else lean_cucc.proof_lines(*sides.args(), name=name)
+    if sides is None or lines is None:
         return None
-    m = math.lcm(_table_modulus(left), _table_modulus(right))
-    if m != 8:
-        return None
-    phases, index = _shared_phases(left, m)
-    if any(node.phase is not None for node in right.nodes.values()):
-        return None
-    side_l, _ = _net_side(left, m, phases, 1 << 16, prefer=index)
-    side_r, _ = _net_side(right, m, [], 1 << 17)
-    side_r.nodes = [
-        re.sub(r"\d+⟩$", "0⟩", t) if t.startswith(("⟨.X", "⟨.Z")) else t for t in side_r.nodes
-    ]
-    if side_l.boundary != ports or side_r.boundary != ports:
-        return None
-    sc = _scalars()
-    s_l, s_r = sc.text(side_l.scalar), sc.text(side_r.scalar)
-    labs = {**side_l.k_of, **side_r.k_of}
-    lines = lean_cucc.proof_lines(
-        (side_l.nodes, side_l.summed),
-        (side_r.nodes, side_r.summed),
-        ports,
-        (s_l, s_r),
-        phases,
-        dict(sorted(labs.items())),
-        name,
-    )
-    if lines is None:
-        return None
+    side_l, side_r, phases, labs, (s_l, s_r) = sides
+    m = 8
     body = NetBody(
         lines, labs, s_l, s_r, m, sides=((left, side_l, 1 << 16), (right, side_r, 1 << 17))
     )

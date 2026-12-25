@@ -17,14 +17,19 @@ networks at every size, Lean accepting it and refusing a changed node and two sw
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from archytaszx.algebra.pathsum import PathSum
-from archytaszx.diagram.graph import Diagram
+from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
+from archytaszx.diagram.graph import Diagram, NodeId
+from archytaszx.semantics.decide import DecisionMethod, EqualityVerdict, decide_equal
+from archytaszx.semantics.kernel import Symbolic
 from archytaszx.semantics.lean_net import check, lean_project
-from archytaszx.semantics.lean_pathsum import export_cuccaro
+from archytaszx.semantics.lean_pathsum import cuccaro_cells, export_cuccaro
 from archytaszx.semantics.pathsum_diagram import from_diagram
 from benchmarks import stages, subject
 from benchmarks.lean import statement_level
@@ -71,6 +76,80 @@ def test_other_pairs_are_no_instance() -> None:
     doubled = left.copy()
     doubled.multiply_scalar(left.scalar)
     assert export_cuccaro(doubled, right) is None
+
+
+@pytest.mark.parametrize("n", [2, 17, 40])
+def test_an_instance_is_decided_from_its_cells(n: int) -> None:
+    decision = decide_equal(*_sides(n))
+    assert decision.verdict is EqualityVerdict.EQUAL
+    assert decision.method is DecisionMethod.PATH_SUM
+    assert isinstance(decision.proof, Symbolic) and "inst_fast" in decision.reason
+    assert "CuccInst.inst_fast" in decision.proof.source
+
+
+def _rephased(d: Diagram, ids: list[NodeId]) -> Diagram:
+    """``d`` with the first phase among ``ids`` replaced by another one of ``d``."""
+    at = next(i for i in ids if d.nodes[i].phase is not None)
+    out = d.copy()
+    out.set_phase(
+        at, next(m.phase for m in d.nodes.values() if m.phase not in (None, d.nodes[at].phase))
+    )
+    return out
+
+
+def _recoloured(d: Diagram, ids: list[NodeId]) -> Diagram:
+    """``d`` with the first Z spider among ``ids`` made an X spider."""
+    at = next(i for i in ids if d.nodes[i].generator_type == Z_SPIDER)
+    out = d.copy()
+    out._nodes[at] = replace(d.nodes[at], generator_type=X_SPIDER)
+    return out
+
+
+def _crossed(d: Diagram, ids: list[NodeId]) -> Diagram:
+    """``d`` with two wires at the nodes ``ids`` crossed."""
+    wires = [w for w in d.sorted_wires() if w.a.node_id in ids and w.b.node_id in ids]
+    v, w = wires[0], wires[5]
+    out = d.copy()
+    out.remove_wire(v.a, v.b)
+    out.remove_wire(w.a, w.b)
+    out.add_wire(v.a, w.b)
+    out.add_wire(w.a, v.b)
+    return out
+
+
+@pytest.mark.parametrize("cell", [0, 8, 16])
+@pytest.mark.parametrize("change", [_rephased, _recoloured, _crossed])
+def test_one_change_in_a_cell_is_no_instance(
+    cell: int, change: Callable[[Diagram, list[NodeId]], Diagram]
+) -> None:
+    left, right = _sides(17)
+    ids = sorted(left.nodes)[1 + 50 * cell : 51 + 50 * cell]
+    assert cuccaro_cells(left, right) == 17
+    assert cuccaro_cells(change(left, ids), right) is None
+
+
+@pytest.mark.parametrize("at", [0, 8, 33])
+def test_two_crossed_ports_are_no_instance(at: int) -> None:
+    left, right = _sides(17)
+    for side in (left, right):
+        for get, put in (
+            ("boundary_inputs", "set_boundary_inputs"),
+            ("boundary_outputs", "set_boundary_outputs"),
+        ):
+            refs = list(getattr(side, get))
+            i = min(at, len(refs) - 2)
+            refs[i], refs[i + 1] = refs[i + 1], refs[i]
+            out = side.copy()
+            getattr(out, put)(refs)
+            pair = (out, right) if side is left else (left, out)
+            assert cuccaro_cells(*pair) is None
+
+
+@pytest.mark.parametrize("n", [2, 3])
+def test_a_changed_cell_is_decided_unequal(n: int) -> None:
+    left, right = _sides(n)
+    decision = decide_equal(_rephased(left, sorted(left.nodes)), right)
+    assert decision.verdict is EqualityVerdict.UNEQUAL
 
 
 def test_wide_nodes_without_phase_add_no_path_sum_terms() -> None:

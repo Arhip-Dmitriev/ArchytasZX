@@ -24,6 +24,7 @@ import re
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from archytaszx.semantics.lean_scalar import raised_power
 
@@ -54,14 +55,27 @@ def _net(body: str) -> tuple[list[Node], list[int], list[int]]:
 
 
 @lru_cache(maxsize=1)
-def _cell() -> tuple[list[Node], dict[int, tuple[int, ...]]]:
+def _cell_source() -> tuple[tuple[list[Node], list[int], list[int]], dict[int, tuple[int, ...]]]:
+    """The cell network of CuccCell.lean and its phase tables."""
     src = (
         Path(__file__).resolve().parent.parent / "lean" / "ArchytasZX" / "CuccCell.lean"
     ).read_text()
     m = re.search(r"^def NL : Net := (.*)$", src, re.MULTILINE)
     if m is None:
         raise ValueError("no cell network")
-    return _net(m.group(1))[0], _phases(src)
+    net, phases = _net(m.group(1)), _phases(src)
+    if any(a[4] and a[4] not in phases for a in net[0]):
+        raise ValueError("a cell phase is not a number of eighths")
+    return net, phases
+
+
+def _cell() -> tuple[list[Node], dict[int, tuple[int, ...]]]:
+    net, phases = _cell_source()
+    return net[0], phases
+
+
+def _cell_summed() -> list[int]:
+    return _cell_source()[0][1]
 
 
 def _phases(src: str) -> dict[int, tuple[int, ...]]:
@@ -206,6 +220,87 @@ def copies(nodes: int, ports: int) -> int | None:
     return n if rest == 0 and n >= 2 and ports == 4 * n + 1 else None
 
 
+class Match(NamedTuple):
+    """A recognised instance: ``n`` cells in the order ``ordN cut n``, the label table from the
+    chain to the left network and the phase tables by index."""
+
+    n: int
+    cut: int
+    table: dict[int, int]
+    phases: dict[int, tuple[int, ...]]
+
+
+def _spec_dims(n: int) -> dict[int, int]:
+    """The bit count of each summed label of ``spec n``."""
+    base, k = 131072, n - 1
+    out = {base + i * k + t: t + 2 for i in range(2) for t in range(k)}
+    out |= {base + 2 * k + i: n for i in range(3)}
+    out |= {
+        base + 2 * k + 3 + i * (n - 2) + (n - 2 - t): t + 1 for i in range(2) for t in range(1, k)
+    }
+    return out
+
+
+def _ends_agree(n: int, tbl: Mapping[int, int], summed: Sequence[int]) -> bool:
+    """Whether ``tbl`` takes the chain's summed labels onto ``summed`` and its boundary labels
+    to the registers' bits."""
+    cell = [_g(x) for x in _cell_summed()]
+    chain = [n * _W, *(x + k * _W for k in range(n) for x in cell)]
+    chain += [x + k * _W for k in range(n) for x in (0, 1) if x + k * _W != 1]
+    if any(x not in tbl for x in chain) or sorted(tbl[x] for x in chain) != sorted(summed):
+        return False
+    ends = {n * _W + 1: 0}
+    for label, r in ((70, 2), (71, 0), (72, 3), (73, 1)):
+        ends |= {j * _W + label: _reg(n, r, j) for j in range(n)}
+    return all(tbl.get(x) == y for x, y in ends.items())
+
+
+def match(
+    left: tuple[Sequence[str], Sequence[int]],
+    right: tuple[Sequence[str], Sequence[int]],
+    ports: int,
+    scalars: tuple[str, str],
+    phases: Sequence[tuple[str, int]],
+    labs: Mapping[int, int],
+) -> Match | None:
+    """The instance that the arguments of :func:`proof_lines` are when every side condition of
+    ``CuccInst.inst_fast`` holds, else None."""
+    n = copies(len(left[0]), ports)
+    if n is None or 4 * n >= _BASE_R:
+        return None
+    parsed = []
+    for texts in (left[0], right[0]):
+        found = [_NODE.fullmatch(t) for t in texts]
+        if None in found:
+            return None
+        parsed.append([(m[1], _ints(m[2]), _ints(m[3]), int(m[4]), int(m[5])) for m in found if m])
+    inst, spec = parsed
+    if spec != _spec(n) or list(right[1]) != list(range(_BASE_R, _BASE_R + 4 * n - 3)):
+        return None
+    if not _power_text(scalars[0], 16 * n - 1) or not _power_text(scalars[1], n - 1):
+        return None
+    if any(labs.get(x) != k for x, k in _spec_dims(n).items()):
+        return None
+    small = [x for x in labs if x < _BASE_R]
+    if any(labs[x] != 1 for x in small) or not {*left[1], *range(ports)} <= set(small):
+        return None
+    vecs = [
+        _PH.fullmatch(f"  | {i} => fun v => {body} / (({m} : ℕ) : ℝ)")
+        for i, (body, m) in enumerate(phases, 1)
+    ]
+    if any(v is None or v[3] != "8" for v in vecs):
+        return None
+    iph = {int(v[1]): _ints(v[2].strip("[]")) for v in vecs if v is not None}
+    if any(a[4] and a[4] not in iph for a in inst):
+        return None
+    aligned = _align(inst, n, iph)
+    if aligned is None or not _ends_agree(n, aligned[1], left[1]):
+        return None
+    if max(aligned[1].values()) >= _BIG:
+        return None
+    return Match(n, *aligned, iph)
+
+
 def _net_line(tag: str, nodes: Sequence[str], summed: Sequence[int], ports: int) -> list[str]:
     net = f"⟨[{', '.join(nodes)}], {list(summed)}, {list(range(ports))}⟩"
     return [f"def N{tag} : Net := {net}", ""]
@@ -223,27 +318,11 @@ def proof_lines(
     """The networks ``NL``, ``NR`` (each its nodes' texts and summed labels) over ``ports``
     boundary labels and the theorem ``name : Equal`` of them at ``scalars``, None when the pair is
     not a cuccaro instance; ``phases`` and ``labs`` are those of the environment ``E``."""
-    n = copies(len(left[0]), ports)
-    if n is None or 4 * n >= _BASE_R:
-        return None
-    inst, spec = (
-        [(k, _ints(o), _ints(i), int(d), int(p)) for k, o, i, d, p in _NODE.findall(" ".join(t))]
-        for t in (left[0], right[0])
-    )
-    s_l, s_r = scalars
-    if spec != _spec(n) or not _power_text(s_l, 16 * n - 1) or not _power_text(s_r, n - 1):
-        return None
-    vecs = [
-        _PH.fullmatch(f"  | {i} => fun v => {body} / (({m} : ℕ) : ℝ)")
-        for i, (body, m) in enumerate(phases, 1)
-    ]
-    if any(v is None or v[3] != "8" for v in vecs):
-        return None
-    iph = {int(v[1]): _ints(v[2].strip("[]")) for v in vecs if v is not None}
-    found = _align(inst, n, iph)
+    found = match(left, right, ports, scalars, phases, labs)
     if found is None:
         return None
-    m, tbl = found
+    n, m, tbl, iph = found
+    s_l, s_r = scalars
     top = len(phases)
     tab = ", ".join(str(list(iph.get(i, ()))) for i in range(top + 1))
     bits = max(tbl.values()).bit_length()
