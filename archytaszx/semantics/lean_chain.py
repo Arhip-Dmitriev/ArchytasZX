@@ -599,7 +599,8 @@ def _iso(
 ) -> tuple[dict[int, int], list[int]]:
     """A label map from ``chain`` onto the instance, extending ``seed``, and the chain node
     matched to each instance node, nodes matched by kind, dimension, phase vector and legs in
-    order; raises :class:`PathSumUnsupported` when there is none."""
+    order, the search started at the nodes on the boundary; raises :class:`PathSumUnsupported`
+    when there is none."""
     nodes = chain[0]
     if len(nodes) != len(inst):
         raise PathSumUnsupported("the chain and the instance have different node counts")
@@ -633,7 +634,10 @@ def _iso(
             at.setdefault(x, []).append(b)
     order: list[int] = []
     seen: set[int] = set()
-    for start in range(len(inst)):
+    ends = set(chain[2])
+    rim = range(len(ends))
+    held = [any(x in rim for x in (*node[1], *node[2])) for node in inst]
+    for start in sorted(range(len(inst)), key=lambda i: not held[i]):
         if start in seen:
             continue
         queue = deque([start])
@@ -656,7 +660,12 @@ def _iso(
         for x in (*inst[i][1], *inst[i][2]):
             if x in back:
                 return chain_at.get(back[x], [])
-        return list(range(len(nodes)))
+        if not held[i]:
+            return list(range(len(nodes)))
+        return sorted(
+            range(len(nodes)),
+            key=lambda j: ends.isdisjoint((*nodes[j][1], *nodes[j][2])),
+        )
 
     found: dict[int, int] = {}
     stack: list[tuple[list[int], int, list[tuple[int, int]]]] = []

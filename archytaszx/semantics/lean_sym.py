@@ -2353,10 +2353,64 @@ def _c19(r: Sequence[tuple[int, int]], t: STm) -> Any:
     return None
 
 
+def rc_sq(t: STm, i: int, s: int) -> STm | None:
+    """``rcSq``: the square root ``i`` of the coefficient, ``c = s² m``, as ``s`` times the
+    square root of ``m``."""
+    c = t[0]
+    if i >= len(c[3]) or s < 1 or c[3][i] % (s * s):
+        return None
+    f, rc = rc_ins(c[3][i] // (s * s), (*c[3][:i], *c[3][i + 1 :]))
+    return ((c[0] * (s * f), c[1], c[2], rc, c[4], c[5]), t[1], t[2], t[3])
+
+
+def _c21(r: Sequence[tuple[int, int]], t: STm) -> Any:
+    """Rule 21 at the first square root of the coefficient with a square factor."""
+    for i, c in enumerate(t[0][3]):
+        s = math.prod(int(p) ** (k // 2) for p, k in sp.factorint(c).items())
+        if s > 1:
+            u = rc_sq(t, i, s)
+            if u is not None:
+                return u, (i, 21, s)
+    return None
+
+
+def _c19x(r: Sequence[tuple[int, int]], t: STm) -> Any:
+    """Rule 19 at the first sum of constant range ``d`` that no delta reads and whose roots of
+    unity have moduli dividing ``d``, one of them ``d``: the first root below ``d`` lifted."""
+    dd, pp = _occ(t)
+    for x, d in t[1]:
+        if x in dd or x not in pp or not (dm_const(d) and d[0] > 0):
+            continue
+        at = [i for i, g in enumerate(t[3]) if fac_has(x, g)]
+        if not all(dm_const(t[3][i][0]) and t[3][i][0][0] > 0 for i in at):
+            continue
+        tops = [i for i in at if t[3][i][0] == d]
+        low = [i for i in at if t[3][i][0] != d]
+        if not tops or not low or any(d[0] % t[3][i][0][0] for i in low):
+            continue
+        u = ph_lift(t, low[0], tops[0])
+        if u is not None:
+            return u, (low[0], 19, tops[0])
+    return None
+
+
+def m_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int, int]] | None:
+    """A step of ``elimStepF`` and its hint: :func:`c_choice`, else rule 19 at the roots of one
+    sum (:func:`_c19x`), else rule 21."""
+    for fn in (c_choice, _c19x, _c21):
+        got: tuple[STm, tuple[int, int, int]] | None = fn(r, t)
+        if got is not None:
+            return got
+    return None
+
+
 def l_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int, int]] | None:
-    """A step of ``elimStepF`` and its hint: :func:`c_choice`, else rule 19."""
-    got: tuple[STm, tuple[int, int, int]] | None = c_choice(r, t)
-    return got if got is not None else _c19(r, t)
+    """A step of ``elimStepF`` and its hint: :func:`c_choice`, else rule 19, else rule 21."""
+    for fn in (c_choice, _c19, _c21):
+        got: tuple[STm, tuple[int, int, int]] | None = fn(r, t)
+        if got is not None:
+            return got
+    return None
 
 
 def f_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int, int]] | None:
@@ -2369,8 +2423,11 @@ def f_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int,
 
 
 def rx_cert_l(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) -> RxCert | None:
-    """:func:`rx_cert_f` with :func:`l_choice`, rounds of at most C_STEPS steps."""
-    return rx_cert_f(fl, e, ranges, l_choice, (C_STEPS,))
+    """:func:`rx_cert_f` with :func:`l_choice`, else with :func:`m_choice`, rounds of at most
+    C_STEPS steps."""
+    return rx_cert_f(fl, e, ranges, l_choice, (C_STEPS,)) or rx_cert_f(
+        fl, e, ranges, m_choice, (C_STEPS,)
+    )
 
 
 def rx_cert_f(

@@ -12,12 +12,14 @@ kind `2` on `d²` (`c (j / d) (j % d) / M`) and a splitter `k' → (a', b')` int
 `[d ∣ a' - a] [d ∣ b' - b] ω_M^(c a b)`, the labels `k`, `k'` summed out. `trNodesK` is
 `trNodesG` with the identity normaliser that takes such a block of three nodes as one step when
 `k`, `k'` are internal labels read nowhere else (`foldOK`); `eval_trK` and `equal_symSK` prove
-`Equal` through it. `elimStepF` adds two steps to `elimStepC`, each keeping a term's value for
+`Equal` through it. `elimStepF` adds steps to `elimStepC`, each keeping a term's value for
 every valuation: `17` the delta `f = [M ∣ p]` at `j` plus `-(c s)` times the delta
 `g = [m ∣ s x + b]` at `i` of the others (`x` the pivot of `g`, `c` the coefficient of `x` in
 `p`, `M ∣ c s m`), coefficients mod `M`; `18` the root of unity `[M ∣ p]` at `i` split into
 `[M ∣ p₀]` and `[d ∣ p₁ / (M / d)]`, `p₁` the monomials of `p` reading the sum `x` at `j` of
-constant range `d ∣ M`, each coefficient a multiple of `M / d`. `rxNfF` is `rxNfC` with
+constant range `d ∣ M`, each coefficient a multiple of `M / d`; `19` the root of unity at `i` lifted
+to the modulus of the root at `j`; `21` the square root `√(j² m)` at `i` of the coefficient as
+`j √m`. `rxNfF` is `rxNfC` with
 `elimStepF`. `elimAllFS`, `elimAllF_append`, `elimAllF_of_S` and `normTmF_one` check a round's
 steps in chunks; `trNodesKM` is `trNodesK` with the labels before each step as a bit mask
 (`trNetKM_eq`).
@@ -206,12 +208,57 @@ theorem phLift_ok (ρ : Val) (t t' : STm) (i j : ℕ) (h : phLift t i j = some t
     rw [hb]
   · simp at h
 
+/-! ## Rule 21 -/
+
+/-- Rule `21`: the square root `√c` at `i` of the coefficient, `c = s² m`, as `s √m`. -/
+def rcSq (t : STm) (i s : ℕ) : Option STm :=
+  match t.c.rc[i]? with
+  | some a =>
+    if s * s * (a / (s * s)) = a then
+      some ⟨{ t.c with
+          q := t.c.q * ((s * (CMon.rcIns (a / (s * s)) (t.c.rc.eraseIdx i)).1 : ℕ) : ℚ)
+          rc := (CMon.rcIns (a / (s * s)) (t.c.rc.eraseIdx i)).2 }, t.sums, t.dels, t.phs⟩
+    else none
+  | none => none
+
+theorem rt_eraseIdx : ∀ (l : List ℕ) (i a : ℕ), l[i]? = some a →
+    (l.map rt).prod = rt a * ((l.eraseIdx i).map rt).prod
+  | [], i, a, h => by simp at h
+  | x :: l, 0, a, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    simp
+  | x :: l, i + 1, a, h => by
+    simp only [List.getElem?_cons_succ] at h
+    simp only [List.eraseIdx_cons_succ, List.map_cons, List.prod_cons, rt_eraseIdx l i a h]
+    ring
+
+theorem rcSq_ok (ρ : Val) (t t' : STm) (i s : ℕ) (h : rcSq t i s = some t') (ν : ℕ → ℤ) :
+    t'.den ρ ν = t.den ρ ν := by
+  unfold rcSq at h
+  split at h
+  · next a ha =>
+    split_ifs at h with hs
+    simp only [Option.some.injEq] at h
+    subst h
+    have hrt : rt a = (s : ℂ) * rt (a / (s * s)) := by
+      conv_lhs => rw [← hs]
+      rw [rt_mul, rt_mul, rt_sq]
+    have hin := rcIns_den (a / (s * s)) (t.c.rc.eraseIdx i)
+    unfold STm.den CMon.den
+    simp only [rt_eraseIdx _ _ _ ha, body_eq]
+    rw [hrt, mul_assoc (s : ℂ), ← hin]
+    push_cast
+    ring
+  · simp at h
+
 /-! ## Steps and normal forms -/
 
-/-- Rule `19` `phLift`; rule `18` `phSplit`; rule `17` `carry17` at the delta at `j`; else
-`elimStepC`. -/
+/-- Rule `21` `rcSq`; rule `19` `phLift`; rule `18` `phSplit`; rule `17` `carry17` at the delta
+at `j`; else `elimStepC`. -/
 def elimStepF (R : List (ℕ × ℕ)) (t : STm) (i r j : ℕ) : Option STm :=
-  if r = 19 then phLift t i j
+  if r = 21 then rcSq t i j
+  else if r = 19 then phLift t i j
   else if r = 18 then phSplit t i j
   else if r = 17 then
     match t.dels.drop j with
@@ -226,7 +273,8 @@ theorem elimStepF_ok (ρ : Val) (hρ : ρ.OK) (R : List (ℕ × ℕ)) (t t' : ST
     (h : elimStepF R t i r j = some t') (ν : ℕ → ℤ) (hν : InLab R ν) :
     t'.den ρ ν = t.den ρ ν := by
   unfold elimStepF at h
-  split_ifs at h with h19 h18 h17
+  split_ifs at h with h21 h19 h18 h17
+  · exact rcSq_ok ρ t t' i j h ν
   · exact phLift_ok ρ t t' i j h ν
   · exact phSplit_ok ρ t t' i j h ν
   · split at h
@@ -363,7 +411,7 @@ theorem nfGoF_none (R : List (ℕ × ℕ)) (fl : List ℕ) (h : List RHint) (hs 
   simp [nfGoF, hh]
 
 /-- The residual normalised term by term with the labels' ranges `R`, the rounds `H`, the carry
-steps and rules `17`, `18`. -/
+steps and rules `17` to `19`, `21`. -/
 def rxNfF (R : List (ℕ × ℕ)) (fl : List ℕ) (H : List (List RHint)) (e : List STm) : List STm :=
   nfGoF R fl H [] e
 
