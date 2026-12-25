@@ -111,6 +111,7 @@ ROOTS = [
     ("(d-1)^n", "(d-1)^n"),
 ]
 PRODUCTS = [("2^(n*d)", "2^(n*d)"), ("2^(n*d)", "(2^n)^d")]
+REALS = [("exp(I*pi*n)", "(-1)^n")]
 UNREAD = [
     ("1/sqrt(d-1)", "1/sqrt(d-1)", "the theorem assumes 0 < d, d ≠ 1"),
     ("(d-1)^(n/2)", "sqrt(d-1)^n", "a divisor or a power of what may be zero"),
@@ -220,8 +221,13 @@ def _cases() -> dict[str, tuple[str, str]]:
         ),
         "dim d, e\na = Z(1 -> 1, e)\nc = Z(1 -> 1, d)\ninputs a.in0, c.in0\noutputs a.out0, c.out0",
     )
-    for a, b, *_ in (*UNSCALED, *ROOTS, *PRODUCTS, *UNREAD):
+    for a, b, *_ in (*UNSCALED, *ROOTS, *PRODUCTS, *REALS, *UNREAD):
         cases[f"{a} against {b}"] = _scaled(a, b)
+    node = "dim d\ncount n\na = Z(1 -> 1, d) phase{k: "
+    cases["phase k*(n-1)/d and k/d"] = (
+        f"{node}k*(n-1)/d}}\nb = Z(1 -> 1, d) phase{{k: k/d}}\nwire a.out0 -- b.in0",
+        f"{node}k*n/d}}",
+    )
     return cases
 
 
@@ -250,9 +256,14 @@ def test_an_open_size_is_read_or_refused_with_a_reason(name: str, tmp_path: Path
     assert "opaque_" not in source.partition("def T0 : String")[2]
 
 
-@pytest.mark.parametrize("pair", [*ROOTS, *PRODUCTS, *((a, b) for a, b, _ in UNSCALED)])
+@pytest.mark.parametrize("pair", [*ROOTS, *PRODUCTS, *REALS, *((a, b) for a, b, _ in UNSCALED)])
 def test_the_scalar_is_read(pair: tuple[str, str], tmp_path: Path) -> None:
     assert "lean: main_text states" in _export(" against ".join(pair), str(tmp_path / "x.lean"))
+
+
+def test_a_sum_of_phases_over_a_count_is_read(tmp_path: Path) -> None:
+    message = _export("phase k*(n-1)/d and k/d", str(tmp_path / "x.lean"))
+    assert "lean: main_text states" in message
 
 
 @pytest.mark.parametrize("a, b, least", UNSCALED)

@@ -346,9 +346,10 @@ def _at_values(
     held: Iterable[int],
 ) -> tuple[str, str, Open | None]:
     """``stated``, the text of theorem ``name`` after its name, at ``values``: the statement
-    without binders, the proof of it, and the names that ``values`` leaves open, None without any;
-    the proof is at ``x + 1`` for an open name ``x`` that must be positive. ``spelt`` has the
-    texts' names by variable, ``held`` the numbers written in the texts."""
+    without binders, a real variable of a text's name being the number, the proof of it, and the
+    names that ``values`` leaves open, None without any; the proof is at ``x + 1`` for an open name
+    ``x`` that must be positive. ``spelt`` has the texts' names by variable, ``held`` the numbers
+    written in the texts."""
     given, rest = _split_binders(re.sub(r"\s+", " ", stated))
     if not rest.startswith(":"):
         raise TextUnread("the export's last theorem has another form")
@@ -357,22 +358,23 @@ def _at_values(
         more, rest = _split_binders(rest[1:])
         given, rest = given + more, rest.removeprefix(",").strip()
     kinds = {x: kind for names, kind in given for x in names}
-    counts = [x for x, kind in kinds.items() if kind == "ℕ"]
+    reals = [x for x, kind in kinds.items() if kind == "ℝ" and x in spelt]
+    counts = [x for x, kind in kinds.items() if kind == "ℕ" or x in reals]
     if own := [x for x in counts if x not in spelt and OWN_NAME.fullmatch(x)]:
         raise TextUnread(f"the exporter keeps the name {', '.join(own)} for its own variables")
     if other := [x for x in counts if x not in spelt]:
         raise TextUnread(f"the proof is over {', '.join(other)}, which the texts do not declare")
-    if numbers := [x for x, kind in kinds.items() if kind in ("ℝ", "ℂ")]:
+    if numbers := [x for x, kind in kinds.items() if kind in ("ℝ", "ℂ") and x not in reals]:
         raise TextUnread(f"the proof is over the number {', '.join(numbers)}")
     if counts:
         _own_sizes(rest)
     names = [x for x in counts if spelt[x] not in values]
     put = {x: bound(spelt[x]) if x in names else f"({values[spelt[x]]} : ℕ)" for x in counts}
-    rest = _substituted(rest, put)
+    rest = _substituted(rest, {**put, **{x: f"({put[x]} : ℝ)" for x in reals}})
     about = {
         x: _substituted(kind, put)
         for x, kind in kinds.items()
-        if kind != "ℕ" and any(re.search(rf"\b{re.escape(y)}\b", kind) for y in names)
+        if x not in counts and any(re.search(rf"\b{re.escape(y)}\b", kind) for y in names)
     }
     if len(names) > MOST:
         raise TextUnread(f"the proof leaves more than {MOST} names open")
@@ -382,13 +384,14 @@ def _at_values(
         raise TextUnread(f"the theorem assumes {needs}")
     shifted = dict(zip(free.names, free.shifted(), strict=True))
     used = []
-    for x, kind in kinds.items():
+    for x in kinds:
         if x in about:
             used.append(f"(Nat.succ_pos {bound(free.positive[list(about).index(x)])})")
-        elif kind != "ℕ":
+        elif x not in counts:
             used.append("(by decide)")
         else:
-            used.append(shifted[spelt[x]] if x in names else put[x])
+            value = shifted[spelt[x]] if x in names else put[x]
+            used.append(f"({value} : ℝ)" if x in reals else value)
     return rest, " ".join([name, *used]), free if names else None
 
 
@@ -1395,7 +1398,7 @@ def _proof_sizes(source: str, ending: _Ending) -> list[str]:
         raise TextUnread("no table of sizes")
     stop = source.index("\n\n", source.index("\n  | _ =>", at))
     first, _, rest = source[at:stop].partition("\n  |")
-    names = re.findall(r"\((\w+) : ℕ\)", first)
+    names = re.findall(r"\((\w+) : [ℕℝ]\)", first)
     values = dict(zip(names, head[1:], strict=False))
     rows = [row.partition("=>")[2].strip() for row in rest.split("\n  |")]
     sizes = [re.sub(r"\b[A-Za-z_]\w*\b", lambda m: values.get(m[0], m[0]), row) for row in rows]
