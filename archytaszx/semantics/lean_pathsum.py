@@ -2189,16 +2189,17 @@ def _net_side(
         return side, raw
     steps: list[str] = []
     pairs = [(x, parent[x]) for x in reversed(reached) if x >= PIN_OFFSET]
+    gone = {x for x, _p in pairs} | {x for x, _v in lay["wpins"]}
     for x, p in pairs:
-        cur.remove(x)
         if len(pairs) <= PIN_TABLE:
             steps += [f".front {x}", f".pin [[{p}]]"]
     steps.append(".norm")
     for x, value in lay["wpins"]:
-        cur.remove(x)
         monos = ", ".join(str(sorted(mono)) for mono in sorted(value, key=sorted))
         steps += [f".front {x}", f".pin [{monos}]"]
-    if sorted(cur) != sorted(raw.path):
+    held = len(cur)
+    cur = [x for x in cur if x not in gone]
+    if held - len(cur) != len(gone) or sorted(cur) != sorted(raw.path):
         raise PathSumUnsupported("the pinned network keeps other path variables")
     if cur:
         steps.append(f".perm {sorted(cur)}")
@@ -3509,18 +3510,7 @@ def _tied(ps: PathSum) -> bool:
     return any(x in ps.path for con in ps.constraints for mono in con for x in mono)
 
 
-def _shared_phases(diagram: Diagram, m: int) -> tuple[list[tuple[str, int]], dict[Any, int]]:
-    """The distinct phase vectors of ``diagram``'s network over ``m`` and each node's index in
-    them, from 1."""
-    phases: list[tuple[str, int]] = []
-    side, _ = _net_side(diagram, m, phases, 1 << 16)
-    own = list(dict.fromkeys(phases))
-    index = {}
-    for nid, text in zip(sorted(diagram.nodes), side.nodes, strict=True):
-        node = _NODE.fullmatch(text)
-        if node is not None and int(node[5]):
-            index[nid] = own.index(phases[int(node[5]) - 1]) + 1
-    return own, index
+_PHASE_AT = re.compile(r"(\d+)⟩$")
 
 
 class _CuccSides(NamedTuple):
@@ -3553,6 +3543,17 @@ class _CuccSides(NamedTuple):
         )
 
 
+def _phases_shared(diagram: Diagram, m: int) -> tuple[_NetSide, list[tuple[str, int]]]:
+    """The network of ``diagram`` over ``m``, equal phase vectors under one index from 1, and
+    the distinct vectors."""
+    every: list[tuple[str, int]] = []
+    side, _ = _net_side(diagram, m, every, 1 << 16)
+    own = {vec: i for i, vec in enumerate(dict.fromkeys(every), 1)}
+    to = [0, *(own[vec] for vec in every)]
+    side.nodes = [_PHASE_AT.sub(lambda t: f"{to[int(t[1])]}⟩", x) for x in side.nodes]
+    return side, list(own)
+
+
 def _cuccaro_sides(left: Diagram, right: Diagram) -> _CuccSides | None:
     """The networks of a pair with the counts of a cuccaro adder instance, None else."""
     from archytaszx.semantics import lean_cucc
@@ -3567,8 +3568,7 @@ def _cuccaro_sides(left: Diagram, right: Diagram) -> _CuccSides | None:
         return None
     if _table_modulus(left) != 8:
         return None
-    phases, index = _shared_phases(left, 8)
-    side_l, _ = _net_side(left, 8, phases, 1 << 16, prefer=index)
+    side_l, phases = _phases_shared(left, 8)
     side_r, _ = _net_side(right, 8, [], 1 << 17)
     side_r.nodes = [
         re.sub(r"\d+⟩$", "0⟩", t) if t.startswith(("⟨.X", "⟨.Z")) else t for t in side_r.nodes
