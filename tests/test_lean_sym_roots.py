@@ -64,8 +64,44 @@ def test_the_roots_of_one_sum_are_lifted_to_its_range() -> None:
     assert lean_sym._c19x((), _term((), (low, ((20, ()), top[1])))) is None
 
 
+def test_a_carry_delta_of_labels_is_split_digit_by_digit() -> None:
+    v = lean_sym.ip_v
+    row = lean_sym.ip_add(lean_sym.ip_smul(6, v(0)), lean_sym.ip_sub(v(1), v(2)))
+    t: lean_sym.STm = (lean_sym.of_q(1), (), (((36, ()), row),), ())
+    ranges = ((0, 6), (1, 6), (2, 6))
+    got = lean_sym.k_choice(ranges, t)
+    assert got is not None
+    assert got[1][1] == 12
+    assert {f[0] for f in got[0][2]} == {(6, ())}
+    bound = (t[0], ((3, (6, ())),), t[2], t[3])
+    assert lean_sym._c_split0(ranges, bound) is None
+
+
+def test_a_round_is_cut_into_pin_runs_and_small_chunks() -> None:
+    pin, other = (0, 20, 0), (0, 19, 0)
+    es = [other] * 3 + [pin] * 70 + [other, pin, other]
+    assert lean_sym.chunk_ends(es, lambda _i: 10, lambda _i: 2) == [3, 67, 73, 76]
+    assert lean_sym.chunk_ends([other] * 3, lambda _i: 5000, lambda _i: 2) == [1, 2, 3]
+    assert lean_sym.chunk_ends([other] * 40, lambda _i: 10, lambda _i: 2) == [32, 40]
+    assert lean_sym.chunk_ends([pin] * 5, lambda _i: 10, lambda _i: 700) == [2, 4, 5]
+    assert lean_sym.chunk_ends([], lambda _i: 10, lambda _i: 2) == [0]
+
+
+def test_the_folded_product_is_checked_in_blocks(tmp_path: Path) -> None:
+    source = _export("qft/main", 7, 3, tmp_path / "x.lean")
+    assert source.count("trNodesKM_step DT") >= 2
+    assert "trNetK_of DT" in source
+    assert "netChk_of FL" in source
+    assert "elimAllFS_pins" in source
+
+
 @pytest.mark.parametrize(
-    ("eq", "n", "d"), [("qft/main", 7, 3), ("fourier_constant_adder/main", 3, 10)]
+    ("eq", "n", "d"),
+    [
+        ("qft/main", 7, 3),
+        ("fourier_constant_adder/main", 3, 10),
+        ("phase_estimation/main", 5, 6),
+    ],
 )
 def test_exports_without_axioms(eq: str, n: int, d: int, tmp_path: Path) -> None:
     source = _export(eq, n, d, tmp_path / "x.lean")
@@ -105,7 +141,12 @@ def _mathlib() -> bool:
 
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
 @pytest.mark.parametrize(
-    ("eq", "n", "d"), [("qft/main", 7, 3), ("fourier_constant_adder/main", 3, 10)]
+    ("eq", "n", "d"),
+    [
+        ("qft/main", 7, 3),
+        ("fourier_constant_adder/main", 3, 10),
+        ("phase_estimation/main", 5, 6),
+    ],
 )
 def test_lean_accepts_the_exports(eq: str, n: int, d: int, tmp_path: Path) -> None:
     source = _export(eq, n, d, tmp_path / "x.lean")

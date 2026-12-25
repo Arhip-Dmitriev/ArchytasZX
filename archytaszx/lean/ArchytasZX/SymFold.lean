@@ -22,7 +22,10 @@ to the modulus of the root at `j`; `21` the square root `√(j² m)` at `i` of t
 `j √m`. `rxNfF` is `rxNfC` with
 `elimStepF`. `elimAllFS`, `elimAllF_append`, `elimAllF_of_S` and `normTmF_one` check a round's
 steps in chunks; `trNodesKM` is `trNodesK` with the labels before each step as a bit mask
-(`trNetKM_eq`).
+(`trNetKM_eq`), `trNodesKM_step` one block of its nodes from the tail's expression;
+`netChk_of` is `netChk` with the labels read from masks, by blocks of nodes;
+`elimPins` is a run of rule `20` steps with the values substituted once at the end
+(`elimAllFS_pins`).
 -/
 
 namespace ArchytasZX.Sym
@@ -1200,5 +1203,591 @@ theorem trNetKM_eq (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : �
   unfold trNetKM trNetK
   rw [← trNodesKM_eq dt pt rl labs N.int N.nodes.length N.nodes le_rfl [] 0]
   rfl
+
+/-! ## Folded translation in blocks -/
+
+/-- `trNodesKM` on the nodes `xs` with the tail's expression `b0`, the first nodes `look` and the
+label mask `tm` of the tail; none at a block that folds into the tail. -/
+def trBlockKM (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (labs : List (ℕ × ℕ)) (b0 : List STm) (look : List Node) (tm : ℕ) (int : List ℕ) :
+    ℕ → ℕ → List Node → Option (List STm)
+  | _, _, [] => some b0
+  | pm, i, n :: ns =>
+    match ns with
+    | n2 :: n3 :: ns' =>
+      match foldBZS dt pt rl n n2 n3 with
+      | some (t, k, k') =>
+        if foldOKM int pm k k' ns' = true then
+          if (tm.testBit k || tm.testBit k') = true then none
+          else kBlockM dt labs int (blkL n n2 n3) pm t k k'
+            (trBlockKM dt pt rl labs b0 look tm int (pm ||| maskOf (blkL n n2 n3)) (i + 3) ns')
+        else kSingleM dt pt rl labs int pm i n (trBlockKM dt pt rl labs b0 look tm int
+          (pm ||| maskOf (n.outs ++ n.ins)) (i + 1) (n2 :: n3 :: ns'))
+      | none => kSingleM dt pt rl labs int pm i n (trBlockKM dt pt rl labs b0 look tm int
+          (pm ||| maskOf (n.outs ++ n.ins)) (i + 1) (n2 :: n3 :: ns'))
+    | ns =>
+      match ns ++ look with
+      | n2 :: n3 :: _ =>
+        match foldBZS dt pt rl n n2 n3 with
+        | some _ => none
+        | none => kSingleM dt pt rl labs int pm i n (trBlockKM dt pt rl labs b0 look tm int
+            (pm ||| maskOf (n.outs ++ n.ins)) (i + 1) ns)
+      | _ => kSingleM dt pt rl labs int pm i n (trBlockKM dt pt rl labs b0 look tm int
+          (pm ||| maskOf (n.outs ++ n.ins)) (i + 1) ns)
+termination_by structural _ _ ns => ns
+
+theorem kSingleM_some (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (labs : List (ℕ × ℕ)) (int : List ℕ) (pm i : ℕ) (n : Node) (r r' : Option (List STm))
+    (c : List STm) (hr : ∀ b, r = some b → r' = some b)
+    (h : kSingleM dt pt rl labs int pm i n r = some c) :
+    kSingleM dt pt rl labs int pm i n r' = some c := by
+  cases r with
+  | none => unfold kSingleM at h; split at h <;> simp_all
+  | some b => rw [hr b rfl]; exact h
+
+theorem kBlockM_some (dt : ℕ → DMon) (labs : List (ℕ × ℕ)) (int L : List ℕ) (pm : ℕ) (t : STm)
+    (k k' : ℕ) (r r' : Option (List STm)) (c : List STm) (hr : ∀ b, r = some b → r' = some b)
+    (h : kBlockM dt labs int L pm t k k' r = some c) :
+    kBlockM dt labs int L pm t k k' r' = some c := by
+  cases r with
+  | none => simp [kBlockM] at h
+  | some b => rw [hr b rfl]; exact h
+
+theorem foldOKM_append (int : List ℕ) (pm k k' : ℕ) (xs ys : List Node)
+    (hk : ((maskOf (labelsOf ys)).testBit k || (maskOf (labelsOf ys)).testBit k') = false) :
+    foldOKM int pm k k' (xs ++ ys) = foldOKM int pm k k' xs := by
+  simp only [Bool.or_eq_false_iff, testBit_maskOf] at hk
+  simp only [foldOKM, labelsOf, List.flatMap_append, List.contains_append] at hk ⊢
+  rw [hk.1, hk.2]
+  simp
+
+theorem foldOKM_append_false (int : List ℕ) (pm k k' : ℕ) (xs ys : List Node)
+    (h : foldOKM int pm k k' xs ≠ true) : foldOKM int pm k k' (xs ++ ys) ≠ true := by
+  intro h'
+  apply h
+  simp only [foldOKM, labelsOf, List.flatMap_append, List.contains_append, Bool.and_eq_true,
+    Bool.not_eq_true', Bool.or_eq_false_iff] at h' ⊢
+  tauto
+
+theorem trNodesKM_block (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (labs : List (ℕ × ℕ)) (int : List ℕ) (b : List STm) (ys : List Node) :
+    ∀ (m : ℕ) (xs : List Node), xs.length ≤ m → ∀ (pm pm' i : ℕ) (c : List STm),
+    blockPreM pm xs = pm' → trNodesKM dt pt rl labs int pm' (i + xs.length) ys = some b →
+    trBlockKM dt pt rl labs b (ys.take 2) (maskOf (labelsOf ys)) int pm i xs = some c →
+    trNodesKM dt pt rl labs int pm i (xs ++ ys) = some c := by
+  intro m
+  induction m with
+  | zero =>
+    intro xs hl pm pm' i c hp h hc
+    match xs, hl with
+    | [], _ =>
+      subst hp
+      rw [trBlockKM.eq_1] at hc
+      simpa [blockPreM] using h.trans hc
+    | _ :: _, hl => simp at hl
+  | succ m ih =>
+    intro xs hl pm pm' i c hp h hc
+    have step : ∀ (n : Node) (ns : List Node), xs = n :: ns → ∀ e,
+        trBlockKM dt pt rl labs b (ys.take 2) (maskOf (labelsOf ys)) int
+          (pm ||| maskOf (n.outs ++ n.ins)) (i + 1) ns = some e →
+        trNodesKM dt pt rl labs int (pm ||| maskOf (n.outs ++ n.ins)) (i + 1) (ns ++ ys)
+          = some e := by
+      intro n ns hx e he
+      subst hx
+      refine ih ns (by simp at hl; omega) _ pm' (i + 1) e hp ?_ he
+      rw [← h]; congr 1; simp only [List.length_cons]; omega
+    match xs, hl with
+    | [], _ =>
+      subst hp
+      rw [trBlockKM.eq_1] at hc
+      simpa [blockPreM] using h.trans hc
+    | [n], _ =>
+      have st := step n [] rfl
+      match ys with
+      | [] | [_] =>
+        simp only [trBlockKM, List.nil_append, List.take, List.cons_append] at hc st ⊢
+        simp only [trNodesKM] at st ⊢
+        exact kSingleM_some _ _ _ _ _ _ _ _ _ _ _ st hc
+      | y1 :: y2 :: ys' =>
+        simp only [trBlockKM, List.nil_append, List.take, List.cons_append] at hc st ⊢
+        rw [trNodesKM.eq_2]
+        cases hf : foldBZS dt pt rl n y1 y2 with
+        | some v => rw [hf] at hc; simp at hc
+        | none => rw [hf] at hc; exact kSingleM_some _ _ _ _ _ _ _ _ _ _ _ st hc
+    | [n, n2], _ =>
+      have st := step n [n2] rfl
+      match ys with
+      | [] =>
+        rw [trBlockKM.eq_3 _ _ _ _ _ _ _ _ _ _ _ _ (by simp)] at hc
+        simp only [List.nil_append, List.take, List.cons_append] at hc st ⊢
+        rw [trNodesKM.eq_3 _ _ _ _ _ _ _ _ _ (by simp)]
+        exact kSingleM_some _ _ _ _ _ _ _ _ _ _ _ st hc
+      | y1 :: ys' =>
+        rw [trBlockKM.eq_3 _ _ _ _ _ _ _ _ _ _ _ _ (by simp)] at hc
+        simp only [List.nil_append, List.take, List.cons_append] at hc st ⊢
+        rw [trNodesKM.eq_2]
+        cases hf : foldBZS dt pt rl n n2 y1 with
+        | some v => rw [hf] at hc; simp at hc
+        | none => rw [hf] at hc; exact kSingleM_some _ _ _ _ _ _ _ _ _ _ _ st hc
+    | n :: n2 :: n3 :: ns', hl =>
+      have st := step n (n2 :: n3 :: ns') rfl
+      rw [trBlockKM.eq_2] at hc
+      simp only [List.cons_append] at st ⊢
+      rw [trNodesKM.eq_2]
+      cases hf : foldBZS dt pt rl n n2 n3 with
+      | none => rw [hf] at hc; exact kSingleM_some _ _ _ _ _ _ _ _ _ _ _ st hc
+      | some v =>
+        obtain ⟨t, k, k'⟩ := v
+        rw [hf] at hc
+        simp only at hc ⊢
+        by_cases ho : foldOKM int pm k k' ns' = true
+        · rw [ite_eq_left ho] at hc
+          split_ifs at hc with hk
+          rw [Bool.not_eq_true] at hk
+          rw [ite_eq_left (by rw [foldOKM_append _ _ _ _ _ _ hk]; exact ho)]
+          refine kBlockM_some _ _ _ _ _ _ _ _ _ _ _ (fun e he => ?_) hc
+          refine ih ns' (by simp at hl; omega) _ pm' (i + 3) e ?_ ?_ he
+          · rw [← hp]
+            simp only [blockPreM, blkL, maskOf_append, Nat.lor_assoc]
+          · rw [← h]; congr 1; simp only [List.length_cons]; omega
+        · rw [ite_eq_right ho] at hc
+          rw [ite_eq_right (foldOKM_append_false _ _ _ _ _ _ ho)]
+          exact kSingleM_some _ _ _ _ _ _ _ _ _ _ _ st hc
+
+
+theorem filter_loc (int : List ℕ) (B : ℕ) (p : ℕ → Bool) (h : ∀ l, p l = true → B.testBit l = true) :
+    (int.filter fun l => B.testBit l).filter p = int.filter p := by
+  rw [List.filter_filter]
+  refine List.filter_congr fun l _ => ?_
+  cases hp : p l with
+  | false => simp
+  | true => simp [h l hp]
+
+theorem lookup_filter (B l : ℕ) (hl : B.testBit l = true) : ∀ (labs : List (ℕ × ℕ)),
+    (labs.filter fun p => B.testBit p.1).lookup l = labs.lookup l
+  | [] => rfl
+  | (a, b) :: t => by
+    have ih := lookup_filter B l hl t
+    by_cases ha : l = a
+    · subst ha; simp [List.filter_cons, hl, List.lookup]
+    · by_cases hb : B.testBit a = true
+      · simp [List.filter_cons, hb, List.lookup, beq_eq_false_iff_ne.2 ha, ih]
+      · simp [List.filter_cons, hb, List.lookup, beq_eq_false_iff_ne.2 ha, ih]
+
+theorem labSums_loc (dt : ℕ → DMon) (labs : List (ℕ × ℕ)) (B : ℕ) (ls : List ℕ)
+    (h : ∀ l ∈ ls, B.testBit l = true) :
+    labSums dt (labs.filter fun p => B.testBit p.1) ls = labSums dt labs ls := by
+  unfold labSums
+  refine List.map_congr_left fun l hl => ?_
+  rw [labDM, labDM, lookup_filter B l (h l hl)]
+
+theorem kSingleM_loc (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (labs : List (ℕ × ℕ)) (int : List ℕ) (B pm i : ℕ) (n : Node) (r : Option (List STm))
+    (h : ∀ l ∈ n.outs ++ n.ins, B.testBit l = true) :
+    kSingleM dt pt rl (labs.filter fun p => B.testBit p.1) (int.filter fun l => B.testBit l) pm i n
+        r =
+      kSingleM dt pt rl labs int pm i n r := by
+  unfold kSingleM
+  rw [filter_loc int B _ fun l hl => h l (by
+    simp only [Bool.and_eq_true, List.contains_iff_mem] at hl; exact hl.1),
+    labSums_loc dt labs B _ fun l hl => h l (by
+      simp only [List.mem_filter, Bool.and_eq_true, List.contains_iff_mem] at hl; exact hl.2.1)]
+
+theorem kBlockM_loc (dt : ℕ → DMon) (labs : List (ℕ × ℕ)) (int L : List ℕ) (B pm : ℕ) (t : STm)
+    (k k' : ℕ) (r : Option (List STm)) (h : ∀ l ∈ L, B.testBit l = true) :
+    kBlockM dt (labs.filter fun p => B.testBit p.1) (int.filter fun l => B.testBit l) L pm t k k'
+        r =
+      kBlockM dt labs int L pm t k k' r := by
+  unfold kBlockM
+  rw [filter_loc int B _ fun l hl => h l (by
+    simp only [Bool.and_eq_true, List.contains_iff_mem] at hl; exact hl.1.1),
+    labSums_loc dt labs B _ fun l hl => h l (by
+      simp only [List.mem_filter, Bool.and_eq_true, List.contains_iff_mem] at hl; exact hl.2.1.1)]
+
+theorem foldOKM_loc (int : List ℕ) (B pm k k' : ℕ) (ns : List Node) (hk : B.testBit k = true)
+    (hk' : B.testBit k' = true) :
+    foldOKM (int.filter fun l => B.testBit l) pm k k' ns = foldOKM int pm k k' ns := by
+  unfold foldOKM
+  rw [filter_loc int B _ fun l hl => by
+    simp only [Bool.or_eq_true, beq_iff_eq] at hl
+    rcases hl with rfl | rfl
+    · exact hk
+    · exact hk']
+
+theorem foldBZS_mem (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (n1 n2 n3 : Node) (t : STm) (k k' : ℕ) (h : foldBZS dt pt rl n1 n2 n3 = some (t, k, k')) :
+    k ∈ blkL n1 n2 n3 ∧ k' ∈ blkL n1 n2 n3 := by
+  unfold foldBZS at h
+  split at h
+  · next h1 _ h2 _ _ _ _ =>
+    split_ifs at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, rfl, rfl⟩ := h
+    simp [blkL, h1, h2]
+  · simp at h
+
+theorem trBlockKM_loc (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (labs : List (ℕ × ℕ)) (b0 : List STm) (look : List Node) (tm : ℕ) (int : List ℕ) (B : ℕ) :
+    ∀ (m : ℕ) (xs : List Node), xs.length ≤ m → (∀ l ∈ labelsOf xs, B.testBit l = true) →
+    ∀ pm i, trBlockKM dt pt rl (labs.filter fun p => B.testBit p.1) b0 look tm
+        (int.filter fun l => B.testBit l) pm i xs =
+      trBlockKM dt pt rl labs b0 look tm int pm i xs := by
+  intro m
+  induction m with
+  | zero =>
+    intro xs hl _ pm i
+    match xs, hl with
+    | [], _ => rw [trBlockKM.eq_1, trBlockKM.eq_1]
+    | _ :: _, hl => simp at hl
+  | succ m ih =>
+    intro xs hl hB pm i
+    have h1 : ∀ n ns, xs = n :: ns → (∀ l ∈ n.outs ++ n.ins, B.testBit l = true) ∧
+        ∀ l ∈ labelsOf ns, B.testBit l = true := by
+      intro n ns hx
+      subst hx
+      simp only [labelsOf, List.flatMap_cons] at hB ⊢
+      exact ⟨fun l h => hB l (List.mem_append_left _ h), fun l h => hB l (List.mem_append_right _ h)⟩
+    match xs, hl with
+    | [], _ => rw [trBlockKM.eq_1, trBlockKM.eq_1]
+    | [n], _ =>
+      obtain ⟨hn, hr⟩ := h1 n [] rfl
+      conv_lhs => rw [trBlockKM.eq_3 _ _ _ _ _ _ _ _ _ _ _ _ (by simp)]
+      conv_rhs => rw [trBlockKM.eq_3 _ _ _ _ _ _ _ _ _ _ _ _ (by simp)]
+      simp only [ih [] (by simp) hr, kSingleM_loc _ _ _ _ _ _ _ _ _ _ hn]
+    | [n, n2], hl =>
+      obtain ⟨hn, hr⟩ := h1 n [n2] rfl
+      conv_lhs => rw [trBlockKM.eq_3 _ _ _ _ _ _ _ _ _ _ _ _ (by simp)]
+      conv_rhs => rw [trBlockKM.eq_3 _ _ _ _ _ _ _ _ _ _ _ _ (by simp)]
+      simp only [ih [n2] (by simp at hl ⊢; omega) hr, kSingleM_loc _ _ _ _ _ _ _ _ _ _ hn]
+    | n :: n2 :: n3 :: ns', hl =>
+      obtain ⟨hn, hr⟩ := h1 n _ rfl
+      have hbl : (∀ l ∈ blkL n n2 n3, B.testBit l = true) ∧
+          ∀ l ∈ labelsOf ns', B.testBit l = true := by
+        constructor <;> intro l h <;> apply hB
+        · simp only [blkL, List.mem_append] at h
+          rcases h with ((h | h) | (h | h)) | (h | h) <;> simp [labelsOf, Node.labels, h]
+        · simp only [labelsOf, List.flatMap_cons] at h ⊢
+          exact List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ h))
+      rw [trBlockKM.eq_2, trBlockKM.eq_2]
+      rw [ih (n2 :: n3 :: ns') (by simp at hl ⊢; omega) hr, ih ns' (by simp at hl ⊢; omega) hbl.2]
+      cases hf : foldBZS dt pt rl n n2 n3 with
+      | none => exact kSingleM_loc _ _ _ _ _ _ _ _ _ _ hn
+      | some v =>
+        obtain ⟨t, k, k'⟩ := v
+        obtain ⟨hk, hk'⟩ := foldBZS_mem _ _ _ _ _ _ _ _ _ hf
+        simp only [foldOKM_loc _ _ _ _ _ _ (hbl.1 k hk) (hbl.1 k' hk'),
+          kBlockM_loc _ _ _ _ _ _ _ _ _ _ hbl.1, kSingleM_loc _ _ _ _ _ _ _ _ _ _ hn]
+
+/-- `trNodesKM` of `xs ++ ys` from that of `ys`, one block on the labels it reads. -/
+theorem trNodesKM_step (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (labs labl : List (ℕ × ℕ)) (int loc : List ℕ) (b c : List STm) (xs ys look : List Node)
+    (pm pm' tm B i i' : ℕ) (hlook : ys.take 2 = look) (htm : maskOf (labelsOf ys) = tm)
+    (hB : maskOf (labelsOf xs) = B) (hloc : (int.filter fun l => B.testBit l) = loc)
+    (hlab : (labs.filter fun p => B.testBit p.1) = labl)
+    (hp : pm ||| B = pm') (hi : i + xs.length = i')
+    (hy : trNodesKM dt pt rl labs int pm' i' ys = some b)
+    (hx : trBlockKM dt pt rl labl b look tm loc pm i xs = some c) :
+    trNodesKM dt pt rl labs int pm i (xs ++ ys) = some c := by
+  subst hlook htm hB hloc hlab hp hi
+  have hbp : ∀ (xs : List Node) pm, blockPreM pm xs = pm ||| maskOf (labelsOf xs) := by
+    intro xs
+    induction xs with
+    | nil => intro pm; simp [blockPreM, labelsOf, maskOf]
+    | cons n xs ih =>
+      intro pm
+      simp only [blockPreM, ih, labelsOf, Node.labels, List.flatMap_cons, maskOf_append, Nat.lor_assoc]
+  refine trNodesKM_block dt pt rl labs int b ys xs.length xs le_rfl pm _ i c (hbp xs pm) hy ?_
+  rw [← trBlockKM_loc dt pt rl labs b _ _ int (maskOf (labelsOf xs)) xs.length xs le_rfl
+    (fun l hl => by rw [testBit_maskOf]; exact List.contains_iff_mem.2 hl)]
+  exact hx
+
+theorem maskOf_labels (xs ys : List Node) (B tm m : ℕ) (hB : maskOf (labelsOf xs) = B)
+    (ht : maskOf (labelsOf ys) = tm) (h : B ||| tm = m) : maskOf (labelsOf (xs ++ ys)) = m := by
+  rw [← h, ← hB, ← ht, ← maskOf_append, labelsOf, List.flatMap_append]
+  rfl
+
+/-- `trNetK` from `trNodesKM` of the nodes. -/
+theorem trNetK_of (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (labs : List (ℕ × ℕ)) (N : Net) (ns : List Node) (e x : List STm) (m : ℕ) (hn : N.nodes = ns)
+    (h : trNodesKM dt pt rl labs N.int 0 0 ns = some e) (hm : maskOf (labelsOf ns) = m)
+    (hx : exSums (labSums dt labs (N.int.filter fun l => !m.testBit l)) e = x) :
+    trNetK dt pt rl labs N = some x := by
+  rw [← trNetKM_eq, trNetKM, filter_free N.int (labelsOf N.nodes) m (by rw [hn]; exact hm), hn, h,
+    Option.map_some, hx]
+
+/-! ## Label checks on masks, by blocks of nodes -/
+
+/-- The dimension index of the label `l`: that of the first mask holding it, else `0`. -/
+def dimM : List (ℕ × ℕ) → ℕ → ℕ
+  | [], _ => 0
+  | (v, m) :: t, l => if m.testBit l = true then v else dimM t l
+
+/-- `dimM DM l` is a used index and the one `labs` gives, `LM` the mask of the labels of `labs`. -/
+def labM (IX : List ℕ) (LM : ℕ) (DM : List (ℕ × ℕ)) (l : ℕ) : Bool :=
+  (LM.testBit l || dimM DM l == 0) && IX.contains (dimM DM l)
+
+/-- `netChk` on one node, the network's labels read from the mask `mk`. -/
+def nodeChkM (fl : List ℕ) (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon)) (rl : ℕ → DMon × List ℤ)
+    (IX : List ℕ) (mk LM : ℕ) (DM : List (ℕ × ℕ)) (n : Node) : Bool :=
+  nodeChk fl dt pt rl n && IX.contains n.dim && (!bsKind n.kind || IX.contains n.ph) &&
+    ((n.outs ++ n.ins).all fun l => decide (l < OFF) && mk.testBit l && labM IX LM DM l) &&
+    ((n.outs ++ n.ins).zip (legDMs dt n)).all fun p => dt (dimM DM p.1) == p.2
+
+/-- The part of `netChk` on the labels, with the masks `mk`, `LM`, `DM` checked. -/
+def labsChkM (labs : List (ℕ × ℕ)) (IX : List ℕ) (mk LM : ℕ) (DM : List (ℕ × ℕ)) (bnd int : List ℕ) :
+    Bool :=
+  maskOf (bnd ++ int) == mk && maskOf (labs.map (·.1)) == LM &&
+    (labs.all fun p => dimM DM p.1 == p.2) && int.all (labM IX LM DM)
+
+theorem all_app {α : Type} (f : α → Bool) (xs ys : List α) (hx : xs.all f = true)
+    (hy : ys.all f = true) : (xs ++ ys).all f = true := by
+  rw [List.all_append, hx, hy]; rfl
+
+theorem labsLookup_mem : ∀ (labs : List (ℕ × ℕ)) (l : ℕ), l ∈ labs.map (·.1) →
+    ∃ v, labs.lookup l = some v ∧ (l, v) ∈ labs
+  | [], _, h => by simp at h
+  | (a, b) :: t, l, h => by
+    by_cases ha : l = a
+    · subst ha; exact ⟨b, by simp [List.lookup], by simp⟩
+    · have ht : l ∈ t.map (·.1) := by simpa [ha] using h
+      obtain ⟨v, h1, h2⟩ := labsLookup_mem t l ht
+      exact ⟨v, by simp [List.lookup, beq_eq_false_iff_ne.2 ha, h1], List.mem_cons_of_mem _ h2⟩
+
+theorem labsLookup_none : ∀ (labs : List (ℕ × ℕ)) (l : ℕ), l ∉ labs.map (·.1) →
+    labs.lookup l = none
+  | [], _, _ => rfl
+  | (a, b) :: t, l, h => by
+    simp only [List.map_cons, List.mem_cons, not_or] at h
+    simp [List.lookup, beq_eq_false_iff_ne.2 h.1, labsLookup_none t l h.2]
+
+theorem netChk_of (fl : List ℕ) (dt : ℕ → DMon) (pt : ℕ → List (ℕ × CMon))
+    (rl : ℕ → DMon × List ℤ) (labs : List (ℕ × ℕ)) (IX : List ℕ) (N : Net) (mk LM : ℕ)
+    (DM : List (ℕ × ℕ)) (ns : List Node) (hn : N.nodes = ns)
+    (h : labsChkM labs IX mk LM DM N.bnd N.int = true)
+    (hc : ns.all (nodeChkM fl dt pt rl IX mk LM DM) = true) :
+    netChk fl dt pt rl labs IX N = true := by
+  subst hn
+  simp only [labsChkM, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨hm, hL⟩, hl⟩, hi⟩ := h
+  subst hm hL
+  have key : ∀ l, labM IX (maskOf (labs.map (·.1))) DM l = true →
+      (labs.lookup l).getD 0 = dimM DM l ∧ IX.contains (dimM DM l) = true := by
+    intro l h
+    simp only [labM, Bool.and_eq_true, Bool.or_eq_true, testBit_maskOf, List.contains_iff_mem,
+      beq_iff_eq] at h
+    refine ⟨?_, List.contains_iff_mem.2 h.2⟩
+    by_cases hmem : l ∈ labs.map (·.1)
+    · obtain ⟨v, h1, h2⟩ := labsLookup_mem labs l hmem
+      have := List.all_eq_true.1 hl _ h2
+      simp only [beq_iff_eq] at this
+      rw [h1, this]; rfl
+    · rw [labsLookup_none labs l hmem]
+      exact (h.1.resolve_left hmem).symm
+  unfold netChk
+  rw [Bool.and_eq_true, List.all_eq_true, List.all_eq_true]
+  refine ⟨fun n hn => ?_, fun l hl' => ?_⟩
+  · have h1 := List.all_eq_true.1 hc n hn
+    simp only [nodeChkM, Bool.and_eq_true, List.all_eq_true (l := n.outs ++ n.ins)] at h1
+    obtain ⟨⟨⟨⟨a1, a2⟩, a3⟩, a4⟩, a5⟩ := h1
+    simp only [Bool.and_eq_true, List.all_eq_true (l := n.outs ++ n.ins)]
+    refine ⟨⟨⟨⟨a1, a2⟩, a3⟩, fun l hl' => ?_⟩, ?_⟩
+    · obtain ⟨⟨b1, b2⟩, b3⟩ := a4 l hl'
+      obtain ⟨k1, k2⟩ := key l b3
+      rw [testBit_maskOf, List.contains_append] at b2
+      exact ⟨⟨b1, b2⟩, by rw [k1]; exact k2⟩
+    · rw [List.all_eq_true] at a5 ⊢
+      intro p hp
+      have hp1 : p.1 ∈ n.outs ++ n.ins := (List.of_mem_zip hp).1
+      rw [labDM, (key p.1 (a4 p.1 hp1).2).1]
+      exact a5 p hp
+  · obtain ⟨k1, k2⟩ := key l (List.all_eq_true.1 hi l hl')
+    rw [k1]; exact k2
+
+/-! ## Pins by ranges in one pass -/
+
+/-- The value `elimXpin1` pins `x` to. -/
+def pinOf (rg : List (ℕ × DMon)) (x : ℕ) (D : DMon) (f : Fac) : Option IPoly :=
+  if f.1 = D ∧ D.isConst = true ∧ 0 < D.c then
+    match ipLin x f.2 with
+    | some (a, b) =>
+      match ipConst a with
+      | some s =>
+        if s = 1 ∨ s = -1 then
+          match ivl rg (pinVal s b) with
+          | some (lo, hi) =>
+            if hi < lo / (D.c : ℤ) * D.c + D.c then
+              some (ipAdd (pinVal s b) (ipC (-(lo / (D.c : ℤ) * D.c))))
+            else none
+          | none => none
+        else none
+      | none => none
+    | none => none
+  else none
+
+theorem elimXpin1_pinOf (rg : List (ℕ × DMon)) (x : ℕ) (D : DMon) (pre : List Fac) (f : Fac)
+    (post ps : List Fac) (v : IPoly) (h : pinOf rg x D f = some v) :
+    elimXpin1 rg x D pre f post ps =
+      some ⟨CMon.ofQ 1, (pre ++ post).map (facSub x v), ps.map (facSub x v)⟩ := by
+  unfold pinOf at h
+  unfold elimXpin1
+  split_ifs at h with hc
+  rw [ite_eq_left hc]
+  split at h
+  · next a b hl =>
+    split at h
+    · next s hs =>
+      split_ifs at h with hs1
+      split at h
+      · next lo hi hi' =>
+        split_ifs at h with hlt
+        simp only [Option.some.injEq] at h
+        subst h
+        simp only [hl, hs, hi', ite_eq_left hs1, ite_eq_left hlt]
+      · simp at h
+    · simp at h
+  · simp at h
+
+/-- The substitutions `σ` in order, on a factor that reads a variable of the mask `M`. -/
+def facSubs (σ : List (ℕ × IPoly)) (M : ℕ) (f : Fac) : Fac :=
+  if (f.2.any fun t => t.1.any fun x => M.testBit x) = true then
+    (f.1, σ.foldl (fun p s => ipSubst s.1 s.2 p) f.2)
+  else f
+
+theorem facSubs_eq (M : ℕ) (f : Fac) (σ : List (ℕ × IPoly)) (h : ∀ s ∈ σ, M.testBit s.1 = true) :
+    facSubs σ M f = σ.foldl (fun g s => facSub s.1 s.2 g) f := by
+  unfold facSubs
+  split_ifs with hc
+  · have : ∀ (σ : List (ℕ × IPoly)) (d : DMon) (p : IPoly),
+        ((d, σ.foldl (fun p s => ipSubst s.1 s.2 p) p) : Fac) =
+          σ.foldl (fun g s => facSub s.1 s.2 g) (d, p) := by
+      intro σ
+      induction σ with
+      | nil => intro d p; rfl
+      | cons s σ ih => intro d p; exact ih d _
+    exact this σ f.1 f.2
+  · clear * - h hc
+    induction σ with
+    | nil => rfl
+    | cons s σ ih =>
+      have hs := h s List.mem_cons_self
+      have hf : facSub s.1 s.2 f = f := by
+        have : ipHas s.1 f.2 = false := by
+          rw [Bool.eq_false_iff]
+          intro hh
+          apply hc
+          simp only [ipHas, List.any_eq_true, List.contains_iff_mem] at hh ⊢
+          obtain ⟨t, ht, hx⟩ := hh
+          exact ⟨t, ht, s.1, hx, hs⟩
+        unfold facSub ipSubst
+        rw [this]
+        rfl
+      rw [List.foldl_cons, hf]
+      exact ih fun s' h' => h s' (List.mem_cons_of_mem _ h')
+
+/-- `k l` after matching on the spine of `l`. -/
+def fSp {α : Type} {β : Sort _} : List α → (List α → β) → β
+  | [], k => k []
+  | a :: l, k => fSp l fun l => k (a :: l)
+
+theorem fSp_eq {α : Type} {β : Sort _} : ∀ (l : List α) (k : List α → β), fSp l k = k l
+  | [], _ => rfl
+  | a :: l, k => by rw [fSp, fSp_eq l]
+
+/-- A polynomial forced. -/
+def fPoly {β : Sort _} (p : IPoly) (k : IPoly → β) : β := fL (fP (fL fN) fZ) p k
+
+theorem fPoly_eq {β : Sort _} (p : IPoly) (k : IPoly → β) : fPoly p k = k p :=
+  fL_eq _ (fun p k => fP_eq _ _ (fun a k => fL_eq _ (fun a k => fN_eq a k) a k)
+    (fun z k => fZ_eq z k) p k) p k
+
+/-- The pins `20` at `(i, j)` one after the other, the values substituted once at the end. -/
+def elimPins (R : List (ℕ × ℕ)) :
+    List (ℕ × ℕ) → List (ℕ × IPoly) → ℕ → CMon → List (ℕ × DMon) → List Fac → List Fac → Option STm
+  | [], σ, M, c, S, ds, ps => some ⟨c, S, ds.map (facSubs σ M), ps.map (facSubs σ M)⟩
+  | (i, j) :: hs, σ, M, c, S, ds, ps =>
+    match S.drop i, ds.drop j with
+    | (x, D) :: post, f :: dpost =>
+      fSp (S.take i ++ post) fun S' =>
+      if (S'.all fun p => !(p.1 == x)) = true then
+        fFac (facSubs σ M f) fun g =>
+        match pinOf (rgLoc R S' x g) x D g with
+        | some v =>
+          fPoly v fun v =>
+          fSp (ds.take j ++ dpost) fun ds' =>
+          fCM (CMon.mul c (CMon.ofQ 1)) fun c' =>
+          fN (M ||| 1 <<< x) fun M' => elimPins R hs (σ ++ [(x, v)]) M' c' S' ds' ps
+        | none => none
+      else none
+    | _, _ => none
+
+theorem elimPins_eq (R : List (ℕ × ℕ)) : ∀ (hs : List (ℕ × ℕ)) (σ : List (ℕ × IPoly)) (M : ℕ)
+    (c : CMon) (S : List (ℕ × DMon)) (ds ps : List Fac) (u : STm),
+    (∀ s ∈ σ, M.testBit s.1 = true) → elimPins R hs σ M c S ds ps = some u →
+    elimAllFS R (hs.map fun p => (p.1, 20, p.2))
+      ⟨c, S, ds.map (facSubs σ M), ps.map (facSubs σ M)⟩ = some u := by
+  intro hs
+  induction hs with
+  | nil => intro σ M c S ds ps u _ h; exact h
+  | cons p hs ih =>
+    obtain ⟨i, j⟩ := p
+    intro σ M c S ds ps u hM h
+    unfold elimPins at h
+    split at h
+    · next x D post f dpost hS hd =>
+      simp only [fSp_eq, fFac_eq, fPoly_eq, fCM_eq, fN_eq] at h
+      split_ifs at h with hx
+      split at h
+      · next v hv =>
+        have hx' : x ∉ (S.take i ++ post).map (·.1) := by
+          intro hm
+          obtain ⟨q, hq, he⟩ := List.mem_map.1 hm
+          have := List.all_eq_true.1 hx q hq
+          simp [he] at this
+        have hM' : ∀ s ∈ σ ++ [(x, v)], (M ||| 1 <<< x).testBit s.1 = true := by
+          intro s hs'
+          rw [Nat.testBit_or]
+          rcases List.mem_append.1 hs' with h1 | h1
+          · rw [hM s h1]; rfl
+          · rw [List.mem_singleton] at h1
+            subst h1
+            simp [Nat.testBit_shiftLeft]
+        have hsub : ∀ l : List Fac, (l.map (facSubs σ M)).map (facSub x v) =
+            l.map (facSubs (σ ++ [(x, v)]) (M ||| 1 <<< x)) := by
+          intro l
+          rw [List.map_map]
+          refine List.map_congr_left fun g _ => ?_
+          rw [Function.comp_apply, facSubs_eq _ _ _ hM, facSubs_eq _ _ _ hM', List.foldl_append]
+          rfl
+        have hstep : elimStepF R ⟨c, S, ds.map (facSubs σ M), ps.map (facSubs σ M)⟩ i 20 j =
+            some ⟨CMon.mul c (CMon.ofQ 1), S.take i ++ post,
+              (ds.take j ++ dpost).map (facSubs (σ ++ [(x, v)]) (M ||| 1 <<< x)),
+              ps.map (facSubs (σ ++ [(x, v)]) (M ||| 1 <<< x))⟩ := by
+          have e1 : elimStepF R ⟨c, S, ds.map (facSubs σ M), ps.map (facSubs σ M)⟩ i 20 j =
+              elimStepL R ⟨c, S, ds.map (facSubs σ M), ps.map (facSubs σ M)⟩ i j := by
+            simp [elimStepF, elimStepC, elimStepX]
+          rw [e1]
+          unfold elimStepL
+          simp only [← List.map_drop, ← List.map_take, hS, hd, List.map_cons]
+          rw [ite_eq_left hx', elimXpin1_pinOf _ _ _ _ _ _ _ _ hv]
+          simp only [← List.map_append, hsub]
+        rw [List.map_cons]
+        simp only [elimAllFS, hstep, fTm_eq]
+        exact ih _ _ _ _ _ _ u hM' h
+      · simp at h
+    · simp at h
+
+/-- A chunk of pins as `elimAllFS`. -/
+theorem elimAllFS_pins (R : List (ℕ × ℕ)) (hs : List (ℕ × ℕ)) (es : List (ℕ × ℕ × ℕ)) (t u : STm)
+    (he : (hs.map fun p => (p.1, 20, p.2)) = es)
+    (h : elimPins R hs [] 0 t.c t.sums t.dels t.phs = some u) : elimAllFS R es t = some u := by
+  subst he
+  have := elimPins_eq R hs [] 0 t.c t.sums t.dels t.phs u (by simp) h
+  have hid : ∀ l : List Fac, l.map (facSubs [] 0) = l := by
+    intro l
+    conv_rhs => rw [← List.map_id l]
+    refine List.map_congr_left fun g _ => ?_
+    rw [facSubs_eq _ _ _ (by simp)]; rfl
+  rw [hid, hid] at this
+  exact this
 
 end ArchytasZX.Sym

@@ -2120,38 +2120,88 @@ def _xpin_val(x: int, d: DMon, p: IPoly, rgs: tuple[DMon | None, ...]) -> IPoly 
     return ip_add(v, ip_c(-k))
 
 
+PIN_STEPS = 64
+"""The most pins by ranges (rule 20) of one ``elimPins`` chunk in the export."""
+PIN_LEAST = 4
+"""The least consecutive pins that make an ``elimPins`` chunk."""
+PIN_WORK = 1 << 20
+"""The most of one ``elimPins`` chunk of more than one pin: the sum over its pins of the square
+of the longest polynomial after the pin."""
+CHUNK_WORK = 8192
+"""The most steps times factors of one ``elimAllFS`` chunk that has more than one step."""
+
+
+def chunk_ends(
+    es: Sequence[tuple[int, int, int]], size: Callable[[int], int], longest: Callable[[int], int]
+) -> list[int]:
+    """The ends of a folded round's chunks: runs of PIN_LEAST or more pins by PIN_STEPS and
+    PIN_WORK, the steps between them by RX_STEPS and by CHUNK_WORK, ``size`` the factors and
+    ``longest`` the monomials of the longest polynomial before a step."""
+    ends: list[int] = []
+    a = 0
+    while a < len(es):
+        b = a
+        while b < len(es) and es[b][1] == 20:
+            b += 1
+        if b - a >= PIN_LEAST:
+            work = 0
+            for i in range(a, b):
+                more = longest(i + 1) ** 2
+                if i > a and (i - a == PIN_STEPS or work + more > PIN_WORK):
+                    ends.append(i)
+                    a, work = i, 0
+                work += more
+            ends.append(b)
+        else:
+            top = min(len(es), a + max(1, min(RX_STEPS, CHUNK_WORK // max(size(a), 1))))
+            b = a + 1
+            while b < top and not (
+                b + PIN_LEAST <= len(es) and all(h[1] == 20 for h in es[b : b + PIN_LEAST])
+            ):
+                b += 1
+            ends.append(b)
+        a = ends[-1]
+    return ends or [0]
+
+
 def rx_hints(
     fl: Sequence[int],
     r: Sequence[tuple[int, int]],
     t: STm,
     choice: Callable[[Sequence[tuple[int, int]], STm], Any] | None = None,
     steps: int = 0,
-    mids: list[list[STm]] | None = None,
+    mids: list[list[tuple[int, STm]]] | None = None,
+    pins: bool = False,
 ) -> tuple[STm | None, list[tuple[int, list[tuple[int, int, int]]]], list[STm]]:
     """``normTmX``'s rounds for ``t`` (``normTmC``'s with ``choice`` :func:`c_choice`): each
     the pivot hint and at most ``steps`` (RX_STEPS when 0) steps; the result (None when it
-    vanishes) and the term before each round. With ``mids``, each round's terms after every
-    RX_STEPS steps appended to it."""
+    vanishes) and the term before each round. With ``mids``, each round's chunks appended to
+    it, a chunk its end and the term there: every RX_STEPS steps, with ``pins`` by
+    :func:`chunk_ends`."""
     choice = choice or x_choice
     steps = steps or RX_STEPS
     hints: list[tuple[int, list[tuple[int, int, int]]]] = []
     terms = [t]
     for _ in range(RX_ROUNDS):
         t1, es = t, []
-        cut: list[STm] = []
+        seen = [t]
         for _ in range(steps):
             got = choice(r, t1)
             if got is None:
                 break
             t1, h = got
             es.append(h)
-            if len(es) % RX_STEPS == 0:
-                cut.append(t1)
+            seen.append(t1)
         t2 = canon_tm(fl, t1)
-        if not cut or cut[-1] is not t1:
-            cut.append(t1)
         if mids is not None and t2 != t:
-            mids.append(cut)
+            sizes = [sum(map(len, u[1:])) for u in seen]
+            tops = [max((len(f[1]) for f in (*u[2], *u[3])), default=0) for u in seen]
+            ends = (
+                chunk_ends(es, sizes.__getitem__, tops.__getitem__)
+                if pins
+                else [*range(RX_STEPS, len(es), RX_STEPS), len(es)]
+            )
+            mids.append([(b, seen[b]) for b in ends])
         if t2 == t:
             break
         hints.append((canon_hint(t1), es))
@@ -2228,9 +2278,9 @@ def rx_cert_c(fl: Sequence[int], e: Sequence[STm], r: tuple[tuple[int, int], ...
     acc: tuple[STm, ...] = ()
     hs = []
     paths: list[tuple[list[STm], STm | None]] = []
-    cuts: list[list[list[STm]]] = []
+    cuts: list[list[list[tuple[int, STm]]]] = []
     for t in e:
-        mids: list[list[STm]] = []
+        mids: list[list[tuple[int, STm]]] = []
         got, h, terms = rx_hints(fl, r, t, c_choice, C_STEPS, mids)
         hs.append(h)
         paths.append((terms, got))
@@ -2427,6 +2477,54 @@ def f_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int,
     return None
 
 
+def _c_split0(r: Sequence[tuple[int, int]], t: STm) -> Any:
+    """:func:`_c_split` on a term without sums."""
+    return None if t[1] else _c_split(r, t)
+
+
+def _c19top(r: Sequence[tuple[int, int]], t: STm) -> Any:
+    """Rule 19 on a term without sums whose roots of unity below the largest modulus have
+    distinct constant moduli: the first that divides the largest lifted to it."""
+    ps = t[3]
+    if t[1] or len(ps) < 2 or not all(dm_const(g[0]) and g[0][0] > 0 for g in ps):
+        return None
+    j = max(range(len(ps)), key=lambda i: ps[i][0][0])
+    low = [i for i, g in enumerate(ps) if g[0] != ps[j][0]]
+    if len({ps[i][0] for i in low}) != len(low):
+        return None
+    for i in low:
+        if ps[j][0][0] % ps[i][0][0] == 0:
+            u = ph_lift(t, i, j)
+            if u is not None:
+                return u, (i, 19, j)
+    return None
+
+
+def k_choice(r: Sequence[tuple[int, int]], t: STm) -> tuple[STm, tuple[int, int, int]] | None:
+    """A step of ``elimStepF`` and its hint: :func:`f_choice`, else rule 19 at the roots of one
+    sum (:func:`_c19x`), else rule 21, else rule 12 on a term without sums, else
+    :func:`_c19top`."""
+    for fn in (f_choice, _c19x, _c21, _c_split0, _c19top):
+        got: tuple[STm, tuple[int, int, int]] | None = fn(r, t)
+        if got is not None:
+            return got
+    return None
+
+
+FOLD_BLOCK = 48
+"""The nodes of one ``decide`` of the folded product in the export."""
+FOLD_SUMS = 0
+"""The least sums of a folded residual :func:`rx_cert_k` tries :func:`k_choice` on."""
+
+
+def rx_cert_k(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) -> RxCert | None:
+    """:func:`rx_cert_f`, else with :func:`k_choice` for terms of FOLD_SUMS sums or more."""
+    got = rx_cert_f(fl, e, ranges)
+    if got is None and sum(len(t[1]) for t in e) >= FOLD_SUMS:
+        got = rx_cert_f(fl, e, ranges, k_choice, (C_STEPS,))
+    return got
+
+
 def rx_cert_l(fl: Sequence[int], e: Sequence[STm], ranges: Mapping[int, int]) -> RxCert | None:
     """:func:`rx_cert_f` with :func:`l_choice`, else with :func:`m_choice`, rounds of at most
     C_STEPS steps."""
@@ -2444,8 +2542,8 @@ def rx_cert_f(
 ) -> RxCert | None:
     """``rxNfF``'s labels, rounds and paths as :func:`rx_cert`'s, for a residual whose terms,
     normalised with :func:`f_choice`, cancel; None otherwise. The fourth entry is ``("F",
-    cuts)`` for rounds of at most C_STEPS steps with each round's terms after every RX_STEPS
-    steps (as :func:`rx_cert_c`), tried first, else ``"F"`` for rounds of RX_STEPS steps."""
+    cuts)`` for rounds of at most C_STEPS steps with each round's chunks by :func:`chunk_ends`,
+    tried first, else ``"F"`` for rounds of RX_STEPS steps."""
     if not e or not ranges:
         return None
     r = tuple(sorted(ranges.items()))
@@ -2453,10 +2551,10 @@ def rx_cert_f(
         acc: tuple[STm, ...] = ()
         hs = []
         paths: list[tuple[list[STm], STm | None]] = []
-        cuts: list[list[list[STm]]] = []
+        cuts: list[list[list[tuple[int, STm]]]] = []
         for t in e:
-            mids: list[list[STm]] = []
-            got, h, terms = rx_hints(fl, r, t, choice or f_choice, steps, mids)
+            mids: list[list[tuple[int, STm]]] = []
+            got, h, terms = rx_hints(fl, r, t, choice or f_choice, steps, mids, True)
             hs.append(h)
             paths.append((terms, got))
             cuts.append(mids)
@@ -4284,43 +4382,60 @@ def fold_bzs(
     return (of_q(1), (), dels, phs), k, k1
 
 
-def fold_ok(
-    internal: Sequence[int], pre: Sequence[int], k: int, k1: int, rest: Sequence[Node]
-) -> bool:
-    """``foldOK``."""
-    later = {lab for n in rest for lab in (*n[1], *n[2])}
-    inner = [lab for lab in internal if lab in (k, k1)]
-    return (
-        k not in pre
-        and k1 not in pre
-        and k not in later
-        and k1 not in later
-        and inner in ([k, k1], [k1, k])
-    )
-
-
 def fold_steps(
     dt: Callable[[int], DMon],
     pt: Callable[[int], Sequence[tuple[int, CMon]]],
     nodes: Sequence[Node],
     internal: Sequence[int],
-) -> list[tuple[int, tuple[int, ...], tuple[int, ...], tuple[STm, int, int] | None]]:
-    """``trNodesK``'s steps from the first node: start, labels before, labels read, the folded
-    block or None for one node."""
-    out: list[tuple[int, tuple[int, ...], tuple[int, ...], tuple[STm, int, int] | None]] = []
-    pre: tuple[int, ...] = ()
+) -> list[tuple[int, int, tuple[STm, int, int] | None]]:
+    """``trNodesK``'s steps from the first node: start, nodes taken, the folded block or None
+    for one node."""
+    first: dict[int, int] = {}
+    last: dict[int, int] = {}
+    for j, n in enumerate(nodes):
+        for lab in (*n[1], *n[2]):
+            first.setdefault(lab, j)
+            last[lab] = j
+    times = Counter(internal)
+    out: list[tuple[int, int, tuple[STm, int, int] | None]] = []
     i = 0
     while i < len(nodes):
         got = None
         if i + 2 < len(nodes):
             got = fold_bzs(dt, pt, nodes[i], nodes[i + 1], nodes[i + 2])
-            if got is not None and not fold_ok(internal, pre, got[1], got[2], nodes[i + 3 :]):
+            if got is not None and not all(
+                first[k] >= i and last[k] <= i + 2 and times[k] == 1 for k in got[1:]
+            ):
                 got = None
-        span = 3 if got is not None else 1
-        legs = tuple(lab for n in nodes[i : i + span] for lab in (*n[1], *n[2]))
-        out.append((i, pre, legs, got))
-        pre = pre + legs
+        span = 1 if got is None else 3
+        out.append((i, span, got))
         i += span
+    return out
+
+
+def k_terms(
+    dt: Callable[[int], DMon],
+    pt: Callable[[int], Sequence[tuple[int, CMon]]],
+    labs: dict[int, int],
+    nodes: Sequence[Node],
+    internal: Sequence[int],
+) -> dict[int, list[STm]] | None:
+    """``trNodesK`` from the start of each step of :func:`fold_steps` and from the end, by its
+    first node."""
+    opens = _first_met(nodes, internal)
+    at = {lab: j for j, lab in enumerate(internal)}
+    b: list[STm] = [(of_q(1), (), (), ())]
+    out = {len(nodes): b}
+    for i, span, got in reversed(fold_steps(dt, pt, nodes, internal)):
+        a = tr_node(dt, pt, OFF + i, *nodes[i]) if got is None else [got[0]]
+        if a is None or not ex_mul_ok(a, b):
+            return None
+        met = {lab for j in range(i, i + span) for lab in opens.get(j, ())}
+        if got is not None:
+            met -= {got[1], got[2]}
+        first = tuple((lab, lab_dm(dt, labs, lab)) for lab in sorted(met, key=at.__getitem__))
+        b = [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, b)]
+        out[i] = b
     return out
 
 
@@ -4332,24 +4447,32 @@ def tr_net_k(
     internal: Sequence[int],
 ) -> list[STm] | None:
     """``trNetK``: :func:`tr_net_id` with each block of :func:`fold_steps` one term."""
-    b: list[STm] = [(of_q(1), (), (), ())]
-    for i, pre, legs, got in reversed(fold_steps(dt, pt, nodes, internal)):
-        if got is None:
-            a = tr_node(dt, pt, OFF + i, *nodes[i])
-            skip: tuple[int, ...] = ()
-        else:
-            a, skip = [got[0]], (got[1], got[2])
-        if a is None or not ex_mul_ok(a, b):
-            return None
-        first = tuple(
-            (lab, lab_dm(dt, labs, lab))
-            for lab in internal
-            if lab in legs and lab not in pre and lab not in skip
-        )
-        b = [(t[0], first + t[1], t[2], t[3]) for t in ex_mul(a, b)]
+    got = k_terms(dt, pt, labs, nodes, internal)
+    if got is None:
+        return None
     used = {lab for n in nodes for lab in (*n[1], *n[2])}
     sums = tuple((lab, lab_dm(dt, labs, lab)) for lab in internal if lab not in used)
-    return [(t[0], sums + t[1], t[2], t[3]) for t in b]
+    return [(t[0], sums + t[1], t[2], t[3]) for t in got[0]]
+
+
+def fold_marks(
+    dt: Callable[[int], DMon],
+    pt: Callable[[int], Sequence[tuple[int, CMon]]],
+    nodes: Sequence[Node],
+    internal: Sequence[int],
+    block: int,
+) -> list[int]:
+    """Ends of blocks of about ``block`` nodes at which no three nodes across the end fold,
+    from 0 to the length; without inner ends when a single node starts three that fold."""
+    m = len(nodes)
+    single = [i for i, _, got in fold_steps(dt, pt, nodes, internal) if got is None]
+    if any(i + 2 < m and fold_bzs(dt, pt, *nodes[i : i + 3]) is not None for i in single):
+        return [0, m]
+    marks = [0]
+    for i, _, _ in fold_steps(dt, pt, nodes, internal):
+        if i - marks[-1] >= block:
+            marks.append(i)
+    return [*marks, m] if m else [0]
 
 
 def lab_dm(dt: Callable[[int], DMon], labs: dict[int, int], lab: int) -> DMon:
@@ -4367,7 +4490,7 @@ def _product_terms(
     if not _FOLD:
         return _full_terms(dt, pt, nodes)
     steps = fold_steps(dt, pt, nodes, internal)
-    return _full_terms(dt, pt, [nodes[i] for i, _, _, got in steps if got is None])
+    return _full_terms(dt, pt, [nodes[i] for i, _, got in steps if got is None])
 
 
 def tr_net(
@@ -4488,7 +4611,7 @@ def sym_check(
         neg = ex_neg(s1)
         if a0 is None or a1 is None or not (ex_mul_ok(s0, a0) and ex_mul_ok(neg, a1)):
             return False
-        cert = rx_cert_f if _FOLD else rx_cert
+        cert = rx_cert_k if _FOLD else rx_cert
         got_x = cert(fl, ex_mul(s0, a0) + ex_mul(neg, a1), lab_ranges(labs, dt, ix, n0[2]))
         if got_x is None:
             return False
@@ -5854,7 +5977,7 @@ class _SymExport:
         if any(
             got is not None
             for nodes, internal, _ in (n0, n1)
-            for _, _, _, got in fold_steps(dtf, ptf, nodes, internal)
+            for _, _, got in fold_steps(dtf, ptf, nodes, internal)
         ):
             _FOLD = True
             try:
@@ -8059,13 +8182,14 @@ class _SymExport:
             e[tag] = got
             out.append(f"def {tag}X : List STm := {_lean_ex(got)}")
             if fold:
-                out.append(
-                    f"set_option maxHeartbeats 0 in\ntheorem {tag}R : trNetK DT PT RL labs {nt} = "
-                    f"some {tag}X := by\n  rw [← trNetKM_eq]\n  decide +kernel"
-                )
+                marks = fold_marks(self.dtf, self.ptf, nodes, internal, FOLD_BLOCK)
+                out += self.fold_blocks(tag, nt, lnet, nodes, internal, labs, marks)
             else:
                 at.append((len(out), (tag, nt, lnet, nodes, internal, labs)))
-            if all(v == 0 for v in labs.values()) and 0 in self.ix:
+            if fold and len(marks) > 2:
+                out += self.block_chk(f"{name}c{tag}", tag, nt, nodes, internal, bnd, marks)
+                nets_ok[tag] = f"{name}c{tag}"
+            elif all(v == 0 for v in labs.values()) and 0 in self.ix:
                 out.append(f"def {tag}MK : ℕ := {hex(_mask((*bnd, *internal)))}")
                 out.append(
                     f"set_option maxHeartbeats 0 in\ntheorem {name}c{tag} : netChkF FL DT PT RL "
@@ -8084,7 +8208,7 @@ class _SymExport:
             raise NetUnsupported("a compact export whose products capture variables")
         diff = ex_mul(s0, e[ta]) + ex_mul(neg, e[tb2])
         fold = self.fold
-        rxs = (rx_cert_f if fold else rx_cert)(
+        rxs = (rx_cert_k if fold else rx_cert)(
             self.fl, diff, lab_ranges(labs, self.dtf, self.ix, self.net(nb)[2])
         )
         if rxs is None:
@@ -8097,7 +8221,7 @@ class _SymExport:
         rx_labs, _ = _lean_rx(rxs)
         cx = "X" if mark is None else ("F" if mark == "F" or mark[0] == "F" else "C")
         chunked = cx == "C" or (cx == "F" and mark != "F")
-        cuts: list[list[list[STm]]] = []
+        cuts: list[list[list[tuple[int, STm]]]] = []
         if chunked:
             cuts = list(mark if cx == "C" else mark[1])
         rxn = "rxNf" if cx == "X" else f"rxNf{cx}"
@@ -8185,6 +8309,167 @@ class _SymExport:
         )
         return ["noncomputable section", *out, "end"]
 
+    @staticmethod
+    def shared_ex(
+        tag: str, k: int, k2: int, e: Sequence[STm], tail: Sequence[STm] | None
+    ) -> list[str]:
+        """``{tag}E{k}``: a single term's sums, deltas and roots of unity as those of ``{tag}E{k2}``
+        after its new ones, other expressions as literals."""
+        if len(e) != 1:
+            return [f"def {tag}E{k} : List STm := {_lean_ex(e)}"]
+        t = e[0]
+        old = tail[0] if tail is not None else (t[0], (), (), ())
+        rows = []
+        for i, (nm, ty) in enumerate((("s", "ℕ × DMon"), ("d", "Sym.Fac"), ("p", "Sym.Fac")), 1):
+            new: Sequence[Any] = t[i][: len(t[i]) - len(old[i])]
+            assert tuple(t[i][len(new) :]) == tuple(old[i])
+            row = (
+                _lean_facs(new)
+                if i > 1
+                else "[" + ", ".join(f"({_rn(x)}, {_rdm(d)})" for x, d in new) + "]"
+            )
+            rest = "" if tail is None else f" ++ {tag}{nm}{k2}"
+            rows.append(f"def {tag}{nm}{k} : List ({ty}) := {row}{rest}")
+        ex = f"⟨{_lean_cm(t[0])}, {tag}s{k}, {tag}d{k}, {tag}p{k}⟩"
+        return [*rows, f"def {tag}E{k} : List STm := [{ex}]"]
+
+    def fold_blocks(
+        self,
+        tag: str,
+        nt: str,
+        lnet: Any,
+        nodes: Sequence[Node],
+        internal: Sequence[int],
+        labs: dict[int, int],
+        marks: Sequence[int],
+    ) -> list[str]:
+        """``{tag}R : trNetK .. = some {tag}X`` through ``trNodesKM_step``: the blocks between
+        ``marks``, each one ``decide`` of ``trBlockKM`` on its labels from the product of the
+        nodes after it (``{tag}E{k}``)."""
+        if len(marks) <= 2:
+            return [
+                (
+                    f"set_option maxHeartbeats 0 in\ntheorem {tag}R : trNetK DT PT RL labs {nt} = "
+                    f"some {tag}X := by\n  rw [← trNetKM_eq]\n  decide +kernel"
+                )
+            ]
+        terms = k_terms(self.dtf, self.ptf, labs, nodes, internal)
+        assert terms is not None
+        m = len(nodes)
+        args = "DT PT RL labs"
+        texts = [n.lean() for n in lnet.nodes]
+        pairs = list(itertools.pairwise(marks))
+        own = {k: _mask(lab for n in nodes[k:k2] for lab in (*n[1], *n[2])) for k, k2 in pairs}
+        pre, tail = {0: 0}, {m: 0}
+        for k, k2 in pairs:
+            pre[k2] = pre[k] | own[k]
+        for k, k2 in reversed(pairs):
+            tail[k] = own[k] | tail[k2]
+        out = [f"def {tag}D{m} : List Node := []"]
+        for k in marks:
+            out.append(f"def {tag}M{k} : ℕ := {hex(pre[k])}")
+            out.append(f"def {tag}W{k} : ℕ := {hex(tail[k])}")
+        out += self.shared_ex(tag, m, m, terms[m], None)
+        out.append(f"theorem {tag}V{m} : maskOf (labelsOf {tag}D{m}) = {tag}W{m} := rfl")
+        out.append(
+            f"theorem {tag}B{m} : trNodesKM {args} {nt}.int {tag}M{m} {m} {tag}D{m} = "
+            f"some {tag}E{m} := rfl"
+        )
+        for k, k2 in reversed(pairs):
+            tab = ", ".join(f"({_rn(x)}, {v})" for x, v in labs.items() if own[k] >> x & 1)
+            loc = [lab for lab in internal if own[k] >> lab & 1]
+            out += [
+                f"def {tag}L{k} : List Node := [{', '.join(texts[k:k2])}]",
+                f"def {tag}D{k} : List Node := {tag}L{k} ++ {tag}D{k2}",
+                f"def {tag}O{k} : ℕ := {hex(own[k])}",
+                f"def {tag}I{k} : List ℕ := [{', '.join(map(_rn, loc))}]",
+                f"def {tag}A{k} : List (ℕ × ℕ) := [{tab}]",
+                *self.shared_ex(tag, k, k2, terms[k], terms[k2]),
+                (
+                    f"set_option maxHeartbeats 0 in\ntheorem {tag}G{k} : (labs.filter fun p => "
+                    f"{tag}O{k}.testBit p.1) = {tag}A{k} := by decide +kernel"
+                ),
+                f"theorem {tag}P{k} : maskOf (labelsOf {tag}L{k}) = {tag}O{k} := by decide +kernel",
+                (
+                    f"theorem {tag}V{k} : maskOf (labelsOf {tag}D{k}) = {tag}W{k} :=\n"
+                    f"  maskOf_labels {tag}L{k} {tag}D{k2} {tag}O{k} {tag}W{k2} {tag}W{k} "
+                    f"{tag}P{k} {tag}V{k2} (by decide +kernel)"
+                ),
+                (
+                    f"set_option maxHeartbeats 0 in\ntheorem {tag}F{k} : ({nt}.int.filter fun l => "
+                    f"{tag}O{k}.testBit l) = {tag}I{k} := by decide +kernel"
+                ),
+                (
+                    f"set_option maxHeartbeats 0 in\ntheorem {tag}T{k} : trBlockKM DT PT RL "
+                    f"{tag}A{k} {tag}E{k2} "
+                    f"[{', '.join(texts[k2 : k2 + 2])}] {tag}W{k2} {tag}I{k} {tag}M{k} {k} "
+                    f"{tag}L{k} "
+                    f"= some {tag}E{k} := by decide +kernel"
+                ),
+                (
+                    f"theorem {tag}B{k} : trNodesKM {args} {nt}.int {tag}M{k} {k} {tag}D{k} = "
+                    f"some {tag}E{k} :=\n  trNodesKM_step {args} {tag}A{k} {nt}.int "
+                    f"{tag}I{k} {tag}E{k2} "
+                    f"{tag}E{k} {tag}L{k} {tag}D{k2} _ {tag}M{k} {tag}M{k2} {tag}W{k2} {tag}O{k} "
+                    f"{k} {k2} rfl {tag}V{k2} {tag}P{k} {tag}F{k} {tag}G{k} "
+                    f"(by decide +kernel) rfl {tag}B{k2} "
+                    f"{tag}T{k}"
+                ),
+            ]
+        out.append(
+            f"set_option maxHeartbeats 0 in\ntheorem {tag}R : trNetK {args} {nt} = "
+            f"some {tag}X :=\n  trNetK_of {args} {nt} {tag}D0 {tag}E0 {tag}X {tag}W0 rfl "
+            f"{tag}B0 {tag}V0 (by decide +kernel)"
+        )
+        return out
+
+    def block_chk(
+        self,
+        name: str,
+        tag: str,
+        nt: str,
+        nodes: Sequence[Node],
+        internal: Sequence[int],
+        bnd: Sequence[int],
+        marks: Sequence[int],
+    ) -> list[str]:
+        """``name : netChk .. = true`` through ``netChk_of``: the labels on the masks
+        ``{tag}MK`` (the network's), ``{tag}LM`` (those of ``labs``) and ``{tag}DM`` (each
+        dimension index's), the nodes by the blocks of :meth:`fold_blocks`."""
+        by: dict[int, list[int]] = {}
+        labs = dict(self.out.labs)
+        for lab, v in labs.items():
+            by.setdefault(v, []).append(lab)
+        dm = ", ".join(f"({v}, {hex(_mask(ls))})" for v, ls in by.items())
+        m = len(nodes)
+        f = f"(nodeChkM FL DT PT RL IX {tag}MK {tag}LM {tag}DM)"
+        out = [
+            f"def {tag}MK : ℕ := {hex(_mask((*bnd, *internal)))}",
+            f"def {tag}LM : ℕ := {hex(_mask(labs))}",
+            f"def {tag}DM : List (ℕ × ℕ) := [{dm}]",
+            (
+                f"set_option maxHeartbeats 0 in\ntheorem {tag}Y : labsChkM labs IX {tag}MK {tag}LM "
+                f"{tag}DM {nt}.bnd {nt}.int = true := by decide +kernel"
+            ),
+            f"theorem {tag}J{m} : {tag}D{m}.all {f} = true := rfl",
+        ]
+        for k, k2 in reversed(list(itertools.pairwise(marks))):
+            out += [
+                (
+                    f"set_option maxHeartbeats 0 in\ntheorem {tag}C{k} : {tag}L{k}.all {f} = true "
+                    ":= by decide +kernel"
+                ),
+                (
+                    f"theorem {tag}J{k} : {tag}D{k}.all {f} = true :=\n"
+                    f"  all_app _ {tag}L{k} {tag}D{k2} {tag}C{k} {tag}J{k2}"
+                ),
+            ]
+        out.append(
+            f"theorem {name} : netChk FL DT PT RL labs IX {nt} = true :=\n  netChk_of FL DT PT RL "
+            f"labs IX {nt} {tag}MK {tag}LM {tag}DM {tag}D0 rfl {tag}Y {tag}J0"
+        )
+        return out
+
     def id_blocks(
         self,
         tag: str,
@@ -8259,24 +8544,31 @@ class _SymExport:
         k: int,
         c: int,
         es: Sequence[tuple[int, int, int]],
-        cut: Sequence[STm],
+        cut: Sequence[tuple[int, STm]],
         cx: str = "C",
     ) -> list[str]:
         """Round ``k`` of term ``i`` of the carry (``cx`` C) or folded (F) route: the hint
-        ``{name}H{i}_{k}`` with its steps as chunks ``{name}C{i}_{k}_{c}`` of RX_STEPS steps,
+        ``{name}H{i}_{k}`` with its steps as chunks ``{name}C{i}_{k}_{c}`` ending as ``cut`` says,
         each run by ``elimAll{cx}S`` from the term before it to the next
         (``{name}K{i}_{k}_{c}``, one ``decide`` each, the terms ``{name}U{i}_{k}_{c}`` from
         ``cut``), and ``{name}E{i}_{k}``: ``elimAll{cx}`` of the round from ``{name}T{i}_{k}``
         to its last term."""
         rr = f"{name}RR"
-        chunks = [list(es[a : a + RX_STEPS]) for a in range(0, len(es), RX_STEPS)] or [[]]
-        assert len(cut) == len(chunks)
+        chunks = [list(es[a:b]) for a, b in itertools.pairwise([0, *(b for b, _ in cut)])]
         tag = f"{i}_{k}"
         terms = [f"{name}T{tag}"] + [f"{name}U{tag}_{c2 + 1}" for c2 in range(len(chunks))]
-        out = [f"def {terms[c2 + 1]} : STm := {_lean_tm(t)}" for c2, t in enumerate(cut)]
+        out = [f"def {terms[c2 + 1]} : STm := {_lean_tm(t)}" for c2, (_, t) in enumerate(cut)]
         for c2, ch in enumerate(chunks):
             hint = ", ".join(f"({_rn(x)}, {_rn(y)}, {_rn(z)})" for x, y, z in ch)
             out.append(f"def {name}C{tag}_{c2} : List (ℕ × ℕ × ℕ) := [{hint}]")
+            if cx == "F" and ch and all(h[1] == 20 for h in ch):
+                at = ", ".join(f"({_rn(x)}, {_rn(z)})" for x, _, z in ch)
+                out.append(
+                    f"set_option maxHeartbeats 0 in\ntheorem {name}K{tag}_{c2} : elimAllFS {rr} "
+                    f"{name}C{tag}_{c2} {terms[c2]} = some {terms[c2 + 1]} :=\n"
+                    f"  elimAllFS_pins {rr} [{at}] _ _ _ rfl (by decide +kernel)"
+                )
+                continue
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {name}K{tag}_{c2} : elimAll{cx}S {rr} "
                 f"{name}C{tag}_{c2} {terms[c2]} = some {terms[c2 + 1]} := by decide +kernel"
