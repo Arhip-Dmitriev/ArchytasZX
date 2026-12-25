@@ -25,7 +25,13 @@ from archytaszx.repl.parser import ParseError, parse_diagram
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.decide import DecideGrammarError, EqualityVerdict, decide_equal
-from archytaszx.semantics.defined import defined_text, holds_where, undefined_at
+from archytaszx.semantics.defined import (
+    defined_conditions,
+    defined_text,
+    holds_where,
+    undefined_at,
+)
+from archytaszx.semantics.lean_fraction import unproved_scalars
 from archytaszx.semantics.lean_refute import export_refutation
 from archytaszx.semantics.prove import ProveGrammarError, prove
 from archytaszx.semantics.restrict import parse_restriction, validate
@@ -233,3 +239,131 @@ def test_the_condition_under_a_large_count_unrolls_no_copy() -> None:
     diagram = parse_diagram("dim d\ncount n\na = Z(1 -> 1, d)\nrepeat n: a\nscalar 1/(d-2)")
     clauses = validate(parse_restriction({"n": "= 1000000000"}), diagram, diagram)
     assert holds_where(diagram, diagram, clauses).endswith(": d != 2")
+
+
+ID = "sum_{k=0}^{d-1} |k><k|"
+INDEXED = [
+    ("weight{k: (k-1)/(k-1)}", "k - 1 != 0 for every 1 <= k < d"),
+    ("weight{k: (k-n)/(k-n)}", "k - n != 0 for every 1 <= k < d"),
+    ("weight{k: (2^k-n)/(2^k-n)}", "2^k - n != 0 for every 1 <= k < d"),
+    ("phase{k: k*n/n}", "n != 0"),
+    ("weight{k: k/k}", ""),
+]
+
+
+@pytest.mark.parametrize(("text", "condition"), [("n/n", "n != 0"), ("(d-2)/(d-2)", "d != 2")])
+def test_a_divisor_cancelled_in_a_dirac_text_stays_in_the_claim(text: str, condition: str) -> None:
+    left, right = parse_diagram(f"({text}) {ID}"), parse_diagram(ID)
+    assert decide_equal(left, right).reason.endswith(f"are defined: {condition}")
+
+
+@pytest.mark.parametrize(("node", "condition"), INDEXED)
+def test_a_divisor_cancelled_at_an_index_stays_in_the_claim(node: str, condition: str) -> None:
+    text = f"dim d\ncount n\na = Z(1 -> 1, d) {node}"
+    for _ in range(2):
+        assert defined_text(parse_diagram(text)) == condition
+
+
+def test_a_divisor_cancelled_at_two_indices_stays_in_the_claim() -> None:
+    text = "dim d\na = Zp(1 -> 1, d) phase{x, y: x*y*(x-y)/(x-y)/d}"
+    assert defined_text(parse_diagram(text)) == ("k - k2 != 0 for every 1 <= k < d, 1 <= k2 < d")
+
+
+def test_a_divisor_that_vanishes_at_the_written_size_is_named() -> None:
+    node = "a = Z(1 -> 1, %s) weight{k: (k-%d)/(k-%d)}"
+    with pytest.raises(ParseError, match=r"is undefined \(k - 2 != 0 for every 1 <= k < 4 fails"):
+        parse_diagram(node % ("literal 4", 2, 2))
+    assert not parse_diagram(node % ("literal 4", 7, 7)).divisors
+    for size, note in ((2, " (not at the written d = 4)"), (7, "")):
+        left = parse_diagram(node % ("4", size, size))
+        assert decide_equal(left, parse_diagram("a = Z(1 -> 1, 4)")).reason.endswith(
+            f"k - {size} != 0 for every 1 <= k < d{note}"
+        )
+
+
+def test_a_condition_whose_zeros_are_not_found_is_stated() -> None:
+    left, right = (
+        parse_diagram(f"a = Z(1 -> 1, literal 5000) {t}")
+        for t in ("weight{k: (2^k-k-3)/(2^k-k-3)}", "")
+    )
+    (condition,) = defined_conditions(left, right)
+    assert condition.holds({}) is None
+    assert condition.refusal({}).startswith("not decided whether a scalar is defined (")
+    decision = decide_equal(left, right)
+    assert "no oracle sample evaluated" in decision.reason
+    assert decision.reason.endswith("are defined: -2^k + k + 3 != 0 for every 1 <= k < 5000")
+
+
+FRACTIONS = [
+    ("(d^2-1)/(d-1)", "d+1", "(h_def0 : d ≠ 1)"),
+    ("(2*n+1)/(4*n^2-1)", "1/(2*n-1)", ""),
+    ("1/(n*(n+1))", "1/n-1/(n+1)", "(h_n : 0 < n)"),
+    ("(n^2-n)/((n-1)*n)*d/(d+n)", "d/(n+d)", "(h_def0 : n ≠ 1)"),
+]
+
+
+def _fraction(scalar: str, other: str) -> str:
+    left, right = parse_diagram(f"{FUSED}scalar {scalar}"), parse_diagram(f"{HEAD}scalar {other}")
+    assert not unproved_scalars(left, right)
+    return K.lean(_theorem(left, right))
+
+
+@pytest.mark.parametrize(("scalar", "other", "hypothesis"), FRACTIONS)
+def test_two_forms_of_one_fraction_export_a_proof(scalar: str, other: str, hypothesis: str) -> None:
+    source = _fraction(scalar, other)
+    assert "\naxiom " not in source
+    assert hypothesis in source.rsplit("theorem main_diagrams", 1)[1]
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize(("scalar", "other", "hypothesis"), FRACTIONS)
+def test_lean_checks_two_forms_of_one_fraction(
+    scalar: str, other: str, hypothesis: str, tmp_path: Path
+) -> None:
+    ok, message = L.check(_fraction(scalar, other), str(tmp_path / "fraction.lean"))
+    assert ok, message
+
+
+def test_scalars_equal_only_through_powers_have_no_lean_proof() -> None:
+    left = parse_diagram(f"{HEAD}scalar (4^n-1)/(2^n-1)")
+    assert unproved_scalars(left, parse_diagram(f"{HEAD}scalar 2^n+1"))
+    assert not unproved_scalars(left, left)
+
+
+ARITY = [
+    ("1/(n-1)", "(h_def0 : n ≠ 1)"),
+    ("1/(d-2)", "(h_def0 : d ≠ 2)"),
+    ("1/((n-1)*(n-2)*(d-n))", "(h_def0 :"),
+]
+
+
+def _arity(scalar: str) -> str:
+    left = parse_diagram(f"{HEAD}scalar {scalar}")
+    right = parse_diagram(f"dim d\ncount n\na = Z(1 -> 2, d)\nscalar {scalar}")
+    return export_refutation(left, right, {"d": 3, "n": 4})
+
+
+@pytest.mark.parametrize(("scalar", "hypothesis"), ARITY)
+def test_an_arity_refutation_states_where_the_scalars_are_defined(
+    scalar: str, hypothesis: str
+) -> None:
+    assert hypothesis in _arity(scalar).split("theorem main_diagrams", 1)[1]
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize(("scalar", "hypothesis"), ARITY)
+def test_lean_checks_an_arity_refutation_where_defined(
+    scalar: str, hypothesis: str, tmp_path: Path
+) -> None:
+    ok, message = L.check(_arity(scalar), str(tmp_path / "arity.lean"))
+    assert ok, message
+
+
+@pytest.mark.parametrize(("scalar", "value"), [("1/n", "((1 : ℂ) / 3)"), ("2^n", "(8 : ℂ)")])
+def test_an_interface_refutation_of_a_family_has_one_count(scalar: str, value: str) -> None:
+    left = parse_diagram(f"{HEAD}repeat n: a\nscalar {scalar}")
+    source = export_refutation(left, parse_diagram(f"{HEAD}scalar {scalar}"), {"d": 1, "n": 3})
+    claim = source.split("theorem main_diagrams", 1)[1].split(":=", 1)[0]
+    assert claim.count(value) == 2 and "(n : ℕ)" not in claim

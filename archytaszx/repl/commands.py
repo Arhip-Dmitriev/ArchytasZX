@@ -170,6 +170,7 @@ from archytaszx.semantics.interop import (
     check_round_trip,
     check_sheet_step,
 )
+from archytaszx.semantics.lean_fraction import unproved_scalars
 from archytaszx.semantics.lean_imports import named_imports
 from archytaszx.semantics.lean_restrict import header
 from archytaszx.semantics.lean_text import UNREAD, TextUnread, stated, with_text
@@ -1266,7 +1267,10 @@ def _decide(
                 )
             )
         else:
-            blocks.append(Text("proof: re-checkable; certificate kernel / certificate lean"))
+            line = "proof: re-checkable; certificate kernel / certificate lean"
+            if _by_axioms(evidence, left, right):
+                line += f"; {NO_NETWORK_PROOF}"
+            blocks.append(Text(line))
             condition = _symbolic_condition(evidence)
             if condition:
                 blocks.append(Text(f"proof: conditional on {condition}"))
@@ -1362,6 +1366,23 @@ def _refutation(
     if note:
         source = _channel_noted(source, note)
     return kernel.Refutation(left, right, dict(point or {}), source, pinned)
+
+
+NO_NETWORK_PROOF = (
+    "Lean states the steps as axioms, as it has no proof here that the two scalars are equal"
+)
+
+
+def _by_axioms(evidence: object, left: Diagram, right: Diagram) -> bool:
+    """Whether the Lean export of ``evidence`` for a pair of :func:`unproved_scalars` is over
+    opaque diagrams."""
+    if not unproved_scalars(left, right):
+        return False
+    try:
+        checked = evidence if isinstance(evidence, kernel.Symbolic) else kernel.check(evidence)
+        return "axiom Diagram : Type" in kernel.lean(checked)
+    except kernel.KernelError:
+        return True
 
 
 def _disproof(ref: kernel.Refutation | None, method: str) -> Text:

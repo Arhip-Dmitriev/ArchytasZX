@@ -939,6 +939,19 @@ class TestDecisionProofs:
         kernel_lines = texts(ok(s, "certificate kernel"))
         assert any(line.startswith("kernel: theorem ") for line in kernel_lines)
 
+    def test_a_proof_lean_only_assumes_is_named(self) -> None:
+        from archytaszx.repl.parser import parse_dsl
+
+        text = "dim d\ncount n\na = Z(1 -> 1, d)\nscalar "
+        s = Session()
+        s.names.update(l=parse_dsl(text + "(4^n-1)/(2^n-1)"), r=parse_dsl(text + "2^n+1"))
+        ok(s, "load @l")
+        proof = next(t for t in texts(ok(s, "decide against @r")) if t.startswith("proof: "))
+        assert proof.endswith(
+            "Lean states the steps as axioms, as it has no proof here that the "
+            "two scalars are equal"
+        )
+
     def test_symbolic_contraction_verdict_is_a_normal_form_proof(self, tmp_path: Path) -> None:
         left, right = PROVED["bialgebra_4"]()
         s = Session()

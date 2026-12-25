@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+import itertools
+import math
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -83,25 +85,40 @@ class Defined:
             )
         return said
 
-    def holds(self, values: Mapping[str, object]) -> bool:
-        """Whether the condition holds at ``values``; True when a symbol stays free."""
+    def holds(self, values: Mapping[str, object]) -> bool | None:
+        """Whether the condition holds at ``values``; True when a symbol stays free, None when
+        its zeros among the index values are not found."""
         at = {
             s: sp.sympify(values[str(s.name)])
             for e in (self.base, self.exponent or sp.Integer(0), *(d for _, d in self.ranges))
             for s in e.free_symbols
             if str(s.name) in values
         }
-        points: list[dict[sp.Symbol, sp.Expr]] = [at]
-        for x, d in self.ranges:
-            size = sp.sympify(d).xreplace(at)
-            if not size.is_Integer:
-                return True
-            poly = self.base.xreplace(at)
-            if poly.free_symbols != {x} or not poly.is_polynomial(x):
-                return True
-            roots = sp.roots(poly, x, filter="Z")
-            points = [{**at, x: r} for r in roots if 1 <= r < size]
-        return all(self._at(p) for p in points)
+        sizes = [(x, sp.sympify(d).xreplace(at)) for x, d in self.ranges]
+        base = self.base.xreplace(at)
+        if any(not d.is_Integer for _, d in sizes) or base.free_symbols - {x for x, _ in sizes}:
+            return True
+        if not sizes:
+            return self._at(at)
+        found: Iterable[tuple[int, ...]] | None = None
+        if len(sizes) == 1:
+            ((x, size),) = sizes
+            zeros = _integer_zeros(base, x)
+            found = None if zeros is None else [(r,) for r in zeros if 1 <= r < size]
+        if found is None:
+            if math.prod(int(d) for _, d in sizes) > INDEX_POINTS:
+                return None
+            found = itertools.product(*(range(1, int(d)) for _, d in sizes))
+        return all(
+            self._at({**at, **{x: sp.Integer(v) for (x, _), v in zip(sizes, point, strict=True)}})
+            for point in found
+        )
+
+    def refusal(self, values: Mapping[str, object]) -> str:
+        """Why no value is compared at ``values``, where the condition is not known to hold."""
+        if self.holds(values) is None:
+            return f"not decided whether a scalar is defined ({self.text()})"
+        return f"a scalar is undefined ({self.text()} fails)"
 
     def _at(self, point: Mapping[sp.Symbol, sp.Expr]) -> bool:
         base = sp.sympify(self.base).xreplace(dict(point))
@@ -112,6 +129,20 @@ class Defined:
         if self.exponent is None:
             return False
         return bool(sp.sympify(self.exponent).xreplace(dict(point)).is_negative) is False
+
+
+INDEX_POINTS = 1024
+"""Most index values at which a condition whose zeros have no closed form is evaluated."""
+
+
+def _integer_zeros(base: sp.Expr, x: sp.Symbol) -> list[int] | None:
+    """The integer zeros of ``base`` from 0 on, None when its form is another."""
+    if base.is_polynomial(x):
+        poly = sp.Poly(base, x)
+        if poly.is_zero or not poly.domain.is_Exact:
+            return None
+        return [int(r) for r in poly.ground_roots() if r.is_Integer and r >= 0]
+    return _exponential_zeros(base, x)
 
 
 def _index(x: sp.Symbol) -> str:
@@ -188,8 +219,7 @@ def _named_expressions(diagram: Diagram) -> Iterator[tuple[str, sp.Expr, _Ranges
     """Every scalar, weight and phase of ``diagram`` as its kind, its expression and the ranges
     of its index symbols."""
     yield "scalar", diagram.scalar.to_sympy(), ()
-    for divisor in diagram.divisors:
-        yield "scalar", divisor, ()
+    yield from diagram.divisors
     for box in diagram.bang_boxes.values():
         if box.copy_scalar is not None:
             yield "scalar", box.copy_scalar.to_sympy(), ()
@@ -236,17 +266,20 @@ def _conditions(expr: sp.Expr, ranges: _Ranges) -> Iterator[Defined]:
         kept = None if exponent.is_negative else exponent
         for factor in _factors(base):
             used = factor.free_symbols | (kept.free_symbols if kept is not None else set())
-            yield Defined(factor, kept, tuple(r for r in ranges if r[0] in used))
+            found = Defined(factor, kept, tuple(r for r in ranges if r[0] in used))
+            if found.free_symbols or found.holds({}) is not True:
+                yield found
 
 
-def cancelled(diagram: Diagram, divisors: Iterable[sp.Expr]) -> list[sp.Expr]:
-    """The ``divisors`` over the diagram's symbols alone whose conditions it does not state."""
+def cancelled(
+    diagram: Diagram, divisors: Iterable[tuple[str, sp.Expr, _Ranges]]
+) -> list[tuple[str, sp.Expr, _Ranges]]:
+    """The ``divisors`` whose conditions the diagram does not state."""
     stated = {c.text() for c in defined_conditions(diagram)}
     return [
-        power
-        for power in divisors
-        if not power.free_symbols & {INDEX, INDEX2}
-        and any(c.text() not in stated for c in _conditions(power, ()))
+        (kind, power, ranges)
+        for kind, power, ranges in divisors
+        if any(c.text() not in stated for c in _conditions(power, ranges))
     ]
 
 
@@ -295,14 +328,23 @@ def holds_where(left: Diagram, right: Diagram, restriction: Restriction | None =
     """``; holds where the scalars are defined: n != 0`` for a claim of the pair under
     ``restriction``, empty when they always are."""
     clauses = () if restriction is None else restriction.clauses
-    found = (u for c in defined_conditions(left, right) for u in _under(c, clauses))
+    found = [u for c in defined_conditions(left, right) for u in _under(c, clauses)]
     text = ", ".join(sorted({c.text() for c in found if not _covered(c, clauses)}))
-    return f"; holds where the scalars are defined: {text}" if text else ""
+    if not text:
+        return ""
+    fixed = {c.symbol for c in clauses}
+    sizes = {k: v for d in (left, right) for k, v in d.parameters.items() if k not in fixed}
+    missed = {
+        name for c in found if c.holds(sizes) is False for name in c.free_symbols if name in sizes
+    }
+    at = ", ".join(f"{name} = {sizes[name]}" for name in sorted(missed))
+    note = f" (not at the written {at})" if at else ""
+    return f"; holds where the scalars are defined: {text}{note}"
 
 
 def undefined_at(values: Mapping[str, object], *diagrams: Diagram) -> str:
     """The first condition of ``diagrams`` that fails at ``values``, empty when none does."""
-    return next((c.text() for c in defined_conditions(*diagrams) if not c.holds(values)), "")
+    return next((c.text() for c in defined_conditions(*diagrams) if c.holds(values) is False), "")
 
 
 KINDS = ("scalar", "phase", "weight")
@@ -319,8 +361,12 @@ def undefined_expression(
             continue
         seen.add((expr, ranges))
         for condition in _conditions(expr, ranges):
-            if not condition.holds(values):
+            if condition.holds(values) is False:
                 names = sorted(name for name in condition.free_symbols if name in values)
-                at = ", ".join(f"{name} = {values[name]}" for name in names)
-                return f"the {kind} {_shown(expr)} is undefined at {at} ({condition.text()} fails)"
+                at = (
+                    " at " + ", ".join(f"{name} = {values[name]}" for name in names)
+                    if names
+                    else ""
+                )
+                return f"the {kind} {_shown(expr)} is undefined{at} ({condition.text()} fails)"
     return ""

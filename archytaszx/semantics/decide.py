@@ -860,11 +860,11 @@ def _run_oracle(
                 f"over {_SIZE_GROWTH} x the largest evaluated {largest:g})"
             )
             continue
-        failed = next((c.text() for c in conditions if not c.holds(assignment)), None)
+        failed = next((c for c in conditions if c.holds(assignment) is not True), None)
         refusal, mismatch = (
             _oracle_compare(left, right, assignment, table, tolerance, max_elements)
             if failed is None
-            else (f"a scalar is undefined ({failed} fails)", None)
+            else (failed.refusal(assignment), None)
         )
         if refusal is not None:
             refusals.append(f"{dict(assignment)!r}: {refusal}")

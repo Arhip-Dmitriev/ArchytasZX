@@ -368,7 +368,7 @@ class Diagram:
         self._bang_boxes: dict[BangBoxId, BangBox] = {}
         self._next_bang_box_id: int = 0
         self._source: str | None = None
-        self._divisors: tuple[sp.Expr, ...] = ()
+        self._divisors: tuple[tuple[str, sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]], ...] = ()
 
     # -- read-only views -----------------------------------------------------------
 
@@ -443,12 +443,15 @@ class Diagram:
         self._source = text
 
     @property
-    def divisors(self) -> tuple[sp.Expr, ...]:
-        """The divisors of the text this diagram was read from that its scalars no longer show; a
-        change of the diagram leaves them as they were."""
+    def divisors(self) -> tuple[tuple[str, sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]], ...]:
+        """The divisors of the text this diagram was read from that it no longer shows, each as its
+        place (scalar, phase or weight), the power and the sizes of its index symbols; a change of
+        the diagram leaves them as they were."""
         return getattr(self, "_divisors", ())
 
-    def set_divisors(self, found: Iterable[sp.Expr]) -> None:
+    def set_divisors(
+        self, found: Iterable[tuple[str, sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]]]
+    ) -> None:
         """Record the cancelled divisors of the text this diagram was read from."""
         self._divisors = tuple(found)
 

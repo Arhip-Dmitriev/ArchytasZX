@@ -394,6 +394,9 @@ class RootFirst(NetUnsupported):
     """A pair whose coefficients hold square roots in a cyclotomic field above `ROOT_DEGREE`."""
 
 
+ZERO_TRIES = 8
+"""Most values tried per parameter of an interface refutation."""
+
 INTERFACE_LEGS = 4_000_000
 """Most boundary legs times nodes of a diagram whose leg dimensions a refutation evaluates."""
 
@@ -600,7 +603,8 @@ def export_interface_refutation(
         )
         with contextlib.suppress(NetUnsupported, ScalarUnsupported):
             at = {**dict(point), **{str(s): v for s, v in vals.items()}}
-            pair = [_expanded(d, at) for d in (left, right)]
+            mults = _box_symbols(left) | _box_symbols(right)
+            pair = [_expanded(d, at, mults) for d in (left, right)]
             refuter = _Refuter(pair[0], pair[1], at, None, interface=True)
             size = max(len(f) * len(d.nodes) for f, d in zip((fl, fr), pair, strict=True))
             if size > INTERFACE_LEGS and (refuter.loose or left.bang_boxes or right.bang_boxes):
@@ -705,8 +709,17 @@ PINNED_HEAD = "  the claim pinned at "
 """The header line of a :func:`_pinned_refutation`, before its point."""
 
 
-def _expanded(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
-    """``diagram`` with its multiplicity symbols at ``point`` and its concrete boxes expanded."""
+def _box_symbols(diagram: Diagram) -> set[str]:
+    """The multiplicity symbols of ``diagram``."""
+    from archytaszx.diagram.bangbox import free_mult_symbols
+
+    return set(free_mult_symbols(diagram)) if diagram.bang_boxes else set()
+
+
+def _expanded(diagram: Diagram, point: Mapping[str, object], mults: set[str]) -> Diagram:
+    """``diagram`` with the multiplicity symbols ``mults`` at ``point`` and its concrete boxes
+    expanded."""
+    from archytaszx.algebra.scalar import ScalarGrammarError
     from archytaszx.diagram.bangbox import (
         BangBoxDomainError,
         expand_concrete_boxes,
@@ -714,13 +727,15 @@ def _expanded(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
         instantiate_symbol,
     )
 
-    if not diagram.bang_boxes:
-        return diagram
     try:
-        for m in sorted(free_mult_symbols(diagram)):
-            diagram = instantiate_symbol(diagram, m, int(point_value(point[m])))
-        return expand_concrete_boxes(diagram)
-    except (BangBoxDomainError, KeyError) as exc:
+        if diagram.bang_boxes:
+            for m in sorted(free_mult_symbols(diagram)):
+                diagram = instantiate_symbol(diagram, m, int(point_value(point[m])))
+            diagram = expand_concrete_boxes(diagram)
+        if rest := {m: int(point_value(point[m])) for m in mults & _carried_names(diagram)}:
+            diagram = diagram.substitute(rest)
+        return diagram
+    except (BangBoxDomainError, KeyError, ScalarGrammarError) as exc:
         raise NetUnsupported(f"the family has no member at the point: {exc}") from exc
 
 
@@ -4285,16 +4300,31 @@ class _Refuter:
         )
 
     def zero_args(self) -> str:
-        """Arguments instantiating every binder at 1."""
-        if self.out.where or self.out.where_mults:
-            raise NetUnsupported("an interface refutation with a scalar undefined at some values")
+        """Arguments instantiating every binder at the first of the values 1, 2, ... (0, 1, ...
+        for one that is no natural number) where every scalar is defined."""
+        if self.out.where_mults:
+            raise NetUnsupported("an interface refutation with a scalar undefined at some copies")
         params = [
             (raw, n, ty)
             for raw, (n, ty) in self.out.sym.params.items()
             if raw != "k_lean_index" and raw not in self.out.mults
         ]
         bare = [n for n, b in zip(self.out.mult_names, self.out.mult_bare, strict=True) if b]
-        args = ["1" if ty == "ℕ" else f"(0 : {ty})" for _, _, ty in params]
+        for shift in range(ZERO_TRIES):
+            for spread in (0, 1):
+                values = {
+                    raw: shift + i * spread + (ty == "ℕ") for i, (raw, _, ty) in enumerate(params)
+                }
+                if all(c.holds(values) for c in self.out.where):
+                    break
+            else:
+                continue
+            break
+        else:
+            raise NetUnsupported("no small values at which every scalar is defined")
+        args = [
+            str(values[raw]) if ty == "ℕ" else f"({values[raw]} : {ty})" for raw, _, ty in params
+        ]
         args += ["0"] * len(bare)
         args += self.positive_args(params)
         return " ".join(args)

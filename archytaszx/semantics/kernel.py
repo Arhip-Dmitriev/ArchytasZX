@@ -112,6 +112,7 @@ from archytaszx.semantics.induction import (
     replace_region,
     unfed,
 )
+from archytaszx.semantics.lean_fraction import export_fraction
 from archytaszx.semantics.lean_scalar import ScalarUnsupported
 from archytaszx.semantics.prove import (
     _INDUCTION_ERRORS,
@@ -2797,6 +2798,10 @@ def _lean(
         cucc = _cucc_net(theorem.lhs, theorem.rhs, name)
         if cucc is not None:
             return cucc
+        try:
+            return export_fraction(theorem.lhs, theorem.rhs, name, describe)
+        except (lean_net.NetUnsupported, ScalarUnsupported):
+            pass
         late = False
         try:
             return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe, brief=True)

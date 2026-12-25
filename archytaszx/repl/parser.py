@@ -509,10 +509,54 @@ _MAX_ROOT_BITS = 4096
 _MAX_TERMS = 4096
 _SCALAR_BITS_PER_NODE = 64
 _INT_CHUNK_DIGITS = 4000
-_DIVISORS: contextvars.ContextVar[dict[sp.Expr, None] | None] = contextvars.ContextVar(
+_Divisor = tuple[str, sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]]
+
+_DIVISORS: contextvars.ContextVar[dict[_Divisor, None] | None] = contextvars.ContextVar(
     "_DIVISORS", default=None
 )
-"""Each power with a symbol read so far whose exponent is not known to be nonnegative."""
+"""Each power with a symbol read so far whose exponent is not known to be nonnegative, as its
+place (scalar, phase or weight), the power and the sizes of its index symbols."""
+
+
+@contextlib.contextmanager
+def _noting(found: dict[_Divisor, None] | None) -> Iterator[None]:
+    """Notes the powers read inside in ``found``."""
+    token = _DIVISORS.set(found)
+    try:
+        yield
+    finally:
+        _DIVISORS.reset(token)
+
+
+@contextlib.contextmanager
+def _divisors_of(kind: str, sizes: Mapping[sp.Symbol, Dim]) -> Iterator[None]:
+    """Notes the powers read inside as those of a ``kind`` whose indices run below ``sizes``."""
+    outer = _DIVISORS.get()
+    if outer is None:
+        yield
+        return
+    inner: dict[_Divisor, None] = {}
+    with _noting(inner):
+        yield
+    for _, power, _ in inner:
+        used = [x for x in sizes if x in power.free_symbols]
+        outer[kind, power, tuple((x, sizes[x].to_sympy()) for x in used)] = None
+
+
+def _with_divisors(diagram: Diagram, found: Mapping[_Divisor, None]) -> Diagram:
+    """``diagram`` with the divisors of ``found`` that it does not show, refused when one is 0 at
+    every size, or in a phase at the parameter values."""
+    if found:
+        from archytaszx.semantics.defined import cancelled, undefined_expression
+
+        diagram.set_divisors(cancelled(diagram, found))
+        undefined = undefined_expression(diagram, {}) or undefined_expression(
+            diagram, diagram.parameters, ["phase"]
+        )
+        if undefined:
+            raise ParseDomainError(undefined)
+    return diagram
+
 
 _EXTRA_BITS: contextvars.ContextVar[int] = contextvars.ContextVar("_EXTRA_BITS", default=0)
 """Bits a numeral, product or power may hold beyond the fixed bounds."""
@@ -749,7 +793,7 @@ def _divided(base: sp.Expr, exponent: sp.Expr) -> None:
         return
     power = sp.Pow(base, exponent, evaluate=False)
     if power.free_symbols:
-        found[power] = None
+        found["scalar", power, ()] = None
 
 
 def _sympy_of(node: _Expr, resolve: Callable[[str], sp.Expr]) -> sp.Expr:
@@ -1026,12 +1070,18 @@ def _phase_vector_parts(
     if hit is None:
         if len(_PHASE_PARTS) >= _PHASE_PARTS_MAX:
             _PHASE_PARTS.clear()
-        hit = _PHASE_PARTS[key] = _phase_vector_parts_of(text, table)
+        found: dict[_Divisor, None] = {}
+        with _noting(found):
+            hit = _PHASE_PARTS[key] = (*_phase_vector_parts_of(text, table), found)
+    noted = _DIVISORS.get()
+    if noted is not None:
+        noted.update(hit[2])
     return dict(hit[0]), hit[1]
 
 
 _PHASE_PARTS: dict[
-    tuple[str, tuple[tuple[str, sp.Symbol], ...]], tuple[dict[int, Phase], Phase | None]
+    tuple[str, tuple[tuple[str, sp.Symbol], ...]],
+    tuple[dict[int, Phase], Phase | None, dict[_Divisor, None]],
 ] = {}
 _PHASE_PARTS_MAX = 32
 
@@ -1095,11 +1145,13 @@ def _phase_vector_of(
 ) -> PhaseVector:
     """The phase vector a phase text and an optional weight text declare over ``dim``; a rule
     over a concrete dimension above _EXPAND_MAX is kept as a rule."""
-    entries, rule = _phase_vector_parts(phase_text, table)
+    with _divisors_of("phase", {INDEX: dim}):
+        entries, rule = _phase_vector_parts(phase_text, table)
     expand = not (dim.is_concrete and dim.to_int() > _EXPAND_MAX)
     if weight_text is None:
         return PhaseVector(dim, entries, rule, expand=expand)
-    weights, weight_rule = _weight_vector_parts(weight_text, table)
+    with _divisors_of("weight", {INDEX: dim}):
+        weights, weight_rule = _weight_vector_parts(weight_text, table)
     return PhaseVector(dim, entries, rule, expand=expand, weights=weights, weight_rule=weight_rule)
 
 
@@ -1220,7 +1272,8 @@ def _pair_phase_of(draft: _NodeDraft, table: Mapping[str, sp.Symbol]) -> PairPha
     x, y = match["x"], match["y"]
     if x == y:
         raise ParseGrammarError(f"pair phase names {x!r} twice")
-    turns = _phase_of(_parse_expr(match["expr"], "phase"), {**table, x: INDEX, y: INDEX2})
+    with _divisors_of("phase", {INDEX: legs[0], INDEX2: legs[1]}):
+        turns = _phase_of(_parse_expr(match["expr"], "phase"), {**table, x: INDEX, y: INDEX2})
     return PairPhase(legs[0], legs[1], turns)
 
 
@@ -1504,6 +1557,14 @@ def _check_marks(
 @_guarded
 def parse_listing(source: str) -> Diagram:
     """The diagram a :func:`~archytaszx.repl.printer.render_graph` listing shows, ids kept."""
+    divisors: dict[_Divisor, None] = {}
+    with _noting(divisors):
+        diagram = _read_listing(source)
+    return _finish(_with_divisors(diagram, divisors))
+
+
+def _read_listing(source: str) -> Diagram:
+    """:func:`parse_listing` without the divisors that cancel."""
     lines = [line.rstrip() for line in _require_text(source).splitlines() if line.strip()]
     header = _LISTING_HEADER_RE.fullmatch(lines[0].strip()) if lines else None
     if header is None:
@@ -1588,7 +1649,7 @@ def parse_listing(source: str) -> Diagram:
                 BangBoxId(box_id),
                 copy_scalar=_scalar_of(_parse_expr(box.copy_scalar, "copy scalar"), copy_table),
             )
-    return _finish(diagram)
+    return diagram
 
 
 def _draft_dims(drafts: Mapping[int, _NodeDraft]) -> list[Dim]:
@@ -2350,7 +2411,7 @@ def parse_dsl(source: str) -> Diagram:
     if not statements:
         raise ParseGrammarError("empty DSL program")
     pre = _dsl_prepass(statements)
-    divisors: dict[sp.Expr, None] = {}
+    divisors: dict[_Divisor, None] = {}
 
     def read(reserved: str) -> _Dsl:
         dsl = _Dsl(_Abstraction(f"{source} {reserved}", pre.reuse), pre.mults, pre.default_dim)
@@ -2360,22 +2421,15 @@ def parse_dsl(source: str) -> Diagram:
                 dsl.statement(text)
         return dsl
 
-    token = _DIVISORS.set(divisors)
-    try:
+    with _noting(divisors):
         dsl = read("")
         if dsl.used_default:
             divisors.clear()
             dsl = read(pre.default_dim)
         with _trace.span("input.build"):
             built = dsl.build()
-    finally:
-        _DIVISORS.reset(token)
     built.set_source(source)
-    if divisors:
-        from archytaszx.semantics.defined import cancelled
-
-        built.set_divisors(cancelled(built, divisors))
-    return _finish(_check_phase_range(built))
+    return _finish(_with_divisors(_check_phase_range(built), divisors))
 
 
 # -- form 3: Dirac -------------------------------------------------------------------------
@@ -3167,7 +3221,7 @@ class _Dirac:
             assert dim is not None
             dim = _with_mults(dim, names)
             if node.phase is not None:
-                with _at_node(f"n{node_id}"):
+                with _at_node(f"n{node_id}"), _divisors_of("phase", {}):
                     entries = {
                         value: _phase_value(sp.Add(*(_phase_expr(t, table) for t in terms)))
                         for value, terms in node.phase.items()
@@ -3335,11 +3389,14 @@ def parse_dirac(source: str) -> Diagram:
             f"unknown catalog atom or lone scalar name {scalar.name!r}; write a scalar as an "
             "expression such as '1*x'"
         )
-    if scalar is not None:
-        diagram = Diagram()
-        diagram.set_scalar(_scalar_of(scalar, {}))
-        return _finish(diagram)
-    return _finish(_check_phase_range(_Dirac(formula, _Abstraction(text)).read()))
+    divisors: dict[_Divisor, None] = {}
+    with _noting(divisors):
+        if scalar is not None:
+            diagram = Diagram()
+            diagram.set_scalar(_scalar_of(scalar, {}))
+        else:
+            diagram = _check_phase_range(_Dirac(formula, _Abstraction(text)).read())
+    return _finish(_with_divisors(diagram, divisors))
 
 
 # -- form 4: rule steps --------------------------------------------------------------------
