@@ -772,6 +772,8 @@ def compare_path_sums(
     :func:`_enumerate_residual` (binary) or :func:`_enumerate_residual_qudit` (Z_p), which only
     find an UNEQUAL; raises
     :class:`PathSumUnsupported` when either diagram is outside the class."""
+    from archytaszx.semantics.pathsum_congruence import congruent
+
     base = 2 if is_mixed(left) else diagram_base(left)
     if (2 if is_mixed(right) else diagram_base(right)) != base:
         raise PathSumUnsupported("the two diagrams have different dimension bases")
@@ -785,6 +787,9 @@ def compare_path_sums(
         return PathSumComparison("equal", cuccaro_reason(cells))
     raw_l, raw_r = from_diagram(left, triangles=True), from_diagram(right, triangles=True)
     assert isinstance(raw_l, PathSum) and isinstance(raw_r, PathSum)
+    same = congruent(raw_l, raw_r)
+    if same is not None:
+        return PathSumComparison("equal", same)
     with zero_indicators(), pair_limit(raw_l, raw_r):
         ps_l, ps_r = reduce(raw_l), reduce(raw_r)
     canon_l, canon_r = canonical(ps_l, parity=True), canonical(ps_r, parity=True)

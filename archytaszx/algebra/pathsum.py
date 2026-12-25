@@ -3042,6 +3042,50 @@ def dyadic_groups(ps: PathSum) -> list[tuple[list[int], dict[Mono, int], int]]:
     return out
 
 
+def finest_groups(ps: PathSum) -> list[tuple[list[int], dict[Mono, int], int]]:
+    """Disjoint :func:`_dyadic_group` of the path variables, the finest denominators first."""
+    occ = _occurrences(ps.phase, ps.path)
+    out: list[tuple[list[int], dict[Mono, int], int]] = []
+    seen: set[int] = set()
+    for y in sorted(ps.path, key=lambda v: (-_dyadic_denominator(occ.get(v, [])), v)):
+        found = None if y in seen else _dyadic_group(y, ps, occ)
+        if found is not None and seen.isdisjoint(found[0]):
+            out.append(found)
+            seen |= set(found[0])
+    return out
+
+
+def has_digit_group(ps: PathSum, least: int) -> bool:
+    """Whether a path variable in a term of denominator 2^least or finer is the lowest digit of a
+    :func:`_dyadic_group`."""
+    occ = _occurrences(ps.phase, ps.path)
+    fine = [y for y in sorted(ps.path) if _dyadic_denominator(occ.get(y, [])) >> least]
+    return any(_dyadic_group(y, ps, occ) is not None for y in fine[:FINE_TRIED])
+
+
+FINE_TRIED = 64
+"""The most variables :func:`has_digit_group` tries."""
+
+
+def linear_rounds(ps: PathSum) -> PathSum:
+    """``ps`` with only [Elim], [HH] on a path pivot, [omega] and, for a path variable of a
+    constraint, [Pin] applied to a fixpoint; PathSumUnsupported over :func:`term_limit`."""
+    out = ps.copy()
+    bound = _TERM_LIMIT.get()
+    limit = math.inf if bound is None else max(bound[0], bound[1] * len(out.phase.terms))
+    while out.path and not out.is_zero:
+        if len(out.phase.terms) > limit:
+            raise PathSumUnsupported(f"over {limit} phase terms in reduction")
+        if out.path & _carried_vars(out):
+            if not _try_pin(out):
+                break
+            continue
+        occ = _occurrences(out.phase, out.path)
+        if not (_try_elim(out, occ) or _try_hh_pivot(out, occ) or _try_omega(out, occ)):
+            break
+    return out
+
+
 _TERM_LIMIT: ContextVar[tuple[int, int, int] | None] = ContextVar(
     "pathsum_term_limit", default=None
 )

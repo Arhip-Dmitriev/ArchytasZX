@@ -2852,6 +2852,57 @@ def halved_proof(sc: Any, lhs: sp.Expr, rhs: sp.Expr, least: int) -> str:
     )
 
 
+class _CongPlan(NamedTuple):
+    """Each side's reduced sum, steps and Lean groups, the substituted boundary variables, the
+    phase modulus and the constant phase term in units of its inverse."""
+
+    red: tuple[PathSum, PathSum]
+    steps: tuple[list[str], list[str]]
+    groups: tuple[str, str]
+    m: int
+    turn: int
+
+
+def _group_lines(cong: _CongPlan | None) -> list[str]:
+    """The two lists of groups of a :class:`_CongPlan`."""
+    if cong is None:
+        return []
+    left, right = cong.groups
+    return [f"def groupsL : List Grp := {left}", f"def groupsR : List Grp := {right}", ""]
+
+
+def _cong_plan(raw_l: PathSum, raw_r: PathSum, m_min: int) -> _CongPlan | None:
+    """The plan of a pair with :func:`~archytaszx.semantics.pathsum_congruence.common_forms`: the
+    steps of its reduction, each boundary variable set to its least equal and the groups' digits
+    first on the path; else None."""
+    from archytaszx.semantics.pathsum_congruence import common_forms
+
+    forms = common_forms(raw_l, raw_r)
+    if forms is None:
+        return None
+    m = math.lcm(8, m_min, *(1 << g.congruence[0] for g in forms[0].groups))
+    for ps in (raw_l, raw_r):
+        m = math.lcm(m, *(c.denominator for c in ps.phase.terms.values()))
+    fresh = 1 + max(v for ps in (raw_l, raw_r) for v in (*ps.path, *ps.boundary))
+    steps: list[list[str]] = []
+    groups: list[str] = []
+    for raw, form in zip((raw_l, raw_r), forms, strict=True):
+        order = [v for v in sorted(form.names) if form.names[v] != v]
+        path = [y for g in form.groups for y in g.digits]
+        steps.append([*_steps(raw, form.reduced, order, False), f".perm {path}", ".norm"])
+        rows, at = [], fresh
+        for g in form.groups:
+            fs = list(range(at, at + len(g.digits)))
+            at += len(fs)
+            rows.append(
+                f"⟨{g.digits}, {_poly_text(g.s)}, {g.factor}, {_poly_text(g.congruence[1])}, {fs}⟩"
+            )
+        groups.append(f"[{', '.join(rows)}]")
+    turn = int(forms[0].phase.get(frozenset(), Fraction(0)) * m) % m
+    red = (forms[0].reduced, forms[1].reduced)
+    return _CongPlan(red, (steps[0], steps[1]), (groups[0], groups[1]), m, turn)
+
+
 def net_body(
     left: Diagram,
     right: Diagram,
@@ -2883,11 +2934,17 @@ def net_body(
     (batch_l, raw_l), (batch_r, raw_r) = (
         _batch(raw) if batch else ([], raw) for raw in (raw_l, raw_r)
     )
+    cong = _cong_plan(raw_l, raw_r, m_min) if batch else None
+    order: list[int] = []
+    boolean = False
     try:
         try:
-            red_l, red_r, order, boolean, m, steps_l, steps_r = _plan(
-                raw_l, raw_r, m_min, support=True, ends=_ends(left, raw_l.boundary)
-            )
+            if cong is not None:
+                (red_l, red_r), (steps_l, steps_r), m = cong.red, cong.steps, cong.m
+            else:
+                red_l, red_r, order, boolean, m, steps_l, steps_r = _plan(
+                    raw_l, raw_r, m_min, support=True, ends=_ends(left, raw_l.boundary)
+                )
         except _LiftRaises as held:
             m, k_p, order_p, steps_l, steps_r = _parity_plan(raw_l, raw_r, held, m_min)
             red_l, red_r, boolean, parity = held.red_l, held.red_r, False, (k_p, order_p)
@@ -2900,7 +2957,7 @@ def net_body(
         return _zero_body(left, right, name, phases, coefs, zero)
     pivots = None if boolean or parity is not None else order
     truths: list[_Truth | None] = [None, None]
-    if batch and parity is None:
+    if batch and parity is None and cong is None:
         truths = _truths(left, (raw_l, raw_r), (red_l, red_r), boolean)
         new_l, new_r = (
             raw if t is None else _after_truth(raw, t)
@@ -2933,7 +2990,21 @@ def net_body(
         side.steps += steps
     b_l, b_r = (2**side.summed_at_once for side in (side_l, side_r))
     f_l, f_r = _fac_model(side_l.steps, m), _fac_model(side_r.steps, m)
-    if parity is None:
+    bnd = list(range(side_l.bnd_vars))
+    agree = [
+        f"    val_agree {m} _ runL {bnd} _ _ (by decide +kernel) (by decide +kernel)",
+        f"      (dbits_agree ownL ownR _ {bnd} (by decide +kernel))]",
+    ]
+    if cong is not None:
+        k_l = k_r = cong.turn
+        agree = []
+        final = [
+            f"  apply finalC_sound {m} (by norm_num) _ _ groupsL groupsR runL runR {bnd} _ _",
+            f"    {k_l} {k_r} (by decide +kernel) (by decide +kernel) (by decide +kernel)",
+            "    (by decide +kernel) (by decide +kernel)",
+            f"    (dbits_agree ownL ownR _ {bnd} (by decide +kernel))",
+        ]
+    elif parity is None:
         k_l, k_r = (_const_turn(red, m, boolean, pivots) for red in (red_l, red_r))
         lemma = "finalS_sound" if pivots is None and _leftover(red_l) else "final_sound"
         final = [
@@ -2955,7 +3026,6 @@ def net_body(
     lhs = f_l * b_l * side_l.scalar * w_l * Inv(Rt(2)) ** side_l.sqrt2_inv * Om(m) ** k_l
     rhs = f_r * b_r * side_r.scalar * w_r * Inv(Rt(2)) ** side_r.sqrt2_inv * Om(m) ** k_r
     proof = halved_proof(sc, lhs, rhs, HALVES)
-    bnd = list(range(side_l.bnd_vars))
     c_l = f"({s_l}) * ({_weights_text(side_l)}(rt 2)⁻¹ ^ {side_l.sqrt2_inv})"
     c_r = f"({s_r}) * ({_weights_text(side_r)}(rt 2)⁻¹ ^ {side_r.sqrt2_inv})"
     c_l = f"({b_l} : ℂ) * ({c_l})" if side_l.summed_at_once else c_l
@@ -2969,6 +3039,7 @@ def net_body(
         f"def stepsL : List Step := [{', '.join(side_l.steps)}]",
         f"def stepsR : List Step := [{', '.join(side_r.steps)}]",
         "",
+        *_group_lines(cong),
         *_fac_lines("L", side_l.steps, m, sc.text(f_l)),
         *_fac_lines("R", side_r.steps, m, sc.text(f_r)),
         f"theorem consts : ({sc.text(f_l)}) * ({c_l}) * om {m} ^ {k_l} =",
@@ -2985,9 +3056,9 @@ def net_body(
         "  rw [cL, cR, ← val_smul, ← val_smul,",
         *(f"    {w}," for w in (*pin_l, *pin_r)),
         f"    run_sound {m} (by norm_num) stepsL {d_l} _ _ runL_ok, runL_eq,",
-        f"    run_sound {m} (by norm_num) stepsR {d_r} _ _ runR_ok, runR_eq,",
-        f"    val_agree {m} _ runL {bnd} _ _ (by decide +kernel) (by decide +kernel)",
-        f"      (dbits_agree ownL ownR _ {bnd} (by decide +kernel))]",
+        f"    run_sound {m} (by norm_num) stepsR {d_r} _ _ runR_ok, runR_eq"
+        + ("]" if cong is not None else ","),
+        *agree,
         *final,
         "  first | (rw [facL, facR]; exact consts) | rw [facL, facR]",
         "",
@@ -4099,6 +4170,8 @@ def export_net(
     the final comparison; with ``diagrams``, then ``name_diagrams``, its ``DEqual`` over the
     engine's diagrams (:func:`diagram_lines`); raises :class:`PathSumUnsupported` outside that
     class or when the sums do not reduce to one canonical form."""
+    from archytaszx.semantics.pathsum_congruence import common_forms
+
     cuccaro = export_cuccaro(left, right, name, diagrams)
     if cuccaro is not None:
         return cuccaro
@@ -4113,14 +4186,17 @@ def export_net(
         if isinstance(r, PathSum)
     ):
         return _export_amp_net(left, right, name, diagrams)
-    if len(pss) == 2 and not any(r.amps for r in pss) and _quartered(*pss):
+    plain = len(pss) == 2 and not any(r.amps for r in pss)
+    if plain and common_forms(*pss) is None and _quartered(*pss):
         return _export_quarter_net(left, right, name, diagrams)
     body = net_body(left, right, name, phases, coefs=coefs, batch=batch)
     support = any("finalS_sound" in ln for ln in body.lines)
+    congruences = any("finalC_sound" in ln for ln in body.lines)
     ns = "ArchytasZX.PathSumNetProof"
     lines = [
         "import ArchytasZX.PathSumNetW",
         *(["import ArchytasZX.PathSumSupport"] if support else []),
+        *(["import ArchytasZX.PathSumCong"] if congruences else []),
         "",
         "/-!",
         f"# Path-sum proof `{name}` over the networks",

@@ -90,6 +90,7 @@ import ArchytasZX.PathSumRules
 import ArchytasZX.PathSumAmp
 import ArchytasZX.PathSumNet
 import ArchytasZX.PathSumDigits
+import ArchytasZX.PathSumCong
 import ArchytasZX.PathSumNodes
 import ArchytasZX.PathSumW
 import ArchytasZX.PathSumNetW
