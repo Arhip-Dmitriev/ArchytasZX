@@ -801,6 +801,13 @@ def _x_steps(monkeypatch: pytest.MonkeyPatch, work: int) -> str:
     return _hidden_string(3)
 
 
+def test_an_empty_binding_list_is_the_empty_trie() -> None:
+    from archytaszx.semantics.lean_subst import bt_text
+
+    assert bt_text([]) == "BT.nil"
+    assert bt_text([(0, ("c", 1))]).startswith("(BT.node (some ")
+
+
 def test_a_long_run_is_cut_into_parts(monkeypatch: pytest.MonkeyPatch) -> None:
     whole = _x_steps(monkeypatch, 10**6)
     assert whole.count("sym_prunA") == 1 and "sym_prunS" not in whole

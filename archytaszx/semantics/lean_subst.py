@@ -324,7 +324,7 @@ def bt_text(bs: Sequence[tuple[int, Ex]]) -> str:
         v = "none" if n[0] is None else f"(some {text(n[0])})"
         return f"(BT.node {v} {go(n[1])} {go(n[2])})"
 
-    return go(root)
+    return go(root if bs else None)
 
 
 def text(e: Ex) -> str:
