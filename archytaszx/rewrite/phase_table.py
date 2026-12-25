@@ -94,10 +94,12 @@ def _scan_uncached(phase: PhaseVector, s: int, t: int) -> tuple[Fraction | None,
         if (vp % vq) * q != ((p * a * b) % q) * vq:
             return None, 0
         nonzero += vp % vq != 0
-    expected = sum(t - math.ceil(t / (q // math.gcd(q, a))) for a in range(s))
-    if expected != nonzero:
-        return None, 0
-    return c, nonzero
+    expected = 0
+    for a in range(1, s):
+        expected += t - math.ceil(t / (q // math.gcd(q, a)))
+        if expected > nonzero:
+            return None, 0
+    return (c, nonzero) if expected == nonzero else (None, 0)
 
 
 def _neighbour(wires: dict[PortRef, PortRef], port: PortRef) -> PortRef | None:
