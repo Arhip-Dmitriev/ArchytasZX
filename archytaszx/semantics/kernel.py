@@ -3210,7 +3210,11 @@ def _lean_restricted(
         source = lean(unpaired, name, describe, semantic=semantic)
         if semantic and _OPAQUE_AXIOM.search(source):
             concrete = _point_export(theorem, held)
-            if concrete is not None and (len(concrete) <= RANGED_BYTES or ".indic" in concrete):
+            if concrete is not None and (
+                len(concrete) <= RANGED_BYTES
+                or ".indic" in concrete
+                or "equal_collapse" in concrete
+            ):
                 return concrete
         source = header(source, f"restricted to {held}: the family theorem, then {_RESTRICTED}")
         try:
@@ -3298,6 +3302,10 @@ CONCRETE_NODES = 1 << 13
 """The most nodes of both instantiated sides for which :func:`_concrete_export` writes the
 network proof; its size grows as the square of the node count (about N^2 / 2 bytes)."""
 
+FORCED_NODES = 1 << 14
+"""The most nodes of both instantiated sides for which :func:`_concrete_export` writes the proof
+of a pair whose sums are all forced (lean_sym.export_forced), linear in the node count."""
+
 CONCRETE_FACTORS = 14229
 """The most factors in the stated sums of the normaliser's network proof for which it replaces an
 opaque family export; its Lean time and memory grow about with their number."""
@@ -3316,14 +3324,14 @@ def _concrete_export(
     stuck: bool = False,
 ) -> str | None:
     """The network proof of a restricted theorem's :func:`instantiated` sides when they have
-    no free multiplicity and no bang box and at most :data:`CONCRETE_NODES` nodes and, by the
+    no free multiplicity and no bang box and at most :data:`FORCED_NODES` nodes and, by the
     normaliser, at most ``factors`` factors, with the restriction in its header; else None,
     also past ``most`` bytes; ``stuck`` as in :func:`_concrete_sides`."""
     lhs, rhs = theorem.lhs, theorem.rhs
     if theorem.variables or lhs.bang_boxes or rhs.bang_boxes:
         if theorem.origin is not None:
             copies = sum(_copies_floor(side, theorem.domain) for side in theorem.origin)
-            if copies > CONCRETE_NODES:
+            if copies > FORCED_NODES:
                 return None
         try:
             lhs, rhs = instantiated(theorem)
@@ -3347,7 +3355,7 @@ the chain proof; at 25,287 nodes the Lean check takes 9.3 GB and 497 s."""
 RANGED_BYTES = 180_000
 """The most characters of the concrete export of a theorem held under a range of its family,
 the size to which Lean accepts it within 750 s; a proof with [Indicator] steps is instead held
-to the limits of lean_pathsum.export_net."""
+to the limits of lean_pathsum.export_net, and one by `equal_collapse` to :data:`CONCRETE_BYTES`."""
 
 
 def _point_export(theorem: Theorem, text: str) -> str | None:
@@ -3457,12 +3465,21 @@ def _concrete_sides(
 
     if free_mult_symbols(lhs) | free_mult_symbols(rhs) or lhs.bang_boxes or rhs.bang_boxes:
         return None
-    if len(lhs.nodes) + len(rhs.nodes) > CONCRETE_NODES:
+    size = len(lhs.nodes) + len(rhs.nodes)
+    if size > FORCED_NODES:
         return None
+    source: str | None = None
+    if size > CONCRETE_NODES:
+        if stuck:
+            return None
+        try:
+            source = lean_sym.export_forced(lhs, rhs)
+        except (lean_net.NetUnsupported, ScalarUnsupported, ValueError):
+            return None
+        return header(source, f"restricted to {text}: the instantiated pair {over}")
     wide = {_wide_rule(lhs), _wide_rule(rhs)} - {None}
     if False in wide:
         return None
-    source = None
     unreduced = _stuck_path_sums(lhs, rhs)
     if stuck:
         if unreduced and not wide:

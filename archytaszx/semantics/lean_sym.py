@@ -55,6 +55,7 @@ from archytaszx.semantics.lean_net import (
     NetUnsupported,
     _Export,
     _join,
+    _klean,
     _paren,
     _split_list,
     batched,
@@ -88,6 +89,9 @@ ROUNDS = 3
 FULL_TERMS = 4096
 BS_NODES = False
 """Whether the translation writes binder and splitter nodes (``bsTerm``)."""
+COLLAPSE_NODES = 256
+"""The fewest nodes of both networks from which :meth:`_SymExport.collapse_plan` is tried."""
+
 BS_SMALL = 64
 """The most nodes of both networks for which :func:`export_symbolic` writes binder and
 splitter nodes with BS_NODES off."""
@@ -5567,6 +5571,7 @@ class _SymExport:
         self.factors: int | None = None
         self.fixed_steps: Any = None
         self.q: Any = None
+        self.forced: tuple[Any, Any, list[int], int, int] | None = None
         self.fz: list[tuple[int, FZCert]] = []
         self.rg: list[RgCert] = []
         self.dg: list[DgCert] = []
@@ -5648,6 +5653,48 @@ class _SymExport:
         if not Q.cmp_q(s0, s1, plans[0][2][0], plans[1][2][0]):
             return False
         self.q = ([(p[0], p[1], p[2][1], p[2][0]) for p in plans], (s0, s1))
+        return True
+
+    def collapse_plan(self) -> bool:
+        """Whether ``ArchytasZX.Collapse`` proves the pair, for a pair of at least
+        :data:`COLLAPSE_NODES` nodes over one concrete dimension: every summed label forced and
+        equal factors; the readings, the edges' matching, the zero phase's index and the power
+        of the dimension between the scalars in ``self.forced``."""
+        from archytaszx.semantics import lean_collapse as C
+
+        out = self.out
+        if self.mults or self.constraints or self.params or self.common is not None:
+            return False
+        if out.sc.opaques or len(self.dt) != 1 or self.dt[0][1] or any(out.labs.values()):
+            return False
+        if len(self.a.net.nodes) + len(self.b.net.nodes) < COLLAPSE_NODES:
+            return False
+        zero = [
+            i
+            for i, pt in enumerate(self.pt)
+            if not pt and (i >= len(self.rules) or self.rules[i] is None)
+        ]
+        if not zero:
+            return False
+        try:
+            nets = [self.net(self.a.net), self.net(self.b.net)]
+        except NetUnsupported:
+            return False
+        if any(
+            net[1] != tuple(range(net[1][0], net[1][0] + len(net[1]))) for net in nets if net[1]
+        ):
+            return False
+        z, d = zero[0], self.dt[0][0]
+        a, b = C.read(nets[0], z), C.read(nets[1], z)
+        if a is None or b is None or nets[0][2] != nets[1][2]:
+            return False
+        order = C.matching(a, b)
+        half = a.up + b.down - b.up - a.down
+        if order is None or half % 2:
+            return False
+        if simplify(sp.sympify(self.m0) * sp.Integer(d) ** (half // 2) - self.m1) != 0:
+            return False
+        self.forced = (a, b, order, z, half // 2)
         return True
 
     def compact_rules(self) -> bool:
@@ -5834,7 +5881,7 @@ class _SymExport:
     def check(self) -> bool:
         if not self.mults:
             assert self.s0 is not None and self.s1 is not None
-            if self.q_plan():
+            if self.collapse_plan() or self.q_plan():
                 return True
             if self.factors is not None and not any(self.pt):
                 self.room(self.factors)
@@ -6265,7 +6312,6 @@ class _SymExport:
     def q_source(self, name: str) -> str:
         """The proof by the F_2 checker: the runs through ``qchain`` checkpoints, ``qCheck`` on
         the final states, and the diagrams bridged by ``bridge_ok``."""
-        from archytaszx.diagram.graph import Direction
         from archytaszx.semantics import lean_f2 as Q
 
         out = self.out
@@ -6349,7 +6395,94 @@ class _SymExport:
             f"    (by rw [IM1_eq]; exact q1) qc)\n"
             f"    (show {form[0]} = {stated[0]} by qscal) (show {form[1]} = {stated[1]} by qscal)"
         )
-        out.decls += [*decls, theorem]
+        lead = "  equality of qubit networks by the verified normaliser over F_2 (ArchytasZX.SymF2)"
+        return self.zero_index_source(name, [*decls, theorem], top, lead)
+
+    def collapse_source(self, name: str) -> str:
+        """The proof by ``equal_collapse``: one check ``side`` per network, the edges'
+        matching and the scalars."""
+        from archytaszx.semantics import lean_collapse as C
+        from archytaszx.semantics import lean_f2 as Q
+
+        assert self.forced is not None
+        a, b, order, z, power = self.forced
+        nets = (self.a, self.b)
+        nb, d = len(self.a.net.bnd), self.dt[0][0]
+        top = max(max(r.code, default=0) for r in (a, b)) + 1
+        wd = max(nb.bit_length(), 1)
+        depth = max([1, *a.depth.values(), *b.depth.values()]).bit_length()
+        keys = {i: (p << wd) + q for i, (p, q) in enumerate(a.edges)}
+        decls = [
+            "open ArchytasZX.SymF2 (bridgeQ bridge_ok)",
+            "open ArchytasZX.Collapse",
+            (
+                "/-- The first network's edges, packed: the two boundary labels of each. -/\n"
+                f"def PA : ℕ := 0x{C.packed(2 * wd, keys):x}"
+            ),
+            (
+                "/-- Every label has dimension index 0. -/\n"
+                "theorem hL : E.labs.all (fun p => p.2 == 0) = true := by decide +kernel"
+            ),
+        ]
+        for tag, lb, r in zip("01", nets, (a, b), strict=True):
+            net = lb.net
+            off = net.summed[0] if net.summed else nb
+            qdefs: list[str] = []
+            qterm = f"List.range {len(order)}"
+            if tag == "1":
+                qdefs, qterm = _split_list("Q1", "ℕ", [str(i) for i in order])
+            keeps = ", ".join(
+                f"⟨{_klean(k)}, {_lean_ints(o)}, {_lean_ints(i)}, {dm}, {ph}⟩"
+                for k, o, i, dm, ph in r.keeps
+            )
+            decls += [
+                (
+                    f"/-- Each label's boundary label plus one, or 0. -/\ndef R{tag} : ℕ := "
+                    f"0x{C.packed(wd, r.code):x}"
+                ),
+                f"/-- Each label's depth. -/\ndef T{tag} : ℕ := 0x{C.packed(depth, r.depth):x}",
+                f"/-- The summed labels. -/\ndef W{tag} : ℕ := 0x{Q.mask_of(net.summed):x}",
+                *qdefs,
+                f"/-- Each edge's position in `PA`. -/\ndef Q{tag} : List ℕ := {qterm}",
+                f"/-- The other nodes on boundary labels. -/\ndef K{tag} : List Node := [{keeps}]",
+                (
+                    "set_option maxHeartbeats 0 in\n"
+                    "/-- Every summed label is forced, and the factors. -/\n"
+                    f"theorem side{tag} : side {wd} R{tag} {depth} T{tag} W{tag} {nb} {off} "
+                    f"{len(net.summed)} {z} {2 * wd} PA {lb.name} Q{tag} K{tag} {r.up} {r.down} "
+                    "= true := by decide +kernel"
+                ),
+            ]
+        s0, s1 = self.stated_s(0), self.stated_s(1)
+        close = "by rw [pow_zero, mul_one]" if power == 0 and s0 == s1 else "by qscal"
+        lemma, eq = (
+            ("scal_up", f"{s0} * (({d} : ℕ) : ℂ) ^ {power} = {s1}")
+            if power >= 0
+            else ("scal_dn", f"{s1} * (({d} : ℕ) : ℂ) ^ {-power} = {s0}")
+        )
+        decls.append(
+            "/-- The diagrams are equal. -/\n"
+            f"theorem {name} :\n    Equal E {s0} {self.a.name} {s1} {self.b.name} :=\n"
+            f"  equal_collapse E (show 0 < ({d} : ℕ) by decide) hL (z := {z}) (fun _ => rfl)\n"
+            "    side0 side1 (by decide +kernel) (by decide +kernel)\n"
+            f"    ({lemma} (d := {d}) (f := {abs(power)}) (by decide)\n"
+            f"      (show {eq} from {close}))"
+        )
+        lead = (
+            "  equality of networks with forced sums by the verified normaliser of "
+            "ArchytasZX.Collapse"
+        )
+        return self.zero_index_source(name, decls, top, lead)
+
+    def zero_index_source(self, name: str, decls: Sequence[str], top: int, lead: str) -> str:
+        """The export of ``decls``, whose theorem ``name`` states the pair, with the diagrams
+        bridged by ``bridge_ok``, every label below ``top`` of dimension index 0."""
+        from archytaszx.diagram.graph import Direction
+        from archytaszx.semantics import lean_f2 as Q
+
+        out = self.out
+        stated = [self.stated_s(0), self.stated_s(1)]
+        out.decls += [*decls]
         plain = out.diagram_literal
 
         def literal(d: Diagram, net: Any, nm: str, own: bool = False) -> tuple[str, int] | None:
@@ -6402,7 +6535,6 @@ class _SymExport:
             out.diagram_theorem(name, "", "", stated[0], self.a, stated[1], self.b, env="E")
         finally:
             del out.diagram_literal
-        lead = "  equality of qubit networks by the verified normaliser over F_2 (ArchytasZX.SymF2)"
         src = out.source(lead=lead)
         return re.sub(
             r"def labs : List \(ℕ × ℕ\) := \[[^\n]*\]",
@@ -6609,6 +6741,8 @@ class _SymExport:
     def source(self, name: str) -> str:
         out = self.out
         self.texts()
+        if self.forced is not None:
+            return self.collapse_source(name)
         if self.q is not None:
             return self.q_source(name)
         decls = self.prelude()
@@ -8565,6 +8699,16 @@ def export_symbolic(
         _clear_caches(memos=True)
 
 
+@same_boundary(NetUnsupported)
+def export_forced(left: Diagram, right: Diagram, name: str = "main") -> str:
+    """Lean 4 source proving ``left = right`` over one concrete dimension by
+    :meth:`_SymExport.collapse_plan`; :class:`NetUnsupported` when it does not apply."""
+    ex = _SymExport(left, right, None, {})
+    if not ex.collapse_plan():
+        raise NetUnsupported("a summed label is free or the factors differ")
+    return batched(ex.source(name))
+
+
 @same_boundary(None)
 def export_linear(
     left: Diagram, right: Diagram, name: str, describe: Callable[[Diagram], str] | None, least: int
@@ -8637,7 +8781,7 @@ def export_joined(
         if ex.step_entries() > JOINED_ENTRIES:
             raise NetUnsupported(f"a chain with over {JOINED_ENTRIES} phase entries")
         _BS_ON = _bs_small(ex)
-        if not ex.check() or ex.q is not None:
+        if not ex.check() or ex.q is not None or ex.forced is not None:
             raise NetUnsupported(getattr(ex, "why", "the normal forms of the two networks differ"))
         return batched(ex.joined_source(theorem, name))
     except ScalarUnsupported as exc:

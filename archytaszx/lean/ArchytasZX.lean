@@ -160,6 +160,7 @@ import ArchytasZX.FamFcaFam
 import ArchytasZX.FamDraperExpand
 import ArchytasZX.FoldIso
 import ArchytasZX.FoldFast
+import ArchytasZX.Collapse
 import ArchytasZX.FoldIceberg
 import ArchytasZX.FoldMct
 import ArchytasZX.FoldCuccaro
