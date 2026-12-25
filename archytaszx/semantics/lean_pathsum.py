@@ -2791,6 +2791,7 @@ def literal(
     labs: str = "labs",
     bnd_labels: Sequence[int] | None = None,
     table: Mapping[int, int] | None = None,
+    bridge: int | None = None,
 ) -> Literal | None:
     """The Lean ``Diagram`` ``D<tag>`` of ``diagram``, each node's kind, dimension and phase
     indices those of its network node in ``nodes`` (sorted node order, boundary port ``i`` the
@@ -2798,10 +2799,10 @@ def literal(
     order) and each leg's dimension index ``dim_of`` at its label (0 when None), with
     ``D<tag>_chk`` against ``labs`` and, when the boundary labels are the slots and ``summed`` is
     consecutive, ``D<tag>_net : D<tag>.toNet off = N<tag>``, both from ``DBridge.bridgeD`` when
-    ``table`` (the entries of ``labs``) is given and the diagram has at least BRIDGE_WIRES wires;
-    None when the network does not label the ports that way."""
+    ``table`` (the entries of ``labs``) is given and the diagram has at least ``bridge``
+    (BRIDGE_WIRES when None) wires; None when the network does not label the ports that way."""
     from archytaszx.diagram.graph import Direction, PortRef
-    from archytaszx.semantics.lean_net import LNet, LNode, _bridge_decls, _bridge_plan
+    from archytaszx.semantics.lean_net import LIST_SPLIT, LNet, LNode, _bridge_decls, _bridge_plan
 
     wires = sorted(diagram.wires, key=lambda w: w.sort_key())
     if diagram.bang_boxes or len(diagram.nodes) != len(nodes) or len(wires) != len(summed):
@@ -2856,11 +2857,16 @@ def literal(
     ]
     perm = [] if consecutive or not summed else _swap(range(off, off + len(summed)), summed)
     straight = (consecutive or not summed) and slots == list(range(len(bnd)))
-    if table is not None and straight and len(wires) >= BRIDGE_WIRES:
+    if (
+        table is not None
+        and straight
+        and len(wires) >= (BRIDGE_WIRES if bridge is None else bridge)
+    ):
         net = LNet(tuple(net_nodes), tuple(summed), tuple(slots))
         plan = _bridge_plan(diagram, net, off, legs, table)
         if plan is not None:
             width, bits, packed, b, dims = plan
+            whole = d if max(len(net_nodes), len(wires)) <= LIST_SPLIT else f"({d})"
             args = f"{width} {bits} {b} {off} WB{tag} LT{tag} {d} N{tag} {labs}"
             lines += [
                 f"/-- {d}'s wires, packed. -/",
@@ -2868,7 +2874,7 @@ def literal(
                 f"/-- {d}'s dimension index at each label, {b} bits each. -/",
                 f"def LT{tag} : ℕ := 0x{dims:x}",
                 "",
-                *_bridge_decls(tag, plan, d, off, labs, len(net_nodes), len(wires)),
+                *_bridge_decls(tag, plan, whole, off, labs, len(net_nodes), len(wires)),
                 "",
                 (
                     f"theorem {d}_net : {d}.toNet {off} = N{tag} := "
@@ -2888,15 +2894,15 @@ def literal(
     return Literal(lines, off, perm)
 
 
-def diagram_lines(body: NetBody, name: str) -> list[str]:
+def diagram_lines(body: NetBody, name: str, bridge: int | None = None) -> list[str]:
     """The theorem ``name_diagrams``: the ``Equal`` of ``name`` restated as ``DEqual`` of the
     engine's diagrams through ``DEqual_iff``; empty when either diagram has no literal (see
-    :func:`literal`)."""
+    :func:`literal`, also for ``bridge``)."""
     if len(body.sides) != 2:
         return []
     (dl, sl, ol), (dr, sr, orr) = body.sides
-    lit_l = literal("L", dl, sl.nodes, sl.summed, sl.k_of, ol, table=body.labs)
-    lit_r = literal("R", dr, sr.nodes, sr.summed, sr.k_of, orr, table=body.labs)
+    lit_l = literal("L", dl, sl.nodes, sl.summed, sl.k_of, ol, table=body.labs, bridge=bridge)
+    lit_r = literal("R", dr, sr.nodes, sr.summed, sr.k_of, orr, table=body.labs, bridge=bridge)
     if lit_l is None or lit_r is None or lit_l.perm or lit_r.perm:
         return []
     return [
@@ -3500,6 +3506,88 @@ def _tied(ps: PathSum) -> bool:
     return any(x in ps.path for con in ps.constraints for mono in con for x in mono)
 
 
+def _shared_phases(diagram: Diagram, m: int) -> tuple[list[tuple[str, int]], dict[Any, int]]:
+    """The distinct phase vectors of ``diagram``'s network over ``m`` and each node's index in
+    them, from 1."""
+    phases: list[tuple[str, int]] = []
+    side, _ = _net_side(diagram, m, phases, 1 << 16)
+    own = list(dict.fromkeys(phases))
+    index = {}
+    for nid, text in zip(sorted(diagram.nodes), side.nodes, strict=True):
+        node = _NODE.fullmatch(text)
+        if node is not None and int(node[5]):
+            index[nid] = own.index(phases[int(node[5]) - 1]) + 1
+    return own, index
+
+
+def export_cuccaro(
+    left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False
+) -> str | None:
+    """The Lean source of ``left = right`` when it is a cuccaro adder instance
+    (:func:`~archytaszx.semantics.lean_cucc.proof_lines`), read off the networks; None else."""
+    from archytaszx.semantics import lean_cucc
+
+    ports = len(left.boundary_inputs) + len(left.boundary_outputs)
+    if lean_cucc.copies(len(left.nodes), ports) is None:
+        return None
+    m = math.lcm(_table_modulus(left), _table_modulus(right))
+    if m != 8:
+        return None
+    phases, index = _shared_phases(left, m)
+    if any(node.phase is not None for node in right.nodes.values()):
+        return None
+    side_l, _ = _net_side(left, m, phases, 1 << 16, prefer=index)
+    side_r, _ = _net_side(right, m, [], 1 << 17)
+    side_r.nodes = [
+        re.sub(r"\d+⟩$", "0⟩", t) if t.startswith(("⟨.X", "⟨.Z")) else t for t in side_r.nodes
+    ]
+    if side_l.boundary != ports or side_r.boundary != ports:
+        return None
+    sc = _scalars()
+    s_l, s_r = sc.text(side_l.scalar), sc.text(side_r.scalar)
+    labs = {**side_l.k_of, **side_r.k_of}
+    lines = lean_cucc.proof_lines(
+        (side_l.nodes, side_l.summed),
+        (side_r.nodes, side_r.summed),
+        ports,
+        (s_l, s_r),
+        phases,
+        dict(sorted(labs.items())),
+        name,
+    )
+    if lines is None:
+        return None
+    body = NetBody(
+        lines, labs, s_l, s_r, m, sides=((left, side_l, 1 << 16), (right, side_r, 1 << 17))
+    )
+    ns = "ArchytasZX.PathSumNetProof"
+    return "\n".join(
+        [
+            "import ArchytasZX.PathSumNetW",
+            "import ArchytasZX.CuccFast",
+            "",
+            "/-!",
+            f"# Cuccaro adder proof `{name}` over the networks",
+            "",
+            "The left network is the chain of adder cells relabelled by `tbl`, the right one the",
+            "adder's specification; `CuccInst.inst_fast` gives `Equal` from the checks `s_*`.",
+            "-/",
+            "",
+            f"namespace {ns}",
+            "",
+            "open ArchytasZX ArchytasZX.PSem ArchytasZX.CuccSpec ArchytasZX.CuccInst",
+            "",
+            *NET_OPTIONS,
+            "",
+            *net_env(phases, labs, "2 ^ k", m),
+            *lines,
+            *(diagram_lines(body, name, bridge=32) if diagrams else []),
+            f"end {ns}",
+            "",
+        ]
+    )
+
+
 @same_boundary(PathSumUnsupported)
 def export_net(
     left: Diagram, right: Diagram, name: str = "main", diagrams: bool = False, batch: bool = True
@@ -3512,6 +3600,9 @@ def export_net(
     the final comparison; with ``diagrams``, then ``name_diagrams``, its ``DEqual`` over the
     engine's diagrams (:func:`diagram_lines`); raises :class:`PathSumUnsupported` outside that
     class or when the sums do not reduce to one canonical form."""
+    cuccaro = export_cuccaro(left, right, name, diagrams)
+    if cuccaro is not None:
+        return cuccaro
     phases: list[tuple[str, int]] = []
     coefs: dict[int, str] = {}
     sides = (left, right)
@@ -3553,9 +3644,6 @@ def export_net(
         "",
     ]
     text = "\n".join(lines)
-    from archytaszx.semantics import lean_cucc
-
-    text = lean_cucc.rewrite(text) or text
     if any(r.amps for r in pss) and len(text) > TRIANGLE_CHARS:
         raise PathSumUnsupported("the proof over triangles is above TRIANGLE_CHARS")
     if len(text) > SIGN_CHARS and any(r.amps and _signed(r) for r in pss):

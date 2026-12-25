@@ -8,7 +8,7 @@ import ArchytasZX.PathSumPins
 import ArchytasZX.PathSumHalf
 import ArchytasZX.PathSumTruth
 import ArchytasZX.PathSumTab
-import ArchytasZX.DiagramBridge
+import ArchytasZX.BridgeRuns
 
 /-!
 # Legless and weighted spiders as fragments

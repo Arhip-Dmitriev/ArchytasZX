@@ -2787,7 +2787,7 @@ def _lean(
         except (lean_net.NetUnsupported, ScalarUnsupported):
             pass
         if source is not None and (
-            "\naxiom unproved_" not in source or "CuccInst.inst_main" in source
+            "\naxiom unproved_" not in source or "CuccInst.inst_fast" in source
         ):
             return source
         cucc = _cucc_net(theorem.lhs, theorem.rhs, name)
@@ -3041,21 +3041,15 @@ def diagram_level(source: str) -> bool:
 
 
 def _cucc_net(x: Diagram, y: Diagram, name: str = "main") -> str | None:
-    """The path-sum export of ``x = y`` ending over the diagrams when it is a cuccaro instance
-    proof (:mod:`~archytaszx.semantics.lean_cucc`), else None."""
+    """The export of ``x = y`` over the diagrams when it is a cuccaro adder instance
+    (:func:`~archytaszx.semantics.lean_pathsum.export_cuccaro`), else None."""
     from archytaszx.algebra.pathsum import PathSumError
-    from archytaszx.semantics.lean_pathsum import export_net
+    from archytaszx.semantics.lean_pathsum import export_cuccaro
 
-    ports = len(x.boundary_inputs) + len(x.boundary_outputs)
-    if ports % 4 != 1 or ports < 9:
-        return None
     try:
-        source = export_net(x, y, diagrams=True)
+        return export_cuccaro(x, y, name, diagrams=True)
     except (lean_net.NetUnsupported, ScalarUnsupported, PathSumError, ValueError):
         return None
-    if "CuccInst.inst_main" not in source:
-        return None
-    return source if name == "main" else _renamed(source, name)
 
 
 def _path_sum_export(theorem: Theorem, name: str) -> str | None:

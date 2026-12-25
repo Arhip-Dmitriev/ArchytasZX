@@ -344,33 +344,22 @@ theorem scal (n : ℕ) (hn : 1 ≤ n) :
         rw [h2, ← pow_succ, Nat.sub_add_cancel (by omega)]
         exact mul_inv_cancel₀ (pow_ne_zero _ two_ne_zero)
 
-/-- A cuccaro instance: the exported left network equals the spec, given the finite checks. -/
-theorem inst_main (n : ℕ) (hn : 2 ≤ n) (E : Env) (T : ℕ → List ℕ) (NL NR : Net)
-    (tbl : List (ℕ × ℕ)) (B : ℕ) (idx : List ℕ)
+/-- The left network equals the spec when it evaluates as the chain at the relabelled values. -/
+theorem inst_eval (n : ℕ) (hn : 2 ≤ n) (E : Env) (NL NR : Net) (f : ℕ → ℕ)
     (hNR : NR = spec n) (hcb : cbOK n = true) (hsp : specOK n = true) (hpk : pinsOK n = true)
     (hE : ∀ k, 1 ≤ k → k ≤ n → E.dimv k = 2 ^ k) (hp0 : ∀ k, E.phase 0 k = 0)
     (hl : ∀ e ∈ pins n, labDim E e.1 = 2 ^ e.2.2)
-    (hk : (tbl.map Prod.fst).Nodup) (hv : (tbl.map Prod.snd).Nodup) (hb : ∀ p ∈ tbl, p.2 < B)
-    (hidx : idx.Perm (List.range (cb n).nodes.length))
-    (hA : ∀ a ∈ NL.nodes, E.phase a.ph = phF (T a.ph))
-    (hpl : NL.nodes.all Node.plainKind = true)
-    (hnodes : NL.nodes.map (nrm E.dimv T) = (idx.map fun i =>
-      ((cb n).nodes.map (Node.rename (tabF tbl B))).getD i ⟨.I, [], [], 0, 0⟩).map
-        (nrm E2.dimv cellT))
-    (hint : NL.int.Perm ((cb n).int.map (tabF tbl B)))
-    (hd : ∀ x ∈ (cb n).int, labDim E (tabF tbl B x) = 2)
+    (heval : ∀ σ, eval E NL σ = eval E2 (cb n) (σ ∘ f))
     (hbnd : NL.bnd.Perm NR.bnd) (hb2 : ∀ x ∈ NL.bnd, labDim E x = 2)
     (hreg : ∀ r < 4, ∀ j < n, reg n r j ∈ NL.bnd) (h0 : 0 ∈ NL.bnd)
-    (hf0 : tabF tbl B (n * 68 + 1) = 0)
-    (hf : ∀ j < n, tabF tbl B (ai j) = reg n 2 j ∧ tabF tbl B (ao j) = reg n 0 j ∧
-      tabF tbl B (bi j) = reg n 3 j ∧ tabF tbl B (bo j) = reg n 1 j) :
+    (hf0 : f (n * 68 + 1) = 0)
+    (hf : ∀ j < n, f (ai j) = reg n 2 j ∧ f (ao j) = reg n 0 j ∧
+      f (bi j) = reg n 3 j ∧ f (bo j) = reg n 1 j) :
     Equal E ((2 : ℂ) ^ (8 * n - 1) * rt 2) NL (rt (2 ^ (n - 1))) NR := by
   refine ⟨hbnd, fun σ hσ => ?_⟩
   have bit : ∀ x ∈ NL.bnd, σ x < 2 := fun x hx => by have := hσ x hx; rwa [hb2 x hx] at this
   have hbits : ∀ r < 4, ∀ j < n, σ (reg n r j) < 2 := fun r hr j hj => bit _ (hreg r hr j hj)
-  set f := tabF tbl B
-  rw [eval_match E E2 T cellT NL (cb n) f (tabF_inj tbl B hk hv hb) idx hidx hA
-    (fun _ _ => rfl) hpl hnodes hint (fun x hx => by rw [hd x hx]; rfl) σ]
+  rw [heval σ]
   rw [eval_cb n (by omega) hcb (σ ∘ f) (by simp only [Function.comp_apply, hf0]; exact bit 0 h0)
     (fun j hj => by
       simp only [Function.comp_apply, (hf j hj).1, (hf j hj).2.1, (hf j hj).2.2.1, (hf j hj).2.2.2]
@@ -395,5 +384,31 @@ theorem inst_main (n : ℕ) (hn : 2 ≤ n) (E : Env) (T : ℕ → List ℕ) (NL 
   set I : ℂ := if σ 0 = 0 ∧ dv σ n 0 n = dv σ n 2 n ∧ dv σ n 1 n = (dv σ n 2 n + dv σ n 3 n) % 2 ^ n
     then 1 else 0
   linear_combination I * hs
+
+/-- A cuccaro instance: the exported left network equals the spec, given the finite checks. -/
+theorem inst_main (n : ℕ) (hn : 2 ≤ n) (E : Env) (T : ℕ → List ℕ) (NL NR : Net)
+    (tbl : List (ℕ × ℕ)) (B : ℕ) (idx : List ℕ)
+    (hNR : NR = spec n) (hcb : cbOK n = true) (hsp : specOK n = true) (hpk : pinsOK n = true)
+    (hE : ∀ k, 1 ≤ k → k ≤ n → E.dimv k = 2 ^ k) (hp0 : ∀ k, E.phase 0 k = 0)
+    (hl : ∀ e ∈ pins n, labDim E e.1 = 2 ^ e.2.2)
+    (hk : (tbl.map Prod.fst).Nodup) (hv : (tbl.map Prod.snd).Nodup) (hb : ∀ p ∈ tbl, p.2 < B)
+    (hidx : idx.Perm (List.range (cb n).nodes.length))
+    (hA : ∀ a ∈ NL.nodes, E.phase a.ph = phF (T a.ph))
+    (hpl : NL.nodes.all Node.plainKind = true)
+    (hnodes : NL.nodes.map (nrm E.dimv T) = (idx.map fun i =>
+      ((cb n).nodes.map (Node.rename (tabF tbl B))).getD i ⟨.I, [], [], 0, 0⟩).map
+        (nrm E2.dimv cellT))
+    (hint : NL.int.Perm ((cb n).int.map (tabF tbl B)))
+    (hd : ∀ x ∈ (cb n).int, labDim E (tabF tbl B x) = 2)
+    (hbnd : NL.bnd.Perm NR.bnd) (hb2 : ∀ x ∈ NL.bnd, labDim E x = 2)
+    (hreg : ∀ r < 4, ∀ j < n, reg n r j ∈ NL.bnd) (h0 : 0 ∈ NL.bnd)
+    (hf0 : tabF tbl B (n * 68 + 1) = 0)
+    (hf : ∀ j < n, tabF tbl B (ai j) = reg n 2 j ∧ tabF tbl B (ao j) = reg n 0 j ∧
+      tabF tbl B (bi j) = reg n 3 j ∧ tabF tbl B (bo j) = reg n 1 j) :
+    Equal E ((2 : ℂ) ^ (8 * n - 1) * rt 2) NL (rt (2 ^ (n - 1))) NR :=
+  inst_eval n hn E NL NR (tabF tbl B) hNR hcb hsp hpk hE hp0 hl
+    (eval_match E E2 T cellT NL (cb n) (tabF tbl B) (tabF_inj tbl B hk hv hb) idx hidx hA
+      (fun _ _ => rfl) hpl hnodes hint (fun x hx => by rw [hd x hx]; rfl))
+    hbnd hb2 hreg h0 hf0 hf
 
 end ArchytasZX.CuccInst

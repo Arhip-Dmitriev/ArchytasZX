@@ -11,16 +11,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Lean proofs of cuccaro adder instances through the cell chain. rewrite takes a path-sum
-proof export and replaces the proof of every network pair ``NL``, ``NR`` that is the cuccaro
-circuit on n cells and the two-register adder spec with ``CuccInst.inst_main``
-(ArchytasZX/CuccInst.lean): ``NL``'s nodes are, entry by entry in the order ``idx``, the nodes of
-``cb n`` relabelled by ``tabF tbl B``, ``NR`` is ``spec n``, the remaining side conditions
-by ``decide``."""
+"""Lean proofs of cuccaro adder instances through the cell chain. proof_lines takes the two
+networks of a pair, checks that the left one is the cuccaro circuit on n cells and the right one
+the two-register adder spec, and writes ``Equal`` of them by ``CuccInst.inst_fast``
+(ArchytasZX/CuccFast.lean): ``NL``'s nodes are, entry by entry, ``ordN m n`` relabelled by the
+table ``tbl``, read packed from ``tblR`` and ``tblM``, ``NR`` is ``spec n``, the remaining side
+conditions by ``decide +kernel``."""
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 
@@ -29,7 +30,6 @@ from archytaszx.semantics.lean_scalar import raised_power
 Node = tuple[str, tuple[int, ...], tuple[int, ...], int, int]
 
 _NODE = re.compile(r"⟨\.([A-Za-z]+), \[([0-9, ]*)\], \[([0-9, ]*)\], (\d+), (\d+)⟩")
-_NET = re.compile(r"^def (N[LR]) : Net := (.*)$", re.MULTILINE)
 _PH = re.compile(
     r"^  \| (\d+) => fun v => \(\((\[[0-9, ]*\]) : List ℕ\)\.getD v 0 : ℕ\)"
     r" / \(\((\d+) : ℕ\) : ℝ\)",
@@ -37,6 +37,7 @@ _PH = re.compile(
 )
 _W = 68
 _BIG = 1 << 22
+_BASE_R = 1 << 17
 _CELL = 50
 
 
@@ -73,12 +74,6 @@ def _phases(src: str) -> dict[int, tuple[int, ...]]:
         if den % 8 == 0 and all(v % (den // 8) == 0 for v in vals):
             out[int(k)] = tuple(v // (den // 8) for v in vals)
     return out
-
-
-def _den(src: str) -> int | None:
-    """The common phase denominator, a multiple of 8, or None."""
-    ds = {int(d) for _, _, d in _PH.findall(src)}
-    return ds.pop() if len(ds) == 1 and next(iter(ds)) % 8 == 0 else (8 if not ds else None)
 
 
 def _g(x: int) -> int:
@@ -148,8 +143,8 @@ def _spec(n: int) -> list[Node]:
 
 def _align(
     inst: list[Node], n: int, iph: dict[int, tuple[int, ...]]
-) -> tuple[list[int], dict[int, int]] | None:
-    """The order ``idx`` of ``cb n``'s nodes along ``inst`` and the label table, or None."""
+) -> tuple[int, dict[int, int]] | None:
+    """The cut ``m`` with ``inst`` in the order ``ordN m n`` and the label table, or None."""
     cell, cph = _cell()
     cb = _cb(n)
     if len(inst) != 1 + _CELL * n or len(cb) != len(inst):
@@ -178,186 +173,145 @@ def _align(
             if not ok:
                 break
         if ok and len(set(tbl.values())) == len(tbl):
-            return order, tbl
+            return m, tbl
     return None
 
 
-def _scal_eq(s: str, n: int) -> str | None:
-    """A proof of ``s = rt (2 ^ (n - 1))``, or None."""
-    e = n - 1
-    m = e // 2
-    want = 2**m
+def _power_text(s: str, k: int) -> bool:
+    """Whether ``s`` is the text of ``rt 2 ^ k``."""
     lit = s.replace(" ", "")
-    forms = (
-        {f"(({want}:ℂ)*(rt2))", f"({want}:ℂ)*(rt2)"} if e % 2 else {f"(({want}:ℂ))", f"({want}:ℂ)"}
-    )
-    if e % 2 and want == 1:
-        forms |= {"(rt2)", "((rt2))"}
-    if lit not in forms:
-        return None
-    lemma = f"rt_pow2o {m}" if e % 2 else f"rt_pow2e {m}"
-    shape = f"2 * {m} + 1" if e % 2 else f"2 * {m}"
-    pw = raised_power(e)
+    while lit.startswith("((") and lit.endswith("))"):
+        lit = lit[1:-1]
+    v = 2 ** (k // 2)
+    forms = {f"({v}:ℂ)*(rt2)"} if k % 2 else {f"({v}:ℂ)"}
+    if k == 1:
+        forms |= {"rt2", "(rt2)"}
+    return lit in forms or lit in {f"({x})" for x in forms}
+
+
+def _right_scalar(n: int) -> str:
+    """The proof of the right scalar being ``rt (2 ^ (n - 1))``."""
+    m, odd = divmod(n - 1, 2)
+    lemma = f"rt_pow2o {m}" if odd else f"rt_pow2e {m}"
+    shape = f"2 * {m} + 1" if odd else f"2 * {m}"
+    pw = raised_power(n - 1)
     return (
         f"by rw [show (2 : ℕ) ^ ({n} - 1) = 2 ^ ({shape}) by {pw}norm_num, {lemma}]; {pw}norm_num"
     )
 
 
-def _block(
-    src: str,
-    n: int,
-    nr: str,
-    idx: list[int],
-    tbl: dict[int, int],
-    s_l: str,
-    s_r: str,
-    s_r_proof: str,
-) -> str:
-    phs = _phases(src)
-    k = (_den(src) or 8) // 8
-    top = max(phs) if phs else 0
-    tab = ", ".join("[" + ", ".join(map(str, phs.get(i, ()))) + "]" for i in range(top + 1))
-    pairs = ", ".join(f"({k}, {v})" for k, v in sorted(tbl.items()))
-    big = _BIG
-    pw = raised_power(8 * n - 1)
-    m = f"(tabF tbl {big})"
+def copies(nodes: int, ports: int) -> int | None:
+    """The cell count of a cuccaro circuit with that many nodes and ports, or None."""
+    n, rest = divmod(nodes - 1, _CELL)
+    return n if rest == 0 and n >= 2 and ports == 4 * n + 1 else None
+
+
+def _net_line(tag: str, nodes: Sequence[str], summed: Sequence[int], ports: int) -> list[str]:
+    net = f"⟨[{', '.join(nodes)}], {list(summed)}, {list(range(ports))}⟩"
+    return [f"def N{tag} : Net := {net}", ""]
+
+
+def proof_lines(
+    left: tuple[Sequence[str], Sequence[int]],
+    right: tuple[Sequence[str], Sequence[int]],
+    ports: int,
+    scalars: tuple[str, str],
+    phases: Sequence[tuple[str, int]],
+    labs: Mapping[int, int],
+    name: str = "main",
+) -> list[str] | None:
+    """The networks ``NL``, ``NR`` (each its nodes' texts and summed labels) over ``ports``
+    boundary labels and the theorem ``name : Equal`` of them at ``scalars``, None when the pair is
+    not a cuccaro instance; ``phases`` and ``labs`` are those of the environment ``E``."""
+    n = copies(len(left[0]), ports)
+    if n is None or 4 * n >= _BASE_R:
+        return None
+    inst, spec = (
+        [(k, _ints(o), _ints(i), int(d), int(p)) for k, o, i, d, p in _NODE.findall(" ".join(t))]
+        for t in (left[0], right[0])
+    )
+    s_l, s_r = scalars
+    if spec != _spec(n) or not _power_text(s_l, 16 * n - 1) or not _power_text(s_r, n - 1):
+        return None
+    vecs = [
+        _PH.fullmatch(f"  | {i} => fun v => {body} / (({m} : ℕ) : ℝ)")
+        for i, (body, m) in enumerate(phases, 1)
+    ]
+    if any(v is None or v[3] != "8" for v in vecs):
+        return None
+    iph = {int(v[1]): _ints(v[2].strip("[]")) for v in vecs if v is not None}
+    found = _align(inst, n, iph)
+    if found is None:
+        return None
+    m, tbl = found
+    top = len(phases)
+    tab = ", ".join(str(list(iph.get(i, ()))) for i in range(top + 1))
+    bits = max(tbl.values()).bit_length()
+    packed = sum(v << (bits * k) for k, v in tbl.items())
+    mask = sum(1 << k for k in tbl)
+    below = sum(1 for x in labs if x < _BASE_R)
+    table = f"{bits} tblR tblM"
     side = [
         ("hNR", f"NR = spec {n}"),
-        ("hcb", f"cbOK {n} = true"),
-        ("hsp", f"specOK {n} = true"),
+        ("hcb", f"cbF {n} = true"),
+        ("hsp", f"specF {n} = true"),
         ("hpk", f"pinsOK {n} = true"),
-        ("hl", f"∀ e ∈ pins {n}, labDim E e.1 = 2 ^ e.2.2"),
-        ("hk", "(tbl.map Prod.fst).Nodup"),
-        ("hv", "(tbl.map Prod.snd).Nodup"),
-        ("hb", f"∀ p ∈ tbl, p.2 < {big}"),
-        ("hidx", f"idx.Perm (List.range (cb {n}).nodes.length)"),
+        ("hl", f"pinsF {n} {below} labs = true"),
+        ("ht", f"tabOK {table} tbl = true"),
+        ("hv", "DBridge.nodupB (tbl.map Prod.snd) 0 = true"),
+        ("hb", f"tbl.all (fun p => decide (p.2 < {_BIG})) = true"),
         ("hph", f"NL.nodes.all (fun a => decide (a.ph ≤ {top})) = true"),
         ("hpl", "NL.nodes.all Node.plainKind = true"),
         (
             "hnodes",
             (
-                f"NL.nodes.map (nrm E.dimv instT) = (idx.map fun i => ((cb {n}).nodes.map "
-                f"(Node.rename {m})).getD i ⟨.I, [], [], 0, 0⟩).map "
-                "(nrm CuccChain.E2.dimv CuccChain.cellT)"
+                f"NL.nodes.map (nrm Δ instT) = (ordN {m} {n}).map\n"
+                "    fun a => nrm CuccChain.E2.dimv CuccChain.cellT\n"
+                f"      (a.rename (tabG {table} {_BIG}))"
             ),
         ),
-        ("hint", f"NL.int.Perm ((cb {n}).int.map {m})"),
-        ("hd", f"∀ x ∈ (cb {n}).int, labDim E ({m} x) = 2"),
-        ("hbnd", "NL.bnd.Perm NR.bnd"),
-        ("hb2", "∀ x ∈ NL.bnd, labDim E x = 2"),
-        ("hreg", f"∀ r < 4, ∀ j < {n}, reg {n} r j ∈ NL.bnd"),
-        ("h0", "0 ∈ NL.bnd"),
-        ("hf0", f"{m} ({n} * 68 + 1) = 0"),
-        (
-            "hf",
-            (
-                f"∀ j < {n}, {m} (CuccChain.ai j) = reg {n} 2 j ∧ "
-                f"{m} (CuccChain.ao j) = reg {n} 0 j ∧ "
-                f"{m} (CuccChain.bi j) = reg {n} 3 j ∧ {m} (CuccChain.bo j) = reg {n} 1 j"
-            ),
-        ),
+        ("hint", f"permM ((intF {n}).map (tabG {table} {_BIG})) NL.int = true"),
+        ("hi2", f"onesF {_BASE_R} labs NL.int = true"),
+        ("hbnd", f"NL.bnd = List.range (4 * {n} + 1)"),
+        ("hb2", f"onesF {_BASE_R} labs NL.bnd = true"),
+        ("hf", f"bndF {n} {table} {_BIG} = true"),
     ]
     out = [
-        f"def NR : Net := {nr}",
-        "",
+        *_net_line("L", *left, ports),
+        *_net_line("R", *right, ports),
         "/-- Phase tables by index. -/",
         f"def instT (p : ℕ) : List ℕ := ([{tab}] : List (List ℕ)).getD p []",
         "",
         f"theorem instT_phi (p : ℕ) (hp : p ≤ {top}) : Φ p = CuccChain.phF (instT p) := by",
-        f"  interval_cases p <;> refine CuccChain.phF_of {k} (by norm_num) _ _ ?_ <;> decide",
+        "  interval_cases p <;> refine CuccChain.phF_of 1 (by norm_num) _ _ ?_ <;> decide",
         "",
         "/-- The label table from the chain to the network. -/",
-        f"def tbl : List (ℕ × ℕ) := [{pairs}]",
+        f"def tbl : List (ℕ × ℕ) := {sorted(tbl.items())}",
         "",
-        "/-- The chain's node order along the network. -/",
-        f"def idx : List ℕ := [{', '.join(map(str, idx))}]",
+        f"/-- The table packed, {bits} bits each. -/",
+        f"def tblR : ℕ := 0x{packed:x}",
+        "",
+        "/-- The mask of the table's keys. -/",
+        f"def tblM : ℕ := 0x{mask:x}",
         "",
     ]
     for nm, st in side:
         out += [f"theorem s_{nm} : {st} := by decide +kernel", ""]
-    out += [
-        f"theorem s_hE : ∀ k, 1 ≤ k → k ≤ {n} → E.dimv k = 2 ^ k := fun _ _ _ => rfl",
-        "",
+    pw = raised_power(8 * n - 1)
+    return [
+        *out,
         "theorem s_hp0 : ∀ k, E.phase 0 k = 0 := fun _ => by simp [E, Φ]",
         "",
         "theorem s_hA : ∀ a ∈ NL.nodes, E.phase a.ph = CuccChain.phF (instT a.ph) := fun a ha =>",
         "  instT_phi a.ph (by have := List.all_eq_true.1 s_hph a ha; simpa using this)",
         "",
         "/-- The two networks are equal. -/",
-        f"theorem main : Equal E ({s_l}) NL ({s_r}) NR := by",
-        f"  have h := CuccInst.inst_main {n} (by norm_num) E instT NL NR tbl {big} idx",
-        "    s_hNR s_hcb s_hsp s_hpk s_hE s_hp0 s_hl s_hk s_hv s_hb s_hidx s_hA",
-        "    s_hpl s_hnodes s_hint s_hd s_hbnd s_hb2 s_hreg s_h0 s_hf0 s_hf",
+        f"theorem {name} : Equal E ({s_l}) NL ({s_r}) NR := by",
+        f"  have h := CuccInst.inst_fast {n} {m} {below} {_BASE_R} {table} {_BIG} (by norm_num)",
+        "    E instT NL NR tbl s_hNR s_hcb s_hsp s_hpk (fun _ => rfl) s_hp0 s_hl s_ht s_hv s_hb",
+        "    s_hA s_hpl s_hnodes s_hint s_hi2 s_hbnd s_hb2 s_hf",
         f"  rw [show (2 : ℂ) ^ (8 * {n} - 1) * rt 2 = ({s_l} : ℂ) by {pw}norm_num,",
-        f"    ← show ({s_r} : ℂ) = rt (2 ^ ({n} - 1)) from {s_r_proof}] at h",
+        f"    ← show ({s_r} : ℂ) = rt (2 ^ ({n} - 1)) from {_right_scalar(n)}] at h",
         "  exact h",
         "",
     ]
-    return "\n".join(out)
-
-
-def rewrite(source: str) -> str | None:
-    """``source`` with every cuccaro network pair's proof replaced (see the module docstring),
-    None when no pair is one."""
-    out, changed, pos = [], False, 0
-    for m in re.finditer(
-        r"^namespace (ArchytasZX\.PathSumNetProof(?:\.C\d+)?)$", source, re.MULTILINE
-    ):
-        ns = m.group(1)
-        end = source.find(f"\nend {ns}\n", m.end())
-        if end < 0:
-            continue
-        block = source[m.end() : end]
-        nets = dict(_NET.findall(block))
-        main = re.search(
-            r"^theorem main : Equal E \((.*)\) NL \((.*)\) NR := by$", block, re.MULTILINE
-        )
-        if set(nets) != {"NL", "NR"} or main is None:
-            continue
-        try:
-            inst, _, _ = _net(nets["NL"])
-            spec_nodes, _, _ = _net(nets["NR"])
-        except ValueError:
-            continue
-        if (len(inst) - 1) % _CELL:
-            continue
-        n = (len(inst) - 1) // _CELL
-        if n < 2 or spec_nodes != _spec(n):
-            continue
-        if _den(block) is None or len(_phases(block)) != len(_PH.findall(block)):
-            continue
-        iph = _phases(block)
-        found = _align(inst, n, iph)
-        s_r_proof = _scal_eq(main.group(2), n)
-        if found is None or s_r_proof is None:
-            continue
-        idx, tbl = found
-        cut = block.find("\nnoncomputable def qL0")
-        if cut < 0:
-            continue
-        head = block[:cut]
-        out.append(source[pos : m.end()])
-        out.append(
-            head.replace(
-                "open ArchytasZX ArchytasZX.PSem",
-                "open ArchytasZX ArchytasZX.PSem ArchytasZX.CuccSpec ArchytasZX.CuccInst",
-                1,
-            )
-        )
-        tail = re.search(r"\n(?=[^\s])", block[main.end() :])
-        out.append(
-            "\n\n" + _block(block, n, nets["NR"], idx, tbl, main.group(1), main.group(2), s_r_proof)
-        )
-        if tail is not None:
-            out.append(block[main.end() + tail.end() :])
-        pos = end
-        changed = True
-    if not changed:
-        return None
-    out.append(source[pos:])
-    text = "".join(out)
-    return text.replace(
-        "import ArchytasZX.PathSumNetW",
-        "import ArchytasZX.PathSumNetW\nimport ArchytasZX.CuccInst",
-        1,
-    )
