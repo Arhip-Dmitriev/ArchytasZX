@@ -236,7 +236,7 @@ def _phase_terms(phase: PhasePoly, digits: list[int], node_id: NodeId, node: Nod
     """:func:`_interpolate` of the node's phase table over ``digits``; a vector without a rule
     whose entries span fewer supersets than the table has values is read from its entries, each
     entry t at the digit set T adding (-1)^(|S|-|T|) t to every S above T, in the same order; a
-    linear rule adds its slope times 2^j at digit j."""
+    linear rule adds its slope times 2^j at digit j, a node without phase nothing."""
     k = len(digits)
     vec = node.phase
     slope = _linear_rule(node)
@@ -245,7 +245,9 @@ def _phase_terms(phase: PhasePoly, digits: list[int], node_id: NodeId, node: Nod
             if slope * (1 << j) % 1:
                 phase.add((x,), slope * (1 << j))
         return
-    if vec is None or vec.stored_rule is not None:
+    if vec is None:
+        return
+    if vec.stored_rule is not None:
         _interpolate(phase, digits, _turns_table(node_id, node, 1 << k))
         return
     entries = {v: p for v, p in vec.entries().items() if v and not p.is_zero}
