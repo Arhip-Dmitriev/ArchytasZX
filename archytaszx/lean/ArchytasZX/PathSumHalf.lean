@@ -166,5 +166,155 @@ theorem hhs_sound (M : ℕ) (c : ℂ) (U : RenT) (s : Data) (σ : ℕ → ZMod 2
   rw [e1, e2]
   rfl
 
+/-! ## The quotients by one sort -/
+
+/-- The terms with a key of `U`, each as its key and its other variables, sorted by key. -/
+def keyed (U : RenT) (s : Data) : List (ℕ × Mono) :=
+  sortB (fun a b => a.1.ble b.1)
+    ((hhsE U s).map fun t => ((t.1.filter U.has).headD 0, t.1.filter fun v => !U.has v))
+
+/-- For each of `ys` in turn the leading run of `P` with that key. -/
+def runsOf : List ℕ → List (ℕ × Mono) → List F2
+  | [], _ => []
+  | y :: ys, P => (P.takeWhile fun a => a.1.beq y).map Prod.snd ::
+      runsOf ys (P.dropWhile fun a => a.1.beq y)
+
+/-- What `runsOf ys` leaves of `P`. -/
+def runsEnd : List ℕ → List (ℕ × Mono) → List (ℕ × Mono)
+  | [], P => P
+  | _ :: _, [] => []
+  | y :: ys, P => runsEnd ys (P.dropWhile fun a => a.1.beq y)
+
+/-- `hhsS` with the quotients read off `keyed`. -/
+def hhsF (U : RenT) (s : Data) : Data :=
+  { path := s.path.filter fun v => !U.has v
+    phase := s.phase.filter fun t => !t.1.any U.has
+    cons := runsOf U.keys (keyed U s) ++ s.cons
+    rows := s.rows }
+
+/-- `hhsOK`, and every term of `keyed` is in the run of a key. -/
+def hhsFOK (M : ℕ) (U : RenT) (s : Data) : Bool :=
+  hhsOK M U s && (runsEnd U.keys (keyed U s)).isEmpty
+
+theorem runsEnd_cons (y : ℕ) (ys : List ℕ) (P : List (ℕ × Mono)) :
+    runsEnd (y :: ys) P = [] → runsEnd ys (P.dropWhile fun a => a.1.beq y) = [] := by
+  cases P with
+  | nil => intro _; cases ys <;> rfl
+  | cons a P => exact id
+
+theorem mem_takeWhile_key {α : Type} {p : α → Bool} {a : α} : ∀ {l : List α},
+    a ∈ l.takeWhile p → p a = true
+  | b :: l, h => by
+    rw [List.takeWhile_cons] at h
+    split_ifs at h with hb
+    · rcases List.mem_cons.1 h with rfl | h
+      · exact hb
+      · exact mem_takeWhile_key h
+    · cases h
+
+theorem runsEnd_mem : ∀ (ys : List ℕ) (P : List (ℕ × Mono)), runsEnd ys P = [] →
+    ∀ a ∈ P, a.1 ∈ ys
+  | [], P, h, a, ha => by
+    rw [runsEnd] at h
+    rw [h] at ha; cases ha
+  | y :: ys, P, h, a, ha => by
+    have ih := runsEnd_mem ys _ (runsEnd_cons y ys P h)
+    rw [← List.takeWhile_append_dropWhile (p := fun a : ℕ × Mono => a.1.beq y) (l := P)] at ha
+    rcases List.mem_append.1 ha with h1 | h1
+    · have h2 := mem_takeWhile_key h1
+      rw [Nat.eq_of_beq_eq_true h2]
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih a h1)
+
+theorem runsOf_eq : ∀ (ys : List ℕ) (P : List (ℕ × Mono)), ys.Nodup → runsEnd ys P = [] →
+    runsOf ys P = ys.map fun y => (P.filter fun a => a.1.beq y).map Prod.snd
+  | [], _, _, _ => rfl
+  | y :: ys, P, hnd, h => by
+    obtain ⟨hy, hnd'⟩ := List.nodup_cons.1 hnd
+    have h' := runsEnd_cons y ys P h
+    have hB := runsEnd_mem ys _ h'
+    have e := List.takeWhile_append_dropWhile (p := fun a : ℕ × Mono => a.1.beq y) (l := P)
+    have hA : ∀ a ∈ P.takeWhile (fun a => a.1.beq y), a.1 = y := fun a ha =>
+      Nat.eq_of_beq_eq_true (mem_takeWhile_key (p := fun a : ℕ × Mono => a.1.beq y) ha)
+    rw [runsOf, runsOf_eq ys _ hnd' h', List.map_cons]
+    congr 1
+    · conv_rhs => rw [← e, List.filter_append]
+      rw [List.filter_eq_self.2 fun a ha => by rw [hA a ha]; exact Nat.beq_refl y,
+        List.filter_eq_nil_iff.2 fun a ha hb => hy (by
+          have h1 : a.1 = y := Nat.eq_of_beq_eq_true hb
+          rw [← h1]; exact hB a ha),
+        List.append_nil]
+    · apply List.map_congr_left
+      intro z hz
+      have hz0 : (P.takeWhile fun a => a.1.beq y).filter (fun a => a.1.beq z) = [] :=
+        List.filter_eq_nil_iff.2 fun a ha hb => hy (by
+          have h1 : a.1 = z := Nat.eq_of_beq_eq_true hb
+          rw [← hA a ha, h1]; exact hz)
+      conv_rhs => rw [← e, List.filter_append, hz0, List.nil_append]
+
+theorem hhsF_sound (M : ℕ) (c : ℂ) (U : RenT) (s : Data) (σ : ℕ → ZMod 2)
+    (h : hhsFOK M U s = true) : val M c s σ = val M (2 ^ U.keys.length * c) (hhsF U s) σ := by
+  obtain ⟨h, hend⟩ := Bool.and_eq_true_iff.1 h
+  rw [hhs_sound M c U s σ h]
+  simp only [hhsOK, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨_, hinc⟩, hpath⟩, hE⟩, _⟩ := h
+  have hperm : (s.path.filter U.has).Perm U.keys := by
+    rw [← hpath]; exact (sortB_perm _ _).symm
+  have hkey : ∀ y ∈ U.keys, U.has y = true := fun y hy =>
+    (List.mem_filter.1 (hperm.mem_iff.2 hy)).2
+  have one : ∀ t ∈ hhsE U s, ∃ a, t.1.filter U.has = [a] := fun t ht => by
+    have := List.all_eq_true.1 hE t ht
+    simp only [Bool.and_eq_true] at this
+    exact List.length_eq_one_iff.1 (Nat.eq_of_beq_eq_true this.2)
+  have hq : ∀ y ∈ U.keys, (((keyed U s).filter fun a => a.1.beq y).map Prod.snd).Perm
+      (quot y (hhsE U s)) := by
+    intro y hy
+    have hp := ((sortB_perm (fun a b : ℕ × Mono => a.1.ble b.1) ((hhsE U s).map fun t =>
+      ((t.1.filter U.has).headD 0, t.1.filter fun v => !U.has v))).filter
+        fun a => a.1.beq y).map Prod.snd
+    refine hp.trans (List.Perm.of_eq ?_)
+    rw [List.filter_map, List.map_map]
+    unfold quot yTerms
+    have e1 : (hhsE U s).filter ((fun a : ℕ × Mono => a.1.beq y) ∘ fun t =>
+        ((t.1.filter U.has).headD 0, t.1.filter fun v => !U.has v)) =
+        (hhsE U s).filter fun t => decide (y ∈ t.1) := by
+      apply List.filter_congr
+      intro t ht
+      obtain ⟨a, ha⟩ := one t ht
+      have hm : y ∈ t.1 ↔ y = a := by
+        rw [← List.mem_singleton, ← ha, List.mem_filter]
+        exact ⟨fun h => ⟨h, hkey y hy⟩, fun h => h.1⟩
+      rw [Bool.eq_iff_iff, decide_eq_true_eq, hm]
+      simp only [Function.comp, ha, List.headD_cons, Nat.beq_eq]
+      exact eq_comm
+    rw [e1]
+    apply List.map_congr_left
+    intro t ht
+    obtain ⟨ht1, ht2⟩ := List.mem_filter.1 ht
+    obtain ⟨a, ha⟩ := one t ht1
+    have hya : y = a := by
+      rw [← List.mem_singleton, ← ha, List.mem_filter]
+      exact ⟨of_decide_eq_true ht2, hkey y hy⟩
+    apply List.filter_congr
+    intro v hv
+    have hva : U.has v = true ↔ v = y := by
+      have hm : v ∈ t.1.filter U.has ↔ v = a := by rw [ha, List.mem_singleton]
+      rw [hya, ← hm, List.mem_filter]
+      exact ⟨fun h => ⟨hv, h⟩, fun h => h.2⟩
+    rw [Bool.eq_iff_iff, Bool.not_eq_true', ← Bool.not_eq_true, hva, bne_iff_ne]
+  have hc := runsOf_eq U.keys (keyed U s) (incB_nodup _ hinc).1 (List.isEmpty_iff.1 hend)
+  unfold val
+  apply bsum_congr
+  intro τ
+  have key : (∀ q ∈ (hhsS U s).cons ++ (hhsS U s).rows, fz τ q = 0) ↔
+      ∀ q ∈ (hhsF U s).cons ++ (hhsF U s).rows, fz τ q = 0 := by
+    simp only [hhsS, hhsF, hc, List.mem_append, List.mem_map, or_imp, forall_and,
+      forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
+    refine and_congr_left fun _ => and_congr_left fun _ => forall₂_congr fun y hy => ?_
+    rw [fz_perm τ (hq y hy)]
+  unfold summand
+  rw [if_congr key rfl rfl]
+  rfl
+
 end PSem
 end ArchytasZX

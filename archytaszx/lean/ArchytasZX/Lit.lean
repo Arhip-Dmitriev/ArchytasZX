@@ -9,7 +9,7 @@ import ArchytasZX.Batch
 # Long literals
 
 `lit_def n : T := v` is `noncomputable def n : T := v` for a literal `v` written out in full:
-numbers, truth values, constructors without fields, and lists, pairs and structures of these. The
+numbers, truth values, constructors, and lists, pairs and structures of these. The
 term is read off the syntax directly, each number a raw literal, and checked by the kernel like
 any definition. A part of any other form is elaborated as usual. `lit% v` is the term alone.
 -/
@@ -113,6 +113,21 @@ partial def litE (t : LitTy) (s : Syntax) : TermElabM Expr := do
       match (← getEnv).find? (ty.getAppFn.constName ++ i.getId) with
       | some (.ctorInfo { numFields := 0, numParams := 0, levelParams := [], name, .. }) =>
         return mkConst name
+      | _ => usual
+    | `($f $xs*) =>
+      let `(.$i:ident) := f | usual
+      let env ← getEnv
+      match env.find? (ty.getAppFn.constName ++ i.getId) with
+      | some (.ctorInfo { numFields, numParams := 0, levelParams := [], name, type, .. }) =>
+        unless numFields == xs.size do return ← usual
+        let mut e := mkConst name
+        let mut rest := type
+        for x in xs do
+          let .forallE _ a b _ := rest | return ← usual
+          if b.hasLooseBVars then return ← usual
+          e := mkApp e (← litE (.of env a) x)
+          rest := b
+        return e
       | _ => usual
     | _ => usual
 where
