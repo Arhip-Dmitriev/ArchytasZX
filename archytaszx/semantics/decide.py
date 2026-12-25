@@ -73,7 +73,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast
 
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
@@ -311,6 +311,27 @@ _POINT_FAMILY: contextvars.ContextVar[
 ] = contextvars.ContextVar("decide_point_family", default=None)
 """The unrestricted pair, the integer point values and the restricted pair of the point claim
 being decided."""
+
+
+class _Source(NamedTuple):
+    """The pair :func:`_decide` runs on, the pair before its phase tables were rewritten, and
+    the early path-sum comparison of the latter, None when there was none, and whether each
+    later one gave an answer."""
+
+    pair: tuple[Diagram, Diagram]
+    original: tuple[Diagram, Diagram]
+    early: PathSumComparison | str | None
+    later: list[bool]
+
+    def holds(self, left: Diagram, right: Diagram) -> bool:
+        """Whether ``left`` and ``right`` are the pair."""
+        return self.pair[0] is left and self.pair[1] is right
+
+
+_SOURCE: contextvars.ContextVar[_Source | None] = contextvars.ContextVar(
+    "decide_source", default=None
+)
+"""The source of the pair being decided."""
 _USE_PATH_SUM: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "decide_use_path_sum", default=True
 )
@@ -1632,6 +1653,9 @@ def _decide_equal(
     }
     if _extended(left) or _extended(right):
         left, right = expand_concrete_boxes(left), expand_concrete_boxes(right)
+    early = _compare_early(left, right) if restrict is None else None
+    if isinstance(early, PathSumComparison) and _entries_differ(early):
+        return _certify(_entry_decision(early, True), left, right, describe, prove_equal)
     rewritten: tuple[str, ...] = ()
     if _PHASE_TABLES.get():
         from archytaszx.rewrite.phase_table import rewrite_phase_tables
@@ -1639,18 +1663,32 @@ def _decide_equal(
         left_rw, notes_l = rewrite_phase_tables(left)
         right_rw, notes_r = rewrite_phase_tables(right)
         rewritten = (*(f"left {n}" for n in notes_l), *(f"right {n}" for n in notes_r))
-    if not rewritten:
-        return _decide_rewritten(
-            left, right, restrict, family_first, describe, prove_equal, options
+    pair = (left_rw, right_rw) if rewritten else (left, right)
+    source = _Source(pair, (left, right), early, [])
+    token = _SOURCE.set(source)
+    try:
+        raw = _decide_rewritten(
+            *pair,
+            restrict,
+            family_first,
+            describe,
+            prove_equal,
+            options,
+            certify=not rewritten,
         )
-    raw = _decide_rewritten(
-        left_rw, right_rw, restrict, family_first, describe, prove_equal, options, certify=False
-    )
+    finally:
+        _SOURCE.reset(token)
+    if not rewritten:
+        return raw
     lifted = _lift_tables(raw, left, right, left_rw, right_rw, describe, prove_equal)
     if lifted is None:
-        return _decide_rewritten(
-            left, right, restrict, family_first, describe, prove_equal, options
-        )
+        token = _SOURCE.set(source._replace(pair=(left, right)))
+        try:
+            return _decide_rewritten(
+                left, right, restrict, family_first, describe, prove_equal, options
+            )
+        finally:
+            _SOURCE.reset(token)
     return replace(
         lifted,
         stops=(("rewrite", "phase_table:pair"), *lifted.stops),
@@ -2389,6 +2427,11 @@ def _mixed_path_sum_first(left: Diagram, right: Diagram, parameters_agree: bool)
             parameters_agree=parameters_agree,
             stops=stops,
         )
+    return _entry_decision(found, parameters_agree)
+
+
+def _entry_decision(found: PathSumComparison, parameters_agree: bool) -> Decision:
+    """UNEQUAL at the boundary index of ``found``, both entries its own."""
     assert found.index is not None and found.left is not None and found.right is not None
     witness = EntryWitness(
         MappingProxyType(dict(found.point)),
@@ -2402,7 +2445,7 @@ def _mixed_path_sum_first(left: Diagram, right: Diagram, parameters_agree: bool)
         f"path sums differ at boundary index {witness.index}: "
         f"{witness.left} vs {witness.right} ({found.reason})",
         parameters_agree=parameters_agree,
-        stops=stops,
+        stops=(("path_sum", "unequal"),),
         counterexample=witness.assignment,
         comparison=ComparisonResult(
             EqualityMode.EXACT,
@@ -2411,6 +2454,85 @@ def _mixed_path_sum_first(left: Diagram, right: Diagram, parameters_agree: bool)
             witness.deviation,
         ),
         witness=witness,
+    )
+
+
+PATH_SUM_TERMS = 1 << 13
+"""The most phase terms of the sums :func:`_compare_sums` reduces, or :data:`PATH_SUM_GROWTH`
+times those they start with."""
+PATH_SUM_GROWTH = 2
+EARLY_NODES = 400
+"""The most nodes of a pair whose path sums are not compared before its rewriting."""
+
+
+def _compare_sums(left: Diagram, right: Diagram) -> PathSumComparison | str:
+    """The first answer for a pair without bound parameters or bang boxes of
+    :func:`~archytaszx.semantics.pathsum_open.open_difference` and the path-sum comparison, both
+    within :data:`PATH_SUM_TERMS`, else why there is none."""
+    from archytaszx.algebra.pathsum import PathSumUnsupported, term_limit
+    from archytaszx.semantics.pathsum_diagram import compare_path_sums
+    from archytaszx.semantics.pathsum_open import open_difference
+
+    if any(d.bang_boxes or d.parameters for d in (left, right)):
+        return "a parameter or a bang box"
+    with term_limit(PATH_SUM_TERMS, PATH_SUM_GROWTH):
+        opened = open_difference(left, right)
+    if opened is not None and _entries_differ(opened):
+        return opened
+    try:
+        with term_limit(PATH_SUM_TERMS, PATH_SUM_GROWTH):
+            found = compare_path_sums(left, right)
+        if found.status != "unknown":
+            return found
+        why = found.reason
+    except PathSumUnsupported as exc:
+        why = str(exc)
+    return why
+
+
+def _path_sum_difference(left: Diagram, right: Diagram) -> PathSumComparison | None:
+    """The answer of :func:`_compare_sums` when it is an UNEQUAL at an entry with two different
+    values, on the pair before its phase tables were rewritten and only when
+    :func:`_compare_early` did not run."""
+    source = _SOURCE.get()
+    known = source if source is not None and source.holds(left, right) else None
+    if known is not None:
+        if known.early is not None or known.later:
+            return None
+        left, right = known.original
+    found = _compare_sums(_family(left), _family(right))
+    differ = not isinstance(found, str) and _entries_differ(found)
+    if known is not None:
+        known.later.append(differ)
+    return found if differ and not isinstance(found, str) else None
+
+
+def _compare_early(left: Diagram, right: Diagram) -> PathSumComparison | str | None:
+    """:func:`_compare_sums` of a concrete pair of more than :data:`EARLY_NODES` nodes that
+    :func:`~archytaszx.semantics.lean_pathsum.cuccaro_cells` does not accept, else None."""
+    from archytaszx.semantics.lean_pathsum import cuccaro_cells
+
+    if (
+        len(left.nodes) + len(right.nodes) <= EARLY_NODES
+        or not _USE_PATH_SUM.get()
+        or not (is_pure(left) and is_pure(right))
+        or any(d.bang_boxes or _dimension_names(d) for d in (left, right))
+        or symbolic_mismatch(left, right) is not None
+    ):
+        return None
+    left, right = _family(left), _family(right)
+    return None if cuccaro_cells(left, right) is not None else _compare_sums(left, right)
+
+
+def _entries_differ(found: PathSumComparison | None) -> bool:
+    """Whether ``found`` is an UNEQUAL with an index and two different values there."""
+    return (
+        found is not None
+        and found.status == "unequal"
+        and found.index is not None
+        and found.left is not None
+        and found.right is not None
+        and found.left != found.right
     )
 
 
@@ -2705,6 +2827,9 @@ def _decide(
                 samples_checked=checked,
                 witness=point_witness,
             )
+        difference = _path_sum_difference(left, right) if _USE_PATH_SUM.get() else None
+        if difference is not None:
+            return _entry_decision(difference, parameters_agree)
         symbolic = _symbolic_match(family_l, family_r, floors)
         stops.append(("symbolic", _symbolic_stop(symbolic.reason, symbolic.matched)))
         if symbolic.matched:
@@ -2855,7 +2980,17 @@ def _decide(
     if _USE_PATH_SUM.get():
         ps_parameters = dict(left.parameters) if parameters_agree else {}
         defer = bool(ps_parameters) and use_induction and max_depth > 0 and bool(live)
-        settled_ps = _path_sum_rung(family_l, family_r, ps_parameters, family_only=defer)
+        known = _SOURCE.get()
+        if (
+            known is not None
+            and known.original == known.pair
+            and known.holds(left, right)
+            and isinstance(known.early, PathSumComparison)
+            and known.early.status == "equal"
+        ):
+            settled_ps: PathSumComparison | str = known.early
+        else:
+            settled_ps = _path_sum_rung(family_l, family_r, ps_parameters, family_only=defer)
         if defer and isinstance(settled_ps, str):
             pending_point = (ps_parameters, settled_ps, len(stops), len(notes))
         decided_ps = settle_path_sum(settled_ps)

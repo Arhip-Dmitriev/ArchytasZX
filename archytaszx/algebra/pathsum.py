@@ -819,6 +819,7 @@ def _xor_lift_masks(items: Sequence[Mono], modulus: int) -> tuple[list[int], dic
     names = sorted({v for m in items for v in m})
     bit = {v: 1 << i for i, v in enumerate(names)}
     masks = [sum(bit[v] for v in m) for m in items]
+    limit = _lift_limit()
     if len(masks) >= LIFT_ARRAY_ITEMS and len(names) < 63 and modulus < 1 << 31:
         seq = (tuple(masks), modulus)
         folded = _FOLDS.get(seq)
@@ -828,6 +829,8 @@ def _xor_lift_masks(items: Sequence[Mono], modulus: int) -> tuple[list[int], dic
                 while _FOLDS and sum(map(len, _FOLDS.values())) + len(folded) > FOLD_CACHE_TERMS:
                     del _FOLDS[next(iter(_FOLDS))]
                 _FOLDS[seq] = folded
+        if len(folded) > limit:
+            raise PathSumUnsupported(f"an XOR lift of more than {limit} terms")
         return names, folded
     out: dict[int, int] = {}
     get = out.get
@@ -837,8 +840,8 @@ def _xor_lift_masks(items: Sequence[Mono], modulus: int) -> tuple[list[int], dic
         for k, b in prev:
             key = k | mask
             out[key] = (get(key, 0) - b) % modulus
-        if len(out) > XOR_LIFT_TERMS:
-            raise PathSumUnsupported(f"an XOR lift of more than {XOR_LIFT_TERMS} terms")
+        if len(out) > limit:
+            raise PathSumUnsupported(f"an XOR lift of more than {limit} terms")
     return names, out
 
 
@@ -859,6 +862,7 @@ def _xor_fold_array(masks: Sequence[int], modulus: int) -> dict[int, int]:
     nonzero, new keys appended in first-touch order."""
     import numpy as np
 
+    limit = _lift_limit()
     size = 0
     keys = np.zeros(1024, dtype=np.int64)
     vals = np.zeros(1024, dtype=np.int64)
@@ -912,8 +916,8 @@ def _xor_fold_array(masks: Sequence[int], modulus: int) -> dict[int, int]:
                 index[0] = np.insert(index[0], slots, index[2])
                 index[1] = np.insert(index[1], slots, index[3])
                 index[2] = index[3] = np.zeros(0, dtype=np.int64)
-        if size > XOR_LIFT_TERMS:
-            raise PathSumUnsupported(f"an XOR lift of more than {XOR_LIFT_TERMS} terms")
+        if size > limit:
+            raise PathSumUnsupported(f"an XOR lift of more than {limit} terms")
     return dict(zip(keys[:size].tolist(), vals[:size].tolist(), strict=True))
 
 
@@ -1067,6 +1071,14 @@ def _decode(k: int, names: Sequence[int]) -> Mono:
 
 XOR_LIFT_TERMS = 1 << 20
 """The most terms :func:`_xor_lift` holds before it refuses the lift."""
+LIFT_GROWTH = 8
+"""The most terms of a lift per term of a :func:`term_limit`."""
+
+
+def _lift_limit() -> int:
+    """:data:`XOR_LIFT_TERMS`, under a :func:`term_limit` at most :data:`LIFT_GROWTH` times it."""
+    bound = _TERM_LIMIT.get()
+    return XOR_LIFT_TERMS if bound is None else min(XOR_LIFT_TERMS, LIFT_GROWTH * bound[0])
 
 
 def _lift_bound(items: int, modulus: int) -> int:
@@ -2401,7 +2413,11 @@ def _reduce_loop(out: PathSum, held: bool, gated: bool, limit: float) -> None:
     """:func:`_reduce`'s rounds on ``out`` in place, the path variables of amplitude exponents
     and constraints kept from the balanced rules."""
     carried = bool(out.path & _carried_vars(out))
+    bound = _TERM_LIMIT.get()
+    limit = None if bound is None else max(bound[0], bound[1] * len(out.phase.terms))
     while out.path and not out.is_zero:
+        if limit is not None and len(out.phase.terms) > limit:
+            raise PathSumUnsupported(f"over {limit} phase terms in reduction")
         if out.amps or carried:
             carried = True
             if gated and sum(len(f) for _a, f in out.amps) > GATE_MONOS:
@@ -2953,6 +2969,22 @@ def dyadic_groups(ps: PathSum) -> list[tuple[list[int], dict[Mono, int], int]]:
             out.append(found)
             seen |= set(found[0])
     return out
+
+
+_TERM_LIMIT: ContextVar[tuple[int, int] | None] = ContextVar("pathsum_term_limit", default=None)
+"""The most phase terms of a sum in reduction and that number per term at its start, the larger
+of the two holding; None without a bound."""
+
+
+@contextmanager
+def term_limit(terms: int, growth: int = 0) -> Iterator[None]:
+    """:func:`reduce` raises :class:`PathSumUnsupported` once a phase has over ``terms`` terms
+    and over ``growth`` times those it starts with."""
+    token = _TERM_LIMIT.set((terms, growth))
+    try:
+        yield
+    finally:
+        _TERM_LIMIT.reset(token)
 
 
 def entry_at(ps: PathSum, values: Mapping[int, int]) -> Cyclo:
@@ -4215,6 +4247,7 @@ __all__ = [
     "reduce_qudit",
     "residual_form",
     "sqrt_prime",
+    "term_limit",
     "with_sqrt2",
     "witness_points",
     "witness_points_qudit",
