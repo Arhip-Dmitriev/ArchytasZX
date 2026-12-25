@@ -3703,19 +3703,8 @@ class _Refuter:
         return f"(({lcd} : ℂ) * {self.out.sc.text(self.lmul)})"
 
     def prime_proof(self) -> str:
-        """`Nat.Prime p`: by `norm_num`, or with :attr:`sparse_all` or from
-        :data:`LUCAS_MIN` on by `prime_lucas` (by
-        `prime_lucasB` at the bit length of `p` when `p` is at least `2 ^ 64`) with a
-        primitive root and the factorisation of `p - 1`."""
-        p = self.p
-        if not self.sparse_all and p < LUCAS_MIN:
-            return "by norm_num"
-        g = int(sp.primitive_root(p))
-        head = f"prime_lucas {p} {g}" if p < 1 << 64 else f"prime_lucasB {p.bit_length()} {p} {g}"
-        return (
-            f"{head} (by norm_num) (by norm_num) {_fac_list(p - 1)} (by norm_num) "
-            f"(by norm_num) {K} {K}"
-        )
+        """:func:`prime_text` of `p`, by `prime_lucas` at every size with :attr:`sparse_all`."""
+        return prime_text(self.p, 0 if self.sparse_all else LUCAS_MIN)
 
     def sparse_cases(self, ph: int) -> str:
         """The `Pt` case of the sparse phase vector ``ph``: an `if` chain over its entries."""
@@ -4490,6 +4479,19 @@ def _root_factor(es: Sequence[sp.Expr]) -> sp.Expr:
 def _gauss_root(r: sp.Expr) -> bool:
     """Whether ``r`` is ``√x`` with a prime factor of ``x`` above 3."""
     return isinstance(r, Rt) and any(q > 3 for q in sp.primefactors(_int(r.args[0])))
+
+
+def prime_text(p: int, least: int = LUCAS_MIN) -> str:
+    """`Nat.Prime p`: by `norm_num`, or from ``least`` on by `prime_lucas` (by `prime_lucasB` at
+    the bit length of `p` when `p` is at least `2 ^ 64`) with a primitive root and the
+    factorisation of `p - 1`."""
+    if p < least:
+        return "by norm_num"
+    g = int(sp.primitive_root(p))
+    head = f"prime_lucas {p} {g}" if p < 1 << 64 else f"prime_lucasB {p.bit_length()} {p} {g}"
+    return (
+        f"{head} (by norm_num) (by norm_num) {_fac_list(p - 1)} (by norm_num) (by norm_num) {K} {K}"
+    )
 
 
 def _fac_list(m: int) -> str:

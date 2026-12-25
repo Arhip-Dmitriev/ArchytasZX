@@ -270,7 +270,8 @@ def export_sum_refutation(
 
 def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | None) -> str:
     """:func:`export_sum_refutation` before its errors are renamed."""
-    from archytaszx.semantics.lean_refute import _fac_list
+    from archytaszx.semantics.lean_refute import _fac_list, prime_text
+    from archytaszx.semantics.lean_subst import prim_head
 
     ones = _witness(left, right, index)
     m = _modulus((left, right))
@@ -315,11 +316,12 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
         ),
         "",
     ]
+    prime = prime_text(p)
     proof = [
         "  intro he",
-        f"  have hp : Fact (Nat.Prime {p}) := ⟨by norm_num⟩",
+        f"  have hp : Fact (Nat.Prime {p}) := ⟨{prime}⟩",
         (
-            f"  have hw := prim_of {p} {w} {m} (by norm_num) (by norm_num) {_fac_list(m)} "
+            f"  have hw := {prim_head(m)} {p} {w} {m} (by norm_num) (by norm_num) {_fac_list(m)} "
             f"{K} (by norm_num) {K} {K}"
         ),
         f"  have hw1 : (({w} : ℕ) : ZMod {p}) ^ {m} = 1 := hw.pow_eq_one",
@@ -446,6 +448,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             *(["import ArchytasZX.PathSumNodes", "import ArchytasZX.Lit"] if listed else []),
             *(["import ArchytasZX.BridgeRead"] if large else []),
             "import ArchytasZX.PathSumRefute",
+            *(["import ArchytasZX.RefuteSym"] if prime.startswith("prime_lucas") else []),
             *(["import ArchytasZX.PathSumZero"] if None in (side_l.terms, side_r.terms) else []),
             "",
             f"namespace {ns}",

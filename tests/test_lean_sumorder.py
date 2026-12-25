@@ -64,6 +64,21 @@ def test_only_the_powers_that_occur_are_written(name: str) -> None:
     assert K.diagram_level(source)
 
 
+def test_a_large_prime_is_proved_by_its_primitive_root() -> None:
+    assert "by norm_num⟩" in _source("one_power")
+    source = _source("large_n")
+    assert "⟨prime_lucas 6597069766657 5 " in source
+    assert "import ArchytasZX.RefuteSym" in source
+
+
+def test_an_order_above_64_bits_takes_the_wide_lemmas() -> None:
+    source = lean_sumrefute.export_sum_refutation(
+        parse_diagram(f"a = {Z2} phase{{1: 1/{2**70}}}"), parse_diagram(f"a = {Z2}"), index=(1, 1)
+    )
+    assert "prime_lucasB " in source
+    assert "prim_ofB 71 " in source
+
+
 def test_a_root_of_a_smaller_order_becomes_a_power() -> None:
     assert "om_sub 4096 4 1024" in _source("smaller_order")
 
