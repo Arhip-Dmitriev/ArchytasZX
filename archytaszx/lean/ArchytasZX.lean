@@ -114,6 +114,7 @@ import ArchytasZX.CuccChain
 import ArchytasZX.CuccSpec
 import ArchytasZX.CuccInst
 import ArchytasZX.CuccFast
+import ArchytasZX.CuccLin
 import ArchytasZX.ChainFan
 import ArchytasZX.ChainEnds
 import ArchytasZX.ChainDiag
@@ -188,6 +189,7 @@ import ArchytasZX.Lit
 import ArchytasZX.LinTab
 import ArchytasZX.Detach
 import ArchytasZX.BridgeChunk
+import ArchytasZX.BridgeRead
 import ArchytasZX.ReadPage
 import ArchytasZX.ReadTest
 import ArchytasZX.ReadChainEnd

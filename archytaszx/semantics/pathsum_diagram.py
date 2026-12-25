@@ -756,7 +756,7 @@ def cuccaro_reason(cells: int) -> str:
     """The text of an equality read off the cuccaro adder's cells."""
     return (
         f"the left network is the cuccaro adder circuit on {cells} cells and the right one the "
-        "two-register adder, equal by CuccInst.inst_fast"
+        "two-register adder, equal by CuccInst.inst_lin"
     )
 
 

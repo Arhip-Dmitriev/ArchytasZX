@@ -2791,7 +2791,7 @@ def _lean(
         except (lean_net.NetUnsupported, ScalarUnsupported):
             pass
         if source is not None and (
-            "\naxiom unproved_" not in source or "CuccInst.inst_fast" in source
+            "\naxiom unproved_" not in source or "CuccInst.inst_lin" in source
         ):
             return source
         cucc = _cucc_net(theorem.lhs, theorem.rhs, name)

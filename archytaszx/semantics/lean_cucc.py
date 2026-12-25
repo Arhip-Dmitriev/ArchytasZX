@@ -13,9 +13,9 @@
 
 """Lean proofs of cuccaro adder instances through the cell chain. proof_lines takes the two
 networks of a pair, checks that the left one is the cuccaro circuit on n cells and the right one
-the two-register adder spec, and writes ``Equal`` of them by ``CuccInst.inst_fast``
-(ArchytasZX/CuccFast.lean): ``NL``'s nodes are, entry by entry, ``ordN m n`` relabelled by the
-table ``tbl``, read packed from ``tblR`` and ``tblM``, ``NR`` is ``spec n``, the remaining side
+the two-register adder spec, and writes ``Equal`` of them by ``CuccInst.inst_lin``
+(ArchytasZX/CuccLin.lean): ``NL``'s nodes are, entry by entry, ``ordN m n`` relabelled through the
+table ``rdT``, undone at each label by the table ``bkT``, ``NR`` is ``spec n``, the remaining side
 conditions by ``decide +kernel``."""
 
 from __future__ import annotations
@@ -38,7 +38,9 @@ _PH = re.compile(
 )
 _W = 68
 _BIG = 1 << 22
+_BASE_L = 1 << 16
 _BASE_R = 1 << 17
+_KEY = 17
 _CELL = 50
 
 
@@ -264,9 +266,9 @@ def match(
     labs: Mapping[int, int],
 ) -> Match | None:
     """The instance that the arguments of :func:`proof_lines` are when every side condition of
-    ``CuccInst.inst_fast`` holds, else None."""
+    ``CuccInst.inst_lin`` holds, else None."""
     n = copies(len(left[0]), ports)
-    if n is None or 4 * n >= _BASE_R:
+    if n is None or _W * n + _W > 1 << _KEY:
         return None
     parsed = []
     for texts in (left[0], right[0]):
@@ -278,6 +280,8 @@ def match(
     if spec != _spec(n) or list(right[1]) != list(range(_BASE_R, _BASE_R + 4 * n - 3)):
         return None
     if not _power_text(scalars[0], 16 * n - 1) or not _power_text(scalars[1], n - 1):
+        return None
+    if list(left[1]) != list(range(_BASE_L, _BASE_L + 64 * n)):
         return None
     if any(labs.get(x) != k for x, k in _spec_dims(n).items()):
         return None
@@ -296,9 +300,20 @@ def match(
     aligned = _align(inst, n, iph)
     if aligned is None or not _ends_agree(n, aligned[1], left[1]):
         return None
-    if max(aligned[1].values()) >= _BIG:
+    keys = [0, *range(_W, _W * n + _W)]
+    if max(aligned[1].values()) >= _BIG or sorted(aligned[1]) != keys:
         return None
     return Match(n, *aligned, iph)
+
+
+def pages(values: Sequence[int], bits: int) -> str:
+    """The Lean table of ``values`` that ``DBridge.rdP bits`` reads."""
+    nums = [
+        sum(v << (bits * i) for i, v in enumerate(values[a : a + 64]))
+        for a in range(0, len(values), 64)
+    ]
+    rows = [", ".join(f"0x{x:x}" for x in nums[a : a + 16]) for a in range(0, len(nums), 16)]
+    return "[" + ", ".join(f"[{row}]" for row in rows) + "]"
 
 
 def _net_line(tag: str, nodes: Sequence[str], summed: Sequence[int], ports: int) -> list[str]:
@@ -325,20 +340,20 @@ def proof_lines(
     s_l, s_r = scalars
     top = len(phases)
     tab = ", ".join(str(list(iph.get(i, ()))) for i in range(top + 1))
-    bits = max(tbl.values()).bit_length()
-    packed = sum(v << (bits * k) for k, v in tbl.items())
-    mask = sum(1 << k for k in tbl)
     below = sum(1 for x in labs if x < _BASE_R)
-    table = f"{bits} tblR tblM"
+    bits = max(tbl.values()).bit_length()
+    back = {y if y < ports else y - _BASE_L + ports: x for x, y in tbl.items()}
+    rd = f"(DBridge.rdP {bits} rdT)"
+    bk = f"(fun y => DBridge.rdP {_KEY} bkT (DBridge.slot {ports} {_BASE_L} y))"
     side = [
         ("hNR", f"NR = spec {n}"),
-        ("hcb", f"cbF {n} = true"),
         ("hsp", f"specF {n} = true"),
         ("hpk", f"pinsOK {n} = true"),
-        ("hl", f"pinsF {n} {below} labs = true"),
-        ("ht", f"tabOK {table} tbl = true"),
-        ("hv", "DBridge.nodupB (tbl.map Prod.snd) 0 = true"),
-        ("hb", f"tbl.all (fun p => decide (p.2 < {_BIG})) = true"),
+        ("hl", f"pinsL {n} {below} labs = true"),
+        (
+            "hr",
+            f"DBridge.allB (68 * {n} + 68) (labOK {n} {_BIG} {_BASE_L}\n    {rd}\n    {bk}) = true",
+        ),
         ("hph", f"NL.nodes.all (fun a => decide (a.ph ≤ {top})) = true"),
         ("hpl", "NL.nodes.all Node.plainKind = true"),
         (
@@ -346,14 +361,14 @@ def proof_lines(
             (
                 f"NL.nodes.map (nrm Δ instT) = (ordN {m} {n}).map\n"
                 "    fun a => nrm CuccChain.E2.dimv CuccChain.cellT\n"
-                f"      (a.rename (tabG {table} {_BIG}))"
+                f"      (a.rename (labF {n} {_BIG} {rd}))"
             ),
         ),
-        ("hint", f"permM ((intF {n}).map (tabG {table} {_BIG})) NL.int = true"),
+        ("hint", f"NL.int = (List.range (64 * {n})).map ({_BASE_L} + ·)"),
         ("hi2", f"onesF {_BASE_R} labs NL.int = true"),
         ("hbnd", f"NL.bnd = List.range (4 * {n} + 1)"),
         ("hb2", f"onesF {_BASE_R} labs NL.bnd = true"),
-        ("hf", f"bndF {n} {table} {_BIG} = true"),
+        ("hf", f"bndG {n} (labF {n} {_BIG} {rd}) = true"),
     ]
     out = [
         *_net_line("L", *left, ports),
@@ -364,14 +379,11 @@ def proof_lines(
         f"theorem instT_phi (p : ℕ) (hp : p ≤ {top}) : Φ p = CuccChain.phF (instT p) := by",
         "  interval_cases p <;> refine CuccChain.phF_of 1 (by norm_num) _ _ ?_ <;> decide",
         "",
-        "/-- The label table from the chain to the network. -/",
-        f"def tbl : List (ℕ × ℕ) := {sorted(tbl.items())}",
+        f"/-- The network's label at each label of the chain, {bits} bits each. -/",
+        f"def rdT : List (List ℕ) := {pages([tbl.get(x, 0) for x in range(_W * n + _W)], bits)}",
         "",
-        f"/-- The table packed, {bits} bits each. -/",
-        f"def tblR : ℕ := 0x{packed:x}",
-        "",
-        "/-- The mask of the table's keys. -/",
-        f"def tblM : ℕ := 0x{mask:x}",
+        f"/-- The chain's label at each label of the network, {_KEY} bits each. -/",
+        f"def bkT : List (List ℕ) := {pages([back[i] for i in range(len(back))], _KEY)}",
         "",
     ]
     for nm, st in side:
@@ -386,8 +398,8 @@ def proof_lines(
         "",
         "/-- The two networks are equal. -/",
         f"theorem {name} : Equal E ({s_l}) NL ({s_r}) NR := by",
-        f"  have h := CuccInst.inst_fast {n} {m} {below} {_BASE_R} {table} {_BIG} (by norm_num)",
-        "    E instT NL NR tbl s_hNR s_hcb s_hsp s_hpk (fun _ => rfl) s_hp0 s_hl s_ht s_hv s_hb",
+        f"  have h := CuccInst.inst_lin {n} {m} {below} {_BASE_R} {_BIG} {_BASE_L} {rd}",
+        f"    {bk} (by norm_num) E instT NL NR s_hNR s_hsp s_hpk (fun _ => rfl) s_hp0 s_hl s_hr",
         "    s_hA s_hpl s_hnodes s_hint s_hi2 s_hbnd s_hb2 s_hf",
         f"  rw [show (2 : ℂ) ^ (8 * {n} - 1) * rt 2 = ({s_l} : ℂ) by {pw}norm_num,",
         f"    ← show ({s_r} : ℂ) = rt (2 ^ ({n} - 1)) from {_right_scalar(n)}] at h",

@@ -2792,7 +2792,7 @@ def literal(
     labs: str = "labs",
     bnd_labels: Sequence[int] | None = None,
     table: Mapping[int, int] | None = None,
-    bridge: int | None = None,
+    reads: bool = False,
 ) -> Literal | None:
     """The Lean ``Diagram`` ``D<tag>`` of ``diagram``, each node's kind, dimension and phase
     indices those of its network node in ``nodes`` (sorted node order, boundary port ``i`` the
@@ -2800,8 +2800,9 @@ def literal(
     order) and each leg's dimension index ``dim_of`` at its label (0 when None), with
     ``D<tag>_chk`` against ``labs`` and, when the boundary labels are the slots and ``summed`` is
     consecutive, ``D<tag>_net : D<tag>.toNet off = N<tag>``, both from ``DBridge.bridgeD`` when
-    ``table`` (the entries of ``labs``) is given and the diagram has at least ``bridge``
-    (BRIDGE_WIRES when None) wires; None when the network does not label the ports that way."""
+    ``table`` (the entries of ``labs``) is given and the diagram has at least BRIDGE_WIRES wires,
+    by ``DBridge.bridgeF`` with ``reads``; None
+    when the network does not label the ports that way."""
     from archytaszx.diagram.graph import Direction, PortRef
     from archytaszx.semantics.lean_net import LIST_SPLIT, LNet, LNode, _bridge_decls, _bridge_plan
 
@@ -2858,15 +2859,14 @@ def literal(
     ]
     perm = [] if consecutive or not summed else _swap(range(off, off + len(summed)), summed)
     straight = (consecutive or not summed) and slots == list(range(len(bnd)))
-    if (
-        table is not None
-        and straight
-        and len(wires) >= (BRIDGE_WIRES if bridge is None else bridge)
-    ):
+    if table is not None and straight and (reads or len(wires) >= BRIDGE_WIRES):
         net = LNet(tuple(net_nodes), tuple(summed), tuple(slots))
         plan = _bridge_plan(diagram, net, off, legs, table)
         if plan is not None:
             width, bits, packed, b, dims = plan
+            if reads:
+                lines += _read_bridge(tag, plan, diagram, off, labs)
+                return Literal(lines, off, perm)
             whole = d if max(len(net_nodes), len(wires)) <= LIST_SPLIT else f"({d})"
             args = f"{width} {bits} {b} {off} WB{tag} LT{tag} {d} N{tag} {labs}"
             lines += [
@@ -2895,15 +2895,86 @@ def literal(
     return Literal(lines, off, perm)
 
 
-def diagram_lines(body: NetBody, name: str, bridge: int | None = None) -> list[str]:
+def _read_bridge(
+    tag: str, plan: tuple[int, int, int, int, int], diagram: Diagram, off: int, labs: str
+) -> list[str]:
+    """``D<tag>_chk`` and ``D<tag>_net`` by ``DBridge.bridgeF``, the wires, the boundary and the
+    dimension indices read from tables of short numbers."""
+    from archytaszx.diagram.graph import Direction
+    from archytaszx.semantics.lean_cucc import pages
+    from archytaszx.semantics.lean_net import _pkey
+
+    width, bits, packed, b, dims = plan
+    d, m = f"D{tag}", len(diagram.wires)
+    nb = len(diagram.boundary_outputs) + len(diagram.boundary_inputs)
+    raw = packed.to_bytes((2 * bits * m + 7) // 8 + 1, "little")
+
+    def wire(j: int) -> int:
+        at, shift = divmod(2 * bits * j, 8)
+        part = int.from_bytes(raw[at : at + (2 * bits + 15) // 8], "little")
+        return (part >> shift) % (1 << (2 * bits))
+
+    ports = [
+        _pkey(width, (int(r.node_id), r.direction is Direction.OUTPUT, r.index))
+        for r in (*diagram.boundary_outputs, *diagram.boundary_inputs)
+    ]
+    entries = [(dims >> (b * x)) % (1 << b) for x in (*range(nb), *range(off, off + m))]
+    same = len(set(entries)) == 1
+    lt = (
+        f"(fun _ => {entries[0]})"
+        if same
+        else f"(fun l => DBridge.rdP {b} LT{tag} (DBridge.slot {nb} {off} l))"
+    )
+    wf, bf = f"(DBridge.rdP {2 * bits} WB{tag})", f"(DBridge.rdP {bits} BK{tag})"
+    leg = f"(DBridge.legF {bits} {off} {nb} {m} {wf} {bf}\n    {lt})"
+    facts = [
+        ("bl", f"{d}.bnd.length = {nb}"),
+        ("wl", f"{d}.wires.length = {m}"),
+        ("bb", f"DBridge.goBF {width} {bits} {bf} {d}.bnd 0 = true"),
+        ("bw", f"DBridge.goWF {width} {bits} {wf} {d}.wires 0 = true"),
+        ("bn", f"DBridge.goNF {width} {leg}\n    {d}.nodes N{tag}.nodes 0 ({nb} + 2 * {m}) = true"),
+        ("bt", f"DBridge.labsF {lt} {nb} {off} {m} {labs} = true"),
+        ("bi", f"N{tag}.int = (List.range {m}).map ({off} + ·)"),
+        ("bs", f"N{tag}.bnd = List.range {nb}"),
+    ]
+    out = [
+        f"/-- {d}'s wires' keys, {2 * bits} bits each. -/",
+        f"def WB{tag} : List (List ℕ) := {pages([wire(j) for j in range(m)], 2 * bits)}",
+        "",
+        f"/-- {d}'s boundary keys, {bits} bits each. -/",
+        f"def BK{tag} : List (List ℕ) := {pages(ports, bits)}",
+        "",
+    ]
+    if not same:
+        out += [
+            f"/-- {d}'s dimension index at each label, {b} bits each. -/",
+            f"def LT{tag} : List (List ℕ) := {pages(entries, b)}",
+            "",
+        ]
+    for nm, st in facts:
+        out += [f"theorem {d}_{nm} : {st} := by decide +kernel", ""]
+    names = " ".join(f"{d}_{nm}" for nm, _ in facts)
+    return [
+        *out,
+        f"theorem {d}_bd : {d}.check {labs} {off} = true ∧ {d}.toNet {off} = N{tag} :=",
+        f"  DBridge.bridgeF {wf} {bf}\n    {lt} (by decide) {names}",
+        "",
+        f"theorem {d}_net : {d}.toNet {off} = N{tag} := {d}_bd.2",
+        "",
+        f"theorem {d}_chk : {d}.check {labs} {off} = true := {d}_bd.1",
+        "",
+    ]
+
+
+def diagram_lines(body: NetBody, name: str, reads: bool = False) -> list[str]:
     """The theorem ``name_diagrams``: the ``Equal`` of ``name`` restated as ``DEqual`` of the
     engine's diagrams through ``DEqual_iff``; empty when either diagram has no literal (see
-    :func:`literal`, also for ``bridge``)."""
+    :func:`literal`, also for ``reads``)."""
     if len(body.sides) != 2:
         return []
     (dl, sl, ol), (dr, sr, orr) = body.sides
-    lit_l = literal("L", dl, sl.nodes, sl.summed, sl.k_of, ol, table=body.labs, bridge=bridge)
-    lit_r = literal("R", dr, sr.nodes, sr.summed, sr.k_of, orr, table=body.labs, bridge=bridge)
+    lit_l = literal("L", dl, sl.nodes, sl.summed, sl.k_of, ol, table=body.labs, reads=reads)
+    lit_r = literal("R", dr, sr.nodes, sr.summed, sr.k_of, orr, table=body.labs, reads=reads)
     if lit_l is None or lit_r is None or lit_l.perm or lit_r.perm:
         return []
     return [
@@ -3585,7 +3656,7 @@ def _cuccaro_sides(left: Diagram, right: Diagram) -> _CuccSides | None:
 
 def cuccaro_cells(left: Diagram, right: Diagram) -> int | None:
     """The cell count n when ``left`` is the cuccaro adder circuit on n cells and ``right`` the
-    two-register adder, by the side conditions of ``CuccInst.inst_fast``; None else."""
+    two-register adder, by the side conditions of ``CuccInst.inst_lin``; None else."""
     from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics import lean_cucc
     from archytaszx.semantics.lean_scalar import ScalarUnsupported
@@ -3619,13 +3690,13 @@ def export_cuccaro(
     return "\n".join(
         [
             "import ArchytasZX.PathSumNetW",
-            "import ArchytasZX.CuccFast",
+            "import ArchytasZX.CuccLin",
             "",
             "/-!",
             f"# Cuccaro adder proof `{name}` over the networks",
             "",
-            "The left network is the chain of adder cells relabelled by `tbl`, the right one the",
-            "adder's specification; `CuccInst.inst_fast` gives `Equal` from the checks `s_*`.",
+            "The left network is the chain of adder cells relabelled through `rdT`, the right one",
+            "the adder's specification; `CuccInst.inst_lin` gives `Equal` from the checks `s_*`.",
             "-/",
             "",
             f"namespace {ns}",
@@ -3636,7 +3707,7 @@ def export_cuccaro(
             "",
             *net_env(phases, labs, "2 ^ k", m),
             *lines,
-            *(diagram_lines(body, name, bridge=32) if diagrams else []),
+            *(diagram_lines(body, name, reads=True) if diagrams else []),
             f"end {ns}",
             "",
         ]

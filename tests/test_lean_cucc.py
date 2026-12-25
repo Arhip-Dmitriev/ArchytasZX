@@ -55,7 +55,7 @@ def _export(n: int, tmp_path: Path) -> str:
 @pytest.mark.parametrize("n", [2, 3])
 def test_the_instance_is_stated_over_the_diagrams(n: int, tmp_path: Path) -> None:
     source = _export(n, tmp_path)
-    assert "CuccInst.inst_fast" in source and "\naxiom " not in source
+    assert "CuccInst.inst_lin" in source and "\naxiom " not in source
     assert "theorem main_diagrams : DEqual E" in source
     assert statement_level(source) == "diagram"
 
@@ -83,8 +83,8 @@ def test_an_instance_is_decided_from_its_cells(n: int) -> None:
     decision = decide_equal(*_sides(n))
     assert decision.verdict is EqualityVerdict.EQUAL
     assert decision.method is DecisionMethod.PATH_SUM
-    assert isinstance(decision.proof, Symbolic) and "inst_fast" in decision.reason
-    assert "CuccInst.inst_fast" in decision.proof.source
+    assert isinstance(decision.proof, Symbolic) and "inst_lin" in decision.reason
+    assert "CuccInst.inst_lin" in decision.proof.source
 
 
 def _rephased(d: Diagram, ids: list[NodeId]) -> Diagram:

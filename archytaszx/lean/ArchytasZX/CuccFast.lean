@@ -6,12 +6,11 @@ import ArchytasZX.CuccInst
 import ArchytasZX.FoldFast
 
 /-!
-# Cuccaro instances checked in linear time
+# The chain of adder cells written out
 
 `cellN`, `cellI`: the cell's nodes and summed labels relabelled by `g`, written out. `ordN m n`:
 the nodes of `cb n`, the first `m` of every copy from the last copy down, then the rest from copy
-`0` up. `inst_fast`: `inst_main` from checks through masks (`nodupB`, `permM`), the label table
-packed (`tabAt`) and one pass over the label list.
+`0` up. `eval_perm`: the value of a relabelled network from its nodes in any order.
 -/
 
 namespace ArchytasZX.CuccInst
@@ -100,15 +99,6 @@ def intF (n : ℕ) : List ℕ := n * 68 :: (chI n).erase 1
 
 theorem cb_int (n : ℕ) : (cb n).int = intF n := by rw [intF, ← ch_int]; rfl
 
-/-- `cbOK` through a mask. -/
-def cbF (n : ℕ) : Bool := (chI n).elem 0 && (chI n).elem 1 && nodupB (n * 68 :: chI n) 0
-
-theorem cbF_ok {n : ℕ} (h : cbF n = true) : cbOK n = true := by
-  simp only [cbF, Bool.and_eq_true, List.elem_eq_mem, decide_eq_true_eq] at h
-  have hn := List.nodup_cons.1 (nodupB_ok _ _ h.2).1
-  simp only [cbOK, Bool.and_eq_true, decide_eq_true_eq, ch_int]
-  exact ⟨⟨⟨⟨by rw [ch_nodes]; simp, h.1.1⟩, h.1.2⟩, hn.2⟩, hn.1⟩
-
 /-- `specOK` through a mask. -/
 def specF (n : ℕ) : Bool :=
   decide (2 ≤ n) && permM (List.range' CuccSpec.base (4 * n - 3)) ((pins n).map Prod.fst) &&
@@ -166,38 +156,6 @@ theorem onesF_ok {E : Env} {C : ℕ} {xs : List ℕ} (h2 : E.dimv 1 = 2)
     rw [labDim, hl]
     simpa [show v = 1 from hv] using h2
 
-/-- The pins' labels have their digit counts in `L` past its first `j` entries, whose keys are
-below `base`. -/
-def pinsF (n j : ℕ) (L : List (ℕ × ℕ)) : Bool :=
-  (L.take j).all (fun q => decide (q.1 < CuccSpec.base)) &&
-    match L.drop j with
-    | [] => false
-    | q :: B => (pins n).all fun e =>
-        decide (CuccSpec.base ≤ e.1) && (q :: B).lookup e.1 == some e.2.2
-
-theorem pinsF_ok {E : Env} {n j : ℕ} (hE : ∀ k, E.dimv k = 2 ^ k)
-    (h : pinsF n j E.labs = true) : ∀ e ∈ pins n, labDim E e.1 = 2 ^ e.2.2 := by
-  intro e he
-  have h' : (E.labs.take j).all (fun q => decide (q.1 < CuccSpec.base)) = true ∧
-      ((pins n).all fun e =>
-        decide (CuccSpec.base ≤ e.1) && (E.labs.drop j).lookup e.1 == some e.2.2) = true := by
-    simp only [pinsF, Bool.and_eq_true] at h
-    refine ⟨h.1, ?_⟩
-    have h2 := h.2
-    revert h2
-    cases E.labs.drop j with
-    | nil => simp
-    | cons q B => exact id
-  obtain ⟨h1, h2⟩ := h'
-  have := List.all_eq_true.1 h2 e he
-  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at this
-  have hn : (E.labs.take j).lookup e.1 = none := List.lookup_eq_none_iff.2 fun p hp => by
-    have := List.all_eq_true.1 h1 p hp
-    simp only [decide_eq_true_eq] at this
-    simp; omega
-  rw [labDim, hE, ← List.take_append_drop j E.labs, List.lookup_append, hn, this.2]
-  rfl
-
 /-- `eval_match` with `N`'s nodes in another order `P`. -/
 theorem eval_perm (E E' : Env) (T T' : ℕ → List ℕ) (M N : Net) (f : ℕ → ℕ)
     (hf : Function.Injective f) (P : List Node) (hP : P.Perm N.nodes)
@@ -214,50 +172,5 @@ theorem eval_perm (E E' : Env) (T T' : ℕ → List ℕ) (M N : Net) (f : ℕ �
   rw [sumOver_perm _ hint, show prodVal E M.nodes = fun τ => prodVal E' N.nodes (τ ∘ f) from
     funext hp]
   exact sumOver_map2 _ _ f hf _ hd _ σ
-
-/-- `tabF tbl B` through the packed table. -/
-def tabG (b R M B x : ℕ) : ℕ := tabAt b R M x (x + B)
-
-/-- The boundary labels of the chain under the table. -/
-def bndF (n b R M B : ℕ) : Bool :=
-  tabG b R M B (n * 68 + 1) == 0 && (List.range n).all fun j =>
-    tabG b R M B (ai j) == reg n 2 j && tabG b R M B (ao j) == reg n 0 j &&
-      tabG b R M B (bi j) == reg n 3 j && tabG b R M B (bo j) == reg n 1 j
-
-/-- `inst_main` from checks in linear time. -/
-theorem inst_fast (n m j C b R M B : ℕ) (hn : 2 ≤ n) (E : Env) (T : ℕ → List ℕ) (NL NR : Net)
-    (tbl : List (ℕ × ℕ)) (hNR : NR = spec n) (hcb : cbF n = true) (hsp : specF n = true)
-    (hpk : pinsOK n = true) (hE : ∀ k, E.dimv k = 2 ^ k) (hp0 : ∀ k, E.phase 0 k = 0)
-    (hl : pinsF n j E.labs = true) (ht : tabOK b R M tbl = true)
-    (hv : nodupB (tbl.map Prod.snd) 0 = true) (hb : tbl.all (fun p => decide (p.2 < B)) = true)
-    (hA : ∀ a ∈ NL.nodes, E.phase a.ph = phF (T a.ph))
-    (hpl : NL.nodes.all Node.plainKind = true)
-    (hnodes : NL.nodes.map (nrm E.dimv T) = (ordN m n).map
-      fun a => nrm E2.dimv cellT (a.rename (tabG b R M B)))
-    (hint : permM ((intF n).map (tabG b R M B)) NL.int = true)
-    (hi2 : onesF C E.labs NL.int = true) (hbnd : NL.bnd = List.range (4 * n + 1))
-    (hb2 : onesF C E.labs NL.bnd = true) (hf : bndF n b R M B = true) :
-    Equal E ((2 : ℂ) ^ (8 * n - 1) * rt 2) NL (rt (2 ^ (n - 1))) NR := by
-  have hG : tabG b R M B = tabF tbl B := funext fun x => (tabOK_lookup ht x _).symm
-  have hk : (tbl.map Prod.fst).Nodup := by
-    simp only [tabOK, Bool.and_eq_true] at ht
-    exact (nodupB_ok _ 0 ht.1.1).1
-  have hinj := tabF_inj tbl B hk (nodupB_ok _ 0 hv).1 (by simpa using hb)
-  have h2 : E.dimv 1 = 2 := hE 1
-  have hi := permM_ok hint
-  simp only [bndF, Bool.and_eq_true, List.all_eq_true, List.mem_range, beq_iff_eq] at hf
-  rw [hG] at hnodes hi hf
-  refine inst_eval n hn E NL NR (tabF tbl B) hNR (cbF_ok hcb) (specF_ok hsp) hpk
-    (fun k _ _ => hE k) hp0 (pinsF_ok hE hl)
-    (eval_perm E E2 T cellT NL (cb n) _ hinj (ordN m n) (ordN_perm m n) hA (fun _ => rfl) hpl
-      (by rw [hnodes, List.map_map]; rfl) (by rw [cb_int]; exact hi) fun x hx => ?_)
-    (by rw [hbnd, hNR]; rfl) (onesF_ok h2 hb2) (fun r hr i hi => ?_) ?_ hf.1 fun i hi => ?_
-  · rw [cb_int] at hx
-    rw [onesF_ok h2 hi2 _ (hi.mem_iff.2 (List.mem_map_of_mem hx))]
-    rfl
-  · rw [hbnd, List.mem_range]; exact reg_lt hr hi
-  · rw [hbnd, List.mem_range]; omega
-  · obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hf.2 i hi
-    exact ⟨h1, h2, h3, h4⟩
 
 end ArchytasZX.CuccInst
