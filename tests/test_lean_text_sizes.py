@@ -110,6 +110,7 @@ ROOTS = [
     ("sqrt(d-1)*sqrt(d-1)", "d-1"),
     ("(d-1)^n", "(d-1)^n"),
 ]
+PRODUCTS = [("2^(n*d)", "2^(n*d)"), ("2^(n*d)", "(2^n)^d")]
 UNREAD = [
     ("1/sqrt(d-1)", "1/sqrt(d-1)", "the theorem assumes 0 < d, d ≠ 1"),
     ("(d-1)^(n/2)", "sqrt(d-1)^n", "a divisor or a power of what may be zero"),
@@ -219,7 +220,7 @@ def _cases() -> dict[str, tuple[str, str]]:
         ),
         "dim d, e\na = Z(1 -> 1, e)\nc = Z(1 -> 1, d)\ninputs a.in0, c.in0\noutputs a.out0, c.out0",
     )
-    for a, b, *_ in (*UNSCALED, *ROOTS, *UNREAD):
+    for a, b, *_ in (*UNSCALED, *ROOTS, *PRODUCTS, *UNREAD):
         cases[f"{a} against {b}"] = _scaled(a, b)
     return cases
 
@@ -249,7 +250,7 @@ def test_an_open_size_is_read_or_refused_with_a_reason(name: str, tmp_path: Path
     assert "opaque_" not in source.partition("def T0 : String")[2]
 
 
-@pytest.mark.parametrize("pair", [*ROOTS, *((a, b) for a, b, _ in UNSCALED)])
+@pytest.mark.parametrize("pair", [*ROOTS, *PRODUCTS, *((a, b) for a, b, _ in UNSCALED)])
 def test_the_scalar_is_read(pair: tuple[str, str], tmp_path: Path) -> None:
     assert "lean: main_text states" in _export(" against ".join(pair), str(tmp_path / "x.lean"))
 

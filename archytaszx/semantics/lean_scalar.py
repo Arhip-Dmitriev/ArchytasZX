@@ -244,7 +244,11 @@ class Scalars:
             out = self.model(base**const) if const != 0 else sp.Integer(1)
             for term in sp.Add.make_args(rest):
                 coeff, sym = term.as_coeff_Mul()
-                if not (sym.is_Symbol or (self.products and sym.is_Mul and self._nat_arg(sym))):
+                counts = sym.is_Mul and all(
+                    x.is_Symbol and x.is_integer and x.is_nonnegative for x in sym.args
+                )
+                natural = self.products and sym.is_Mul and self._nat_arg(sym)
+                if not (sym.is_Symbol or counts or natural):
                     raise ScalarUnsupported(f"the exponent {exp}")
                 out = out * sp.Pow(self.model(base**coeff), sym)
             return out
