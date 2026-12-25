@@ -128,3 +128,31 @@ def test_lean_refuses_a_changed_claim(change: tuple[str, str] | None, tmp_path: 
         source = source.replace(*change)
     ok, output = lean_net.check(source, str(tmp_path / "values.lean"))
     assert ok == (change is None), output
+
+
+def test_a_long_normal_form_proof_gives_way_to_the_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    right = _state(_RIGHT)
+    long = f"/-\n{lean_values.NORMAL_HEAD}\n-/\n".ljust(lean_values.NORMAL_LEAST, "-")
+    values = lean_values.lighter(long, _LEFT, right)
+    assert values == lean_values.export_values(_LEFT, right)
+    assert lean_values.lighter(long[:-1], _LEFT, right) == long[:-1]
+    other = long.replace("normaliser", "contraction")
+    assert lean_values.lighter(other, _LEFT, right) == other
+    monkeypatch.setattr(lean_values, "WORK_SHARE", 0.0)
+    assert lean_values.lighter(long, _LEFT, right) == long
+
+
+def test_a_two_qubit_gate_is_proved_at_its_sixteen_values(tmp_path: Path) -> None:
+    inst = next(
+        i for i in subject.instances(list(subject.catalogue())) if i.id == "givens_rotation/main"
+    )
+    run = stages.new_run()
+    stages.decide_stage(run, subject.script(inst, None, 2).text)
+    stages.certificate_stage(run)
+    path = tmp_path / "givens.lean"
+    out = stages.lean_export_stage(run, path)
+    assert out["lean_semantics"] == "tensor-network semantics, every step proved"
+    assert out["lean_bytes"] < 130_000
+    source = path.read_text()
+    assert "every boundary value" in source[:1000]
+    assert "\naxiom " not in source

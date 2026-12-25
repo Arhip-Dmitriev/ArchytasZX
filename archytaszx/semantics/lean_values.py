@@ -64,23 +64,54 @@ VALUE_IMPORTS = "\n".join(
 """The imports of an export."""
 
 
+NORMAL_HEAD = "by the verified normaliser of ArchytasZX.SymNet"
+"""The header words of a normal-form proof."""
+NORMAL_LEAST = 100_000
+"""The fewest characters of a normal-form proof :func:`lighter` replaces."""
+WORK_SHARE = 0.05
+"""The most work of a replacing proof for each character of the normal-form proof."""
+
+
+def lighter(
+    source: str,
+    left: Diagram,
+    right: Diagram,
+    name: str = "main",
+    describe: Callable[[Diagram], str] | None = None,
+) -> str:
+    """``source``, a proof of ``left = right``, or the proof at every boundary value when
+    ``source`` is a normal-form proof of :data:`NORMAL_LEAST` characters or more and the other
+    is shorter and within :data:`WORK_SHARE`."""
+    if len(source) < NORMAL_LEAST or NORMAL_HEAD not in source[:2000]:
+        return source
+    try:
+        other = export_values(left, right, name, describe, int(WORK_SHARE * len(source)))
+    except NetUnsupported:
+        return source
+    return other if len(other) < len(source) else source
+
+
 @same_boundary(NetUnsupported)
 def export_values(
     left: Diagram,
     right: Diagram,
     name: str = "main",
     describe: Callable[[Diagram], str] | None = None,
+    most: int | None = None,
 ) -> str:
     """Lean 4 source proving ``left`` and ``right`` equal, over their networks and over the
     diagrams, by comparing every boundary value; raises :class:`NetUnsupported` for a diagram
-    with boxes or symbols, above the limits, or when a value differs."""
+    with boxes or symbols, above the limits, above ``most`` work (:meth:`_Values.work`), or
+    when a value differs."""
     for d in (left, right):
         if d.bang_boxes:
             raise NetUnsupported("a diagram with boxes has no boundary values")
         if len(d.nodes) > MAX_NODES:
             raise NetUnsupported(f"more than {MAX_NODES} nodes")
     try:
-        return _Values(left, right, {}, describe).run(name)
+        proof = _Values(left, right, {}, describe)
+        proof.most = most
+        return proof.run(name)
     except ScalarUnsupported as exc:
         raise NetUnsupported(str(exc)) from exc
 
@@ -89,6 +120,19 @@ class _Values(_Refuter):
     """Contracts both networks with the boundary open and writes the comparison."""
 
     closed = True
+    most: int | None = None
+
+    def work(self, vecs: list[list[int]], plans: list[Any]) -> int:
+        """The terms of all factor tables, and for each boundary value the products of the
+        final tables' longest rows."""
+        tables = sum(
+            len(v) for p in plans for f in (*p[0], *(fs[-1] for _, fs in p[1])) for v in f[1]
+        )
+        row = 0
+        for vec, p in zip(vecs, plans, strict=True):
+            longest = math.prod(max(map(len, f[1]), default=1) for f in p[2])
+            row += max(1, sum(1 for c in vec if c)) * longest
+        return tables + row * math.prod(self.labdim(x) for x in self.a.net.bnd)
 
     def run(self, name: str) -> str:
         if self.arity:
@@ -115,6 +159,8 @@ class _Values(_Refuter):
         vecs = [_coeff_list(f, lcd) for f in fs]
         plans = [self.open_plan(self.a.net)]
         plans.append(plans[0] if self.b.name == self.a.name else self.open_plan(self.b.net))
+        if self.most is not None and self.work(vecs, plans) > self.most:
+            raise NetUnsupported("the values take more work than allowed")
         self.compare(vecs, [p[2] for p in plans])
         self.init_cert()
         hfs = [
@@ -270,4 +316,4 @@ class _Values(_Refuter):
         return f"exact mul_ne_zero (by norm_num) (rt_ne {x} (by norm_num))"
 
 
-__all__ = ["MAX_VALUES", "export_values"]
+__all__ = ["MAX_VALUES", "export_values", "lighter"]

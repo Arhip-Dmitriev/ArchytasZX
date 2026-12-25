@@ -94,7 +94,7 @@ from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
-from archytaszx.semantics import lean_adder, lean_net, lean_refute, lean_sym
+from archytaszx.semantics import lean_adder, lean_net, lean_refute, lean_sym, lean_values
 from archytaszx.semantics.boundary import mismatch
 from archytaszx.semantics.certificate import (
     Certificate,
@@ -2005,7 +2005,8 @@ def symbolic(
 ) -> Symbolic:
     """The normaliser's proof of ``left = right``."""
     try:
-        return Symbolic(left, right, lean_sym.export_symbolic(left, right, describe=describe))
+        source = lean_sym.export_symbolic(left, right, describe=describe)
+        return Symbolic(left, right, lean_values.lighter(source, left, right, describe=describe))
     except (lean_net.NetUnsupported, ScalarUnsupported) as exc:
         raise KernelError(f"no symbolic proof: {exc}") from exc
 
@@ -2869,7 +2870,10 @@ def lean(
     whose theorem holds only from a floor the enclosing hypotheses give (discharged by
     ``omega``)."""
     with lean_sym.memo():
-        return _lean(theorem, name, describe, semantic, guards)
+        source = _lean(theorem, name, describe, semantic, guards)
+    if not isinstance(theorem, Theorem) or theorem.domain or theorem.assumptions or guards:
+        return source
+    return lean_values.lighter(source, theorem.lhs, theorem.rhs, name, describe)
 
 
 def _lean(
@@ -3642,6 +3646,7 @@ def _concrete_sides(
             source = _values_export(lhs, rhs)
     if source is None:
         return None
+    source = lean_values.lighter(source, lhs, rhs)
     return header(source, f"restricted to {text}: the instantiated pair {over}; {SUBSTITUTED}")
 
 
