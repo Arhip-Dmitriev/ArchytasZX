@@ -697,7 +697,7 @@ _OWN_COUNT = {
 
 
 def _own_count(name: str, scalar: str = "") -> str:
-    from archytaszx.repl.commands import Session, run
+    from archytaszx.repl.commands import Session, Text, run
     from archytaszx.repl.parser import parse_dsl
 
     a, b, fused, count = _OWN_COUNT[name]
@@ -709,7 +709,7 @@ def _own_count(name: str, scalar: str = "") -> str:
     run(session, "decide against @b")
     out = run(session, "certificate lean notexts")
     assert out.ok
-    return out.blocks[-1].text
+    return [x.text for x in out.blocks if isinstance(x, Text)][-1]
 
 
 def _tables_bind_n(source: str) -> bool:
@@ -735,7 +735,7 @@ repeat {inner} as C in R: {all}
 
 
 def _nested(inner: str, size: str) -> str:
-    from archytaszx.repl.commands import Session, run
+    from archytaszx.repl.commands import Session, Text, run
     from archytaszx.repl.parser import parse_dsl
 
     a, b = f"a = Z(1 -> 1, {size})\n", f"b = Z(1 -> 1, {size})\n"
@@ -747,7 +747,7 @@ def _nested(inner: str, size: str) -> str:
     run(session, "decide against @b")
     out = run(session, "certificate lean notexts")
     assert out.ok
-    return out.blocks[-1].text
+    return [x.text for x in out.blocks if isinstance(x, Text)][-1]
 
 
 @pytest.mark.parametrize("size", ["d", "2^n"])
