@@ -2414,10 +2414,10 @@ def _reduce_loop(out: PathSum, held: bool, gated: bool, limit: float) -> None:
     and constraints kept from the balanced rules."""
     carried = bool(out.path & _carried_vars(out))
     bound = _TERM_LIMIT.get()
-    limit = None if bound is None else max(bound[0], bound[1] * len(out.phase.terms))
+    most = None if bound is None else max(bound[0], bound[1] * len(out.phase.terms))
     while out.path and not out.is_zero:
-        if limit is not None and len(out.phase.terms) > limit:
-            raise PathSumUnsupported(f"over {limit} phase terms in reduction")
+        if most is not None and len(out.phase.terms) > most:
+            raise PathSumUnsupported(f"over {most} phase terms in reduction")
         if out.amps or carried:
             carried = True
             if gated and sum(len(f) for _a, f in out.amps) > GATE_MONOS:
