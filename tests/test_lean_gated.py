@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import pytest
-import sympy as sp
+import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import Phase, PhaseVector

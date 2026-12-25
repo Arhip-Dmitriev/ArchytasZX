@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 
 import pytest
-import sympy as sp
+import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.repl.parser import parse_diagram
 from archytaszx.semantics import kernel as K
