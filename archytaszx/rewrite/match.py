@@ -76,6 +76,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import cast
 
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
 from archytaszx.algebra.dimension import Dim, DimSubstituteValue, DimSymbolKey
 from archytaszx.algebra.phase import (
     PhaseDomainError,
@@ -2138,6 +2140,22 @@ class IdentityMatch:
         )
 
 
+def _outer_end_dim(diagram: Diagram, ref: PortRef, outside: NodeId) -> Dim:
+    """The dimension of ``ref`` met from the node ``outside``: on an open link end of an indexed
+    chain not holding ``outside``, read at the copy at that end."""
+    dim = diagram.nodes[ref.node_id].legs(ref.direction)[ref.index].dim
+    for box in diagram.bang_boxes.values():
+        if box.index is None or box.cyclic or outside in box.node_scope:
+            continue
+        for last, first in box.links:
+            if ref in (last, first):
+                at = box.multiplicity.to_sympy() - 1 if ref == last else sp.Integer(0)
+                expr = dim.to_sympy()
+                names = {x: at for x in expr.free_symbols if str(x) == box.index}
+                return Dim.from_sympy(sp.expand(expr.xreplace(names))) if names else dim
+    return dim
+
+
 def _spliced_constraint(
     diagram: Diagram, surviving_ref: PortRef, far_ref: PortRef, by_port: Mapping[PortRef, Wire]
 ) -> tuple[DimensionConstraint, ...] | None:
@@ -2149,6 +2167,8 @@ def _spliced_constraint(
         return diagram.nodes[ref.node_id].legs(ref.direction)[ref.index].dim
 
     here, far_dim = dim(surviving_ref), dim(far_ref)
+    if here != far_dim and here == _outer_end_dim(diagram, far_ref, surviving_ref.node_id):
+        return ()
     result = here.unify(far_dim)
     if result.is_failure:
         return None
