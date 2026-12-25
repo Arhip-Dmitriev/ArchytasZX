@@ -20,6 +20,7 @@ nonzero, and joins them.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
@@ -29,7 +30,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_net import NetUnsupported, _Export, _paren, scalar_counts
-from archytaszx.semantics.lean_scalar import Inv, Rt, ScalarUnsupported, signed_parts
+from archytaszx.semantics.lean_scalar import Ex, Inv, Rt, ScalarUnsupported, signed_parts
 
 __all__ = ["export_fraction", "same_fraction", "unproved_scalars"]
 
@@ -45,9 +46,11 @@ CASES = 32
 @dataclass
 class _Ring:
     """Scalar models as polynomials: a generator per size ``n``, power ``p^n`` of a prime or a
-    size, root ``rt d`` and power ``(rt d)^n``, and ``w`` for the inverse of ``whole``."""
+    size, root ``rt d``, power ``(rt d)^n`` and sign ``(-1)^n``, and ``w`` for the inverse of
+    ``whole``; with ``split`` the root of a product is the product of the roots."""
 
     out: _Export
+    split: bool = False
     texts: dict[sp.Symbol, str] = field(default_factory=dict)
     reals: dict[sp.Symbol, str] = field(default_factory=dict)
     kinds: dict[sp.Symbol, tuple[str, sp.Expr, sp.Expr]] = field(default_factory=dict)
@@ -72,7 +75,11 @@ class _Ring:
         if kind == "size":
             self.texts[x], self.reals[x] = sc.text(base), real
             return x
-        if kind == "root":
+        if kind == "sign":
+            self.texts[x] = f"((-1 : ℂ) ^ {sc.nat_text(exponent)})"
+            square = sp.Integer(1)
+            proof = "by rw [← pow_mul, mul_comm, pow_mul]; norm_num"
+        elif kind == "root":
             self.texts[x], self.reals[x] = root, f"(Real.sqrt {real})"
             square = self.poly(base)
             proof = f"by\n    have h := rt_sq' {size}\n    push_cast at h\n    linear_combination h"
@@ -114,12 +121,16 @@ class _Ring:
         """Whether ``x`` is a size or count."""
         return bool(x.is_Symbol) and str(x) in self.out.sc.nats
 
+    def counts(self, x: sp.Expr) -> bool:
+        """Whether ``x`` is a product of sizes and counts."""
+        return all(self.count(f.as_base_exp()[0]) for f in sp.Mul.make_args(x))
+
     def powers(self, exponent: sp.Expr) -> list[tuple[sp.Symbol, int]]:
-        """``exponent`` as counts with positive integer factors."""
+        """``exponent`` as products of counts with positive integer factors."""
         out = []
         for term in sp.Add.make_args(sp.expand(exponent)):
             k, x = term.as_coeff_Mul()
-            if not (self.count(x) and k.is_Integer and k > 0):
+            if not (self.counts(x) and k.is_Integer and k > 0):
                 raise NetUnsupported(f"the exponent {exponent}")
             out.append((x, int(k)))
         return out
@@ -135,7 +146,9 @@ class _Ring:
         if e.is_Add or e.is_Mul:
             return sp.expand(e.func(*(self.poly(x) for x in e.args)))
         if isinstance(e, Rt):
-            return self.generator("root", e.args[0])
+            return self.root(e) if self.split else self.generator("root", e.args[0])
+        if isinstance(e, Ex):
+            return self.turn(e)
         if not e.is_Pow:
             raise NetUnsupported(f"the scalar {e}")
         base, exponent = e.args
@@ -147,23 +160,77 @@ class _Ring:
             return sp.Mul(*parts)
         if self.count(base):
             return sp.Mul(*(self.generator("power", base, x) ** c for x, c in counts))
-        if not base.is_Integer or base <= 1:
+        if base == -1:
+            return sp.Mul(*(self.generator("sign", base, x) ** c for x, c in counts))
+        if not base.is_Integer or base in (0, 1):
             raise NetUnsupported(f"the power {e}")
-        primes = sp.factorint(int(base))
+        primes, negative = sp.factorint(abs(int(base))), base < 0
+        signs = (self.generator("sign", sp.Integer(-1), x) ** c for x, c in counts if negative)
         value = sp.Mul(
+            *signs,
             *(
                 self.generator("power", sp.Integer(p), x) ** (k * c)
                 for p, k in primes.items()
                 for x, c in counts
-            )
+            ),
         )
-        if len(primes) > 1 or max(primes.values()) > 1:
-            split = " * ".join(f"(({p} : ℂ) ^ {k})" for p, k in primes.items())
+        if negative or len(primes) > 1 or max(primes.values()) > 1:
+            split = " * ".join(
+                [
+                    *(["(-1 : ℂ)"] if negative else []),
+                    *(f"(({p} : ℂ) ^ {k})" for p, k in primes.items()),
+                ]
+            )
             proof = (
                 f"by\n    rw [show ({base} : ℂ) = {split} from by norm_num]\n"
                 "    simp only [mul_pow, ← pow_mul]\n    ring"
             )
             self.state(e, value, proof)
+        return value
+
+    def root(self, e: sp.Expr) -> sp.Expr:
+        """The root of a product as the product of the roots of its factors."""
+        constant, found = sp.factor_list(e.args[0])
+        factors = [
+            sp.Integer(p) for p, k in sp.factorint(int(constant)).items() for _ in range(k)
+        ] + [f for f, k in found for _ in range(k)]
+        if len(factors) < 2:
+            return self.generator("root", e.args[0])
+        texts = [self.out.sc.nat_text(f) for f in factors]
+        product = " * ".join(texts)
+        value = sp.Mul(*(self.generator("root", f) for f in factors))
+        whole = self.out.sc.nat_text(e.args[0])
+        muls = ", ".join(["rt_mul"] * (len(factors) - 1))
+        self.state(
+            e, value, f"by\n    rewrite [show {whole} = {product} from by ring, {muls}]\n    ring"
+        )
+        return value
+
+    def turn(self, e: sp.Expr) -> sp.Expr:
+        """``exp(k pi i n)`` for an integer ``k`` as ``1`` or ``(-1)^n``."""
+        k, x = sp.expand(e.args[0] / (sp.pi * sp.I)).as_coeff_Mul()
+        if not (k.is_Integer and self.counts(x)):
+            raise NetUnsupported(f"the scalar {e}")
+        odd = int(k) % 2
+        value = self.generator("sign", sp.Integer(-1), x) if odd else sp.Integer(1)
+        turns, unit = (int(k) - odd) // 2, "(-1 : ℂ)" if odd else "(1 : ℂ)"
+        angle = f"({'(Real.pi : ℂ) * Complex.I' if odd else '0'})"
+        half = "Complex.exp_pi_mul_I" if odd else "Complex.exp_zero"
+        n = self.out.sc.nat_text(x)
+        self.state(
+            e,
+            value,
+            "by\n"
+            f"    have hb : Complex.exp ({angle} + (({turns} : ℤ) : ℂ) * "
+            f"(2 * (Real.pi : ℂ) * Complex.I)) = {unit} := by\n"
+            f"      rw [Complex.exp_add, Complex.exp_int_mul_two_pi_mul_I, {half}, mul_one]\n"
+            f"    have hp := congrArg (· ^ {n}) hb\n"
+            "    simp only [← Complex.exp_nat_mul, one_pow] at hp\n"
+            "    rw [← hp]\n"
+            "    congr 1\n"
+            "    push_cast\n"
+            "    ring",
+        )
         return value
 
     def state(self, e: sp.Expr, value: sp.Expr, proof: str) -> None:
@@ -310,6 +377,18 @@ class _Facts:
     excluded: dict[str, dict[int, str]] = field(default_factory=dict)
     positive: set[str] = field(default_factory=set)
 
+    def values(self, count: sp.Expr) -> dict[int, str]:
+        """The values a count, or a product of counts, does not take, each with its proof."""
+        if count.is_Symbol:
+            return self.excluded.get(str(count), {})
+        said = [self.excluded.get(str(x), {}).get(0) for x in count.args]
+        if not count.is_Mul or None in said:
+            return {}
+        proof = str(said[0])
+        for s in said[1:]:
+            proof = f"(Nat.mul_ne_zero {proof} {s})"
+        return {0: proof}
+
 
 def _facts(ring: _Ring) -> _Facts:
     """The facts of the hypotheses of ``ring``'s export."""
@@ -366,8 +445,11 @@ def _factor_nonzero(ring: _Ring, f: sp.Expr, tag: str) -> list[str]:
         return bool(base.is_Integer) or str(base) in facts.positive
 
     poly = sp.Poly(f, *sorted(f.free_symbols, key=str))
-    if all(c > 0 for c in poly.coeffs()) and any(
-        all(sure(x) for x, k in zip(poly.gens, m, strict=True) if k) for m in poly.monoms()
+    signed = any(ring.kinds[x][0] == "sign" for x in poly.gens)
+    if (
+        not signed
+        and all(c > 0 for c in poly.coeffs())
+        and any(all(sure(x) for x, k in zip(poly.gens, m, strict=True) if k) for m in poly.monoms())
     ):
         real = text
         for x in poly.gens:
@@ -394,13 +476,70 @@ def _factor_nonzero(ring: _Ring, f: sp.Expr, tag: str) -> list[str]:
             f"{head}fun h => {tag}n (by linear_combination {given})",
         ]
     if len(poly.gens) != 1:
-        raise NetUnsupported(f"no proof that {text} is not 0")
+        return _powers_nonzero(ring, poly, facts, tag, head)
     (x,) = poly.gens
     kind, base, exponent = ring.kinds[x]
     if kind == "power" and not base.is_Integer:
         raise NetUnsupported(f"no proof that {text} is not 0")
     count = base if kind == "size" else exponent
-    return [*_count_nonzero(ring, f, count, facts.excluded.get(str(count), {}), tag, head)]
+    return [*_count_nonzero(ring, f, count, facts.values(count), tag, head)]
+
+
+def _powers_nonzero(ring: _Ring, poly: sp.Poly, facts: _Facts, tag: str, head: str) -> list[str]:
+    """``f ≠ 0`` for a polynomial in ``c^n``, ``c`` composite, or a multiple of ``a^n - b^n``
+    where ``n ≠ 0``."""
+    text = ring.text(poly.as_expr())
+    kinds = [ring.kinds[x] for x in poly.gens]
+    count = kinds[0][2]
+    if any(k != "power" or not b.is_Integer or n != count for k, b, n in kinds):
+        raise NetUnsupported(f"no proof that {text} is not 0")
+    n = ring.out.sc.nat_text(count)
+    excluded = facts.values(count)
+    monoms = [m for m in poly.monoms() if any(m)]
+    step = [math.gcd(*(m[i] for m in monoms)) for i in range(len(kinds))]
+    unit = math.gcd(*step)
+    step = [k // unit for k in step] if unit else step
+    degrees = [m[0] // step[0] if step[0] else 0 for m in poly.monoms()]
+    if all(step) and all(
+        list(m) == [k * s for s in step] for m, k in zip(poly.monoms(), degrees, strict=True)
+    ):
+        base = sp.Mul(*(b**s for (_, b, _), s in zip(kinds, step, strict=True)))
+        x = ring.generator("power", base, count)
+        f = sp.Add(*(c * x**k for c, k in zip(poly.coeffs(), degrees, strict=True)))
+        whole = f"{text} = {ring.text(f)}"
+        split = " * ".join(f"(({b} : ℂ) ^ {s})" for (_, b, _), s in zip(kinds, step, strict=True))
+        return [
+            *_count_nonzero(
+                ring, f, count, excluded, f"{tag}c", f"  have {tag}c : {ring.text(f)} ≠ 0 := "
+            ),
+            f"{head}by",
+            f"    have e : {whole} := by",
+            f"      rw [show ({base} : ℂ) = {split} from by norm_num]",
+            "      simp only [mul_pow, ← pow_mul]",
+            "      ring",
+            f"    rw [e]; exact {tag}c",
+        ]
+    terms = poly.terms()
+    if len(terms) != 2 or terms[0][1] + terms[1][1] != 0 or 0 not in excluded:
+        raise NetUnsupported(f"no proof that {text} is not 0")
+    a, b = (sp.Mul(*(p**k for (_, p, _), k in zip(kinds, m, strict=True))) for m, _ in terms)
+    products = [
+        " * ".join(f"(({p} : ℂ) ^ {k})" for (_, p, _), k in zip(kinds, m, strict=True))
+        for m, _ in terms
+    ]
+    c = ring.out.sc.text(terms[0][1])
+    return [
+        f"{head}by",
+        f"    have e : {text} = {c} * (({a} : ℂ) ^ {n} - ({b} : ℂ) ^ {n}) := by",
+        f"      rw [show ({a} : ℂ) = {products[0]} from by norm_num,",
+        f"        show ({b} : ℂ) = {products[1]} from by norm_num]",
+        "      simp only [mul_pow, ← pow_mul]",
+        "      ring",
+        "    rw [e]",
+        "    refine mul_ne_zero (by norm_num) (sub_ne_zero.2 fun h => ?_)",
+        f"    have hn : {a} ^ {n} = {b} ^ {n} := by exact_mod_cast h",
+        f"    exact absurd (Nat.pow_left_injective {excluded[0]} hn) (by norm_num)",
+    ]
 
 
 def _count_nonzero(
@@ -454,12 +593,22 @@ def _count_nonzero(
 
 
 def _equality(out: _Export, a: sp.Expr, b: sp.Expr, stated: str) -> list[str]:
+    """The Lean lines of :func:`_equality_over`, with roots of products whole, else split."""
+    try:
+        return _equality_over(_Ring(out), a, b, stated)
+    except NetUnsupported:
+        roots = [x.args[0] for e in (a, b) for x in e.atoms(Rt) if x.args[0].is_Add]
+        if not roots:
+            raise
+        return _equality_over(_Ring(out, split=True), a, b, stated)
+
+
+def _equality_over(ring: _Ring, a: sp.Expr, b: sp.Expr, stated: str) -> list[str]:
     """The Lean lines of ``hc : stated``, the scalar models ``a = b``: every inverse a multiple of
     the inverse ``w`` of the least common multiple of the divisors, and the difference a
     combination of ``w`` times it minus 1 and the relations of the roots."""
-    if out.sc.opaques:
+    if ring.out.sc.opaques:
         raise NetUnsupported("a scalar outside the exact model")
-    ring = _Ring(out)
     ring.rational(a), ring.rational(b)
     fractions = list(dict.fromkeys([*ring.fractions(a), *ring.fractions(b)]))
     if fractions:
@@ -500,6 +649,7 @@ def _models(left: Diagram, right: Diagram) -> tuple[_Export, sp.Expr, sp.Expr]:
         part.set_divisors(side.divisors)
         parts.append(part)
     out = _Export(lambda d: "")
+    out.sc.products = True
     out.sym.counts = scalar_counts(*parts)
     for x in {str(x): x for p in parts for x in p.scalar.to_sympy().free_symbols}.values():
         if not (x.is_integer and x.is_nonnegative):

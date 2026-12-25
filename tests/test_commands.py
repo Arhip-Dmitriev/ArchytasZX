@@ -950,13 +950,13 @@ class TestDecisionProofs:
                 "",
             ),
             (
-                "Z(1 -> 1, d)\nscalar exp(I*pi*n)",
-                "Z(1 -> 1, d)\nscalar (-1)^n",
+                "Z(1 -> 1, d)\nscalar (4^n-1)/(2^n+(-1)^n)",
+                "Z(1 -> 1, d)\nscalar 2^n-(-1)^n",
                 " (no Lean proof here that the two scalars are equal)",
             ),
             (
-                "Z(1 -> 1, d)\nscalar (4^(n*d)-1)/(2^(n*d)-1)",
-                "Z(1 -> 1, d)\nscalar 2^(n*d)+1",
+                "Z(1 -> 1, d)\nscalar sqrt(n^2-n)",
+                "Z(1 -> 1, d)\nscalar sqrt(n)*sqrt(n-1)",
                 " (no Lean proof here that the two scalars are equal)",
             ),
         ],

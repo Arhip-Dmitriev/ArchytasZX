@@ -310,6 +310,14 @@ FRACTIONS = [
     ("(d-1)/(sqrt(d)-1)", "sqrt(d)+1", "(h_def0 : "),
     ("(d-2)/(sqrt(d)-sqrt(2))", "sqrt(d)+sqrt(2)", "(h_def0 : "),
     ("(n^2+3*n+2)/(sqrt(n+1)*(n+2))", "sqrt(n+1)", ""),
+    ("(6^n-2^n)/(3^n-1)", "2^n", "(h_n : 0 < n)"),
+    ("sqrt(n^2+n)", "sqrt(n)*sqrt(n+1)", ""),
+    ("(4^(n*d)-1)/(2^(n*d)-1)", "2^(n*d)+1", "(h_def0 : "),
+    ("(6^n-1)/(sqrt(6)^n-1)", "sqrt(6)^n+1", "(h_n : 0 < n)"),
+    ("(36^n-1296)/(6^n-36)", "6^n+36", "(h_def0 : n ≠ 2)"),
+    ("(4^n-9^n)/(2^n-3^n)", "2^n+3^n", "(h_n : 0 < n)"),
+    ("exp(I*pi*n)", "(-1)^n", ""),
+    ("(-6)^n", "exp(I*pi*n)*6^n", ""),
 ]
 
 
@@ -336,10 +344,28 @@ def test_lean_checks_two_forms_of_one_fraction(
     assert ok, message
 
 
-def test_scalars_over_a_power_of_a_product_have_no_lean_proof() -> None:
-    left = parse_diagram(f"{HEAD}scalar (4^(n*d)-1)/(2^(n*d)-1)")
-    assert unproved_scalars(left, parse_diagram(f"{HEAD}scalar 2^(n*d)+1"))
+def test_a_divisor_with_a_sign_has_no_lean_proof() -> None:
+    left = parse_diagram(f"{HEAD}scalar (4^n-1)/(2^n+(-1)^n)")
+    assert unproved_scalars(left, parse_diagram(f"{HEAD}scalar 2^n-(-1)^n"))
     assert not unproved_scalars(left, left)
+
+
+@pytest.mark.parametrize(
+    ("scalar", "other", "equal"),
+    [
+        ("(6^n-2^n)/(3^n-1)", "2^n", True),
+        ("(30^n-10^n)/(3^n-1)", "10^n", True),
+        ("sqrt(n^2+n)", "sqrt(n)*sqrt(n+1)", True),
+        ("sqrt(n^2-n)", "sqrt(n)*sqrt(n-1)", True),
+        ("(6^n-2^n)/(3^n-1)", "2^n+1", False),
+        ("sqrt(n^2+n)", "sqrt(n)*sqrt(n+2)", False),
+    ],
+)
+def test_decide_splits_powers_and_roots(scalar: str, other: str, equal: bool) -> None:
+    decision = decide_equal(
+        parse_diagram(f"{FUSED}scalar {scalar}"), parse_diagram(f"{HEAD}scalar {other}")
+    )
+    assert decision.verdict is (EqualityVerdict.EQUAL if equal else EqualityVerdict.UNEQUAL)
 
 
 ARITY = [

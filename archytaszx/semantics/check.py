@@ -63,7 +63,7 @@ from __future__ import annotations
 import enum
 import functools
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from types import MappingProxyType
@@ -865,7 +865,7 @@ def _vanishes(
         return True
     if not folded.free_symbols:
         return _cyclotomic_zero(folded)
-    if _grouped_zero(folded) or _quotient_zero(folded):
+    if _grouped_zero(folded) or _quotient_zero(folded) or _split_zero(expr):
         return True
     if len(folded.free_symbols) == 1 and not folded.atoms(ModDelta) and _uw_zero(folded):
         return True
@@ -898,6 +898,64 @@ def _quotient_zero(expr: sp.Expr) -> bool:
     """Whether ``expr`` with a sum in a denominator is zero over its common denominator."""
     if not any(p.base.is_Add and p.exp.is_negative for p in expr.atoms(sp.Pow)):
         return False
+    return bool(sp.expand(sp.together(expr).as_numer_denom()[0]) == 0)
+
+
+def _split_root(power: sp.Expr) -> sp.Expr:
+    """``X^(m/2)`` over the factors of the sum ``X`` known to be at least 0, the rest under one
+    root."""
+    base, exponent = power.args
+    if not (base.is_Add and exponent.is_Rational and exponent.q == 2):
+        return power
+    try:
+        constant, factors = sp.factor_list(base)
+    except sp.PolynomialError:
+        return power
+    if not constant.is_Rational:
+        return power
+    out, rest = sp.Pow(abs(constant), exponent), sp.Integer(1 if constant > 0 else -1)
+    for f, k in factors:
+        if f.is_nonnegative:
+            out *= sp.Pow(f, k * exponent)
+        else:
+            rest *= f**k
+    return out * sp.Pow(sp.expand(rest), exponent)
+
+
+def _prime_powers(powers: Iterable[sp.Expr]) -> dict[sp.Expr, sp.Expr]:
+    """Each ``c^e``, ``c > 1`` an integer and ``e`` a symbolic sum, as a monomial in one symbol
+    per prime of ``c`` and term of ``e``."""
+    parts: dict[sp.Expr, list[tuple[int, sp.Expr, sp.Rational]]] = {}
+    orders: dict[tuple[int, sp.Expr], int] = {}
+    for power in powers:
+        base, exponent = power.args
+        if not (base.is_Integer and base > 1 and exponent.free_symbols and exponent.is_real):
+            continue
+        parts[power] = []
+        for term in sp.Add.make_args(sp.expand(exponent)):
+            c, rest = term.as_coeff_Mul(rational=True)
+            for q, k in sp.factorint(int(base)).items():
+                parts[power].append((q, rest, c * k))
+                orders[q, rest] = math.lcm(orders.get((q, rest), 1), int((c * k).q))
+    symbols = {key: sp.Dummy("power", positive=True) for key in orders}
+    return {
+        power: sp.Mul(*(symbols[q, rest] ** (c * orders[q, rest]) for q, rest, c in found))
+        for power, found in parts.items()
+    }
+
+
+def _split_zero(expr: sp.Expr) -> bool:
+    """Whether ``expr`` with its roots split (:func:`_split_root`), its powers of integers over
+    their primes (:func:`_prime_powers`) and its divisibility atoms as symbols is zero over its
+    common denominator; False when nothing splits."""
+    atoms = expr.atoms(ModDelta, ModGcd, ModResidue)
+    expr = expr.xreplace({a: sp.Dummy("atom") for a in atoms})
+    powers = expr.atoms(sp.Pow)
+    roots = {p: q for p in powers if (q := _split_root(p)) != p}
+    composite = any(p.base.is_Integer and p.base > 1 and not sp.isprime(p.base) for p in powers)
+    if not roots and not composite:
+        return False
+    expr = expr.xreplace({**_prime_powers(powers), **roots})
     return bool(sp.expand(sp.together(expr).as_numer_denom()[0]) == 0)
 
 
