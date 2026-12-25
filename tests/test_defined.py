@@ -299,6 +299,17 @@ FRACTIONS = [
     ("(2*n+1)/(4*n^2-1)", "1/(2*n-1)", ""),
     ("1/(n*(n+1))", "1/n-1/(n+1)", "(h_n : 0 < n)"),
     ("(n^2-n)/((n-1)*n)*d/(d+n)", "d/(n+d)", "(h_def0 : n ≠ 1)"),
+    ("(n^3+n^2-2*n-2)/(n^2-2)", "n+1", ""),
+    ("(4^n-1)/(2^n-1)", "2^n+1", "(h_n : 0 < n)"),
+    ("(4^n-10*2^n+16)/((2^n-2)*(2^n-8))", "1", "n ≠ 3"),
+    ("(8^n-27)/(2^n-3)", "4^n+3*2^n+9", ""),
+    ("(1-4^(-n))/(1-2^(-n))", "1+2^(-n)", "(h_n : 0 < n)"),
+    ("(d^(2*n)-1)/(d^n-1)", "d^n+1", "(h_def0 : "),
+    ("(d^n-1)/(d^(n/2)-1)", "d^(n/2)+1", "(h_def0 : "),
+    ("(2^n-1)/(2^(n/2)-1)", "2^(n/2)+1", "(h_n : 0 < n)"),
+    ("(d-1)/(sqrt(d)-1)", "sqrt(d)+1", "(h_def0 : "),
+    ("(d-2)/(sqrt(d)-sqrt(2))", "sqrt(d)+sqrt(2)", "(h_def0 : "),
+    ("(n^2+3*n+2)/(sqrt(n+1)*(n+2))", "sqrt(n+1)", ""),
 ]
 
 
@@ -325,9 +336,9 @@ def test_lean_checks_two_forms_of_one_fraction(
     assert ok, message
 
 
-def test_scalars_equal_only_through_powers_have_no_lean_proof() -> None:
-    left = parse_diagram(f"{HEAD}scalar (4^n-1)/(2^n-1)")
-    assert unproved_scalars(left, parse_diagram(f"{HEAD}scalar 2^n+1"))
+def test_scalars_over_a_power_of_a_product_have_no_lean_proof() -> None:
+    left = parse_diagram(f"{HEAD}scalar (4^(n*d)-1)/(2^(n*d)-1)")
+    assert unproved_scalars(left, parse_diagram(f"{HEAD}scalar 2^(n*d)+1"))
     assert not unproved_scalars(left, left)
 
 

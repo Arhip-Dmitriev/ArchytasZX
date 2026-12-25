@@ -944,7 +944,9 @@ class TestDecisionProofs:
 
         text = "dim d\ncount n\na = Z(1 -> 1, d)\nscalar "
         s = Session()
-        s.names.update(l=parse_dsl(text + "(4^n-1)/(2^n-1)"), r=parse_dsl(text + "2^n+1"))
+        s.names.update(
+            l=parse_dsl(text + "(4^(n*d)-1)/(2^(n*d)-1)"), r=parse_dsl(text + "2^(n*d)+1")
+        )
         ok(s, "load @l")
         proof = next(t for t in texts(ok(s, "decide against @r")) if t.startswith("proof: "))
         assert proof.endswith(
