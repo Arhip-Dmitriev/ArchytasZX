@@ -50,8 +50,11 @@ Port = tuple[int, bool, int]
 Entries = dict[tuple[int, int, int], Laurent]
 """A pair of matrices: side, row and column to entry."""
 
-MAX_ENTRIES = 40_000
-"""The most products of matrix entries that a certificate may ask of the kernel."""
+MAX_WORK = 200_000
+"""The most products of integers that a certificate may ask of the kernel."""
+
+MAX_STEP = 50_000
+"""The most products of integers in one theorem of a certificate."""
 
 _KINDS = {k: k for k in ("Z", "X", "F", "W", "T", "Ti", "B", "S")}
 _NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9]*\Z")
@@ -674,13 +677,6 @@ class _Path:
     vectors: list[list[Entries]]
     tails: list[list[Laurent]]
 
-    def work(self, size: Sequence[int]) -> int:
-        """The products of entries that its check asks for."""
-        rows = sum(map(len, self.vectors))
-        return rows * sum(k**3 + k**2 for k in size) + sum(map(len, self.tails)) * sum(
-            k**2 for k in size
-        )
-
 
 def _monic(m: Matrix, size: int, ring: LaurentRing) -> list[Laurent]:
     """The characteristic polynomial of ``m``, lowest coefficient first."""
@@ -782,14 +778,37 @@ def _closure(
     return rows
 
 
-def _work(rows: Sequence[Sequence[_Rows]], letters: int, size: Sequence[int]) -> int:
-    """The products of entries that the check of ``rows`` asks for."""
-    p, total = len(rows[0]), 0
-    for run in rows:
-        for i, rs in enumerate(run):
-            after = len(run[(i + 1) % p].rows)
-            total += len(rs.rows) * letters * sum(k**3 + after * k**2 for k in size)
-    return total
+def _load(v: Laurent) -> int:
+    """The number of integers that write ``v``."""
+    return sum(1 for vec in v.terms.values() for c in vec if c)
+
+
+def _work(
+    steps: Mapping[tuple[int, int], Any], rows: Sequence[Sequence[_Rows]], path: _Path | None
+) -> tuple[int, int]:
+    """The products of integers that the check of ``rows``, or of ``path``, asks for: all, and the
+    most in one step."""
+    p, whole, most = len(rows[0]), 0, 0
+    loads = [[[sum(map(_load, row.values())) for _p, row in rs.rows] for rs in run] for run in rows]
+    tails = max((_load(c) for tail in path.tails for c in tail), default=0) if path else 0
+    for (run, i), values in steps.items():
+        after, total = (i + 1) % p, 0
+        for pair in values:
+            lines: list[dict[int, int]] = [{}, {}]
+            for m, line in zip(pair, lines, strict=True):
+                for (b, _k), v in m.items():
+                    line[b] = line.get(b, 0) + _load(v)
+            for _piv, row in rows[run][i].rows:
+                total += sum(_load(v) * lines[s].get(b, 0) for (s, _i, b), v in row.items())
+                if path is not None:
+                    total += tails * max(loads[run][after])
+                    continue
+                left, right = _split(row)
+                image = _joint(_product(left, pair[0]), _product(right, pair[1]))
+                for (piv, _row), load in zip(rows[run][after].rows, loads[run][after], strict=True):
+                    total += _load(_apply(piv, image)) * load
+        whole, most = whole + total, max(most, total)
+    return whole, most
 
 
 def _certificate(
@@ -826,26 +845,29 @@ def _certificate(
         one, two = (_block(s, ring, p, q, run, 0, s.b) for s in sides)
         zero = next(iter(one))
         begin.append((one[zero], two[zero]))
-    path = _path(steps, size, ring, begin, p, q, lo) if letters == 1 else None
+    options: list[tuple[tuple[int, int], list[list[_Rows]], _Path | None]] = []
+    failed: NetUnsupported | None = None
     try:
         rows = _closure(steps, begin, p, q, lo)
-        work = _work(rows, letters, size)
-    except NetUnsupported:
-        if path is None:
-            raise
-        rows, work = [], path.work(size)
-    if path is not None and path.work(size) <= work:
-        work = path.work(size)
+        options.append((_work(steps, rows, None), rows, None))
+    except NetUnsupported as exc:
+        failed = exc
+    if letters == 1:
+        path = _path(steps, size, ring, begin, p, q, lo)
         rows = [[_Rows() for _ in range(p)] for _ in range(q)]
         for run, vectors in enumerate(path.vectors):
             for m, vector in enumerate(vectors):
                 rows[run][(lo + m) % p].rows.append(({}, vector))
-    else:
-        path = None
-    if work > MAX_ENTRIES:
-        raise NetUnsupported(
-            f"its certificate asks for {work} products of matrix entries (limit {MAX_ENTRIES})"
-        )
+        options.append((_work(steps, rows, path), rows, path))
+    if not options:
+        assert failed is not None
+        raise failed
+    (work, most), rows, path_used = min(options, key=lambda t: t[0])
+    for value, limit, where in ((work, MAX_WORK, ""), (most, MAX_STEP, " in one step")):
+        if value > limit:
+            raise NetUnsupported(
+                f"its certificate asks for {value} products of integers{where} (limit {limit})"
+            )
     for r in range(p):
         outer = [_matrices(s, False, s.at(p, q, r % q, 0), ring) for s in sides]
         for s in outer[0]:
@@ -860,7 +882,7 @@ def _certificate(
                     raise NetUnsupported("the certificate does not close")
     dens = [v.den for run in rows for rs in run for _p, row in rs.rows for v in row.values()]
     over = [v.den for run in rows for rs in run for piv, _r in rs.rows for v in piv.values()]
-    return _Certificate(math.lcm(1, *dens), math.lcm(1, *over), ks, kg, rows, path)
+    return _Certificate(math.lcm(1, *dens), math.lcm(1, *over), ks, kg, rows, path_used)
 
 
 _HEADER = """import ArchytasZX.BoundedWidth
@@ -1078,4 +1100,4 @@ def _names(symbols: Sequence[str]) -> list[str]:
     return out
 
 
-__all__ = ["MAX_ENTRIES", "export_bounded"]
+__all__ = ["MAX_STEP", "MAX_WORK", "export_bounded"]

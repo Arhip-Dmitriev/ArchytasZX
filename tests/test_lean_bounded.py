@@ -106,8 +106,8 @@ def test_an_unequal_pair_has_no_certificate() -> None:
 
 
 def test_a_large_certificate_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(lean_bounded, "MAX_ENTRIES", 10)
-    with pytest.raises(L.NetUnsupported, match="limit 10"):
+    monkeypatch.setattr(lean_bounded, "MAX_WORK", 5)
+    with pytest.raises(L.NetUnsupported, match="limit 5"):
         source("strip mirrored")
 
 
