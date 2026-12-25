@@ -14,6 +14,27 @@ open ArchytasZX
 def digP (w nb off T l : ℕ) : List ℕ :=
   [(T >>> (w * bif l.blt nb then l else l - off + nb)) % 2 ^ w]
 
+/-- A short number for a variable: twice `y` below `2^20`, else twice `y - 2^20` plus 1. -/
+def fold (y : ℕ) : ℕ := bif y.blt 1048576 then 2 * y else 2 * (y - 1048576) + 1
+
+/-- The path and the other variables of a fragment, folded. -/
+noncomputable def foldF (f : Frag) : Frag :=
+  ⟨f.path.map fold, [((pvars f.phase ++ fvars f.cons).map fold, 0)], [], 1⟩
+
+theorem disj_foldF {a b : Frag} (h : Disj (foldF a) (foldF b)) : Disj a b := by
+  intro y hy
+  obtain ⟨h1, h2, -⟩ := h (fold y) (List.mem_map.2 ⟨y, hy, rfl⟩)
+  have h3 : y ∉ pvars b.phase ++ fvars b.cons := fun hm => h2 (by
+    simp only [foldF, pvars, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    exact List.mem_map.2 ⟨y, hm, rfl⟩)
+  exact ⟨fun hm => h1 (List.mem_map.2 ⟨y, hm, rfl⟩), fun hm => h3 (List.mem_append_left _ hm),
+    fun hm => h3 (List.mem_append_right _ hm)⟩
+
+/-- `disjB_pairwise` with the masks over folded variables. -/
+theorem disjF_pairwise (fs : List Frag) (h : disjB (fs.map foldF) 0 0 = true) :
+    fs.Pairwise fun a b => Disj a b ∧ Disj b a :=
+  (List.pairwise_map.1 (disjB_pairwise _ h)).imp fun h => ⟨disj_foldF h.1, disj_foldF h.2⟩
+
 /-- A Z, X or F node on `2^k`, the labels or fresh digits `ys` and the phase terms `P` of its
 fragment; or a B or S node on `2^k` and `2^ph`, `ys` its whole leg and its two parts. -/
 structure NS where
@@ -63,7 +84,8 @@ def partsOK (dig : ℕ → List ℕ) (s : NS) (ls ps : List ℕ) : Bool :=
     decide ((dig (s.ys.getD 0 0)).length = s.ph + s.k) &&
     decide ((dig (s.ys.getD 1 0)).length = s.k) && decide ((dig (s.ys.getD 2 0)).length = s.ph)
 
-/-- The side conditions of one node, `lm` and `om` the bit masks of the labels and digits. -/
+/-- The side conditions of one node, `lm` and `om` the bit masks of the labels and the folded
+digits. -/
 def ok (M : ℕ) (dig : ℕ → List ℕ) (pt : ℕ → List ℕ) (lm om : ℕ) (s : NS) : Bool :=
   (s.outs ++ s.ins).all (fun l => lm.testBit l) &&
     match s.kind with
@@ -73,7 +95,7 @@ def ok (M : ℕ) (dig : ℕ → List ℕ) (pt : ℕ → List ℕ) (lm om : ℕ) 
         tabEq M (polyTab (anchorD dig s.ys) s.P) (pt s.ph) && decide (anchorD dig s.ys).Nodup &&
         s.P.all (fun t => t.1.all fun x => decide (x ∈ anchorD dig s.ys))
     | .X => s.legsOK M dig && decide (s.ys.length = s.k) && decide s.ys.Nodup &&
-        s.ys.all (fun y => !om.testBit y) && tabEq M (polyTab s.ys s.P) (pt s.ph) &&
+        s.ys.all (fun y => !om.testBit (fold y)) && tabEq M (polyTab s.ys s.P) (pt s.ph) &&
         s.P.all (fun t => t.1.all fun x => decide (x ∈ s.ys))
     | .F => s.legsOK M dig && decide (s.outs = [s.outs.headD 0]) &&
         decide (s.ins = [s.ins.headD 0])
@@ -84,7 +106,7 @@ def ok (M : ℕ) (dig : ℕ → List ℕ) (pt : ℕ → List ℕ) (lm om : ℕ) 
 /-- `ok` at every node. -/
 def allOK (M : ℕ) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ) (pt : ℕ → List ℕ)
     (ss : List NS) : Bool :=
-  ss.all (ok M dig pt (maskOf labs 0) (maskOf (own.map Prod.fst) 0))
+  ss.all (ok M dig pt (maskOf labs 0) (maskOf ((own.map Prod.fst).map fold) 0))
 
 end NS
 
@@ -106,7 +128,7 @@ theorem NS.sound (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig
     (hown : ownOK own labs dig = true) (hσ : ∀ l ∈ labs, σ l < 2 ^ (dig l).length)
     (M : ℕ) (hM : 0 < M) (pt : ℕ → List ℕ) (hd : ∀ k, E.dimv k = 2 ^ k)
     (s : NS) (hph : ∀ v, E.phase s.phi v = (((pt s.phi).getD v 0 : ℕ) : ℝ) / M)
-    (h : s.ok M dig pt (maskOf labs 0) (maskOf (own.map Prod.fst) 0) = true) :
+    (h : s.ok M dig pt (maskOf labs 0) (maskOf ((own.map Prod.fst).map fold) 0) = true) :
     ArchytasZX.val E σ s.node = fval M (s.frag M dig) (dbits own σ) := by
   obtain ⟨kind, outs, ins, k, ph, ys, P⟩ := s
   simp only [NS.ok, Bool.and_eq_true] at h
@@ -128,7 +150,8 @@ theorem NS.sound (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig
     refine List.all_eq_true.2 fun y hy => ?_
     have h6 := List.all_eq_true.1 h3 y hy
     rw [testBit_maskOf] at h6
-    rw [lookup_none (by simpa using h6)]
+    have h7 : fold y ∉ (own.map Prod.fst).map fold := by simpa using h6
+    rw [lookup_none fun hm => h7 (List.mem_map.2 ⟨y, hm, rfl⟩)]
     rfl
   case F =>
     simp only [NS.legsOK, Bool.and_eq_true, decide_eq_true_eq] at h

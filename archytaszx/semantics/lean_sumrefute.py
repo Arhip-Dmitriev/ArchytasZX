@@ -196,7 +196,7 @@ def _side(
     """The side ``tag`` of ``diagram`` over the phase modulus ``m``."""
     batch, raw = lp._batch(_pure_sum(diagram))
     red, steps, path = _reduced(_fixed(raw, ones))
-    net, _ = lp._net_side(diagram, m, phases, LABELS[tag], coefs)
+    net, _ = lp._net_side(diagram, m, phases, LABELS[tag], coefs, share=large)
     net.batch = batch
     rounds = lp._batched(tag, net, m, large)
     pins = [] if net.summed_at_once else net.steps

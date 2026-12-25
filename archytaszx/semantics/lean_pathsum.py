@@ -1956,6 +1956,7 @@ def _net_side(
     amp: Any = None,
     tabs: dict[int, str] | None = None,
     prefer: Mapping[Any, int] | None = None,
+    share: bool = False,
 ) -> tuple[_NetSide, PathSum]:
     """The network of ``diagram`` over digit variables numbered as from_diagram's: boundary port
     i is label i with its boundary digits, a summed wire is label ``label0 + w``, its digit j
@@ -1969,7 +1970,8 @@ def _net_side(
     digits (Z with legs) or its own digits (X, legless Z) and its coefficient index table by
     phase index in ``tabs``; the side then holds every summed digit and fragment path variable
     and keeps its pins and no steps. A node listed in ``prefer`` takes that phase index when
-    its phase vector, coefficient and index table equal the ones already there."""
+    its phase vector, coefficient and index table equal the ones already there. With ``share``,
+    equal phase vectors without weights have one index."""
     from archytaszx.algebra.pathsum import constant
     from archytaszx.diagram.generators import (
         DIM_BINDER,
@@ -2090,6 +2092,7 @@ def _net_side(
     side_atoms: list[list[Any]] = []
     weights: list[sp.Expr] = []
     rows: dict[Any, str] = {}
+    numbered = {v: i for i, v in enumerate(phases, 1) if i not in (coefs or {})}
     k_inv = 0
     common = "E σ ownL labsL digL hown hσ _ rfl"
     own_ys = {**lay["fresh"], **lay.get("zdigits", {})}
@@ -2194,9 +2197,13 @@ def _net_side(
                 and (weighted or want not in (coefs or {}))
             ):
                 ph, shared = want, True
+            elif share and not weighted and vec in numbered:
+                ph = numbered[vec]
             else:
                 phases.append(vec)
                 ph = len(phases)
+                if not weighted:
+                    numbered[vec] = ph
         ts_text = f"({ts if ph else []} : List ℕ)"
         tab = DK if k < TAB_BITS else f"(tableOK_of_tab _ _ _ _ {DK} {DK} {DK})"
         nodes.append(f"⟨{kind}{'W' if weighted else ''}, {os_}, {is_}, {k}, {ph}⟩")
@@ -2686,7 +2693,7 @@ def _listed_lines(tag: str, side: _NetSide, m: int, off: Sequence[int] = ()) -> 
             f"  node := {sound} E {own} {labs} {dig} {own}OK {m} (by norm_num) PT "
             f"(fun _ => rfl) {rest}"
         ),
-        f"  disj := disjB_pairwise _ {DK}",
+        f"  disj := disjF_pairwise _ {DK}",
         f"  dims := dims_tabF E {labs} digT{tag} {dig} {DK} {dig}OK",
         f"  cover := cover_of N{tag} {DK}",
         f"  sub := sub_of N{tag} {labs} {DK}",
@@ -3043,15 +3050,15 @@ def net_body(
                 pivots = None if boolean else order
             except (PathSumUnsupported, _LiftRaises):
                 truths = [None, None]
-    side_l, _ = _net_side(left, m, phases, 1 << 16, coefs, prefer=prefer)
-    side_r, _ = _net_side(right, m, phases, 1 << 17, coefs)
+    large = cong is not None and len(left.nodes) + len(right.nodes) >= CONG_NODES
+    side_l, _ = _net_side(left, m, phases, 1 << 16, coefs, prefer=prefer, share=large)
+    side_r, _ = _net_side(right, m, phases, 1 << 17, coefs, share=large)
     side_l.truth, side_r.truth = truths
     if [side_l.k_of[i] for i in range(side_l.boundary)] != [
         side_r.k_of[i] for i in range(side_r.boundary)
     ]:
         raise PathSumUnsupported("the boundary ports carry different dimensions")
     side_l.batch, side_r.batch = batch_l, batch_r
-    large = cong is not None and len(left.nodes) + len(right.nodes) >= CONG_NODES
     tab_l, d_l, pin_l = _batched("L", side_l, m, large)
     tab_r, d_r, pin_r = _batched("R", side_r, m, large)
     for side, raw, steps in ((side_l, raw_l, steps_l), (side_r, raw_r, steps_r)):
@@ -3155,7 +3162,7 @@ def net_body(
     )
 
 
-CONG_NODES = 400
+CONG_NODES = 100
 """The least nodes of a pair compared by congruences for its proof to list them (`NS`)."""
 
 

@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from fractions import Fraction
 from typing import Any
@@ -215,6 +216,11 @@ def test_a_large_congruence_proof_lists_its_nodes(
     assert text.count("NS.node") == 2 and "⟨.B, " in text and "⟨.S, " in text
     assert text.count("theorem ndL") == 0 and text.count("theorem ndR") == 2 * ruled
     assert text.count("nodes_sound_off") == 2 * ruled
+    assert text.count("disjF_pairwise") == 2
+    rows = re.findall(
+        r"\[[^\[\]]*\]", text.split("def PTs : List (List ℕ) := [", 1)[1].split("\n", 1)[0]
+    )
+    assert len(rows) - 1 == len(set(rows[1:])) > 1
     assert K.diagram_level(text)
 
 
