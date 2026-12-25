@@ -16,6 +16,7 @@ those sizes, and the general form has its own line."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -257,7 +258,7 @@ def test_an_unknown_general_form_is_tried_at_the_written_sizes(
     monkeypatch.setattr(decide_module, "_decide_equal", open_general)
     _session, text = compared(FOURIER2.format(2), "a = Z(1 -> 1, 2)")
     assert text.startswith("decide: equal as written (d = 2) by")
-    assert text.splitlines()[-1] == "general form: not decided for every d"
+    assert text.splitlines()[-1] == "general form: not decided for every d (left open)"
     _session, text = compared(FOURIER2.format(3), "a = Z(1 -> 1, 3)")
     assert text.startswith("decide: unequal as written (d = 3) by")
 
@@ -309,3 +310,106 @@ def test_mixed_diagrams_at_written_sizes(left: str, right: str, command: str, he
     assert text.startswith(head)
     out = format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
     assert "theorem main" in out
+
+
+NODE = "{0}a = Z(1 -> 1, 3){1}; scalar {2}"
+
+
+def scalar_pair(names: str, left: str, right: str) -> tuple[str, str]:
+    """A Z node with the scalar ``left`` after ``names``, and one with the scalar ``right``."""
+    return NODE.format(names, "", left), NODE.format("", "", right)
+
+
+@pytest.mark.parametrize(
+    ("names", "left", "right", "other"),
+    [
+        ("count n = 5; ", "n", "5", "4"),
+        ("count n = 5; ", "2^n", "32", "31"),
+        ("count n = 4; ", "1/sqrt(n)", "1/2", "1/3"),
+        ("count n = 4; ", "exp(2*pi*I/n)", "I", "-I"),
+        ("count n = 0; ", "n", "0", "1"),
+        ("count n = 0; ", "2^n", "1", "2"),
+        ("count n = 5; count m = 2; ", "n*m", "10", "11"),
+        ("dim q = 5; ", "q", "5", "4"),
+    ],
+)
+def test_a_size_only_in_a_scalar(names: str, left: str, right: str, other: str) -> None:
+    for command in ("decide", "prove", "prove exhaustive"):
+        _session, text = compared(*scalar_pair(names, left, right), command)
+        assert re.match(r"\w+: (equal|proved) as written", text), text
+        _session, text = compared(*scalar_pair(names, left, other), command)
+        assert re.match(r"\w+: (unequal|refuted) as written", text), text
+    for function, equal in ((decide_equal, right), (decide_equal, other)):
+        pair = [parse_diagram(t) for t in scalar_pair(names, left, equal)]
+        found = function(pair[0], pair[1])
+        assert found.claims_equal is (equal == right) and found.claims_unequal is (equal != right)
+    pair = [parse_diagram(t) for t in scalar_pair(names, left, right)]
+    assert prove(pair[0], pair[1]).proved and prove_exhaustive(pair[0], pair[1]).proved
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "verdict"),
+    [
+        ("count n = 3; a = Z(1 -> 1, 3) phase{k: k*n/3}", "a = Z(1 -> 1, 3)", "equal"),
+        ("count n = 4; a = Z(1 -> 1, 3) phase{k: k*n/3}", "a = Z(1 -> 1, 3)", "unequal"),
+        ("count n = 3; a = Z(1 -> 1, 3) phase{k: k*n/3}", "a = Z(1 -> 1, 3) phase{k: k}", "equal"),
+        ("count n = 0; a = Z(1 -> 1, 3) phase{k: k*n/3}", "a = Z(1 -> 1, 3)", "equal"),
+        (
+            "count n = 3; a = Z(1 -> 1, 3) weight{1: n/6, 2: 1/3}",
+            "a = Z(1 -> 1, 3) weight{1: 1/2, 2: 1/3}",
+            "equal",
+        ),
+        (
+            "count m = 3; count n = 5; a = Z(0 -> 1, 2); box p x m ports a.out0; scalar n*m",
+            "count m = 3; a = Z(0 -> 1, 2); box p x m ports a.out0; scalar 15",
+            "equal",
+        ),
+    ],
+)
+def test_a_count_in_a_phase_or_beside_a_repeat(left: str, right: str, verdict: str) -> None:
+    _session, text = compared(left, right)
+    assert text.startswith(f"decide: {verdict} as written")
+
+
+@pytest.mark.parametrize("names", ["count n = 5; ", "dim n = 5; "])
+@pytest.mark.parametrize("tail", [" for n >= 2", " for n != 2"])
+def test_a_whole_number_symbol_takes_no_fractions(names: str, tail: str) -> None:
+    left, right = (NODE.format(names, "", s) for s in ("exp(pi*I*n^2)", "exp(pi*I*n)"))
+    _session, text = compared(left, right, tail=tail)
+    assert "unequal" not in text and "not equal" not in text
+    _session, text = compared(NODE.format(names, "", "n"), NODE.format(names, "", "n+1"), tail=tail)
+    assert text.startswith("decide: unequal")
+    assert not re.search(r"n = \d+/\d+", text)
+
+
+def test_a_dimension_clause_reaches_a_scalar() -> None:
+    loop = "a = Z(1 -> 1, q); wire a.out0 -- a.in0"
+    _session, text = compared(loop, "scalar q", tail=" for q = 5")
+    assert text.startswith("decide: equal for q = 5")
+
+
+@pytest.mark.parametrize(("left", "right"), [("x", "1/3"), ("3^x", "3^(1/3)")])
+def test_a_clause_value_of_a_real_symbol(left: str, right: str) -> None:
+    _session, text = compared(*scalar_pair("", left, right), tail=" for x = 1/3")
+    assert text.startswith("decide: equal for x = 1/3")
+    _session, text = compared(*scalar_pair("", left, "7"), tail=" for x = 1/3")
+    assert text.startswith("decide: unequal")
+
+
+def test_every_open_answer_has_its_reason() -> None:
+    _session, text = compared(*scalar_pair("count n = 0; ", "1/n", "1"))
+    assert text.splitlines()[-1] == (
+        "as written (d = 3, n = 0): not decided (a scalar or phase is undefined at these sizes)"
+    )
+    left, right = (NODE.format("count n = 5; ", "", s) for s in ("exp(pi*I*n^2)", "exp(pi*I*n)"))
+    for command, tail in (("decide", ""), ("decide", " for n >= 2"), ("prove", "")):
+        _session, text = compared(left, right, command, tail)
+        for line in text.splitlines():
+            assert "not decided" not in line or re.search(r"not decided[^(]*\(.+\)$", line), line
+
+
+@pytest.mark.parametrize(("rule", "other"), [("1*k", ""), ("2*k", " phase{k: k}")])
+def test_a_phase_rule_of_whole_turns(rule: str, other: str) -> None:
+    left = f"dim d; a = Z(1 -> 1, d) phase{{k: {rule}}}"
+    _session, text = compared(left, f"dim d; a = Z(1 -> 1, d){other}")
+    assert text.startswith("decide: equal by")

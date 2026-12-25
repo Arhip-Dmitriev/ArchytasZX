@@ -225,6 +225,26 @@ def _attempts(
 # -- one pair -------------------------------------------------------------------------------
 
 
+def _at_values(
+    left: Diagram, right: Diagram, clauses: Sequence[Clause]
+) -> tuple[Diagram, Diagram, Sequence[Clause]]:
+    """The sides with each non-integer symbol of a ``= v`` clause substituted, and the other
+    clauses."""
+    from archytaszx.semantics.decide import _symbol_table
+    from archytaszx.semantics.restrict import EQ, Restriction, subst_one
+
+    table = _symbol_table(left, right)
+    fixed = tuple(
+        c
+        for c in clauses
+        if c.form == EQ and c.kind and not any(s.is_integer for s in table.get(c.symbol, ()))
+    )
+    if not fixed:
+        return left, right, clauses
+    at = Restriction(fixed)
+    return subst_one(left, at), subst_one(right, at), [c for c in clauses if c not in fixed]
+
+
 def _check_pair(
     what: str,
     left: Diagram,
@@ -237,6 +257,7 @@ def _check_pair(
 ) -> tuple[ValueCheck, int]:
     """The check of ``left = right`` at up to :data:`_POINTS` points where ``equations`` vanish,
     with at most ``work`` units, and the units used."""
+    left, right, clauses = _at_values(left, right, clauses)
     try:
         choices, dims = _choices(left, right, clauses, floors or {})
     except _NoValues as exc:

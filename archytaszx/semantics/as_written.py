@@ -24,6 +24,7 @@ those sizes when its answer for the general forms does not settle them, by the r
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Generic, TypeVar
@@ -219,6 +220,14 @@ class Answer(Generic[T]):
 Again = Callable[[Diagram, Diagram, Restriction | None, Written, str | None], T]
 
 
+def _why(exc: Exception) -> str:
+    """The message of ``exc`` on one line, in words for a value that is not a number."""
+    text = " ".join(str(exc).split())
+    if re.search(r"\b(zoo|nan)\b", text):
+        return "a scalar or phase is undefined at these sizes"
+    return text
+
+
 def answer(
     left: Diagram,
     right: Diagram,
@@ -243,7 +252,10 @@ def answer(
     ):
         return None
     small = sum(_load(left, right, sizes)) <= INTERFACE_LIMIT
-    apart = interface_reason(*at_written(left, right, sizes)) if small else None
+    try:
+        apart = interface_reason(*at_written(left, right, sizes)) if small else None
+    except errors as exc:
+        return Answer(sizes, sizes, None, None, None, _why(exc))
     if not sizes.differing and equal is False and point is None and apart is not None:
         return None
     kept = tuple(c for c in clauses if c.symbol not in sizes.differing)
@@ -256,7 +268,7 @@ def answer(
                 *at_differing(left, right, sizes), None if clause.empty else clause, at, apart
             )
         except errors as exc:
-            found = Answer(sizes, at, None, None, apart, " ".join(str(exc).split()))
+            found = Answer(sizes, at, None, None, apart, _why(exc))
             continue
         said, where = claim(result)
         if said is False and at is not sizes and not sizes.holds_at({**at.shared, **(where or {})}):

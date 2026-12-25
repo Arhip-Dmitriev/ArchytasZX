@@ -693,17 +693,20 @@ class PhaseVector:
         return self._free
 
     def sympy_symbols(self) -> frozenset[sp.Symbol]:
-        """The sympy symbols of the dimension, of ``entries()`` and of ``rule`` at index 1
-        (cached)."""
+        """The sympy symbols of the dimension, of ``entries()``, of ``rule`` at index 1 and of
+        the weights (cached)."""
         if self._syms is None:
             exprs = [self._dim.to_sympy()]
             exprs.extend(p.to_sympy_turns() for p in self.entries().values())
             if self.rule is not None:
-                exprs.append(self.rule.to_sympy_turns().xreplace({INDEX: 1}))
+                exprs.append(self.rule.to_sympy_turns().xreplace({INDEX: sp.Integer(1)}))
+            exprs.extend(w.to_sympy() for w in self._weights.values())
+            if self._weight_rule is not None:
+                exprs.append(self._weight_rule.to_sympy())
             found: set[sp.Symbol] = set()
             for expr in set(exprs):
                 found |= expr.free_symbols
-            self._syms = frozenset(found)
+            self._syms = frozenset(found - {INDEX})
         return self._syms
 
     def _free_symbols(self) -> frozenset[str]:

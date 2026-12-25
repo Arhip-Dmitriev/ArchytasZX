@@ -796,6 +796,11 @@ def _check_parameter_environment(
     for name, value in sorted(diagram.parameters.items()):
         by_role = roles.get(name)
         if not by_role:
+            if any(
+                n.phase is not None and n.phase.is_weighted and name in n.phase.free_symbols
+                for n in diagram.nodes.values()
+            ):
+                continue
             issues.append(
                 ValidationIssue(
                     kind=IssueKind.PARAMETER_UNKNOWN_SYMBOL,

@@ -201,6 +201,8 @@ class Clause:
 
     def contains(self, value: object) -> bool:
         """Whether ``value`` lies in the clause's set of values."""
+        if self.form == EQ:
+            return _as_fraction(value) == Fraction(self.c)
         if self.domain is not None:
             return self.domain.contains(value)
         if isinstance(value, bool) or not isinstance(value, int):
@@ -208,8 +210,6 @@ class Clause:
                 value = int(sp.Integer(value))
             except (TypeError, ValueError, sp.SympifyError):
                 return False
-        if self.form == EQ:
-            return value == self.c
         if self.form == GE and self.kind == DIMENSION:
             return value >= self.c
         return value >= self.c and (value - self.c) % self.a == 0
@@ -387,6 +387,17 @@ def _fresh(stem: str, avoid: set[str]) -> str:
     return name
 
 
+def _least_whole(*diagrams: Diagram) -> dict[str, int]:
+    """The symbols declared nonnegative integers with the least value of each, 0 or 1."""
+    from archytaszx.semantics.decide import _symbol_table
+
+    return {
+        name: int(any(s.is_positive for s in symbols))
+        for name, symbols in _symbol_table(*diagrams).items()
+        if all(s.is_integer and s.is_nonnegative for s in symbols)
+    }
+
+
 def _phase_scalar_symbols(*diagrams: Diagram) -> tuple[frozenset[str], frozenset[str]]:
     """The free symbols of every phase vector and of every scalar of ``diagrams``."""
     phases: set[str] = set()
@@ -426,6 +437,9 @@ def validate(restriction: Restriction, left: Diagram, right: Diagram) -> Restric
     dims_r, mults_r, _ = _free_symbols(right)
     mults = mults_l | mults_r
     dims = (dims_l | dims_r) - mults
+    whole = {s: v for s, v in _least_whole(left, right).items() if s not in mults | dims}
+    mults |= {name for name, least in whole.items() if least == 0}
+    dims |= {name for name, least in whole.items() if least == 1}
     phase_syms, scalar_syms = _phase_scalar_symbols(left, right)
     exps = scalar_syms - mults - dims
     phases = phase_syms - mults - dims - exps
@@ -1184,8 +1198,7 @@ def apply_clause(diagram: Diagram, clause: Clause) -> Diagram:
     if clause.kind in (PHASE, EXPONENT):
         return _apply_real(diagram, clause)
     if clause.kind == DIMENSION:
-        dims, _mults, _others = _free_symbols(diagram)
-        if clause.symbol not in dims:
+        if clause.symbol not in _all_symbols(diagram):
             return _drop_parameter(diagram.copy(), clause.symbol)
         return _drop_parameter(diagram.substitute({clause.symbol: clause.c}), clause.symbol)
     working = _drop_parameter(diagram.copy(), clause.symbol)

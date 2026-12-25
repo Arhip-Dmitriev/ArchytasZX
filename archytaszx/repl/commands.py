@@ -1063,7 +1063,7 @@ def _general_line(
     over = _for_text(restriction) or f" for every {names}"
     equal, point, how = _claim(general)
     if equal is None:
-        return Text(f"general form: not decided{over}")
+        return Text(f"general form: not decided{over}" + (f" ({_one_line(how)})" if how else ""))
     if equal and isinstance(general.detail, _Pair) and general.detail.title == "check":
         return Text(f"general form: {how}")
     if equal:
@@ -1122,7 +1122,8 @@ def _as_written(
         said_at = (
             f"at {sizes.text()}: equal" if holds else f"as written ({sizes.text()}): not decided"
         )
-        tail = Text(said_at + (f" ({failed})" if failed else ""))
+        why = failed or ("" if holds or one is None else _claim(one)[2])
+        tail = Text(said_at + (f" ({_one_line(why)})" if why else ""))
         if equal is None:
             return replace(general, blocks=(*general.blocks, tail))
         detail = one.detail if one is not None and not holds else general.detail
