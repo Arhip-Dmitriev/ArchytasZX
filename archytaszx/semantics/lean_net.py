@@ -676,6 +676,7 @@ class _Export:
         self.shadow: dict[str, int] = {}
         self.shadow_pairs: list[tuple[int, int]] = []
         self.mults: set[str] = set()
+        self.from_zero: set[str] = set()
         self.sp_binders = self.sp_args = ""
         self.sp_hyps = self.sp_hyp_args = ""
         self.scalar_defs: list[str] = []
@@ -3748,13 +3749,20 @@ class _Export:
         if isinstance(step, RewriteStep):
             self.scalar(step.scalar_introduced)
 
+    def positive(self, params: Sequence[tuple[str, str]]) -> list[str]:
+        """The ``(name, type)`` that the theorems assume positive, all but `from_zero`."""
+        free = {self.sym.params[raw][0] for raw in self.from_zero & self.sym.params.keys()}
+        return [
+            n for n, ty in params if ty == "ℕ" and not n.startswith("table_") and n not in free
+        ]
+
     def set_params(self) -> None:
         params = [
             (n, ty)
             for raw, (n, ty) in self.sym.params.items()
             if raw != "k_lean_index" and raw not in self.mults
         ]
-        nats = [n for n, ty in params if ty == "ℕ" and not n.startswith("table_")]
+        nats = self.positive(params)
         self.binders = " ".join(f"({n} : {ty})" for n, ty in params)
         self.args = " ".join(n for n, _ in params)
         self.hyps = " ".join(f"(h_{n} : 0 < {n})" for n in nats)
@@ -3822,7 +3830,7 @@ class _Export:
         if self.alg_cert is not None:
             tables = self.field_tables() + tables
         if self.family:
-            nats = [n for n, ty in params if ty == "ℕ" and not n.startswith("table_")]
+            nats = self.positive(params)
             hyps = " ".join(f"(h_{n} : 0 < {n})" for n in nats)
             tables.insert(
                 tables.index(delta) + 1,

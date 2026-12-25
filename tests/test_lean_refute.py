@@ -695,3 +695,42 @@ def test_coefficients_are_those_of_each_label() -> None:
     for l in (0, 1, 2):
         c, rest = lin(e, l)
         assert coeffs.get(l, 0) == c and (l in held) == (l in vars_(rest))
+
+
+ZERO = [
+    ("scalar 0^n", "scalar 0"),
+    ("scalar 0^n*3^(1/2)", "scalar 0"),
+    ("scalar 1+0^n", "scalar 1"),
+    ("repeat m: a\nscalar 0^n", "repeat m: a\nscalar 0"),
+]
+
+
+def _at_zero(left: str, right: str) -> str:
+    """The refutation at ``n = 0`` of a spider under the two endings."""
+    counts = "count m, n" if "repeat" in left else "count n"
+    pair = [parse_diagram(f"dim d\n{counts}\na = Z(1 -> 1, d)\n{t}") for t in (left, right)]
+    point = decide_equal(pair[0], pair[1]).counterexample
+    assert point is not None and point["n"] == 0
+    return export_refutation(pair[0], pair[1], point)
+
+
+@pytest.mark.parametrize(("left", "right"), ZERO)
+def test_a_refutation_at_zero_does_not_assume_the_count_positive(left: str, right: str) -> None:
+    source = _at_zero(left, right)
+    assert "(n : ℕ)" in source and "(h_d : 0 < d)" in source
+    assert "0 < n" not in source
+
+
+def test_a_refutation_at_a_positive_count_keeps_its_assumption() -> None:
+    left, right = (
+        parse_diagram(f"dim d\ncount n\na = Z(1 -> 1, d)\nscalar {t}") for t in ("2^n", "1")
+    )
+    assert "(h_n : 0 < n)" in export_refutation(left, right, {"d": 2, "n": 1})
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize(("left", "right"), ZERO)
+def test_lean_checks_a_refutation_at_zero(left: str, right: str, tmp_path: Path) -> None:
+    ok, message = L.check(_at_zero(left, right), str(tmp_path / "zero.lean"))
+    assert ok, message

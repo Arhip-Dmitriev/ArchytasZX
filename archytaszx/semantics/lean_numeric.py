@@ -113,7 +113,7 @@ class _NumRefuter(_Refuter):
         self.opq = {sym: expr for sym, expr in self.out.sc.opaques.values()}
         for sym in self.opq:
             self.out.sym.params.pop(str(sym), None)
-        self.out.set_params()
+        self.set_params()
         self.lines: list[str] = []
         self.count = 0
         mpmath.mp.dps = 60
@@ -731,7 +731,7 @@ class _NumRefuter(_Refuter):
         ]
         args = [self.value_text(raw, ty) for raw, _, ty in params]
         args += [self.value_text(raw, "ℕ") for raw, _ in bare]
-        args += ["(by norm_num)" for _, _, ty in params if ty == "ℕ"]
+        args += self.positive_args(params)
         env = self.instantiate(out.env)
         M = self.M
         gs = self.gs_text()

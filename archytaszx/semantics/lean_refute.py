@@ -1122,7 +1122,16 @@ class _Refuter:
             self.loose = self.take_opaques()
         elif self.out.sc.opaques and not opaque:
             raise NetUnsupported("a diagram scalar has no exact Lean form")
+        self.set_params()
+
+    def set_params(self) -> None:
+        """The export's binders, without ``0 < n`` for a parameter that is 0 at the point."""
+        self.out.from_zero = {raw for raw, v in self.point.items() if v == 0}
         self.out.set_params()
+
+    def positive_args(self, params: Sequence[tuple[str, str, str]]) -> list[str]:
+        """Proofs that the ``(raw, name, type)`` assumed positive are."""
+        return ["(by norm_num)"] * len(self.out.positive([(n, ty) for _, n, ty in params]))
 
     # values at the point
 
@@ -3313,7 +3322,7 @@ class _Refuter:
         ]
         args = [self.value_text(raw, ty) for raw, _, ty in params]
         args += [self.value_text(raw, "ℕ") for raw, _ in bare]
-        args += ["(by norm_num)" for _, _, ty in params if ty == "ℕ"]
+        args += self.positive_args(params)
         env = _paren(self.instantiate(out.env))
         binders = _join(out.binders, out.hyps)
         M, p, w = self.M, self.p, self.w
@@ -4190,7 +4199,7 @@ class _Refuter:
         if any(b for b in self.out.mult_bare):
             raise NetUnsupported("an interface refutation of a family")
         args = [self.value_text(raw, ty) for raw, _n, ty in params]
-        args += ["(by norm_num)"] * sum(ty == "ℕ" for _r, _n, ty in params)
+        args += self.positive_args(params)
         return " ".join(args)
 
     def arity_diagrams(self, name: str) -> None:
@@ -4223,14 +4232,14 @@ class _Refuter:
     def zero_args(self) -> str:
         """Arguments instantiating every binder at 1."""
         params = [
-            (n, ty)
+            (raw, n, ty)
             for raw, (n, ty) in self.out.sym.params.items()
             if raw != "k_lean_index" and raw not in self.out.mults
         ]
         bare = [n for n, b in zip(self.out.mult_names, self.out.mult_bare, strict=True) if b]
-        args = ["1" if ty == "ℕ" else f"(0 : {ty})" for _, ty in params]
+        args = ["1" if ty == "ℕ" else f"(0 : {ty})" for _, _, ty in params]
         args += ["0"] * len(bare)
-        args += ["(by norm_num)"] * sum(ty == "ℕ" for _, ty in params)
+        args += self.positive_args(params)
         return " ".join(args)
 
     def phase_proof(self, ph: int, j: int, unfold: str) -> str:
