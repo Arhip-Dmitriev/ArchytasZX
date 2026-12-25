@@ -11,5 +11,6 @@ kernel: theorem (1/sqrt(d)) sum_{k10,q0=0}^{d-1} sum_{q3[i0],q4[i0]=0, i0=1..m}^
   17 inferences (1 subst); rules: fourier_state_color_change_swapped, spider_fusion, identity_removal
 kernel: theorem (1/sqrt(d)) sum_{k10,q0=0}^{d-1} sum_{q3[i0],q4[i0]=0, i0=1..m}^{d-1} sum_{q5,q6,q8,q9,j0o0=0}^{d-1} sum_{j3i1[i0],j3o0[i0]=0, i0=1..m}^{d-1} sum_{j5i1,j5o0,j8i1,j8o0=0}^{d-1} d^{-1/2} w_{d}^{q0 (j0o0)} d^{-1/2} w_{d}^{k10 j0o0} prod_{i0=1}^{m}( d^{-3/2} w_{d}^{q3[i0] (j3o0[i0] - k10 - j3i1[i0])} d^{-1/2} w_{d}^{q4[i0] (j3i1[i0])} ) d^{-3/2} w_{d}^{q5 (j5o0 - k10 - j5i1)} d^{-1/2} w_{d}^{q6 (j5i1)} d^{-3/2} w_{d}^{q8 (j8o0 - k10 - j8i1)} d^{-1/2} w_{d}^{q9 (j8i1)} |k10> (x)_{i0=1}^{m}( |j3o0[i0]> ) |j8o0, j5o0> = (1/sqrt(d)) sum_{k=0}^{d-1} |k> |k>^{m} |k, k> for all n >= 2 (n = m + 2)
   17 inferences (1 subst); rules: fourier_state_color_change_swapped, spider_fusion, identity_removal
+lean: the diagram texts were not read by Lean: the texts give d no value
 lean: tensor-network semantics, every step proved
 lean: wrote ghz_ge2.lean

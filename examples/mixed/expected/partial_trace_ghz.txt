@@ -10,6 +10,7 @@ emitted certificate: proof, 1 step
 lean: the doubled diagrams' equality, which is the CPMs' (docs/manual, Mixed States)
 kernel: (1/d) sum_{k0,k1=0}^{d-1} [k0 = k1] |k0, k1> = (1/d) sum_{k=0}^{d-1} |k, k> for every dimension and phase, by the normal form of symbolic sums
   the equality of both sides as channels (of their doubled diagrams), a global phase left out
+lean: the diagram texts were not read by Lean: the texts give d no value
 lean: tensor-network semantics, the normal form computed by the Lean kernel
 lean: wrote partial_trace_bell.lean
 loaded dsl input

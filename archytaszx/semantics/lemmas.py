@@ -14,7 +14,7 @@
 """A library of stated lemmas: named identities between two diagrams over one symbol.
 
 Each lemma is proved once, with the symbol formal, by its own prover or by
-:func:`~archytaszx.semantics.decide.decide_equal` with no oracle sample, and kept with its
+:func:`~archytaszx.semantics.decide.decide_general` with no oracle sample, and kept with its
 kernel theorem (:func:`proved`). An instance at a value of the symbol (:func:`instance`) is a
 kernel theorem by symbolic contraction of the instantiated sides; :func:`rewrite` finds an
 instance's left side inside a larger diagram through cut wires and replaces it by the right
@@ -784,10 +784,10 @@ _PROVED: dict[str, object] = {}
 
 def proved(entry: Lemma) -> object:
     """The kernel theorem of ``entry`` with its symbol formal, proved on first use by its
-    ``prove``, else by :func:`~archytaszx.semantics.decide.decide_equal` with no oracle
+    ``prove``, else by :func:`~archytaszx.semantics.decide.decide_general` with no oracle
     sample."""
     from archytaszx.semantics import kernel
-    from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+    from archytaszx.semantics.decide import EqualityVerdict, decide_general
 
     if entry.name in _PROVING:
         raise LemmaError(f"lemma {entry.name} is being proved")
@@ -798,7 +798,7 @@ def proved(entry: Lemma) -> object:
             if entry.prove is not None:
                 _PROVED[entry.name] = entry.prove(left, right, entry.symbol)
             else:
-                decision = decide_equal(left, right, samples=[], value_check=False)
+                decision = decide_general(left, right, samples=[], value_check=False)
                 if decision.verdict is not EqualityVerdict.EQUAL:
                     raise LemmaError(f"lemma {entry.name} is not proved: {decision.verdict.value}")
                 _PROVED[entry.name] = kernel.from_decision(decision, left, right)
@@ -862,7 +862,7 @@ def instance(entry: Lemma, value: sp.Expr) -> object:
     :func:`~archytaszx.semantics.kernel.instance` of its proved theorem, else by a decision with
     no oracle sample; at ``value = s - c`` it holds for ``s >= c``."""
     from archytaszx.semantics import kernel
-    from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+    from archytaszx.semantics.decide import EqualityVerdict, decide_general
 
     theorem = proved(entry)
     left, right = sides(entry, value)
@@ -885,7 +885,7 @@ def instance(entry: Lemma, value: sp.Expr) -> object:
         )
         if renamed is not None:
             return renamed
-        decision = decide_equal(left, right, samples=[], value_check=False)
+        decision = decide_general(left, right, samples=[], value_check=False)
         if decision.verdict is not EqualityVerdict.EQUAL:
             raise LemmaError(f"lemma {entry.name} at {value}: {exc}") from exc
         try:
@@ -1585,7 +1585,7 @@ def induct_by_copies(left: Diagram, right: Diagram, index: str) -> Theorem:
     from archytaszx.diagram.bangbox import BangBoxError
     from archytaszx.diagram.validate import ValidateError
     from archytaszx.semantics import kernel
-    from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+    from archytaszx.semantics.decide import EqualityVerdict, decide_general
     from archytaszx.semantics.induction import (
         InductionError,
         _fresh_step_symbol,
@@ -1644,7 +1644,7 @@ def induct_by_copies(left: Diagram, right: Diagram, index: str) -> Theorem:
             step = kernel.trans(kernel.iso(replaced, moved.rhs), kernel.symm(moved))
             if base is None:
                 at_left, at_right = induction_base(left, index), induction_base(right, index)
-                decision = decide_equal(at_left, at_right, samples=[], value_check=False)
+                decision = decide_general(at_left, at_right, samples=[], value_check=False)
                 if decision.verdict is not EqualityVerdict.EQUAL:
                     raise LemmaError(f"base: {decision.verdict.value}")
                 base = kernel.from_decision(decision, at_left, at_right)

@@ -21,5 +21,6 @@ kernel: theorem sum_{k0,j1o0,j2o0=0}^{5-1} w{1: 1/2, 2: 1/3}(k0) 5^{-1/2} w_{5}^
   6 inferences; rules: zxw_d1
 kernel: theorem sum_{k0,j1o0,j2o0=0}^{5-1} w{1: 1/2, 2: 1/3}(k0) 5^{-1/2} w_{5}^{j1o0 k0} 5^{-1/2} w_{5}^{j2o0 j1o0} |j2o0><k0| = sum_{k2,j0i0,j0o0=0}^{5-1} 5^{-1/2} w_{5}^{j0o0 j0i0} 5^{-1/2} w_{5}^{k2 j0o0} w{3: 1/3, 4: 1/2}(k2) |k2><j0i0| at d = 5
   6 inferences; rules: zxw_d1
+lean: the diagram texts were not read by Lean: the Lean reader does not read > in an expression
 lean: tensor-network semantics, every step proved
 lean: wrote fourier_d5.lean

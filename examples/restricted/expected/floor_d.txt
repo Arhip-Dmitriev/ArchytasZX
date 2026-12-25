@@ -17,5 +17,6 @@ kernel: Z_{0->0}(k: k/d) = sum_{k=0}^{d-1} e^{2 pi i ((k/d))} = 0 for d >= 2, by
   assumes 2 <= d
 kernel: Z_{0->0}(k: k/d) = sum_{k=0}^{d-1} e^{2 pi i ((k/d))} = 0 for d >= 2, by the normal form of symbolic sums
   assumes 2 <= d
+lean: the diagram texts were not read by Lean: the texts give d no value
 lean: tensor-network semantics, the normal form computed by the Lean kernel
 lean: wrote floor_d.lean

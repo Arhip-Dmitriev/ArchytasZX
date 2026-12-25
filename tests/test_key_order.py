@@ -11,18 +11,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""F229: the leg order of ``expandK`` (``_BoxedMirror.key_sig``) is the engine's expansion order
-for nested boxes and port boxes."""
+"""F229: the leg order of ``expandK``, in Lean (``Diagram.keySig``, ``Diagram.SL``) and in the
+exporter's ``_BoxedMirror``, is the engine's expansion order for nested boxes and port boxes."""
 
 from __future__ import annotations
 
 import itertools
+import os
 
 import pytest
 
 from archytaszx.algebra.dimension import Dim
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.lean_net import _BoxedMirror
 
@@ -82,17 +84,60 @@ def _key_order(m: _BoxedMirror, ks: tuple[int, ...]) -> list[int]:
     return [dim for _, dim in sorted(keyed)]
 
 
+def _engine_order(d: Diagram, values: dict[str, int]) -> list[int]:
+    """The leg dimensions of the engine's expansion of ``d``."""
+    c = instantiate(d, values)
+    return [c.nodes[r.node_id].outputs[r.index].dim.to_int() for r in c.boundary_outputs]
+
+
+def _lean_diagram(m: _BoxedMirror) -> str:
+    """``m`` as a Lean ``Diagram`` whose dimension indices are the dimensions."""
+
+    def ports(refs: list[tuple[int, bool, int]]) -> str:
+        return "[" + ", ".join(f"⟨{x}, {str(o).lower()}, {p}⟩" for x, o, p in refs) + "]"
+
+    nodes = ", ".join(f"⟨{i}, .Z, 0, 0, {outs}, {ins}⟩" for i, outs, ins in m.nodes)
+    boxes = ", ".join(
+        f"⟨{i}, {c}, {'none' if up is None else f'some {up}'}, {held}, {ports(legs)}⟩"
+        for i, c, up, held, legs in m.boxes
+    )
+    return f"⟨[{nodes}], [], {ports(m.outs)}, [], [{boxes}]⟩"
+
+
 @pytest.mark.parametrize("name", sorted(TEXTS))
 def test_key_order_is_the_engine_order(name: str) -> None:
     d = parse_dsl(NODES + TEXTS[name])
     counts = [c for c in ("l", "m", "n") if f"repeat {c} " in TEXTS[name]]
     m = _mirror(d, counts)
     for ks in itertools.product(range(4), repeat=len(counts)):
-        c = instantiate(d, dict(zip(counts, ks, strict=True)))
-        legs = [c.nodes[r.node_id].outputs[r.index].dim.to_int() for r in c.boundary_outputs]
+        legs = _engine_order(d, dict(zip(counts, ks, strict=True)))
         assert _key_order(m, ks) == legs, (name, ks)
 
 
 def test_nested_example_order() -> None:
     m = _mirror(parse_dsl(NODES + TEXTS["nested"]), ["m", "n"])
     assert _key_order(m, (2, 1)) == [2, 3, 2, 3, 5, 7, 7]
+
+
+@pytest.mark.skipif(
+    not os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib")),
+    reason="the ArchytasZX Lean project has no Mathlib",
+)
+@pytest.mark.slow
+def test_lean_key_order_is_the_engine_order(tmp_path: object) -> None:
+    rows = ["import ArchytasZX.OrderK", "open ArchytasZX"]
+    for name, text in sorted(TEXTS.items()):
+        d = parse_dsl(NODES + text)
+        counts = [c for c in ("l", "m", "n") if f"repeat {c} " in text]
+        m = _mirror(d, counts)
+        sig = ", ".join(f"({mins}, {rest})" for mins, rest in m.key_sig())
+        rows.append(f"def {name} : Diagram := {_lean_diagram(m)}")
+        rows.append(f"example : {name}.keySig = [{sig}] := by decide +kernel")
+        for ks in itertools.product(range(3), repeat=len(counts)):
+            legs = _engine_order(d, dict(zip(counts, ks, strict=True)))
+            rows.append(
+                f"example : (({name}.SL ({list(ks)}.getD · 0)).map fun x =>\n"
+                f"    {name}.portDim ({name}.bnd.getD x.1 Port.dflt)) = {legs} := by decide +kernel"
+            )
+    ok, output = L.check("\n\n".join(rows) + "\n", f"{tmp_path}/key_order.lean")
+    assert ok, output

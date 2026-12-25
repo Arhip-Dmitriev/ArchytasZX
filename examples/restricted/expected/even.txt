@@ -10,6 +10,7 @@ kernel: theorem sum_{k0[i0]=0, i0=1..2*m}^{d-1} (x)_{i0=1}^{2*m}( |k0[i0]> ) = s
   10 inferences; rules: none
 kernel: theorem sum_{k0[i0]=0, i0=1..2*m}^{d-1} (x)_{i0=1}^{2*m}( |k0[i0]> ) = sum_{k0[i0]=0, i0=1..2*m}^{d-1} (x)_{i0=1}^{2*m}( |k0[i0]> ) for all n = 2*m (m >= 0)
   10 inferences; rules: none
+lean: the diagram texts were not read by Lean: the texts give d no value
 lean: tensor-network semantics, every step proved
 lean: wrote even.lean
 decide: unequal for n = 2*m + 1 by oracle_counterexample: oracle mismatch at {'d': 2, 'n': 1}: max abs deviation 2.0 exceeds tolerance 1e-09

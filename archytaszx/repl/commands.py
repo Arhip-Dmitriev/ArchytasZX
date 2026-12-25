@@ -2731,8 +2731,8 @@ HELP: Mapping[str, str] = MappingProxyType(
         "induct": "induct [on SYMBOL] [NAME=VALUE ...] [against TARGET] [[only] for CLAUSE, "
         "...] -- symbolic-n proof by induction, restricted to the clauses when given",
         "certificate": "certificate [emit [derivation|induction|proof] | verify [NAME=VALUE "
-        "...] | show | kernel | lean [FILE]] -- emit, verify, show, kernel-check or export a "
-        "certificate to Lean 4",
+        "...] | show | kernel | lean [notexts] [FILE]] -- emit, verify, show, kernel-check or "
+        "export a certificate to Lean 4; notexts leaves out the theorem over the diagram texts",
         "translate": "translate [back | dissolve S | split S FIRST | join S S | enclose nA, nB "
         "[x MULT] | kill S | fuse nA.outI -- nB.inJ] -- scalable notation and sheet steps",
         "name": "name NAME -- store the current diagram as @NAME (alias save)",

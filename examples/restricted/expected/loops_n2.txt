@@ -9,6 +9,7 @@ residue check: the sides agree at random values modulo two primes for d = 2, n =
 emitted certificate: restricted proof for n = 2, the restricted pair
 kernel: sum_{k1,k2=0}^{d-1} 1 = sum_{k=0}^{(d^2)-1} 1 at n = 2, by the normal form of symbolic sums
 kernel: sum_{k1,k2=0}^{d-1} 1 = sum_{k=0}^{(d^2)-1} 1 at n = 2, by the normal form of symbolic sums
+lean: the diagram texts were not read by Lean: the texts give d no value
 lean: tensor-network semantics, the normal form computed by the Lean kernel
 lean: wrote loops_n2.lean
 decide: equal as written (n = 2) by symbolic_contraction: symbolic contractions agree: entries are exactly equal with d formal

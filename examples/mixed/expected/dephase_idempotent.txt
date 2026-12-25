@@ -10,5 +10,6 @@ emitted certificate: proof, 2 steps
 lean: the doubled diagrams' equality, which is the CPMs' (docs/manual, Mixed States)
 kernel: sum_{k0,k1,k2,k3=0}^{d-1} [k0 = k1] [k0 = k2] [k1 = k3] [k2 = k3] |k1, k3><k0, k2| = sum_{k0,k1=0}^{d-1} [k0 = k1] |k0, k1><k0, k1| for every dimension and phase, by the normal form of symbolic sums
   the equality of both sides as channels (of their doubled diagrams), a global phase left out
+lean: the diagram texts were not read by Lean: the texts give d no value
 lean: tensor-network semantics, the normal form computed by the Lean kernel
 lean: wrote dephase_idempotent.lean

@@ -11,8 +11,7 @@ import ArchytasZX.DiagramBridge
 `famExpand_links`: with no pair boxes or indices, `famExpand` is the plain expansion and its link
 wires. `Diagram.isoF` and `netF` check `Diagram.isoOK` and `isoOK` through masks of the renaming's
 keys (`maskOf`), packed tables of its values and of the label table (`DBridge.ent`), and given node
-and wire orders. `fold_main` and `fold_deq_lit` read `isoOK` and `DEqual` of `F.famExpand k` from
-these checks on the expansion written out.
+and wire orders. `Diagram.isoF_ok` and `fold_deqF` read `isoOK` and `DEqual` from these checks.
 -/
 
 namespace ArchytasZX
