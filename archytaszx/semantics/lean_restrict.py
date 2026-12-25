@@ -264,7 +264,8 @@ def corollary(
         if kept:
             stated.append(_Binder(b.open, tuple(kept), kind))
         for n in b.names:
-            stated.extend(after.get(n, []))
+            hyps = after.get(n, [])
+            stated.extend(h for h in hyps if b.type != "ℂ" or not re.search("[≤<]", h.type))
     for v, value in values.items():
         body = _sub(body, v, value)
     label = "at" if all(c.form == EQ for c in clauses if c.substitutes) else "restricted"

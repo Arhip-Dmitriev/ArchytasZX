@@ -26,6 +26,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics.lean_net import _KINDS, parameter_name
 from archytaszx.semantics.lean_read import unread
@@ -171,6 +173,8 @@ def _at_values(name: str, stated: str, values: Mapping[str, int]) -> tuple[str, 
     used = []
     for names, kind in given:
         for x in names:
+            if kind in ("ℝ", "ℂ"):
+                raise TextUnread(f"the proof is over the number {x}")
             if kind != "ℕ":
                 used.append("(by decide)")
             elif x in values:
@@ -682,7 +686,7 @@ def with_text(source: str, left: Diagram, right: Diagram) -> str:
     out = [_HEAD, f"\n/-- The phases, rational. -/\n{phases}\n"]
     keyed = []
     for i, text in enumerate(texts):
-        _covered(text)
+        _covered(text, (given_l, given_r)[i])
         read = parse_dsl(text)
         name, _, form = _args(_bare(ending.diagrams[i]))[0].partition(".")
         raw = _raw(source[ending.start :], name)
@@ -734,6 +738,25 @@ def _sums_of_roots(value: str) -> None:
             raise TextUnread("a scalar has the root of a sum")
 
 
+def _exponentials(row: str, sizes: Mapping[str, int]) -> None:
+    """TextUnread when a weight in ``row`` holds an exponential, or a scalar one of another angle
+    than 0 to pi without pi/2, 2*pi and -pi, with its names at ``sizes``."""
+    if re.search(r"\bweight\s*\{[^}]*\bexp\(", row):
+        raise TextUnread("a weight has an exponential")
+    for m in re.finditer(r"\bexp\(", row):
+        depth, stop = 1, m.end()
+        while depth and stop < len(row):
+            depth += (row[stop] == "(") - (row[stop] == ")")
+            stop += 1
+        inner = row[m.end() : stop - 1]
+        names = {x: sp.Symbol(x) for x in re.findall(r"[A-Za-z_]\w*", inner)}
+        names.update({x: sp.Integer(v) for x, v in sizes.items() if x in names})
+        names.update({"pi": sp.pi, "I": sp.I, "sqrt": sp.sqrt, "exp": sp.exp})
+        turn = sp.simplify(sp.sympify(inner.replace("^", "**"), locals=names) / (sp.I * sp.pi))
+        if turn.is_Rational and turn not in (-1, 2) and (not 0 <= turn <= 1 or turn.q == 2):
+            raise TextUnread(f"a scalar has the exponential of {inner}")
+
+
 def _plain(text: str) -> str:
     """``text`` without its comments; TextUnread for other characters than printable ASCII."""
     if re.search(r"[^\n -~]", text):
@@ -752,7 +775,7 @@ def _origin(side: Diagram, text: str, plain: str) -> str:
 _UNREAD_WORDS = ("tree", "pairs", "align", "left", "right", "let")
 
 
-def _covered(text: str) -> None:
+def _covered(text: str, sizes: Mapping[str, int]) -> None:
     """TextUnread when the Lean reader does not read ``text``, or the proofs do not cover it."""
     for row in text.splitlines():
         word = row.split(None, 1)[0] if row.strip() else ""
@@ -762,6 +785,7 @@ def _covered(text: str) -> None:
             raise TextUnread("the text has a repeated part in another one")
         if "scalar " in row or "weight" in row:
             _sums_of_roots(row)
+            _exponentials(row, sizes)
     why = unread(text)
     if why is not None:
         raise TextUnread(why)
