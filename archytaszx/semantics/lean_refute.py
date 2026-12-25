@@ -63,6 +63,7 @@ from archytaszx.semantics.lean_subst import (
     LEAF_GEN_MIN,
     bound,
     prim_head,
+    sum_plan,
     sym_decls,
     sym_plan,
     wide,
@@ -272,6 +273,20 @@ def export_refutation(
     costs = [_lean_cost(left, right, c, describe) for c in seen]
     wide: list[tuple[dict[str, object], _Refuter]] = []
 
+    def summed(src: str, refuter: _Refuter, at: dict[str, object]) -> tuple[str, _Refuter]:
+        """``src`` and ``refuter``, or those of :func:`sum_plan` at the same boundary values when
+        the tables take over :data:`SUMMED_ENTRIES` entries and it is :data:`SUMMED_RATIO` times
+        shorter."""
+        if refuter.__dict__.get("_res_entries", 0) <= SUMMED_ENTRIES:
+            return src, refuter
+        other = _Refuter(left, right, at, describe)
+        other.summed_at = refuter.sigma
+        try:
+            out = other.run(name)
+        except (ScalarUnsupported, NetUnsupported, MemoryError):
+            return src, refuter
+        return (out, other) if len(out) * SUMMED_RATIO <= len(src) else (src, refuter)
+
     def residue(i: int) -> str | None:
         nonlocal first, failed
         candidate = seen[i]
@@ -290,6 +305,7 @@ def export_refutation(
                 hint, refuter = refuter.hint, _Refuter(left, right, candidate, describe)
                 refuter.hint = hint
                 src = refuter.run(name)
+            src, refuter = summed(src, refuter, candidate)
             return refutation_imports(
                 checked_residue(src, left, right, candidate, describe, refuter)
             )
@@ -360,6 +376,20 @@ def export_refutation(
     raise failed or first
 
 
+def differ_at(left: Diagram, right: Diagram, index: Sequence[int]) -> bool:
+    """Whether the entries of two concrete diagrams at the boundary values ``index`` have
+    different residues by :func:`sum_plan`, rechecked by a fresh refuter."""
+    from archytaszx.semantics.refute_check import recheck_residue
+
+    try:
+        refuter = _Refuter(left, right, {}, None)
+        refuter.hint, refuter.summed_at = tuple(index), {}
+        refuter.run("main")
+    except (NetUnsupported, ScalarUnsupported, MemoryError):
+        return False
+    return refuter.sigma is not None and recheck_residue(left, right, {}, None, refuter) is None
+
+
 class RootFirst(NetUnsupported):
     """A pair whose coefficients hold square roots in a cyclotomic field above `ROOT_DEGREE`."""
 
@@ -372,6 +402,12 @@ SEGMENTS_MAX = 16
 list literals."""
 
 RESIDUE_BUDGET = 20_000
+
+SUMMED_ENTRIES = 5_000
+"""Most residue table entries of a refutation kept without trying :func:`sum_plan`."""
+
+SUMMED_RATIO = 2
+"""How many times shorter a refutation by :func:`sum_plan` is than the one it replaces."""
 
 GATED_MIN = 2_300_000
 """Longest residue refutation kept without trying gates on the right side's legs."""
@@ -1080,6 +1116,7 @@ class _Refuter:
     """Evaluates both networks at one point and writes the refutation."""
 
     closed = False
+    summed_at: Mapping[int, int] | None = None
 
     def __init__(
         self,
@@ -2492,6 +2529,9 @@ class _Refuter:
 
         out = None
         cands = itertools.chain(self.hinted(bnd), _odometer(ranges))
+        if self.summed_at is not None:
+            put = self.summed_at
+            cands = itertools.chain([tuple(put[x] for x in bnd)] if put else self.hinted(bnd))
         for count, values in enumerate(cands):
             if count >= MAX_PINNED:
                 break
@@ -2619,7 +2659,11 @@ class _Refuter:
     def net_plan(self, net: LNet, sigma: Mapping[int, int]) -> tuple[str, Any, int]:
         """The residue contraction of ``net`` at ``sigma``: by tables, else by substitution and
         geometric sums, the substitution first when a node's table has over `SYM_FIRST` entries;
-        with the residue it gives. By tables only when ``net`` reads the adjoined root."""
+        with the residue it gives. By tables only when ``net`` reads the adjoined root, by
+        :func:`sum_plan` only when ``summed_at`` is set."""
+        if self.summed_at is not None:
+            sp_ = sum_plan(self, net, sigma)
+            return "sym", sp_, sp_.value
         if self.uses_atom(net):
             pl = self.res_plan(net, sigma)
             return "res", pl, self.res_final(pl[2], sigma)
@@ -2645,6 +2689,9 @@ class _Refuter:
         nets = [self.a.net, self.b.net]
         ranges = [self.labdim(x) for x in bnd]
         cands = itertools.chain(self.hinted(bnd), _odometer(ranges))
+        if self.summed_at is not None:
+            put = self.summed_at
+            cands = itertools.chain([tuple(put[x] for x in bnd)] if put else self.hinted(bnd))
         for count, values in enumerate(cands):
             if count >= MAX_PINNED:
                 break

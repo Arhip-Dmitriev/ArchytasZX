@@ -1251,6 +1251,31 @@ def _symbolic_witness(
         return None
 
 
+def _one_sided_index(left: Diagram, right: Diagram) -> tuple[int, ...] | None:
+    """A boundary index at which two concrete diagrams differ
+    (:func:`~archytaszx.semantics.lean_refute.differ_at`), among the support points of the
+    first side with a symbolic contraction; None when there is none."""
+    from archytaszx.semantics.check import support_points
+    from archytaszx.semantics.lean_refute import differ_at
+
+    for side in (right, left):
+        try:
+            tensor = contract_symbolic(side)
+        except _SYMBOLIC_ERRORS:
+            continue
+        names = tuple(axis.index for axis in tensor.axes)
+        if tensor.is_variable_rank or not all(dim.is_concrete for dim in tensor.dims()):
+            return None
+        if tensor.entry.free_symbols - set(names):
+            return None
+        extents = tuple(dim.to_int() for dim in tensor.dims())
+        for point in support_points(tensor.entry, names, extents):
+            if differ_at(left, right, point):
+                return point
+        return None
+    return None
+
+
 def refute_by_symbolic_witness(
     left: Diagram,
     right: Diagram,
@@ -2836,6 +2861,27 @@ def _decide(
         decided_ps = settle_path_sum(settled_ps)
         if decided_ps is not None:
             return decided_ps
+
+    if use_symbolic and symbolic.tensors is None and not live and not left.parameters:
+        found_index = _one_sided_index(family_l, family_r)
+        if found_index is not None:
+            stops.append(("support", "differ"))
+            return finish(
+                EqualityVerdict.UNEQUAL,
+                DecisionMethod.SYMBOLIC_WITNESS,
+                f"entries differ at boundary index {found_index}: the support of one side's "
+                "contraction, both entries summed exactly there",
+                assumptions=(),
+                counterexample=MappingProxyType({}),
+                comparison=ComparisonResult(
+                    EqualityMode.EXACT,
+                    False,
+                    f"entry {found_index} differs",
+                    float("inf"),
+                    index=found_index,
+                ),
+                samples_checked=checked,
+            )
 
     induction_base: Decision | None = None
     if use_induction and max_depth > 0 and live:

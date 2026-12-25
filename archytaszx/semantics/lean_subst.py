@@ -604,8 +604,10 @@ def _solve(
     src: tuple[Any, ...],
     bare: bool = False,
     mult: Callable[[int], int] | None = None,
+    wide: bool = False,
 ) -> Ex | None:
-    """Mirror of `solve`; ``bare`` admits a constraint on one label."""
+    """Mirror of `solve`; ``bare`` admits a constraint on one label, ``wide`` a Z spider's legs
+    solved as a congruence (`solveZ`)."""
     if src[0] == "cn":
         n, e = src[1]
         if e[0] == "v" and bare:
@@ -615,7 +617,11 @@ def _solve(
         if e[0] != "add":
             return _gsolve(n, e, l, d)
         return _csolve(n, e[1], e[2], l, d) or _csolve(n, e[2], e[1], l, d) or _gsolve(n, e, l, d)
-    return _solvep(_spair(st, net, dimv, src, mult), l, d)
+    pair = _spair(st, net, dimv, src, mult)
+    out = _solvep(pair, l, d)
+    if out is not None or not wide or src[0] != "zz" or pair is None:
+        return out
+    return _gsolve_m(d(l), ("add", pair[0], ("mul", d(l) - 1, pair[1])), l, d)
 
 
 def _dmd(q: bool, e: Ex, k: int, d: Callable[[int], int]) -> Ex:
@@ -871,6 +877,17 @@ class _Last(list):  # type: ignore[type-arg]
         self[:] = [x]
 
 
+def sum_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
+    """The ``xwide`` plan of :func:`_sym_plan`, every label summed by a step."""
+    plan = _sym_plan(refuter, net, sigma, False, True, xwide=True)
+    if plan.frees[-1]:
+        raise NetUnsupported("a label is left after the geometric sums")
+    refuter.__dict__.pop("_xa_same", None)
+    refuter.__dict__.pop("_dense", None)
+    refuter.__dict__["_xa_plan"] = True
+    return plan
+
+
 def _sym_plan(
     refuter: Any,
     net: LNet,
@@ -945,7 +962,7 @@ def _sym_plan(
         steps.append(("XB", i, rest))
         states.append(st)
         frees.append(list(free))
-    bare = pinned or any(s[0] == "XB" for s in steps)
+    bare = pinned or xwide or any(s[0] == "XB" for s in steps)
 
     def opened(s: State, a: Ex) -> bool:
         if a[0] == "neg" and a[1][0] == "v":
@@ -967,10 +984,10 @@ def _sym_plan(
             for pos in (0, 1, 2):
                 yield ("bs", i, pos)
 
-    def dok(s: State, l: int, src: tuple[Any, ...]) -> Ex | None:
+    def dok(s: State, l: int, src: tuple[Any, ...], wide: bool = False) -> Ex | None:
         if l not in fset or s.bound(l):
             return None
-        e = _solve(s, net, dimv, d, l, src, bare, refuter.mult)
+        e = _solve(s, net, dimv, d, l, src, bare, refuter.mult, wide)
         if e is None or l in vars_(e):
             return None
         if src[0] == "bs":
@@ -1160,6 +1177,19 @@ def _sym_plan(
                 return ("GA", l, fs, xs, zs)
         return None
 
+    def congruent(s: State) -> tuple[Any, ...] | None:
+        """A delta step from two legs of a Z spider, solved mod the label's dimension."""
+        for i in s.ns:
+            if net.nodes[i].kind != "Z":
+                continue
+            legs = list(dict.fromkeys(_legs(net, i)))
+            for x, y in itertools.combinations(legs, 2):
+                for l in dict.fromkeys((*vars_(s.texpr(x)), *vars_(s.texpr(y)))):
+                    src = ("zz", i, x, y)
+                    if (e := dok(s, l, src, True)) is not None:
+                        return ("D", l, src, e)
+        return None
+
     def gphase(s: State) -> tuple[Any, ...] | None:
         mens: dict[int, list[int]] = {}
         for i in s.ns:
@@ -1315,6 +1345,8 @@ def _sym_plan(
             step = geomn(st)
         if step is None and affine and all(q[0] in TREE_KINDS for q in steps):
             step = geoma(st) if xa else None
+            if step is None and xwide:
+                step = congruent(st)
             same = same and (xa or geoma(st) is None)
         if step is None:
             same = same and geomn(st) is None

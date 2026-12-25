@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_diagram
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
@@ -822,3 +823,74 @@ def test_a_long_run_is_cut_into_parts(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_lean_checks_a_run_in_parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     passed, message = L.check(_x_steps(monkeypatch, 1500), str(tmp_path / "parts.lean"))
     assert passed, message
+
+
+def _hidden_shift(d: int) -> tuple[Diagram, Diagram]:
+    """The pairs ``(u, 2u)`` by F on a and b around a discarded ``a + 2b``, and ``(u, -2u)``."""
+    x, f, g = f"X(0 -> 1, literal {d})", f"F(literal {d})", f"G(1 -> 0, literal {d})"
+    z2, z3 = (f"Z(1 -> {k}, literal {d})" for k in (2, 3))
+    ends = f"ma = {z2}; mb = {z2}; ga = {g}; gb = {g}"
+    left = (
+        f"a = {x}; fa = {f}; za = {z2}; b = {x}; fb = {f}; zb = {z3}; s = X(3 -> 1, literal {d}); "
+        f"y = {g}; ha = {f}; hb = {f}; {ends}; wire a.out0 -- fa.in0, fa.out0 -- za.in0, "
+        "b.out0 -- fb.in0, fb.out0 -- zb.in0, za.out0 -- s.in0, zb.out0 -- s.in1, "
+        "zb.out1 -- s.in2, s.out0 -- y.in0, za.out1 -- ha.in0, ha.out0 -- ma.in0, "
+        "zb.out2 -- hb.in0, hb.out0 -- mb.in0, ma.out1 -- ga.in0, mb.out1 -- gb.in0; "
+        "outputs ma.out0, mb.out0"
+    )
+    right = (
+        f"z = Z(0 -> 3, literal {d}); x = X(2 -> 1, literal {d}); f1 = {f}; f2 = {f}; {ends}; "
+        "wire z.out0 -- ma.in0, z.out1 -- x.in0, z.out2 -- x.in1, x.out0 -- f1.in0, "
+        "f1.out0 -- f2.in0, f2.out0 -- mb.in0, ma.out1 -- ga.in0, mb.out1 -- gb.in0; "
+        "outputs ma.out0, mb.out0"
+    )
+    return parse_diagram(left), parse_diagram(right)
+
+
+@pytest.mark.parametrize("d", [16, 62])
+def test_even_dimensions_are_refuted_by_sums_alone(d: int) -> None:
+    decision = decide_equal(*_hidden_shift(d))
+    assert decision.verdict.value == "unequal"
+    source = decision.refutation
+    assert source is not None and len(source) < 100_000
+    assert "elimC" not in source and ".ga " in source
+
+
+def test_legs_of_a_spider_are_solved_as_a_congruence() -> None:
+    from archytaszx.semantics.lean_net import LNet, LNode
+    from archytaszx.semantics.lean_subst import State, _solve
+
+    v = [("v", x) for x in range(3)]
+    net = LNet((LNode("Z", (3, 4), (), 0, 0),), (), (0, 1, 2))
+    twice = ("neg", ("mod", ("add", ("mul", 2, v[0]), v[1]), 6), 6)
+    st = State([(3, twice), (4, ("neg", v[2], 6))], [0], [], 1)
+    solved = [
+        _solve(st, net, lambda _: 6, lambda _: 6, x, ("zz", 0, 3, 4), wide=wide)
+        for x, wide in ((0, True), (1, True), (1, False))
+    ]
+    assert solved[0] is None and solved[2] is None
+    assert solved[1] is not None
+
+    def value(e: Any, at: tuple[int, ...]) -> int:
+        if e[0] in "vc":
+            return int(at[e[1]] if e[0] == "v" else e[1])
+        if e[0] == "add":
+            return value(e[1], at) + value(e[2], at)
+        if e[0] == "mul":
+            return int(e[1]) * value(e[2], at)
+        a: int = value(e[1], at) % int(e[2])
+        return a if e[0] == "mod" else (int(e[2]) - a) % int(e[2])
+
+    for a in range(6):
+        for c in range(6):
+            assert value(solved[1], (a, 0, c)) == (c - 2 * a) % 6
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("d", [16, 62])
+def test_lean_checks_even_dimensions(d: int, tmp_path: Path) -> None:
+    source = decide_equal(*_hidden_shift(d)).refutation
+    assert source is not None
+    ok, message = L.check(source, str(tmp_path / "even.lean"))
+    assert ok, message

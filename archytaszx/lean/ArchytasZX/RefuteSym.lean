@@ -603,13 +603,38 @@ def gsolve (D : ℕ → ℕ) (l N : ℕ) (e : LX) : Option LX :=
       else .mod (.mul (ninv N (e.lin l).1) (e.lin l).2) N)
   else none
 
+/-- `(c, r)` with `e ≡ c * l + r` mod `N`, reading `x % k` as `x` and `negN k x` as
+`(k - 1) * x` when `N ∣ k`. -/
+def LX.linM (N l : ℕ) : LX → ℕ × LX
+  | .v x => if x = l then (1, .c 0) else (0, .v x)
+  | .add a b => ((a.linM N l).1 + (b.linM N l).1, .add (a.linM N l).2 (b.linM N l).2)
+  | .mul k a => (k * (a.linM N l).1, .mul k (a.linM N l).2)
+  | .mod a k => if k % N = 0 then a.linM N l else (0, .mod a k)
+  | .neg a k => if k % N = 0 ∧ 0 < k then ((k - 1) * (a.linM N l).1, .mul (k - 1) (a.linM N l).2)
+      else (0, .neg a k)
+  | e => (0, e)
+
+/-- The value `l` takes where `N ∣ e` holds, `e` linear in `l` mod `N` with a unit
+coefficient. -/
+def gsolveM (D : ℕ → ℕ) (l N : ℕ) (e : LX) : Option LX :=
+  if N = D l ∧ ((e.linM N l).1 * ninv N (e.linM N l).1 + 1) % N = 0 then
+    some (if ninv N (e.linM N l).1 = 1 then .mod (e.linM N l).2 N
+      else .mod (.mul (ninv N (e.linM N l).1) (e.linM N l).2) N)
+  else none
+
+/-- The value `l` takes where two expressions agree, their difference solved mod `D l`. -/
+def solveZ (D : ℕ → ℕ) (l : ℕ) : Option (LX × LX) → Option LX
+  | some (a, t) => gsolveM D l (D l) (.add a (.mul (D l - 1) t))
+  | none => none
+
 /-- The value `l` takes where the source is nonzero. -/
 def solve (S : Shape) (D : ℕ → ℕ) (bs : List (ℕ × LX)) (l : ℕ) : Src → Option LX
   | .cn (N, .add a b) => ((csolve D l N a b).orElse fun _ => csolve D l N b a).orElse
       fun _ => gsolve D l N (.add a b)
   | .cn (N, .v x) => csolve D l N (.v x) (.c 0)
   | .cn (N, e) => gsolve D l N e
-  | .zz n x y => solveP D l (spair S bs (.zz n x y))
+  | .zz n x y => (solveP D l (spair S bs (.zz n x y))).orElse
+      fun _ => solveZ D l (spair S bs (.zz n x y))
   | .bs n pos => solveP D l (spair S bs (.bs n pos))
 
 /-- `solve` with a split or bundle source's value through `LX.sdm`, when it reads only labels of
@@ -909,14 +934,83 @@ theorem gsolve_sound (D : ℕ → ℕ) (l N : ℕ) (e e' : LX) (h : gsolve D l N
     rw [LX.lin_eval τ l e] at hd
     simpa only [LX.eval] using lin_solve N _ _ _ _ (by rw [hN]; exact hl) hck hd
 
+theorem LX.linM_eval (N l : ℕ) (τ : ℕ → ℕ) (e : LX) :
+    ((e.eval τ : ℕ) : ZMod N) = (((e.linM N l).1 * τ l + (e.linM N l).2.eval τ : ℕ) : ZMod N) := by
+  induction e with
+  | v x =>
+    by_cases h : x = l
+    · subst h; simp [LX.linM, LX.eval]
+    · simp [LX.linM, LX.eval, h]
+  | c k => simp [LX.linM, LX.eval]
+  | add a b iha ihb =>
+    simp only [LX.linM, LX.eval]; push_cast at iha ihb ⊢; rw [iha, ihb]; ring
+  | mul k a ih =>
+    simp only [LX.linM, LX.eval]; push_cast at ih ⊢; rw [ih]; ring
+  | div a k _ => simp [LX.linM]
+  | mod a k ih =>
+    simp only [LX.linM]
+    split_ifs with hk
+    · rw [← ih, LX.eval, ZMod.natCast_eq_natCast_iff', Nat.mod_mod_of_dvd _ (Nat.dvd_of_mod_eq_zero hk)]
+    · simp
+  | neg a k ih =>
+    simp only [LX.linM]
+    split_ifs with hk
+    · obtain ⟨hk, hk0⟩ := hk
+      have hNk : ((k : ℕ) : ZMod N) = 0 := (ZMod.natCast_eq_zero_iff _ _).2 (Nat.dvd_of_mod_eq_zero hk)
+      have hm : ∀ x : ℕ, ((x % k : ℕ) : ZMod N) = (x : ZMod N) := fun x => by
+        rw [ZMod.natCast_eq_natCast_iff', Nat.mod_mod_of_dvd _ (Nat.dvd_of_mod_eq_zero hk)]
+      have hle : a.eval τ % k ≤ k := (Nat.mod_lt _ hk0).le
+      simp only [LX.eval]
+      unfold negN
+      rw [hm, Nat.cast_sub hle, hm, hNk]
+      push_cast at ih ⊢
+      rw [ih, Nat.cast_sub (by omega : 1 ≤ k), hNk]
+      ring
+    · simp
+
+theorem gsolveM_sound (D : ℕ → ℕ) (l N : ℕ) (e e' : LX) (h : gsolveM D l N e = some e')
+    (τ : ℕ → ℕ) (hl : τ l < D l) (hd : N ∣ e.eval τ) : τ l = e'.eval τ := by
+  unfold gsolveM at h
+  split_ifs at h with hc h1 <;> simp only [Option.some.injEq] at h <;> subst h
+  all_goals
+    obtain ⟨hN, hck⟩ := hc
+    have hd' : N ∣ (e.linM N l).1 * τ l + (e.linM N l).2.eval τ := by
+      rw [← ZMod.natCast_eq_zero_iff, ← LX.linM_eval]
+      exact (ZMod.natCast_eq_zero_iff _ _).2 hd
+    have := lin_solve N _ _ _ _ (by rw [hN]; exact hl) hck hd'
+  · rw [h1, one_mul] at this
+    simpa only [LX.eval] using this
+  · simpa only [LX.eval] using this
+
+theorem solveZ_sound (D : ℕ → ℕ) (l : ℕ) (pr : Option (LX × LX)) (e : LX)
+    (h : solveZ D l pr = some e) (τ : ℕ → ℕ) (hl : τ l < D l)
+    (hpr : ∀ a t, pr = some (a, t) → a.eval τ = t.eval τ) : τ l = e.eval τ := by
+  cases pr with
+  | none => simp [solveZ] at h
+  | some q =>
+    obtain ⟨a, t⟩ := q
+    refine gsolveM_sound D l (D l) _ e h τ hl ⟨t.eval τ, ?_⟩
+    have h1 : 1 + (D l - 1) = D l := by omega
+    simp only [LX.eval]
+    rw [hpr a t rfl]
+    calc t.eval τ + (D l - 1) * t.eval τ = (1 + (D l - 1)) * t.eval τ := by ring
+      _ = D l * t.eval τ := by rw [h1]
+
 theorem solve_sound (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms)
     (p w : ℕ) (D : ℕ → ℕ) (bs : List (ℕ × LX)) (l : ℕ) (src : Src) (e : LX)
     (h : solve S D bs l src = some e) (τ : ℕ → ℕ) (hl : τ l < D l)
     (hv : sfac S M P C p w bs τ src ≠ 0) : τ l = e.eval τ := by
   cases src with
   | zz n x y =>
-    exact solveP_sound D l _ e h τ hl fun a t hp =>
-      spair_sound S M P C p w bs _ a t hp τ hv
+    have hp := fun a t hp => spair_sound S M P C p w bs (.zz n x y) a t hp τ hv
+    simp only [solve] at h
+    cases h1 : solveP D l (spair S bs (.zz n x y)) with
+    | some e' =>
+      rw [h1] at h; simp only [Option.orElse, Option.some.injEq] at h; subst h
+      exact solveP_sound D l _ _ h1 τ hl hp
+    | none =>
+      rw [h1] at h; simp only [Option.orElse] at h
+      exact solveZ_sound D l _ e h τ hl hp
   | bs n pos =>
     exact solveP_sound D l _ e h τ hl fun a t hp =>
       spair_sound S M P C p w bs _ a t hp τ hv
@@ -3108,73 +3202,6 @@ theorem sym_zstep (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
   · rw [hτ x hm]; exact hU x (hx.resolve_left hm)
 
 /-! ## Delta steps from constraints solved mod their modulus -/
-
-/-- `(c, r)` with `e ≡ c * l + r` mod `N`, reading `x % k` as `x` and `negN k x` as
-`(k - 1) * x` when `N ∣ k`. -/
-def LX.linM (N l : ℕ) : LX → ℕ × LX
-  | .v x => if x = l then (1, .c 0) else (0, .v x)
-  | .add a b => ((a.linM N l).1 + (b.linM N l).1, .add (a.linM N l).2 (b.linM N l).2)
-  | .mul k a => (k * (a.linM N l).1, .mul k (a.linM N l).2)
-  | .mod a k => if k % N = 0 then a.linM N l else (0, .mod a k)
-  | .neg a k => if k % N = 0 ∧ 0 < k then ((k - 1) * (a.linM N l).1, .mul (k - 1) (a.linM N l).2)
-      else (0, .neg a k)
-  | e => (0, e)
-
-theorem LX.linM_eval (N l : ℕ) (τ : ℕ → ℕ) (e : LX) :
-    ((e.eval τ : ℕ) : ZMod N) = (((e.linM N l).1 * τ l + (e.linM N l).2.eval τ : ℕ) : ZMod N) := by
-  induction e with
-  | v x =>
-    by_cases h : x = l
-    · subst h; simp [LX.linM, LX.eval]
-    · simp [LX.linM, LX.eval, h]
-  | c k => simp [LX.linM, LX.eval]
-  | add a b iha ihb =>
-    simp only [LX.linM, LX.eval]; push_cast at iha ihb ⊢; rw [iha, ihb]; ring
-  | mul k a ih =>
-    simp only [LX.linM, LX.eval]; push_cast at ih ⊢; rw [ih]; ring
-  | div a k _ => simp [LX.linM]
-  | mod a k ih =>
-    simp only [LX.linM]
-    split_ifs with hk
-    · rw [← ih, LX.eval, ZMod.natCast_eq_natCast_iff', Nat.mod_mod_of_dvd _ (Nat.dvd_of_mod_eq_zero hk)]
-    · simp
-  | neg a k ih =>
-    simp only [LX.linM]
-    split_ifs with hk
-    · obtain ⟨hk, hk0⟩ := hk
-      have hNk : ((k : ℕ) : ZMod N) = 0 := (ZMod.natCast_eq_zero_iff _ _).2 (Nat.dvd_of_mod_eq_zero hk)
-      have hm : ∀ x : ℕ, ((x % k : ℕ) : ZMod N) = (x : ZMod N) := fun x => by
-        rw [ZMod.natCast_eq_natCast_iff', Nat.mod_mod_of_dvd _ (Nat.dvd_of_mod_eq_zero hk)]
-      have hle : a.eval τ % k ≤ k := (Nat.mod_lt _ hk0).le
-      simp only [LX.eval]
-      unfold negN
-      rw [hm, Nat.cast_sub hle, hm, hNk]
-      push_cast at ih ⊢
-      rw [ih, Nat.cast_sub (by omega : 1 ≤ k), hNk]
-      ring
-    · simp
-
-/-- The value `l` takes where `N ∣ e` holds, `e` linear in `l` mod `N` with a unit
-coefficient. -/
-def gsolveM (D : ℕ → ℕ) (l N : ℕ) (e : LX) : Option LX :=
-  if N = D l ∧ ((e.linM N l).1 * ninv N (e.linM N l).1 + 1) % N = 0 then
-    some (if ninv N (e.linM N l).1 = 1 then .mod (e.linM N l).2 N
-      else .mod (.mul (ninv N (e.linM N l).1) (e.linM N l).2) N)
-  else none
-
-theorem gsolveM_sound (D : ℕ → ℕ) (l N : ℕ) (e e' : LX) (h : gsolveM D l N e = some e')
-    (τ : ℕ → ℕ) (hl : τ l < D l) (hd : N ∣ e.eval τ) : τ l = e'.eval τ := by
-  unfold gsolveM at h
-  split_ifs at h with hc h1 <;> simp only [Option.some.injEq] at h <;> subst h
-  all_goals
-    obtain ⟨hN, hck⟩ := hc
-    have hd' : N ∣ (e.linM N l).1 * τ l + (e.linM N l).2.eval τ := by
-      rw [← ZMod.natCast_eq_zero_iff, ← LX.linM_eval]
-      exact (ZMod.natCast_eq_zero_iff _ _).2 hd
-    have := lin_solve N _ _ _ _ (by rw [hN]; exact hl) hck hd'
-  · rw [h1, one_mul] at this
-    simpa only [LX.eval] using this
-  · simpa only [LX.eval] using this
 
 /-- A delta step on `l` from the constraint `q` solved mod its modulus, giving `e`. -/
 def dOKM (D : ℕ → ℕ) (U R : List ℕ) (st : SSt) (l : ℕ) (q : ℕ × LX) (e : LX) : Bool :=
