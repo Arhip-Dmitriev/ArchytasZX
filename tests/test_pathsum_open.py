@@ -20,9 +20,9 @@ from fractions import Fraction
 import pytest
 
 from archytaszx.algebra import pathsum as ps
-from archytaszx.algebra.pathsum import Cyclo, PathSum, PhasePoly
+from archytaszx.algebra.pathsum import Cyclo, PathSum, PhasePoly, entry_at
 from archytaszx.repl.parser import parse_diagram
-from archytaszx.semantics.pathsum_open import open_difference, sum_difference
+from archytaszx.semantics.pathsum_open import counted, open_difference, sum_difference
 
 HALF = Fraction(1, 2)
 
@@ -86,6 +86,39 @@ def test_a_long_product_is_not_expanded(
     status, point = sum_difference(left, right)
     assert status == verdict
     assert point is None or all(point[v] for v in range(k, 2 * k))
+
+
+def _counter(bits: int, top: tuple[int, ...], weight: int = 1) -> PathSum:
+    """A register of 3 digits set to the sum of ``bits`` boundary bits, the first ``weight``
+    times, with the phase 1/2 on the digits ``top``."""
+    ys, cs = (100, 101, 102), (103, 104, 105)
+    phase = PhasePoly()
+    for a, y in enumerate(ys):
+        for b, c in enumerate(cs):
+            phase.add(frozenset({y, c}), Fraction(2 ** (a + b), 8))
+        for i in range(bits):
+            phase.add(frozenset({y, i}), Fraction(-(2**a) * (weight if i == 0 else 1), 8))
+    phase.add(frozenset(cs[j] for j in top), HALF)
+    return PathSum(tuple(range(bits)), {*ys, *cs}, phase, Cyclo.rational(1), 0, [])
+
+
+def test_a_full_counter_becomes_the_product_of_its_bits() -> None:
+    raw = _counter(7, (0, 1, 2))
+    out = counted(raw)
+    assert out.path == set()
+    assert out.phase.terms == {frozenset(range(7)): HALF}
+    for ones in ((), (3,), range(6), range(7)):
+        point = {i: int(i in ones) for i in range(7)}
+        assert entry_at(out, point) == entry_at(raw, point)
+
+
+@pytest.mark.parametrize(
+    ("bits", "top", "weight"),
+    [(7, (0, 1), 1), (6, (0, 1, 2), 1), (7, (0, 1, 2), 3), (8, (0, 1, 2), 1)],
+)
+def test_another_value_of_a_counter_is_left(bits: int, top: tuple[int, ...], weight: int) -> None:
+    raw = _counter(bits, top, weight)
+    assert counted(raw) is raw
 
 
 def test_diagrams() -> None:

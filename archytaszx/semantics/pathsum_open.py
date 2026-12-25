@@ -17,15 +17,21 @@ into the phases.
 :func:`open_difference` cancels the phase terms both sides share and asks of each term left
 whether the linear system of the checks has a solution with all its variables 1. A term without
 one is 0 on the support. The first with one gives a boundary value, at which both sides are
-evaluated exactly."""
+evaluated exactly.
+
+:func:`counted` first replaces a register that counts 2^k - 1 bits, read by a phase at its
+largest value, by the product of the bits."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from fractions import Fraction
 
 from archytaszx.algebra.pathsum import (
+    Mono,
     PathSum,
     PathSumUnsupported,
+    dyadic_groups,
     entry_at,
     reduce,
     rref,
@@ -41,6 +47,105 @@ from archytaszx.semantics.pathsum_diagram import (
 from archytaszx.semantics.pathsum_mixed import is_mixed
 
 Row = tuple[set[int], int]
+
+
+def _ordered(
+    names: Iterable[int], s: Mapping[Mono, int], size: int
+) -> tuple[list[int], int] | None:
+    """The variables ``names`` as digits, lowest first, of a register with the coefficient 1 or
+    -1 in the integer form ``s`` mod ``size``, and that sign; else None."""
+    names = list(names)
+    for sign in (1, -1):
+        at = {s.get(frozenset({v}), 0) % size: v for v in names}
+        digits = [at.get(sign * 2**j % size) for j in range(len(names))]
+        if None not in digits and len(at) == len(names):
+            return [v for v in digits if v is not None], sign
+    return None
+
+
+def _uses(
+    ps: PathSum, register: list[int], skip: set[int]
+) -> tuple[dict[Mono, Fraction], Fraction] | None:
+    """The phase of ``ps`` on the digits of ``register``, terms with a variable of ``skip`` left
+    out, as ``c R m`` per monomial m plus a coefficient of the product of all digits; None when
+    it is not of this form with every c a multiple of 1 / 2^k."""
+    own, size = set(register), 1 << len(register)
+    parts: dict[Mono, dict[int, Fraction]] = {}
+    top = Fraction(0)
+    for mono, c in ps.phase.terms.items():
+        inside = mono & own
+        if not inside or mono & skip:
+            continue
+        if mono == own and len(own) > 1:
+            top = c
+        elif len(inside) == 1:
+            parts.setdefault(mono - own, {})[next(iter(inside))] = c
+        else:
+            return None
+    out: dict[Mono, Fraction] = {}
+    for mono, found in parts.items():
+        c = found.get(register[0], Fraction(0))
+        if (c * size).denominator != 1:
+            return None
+        if any((found.get(v, Fraction(0)) - c * 2**j) % 1 for j, v in enumerate(register)):
+            return None
+        out[mono] = c
+    return out, top
+
+
+def _count_step(ps: PathSum) -> bool:
+    """One register R of ``ps`` with ``Sum_Y exp(2 pi i Y (R + T) / 2^k)`` replaced by -T, a phase
+    on the product of its digits by one on the bits T counts, in place; False when there is
+    none."""
+    held = {v for q in ps.constraints for m in q for v in m} | ps.amp_vars()
+    groups = dyadic_groups(ps)
+    long = [m for m in ps.phase.terms if len(m) > 2]
+    registers = [*(frozenset(g[0]) for g in groups), *long]
+    for ys, s, k in groups:
+        size = 1 << k
+        for names in registers:
+            if len(names) != k or names & set(ys) or not names <= ps.path or names & held:
+                continue
+            found_r = _ordered(names, s, size)
+            uses = None if found_r is None else _uses(ps, found_r[0], set(ys))
+            if found_r is None or uses is None or set(ys) & held:
+                continue
+            sign = found_r[1]
+            value = {
+                m: -sign * c % size
+                for m, c in s.items()
+                if c % size and not (len(m) == 1 and m <= names)
+            }
+            if any(m & names for m in value):
+                continue
+            linear, top = uses
+            bits = frozenset(v for m in value for v in m)
+            if top and (len(value) != size - 1 or any(c != 1 for c in value.values())):
+                continue
+            gone = names | set(ys)
+            for mono in [m for m in ps.phase.terms if m & gone]:
+                del ps.phase.terms[mono]
+            for mono, c in linear.items():
+                for m, a in value.items():
+                    ps.phase.add(mono | m, c * a)
+            if top:
+                ps.phase.add(bits, top)
+            ps.path -= gone
+            ps.sqrt2 += 2 * k
+            return True
+    return False
+
+
+def counted(ps: PathSum) -> PathSum:
+    """``ps`` with its registers replaced by the sums they equal (:func:`_count_step`), when
+    that replaces a phase on every digit of one; else ``ps``."""
+    own = {m for m in ps.phase.terms if len(m) > 2 and m <= ps.path}
+    if not own:
+        return ps
+    out = ps.copy()
+    while _count_step(out):
+        pass
+    return ps if any(m in out.phase.terms for m in own) else out
 
 
 def _checks(ps: PathSum) -> list[Row] | None:
@@ -104,16 +209,19 @@ def open_difference(left: Diagram, right: Diagram) -> PathSumComparison | None:
         if diagram_base(left) != 2 or diagram_base(right) != 2 or bits != port_bits(right):
             return None
         sums = [from_diagram(d, triangles=True) for d in (left, right)]
-        red_l, red_r = (reduce(ps) for ps in sums if isinstance(ps, PathSum))
+        raw_l, raw_r = (ps for ps in sums if isinstance(ps, PathSum))
+        red_l, red_r = (reduce(counted(ps)) for ps in (raw_l, raw_r))
         status, point = sum_difference(red_l, red_r)
         if point is None:
             text = "path sums reduce to the same check equations, constant and phase on them"
             return PathSumComparison(status, text) if status == "equal" else None
-        entries = entry_at(red_l, point), entry_at(red_r, point)
+        entries = entry_at(raw_l, point), entry_at(raw_r, point)
+        if entries[0] == entries[1]:
+            return None
     except PathSumUnsupported:
         return None
     text = "reduced path sums with the same check equations differ in a phase term or constant"
     return PathSumComparison("unequal", text, index_tuple(bits, point), *entries)
 
 
-__all__ = ["open_difference", "sum_difference"]
+__all__ = ["counted", "open_difference", "sum_difference"]

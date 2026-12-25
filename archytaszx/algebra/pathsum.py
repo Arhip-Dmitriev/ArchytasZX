@@ -2942,6 +2942,19 @@ def residual_form(ps: PathSum) -> Residual | None:
     )
 
 
+def dyadic_groups(ps: PathSum) -> list[tuple[list[int], dict[Mono, int], int]]:
+    """The :func:`_dyadic_group` of each path variable in no group before it."""
+    occ = _occurrences(ps.phase, ps.path)
+    out: list[tuple[list[int], dict[Mono, int], int]] = []
+    seen: set[int] = set()
+    for y in sorted(ps.path):
+        found = None if y in seen else _dyadic_group(y, ps, occ)
+        if found is not None:
+            out.append(found)
+            seen |= set(found[0])
+    return out
+
+
 def entry_at(ps: PathSum, values: Mapping[int, int]) -> Cyclo:
     """The entry at one boundary assignment: the boundary substituted, then reduced; raises
     :class:`PathSumUnsupported` when a path variable remains."""
@@ -4188,6 +4201,7 @@ __all__ = [
     "constant",
     "cyclotomic",
     "dft_table",
+    "dyadic_groups",
     "eliminate",
     "eliminate_qudit",
     "entry_at",
