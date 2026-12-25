@@ -53,7 +53,7 @@ Entries = dict[tuple[int, int, int], Laurent]
 MAX_WORK = 200_000
 """The most products of integers that a certificate may ask of the kernel."""
 
-MAX_STEP = 50_000
+MAX_STEP = 30_000
 """The most products of integers in one theorem of a certificate."""
 
 _KINDS = {k: k for k in ("Z", "X", "F", "W", "T", "Ti", "B", "S")}
@@ -784,15 +784,20 @@ def _load(v: Laurent) -> int:
 
 
 def _work(
-    steps: Mapping[tuple[int, int], Any], rows: Sequence[Sequence[_Rows]], path: _Path | None
+    steps: Mapping[tuple[int, int], Any],
+    rows: Sequence[Sequence[_Rows]],
+    path: _Path | None,
+    size: Sequence[int],
 ) -> tuple[int, int]:
     """The products of integers that the check of ``rows``, or of ``path``, asks for: all, and the
     most in one step."""
     p, whole, most = len(rows[0]), 0, 0
+    small = sum(k**3 for k in size) // 2
     loads = [[[sum(map(_load, row.values())) for _p, row in rs.rows] for rs in run] for run in rows]
     tails = max((_load(c) for tail in path.tails for c in tail), default=0) if path else 0
     for (run, i), values in steps.items():
-        after, total = (i + 1) % p, 0
+        after = (i + 1) % p
+        total = len(values) * (len(rows[run][i].rows) + 1) * small
         for pair in values:
             lines: list[dict[int, int]] = [{}, {}]
             for m, line in zip(pair, lines, strict=True):
@@ -849,7 +854,7 @@ def _certificate(
     failed: NetUnsupported | None = None
     try:
         rows = _closure(steps, begin, p, q, lo)
-        options.append((_work(steps, rows, None), rows, None))
+        options.append((_work(steps, rows, None, size), rows, None))
     except NetUnsupported as exc:
         failed = exc
     if letters == 1:
@@ -858,7 +863,7 @@ def _certificate(
         for run, vectors in enumerate(path.vectors):
             for m, vector in enumerate(vectors):
                 rows[run][(lo + m) % p].rows.append(({}, vector))
-        options.append((_work(steps, rows, path), rows, path))
+        options.append((_work(steps, rows, path, size), rows, path))
     if not options:
         assert failed is not None
         raise failed
