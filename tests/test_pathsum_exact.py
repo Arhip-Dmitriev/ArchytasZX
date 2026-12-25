@@ -406,3 +406,11 @@ def test_the_pivot_is_the_lowest_path_variable_alone_in_the_quotient() -> None:
         assert P._pivot(q, path, y) == min(fit, default=None)
         found += bool(fit)
     assert 100 < found < 400
+
+
+def test_rref_is_reduced_and_refuses_an_unsolvable_system() -> None:
+    from archytaszx.algebra.pathsum import rref
+
+    assert rref([({3, 5}, 1), ({3, 7}, 0), ({5, 7}, 1)]) == [(3, {7}, 0), (5, {7}, 1)]
+    assert rref([({3, 5}, 1), ({3, 5}, 0)]) is None
+    assert rref([]) == []

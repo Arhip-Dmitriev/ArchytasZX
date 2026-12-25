@@ -2998,22 +2998,37 @@ def _phase_at(phase: PhasePoly, values: Mapping[int, int]) -> Fraction:
 
 def rref(rows: Iterable[tuple[set[int], int]]) -> list[tuple[int, set[int], int]] | None:
     """Reduced row echelon form over F_2 with the variables in ascending order, as (pivot,
-    other variables, constant); None when the system has no solution."""
+    other variables, constant); None when the system has no solution. Rows are bitmasks, bit i
+    the i-th variable and the top bit the constant."""
     work = [(set(v), b) for v, b in rows]
     columns = sorted(set().union(*(v for v, _b in work))) if work else []
-    done: list[tuple[set[int], int]] = []
-    for col in columns:
-        hit = next((i for i, (v, _b) in enumerate(work) if col in v), None)
-        if hit is None:
+    bit = {v: 1 << i for i, v in enumerate(columns)}
+    top = 1 << len(columns)
+    basis: dict[int, int] = {}
+    pivots = 0
+    for v, b in work:
+        row = sum(bit[x] for x in v) | (top if b else 0)
+        while hit := row & pivots:
+            row ^= basis[hit & -hit]
+        if row == top:
+            return None
+        if not row:
             continue
-        pv, pb = work.pop(hit)
-        work = [(v ^ pv, b ^ pb) if col in v else (v, b) for v, b in work]
-        done = [(v ^ pv, b ^ pb) if col in v else (v, b) for v, b in done]
-        done.append((pv, pb))
-    if any(b for v, b in work if not v):
-        return None
-    out = [(min(v), v - {min(v)}, b) for v, b in done]
-    return sorted(out, key=lambda r: r[0])
+        low = row & -row
+        for pivot, other in basis.items():
+            if other & low:
+                basis[pivot] = other ^ row
+        basis[low] = row
+        pivots |= low
+    out = []
+    for low, row in sorted(basis.items()):
+        rest = (row ^ low) & (top - 1)
+        names = set()
+        while rest:
+            names.add(columns[(rest & -rest).bit_length() - 1])
+            rest &= rest - 1
+        out.append((columns[low.bit_length() - 1], names, int(row >= top)))
+    return out
 
 
 def _solve(
