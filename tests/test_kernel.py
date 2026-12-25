@@ -26,7 +26,7 @@ import pytest
 
 from archytaszx.diagram.generators import X_SPIDER, GeneratorType
 from archytaszx.diagram.graph import Diagram
-from archytaszx.repl.commands import Session, run
+from archytaszx.repl.commands import Outcome, Session, Text, run
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics.certificate import Certificate, Derivation, DerivationKind
 from archytaszx.semantics.lean_net import check, lean_project
@@ -464,7 +464,7 @@ def test_a_restricted_repeat_of_n_minus_one_exports(
     assert run(session, "certificate kernel").ok
     out = run(session, "certificate lean notexts")
     assert out.ok
-    source = out.blocks[-1].text
+    source = _texts(out)[-1]
     assert hypothesis in source.rsplit("theorem main", 1)[1]
 
 
@@ -572,11 +572,15 @@ def test_a_restricted_chain_family_exports(pair: tuple[str, str], clause: str, s
     session.names["a"], session.names["b"] = _parsed(pair[0]), _parsed(pair[1])
     run(session, "load @a")
     decided = run(session, f"decide against @b for {clause}")
-    assert any("certificate kernel" in b.text for b in decided.blocks)
+    assert any("certificate kernel" in t for t in _texts(decided))
     assert run(session, "certificate kernel").ok
     out = run(session, "certificate lean notexts")
     assert out.ok
-    assert stated in out.blocks[-1].text.rsplit("theorem main", 1)[1]
+    assert stated in _texts(out)[-1].rsplit("theorem main", 1)[1]
+
+
+def _texts(outcome: Outcome) -> list[str]:
+    return [b.text for b in outcome.blocks if isinstance(b, Text)]
 
 
 def _parsed(text: str) -> Diagram:
@@ -589,7 +593,7 @@ def test_equal_qubit_networks_export_over_one_net() -> None:
     """Both sides one network: every declaration names the one net the export defines."""
     pair = _REPEATS["same"]
     session = _decided_repeat(*pair, "n = 3, d = 2")
-    source = run(session, "certificate lean notexts").blocks[-1].text
+    source = _texts(run(session, "certificate lean notexts"))[-1]
     assert "qCheck N0 N0 " in source
     assert "def N1" not in source and not re.search(r"\bN1\b", source)
 
@@ -602,7 +606,7 @@ def _decided_repeat(left: str, right: str, clause: str) -> Session:
     session.names["a"], session.names["b"] = parse_dsl(head + left), parse_dsl(head + right)
     run(session, "load @a")
     decided = run(session, f"decide against @b for {clause}")
-    assert any("certificate kernel" in b.text for b in decided.blocks)
+    assert any("certificate kernel" in t for t in _texts(decided))
     return session
 
 
