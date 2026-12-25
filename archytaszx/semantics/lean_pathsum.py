@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, NamedTuple, cast
@@ -1481,6 +1481,14 @@ def _var_mask(x: int, free: Sequence[int]) -> int:
     return half * (half - 1) if x == free[0] else (half + 1) * _var_mask(x, free[1:])
 
 
+def _bits(k: int) -> Iterator[int]:
+    """The positions of the ones of ``k``, lowest first."""
+    while k:
+        low = k & -k
+        yield low.bit_length() - 1
+        k ^= low
+
+
 def _without(q: MaskPoly, v: int) -> MaskPoly:
     """The terms of ``q`` without the variable at ``v``."""
     return {k: m for k, m in q.items() if not k >> v & 1}
@@ -1526,30 +1534,48 @@ class _Masks:
     def _next(self, s: _MaskSum) -> tuple[int, int, int | None] | None:
         """The written terms, position and pivot of the cheapest sum of a path variable."""
         best: tuple[int, int, int | None] | None = None
-        held = 0
+        in_cons: dict[int, int] = {}
         for q in s.cons:
             for k in q:
-                held |= k
+                for v in _bits(k):
+                    in_cons[v] = in_cons.get(v, 0) + 1
+        occurs: dict[int, list[int]] = {}
+        for k in s.phase:
+            for v in _bits(k):
+                occurs.setdefault(v, []).append(k)
+        path = sum(1 << p for p in s.path)
         for p in s.path:
-            if held >> p & 1:
+            if p in in_cons:
                 continue
-            quot = {k ^ 1 << p: m for k, m in s.phase.items() if k >> p & 1}
-            units = [v for v in s.path if v != p and self.unit(quot, v)]
-            if not units and not any(k >> v & 1 for v in s.path for k in quot):
+            quot = [k ^ 1 << p for k in occurs.get(p, ())]
+            met = twice = 0
+            for k in quot:
+                twice |= met & k
+                met |= k
+            if not met & path:
                 return 0, p, None
-            for v in units:
-                hits = sum(k >> v & 1 for k in s.phase if not k >> p & 1)
-                hits += sum(k >> v & 1 for q in s.cons for k in q)
+            single = sum(k for k in quot if k and not k & k - 1 and not k & twice)
+            for v in _bits(single & path):
+                if s.phase[1 << v | 1 << p] != self.full:
+                    continue
+                hits = len(occurs[v]) - 1 + in_cons.get(v, 0)
                 cost = (len(quot) - 1) * hits
                 if best is None or cost < best[0]:
                     best = cost, p, v
         return best
 
     def run(self, s: _MaskSum, order: Sequence[int]) -> tuple[list[tuple[str, _MaskSum]], int]:
-        """Each step with the sum after it, the path variables first and then the constraints
+        """Each step with the sum after it, an empty one unless it ends a block of
+        :data:`TRUTH_BLOCK` or is the last, the path variables first and then the constraints
         solved for the positions ``order``, and the number of terms written."""
         out: list[tuple[str, _MaskSum]] = []
         size = 0
+
+        def add(text: str) -> None:
+            if len(out) % TRUTH_BLOCK:
+                out[-1] = (out[-1][0], _MaskSum([], {}, []))
+            out.append((text, s))
+
         while s.path and (step := self._next(s)) is not None:
             cost, p, v = step
             size += cost
@@ -1557,12 +1583,12 @@ class _Masks:
             phase, path = _without(s.phase, p), [x for x in s.path if x not in (p, v)]
             if v is None:
                 s = _MaskSum(path, phase, [quot, *s.cons])
-                out.append((f".dual {p}", s))
+                add(f".dual {p}")
             else:
                 value = _without(quot, v)
                 cons = [_mask_subst(q, v, value) for q in s.cons]
                 s = _MaskSum(path, _mask_subst(phase, v, value), cons)
-                out.append((f".piv {p} {v}", s))
+                add(f".piv {p} {v}")
         todo, moved = list(order), not s.path
         while moved:
             moved = False
@@ -1576,7 +1602,7 @@ class _Masks:
                 size += len(value) * sum(k >> v & 1 for q in (*s.cons, *s.rows) for k in q)
                 phase = _mask_subst(s.phase, v, value)
                 s = _MaskSum([], phase, [q for q in cons if q], [*rows, row])
-                out.append((f".solve {v}", s))
+                add(f".solve {v}")
                 todo.remove(v)
                 moved = True
         return out, size
