@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The Lean export of the QFT circuit, the circuit followed by its inverse and the shifts by a
+"""The Lean export of the QFT circuit, its inverse, the two in series and the shifts by a
 fixed integer, over every count n and dimension d > 0; altered circuits refused."""
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from .test_qft_fourier import (
     ALTERED,
     EQUAL,
     FOURIER,
+    INVERSE,
     INVERSE_FOURIER,
     QFT,
     TWIDDLE,
@@ -40,6 +41,7 @@ from .test_qft_fourier import (
 
 FOUND = {
     "qft": "FamQft.famQft hd n",
+    "inverse": "FamInverse.famQftInverse hd n",
     "qft then inverse": "FamQftInv.famInverse hd n",
     "shift -1": "FamQftInv.famShift hd (-1) n",
     "shift 5": "FamQftInv.famShift hd (5) n",
@@ -95,6 +97,8 @@ def test_an_altered_circuit_has_no_family_theorem(name: str) -> None:
 def test_a_twiddle_that_differs_from_six_digits_on_is_refused(wrong: str) -> None:
     assert _export(QFT.replace(TWIDDLE, wrong), FOURIER) is None
     assert _export(adder().replace("-" + TWIDDLE, f"-({wrong})"), WIRES) is None
+    assert _export(INVERSE.replace("-" + TWIDDLE, f"-({wrong})"), INVERSE_FOURIER) is None
+    assert _export(INVERSE.replace("-" + TWIDDLE, TWIDDLE), INVERSE_FOURIER) is None
 
 
 @pytest.mark.parametrize("amount", [f"1 + {LATE}", "5/2", "n", "d", "d^n", "s"])
@@ -106,7 +110,11 @@ def test_a_shift_that_is_no_fixed_integer_is_refused(amount: str) -> None:
 
 def test_other_sizes_and_scalars_are_refused() -> None:
     assert _export(QFT, FOURIER.replace("F(d^n)", "F(d^(n + 1))")) is None
-    assert _export(QFT, INVERSE_FOURIER) is None
+    assert _export(QFT, INVERSE_FOURIER) is None and _export(INVERSE, FOURIER) is None
+    larger = INVERSE_FOURIER.replace("f1 = F(d^n)", "f1 = F(d^(n + 1))")
+    assert _export(INVERSE, larger) is None
+    flat = INVERSE_FOURIER.replace("F(d^n)", "F(d^(n + 1))")
+    assert _export(INVERSE, flat) is None
     assert _export(QFT, FOURIER + "scalar 1/d\n") is None
     assert _export(QFT + "scalar 2\n", FOURIER + "scalar 2\n") is None
 

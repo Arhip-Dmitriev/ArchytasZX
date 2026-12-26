@@ -88,6 +88,43 @@ outputs g8.out0
 
 _QFT_INVERSE = _ROUND.replace("MIDDLE", "wire g2.out0 -- g4.in0").replace("SCOPE", "")
 
+_INVERSE = """
+count n
+g0 = Z(1 -> 2, d)
+g1 = F(d)
+g2 = F(d)
+g3 = F(d)
+g4 = Z(2 -> 1, d)
+g5 = Zp(1 -> 1, d) phase{x, y: -d^(j - m - 1)*x*y}
+wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g2.out0 -- g3.in0, g3.out0 -- g4.in0
+wire g0.out1 -- g5.in0, g5.out0 -- g4.in1
+repeat n as C0 index j: g0, g1, g2, g3, g4
+pairs P0 of C0 index m: g5
+left P0: g0.out1
+right P0: g4.in1
+inputs g0.in0
+outputs g4.out0
+"""
+
+_INVERSE_FOURIER = """
+count n
+h = Z(0 -> 1, literal 1)
+b = B(d, d^j)
+f = F(d^n)
+f1 = F(d^n)
+f2 = F(d^n)
+t = S(d^j, d)
+e = Z(1 -> 0, literal 1)
+wire h.out0 -- b.in1, b.out0 -- f.in0, f.out0 -- f1.in0, f1.out0 -- f2.in0
+wire f2.out0 -- t.in0, t.out0 -- e.in0
+repeat n as V index j: b
+chain V: b.out0 -> b.in1
+repeat n as U index j: t
+chain U: t.in0 -> t.out0
+inputs b.in0
+outputs t.out1
+"""
+
 _WIRES = """
 count n
 a = Z(1 -> 1, d)
@@ -158,6 +195,17 @@ FAMILIES = (
             "input wire 0 most significant, output wire 0 least significant.",
         ),
         (_QFT, _FOURIER),
+    ),
+    Family(
+        "FamInverse",
+        "FamInverse.famQftInverse hd n",
+        "FamDiagram.radE d n FamQft.φ0",
+        ("FamInverse.DV", "FamInverse.DR3"),
+        (
+            "The inverse QFT circuit on n wires is the inverse Fourier matrix of size d ^ n, F",
+            "three times, input wire 0 least significant, output wire 0 most significant.",
+        ),
+        (_INVERSE, _INVERSE_FOURIER),
     ),
     Family(
         "FamQftInv",

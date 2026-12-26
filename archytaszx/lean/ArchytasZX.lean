@@ -217,3 +217,4 @@ import ArchytasZX.FamReg
 import ArchytasZX.FamWord
 import ArchytasZX.FamQftInv
 import ArchytasZX.RadixPass
+import ArchytasZX.FamInverse
