@@ -14,14 +14,16 @@
 """Fusion in a diagram with general boxes: every copy of one Z spider goes into the copy of
 another that a link joins it to.
 
-:func:`fuse` takes the link at a position among the wires. Each copy of the spider at the far
-end has one port there and meets one copy at the near end. Its other legs become legs of that
-copy, over the indices of both; phases are added where the two spiders match copy by copy.
+:func:`fuse` takes the links at one port of the spider. Each of its copies meets one of them, and
+one copy of the other spider there. Its other legs become legs of that copy, over the indices of
+both; phases are added where the two spiders match copy by copy.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
+from typing import TypeAlias
 
 from archytaszx.algebra.phase import PhaseError
 from archytaszx.diagram.bangbox import BangBoxDomainError
@@ -41,6 +43,7 @@ from archytaszx.diagram.graph import Diagram, Node, PortRef
 from archytaszx.diagram.links import Range, Wires, member
 from archytaszx.diagram.ranges import (
     TRUE,
+    Cond,
     Term,
     Word,
     both,
@@ -52,24 +55,48 @@ from archytaszx.diagram.ranges import (
     var,
 )
 
+Joint: TypeAlias = Sequence[tuple[int, int]]
+"""Links by their positions among the wires, each with its far end."""
 
-def fuse(diagram: Diagram, link: int, far: int) -> GeneralDiagram:
-    """``diagram`` with the spider at end ``far`` of the link at this position fused, copy by
-    copy, into the one at the other end."""
+
+def fuse(diagram: Diagram, joint: Joint) -> GeneralDiagram:
+    """``diagram`` with the spider at the far ends of these links, all at one port of it, fused,
+    copy by copy, into the one at their other ends."""
     f = _family(diagram)
     d = _draft(diagram)
-    if not 0 <= link < len(f.wires) or f.wires[link].kind != "link" or far not in (0, 1):
-        raise MoveError("no link at this position")
-    w = f.wires[link]
-    (p, _), (q, _) = w.ends[1 - far], w.ends[far]
-    hub, guest = d.pieces[int(p.node_id)], d.pieces[int(q.node_id)]
+    if not joint or len({i for i, _ in joint}) != len(joint):
+        raise MoveError("no links, or a link twice")
+    for i, far in joint:
+        if not 0 <= i < len(f.wires) or f.wires[i].kind != "link" or far not in (0, 1):
+            raise MoveError("no link at this position")
+    links = [(f.wires[i], far) for i, far in joint]
+    text = links[0][0].text
+    q = links[0][0].ends[links[0][1]][0]
+    near = [w.ends[1 - far][0] for w, far in links]
+    if any(w.ends[far][0] != q for w, far in links) or len({p.node_id for p in near}) != 1:
+        raise MoveError(f"{text}: the links do not join one port to one node")
+    hub, guest = d.pieces[int(near[0].node_id)], d.pieces[int(q.node_id)]
     if hub is guest or any(x.node.generator_type is not Z_SPIDER for x in (hub, guest)):
-        raise MoveError(f"{w.text}: no link between two Z spiders")
-    if p.direction is q.direction or q in dict(f.legs):
-        raise MoveError(f"{w.text}: both ends on one side, or a range of legs at the far end")
+        raise MoveError(f"{text}: no link between two Z spiders")
+    if any(p.direction is q.direction for p in near) or q in dict(f.legs):
+        raise MoveError(f"{text}: both ends on one side, or a range of legs at the far end")
     inside, outside = f.range_of(hub.home), f.range_of(guest.home)
-    if satisfiable(d.assumed, _own(outside), negated(member(w, far, outside.vars)[0])):
-        raise MoveError(f"{w.text}: a copy of {guest.name} that the link does not meet")
+
+    def hosts(at: Sequence[Term]) -> list[tuple[Cond, tuple[Term, ...]]]:
+        """Per link when the copy ``at`` of the guest meets it, and the copy of the hub there."""
+        out = []
+        for w, far in links:
+            cond, found = member(w, far, at)
+            top = w.ends[1 - far][1][: len(inside.vars)]
+            out.append((cond, tuple(subst_term(t, found) for t in top)))
+        return out
+
+    met = hosts(outside.vars)
+    if satisfiable(d.assumed, _own(outside), *(negated(cond) for cond, _ in met)):
+        raise MoveError(f"{text}: a copy of {guest.name} that no link meets")
+    for cond, at in met:
+        if satisfiable(d.assumed, _own(outside), cond, negated(_all_equal(at, met[0][1]))):
+            raise MoveError(f"{text}: links to copies of {hub.name} in different places")
 
     fresh = _fresh(d, "guest")
 
@@ -85,25 +112,28 @@ def fuse(diagram: Diagram, link: int, far: int) -> GeneralDiagram:
                 )
         return tuple(values[n] for n in rng.names)
 
-    def host(at: tuple[Term, ...]) -> tuple[Term, ...]:
-        """The copy of the hub that the copy ``at`` of the guest meets."""
-        found = member(w, far, at)[1]
-        return tuple(subst_term(t, found) for t in w.ends[1 - far][1][: len(inside.vars)])
-
-    hub.node = _with_phase(f, w, far, (hub.node, inside), (guest.node, outside))
+    if guest.node.phase is not None:
+        if len(links) > 1:
+            raise MoveError(f"{text}: a phase at several links")
+        hub.node = _with_phase(f, *links[0], (hub.node, inside), (guest.node, outside))
+    dim = next(x.dim for x in hub.ports if x.key == near[0])
+    if set(dim.free_symbols) & (set(f.indices) - set(inside.names)):
+        raise MoveError(f"{text}: a dimension that reads the index of a leg")
     ports: list[_Port] = []
     for port in hub.ports:
-        if port.key != p:
+        if port.key not in near:
             ports.append(port)
             continue
-        rng = f.ports[p]
-        left = both(rng.guard, negated(member(w, 1 - far, rng.vars)[0]))
-        if satisfiable(d.assumed, _own(Range(rng.vars, left))):
-            d.boxes.append(Box(f"{hub.name}_rest", Range(rng.vars, left), hub.home))
+        rng = f.ports[near[near.index(port.key)]]
+        used = [
+            negated(member(w, 1 - far, rng.vars)[0])
+            for w, far in links
+            if w.ends[1 - far][0] == port.key
+        ]
+        left = Range(rng.vars, both(rng.guard, *used))
+        if satisfiable(d.assumed, _own(left)):
+            d.boxes.append(Box(f"{hub.name}_rest", left, hub.home))
             ports.append(replace(port, box=len(d.boxes) - 1))
-    dim = next(x.dim for x in hub.ports if x.key == p)
-    if set(dim.free_symbols) & (set(f.indices) - set(inside.names)):
-        raise MoveError(f"{w.text}: a dimension that reads the index of a leg")
     for port in guest.ports:
         if port.key == q:
             continue
@@ -111,13 +141,12 @@ def fuse(diagram: Diagram, link: int, far: int) -> GeneralDiagram:
         rng = f.ports[port.key]
         values: dict[str, Term] = {}
         own = renamed(rng, values)
-        same = _all_equal(inside.vars, host(own[: len(outside.vars)]))
+        same = _all_equal(inside.vars, hosts(own[: len(outside.vars)])[0][1])
         guard = both(inside.guard, subst_cond(rng.guard, values), same)
         box = None
         if own or inside.vars or guard != TRUE:
-            d.boxes.append(
-                Box(f"{hub.name}_{guest.name}", Range((*inside.vars, *own), guard), hub.home)
-            )
+            name = f"{hub.name}_{guest.name}"
+            d.boxes.append(Box(name, Range((*inside.vars, *own), guard), hub.home))
             box = len(d.boxes) - 1
         ports.append(_Port(("guest", port.key), port.direction, dim, box))
     hub.ports = ports
@@ -126,14 +155,14 @@ def fuse(diagram: Diagram, link: int, far: int) -> GeneralDiagram:
         key, terms = end
         if not isinstance(key, PortRef) or key.node_id != q.node_id:
             return end
-        return ("guest", key), (*host(terms[: len(outside.vars)]), *terms)
+        return ("guest", key), (*hosts(terms[: len(outside.vars)])[0][1], *terms)
 
-    at = [i for i, x in enumerate(d.wires) if x.kind == "link"]
-    gone = at[[i for i, x in enumerate(f.wires) if x.kind == "link"].index(link)]
+    gone = {i for i, _ in joint}
+    order = iter([i for i, x in enumerate(f.wires) if x.kind == "link"])
     d.wires = [
         Wires(x.kind, x.range, tuple(map(moved, x.ends)), x.text)
-        for i, x in enumerate(d.wires)
-        if i != gone
+        for x in d.wires
+        if x.kind != "link" or next(order) not in gone
     ]
     d.pieces = [x for x in d.pieces if x is not guest]
     return d.finish()
@@ -148,8 +177,7 @@ def _with_phase(
 ) -> Node:
     """The hub with the phase of the one copy of the guest that each of its copies meets."""
     (node, inside), (other, outside) = hub, guest
-    if other.phase is None:
-        return node
+    assert other.phase is not None
     if other.phase.free_symbols & {n for n, _ in f.readings}:
         raise MoveError(f"{w.text}: a phase that reads digits")
     p, terms = w.ends[1 - far]
@@ -182,4 +210,4 @@ def _with_phase(
     return replace(node, phase=None if phase.is_zero else phase)
 
 
-__all__ = ["fuse"]
+__all__ = ["Joint", "fuse"]

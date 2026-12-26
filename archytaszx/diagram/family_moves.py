@@ -838,11 +838,12 @@ class _Remover:
                 ports.append(_Port(("hub", port), port.direction, dim, at))
             pieces.append(_Piece(f"{name}_hub", replace(up, phase=None), here, ports))
         readings = tuple((n, _reading(r, self.up)) for n, r in f.readings)
-        stated = tuple(c for c in conjuncts(self.assumed) if c not in conjuncts(_plain_least(f)))
+        stated = tuple(c for c in conjuncts(self.assumed) if c not in conjuncts(plain_least(f)))
         return _Draft(f.counts, f.dims, stated, pieces, boxes, wires, readings, Scalar.one())
 
 
-def _plain_least(f: Family) -> Cond:
+def plain_least(f: Family) -> Cond:
+    """Counts at least 0 and dimensions at least 1."""
     least = [at_most(num(0), var(n)) for n in f.counts]
     return both(*least, *(at_most(num(1), var(n)) for n in f.dims))
 
@@ -963,6 +964,7 @@ __all__ = [
     "aligned",
     "assumed_at_step",
     "blocks_of",
+    "plain_least",
     "remove",
     "same_kept",
     "tidy",

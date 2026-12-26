@@ -73,11 +73,11 @@ def _same_at(a: Diagram, b: Diagram, *counts: int) -> bool:
 def test_a_fused_diagram_is_the_same(text: str) -> None:
     a = parse_dsl(text)
     assert a.family is not None
-    b = fuse(a, 0, 1)
+    b = fuse(a, [(0, 1)])
     assert b.family is not None
     assert len(b.family.nodes) == 1
     assert _same_at(a, b, 1, 2, 3)
-    assert kernel.fused(kernel.refl(b), a, b, [(0, 1)], []).lhs is a
+    assert kernel.fused(kernel.refl(b), a, b, [[(0, 1)]], []).lhs is a
 
 
 @pytest.mark.parametrize(
@@ -92,14 +92,22 @@ def test_a_fused_diagram_is_the_same(text: str) -> None:
 )
 def test_no_fusion(text: str, far: int) -> None:
     with pytest.raises(MoveError):
-        fuse(parse_dsl(text), 0, far)
+        fuse(parse_dsl(text), [(0, far)])
 
 
 def test_the_kernel_makes_the_fused_sides_itself() -> None:
     a, wrong = parse_dsl(ONE_LEG), parse_dsl(ONE_LEG.replace("(n+1)", "n"))
-    b = fuse(wrong, 0, 1)
+    b = fuse(wrong, [(0, 1)])
     with pytest.raises(kernel.KernelError):
-        kernel.fused(kernel.refl(b), a, b, [(0, 1)], [])
-    for links in ([(0, 0)], [(1, 1)], [(0, 2)], [(9, 1)], [(0, 1), (0, 1)]):
+        kernel.fused(kernel.refl(b), a, b, [[(0, 1)]], [])
+    altered: list[list[list[tuple[int, int]]]] = [
+        [[(0, 0)]],
+        [[(1, 1)]],
+        [[(0, 2)]],
+        [[(9, 1)]],
+        [[(0, 1), (0, 1)]],
+        [[]],
+    ]
+    for joints in altered:
         with pytest.raises(kernel.KernelError):
-            kernel.fused(kernel.refl(b), wrong, b, links, [])
+            kernel.fused(kernel.refl(b), wrong, b, joints, [])

@@ -24,10 +24,13 @@ removal leaves being the next equation. Without an index left it goes to
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from archytaszx.diagram.family_match import find_match
+from archytaszx.diagram.bangbox import BangBoxDomainError
+from archytaszx.diagram.family_fuse import Joint, fuse
+from archytaszx.diagram.family_glue import Branch, at_terms
+from archytaszx.diagram.family_match import find_match, find_spiders
 from archytaszx.diagram.family_moves import (
     Embedding,
     LostLink,
@@ -37,10 +40,11 @@ from archytaszx.diagram.family_moves import (
     blocks_of,
     tidy,
 )
-from archytaszx.diagram.family_parts import Places, names_in, plain_pair
+from archytaszx.diagram.family_parts import Places, names_in, plain_pair, with_wires
+from archytaszx.diagram.family_steps import Step, around, ends_of, shifts
 from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import Z_SPIDER
-from archytaszx.diagram.graph import Diagram, PortRef
+from archytaszx.diagram.graph import Diagram, NodeId, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
 from archytaszx.diagram.ranges import (
     Cond,
@@ -48,9 +52,14 @@ from archytaszx.diagram.ranges import (
     RangeError,
     Term,
     Word,
+    both,
+    conjuncts,
+    equal,
     hidden,
     names_of,
     negated,
+    num,
+    subst_cond,
     subst_term,
     var,
 )
@@ -61,6 +70,9 @@ DEPTH = 10
 
 MATCHING = False
 """Whether :func:`default_ways` has ``match``, whose rules have no Lean lemma."""
+
+BASES = 8
+"""The largest base value of a recursion, plus one."""
 
 GOALS = 120
 """The most equations of one search."""
@@ -78,7 +90,9 @@ def plain_proof(a: Diagram, b: Diagram) -> kernel.Theorem | None:
 
 def default_ways() -> tuple[str, ...]:
     """What a search tries on an equation with indices."""
-    return ("match", "copies", "induction") if MATCHING else ("copies", "induction")
+    if MATCHING:
+        return ("match", "copies", "induction", "recursion")
+    return ("copies", "induction")
 
 
 @dataclass
@@ -112,7 +126,11 @@ class _Search:
             except (kernel.KernelError, MoveError, RangeError, LinkError):
                 pass
         try:
-            x, y = tidy(a), tidy(aligned(a, b))
+            x = tidy(a)
+            try:
+                y = tidy(aligned(a, b))
+            except MoveError:
+                y = tidy(aligned(x, tidy(b)))
             found = self.solve_tidy(x, y, depth)
             return None if found is None else kernel.tidied(found, a, b)
         except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
@@ -155,15 +173,38 @@ class _Search:
         if not a.family.boxes and not b.family.boxes:
             found = self.plain(*plain_pair(a, b))
             return None if found is None else kernel.without_boxes(found, a, b)
+        if "match" in self.ways:
+            found = self.fused(a, b, depth)
+            if found is not None:
+                return found
+        tries = {"copies": self.copies, "induction": self.induction, "recursion": self.recursion}
         for way in (w for w in self.ways if w != "match"):
-            found = self.copies(a, b, depth) if way == "copies" else self.induction(a, b, depth)
+            found = tries[way](a, b, depth)
             if found is not None:
                 return found
         return None
 
+    def fused(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """The equation with every link between two Z spiders fused that can be."""
+        steps: tuple[list[Joint], list[Joint]] = ([], [])
+        for d, done in zip((a, b), steps, strict=True):
+            while (found := _fusion(d)) is not None:
+                at, d = found
+                done.append(at)
+        if not any(steps):
+            return None
+        rest = self.solve(*kernel.fused_sides(a, b, *steps), depth + 1)
+        return None if rest is None else kernel.fused(rest, a, b, *steps)
+
     def matched(self, a: Diagram, b: Diagram) -> kernel.Theorem | None:
         """The copies of one side as copies of the other, as they are or without the identity
         spiders between links."""
+        try:
+            legs = find_spiders(a, b)
+            if legs is not None:
+                return kernel.renamed_copies(a, b, *legs)
+        except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
+            self.notes.append(str(exc))
         spiders = _identities(a), _identities(b)
         for nodes in (((), ()), spiders) if any(spiders) else (((), ()),):
             try:
@@ -297,6 +338,99 @@ class _Search:
         if rest is None:
             return None
         return kernel.removal(a, b, count, step, least, maps, bases, rest)
+
+    # -- recursion -----------------------------------------------------------------------------
+
+    def recursion(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """By what a copy of one side at a smaller count leaves of it, the other side put in
+        its place."""
+        f = a.family
+        assert f is not None
+        b = aligned(a, b)
+        for count in (n for n in f.counts if n in f.open):
+            for x, y in ((a, b), (b, a)):
+                found = self.recurse(x, y, count, depth)
+                if found is not None:
+                    return found if x is a else kernel.symm(found)
+        return None
+
+    def recurse(self, a: Diagram, b: Diagram, count: str, depth: int) -> kernel.Theorem | None:
+        """:meth:`recursion` on ``count`` with the context from ``a``."""
+        f = a.family
+        assert f is not None
+        put = {count: var(count) + 1}
+        for step in _outer_steps(a, put, f.assumed):
+            self.left -= 1
+            if self.left < 0:
+                return None
+            branch = Branch(put, f.assumed, ({},), step.context)
+            try:
+                one, two = kernel.branch_sides(a, b, branch)
+                proof = _in_context(*one, step)
+            except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
+                self.notes.append(str(exc))
+                continue
+            rest = self.solve(*two, depth + 1)
+            if rest is None:
+                continue
+            bases = []
+            before = subst_cond(f.assumed, {count: var(count) - 1})
+            for k in range(BASES):
+                if not f.may(equal(var(count), num(k)), negated(before)):
+                    continue
+                at = {count: k}
+                base = self.solve(a.substitute(at), b.substitute(at), depth + 1)
+                if base is None:
+                    return None
+                bases.append((at, base))
+            return kernel.recursion(a, b, var(count), bases, [(branch, proof, rest)])
+        return None
+
+
+def _outer_steps(a: Diagram, put: Mapping[str, Term], when: Cond) -> Iterator[Step]:
+    """What ``a`` at the values ``put`` has around ``a``, where ``when`` holds."""
+    f = a.family
+    assert f is not None
+    stated = conjuncts(both(subst_cond(f.assumed, put), when))
+    small, big = at_terms(a, {}, stated), at_terms(a, put, stated)
+    big = with_wires(big, range(len(blocks_of(big))))
+    spiders = ends_of(a)
+    for maps in shifts(f, 1):
+        for ends in dict.fromkeys((spiders, ())):
+            try:
+                yield around(big, small, maps, ends)
+            except (MoveError, RangeError, LinkError, BangBoxDomainError):
+                continue
+
+
+def _in_context(a: Diagram, b: Diagram, step: Step) -> kernel.Theorem:
+    """``a`` at the larger count is ``b``, ``a`` at the smaller one in the context of ``step``."""
+    items = range(len(blocks_of(a)))
+    x, y = kernel.wired(a, b, items, ())
+    u, v = kernel.bare(x, y, (), step.spiders)
+    found = kernel.renamed_copies(u, v, step.there, step.back, step.legs)
+    return kernel.wires(kernel.identities(found, x, y, (), step.spiders), a, b, items, ())
+
+
+def _fusion(d: Diagram) -> tuple[Joint, Diagram] | None:
+    """The first links that fuse, into the spider with fewer indices, and the diagram after."""
+    f = d.family
+    assert f is not None
+    groups: dict[tuple[PortRef, NodeId], list[tuple[int, int]]] = {}
+    for i, w in enumerate(f.wires):
+        if w.kind == "link":
+            for far in (1, 0):
+                key = w.ends[far][0], w.ends[1 - far][0].node_id
+                groups.setdefault(key, []).append((i, far))
+    for (port, near), joint in groups.items():
+        sizes = [len(f.range_of(f.homes[int(i)]).vars) for i in (near, port.node_id)]
+        if sizes[0] > sizes[1]:
+            continue
+        try:
+            return tuple(joint), fuse(d, joint)
+        except (MoveError, RangeError, LinkError, BangBoxDomainError):
+            continue
+    return None
 
 
 def _joinable(a: Diagram, b: Diagram) -> list[tuple[int, ...]]:

@@ -27,6 +27,9 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import TypeAlias
 
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
+from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.diagram.bangbox import BangBoxDomainError
 from archytaszx.diagram.family_moves import (
     MoveError,
@@ -34,11 +37,14 @@ from archytaszx.diagram.family_moves import (
     _family,
     _own,
     aligned,
+    blocks_of,
 )
 from archytaszx.diagram.general import Family, node_read
+from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
-from archytaszx.diagram.links import member
+from archytaszx.diagram.links import Wires, member
 from archytaszx.diagram.ranges import (
+    TRUE,
     Atom,
     Cond,
     Lin,
@@ -47,6 +53,7 @@ from archytaszx.diagram.ranges import (
     Word,
     both,
     conjuncts,
+    either,
     equal,
     hidden,
     names_of,
@@ -71,18 +78,36 @@ class Piece:
     terms: tuple[Term, ...] = ()
 
 
+@dataclass(frozen=True)
+class LegPiece:
+    """:class:`Piece` for the copies of a port of a Z or X spider, over the indices of the port."""
+
+    source: PortRef
+    target: PortRef
+    cond: Cond
+    terms: tuple[Term, ...] = ()
+
+
+Legs: TypeAlias = tuple[Sequence[LegPiece], Sequence[LegPiece]]
+
+
 def check_match(
-    left: Diagram, right: Diagram, there: Sequence[Piece], back: Sequence[Piece]
+    left: Diagram,
+    right: Diagram,
+    there: Sequence[Piece],
+    back: Sequence[Piece],
+    legs: Legs = ((), ()),
 ) -> None:
     """MoveError unless ``there`` is a one-to-one map of the node copies of ``left`` onto those
-    of ``right``, ``back`` its inverse, that keeps node data, links and boundary slots."""
+    of ``right``, ``back`` its inverse, that keeps node data, links and boundary slots. ``legs``
+    maps the port copies of the spiders it names, both ways; other ports keep their place."""
     right = aligned(left, right)
     f, g = _family(left), _family(right)
     for d in (left, right):
         if d.parameters or d.divisors:
             raise MoveError("a parameter with a value, or a divisor")
-        if _family(d).legs or any(b.copy_scalar is not None for b in _family(d).boxes):
-            raise MoveError("a leg with its own indices, or a scalar per copy")
+        if any(b.copy_scalar is not None for b in _family(d).boxes):
+            raise MoveError("a scalar per copy")
     if repr(left.scalar) != repr(right.scalar):
         raise MoveError("the scalars differ")
     assumed = f.assumed
@@ -90,10 +115,87 @@ def check_match(
     _check_images(assumed, g, f, back)
     _check_round(assumed, f, g, there, back)
     _check_round(assumed, g, f, back, there)
+    named = _named_spiders(f, legs[0]), _named_spiders(g, legs[1])
     for i, k in {(p.source, p.target) for p in there}:
-        if not _alike(f, g, there, i, k) and not _alike(g, f, back, k, i):
+        if (i in named[0]) != (k in named[1]):
+            raise MoveError(f"{f.nodes[i][0]}: legs named on one side alone")
+        whole = i not in named[0]
+        if not _alike(f, g, there, i, k, whole) and not _alike(g, f, back, k, i, whole):
             raise MoveError(f"{f.nodes[i][0]}: another type, dimension or phase at an image")
-    _check_wires(assumed, f, g, there)
+    _check_legs(assumed, f, g, there, legs[0], named[0])
+    _check_legs(assumed, g, f, back, legs[1], named[1])
+    _check_leg_round(assumed, f, g, *legs)
+    _check_leg_round(assumed, g, f, *reversed(legs))
+    _check_wires(assumed, f, g, there, legs[0], named[0])
+
+
+def _named_spiders(f: Family, legs: Sequence[LegPiece]) -> frozenset[int]:
+    """The nodes whose ports ``legs`` maps; MoveError on another node that has a range of legs."""
+    named = frozenset(int(p.source.node_id) for p in legs)
+    if not {p.source for p in legs} <= f.ports.keys():
+        raise MoveError("no port at this position")
+    if any(int(port.node_id) not in named for port, _ in f.legs):
+        raise MoveError("a range of legs without an image")
+    if any(f.nodes[i][1].generator_type not in (Z_SPIDER, X_SPIDER) for i in named):
+        raise MoveError("the legs of a node that is no spider")
+    return named
+
+
+def _check_legs(
+    assumed: Cond,
+    f: Family,
+    g: Family,
+    pieces: Sequence[Piece],
+    legs: Sequence[LegPiece],
+    named: frozenset[int],
+) -> None:
+    """Every copy of every port of the ``named`` nodes in a piece, every image a copy of a port
+    on the same side of the image of its node."""
+    known = {*f.counts, *f.dims}
+    for port, rng in f.ports.items():
+        i = int(port.node_id)
+        if i not in named:
+            continue
+        name = f.port_names[port]
+        mine = [p for p in legs if p.source == port]
+        if satisfiable(assumed, _own(rng), *(negated(p.cond) for p in mine)):
+            raise MoveError(f"{name}: a copy without an image")
+        home = rng.vars[: len(f.range_of(f.homes[i]).vars)]
+        for p in mine:
+            if p.target not in g.ports or p.target.direction is not port.direction:
+                raise MoveError(f"{name}: no port of the same direction at its image")
+            if not names_of(p.cond).union(*map(names_of, p.terms)) <= known.union(rng.names):
+                raise MoveError(f"{name}: a name that is no index of it")
+            here = both(assumed, _own(rng), p.cond)
+            if satisfiable(here, negated(g.ports[p.target].at(p.terms))):
+                raise MoveError(f"{name}: an image outside the range")
+            k = int(p.target.node_id)
+            top = p.terms[: len(g.range_of(g.homes[k]).vars)]
+            values = f.range_of(f.homes[i]).bind(home)
+            for q in pieces:
+                if q.source != i:
+                    continue
+                same = _all_equal([subst_term(t, values) for t in q.terms], top)
+                met = subst_cond(q.cond, values)
+                if satisfiable(here, met, *(() if q.target != k else (negated(same),))):
+                    raise MoveError(f"{name}: a leg at another node than the image of its own")
+
+
+def _check_leg_round(
+    assumed: Cond, f: Family, g: Family, there: Sequence[LegPiece], back: Sequence[LegPiece]
+) -> None:
+    """:func:`_check_round` for ports."""
+    for p in there:
+        rng = f.ports[p.source]
+        values = g.ports[p.target].bind(p.terms)
+        for q in back:
+            if q.source != p.target:
+                continue
+            met = both(assumed, _own(rng), p.cond, subst_cond(q.cond, values))
+            again = [subst_term(t, values) for t in q.terms]
+            wrong = () if q.target != p.source else (negated(_all_equal(again, rng.vars)),)
+            if satisfiable(met, *wrong):
+                raise MoveError("the way back leads to another leg")
 
 
 def _check_images(assumed: Cond, f: Family, g: Family, pieces: Sequence[Piece]) -> None:
@@ -141,18 +243,21 @@ def _symbols(node: Node) -> set[str]:
     return set(out).union(*(p.dim.free_symbols for p in (*node.inputs, *node.outputs)))
 
 
-def _alike(f: Family, g: Family, pieces: Sequence[Piece], i: int, k: int) -> bool:
-    """The copies of node ``i`` and their images of node ``k`` have the same data."""
+def _alike(
+    f: Family, g: Family, pieces: Sequence[Piece], i: int, k: int, whole: bool = True
+) -> bool:
+    """The copies of node ``i`` and their images of node ``k`` have the same data, the ports in
+    their places too when ``whole``."""
     mine = [p for p in pieces if (p.source, p.target) == (i, k)]
     try:
         for p in mine:
-            _check_node(f, g, p)
+            _check_node(f, g, p, whole)
     except (MoveError, RangeError, BangBoxDomainError):
         return False
     return bool(mine)
 
 
-def _check_node(f: Family, g: Family, piece: Piece) -> None:
+def _check_node(f: Family, g: Family, piece: Piece, whole: bool) -> None:
     """The same type, dimensions and phase at a copy and its image."""
     name, node = f.nodes[piece.source]
     other = g.nodes[piece.target][1]
@@ -167,13 +272,40 @@ def _check_node(f: Family, g: Family, piece: Piece) -> None:
     node, image = node_read(node, apart), node_read(other, {**apart, **values})
     held = []
     for n in (node, image):
-        dims = [[repr(p.dim) for p in side] for side in (n.inputs, n.outputs)]
-        held.append((n.generator_type, dims, None if n.phase is None else n.phase.digest()))
-    if held[0] != held[1]:
+        dims: object = [[repr(p.dim) for p in side] for side in (n.inputs, n.outputs)]
+        if not whole:
+            dims = {repr(p.dim) for p in (*n.inputs, *n.outputs)}
+        held.append((n.generator_type, dims))
+    if held[0] != held[1] or not _same_phase(node.phase, image.phase):
         raise MoveError(f"{name}: another type, dimension or phase at its image")
 
 
-def _check_wires(assumed: Cond, f: Family, g: Family, there: Sequence[Piece]) -> None:
+def _same_phase(p: PhaseVector | None, q: PhaseVector | None) -> bool:
+    """Equal data, or equal at every index once the difference is expanded."""
+    if p is None or q is None:
+        other = p if q is None else q
+        return other is None or other.is_zero
+    if p.digest() == q.digest():
+        return True
+    if p.dim != q.dim or p.is_weighted or q.is_weighted:
+        return False
+
+    def same(x: Phase, y: Phase) -> bool:
+        return bool(sp.expand(x.to_sympy_turns() - y.to_sympy_turns()) == 0)
+
+    rules = [x.stored_rule or Phase.zero() for x in (p, q)]
+    each = p.entries().keys() | q.entries().keys()
+    return same(*rules) and all(same(p.get(i), q.get(i)) for i in each)
+
+
+def _check_wires(
+    assumed: Cond,
+    f: Family,
+    g: Family,
+    there: Sequence[Piece],
+    legs: Sequence[LegPiece],
+    named: frozenset[int],
+) -> None:
     """Every link goes to a link and every boundary slot to the slot in its place."""
 
     def images(
@@ -181,6 +313,13 @@ def _check_wires(assumed: Cond, f: Family, g: Family, there: Sequence[Piece]) ->
     ) -> Iterator[tuple[Cond, PortRef, tuple[Term, ...]]]:
         port, terms = end
         i = int(port.node_id)
+        if i in named:
+            own = f.ports[port].bind(terms)
+            for q in legs:
+                if q.source == port:
+                    found = tuple(subst_term(t, own) for t in q.terms)
+                    yield subst_cond(q.cond, own), q.target, found
+            return
         values = f.range_of(f.homes[i]).bind(terms)
         for p in there:
             if p.source == i:
@@ -386,4 +525,41 @@ def _piece(f: Family, g: Family, i: int, k: int, here: Lin, there: Lin) -> Piece
     return Piece(i, k, cond, terms)
 
 
-__all__ = ["Piece", "check_match", "find_match"]
+def find_spiders(left: Diagram, right: Diagram) -> tuple[list[Piece], list[Piece], Legs] | None:
+    """Pieces for :func:`check_match` between nodes that all have boundary slots: a leg goes to
+    the leg at its slot. None when a node has none."""
+    right = aligned(left, right)
+    pairs = list(zip(blocks_of(left), blocks_of(right), strict=True))
+    f, g = _family(left), _family(right)
+    there = _from_slots(f, g, pairs)
+    back = _from_slots(g, f, [(y, x) for x, y in pairs])
+    if there is None or back is None:
+        return None
+    return there[0], back[0], (there[1], back[1])
+
+
+def _from_slots(
+    f: Family, g: Family, items: Sequence[tuple[Wires[PortRef], Wires[PortRef]]]
+) -> tuple[list[Piece], list[LegPiece]] | None:
+    nodes: dict[tuple[int, int, tuple[Term, ...]], list[Cond]] = {}
+    legs: list[LegPiece] = []
+    for x, y in items:
+        (p, _), (q, slot) = x.ends[0], y.ends[0]
+        i, k = int(p.node_id), int(q.node_id)
+        rng, home = f.ports[p], f.range_of(f.homes[i])
+        cond, found = member(x, 0, rng.vars)
+        terms = tuple(subst_term(t, found) for t in slot)
+        if not satisfiable(f.assumed, _own(rng), cond):
+            continue
+        legs.append(LegPiece(p, q, cond, terms))
+        top = terms[: len(g.range_of(g.homes[k]).vars)]
+        inner = set(rng.names) - set(home.names)
+        if any(inner & names_of(t) for t in top):
+            return None
+        nodes.setdefault((i, k, top), []).append(TRUE if inner else cond)
+    if {i for i, _, _ in nodes} != set(range(len(f.nodes))):
+        return None
+    return [Piece(i, k, either(*conds), top) for (i, k, top), conds in nodes.items()], legs
+
+
+__all__ = ["LegPiece", "Legs", "Piece", "check_match", "find_match", "find_spiders"]

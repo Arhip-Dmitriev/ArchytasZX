@@ -76,7 +76,7 @@ import re
 import weakref
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, TypeAlias, cast
 
@@ -91,22 +91,33 @@ from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.bangbox import BangBoxDomainError, free_mult_symbols, index_symbols
 from archytaszx.diagram.compare import isomorphic, isomorphism
-from archytaszx.diagram.family_fuse import fuse
-from archytaszx.diagram.family_match import Piece, check_match
-from archytaszx.diagram.general import GeneralDiagram, general_issues
+from archytaszx.diagram.family_fuse import Joint, fuse
+from archytaszx.diagram.family_glue import Branch, Context, at_terms, glue
+from archytaszx.diagram.family_match import Legs, Piece, check_match
+from archytaszx.diagram.general import Family, GeneralDiagram, general_issues
 from archytaszx.diagram.generators import MIXED_ONLY
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
 from archytaszx.diagram.links import LinkError, Range
 from archytaszx.diagram.ranges import (
     Cond,
+    Lin,
     RangeError,
+    Term,
+    at_most,
+    below,
+    both,
+    conjuncts,
     equal,
     names_of,
     negated,
     num,
+    quotient,
+    satisfiable,
     show_cond,
+    subst_cond,
     var,
 )
+from archytaszx.diagram.ranges import subst as term_at
 from archytaszx.diagram.validate import zero_copy_dimension
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
@@ -181,7 +192,7 @@ class Inference:
     bounded_width, open_width, induction, induction_offset, induction_param,
     induction_offset_param, phase_instance, subst, shift, or for general boxes relabel, tidy,
     removal, cut, parts, copies, join_items, wires, as_family, identities, renamed_copies, fused,
-    cases, no_values, without_boxes, and and scaled."""
+    within, recursion, cases, no_values, without_boxes and scaled."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -1022,29 +1033,35 @@ def identities(
 
 @_trace.traced("kernel.renamed_copies")
 def renamed_copies(
-    a: Diagram, b: Diagram, there: Sequence[Piece], back: Sequence[Piece]
+    a: Diagram,
+    b: Diagram,
+    there: Sequence[Piece],
+    back: Sequence[Piece],
+    legs: Legs = ((), ()),
 ) -> Theorem:
     """``a = b`` when the pieces ``there`` map the node copies of ``a`` one to one onto those of
     ``b``, with the inverse ``back``, and keep nodes, links and boundary slots
     (:func:`~archytaszx.diagram.family_match.check_match`)."""
     with _moving("renamed_copies"):
         _valid(a, b)
-        check_match(a, b, there, back)
+        check_match(a, b, there, back, legs)
     data: dict[str, object] = {"there": tuple(there), "back": tuple(back)}
+    if any(legs):
+        data["legs"] = tuple(map(tuple, legs))
     return Theorem(_TOKEN, a, b, Inference("renamed_copies", data=data))
 
 
 def fused_sides(
-    a: Diagram, b: Diagram, links_a: Sequence[tuple[int, int]], links_b: Sequence[tuple[int, int]]
+    a: Diagram, b: Diagram, joints_a: Sequence[Joint], joints_b: Sequence[Joint]
 ) -> Pair:
-    """Both sides with the Z spiders at these links and far ends fused, one link after the
+    """Both sides with the Z spiders at these links fused, one joint after the
     other (:func:`~archytaszx.diagram.family_fuse.fuse`)."""
     with _moving("fused"):
         _valid(a, b)
-        for link, far in links_a:
-            a = fuse(a, link, far)
-        for link, far in links_b:
-            b = fuse(b, link, far)
+        for joint in joints_a:
+            a = fuse(a, joint)
+        for joint in joints_b:
+            b = fuse(b, joint)
         return a, family_moves.aligned(a, b)
 
 
@@ -1053,13 +1070,121 @@ def fused(
     t: Theorem,
     a: Diagram,
     b: Diagram,
-    links_a: Sequence[tuple[int, int]],
-    links_b: Sequence[tuple[int, int]],
+    joints_a: Sequence[Joint],
+    joints_b: Sequence[Joint],
 ) -> Theorem:
     """``a = b`` when ``t`` joins the :func:`fused_sides`."""
-    _expects("fused", t, *fused_sides(a, b, links_a, links_b))
-    data: dict[str, object] = {"links": (tuple(links_a), tuple(links_b))}
+    _expects("fused", t, *fused_sides(a, b, joints_a, joints_b))
+    data: dict[str, object] = {"joints": (tuple(map(tuple, joints_a)), tuple(map(tuple, joints_b)))}
     return Theorem(_TOKEN, a, b, Inference("fused", (t,), data=data))
+
+
+@_trace.traced("kernel.within")
+def within(t: Theorem, context: Context, a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` when the two are the sides of ``t`` in one ``context``."""
+    _of_moves(t, "within")
+    with _moving("within"):
+        _valid(a, b)
+        other = family_moves.aligned(t.lhs, t.rhs)
+        if not (_same(a, glue(context, [t.lhs])) and _same(b, glue(context, [other]))):
+            raise KernelError("within: the sides are not those of the premise in the context")
+    return Theorem(_TOKEN, a, b, Inference("within", (t,), data={"context": context}))
+
+
+def branch_sides(a: Diagram, b: Diagram, branch: Branch) -> tuple[Pair, Pair]:
+    """``a`` at the values of ``branch`` against ``a`` at its points in the context, and ``b`` at
+    these points in the context against ``b`` at the values."""
+    with _moving("recursion"):
+        b = family_moves.aligned(a, b)
+        f = a.family
+        assert f is not None
+        if not names_of(branch.when) <= {*f.counts, *f.dims}:
+            raise KernelError("recursion: a condition that reads another name than a count")
+        when = conjuncts(both(subst_cond(f.assumed, branch.put), branch.when))
+        whole = [at_terms(d, branch.put, when) for d in (a, b)]
+        around = branch.context.around
+        if around.family is None:
+            raise KernelError("recursion: a context without general boxes")
+        around = GeneralDiagram(replace(around.family, stated=when), around.scalar, {})
+        context = Context(around, branch.context.inner)
+        inside = [glue(context, [at_terms(d, p, when) for p in branch.points]) for d in (a, b)]
+        return (
+            (whole[0], family_moves.aligned(whole[0], inside[0])),
+            (inside[1], family_moves.aligned(inside[1], whole[1])),
+        )
+
+
+def _check_descent(f: Family, measure: Lin, branch: Branch) -> None:
+    """Every point of ``branch`` is allowed and has a smaller measure than its values."""
+    here = both(family_moves.plain_least(f), subst_cond(f.assumed, branch.put), branch.when)
+    for point in branch.points:
+        if not point.keys() | frozenset[str]().union(*map(names_of, point.values())) <= set(
+            f.counts
+        ):
+            raise KernelError("recursion: a point that reads another name than a count")
+        if satisfiable(here, negated(subst_cond(f.assumed, point))):
+            raise KernelError("recursion: a point outside the allowed values")
+        if satisfiable(here, at_most(term_at(measure, branch.put), term_at(measure, point))):
+            raise KernelError("recursion: the measure does not get smaller")
+
+
+def _met(f: Family, branch: Branch) -> Cond:
+    """The counts are values of ``branch``: each one is ``a * count + c``."""
+    parts, values = [], dict[str, Term]()
+    for name, term in branch.put.items():
+        slope = dict(term.coeffs).get(name, 0) if isinstance(term, Lin) else 0
+        if name not in f.counts or slope < 1 or not isinstance(term, Lin) or len(term.coeffs) > 1:
+            raise KernelError("recursion: a value that is not a * count + c")
+        over = var(name) - term.const
+        values[name] = quotient(over, slope, False)
+        parts += [equal(quotient(over, slope, True), num(0)), at_most(num(0), over)]
+    return both(*parts, subst_cond(branch.when, values))
+
+
+@_trace.traced("kernel.recursion")
+def recursion(
+    a: Diagram,
+    b: Diagram,
+    measure: Lin,
+    bases: Sequence[tuple[Mapping[str, int], Theorem]],
+    branches: Sequence[tuple[Branch, Theorem, Theorem]],
+) -> Theorem:
+    """``a = b`` for all counts: ``bases`` prove it at numbers for some counts, each branch at
+    its values from its points with the :func:`branch_sides`. Every allowed value is a base or a
+    value of a branch, and ``measure``, never negative, is smaller at the points."""
+    f = a.family
+    if f is None or b.family is None:
+        raise KernelError("recursion: a side without general boxes")
+    with _moving("recursion"):
+        _alike("recursion", a, b)
+        if not names_of(measure) <= set(f.counts):
+            raise KernelError("recursion: a measure that reads another name than a count")
+        if f.may(below(measure, num(0))):
+            raise KernelError("recursion: a negative measure")
+        met = [_met(f, branch) for branch, _, _ in branches]
+        for at, _ in bases:
+            if not at or not at.keys() <= set(f.counts):
+                raise KernelError("recursion: a base at a name that is no count")
+            met.append(both(*(equal(var(n), num(k)) for n, k in at.items())))
+        if f.may(*map(negated, met)):
+            raise KernelError("recursion: a value that is no base and in no branch")
+        for branch, _, _ in branches:
+            _check_descent(f, measure, branch)
+        for at, t in bases:
+            _of_moves(t, "recursion")
+            if not (_same(t.lhs, a.substitute(at)) and _same(t.rhs, b.substitute(at))):
+                raise KernelError("recursion: a base is another equation")
+    for branch, first, second in branches:
+        one, two = branch_sides(a, b, branch)
+        _expects("recursion", first, *one)
+        _expects("recursion", second, *two)
+    data: dict[str, object] = {
+        "measure": measure,
+        "bases": tuple(dict(at) for at, _ in bases),
+        "branches": tuple(branch for branch, _, _ in branches),
+    }
+    premises = (*(t for _, t in bases), *(t for _, x, y in branches for t in (x, y)))
+    return Theorem(_TOKEN, a, b, Inference("recursion", premises, data=data))
 
 
 def two_cases(a: Diagram, b: Diagram, cond: Cond) -> tuple[Pair, Pair]:
