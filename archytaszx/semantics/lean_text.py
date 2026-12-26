@@ -194,6 +194,8 @@ def _ending(source: str, values: Mapping[str, int]) -> _Ending:
         raise TextUnread("the theorem is over templates and their copies, at every count")
     if at < 0 and "\ndef FA : FamDiagram" in source:
         raise TextUnread(f"the theorem is over the boxed diagram at every count, with {WIRE_NODES}")
+    if at < 0 and "\ndef LA : Diagram" in source:
+        raise TextUnread("the theorem is over the boxed diagram at every count")
     if at < 0:
         raise TextUnread("the export does not end in a theorem over the diagrams")
     stated, proof = _at_values(

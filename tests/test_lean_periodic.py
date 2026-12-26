@@ -21,6 +21,7 @@ import re
 import pytest
 
 from archytaszx.algebra.pathsum import PathSumUnsupported
+from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
@@ -182,6 +183,16 @@ def test_the_kernel_export_is_over_the_diagrams_without_axioms(name: str) -> Non
     assert "\naxiom " not in source and "sorry" not in source
     assert "period_diagrams" in source and K.diagram_level(source)
     assert "(sA n) (LA.expandOpen cA n)" in source
+
+
+def test_the_shell_calls_every_step_proved() -> None:
+    session = Session()
+    session.names["l"], session.names["r"] = map(parse_dsl, PERIODIC["shifts"])
+    for line in ("load @l", "decide against @r"):
+        assert run(session, line).ok
+    texts = [b.text for b in run(session, "certificate lean").blocks if isinstance(b, Text)]
+    assert "lean: tensor-network semantics, every step proved" in texts
+    assert any(x.endswith("the theorem is over the boxed diagram at every count") for x in texts)
 
 
 @pytest.mark.parametrize("name", ALTERED)
