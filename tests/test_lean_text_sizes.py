@@ -110,7 +110,18 @@ ROOTS = [
     ("sqrt(d-1)*sqrt(d-1)", "d-1"),
     ("(d-1)^n", "(d-1)^n"),
 ]
-PRODUCTS = [("2^(n*d)", "2^(n*d)"), ("2^(n*d)", "(2^n)^d")]
+PRODUCTS = [
+    ("2^(n*d)", "2^(n*d)"),
+    ("2^(n*d)", "(2^n)^d"),
+    ("d^(m*n/2)", "sqrt(d)^(m*n)"),
+    ("sqrt(d)^(m*n)", "sqrt(d)^(m*n)"),
+    ("sqrt(2)^(m*n)", "2^(m*n/2)"),
+    ("(1/sqrt(d))^(m*n)", "d^(-m*n/2)"),
+    ("d^(3*m*n/2)", "d^(m*n)*sqrt(d)^(m*n)"),
+    ("sqrt(d)^(2*m*n)", "d^(m*n)"),
+    ("sqrt(d)^(m*n)*sqrt(d)", "d^((m*n+1)/2)"),
+    ("sqrt(2*d)^(m*n)", "2^(m*n/2)*d^(m*n/2)"),
+]
 REALS = [("exp(I*pi*n)", "(-1)^n")]
 UNREAD = [
     ("1/sqrt(d-1)", "1/sqrt(d-1)", "the theorem assumes 0 < d, d ≠ 1"),

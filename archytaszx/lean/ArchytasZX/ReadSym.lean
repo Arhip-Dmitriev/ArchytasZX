@@ -460,6 +460,12 @@ theorem cpow_exp {z : ℂ} {r : ℝ} (h : Lc z r) (x : ℂ) : z ^ x = Complex.ex
   rw [Complex.cpow_def_of_ne_zero h0, h, ← Complex.ofReal_exp, ← Complex.ofReal_log (Real.exp_pos r).le,
     Real.log_exp, mul_comm]
 
+theorem Lc.half {z : ℂ} {r : ℝ} (h : Lc z r) : Lc (z ^ (1 / 2 : ℂ)) (1 / 2 * r) := by
+  refine (cpow_exp h _).trans ?_
+  push_cast; rfl
+
+theorem Lc.half' {z : ℂ} {r : ℝ} (h : Lc z r) : Lc (z ^ (1 / ((2 : ℕ) : ℂ))) (1 / 2 * r) := h.half
+
 /-- Proves `Lc` of a product of powers of names and numbers. -/
 macro "log_of" : tactic => `(tactic| (
   repeat' first
@@ -468,6 +474,8 @@ macro "log_of" : tactic => `(tactic| (
     | with_reducible exact Lc.lit _
     | (with_reducible apply Lc.cast; norm_num; done)
     | with_reducible apply Lc.root
+    | with_reducible apply Lc.half
+    | with_reducible apply Lc.half'
     | with_reducible apply Lc.castMul
     | with_reducible apply Lc.castPow
     | with_reducible apply Lc.mul
@@ -510,9 +518,8 @@ theorem eq_of_exp_turn (m : ℤ) {z w a b : ℂ} (hz : z = Complex.exp a) (hw : 
 /-- Closes `z ≠ 0` for a name or a sum of names, by the hypotheses on the names. -/
 macro "no_zero" : tactic => `(tactic| first | assumption | (norm_cast; omega))
 
-/-- Closes the reading of a scalar that is a product of powers of `d` and roots of one, by its
-exponents, which `eq` compares; `h : 0 < d`. -/
-macro "scal_by " eq:term:max : tactic => `(tactic| (
+/-- `scal_by` for the exponents as they stand. -/
+macro "scal_exp " eq:term:max : tactic => `(tactic| (
   simp only [totL, Ex.val_num, Ex.val_pi, Ex.val_I, Ex.val_sqrt, Ex.val_exp, Ex.val_neg, Ex.val_add,
     Ex.val_sub, Ex.val_mul, Ex.val_div, Ex.val_pow, List.map, List.prod_cons, List.prod_nil,
     mul_one, one_mul, Nat.cast_one, Complex.cpow_one, Complex.cpow_natCast]
@@ -546,6 +553,16 @@ macro "scal_by " eq:term:max : tactic => `(tactic| (
        all_goals first
          | ring1
          | (field_simp (disch := no_zero) <;> ring1))))
+
+/-- Closes the reading of a scalar that is a product of powers of `d` and roots of one, by its
+exponents, which `eq` compares; `h : 0 < d`. The second attempt reads a product of counts as one
+natural number. -/
+macro "scal_by " eq:term:max : tactic => `(tactic| first
+  | scal_exp $eq
+  | (simp only [totL, Ex.val_num, Ex.val_pi, Ex.val_I, Ex.val_sqrt, Ex.val_exp, Ex.val_neg,
+       Ex.val_add, Ex.val_sub, Ex.val_mul, Ex.val_div, Ex.val_pow, List.map, List.prod_cons,
+       List.prod_nil, ← Nat.cast_mul]
+     scal_exp $eq))
 
 /-- `scal_by` for equal exponents. -/
 macro "scal_at" : tactic => `(tactic| scal_by eq_of_exp)
