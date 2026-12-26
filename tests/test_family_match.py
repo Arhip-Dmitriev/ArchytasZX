@@ -30,6 +30,7 @@ from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import family_proof, kernel
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.family_proof import general_proof
+from archytaszx.semantics.lean_range_steps import export_general
 
 GATES = ("Z(1 -> 1) phase{k: a*k/d}", "X(1 -> 1) phase{k: b*k/d}")
 
@@ -74,6 +75,8 @@ def test_proved_by_a_match_and_not_when_altered(name: str) -> None:
     proof = general_proof(a, b, ("match",))
     assert proof is not None
     assert general_proof(b, a, ("match",)) is not None
+    text = export_general(proof)
+    assert "GFam.Map" in text and "import ArchytasZX.RangeMatch" in text
     count, gates = left[-1]
     for changed in (
         [*left[:-1], (count, (*gates[:-1], OTHER[1]))],
@@ -83,15 +86,15 @@ def test_proved_by_a_match_and_not_when_altered(name: str) -> None:
         assert general_proof(parse_dsl(run(changed, counts)), b, ("match",)) is None
 
 
-def test_decide_uses_a_match_only_when_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_decide_uses_a_match_unless_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
     left, right, counts = EQUATIONS["halves"]
     a, b = parse_dsl(run(left, counts)), parse_dsl(run(right, counts))
-    assert not family_proof.MATCHING
-    assert decide_equal(a, b).verdict is EqualityVerdict.UNKNOWN
-    monkeypatch.setattr(family_proof, "MATCHING", True)
+    assert family_proof.MATCHING
     assert decide_equal(a, b).verdict is EqualityVerdict.EQUAL
     wrong = parse_dsl(run([*left[:-1], (left[-1][0], OTHER)], counts))
     assert decide_equal(wrong, b).verdict is EqualityVerdict.UNEQUAL
+    monkeypatch.setattr(family_proof, "MATCHING", False)
+    assert decide_equal(a, b).verdict is EqualityVerdict.UNKNOWN
 
 
 def _pair() -> tuple[Diagram, Diagram, list[Piece], list[Piece]]:
@@ -176,7 +179,7 @@ def test_a_box_against_its_copies_written_out() -> None:
     assert b.family is None
     for x, y in ((a, b), (b, a)):
         assert general_proof(x, y, ("match",)) is not None
-        assert general_proof(x, y) is None
+        assert general_proof(x, y, ("copies", "induction")) is None
     for old, new in (("3*n+2", "3*n+3"), ("a*k/d", "2*a*k/d"), ("a*k/d", "(j-3*n)*k/d")):
         other = parse_dsl(
             ROW.replace(old, new).replace("[3*n+1]", "[3*n+2]" if "3*n+" in new else "[3*n+1]")

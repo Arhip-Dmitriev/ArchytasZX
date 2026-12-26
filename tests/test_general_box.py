@@ -51,7 +51,7 @@ from archytaszx.repl.generaldsl import general_text
 from archytaszx.repl.parser import ParseError, parse_dsl
 from archytaszx.repl.printer import render_graph
 from archytaszx.rewrite.cache import diagram_key
-from archytaszx.semantics import kernel
+from archytaszx.semantics import family_proof, kernel
 from archytaszx.semantics.certificate import CertificateError, certify
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.induction import InductionError, prove_by_induction
@@ -599,7 +599,17 @@ CLOSED = "h = Z(0 -> 1); t = Z(1 -> 0); h -> t"
 OTHER = CHAIN.replace("t = Z(1 -> 0)", "t = X(1 -> 0)")
 
 
-def test_decide_with_symbolic_counts_is_unknown() -> None:
+def test_decide_proves_a_chain_of_any_length() -> None:
+    chain, closed, other = (parse_dsl(t) for t in (CHAIN, CLOSED, OTHER))
+    for a, b in ((chain, closed), (closed, chain)):
+        found = decide_equal(a, b)
+        assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
+        assert "rintro b ()" not in kernel.lean(found.proof)
+    assert decide_equal(other, closed).verdict is not EqualityVerdict.EQUAL
+
+
+def test_decide_with_symbolic_counts_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(family_proof, "MATCHING", False)
     chain, closed = parse_dsl(CHAIN), parse_dsl(CLOSED)
     for a, b in ((chain, closed), (closed, chain)):
         for restrict in (None, "n >= 2", "d = 2"):
@@ -696,7 +706,8 @@ def test_commands_refuse_a_general_box_in_words(line: str) -> None:
     assert said.startswith("error") and "general boxes" in said
 
 
-def test_certificate_of_an_unknown_decision_is_refused() -> None:
+def test_certificate_of_an_unknown_decision_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(family_proof, "MATCHING", False)
     session = Session()
     _said(session, f"define @closed = {CLOSED}")
     _said(session, "load " + CHAIN.replace("\n", "; "))
@@ -725,7 +736,7 @@ def test_induct_over_a_count_of_general_boxes() -> None:
     wire = "s = Z(1 -> 1); inputs s.in0; outputs s.out0"
     _said(session, "load " + pair)
     assert _said(session, f"induct on n against {wire}").startswith("induct: proved over n")
-    assert "no Lean export" in _said(session, "certificate lean")
+    assert "every step proved" in _said(session, "certificate lean")
     _said(session, "load " + pair.replace("-a*k", "-2*a*k"))
     assert "unequal" in _said(session, f"induct on n against {wire}")
 

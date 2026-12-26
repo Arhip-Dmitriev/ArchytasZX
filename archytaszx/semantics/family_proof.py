@@ -69,8 +69,8 @@ from archytaszx.semantics import kernel
 DEPTH = 10
 """The most equations one inside the other."""
 
-MATCHING = False
-"""Whether :func:`default_ways` has ``match``, whose rules have no Lean lemma."""
+MATCHING = True
+"""Whether :func:`default_ways` has a search with ``match`` and ``recursion``."""
 
 BASES = 8
 """The largest base value of a recursion, plus one."""
@@ -92,11 +92,11 @@ def plain_proof(a: Diagram, b: Diagram) -> kernel.Theorem | None:
     return None
 
 
-def default_ways() -> tuple[str, ...]:
-    """What a search tries on an equation with indices."""
+def default_ways() -> tuple[tuple[str, ...], ...]:
+    """What the searches try on an equation with indices, one search after the other."""
     if MATCHING:
-        return ("match", "copies", "induction", "recursion")
-    return ("copies", "induction")
+        return (("copies", "induction"), ("match", "copies", "induction", "recursion"))
+    return (("copies", "induction"),)
 
 
 @dataclass
@@ -880,32 +880,38 @@ def general_proof(
     ways: Sequence[str] | None = None,
     stopped: list[str] | None = None,
 ) -> kernel.Theorem | None:
-    """A theorem ``left = right``, or None; ``ways`` are :func:`default_ways` unless given, and
-    empty for identical diagrams only. ``stopped`` takes the size at which the search was cut
-    off."""
-    if ways is None:
-        ways = default_ways()
+    """A theorem ``left = right``, or None; one search with ``ways``, empty for identical diagrams
+    only, or those of :func:`default_ways`. ``stopped`` takes the size at which the last search
+    was cut off."""
+    searches = default_ways() if ways is None else (tuple(ways),)
     try:
         return kernel.relabel(left, right)
     except kernel.KernelError:
         pass
-    if not ways or (left.family is None and right.family is None):
+    if left.family is None and right.family is None:
         return None
-    search = _Search(ways)
-    try:
-        pair = kernel.unscaled(left), kernel.unscaled(right)
+    pair, apart = (left, right), False
+    if left.family is not None and right.family is not None:
+        try:
+            pair = kernel.unscaled(left), kernel.unscaled(right)
+        except kernel.KernelError:
+            return None
         apart = left.scalar == right.scalar and left.scalar != pair[0].scalar
-        if apart:
-            found = search.solve(*pair)
-            if found is not None:
-                return kernel.scaled(found, left, right)
-    except kernel.KernelError:
-        return None
-    if not apart:
-        found = search.solve(left, right)
-    if found is None and search.stopped and stopped is not None:
-        stopped.append(search.stopped)
-    return found
+        if not apart:
+            pair = left, right
+    cut = ""
+    for tried in filter(None, searches):
+        search = _Search(tried)
+        found = search.solve(*pair)
+        if found is not None:
+            try:
+                return kernel.scaled(found, left, right) if apart else found
+            except kernel.KernelError:
+                return None
+        cut = search.stopped or cut
+    if cut and stopped is not None:
+        stopped.append(cut)
+    return None
 
 
 __all__ = [
