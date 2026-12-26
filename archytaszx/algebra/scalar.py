@@ -2182,19 +2182,14 @@ def _carried_frequency(term: sp.Expr, frequency: sp.Expr) -> tuple[sp.Expr, int]
         carry, modulus = delta.args
         if not modulus.is_Integer or int(modulus) % t:
             continue
-        solved = _unit_multiple(numerator, carry, tuple(symbols), t)
-        if solved is not None:
-            if solved:
-                return numerator, t
+        carry_terms = poly_terms(carry, tuple(symbols))
+        if carry_terms is None or not all(c.is_Rational for _m, c in carry_terms):
             continue
-        for unit in range(1, t):
-            if math.gcd(unit, t) != 1:
-                continue
-            rest = poly_terms(sp.expand(numerator - unit * carry), tuple(symbols))
-            if rest is None:
-                break
-            if all(c.is_Integer and int(c) % t == 0 for _m, c in rest):
-                return numerator, t
+        scale = math.lcm(*(int(c.q) for _m, c in carry_terms))
+        if math.gcd(scale, t) == 1 and _unit_multiple(
+            numerator, sp.expand(scale * carry), tuple(symbols), t
+        ):
+            return numerator, t
     return None
 
 

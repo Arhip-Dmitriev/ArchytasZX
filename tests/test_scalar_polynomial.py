@@ -224,6 +224,10 @@ def test_implied_and_carried_deltas_at_a_large_modulus() -> None:
     found = _carried_frequency(ModDelta(A + 2 * B, big), (A + 2 * B) / big)
     assert found == (A + 2 * B, big)
     assert _carried_frequency(ModDelta(A + 2 * B, big), (A + B) / big) is None
+    other = sp.Symbol("other", integer=True)
+    assert _carried_frequency(ModDelta(A + other, big), A / big) is None
+    half = ModDelta(A / 2 + B / 2, 5**20)
+    assert _carried_frequency(half, (3 * A + 3 * B) / 5**20) == (3 * A + 3 * B, 5**20)
 
 
 def test_poly_coeffs_is_poly_coeffs_without_the_dense_form() -> None:
