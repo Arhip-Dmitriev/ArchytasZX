@@ -51,8 +51,7 @@ X_WORK_MAX = 1 << 33
 RESIDUES_MAX = 1 << 24
 # Dimension squared above which a phase-free X node takes an X step.
 SQ_TABLE = 1 << 16
-# The same in the second plan of `sym_plan`, and the table work of a first plan that asks for it.
-SQ_LOW = 1 << 12
+# Table work of a plan above which one with X steps for every phase-free X node is compared.
 TABLE_WORK_MIN = 1 << 18
 # Residue elimination entry sums above which a plan with shift steps on every shift X node is tried.
 XA_WORK_MIN = 2_000_000
@@ -751,14 +750,20 @@ def _fside(n: int, l: int, a: Ex, b: Ex) -> Ex | None:
     return ("neg", b, n) if r else b
 
 
+class EntryCap(Exception):
+    """The leaves of a second plan hold more entries than allowed."""
+
+
 def _table_work(refuter: Any, plan: Plan) -> int:
-    """The entries the kernel walks in ``plan``'s node leaves: a table over several labels times
-    its largest dimension, a leaf holding an X node times that node's dimension."""
+    """The entries the kernel walks in ``plan``'s leaves: a table over several labels, before and
+    after the labels it does not vary in are dropped, times its largest dimension; a leaf holding
+    an X node times that node's dimension."""
     d, total = refuter.labdim, 0
+    for scope in [*plan.scopes, *plan.cscopes, *(sc for sc, _tab in plan.final[0])]:
+        if len(scope) > 1:
+            total += math.prod(d(x) for x in scope) * max(d(x) for x in scope)
     for group, (scope, _tab) in zip(plan.groups, plan.final[0], strict=False):
         size = math.prod(d(x) for x in scope)
-        if len(scope) > 1:
-            total += size * max(d(x) for x in scope)
         nodes = [plan.net.nodes[i] for i in group] if plan.net is not None else []
         total += size * max((refuter.dimv(n.dim) for n in nodes if _head(n.kind) == "X"), default=0)
     return total
@@ -766,8 +771,9 @@ def _table_work(refuter: Any, plan: Plan) -> int:
 
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """:func:`_capped_plan` with X steps from dimension squared `SQ_TABLE`; when it does not
-    build or its :func:`_table_work` exceeds `TABLE_WORK_MIN`, the one from `SQ_LOW` instead if
-    its work is smaller."""
+    build or its :func:`_table_work` exceeds `TABLE_WORK_MIN`, the one with X steps for every
+    phase-free X node instead if its work is smaller. The second is given up once the leaves
+    of its attempt with symbolic tables hold more than `RESIDUES_MAX` entries."""
     before = dict(refuter.__dict__)
     plan: Plan | None = None
     failure: NetUnsupported | None = None
@@ -777,15 +783,17 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         failure = exc
     work = math.inf if plan is None else _table_work(refuter, plan)
     dims = {refuter.dimv(n.dim) for n in net.nodes if _head(n.kind) == "X"}
-    if work > TABLE_WORK_MIN and any(SQ_LOW < dn * dn <= SQ_TABLE for dn in dims):
+    if work > TABLE_WORK_MIN and any(dn * dn <= SQ_TABLE for dn in dims):
         after = dict(refuter.__dict__)
         refuter.__dict__.clear()
         refuter.__dict__.update(before)
-        refuter.__dict__["_sq_cap"] = SQ_LOW
-        with contextlib.suppress(NetUnsupported):
+        refuter.__dict__["_sq_cap"] = 0
+        refuter.__dict__["_entry_cap"] = RESIDUES_MAX
+        with contextlib.suppress(NetUnsupported, EntryCap):
             low = _capped_plan(refuter, net, sigma)
             if _table_work(refuter, low) < work:
                 refuter.__dict__.pop("_sq_cap", None)
+                refuter.__dict__.pop("_entry_cap", None)
                 return low
         refuter.__dict__.clear()
         refuter.__dict__.update(after)
@@ -1621,6 +1629,8 @@ def _finish(
     dense += sum(math.prod(d(x) for x in scope_of([e])) for _nq, e in st.cs)
     cap = refuter.__dict__.get("_dense_cap")
     refuter.__dict__["_dense"] = dense
+    if xbig and dense > refuter.__dict__.get("_entry_cap", math.inf):
+        raise EntryCap
     if cap is not None and dense > cap:
         raise WorkCap(partial(_finish, refuter, net, sigma, st, states, frees, steps, free, xbig))
     cscopes: list[tuple[int, ...]] = []
