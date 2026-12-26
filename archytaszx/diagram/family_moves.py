@@ -138,6 +138,16 @@ class _Draft:
         least += [at_most(num(1), var(n)) for n in self.dims]
         return both(*least, *self.stated)
 
+    def refs(self) -> dict[Key, PortRef]:
+        """The reference of each port in the finished diagram."""
+        out: dict[Key, PortRef] = {}
+        for i, piece in enumerate(self.pieces):
+            at = {Direction.INPUT: 0, Direction.OUTPUT: 0}
+            for port in piece.ports:
+                out[port.key] = PortRef(NodeId(i), port.direction, at[port.direction])
+                at[port.direction] += 1
+        return out
+
     def finish(self, checked: bool = True) -> GeneralDiagram:
         """The diagram; when ``checked``, MoveError on a port copy without exactly one partner."""
         used = {p.home for p in self.pieces} | {q.box for p in self.pieces for q in p.ports}
@@ -152,13 +162,12 @@ class _Draft:
         ]
         nodes: list[tuple[str, Node]] = []
         legs: list[tuple[PortRef, int]] = []
-        refs: dict[Key, PortRef] = {}
+        refs = self.refs()
         for i, piece in enumerate(self.pieces):
             sides: dict[Direction, list[Dim]] = {Direction.INPUT: [], Direction.OUTPUT: []}
             for port in piece.ports:
                 ref = PortRef(NodeId(i), port.direction, len(sides[port.direction]))
                 sides[port.direction].append(port.dim)
-                refs[port.key] = ref
                 if port.box is not None:
                     legs.append((ref, place[port.box]))
             held = Diagram()
@@ -503,7 +512,11 @@ def remove(diagram: Diagram, count: str, step: int, least: int, embedding: Embed
 
 
 class _Remover:
-    """One :func:`remove` call."""
+    """One :func:`remove` call. After :meth:`run`, ``draft`` is the rest by port keys, ``met`` has
+    per slot of the smaller count in the rest the link, its end there and its indices, and
+    ``between`` the link and the port keys of each link of the rest."""
+
+    draft: _Draft
 
     def __init__(
         self, diagram: Diagram, count: str, step: int, least: int, embedding: Embedding
@@ -523,6 +536,8 @@ class _Remover:
         self.legs = dict(f.legs)
         self.maps = embedding.maps
         self.slots = dict(embedding.slots)
+        self.met: list[tuple[int, int, Values] | None] = []
+        self.between: list[tuple[int, Key, Key]] = []
         self._check_maps()
 
     def _check_words(self) -> None:
@@ -699,8 +714,13 @@ class _Remover:
                 rng = Range(big.range.vars, both(big.range.guard, cond))
                 if satisfiable(self.assumed, _own(rng)):
                     blocks.append((("end", k), Wires(w.kind, rng, ((key, terms),), w.text)))
-        links = [x for w in self.f.wires if w.kind == "link" for x in self._link(w.given(self.up))]
-        rest = self._draft_of(gained, [*(w for _, w in blocks), *links]).finish(False)
+        links = []
+        for i, w in enumerate(x for x in self.f.wires if x.kind == "link"):
+            for link in self._link(w.given(self.up)):
+                links.append(link)
+                self.between.append((i, link.ends[0][0], link.ends[1][0]))
+        self.draft = self._draft_of(gained, [*(w for _, w in blocks), *links])
+        rest = self.draft.finish(False)
         return Removal(rest, tuple(tag for tag, _ in blocks), kept)
 
     def _slot(
@@ -721,8 +741,10 @@ class _Remover:
 
         if self.slots.get(int(port.node_id)) == port:
             block(("join", int(port.node_id)), _opposite(port.direction), image)
+            self.met.append(None)
             return out, []
-        for big in (x.given(self.up) for x in self.f.wires if x.kind == "link"):
+        links = (x.given(self.up) for x in self.f.wires if x.kind == "link")
+        for n, big in enumerate(links):
             for e in (0, 1):
                 if big.ends[e][0] != port:
                     continue
@@ -737,6 +759,7 @@ class _Remover:
                 for part, key in found:
                     if satisfiable(inside, cond, part):
                         block(key, other.direction, there, cond, part)
+                        self.met.append((n, e, at))
         stay = []
         for k, (e, x) in enumerate(self.blocks):
             big = x.given(self.up)
