@@ -235,5 +235,7 @@ import ArchytasZX.RangeMerge
 import ArchytasZX.IdxDiagram
 import ArchytasZX.IdxCount
 import ArchytasZX.FamWalk
+import ArchytasZX.FamWalkEval
+import ArchytasZX.FamWalkShift
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
