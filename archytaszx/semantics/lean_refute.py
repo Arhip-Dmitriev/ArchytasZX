@@ -1196,6 +1196,7 @@ class _Refuter:
     ) -> None:
         self.out = _Export(describe or (lambda d: f"a diagram of {len(d.nodes)} nodes"))
         self.out.poly_phases = True
+        self.out.sym.deltas = True
         self.out.sc.closed = self.closed
         self.hint: tuple[int, ...] | None = None
         self.point = {str(k): point_value(v) for k, v in point.items()}
@@ -1917,7 +1918,44 @@ class _Refuter:
         missing = [s for s in e.free_symbols if s != II and str(s) not in self.point]
         if missing:
             raise NetUnsupported(f"the counterexample gives no value for {missing[0]}")
-        return e.xreplace(subs)
+        exps = {a: self.closed_exp(a, subs) for a in e.atoms(Ex)}
+        return e.xreplace({**{a: v for a, v in exps.items() if v is not None}, **subs})
+
+    def closed_exp(self, a: sp.Expr, subs: Mapping[sp.Expr, sp.Expr]) -> sp.Expr | None:
+        """``e^t`` at the point as a power of ``om q`` when ``t`` is 2πi times a rational there,
+        its Lean equation kept in :attr:`exp_facts`; None otherwise."""
+        turns = sp.expand(a.args[0].xreplace(dict(subs)) / (2 * sp.pi * sp.I))
+        if not turns.is_Rational:
+            return None
+        q, p = int(turns.q), int(turns.p) % int(turns.q)
+        value = Om(q) ** p
+        facts = self.__dict__.setdefault("exp_facts", {})
+        if a not in facts:
+            lhs = self.instantiate(self.out.sc.text(a))
+            theta = f"((({int(turns.p)} : ℝ) / {q}) : ℝ)"
+            facts[a] = (
+                f"{lhs} = om {q} ^ {p} := (show {lhs} = ex {theta} by "
+                "unfold ex; refine congrArg Complex.exp ?_; push_cast; ring).trans "
+                f"(ex_of {q} {p} ({(int(turns.p) - p) // q}) (by norm_num) (by norm_num))"
+            )
+        return value
+
+    def exp_lines(self) -> list[str]:
+        """The equations of :attr:`exp_facts` as hypotheses ``hx0``, ``hx1``, ..., each in the
+        form the scalar goals have after their casts."""
+        out = []
+        for i, text in enumerate(self.__dict__.get("exp_facts", {}).values()):
+            out += [
+                f"have hx{i} : {text}",
+                f"try simp only [pow_zero, pow_one, mul_one, Nat.cast_one, inv_one] at hx{i}",
+                f"try push_cast at hx{i}",
+            ]
+        return out
+
+    def exp_step(self) -> str:
+        """The step that rewrites a scalar goal by the :meth:`exp_lines`, before its proof."""
+        names = [f"hx{i}" for i in range(len(self.__dict__.get("exp_facts", {})))]
+        return f"(try simp only [{', '.join(names)}]) <;> " if names else ""
 
     def atom_needs(self, e: sp.Expr) -> set[int]:
         needs: set[int] = set()
@@ -1977,10 +2015,14 @@ class _Refuter:
         return sp.Poly(sum(c * _Z ** (int(e) * k) for (e,), c in g.terms()), _Z, domain="QQ")
 
     def reduced(self, f: sp.Poly) -> sp.Poly:
-        """``f`` modulo Φ_M; for a big field modulo Φ_m of the subfield ``f`` lies in."""
+        """``f`` modulo Φ_M; for a big field modulo Φ_m of the subfield ``f`` lies in, unchanged
+        when that is big too."""
         if not self.big_field():
             return f.rem(self.phi())
-        k, _m, g = self.subfield(f)
+        try:
+            k, _m, g = self.subfield(f)
+        except NetUnsupported:
+            return f
         return self.lift(k, g)
 
     def inverse(self, f: sp.Poly) -> sp.Poly:
@@ -2076,6 +2118,9 @@ class _Refuter:
             k = _int(e.args[0])
             return {0: Fraction(k)} if k else {}
         if isinstance(e, Inv):
+            root = self.root_inverse(e.args[0]) if self.big_field() else None
+            if root is not None:
+                return self.sparse_expr(root)
             inner = self.sparse_expr(e.args[0])
             if not inner:
                 return inner
@@ -2212,12 +2257,21 @@ class _Refuter:
         return self.root_inverse(a.args[0] if isinstance(a, Inv) else a) is not None
 
     def root_inverse(self, inner: sp.Expr) -> sp.Expr | None:
-        """`√s / (k s)` for ``inner = √(k² s)`` with ``k > 1`` and a prime factor of ``s`` above
-        3, else None."""
+        """`√s / (k s)` for ``inner = √(k² s)`` with a prime factor of ``s`` above 3 and
+        ``k > 1`` or :meth:`steep`, else None."""
         if not isinstance(inner, Rt):
             return None
         k, s = _square_split(_int(inner.args[0]))
-        return Rt(s) / (k * s) if k > 1 and _gauss_root(Rt(s)) else None
+        if not _gauss_root(Rt(s)) or not (k > 1 or self.steep(s)):
+            return None
+        return Rt(s) / (k * s)
+
+    def steep(self, s: int) -> bool:
+        """Whether a :attr:`sparse_all` run has `√s` in no cyclotomic field of degree at most
+        `MAX_CYCLOTOMIC_DEGREE`."""
+        if not self.big_field():
+            return False
+        return bool(sp.totient(math.lcm(*self.atom_needs(Rt(s)))) > MAX_CYCLOTOMIC_DEGREE)
 
     def fact(self, atom: sp.Expr) -> None:
         """Declares ``h_i : atom = rhs`` for ``atom`` and every atom its right side needs."""
@@ -3502,7 +3556,7 @@ class _Refuter:
             f"  have hw1 : (({w} : ℕ) : ZMod {p}) ^ {M} = 1 := hw.pow_eq_one",
             f"  have hP : PhOK {env} {M} [] Pt {keys} := {_anon(phok)}",
             *(f"  {line}" for line in self.rel_lines),
-            *(f"  {line}" for line in self.facts),
+            *(f"  {line}" for line in (*self.facts, *self.exp_lines())),
             (f"  have hC : CoefOK {env} {M} {xs} Ct Qt {ckeys} := {_anon(coefok)}"),
             (
                 f"  have hF : ∀ i ∈ ({fsl} : List ℕ), ∀ k, ex ({env}.phase i k) = "
@@ -3661,7 +3715,7 @@ class _Refuter:
                 (
                     "    simp only [rtInv, List.map_cons, List.map_nil, List.prod_cons, "
                     f"List.prod_nil, {value}, pow_zero, pow_one, mul_one, Nat.cast_one, "
-                    f"inv_one] <;> (try push_cast) <;> {hf}"
+                    f"inv_one] <;> (try push_cast) <;> {self.exp_step()}{hf}"
                 ),
             ]
         theorem = (
@@ -3771,14 +3825,14 @@ class _Refuter:
                 f"by rw [show Qt {ph} = {q} from rfl, show Ct {ph} {j} = {_terms(c)} from rfl]; "
                 "simp only [E, Ψ, tv, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, "
                 "mono_nil, mono_one, List.headD, zpow_zero, zpow_one, mul_one] <;> "
-                f"(try push_cast) <;> {cert}"
+                f"(try push_cast) <;> {self.exp_step()}{cert}"
             )
         goal = q * self.symbolize(self.coef_at(ph, j)) - sum(v * _Z**e for (_ks, e), v in c.items())
         cert = self.combination(sp.expand(goal), [])
         return (
             f"by rw [show Qt {ph} = {q} from rfl, show Ct {ph} {j} = {_terms(c)} from rfl]; "
             "simp only [E, Ψ, tv, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, "
-            f"mono_nil_left] <;> (try push_cast) <;> {cert}"
+            f"mono_nil_left] <;> (try push_cast) <;> {self.exp_step()}{cert}"
         )
 
     def table_get(self, nums: Sequence[int]) -> str:

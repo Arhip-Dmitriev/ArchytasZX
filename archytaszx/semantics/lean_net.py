@@ -57,7 +57,7 @@ from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, PhaseVector
-from archytaszx.algebra.scalar import Scalar
+from archytaszx.algebra.scalar import ModDelta, Scalar
 from archytaszx.diagram.bangbox import _mult_symbol
 from archytaszx.diagram.compare import isomorphism
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, Node, NodeId, PortRef, Wire
@@ -648,6 +648,7 @@ class _Sym:
     def __init__(self) -> None:
         self.params: dict[str, tuple[str, str]] = {}
         self.counts: set[str] = set()
+        self.deltas = False
 
     def own_kind(self, sym: sp.Symbol, kind: str) -> str:
         """``kind``, ℕ for a count of a scalar where a real or complex type is asked for."""
@@ -742,6 +743,11 @@ class _Sym:
             if ty != "ℂ":
                 raise NetUnsupported("an exponential outside ℂ")
             return f"Complex.exp {self.render(expr.args[0], 'ℂ', sym_kind)}"
+        if self.deltas and isinstance(expr, ModDelta):
+            if any(t.as_coeff_Mul()[0] < 0 for t in sp.Add.make_args(expr.args[0])):
+                raise NetUnsupported(f"a negative term in {expr}")
+            j, m = (self.render(a, "ℕ", sym_kind) for a in expr.args)
+            return f"(if {j} % {m} = 0 then (1 : {ty}) else 0)"
         raise NetUnsupported(f"cannot write {expr} ({type(expr).__name__}) in Lean")
 
 
