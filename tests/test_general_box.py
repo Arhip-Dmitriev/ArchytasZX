@@ -427,7 +427,7 @@ SUPPORTED = {
     "family_parts": {"names_in"},
     "family_proof": {"general_proof"},
     "induction": {"choose_index", "lemma_decision"},
-    "kernel": {"refl"},
+    "kernel": {"refl", "uncovered"},
     "lean_fraction": {"same_fraction", "unproved_scalars"},
     "lean_pathsum": {"cuccaro_cells", "export_cuccaro"},
     "match_hypothesis": {"embeddings", "port_embeddings"},
