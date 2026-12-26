@@ -976,3 +976,13 @@ def test_a_sign_in_the_count_modulo_34_is_refuted_at_33_pairs() -> None:
     assert dict(decision.counterexample or {}) == {"d": 1, "n": 33}
     assert decision.refutation is not None
     assert "the families instantiated at n = 33" in decision.refutation
+
+
+def test_a_root_of_a_rational_square_is_inverted_by_its_conjugate() -> None:
+    d = parse_diagram("a = Z(1 -> 1, literal 5) phase{1: 1/5}")
+    r = _Refuter(d, parse_diagram("a = Z(1 -> 1, literal 5)"), {}, None)
+    r.M = 5
+    z = r.phi().gen
+    gauss = sp.Poly(1 + 2 * z + 2 * z**4, z, domain="QQ").rem(r.phi())
+    for f in (gauss, sp.Poly(2 + z, z, domain="QQ")):
+        assert (f * r.inverse(f)).rem(r.phi()) == sp.Poly(1, z, domain="QQ")

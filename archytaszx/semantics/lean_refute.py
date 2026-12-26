@@ -2031,9 +2031,16 @@ class _Refuter:
         return self.lift(k, g)
 
     def inverse(self, f: sp.Poly) -> sp.Poly:
-        """``1 / f`` in ℚ(ζ); for a big field computed in the subfield ``f`` lies in."""
+        """``1 / f`` in ℚ(ζ), ``conj f / |f|^2`` when ``|f|^2`` is rational; for a big field
+        computed in the subfield ``f`` lies in."""
         if not self.big_field():
             phi = self.phi()
+            conj = sp.Poly.from_dict(
+                {(-int(e) % self.M,): c for (e,), c in f.terms()}, _Z, domain="QQ"
+            ).rem(phi)
+            norm = (f * conj).rem(phi)
+            if norm.is_ground and not norm.is_zero:
+                return conj.quo_ground(norm.LC())
             return sp.Poly(sp.invert(f.as_expr(), phi.as_expr(), _Z), _Z, domain="QQ")
         k, m, g = self.subfield(f)
         inv = sp.invert(g.as_expr(), sp.cyclotomic_poly(m, _Y), _Y)
