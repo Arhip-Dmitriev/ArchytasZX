@@ -19,7 +19,7 @@ from __future__ import annotations
 import pytest
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
-from archytaszx.repl.commands import Session, run
+from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics.lean_scalar import MOST_PRIME, Om, Scalars, ScalarUnsupported, _lift
 
@@ -59,7 +59,9 @@ def _export(left: str, right: str) -> str:
     session.names["lhs"], session.names["rhs"] = parse_dsl(left), parse_dsl(right)
     assert run(session, "load @lhs").ok
     assert run(session, "decide against @rhs").ok
-    return "\n".join(b.text for b in run(session, "certificate lean notexts").blocks)
+    return "\n".join(
+        b.text for b in run(session, "certificate lean notexts").blocks if isinstance(b, Text)
+    )
 
 
 def test_one_diagram_with_two_fractions_rewrites_the_scalar_only() -> None:

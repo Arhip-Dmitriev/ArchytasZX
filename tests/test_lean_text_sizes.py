@@ -221,8 +221,9 @@ def _cases() -> dict[str, tuple[str, str]]:
         ),
         "dim d, e\na = Z(1 -> 1, e)\nc = Z(1 -> 1, d)\ninputs a.in0, c.in0\noutputs a.out0, c.out0",
     )
-    for a, b, *_ in (*UNSCALED, *ROOTS, *PRODUCTS, *REALS, *UNREAD):
-        cases[f"{a} against {b}"] = _scaled(a, b)
+    for row in (*UNSCALED, *ROOTS, *PRODUCTS, *REALS, *UNREAD):
+        one, two = str(row[0]), str(row[1])
+        cases[f"{one} against {two}"] = _scaled(one, two)
     node = "dim d\ncount n\na = Z(1 -> 1, d) phase{k: "
     cases["phase k*(n-1)/d and k/d"] = (
         f"{node}k*(n-1)/d}}\nb = Z(1 -> 1, d) phase{{k: k/d}}\nwire a.out0 -- b.in0",
