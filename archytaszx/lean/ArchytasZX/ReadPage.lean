@@ -3,7 +3,7 @@ Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.ReadHint
-import ArchytasZX.ReadPieces
+import ArchytasZX.ReadNames
 
 /-!
 # Hints for a text in pieces
@@ -75,5 +75,66 @@ elab "scz% " ps:ident t:ident : term => do return toExpr (← postOf ps t).scala
 elab "usz% " t:ident : term => do
   return toExpr (((lines (lex (← strOf t).toList 0 0 0)).flatMap names).map (·.2))
 elab "ioz% " ps:ident t:ident : term => do return toExpr (← postOf ps t).io
+
+/-- `a = b` checked by the kernel alone, as a lemma of its own. -/
+def kernelEq (a b : Expr) : MetaM Expr := do
+  let n ← mkAuxDeclName `krfl
+  addDecl (.thmDecl { name := n, levelParams := [], type := ← mkEq a b, value := ← mkEqRefl b })
+  return mkConst n
+
+/-- `a` as a constant. -/
+def auxSrc (a : Src) : MetaM Expr := do
+  let n ← mkAuxDeclName `said
+  addDecl <| .defnDecl
+    { name := n, levelParams := [], type := mkConst ``Src, value := toExpr a, hints := .abbrev, safety := .safe }
+  return mkConst n
+
+/-- `f` applied to proofs of its first `n` hypotheses, each an equation checked by the kernel. -/
+def kernelArgs (f : Expr) : ℕ → MetaM Expr
+  | 0 => return f
+  | n + 1 => do
+    let .forallE _ h _ _ ← inferType f | throwError "no hypothesis"
+    let some (_, a, b) := h.eq? | throwError "no equation"
+    kernelArgs (mkApp f (← kernelEq a b)) n
+
+/-- Whether `ns`, the names of nodes, differ and none is 0. -/
+def tabled (ns : Array ℕ) : Bool :=
+  let so := ns.qsort (· < ·)
+  !ns.contains 0 && (List.range (ns.size - 1)).all fun i => so[i]! < so[i + 1]!
+
+/-- The proof that the reader reads the text `t` as its `src%`: by tables of the names when the text is
+long, has no box and names every node. -/
+elab "kread% " t:ident : term <= ty => do
+  let some (_, lhs, rhs) := (← instantiateMVars ty).eq? | throwError "no equation"
+  let s ← strOf t
+  let S ← srcOf t
+  let at_ := (← resolveGlobalConstNoOverload t).appendAfter "_at"
+  let vs ← if (← getEnv).contains at_ then valsOf at_ else pure []
+  let some cs := codes vs | throwError "no codes"
+  let TT := lex s.toList 0 0 0
+  let ls := lines TT
+  let own := ls.flatMap param
+  let some a := block (cs ++ own) ls | throwError "a line is not read"
+  let ns := (a.nodes.map (·.id)).toArray
+  if s.length < 3000 || !S.boxes.isEmpty || !tabled ns then return ← kernelEq lhs rhs
+  let #[csE, l] := (← whnfR lhs).getAppArgs | throwError "no reading"
+  let aE ← auxSrc a
+  let SE := rhs.appArg!
+  let nw := ns.foldl (fun m c => max m (Nat.log2 c + 1)) 1
+  let n := ns.size
+  let w := Nat.log2 n + 1
+  let σ := (Array.range n).qsort fun i j => ns[i]! < ns[j]!
+  let ρ := σ.zipIdx.foldl (fun r x => r.set! x.1 x.2) (Array.replicate n 0)
+  let P := S.nodes.foldl (fun m x => max m (max x.outs.length x.ins.length)) 1
+  let c := (S.nodes.map fun x => x.outs.length + x.ins.length).sum
+  let O := if true ∈ S.io then S.outs else []
+  let I := if false ∈ S.io then S.ins else []
+  let U := mask P (O ++ I ++ S.wires.flatMap fun w => [w.1, w.2])
+  let G := (S.nodes.filter (·.kind = .G)).foldl (fun g x => g + 2 ^ x.id) 0
+  let fin ← kernelArgs (mkAppN (mkConst ``fin_by) #[toExpr (packT ns nw), toExpr nw, toExpr w,
+    toExpr (packT σ w), toExpr (packT ρ w), toExpr P, toExpr c, toExpr U, toExpr G, aE, SE, toExpr O,
+    toExpr I]) 7
+  let e ← kernelArgs (mkAppN (mkConst ``readC_by) #[csE, l, toExpr TT, toExpr own, aE, SE]) 4
+  return mkApp e fin
 
 end ArchytasZX.Read

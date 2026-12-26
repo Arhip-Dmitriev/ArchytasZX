@@ -136,27 +136,32 @@ def test_a_statement_lean_does_not_read_leaves_the_export_as_it_is(
     assert without.split("import ", 1)[1] in with_word
 
 
-def test_a_long_text_goes_in_pieces_that_join_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("text", "proof"),
+    [(SPIDERS, ".of_rise"), (re.sub(r"\ba\b", "z", SPIDERS), ".of_rank")],
+)
+def test_a_long_text_goes_in_pieces_that_join_to_it(
+    monkeypatch: pytest.MonkeyPatch, text: str, proof: str
+) -> None:
     monkeypatch.setattr(lean_text, "READ_MOST", 0)
     monkeypatch.setattr(lean_text, "PIECE", 40)
-    session = _decided(SPIDERS, FUSED)
-    source, _ = _export(session, "certificate lean")
+    source, _ = _export(_decided(text, FUSED), "certificate lean")
     pieces = re.findall(r"^def (T0_\w+) : String := ", source, re.MULTILINE)
     named = {n: _literal(source, n) for n in pieces}
-    text = "".join(("    wire " if n == "T0_w0" else "") + named[n] for n in pieces)
-    assert [r.strip() for r in text.splitlines()] == SPIDERS.splitlines()
+    joined = "".join(("    wire " if n == "T0_w0" else "") + named[n] for n in pieces)
+    assert [r.strip() for r in joined.splitlines()] == text.splitlines()
+    assert f"theorem T0_L : Legs B0 DL := {proof} " in source
     assert "theorem T0_side : Side false false" in source
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        re.sub(r"\ba\b", "z", SPIDERS),
         "\n".join(r for r in SPIDERS.splitlines() if not r.startswith("inputs")),
         "\n".join(r for r in SPIDERS.splitlines() if not r.startswith("outputs")),
     ],
 )
-def test_a_long_text_in_another_order_is_read_as_one(
+def test_a_long_text_that_does_not_list_its_legs_is_read_as_one(
     monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
     monkeypatch.setattr(lean_text, "READ_MOST", 0)

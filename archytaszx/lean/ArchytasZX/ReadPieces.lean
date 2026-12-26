@@ -49,7 +49,7 @@ theorem lookup_no : ∀ (q : List (DNode × ℕ)) (g : ℕ), (∀ x ∈ q, ν x.
     | none => simpa using ih
     | some es => simp only [List.singleton_append, List.lookup_cons, hx]; exact ih
 
-theorem lookup_yes : ∀ (q : List (DNode × ℕ)), (q.Pairwise fun a b => ν a.1.id < ν b.1.id) →
+theorem lookup_yes : ∀ (q : List (DNode × ℕ)), (q.Pairwise fun a b => ν a.1.id ≠ ν b.1.id) →
     ∀ x ∈ q, (srcN ν tb q).phases.lookup (ν x.1.id) = (tb x.2).es
   | [], _, _, h => absurd h (by simp)
   | y :: q, hp, x, hx => by
@@ -57,13 +57,13 @@ theorem lookup_yes : ∀ (q : List (DNode × ℕ)), (q.Pairwise fun a b => ν a.
     rw [phases_cons]
     unfold Tm.src
     rcases List.mem_cons.1 hx with rfl | hx
-    · have := lookup_no (tb := tb) q (ν x.1.id) fun z hz => Nat.ne_of_gt (hp.1 z hz)
+    · have := lookup_no (tb := tb) q (ν x.1.id) fun z hz => (hp.1 z hz).symm
       cases (tb x.2).es with
       | none => simpa using this
       | some es => simp [List.lookup_cons]
     · have ih := lookup_yes q hp.2 x hx
       have hne : (ν x.1.id == ν y.1.id) = false := by
-        simp only [beq_eq_false_iff_ne]; exact Nat.ne_of_gt (hp.1 x hx)
+        simp only [beq_eq_false_iff_ne]; exact (hp.1 x hx).symm
       cases (tb y.2).es with
       | none => simpa using ih
       | some es => simp only [List.singleton_append, List.lookup_cons, hne]; exact ih
@@ -111,18 +111,101 @@ theorem pkey_node {P : ℕ} {q : Port} (hq : q.pos < P) : pkey P q / (2 * P) = q
   show _ = b
   split_ifs <;> omega
 
-/-- The counts and the leg order. -/
+/-- The ids are the places; `σ` lists them with their names increasing from `la`, `ρ` turns `σ`
+back; the legs number `c`. -/
+noncomputable def goJ (ν σ ρ : ℕ → ℕ) (N : ℕ) (ns : List DNode) : ℕ → ℕ → ℕ → Bool :=
+  List.rec (motive := fun _ => ℕ → ℕ → ℕ → Bool) (fun _ _ c => Nat.beq c 0)
+    (fun n _ ih lo la c => andK (Nat.beq lo n.id) (andK (Nat.blt (ρ lo) N)
+      (andK (Nat.beq (σ (ρ lo)) lo) (andK (Nat.ble la (ν (σ lo)))
+        (andK (Nat.ble (Nat.add (lenK n.outs) (lenK n.ins)) c)
+          (ih (Nat.succ lo) (Nat.succ (ν (σ lo)))
+            (Nat.sub c (Nat.add (lenK n.outs) (lenK n.ins))))))))) ns
+
+theorem goJ_ok {ν σ ρ : ℕ → ℕ} {N : ℕ} : ∀ (ns : List DNode) (lo la c : ℕ),
+    goJ ν σ ρ N ns lo la c = true →
+    ns.map (·.id) = List.range' lo ns.length ∧
+      (ns.map fun n => n.outs.length + n.ins.length).sum = c ∧
+      (∀ i, lo ≤ i → i < lo + ns.length → ρ i < N ∧ σ (ρ i) = i ∧ la ≤ ν (σ i)) ∧
+      ∀ i j, lo ≤ i → i < j → j < lo + ns.length → ν (σ i) < ν (σ j)
+  | [], lo, la, c, h => ⟨rfl, by simpa using (Nat.eq_of_beq_eq_true h).symm,
+      fun i h1 h2 => absurd h2 (by simp; omega), fun i j h1 h2 h3 => absurd h3 (by simp; omega)⟩
+  | n :: ns, lo, la, c, h => by
+    have h' : andK _ (andK _ (andK _ (andK _ (andK _ (goJ ν σ ρ N ns _ _ _))))) = true := h
+    simp only [andK_eq, Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq, Nat.beq_eq, lenK_eq] at h'
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h'
+    obtain ⟨i1, i2, i3, i4⟩ := goJ_ok ns _ _ _ h6
+    simp only [Nat.succ_eq_add_one] at i1 i3 i4
+    refine ⟨?_, ?_, fun i a b => ?_, fun i j a b d => ?_⟩
+    · rw [List.map_cons, i1, ← h1, List.length_cons, List.range'_succ]
+    · rw [List.map_cons, List.sum_cons, i2]
+      simp only [Nat.add_eq, Nat.sub_eq] at h5 ⊢
+      omega
+    · rw [List.length_cons] at b
+      rcases Nat.eq_or_lt_of_le a with rfl | a
+      · exact ⟨h2, h3, h4⟩
+      · obtain ⟨x, y, z⟩ := i3 i a (by omega)
+        exact ⟨x, y, by omega⟩
+    · rw [List.length_cons] at d
+      rcases Nat.eq_or_lt_of_le a with rfl | a
+      · exact (i3 j b (by omega)).2.2
+      · exact i4 i j a b (by omega)
+
+/-- The legs at the wires' ends, by number. -/
+noncomputable def chkE (T : Tab) (D : Diagram) : Bool :=
+  andK (goD T.pk T.P T.K D.wires 0) (andK (Nat.beq (lenK D.wires) T.W)
+    (Nat.beq (Nat.add (Nat.add (lenK D.outs) (lenK D.ins)) (Nat.mul 2 T.W)) T.c))
+
+/-- The counts and the leg order; the names increase. -/
 noncomputable def chkL (T : Tab) (D : Diagram) : Bool :=
-  andK (goI T.ν D.nodes 0 1 T.c) (andK (goD T.pk T.P T.K D.wires 0) (andK (Nat.beq (lenK D.wires) T.W)
-    (Nat.beq (Nat.add (Nat.add (lenK D.outs) (lenK D.ins)) (Nat.mul 2 T.W)) T.c)))
+  andK (goI T.ν D.nodes 0 1 T.c) (chkE T D)
+
+/-- The counts and the leg order; the names increase in the order `σ`, which `ρ` turns back. -/
+noncomputable def chkR (T : Tab) (w : ℕ) (σ ρ : Tr) (D : Diagram) : Bool :=
+  andK (goJ T.ν (acc σ w) (acc ρ w) (lenK D.nodes) D.nodes 0 1 T.c) (chkE T D)
+
+/-- The nodes' ids are their places, their names differ and are not 0; the legs are the ends. -/
+structure Legs (T : Tab) (D : Diagram) : Prop where
+  ids : D.nodes.map (·.id) = List.range' 0 D.nodes.length
+  names : D.nodes.Pairwise fun a b => T.ν a.id ≠ T.ν b.id
+  pos : ∀ n ∈ D.nodes, 1 ≤ T.ν n.id
+  sum : (D.nodes.map fun n => n.outs.length + n.ins.length).sum = T.c
+  ends : chkE T D = true
+
+theorem Legs.of_rise {T : Tab} {D : Diagram} (h : chkL T D = true) : Legs T D := by
+  simp only [chkL, andK_eq, Bool.and_eq_true] at h
+  obtain ⟨i1, i2, i3, i4⟩ := goI_ok _ _ _ _ h.1
+  exact ⟨i4, i1.imp fun h => Nat.ne_of_lt h.2, fun n hn => (i2 n hn).2, i3, h.2⟩
+
+theorem Legs.of_rank (w : ℕ) (σ ρ : Tr) {T : Tab} {D : Diagram} (h : chkR T w σ ρ D = true) : Legs T D := by
+  simp only [chkR, andK_eq, Bool.and_eq_true, lenK_eq] at h
+  obtain ⟨i1, i2, i3, i4⟩ := goJ_ok _ _ _ _ h.1
+  simp only [Nat.zero_add, Nat.zero_le, true_implies] at i3 i4
+  have hid : ∀ i (hi : i < D.nodes.length), D.nodes[i].id = i := fun i hi => by
+    have := List.getElem_map (·.id) (l := D.nodes) (i := i) (h := by simpa using hi)
+    simp only [i1, List.getElem_range', Nat.zero_add, Nat.one_mul] at this
+    exact this.symm
+  refine ⟨i1, List.pairwise_iff_getElem.2 fun i j hi hj hij e => ?_, fun n hn => ?_, i2, h.2⟩
+  · rw [hid i hi, hid j hj] at e
+    obtain ⟨a1, a2, -⟩ := i3 i hi
+    obtain ⟨b1, b2, -⟩ := i3 j hj
+    rcases Nat.lt_trichotomy (acc ρ w i) (acc ρ w j) with g | g | g
+    · have := i4 _ _ g b1
+      rw [a2, b2] at this; omega
+    · rw [← g, a2] at b2; omega
+    · have := i4 _ _ g a1
+      rw [a2, b2] at this; omega
+  · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hn
+    rw [hid i hi]
+    obtain ⟨a1, a2, -⟩ := i3 i hi
+    have := (i3 _ a1).2.2
+    rwa [a2] at this
 
 theorem wired_of {T : Tab} {D : Diagram} {L : List (ℕ × ℕ)} {off : ℕ} (hc : D.check L off = true)
-    (h : chkL T D = true) : Wired D := by
-  simp only [chkL, andK_eq, Bool.and_eq_true, Nat.beq_eq, lenK_eq] at h
-  obtain ⟨h1, h2, h4, h7⟩ := h
-  obtain ⟨ninc, -, nsum, -⟩ := goI_ok _ _ _ _ h1
-  have hids : (D.nodes.map (·.id)).Nodup :=
-    List.pairwise_map.2 (ninc.imp fun h => Nat.ne_of_lt h.1)
+    (h : Legs T D) : Wired D := by
+  obtain ⟨hr, -, -, nsum, h⟩ := h
+  simp only [chkE, andK_eq, Bool.and_eq_true, Nat.beq_eq, lenK_eq] at h
+  obtain ⟨h2, h4, h7⟩ := h
+  have hids : (D.nodes.map (·.id)).Nodup := by rw [hr]; exact List.nodup_range'
   have hends : (ends D).length = D.outs.length + D.ins.length + 2 * D.wires.length := by
     have : ∀ ws : List (Port × Port),
         (ws.flatMap fun w => [w.1, w.2]).length = 2 * ws.length := fun ws => by
@@ -134,13 +217,13 @@ theorem wired_of {T : Tab} {D : Diagram} {L : List (ℕ × ℕ)} {off : ℕ} (hc
 
 theorem matches_of {T : Tab} {X D : Diagram} {E' E : Env} {L : List (ℕ × ℕ)} {off : ℕ}
     (hc : D.check L off = true) (hall : List.Forall₂ (NodeR T.ν E' E) X.nodes D.nodes)
-    (h : chkL T D = true) (h3 : goW T.ν T.pk T.π T.ρ T.s T.P T.K T.W X.wires 0 = true)
+    (h : Legs T D) (h3 : goW T.ν T.pk T.π T.ρ T.s T.P T.K T.W X.wires 0 = true)
     (h5 : X.outs = D.outs.map (renP T.ν)) (h6 : X.ins = D.ins.map (renP T.ν)) :
     Matches E' X E D T.ν T.π T.s := by
   have hwd := wired_of hc h
-  simp only [chkL, andK_eq, Bool.and_eq_true, Nat.beq_eq, lenK_eq] at h
-  obtain ⟨h1, h2, h4, h7⟩ := h
-  obtain ⟨ninc, -, nsum, -⟩ := goI_ok _ _ _ _ h1
+  obtain ⟨-, ninc, -, -, h⟩ := h
+  simp only [chkE, andK_eq, Bool.and_eq_true, Nat.beq_eq, lenK_eq] at h
+  obtain ⟨h2, h4, h7⟩ := h
   obtain ⟨w1, w2⟩ := goW_ok _ _ h3
   have hD := goD_ok _ _ h2
   have hlen : X.wires.length = D.wires.length := by omega
@@ -151,9 +234,9 @@ theorem matches_of {T : Tab} {X D : Diagram} {E' E : Env} {L : List (ℕ × ℕ)
     obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 hb
     have := List.pairwise_iff_getElem.1 ninc
     rcases Nat.lt_trichotomy i j with h | rfl | h
-    · have := (this i j hi hj h).2; omega
+    · exact absurd e (this i j hi hj h)
     · rfl
-    · have := (this j i hj hi h).2; omega
+    · exact absurd e.symm (this j i hj hi h)
   · have := (w2 j (by omega)).1
     simpa [h4] using this
   · have a := (w2 i (by omega)).2.1
@@ -192,12 +275,13 @@ theorem Matches.wires_ren {ν π : ℕ → ℕ} {sw : ℕ → Bool} {E' E : Env}
 
 /-- The text's names at the wires' ends are words. -/
 theorem wire_words {T : Tab} {D : Diagram} {L : List (ℕ × ℕ)} {off : ℕ} (hc : D.check L off = true)
-    (h : chkL T D = true) (hn' : ∀ n ∈ D.nodes, ∃ m, isWord m (T.ν n.id)) :
+    (h : Legs T D) (hn' : ∀ n ∈ D.nodes, ∃ m, isWord m (T.ν n.id)) :
     ∀ i < T.W, (∃ m, isWord m (T.ν (T.pk i % 2 ^ T.K / (2 * T.P)))) ∧
       ∃ m, isWord m (T.ν (T.pk i / 2 ^ T.K / (2 * T.P))) := by
   have hwd := wired_of hc h
-  simp only [chkL, andK_eq, Bool.and_eq_true, Nat.beq_eq, lenK_eq] at h
-  obtain ⟨-, h2, h4, -⟩ := h
+  have h := h.ends
+  simp only [chkE, andK_eq, Bool.and_eq_true, Nat.beq_eq, lenK_eq] at h
+  obtain ⟨h2, h4, -⟩ := h
   have hp : ∀ p ∈ ends D, ∃ m, isWord m (T.ν p.node) := fun p hp => by
     obtain ⟨n, hn, e, -⟩ := mem_legs.1 ((hwd.legs p).1 hp)
     rw [e]; exact hn' n hn
@@ -304,7 +388,7 @@ theorem side_page {ps : List (ℕ × ℕ)} {T : Tab} {tb : ℕ → Tm} {wb : ℕ
     (hS : ∀ i, TmOK ps (tb i)) (hE : ∀ i, TmE E (tb i))
     (hwb : ∀ i, (wb i).a.lx [.p 45, .p 45] = true ∧ (wb i).b.lx [.p 44] = true)
     (hz : z.a.lx [.p 45, .p 45] = true ∧ z.b.lx [.p 10] = true)
-    (hL : chkL T D = true)
+    (hL : Legs T D)
     {np : List NP} {ss : List String} (hN : goNP T.ν tb np D.nodes = true)
     (hs : List.Forall₂ (fun s (p : NP) => Pc s p.N) ss np)
     {wp : List WP} {Nz : ℕ} {sw : List String} {sz : String}
@@ -378,12 +462,9 @@ theorem side_page {ps : List (ℕ × ℕ)} {T : Tab} {tb : ℕ → Tm} {wb : ℕ
     rw [if_pos ⟨hps, hcl⟩]
     rw [block_app ps _ _ _ _ a2.blk (block_app ps _ _ _ _ n4.blk (block_app ps _ _ _ _ hbW b3))]
     simp [S0, Src.app, srcN]
-  have hL' := hL
-  simp only [chkL, andK_eq, Bool.and_eq_true] at hL'
-  obtain ⟨ninc, npos, -, nid⟩ := goI_ok _ _ _ _ hL'.1
-  have hinc : q.Pairwise fun a b => T.ν a.1.id < T.ν b.1.id := by
-    rw [n1, List.pairwise_map] at ninc
-    exact ninc.imp fun h => h.2
+  obtain ⟨nid, ninc, npos, -, -⟩ := id hL
+  have hinc : q.Pairwise fun a b => T.ν a.1.id ≠ T.ν b.1.id := by
+    rwa [n1, List.pairwise_map] at ninc
   let N : List DNode := q.map fun x => { (tb x.2).node (T.ν x.1.id) with id := x.1.id }
   let S : Src := {
     nodes := N, phases := (srcN T.ν tb q).phases, wires := wiresAt D T.π T.s,
@@ -396,7 +477,7 @@ theorem side_page {ps : List (ℕ × ℕ)} {T : Tab} {tb : ℕ → Tm} {wb : ℕ
     have h0 : S'.phases.lookup 0 = none := by
       rw [hS']
       refine lookup_no q 0 fun u hu => ?_
-      have := (npos u.1 (by rw [n1]; exact List.mem_map_of_mem hu)).2
+      have := npos u.1 (by rw [n1]; exact List.mem_map_of_mem hu)
       omega
     have k := hE y.2
     have ekind : y.1.kind = (tb y.2).n.kind := by rw [e]

@@ -764,14 +764,22 @@ def _legs_listed(text: str, raw: _Raw) -> bool:
 
 
 def _pageable(lines: _Lines, raw: _Raw) -> bool:
-    """Whether the pieces cover ``lines``: no weights, names that increase as numbers, and a line
-    for each kind of open leg."""
-    codes = [_code(name) for name, _ in lines.nodes]
-    return (
-        all(n[1] != "ZW" for n in raw.nodes)
-        and all(a < b for a, b in itertools.pairwise(codes))
-        and _legs_listed(lines.after, raw)
-    )
+    """Whether the pieces cover ``lines``: no weights, and a line for each kind of open leg."""
+    return all(n[1] != "ZW" for n in raw.nodes) and _legs_listed(lines.after, raw)
+
+
+def _names_differ(names: Sequence[str]) -> str:
+    """The proof of ``Legs``: by the names' order in the text when they increase as
+    numbers, else by their sorted order."""
+    codes = [_code(n) for n in names]
+    if all(a < b for a, b in itertools.pairwise(codes)):
+        return ".of_rise krfl"
+    order = sorted(range(len(codes)), key=codes.__getitem__)
+    back = [0] * len(order)
+    for j, i in enumerate(order):
+        back[i] = j
+    width = len(order).bit_length()
+    return f".of_rank {width}\n    {_tree(order, width)}\n    {_tree(back, width)}\n    krfl"
 
 
 _Kind = tuple[str, int, int, tuple[int, ...], tuple[int, ...]]
@@ -896,7 +904,7 @@ def {page}wp : List WP := {wp}
         )
     fits = "w.a.lx [.p 45, .p 45] = true ∧ w.b.lx [.p 44] = true"
     out.append(f"""
-theorem {tag}_L : chkL B{i} {name} = true := krfl
+theorem {tag}_L : Legs B{i} {name} := {_names_differ(names)}
 
 theorem {tag}_N : goNP B{i}.ν {page} {page}np {name}.nodes = true := krfl
 
@@ -993,7 +1001,8 @@ theorem T{i}_phases : ∀ p ∈ {classes}, PhC.OK {env} p := by
 /-- What the text of side {i} says. -/
 def T{i}_src : ArchytasZX.Read.Src := src% T{i}
 
-theorem T{i}_read : {at.read} (chars% T{i}) = some T{i}_src := krfl
+theorem T{i}_read : {at.read} (chars% T{i}) = some T{i}_src :=
+  kread% T{i}
 
 theorem T{i}_src_chk : {check} {classes} {given}
     (some T{i}_src) = true := krfl
