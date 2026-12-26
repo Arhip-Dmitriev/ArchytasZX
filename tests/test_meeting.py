@@ -217,19 +217,18 @@ def test_the_export_is_over_the_diagrams_without_axioms(name: str) -> None:
     else:
         assert "(FA.famExpand (" in source and "meet_split" in source
         assert f"\n{WIRE_NODES};\n" in source[: source.index("-/")]
+        assert re.search(r"theorem main .*\n.* \(\(FA\.famExpand \(.*\)\)\.thinAll \[\d", source)
 
 
-def test_the_shell_names_the_nodes_on_the_joins() -> None:
+def test_the_shell_calls_the_export_with_joins_proved() -> None:
     session = Session()
     session.names["l"], session.names["r"] = map(parse_dsl, MEET["fixed"])
     for line in ("load @l", "decide against @r"):
         assert run(session, line).ok
     texts = [b.text for b in run(session, "certificate lean").blocks if isinstance(b, Text)]
-    assert (
-        "lean: tensor-network semantics, every step proved, over the diagrams with " + WIRE_NODES
-        in texts
-    )
-    assert any("not read by Lean" in x and WIRE_NODES in x for x in texts)
+    assert "lean: tensor-network semantics, every step proved" in texts
+    assert any("not read by Lean" in x for x in texts)
+    assert not any(WIRE_NODES in x for x in texts if "theorem main" not in x)
 
 
 @pytest.mark.parametrize("name", ["remainder", "blocks_by_copy", "meet_by_copy", "plain"])
@@ -271,6 +270,10 @@ def test_lean_rejects_an_altered_export(name: str, tmp_path: object) -> None:
         turned = f"links := [⟨{link[2]}, {link[1]}, {link[4]}, {link[3]}⟩"
         altered.append(tail.replace(link[0], turned, 1))
         altered.append(tail.replace("DA.split cA [", "DA.split cA [0, ").replace("WA [", "WA [0, "))
+        taken = re.search(r"\.thinAll \[(\d+)", tail)
+        assert taken is not None
+        altered.append(tail.replace(taken[0], ".thinAll [0", 1))
+        altered.append(tail.replace(f"⟨{taken[1]}, .Z, 0, 0, ", f"⟨{taken[1]}, .Z, 0, 1, ", 1))
     for i, bad in enumerate(altered):
         assert bad != tail
         ok, _ = check(head + bad, f"{tmp_path}/{name}_{i}.lean")

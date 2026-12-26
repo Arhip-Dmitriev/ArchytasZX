@@ -80,8 +80,8 @@ class _Node:
 @dataclass
 class _Side:
     """A side as a ``FamDiagram``: nodes, wires, boundary, boxes and links ``(l1, l2, e1, e2)``,
-    its scalar at each residue and over one period, its number ``a n + b`` of copies, and
-    which links are closed."""
+    its scalar at each residue and over one period, its number ``a n + b`` of copies,
+    which links are closed, and the nodes that the text does not have."""
 
     nodes: dict[int, _Node] = field(default_factory=dict)
     wires: list[tuple[Port, Port]] = field(default_factory=list)
@@ -94,6 +94,7 @@ class _Side:
     a: int = 1
     b: int = 0
     rings: set[int] = field(default_factory=set)
+    added: list[int] = field(default_factory=list)
 
     @property
     def copies(self) -> str:
@@ -194,6 +195,7 @@ def _read(side: bw.Side, p: int, q: int, ratio: Terms) -> _Side:
     def held(dim: int) -> int:
         nonlocal fresh
         out.nodes[fresh] = _Node("Z", dim, 0, [dim], [dim])
+        out.added.append(fresh)
         fresh += 1
         return fresh - 1
 
@@ -238,7 +240,7 @@ def _bare(side: _Side) -> _Side:
     wires = [w for w in side.wires if w[0][0] not in inside]
     wires += [(e2, e1) for t, (_p, _q, e1, e2) in enumerate(side.links) if t not in side.rings]
     outs, ins = ([p for p in side_ if p[0] not in inside] for side_ in (side.outs, side.ins))
-    return _Side(nodes, wires, outs, ins)
+    return _Side(nodes, wires, outs, ins, added=[x for x in side.added if x in nodes])
 
 
 def _values(side: bw.Side, index: str | None, run: int, copy: int) -> dict[str, int]:
@@ -913,6 +915,7 @@ def _empty(
 
 
 _HEADER = """import ArchytasZX.BoundedWidth
+import ArchytasZX.StdWireFam
 
 /-!
 # A family of bounded width
@@ -920,7 +923,8 @@ _HEADER = """import ArchytasZX.BoundedWidth
 `{name}`: the two sides, `FL` and `FR`, are the same tensor up to the scalars `scal`, at every
 count `n` and all real parameters. Each side is one template with its copies linked in a
 chain: `FamDiagram.famExpand n` is the diagram with `n` copies. An open link end, and the closing
-wire of a ring, stands behind a phaseless `Z(1 -> 1)`.{ring}
+wire of a ring, stands behind a phaseless `Z(1 -> 1)`; `{name}` takes these nodes away again
+(`thinAll`: the two wires at each made one).{ring}
 
 `cert` lists rows that span every pair of matrices that `m` copies can give, per residue of `n` and
 of `m`; the theorems `shape_ok` to `stop_ok` check by exact arithmetic in `ℚ(ζ)`, one variable per
@@ -1086,20 +1090,53 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
         if unit
     ]
     lines += [
+        *(_zero_phase(names, params) if any(s.added for s in sides) else []),
         f"/-- The two sides equal at every count{' from 1 on' if fam.least else ''}. -/",
         f"theorem {name}{'_pos' if none else ''} {bind}(n : ℕ) {floor}:",
-        f"    DEqual (cal.env {params}) {goal[0]} (FL.famExpand {sides[0].number})",
-        f"      {goal[1]} (FR.famExpand {sides[1].number}) := by",
+        f"    DEqual (cal.env {params}) {goal[0]} {_written(sides[0], 'FL')}",
+        f"      {goal[1]} {_written(sides[1], 'FR')} := by",
+        *_cut(sides, names),
         f"  have h := {proof}",
         *([] if plain else [*counts, "  rw [hL, hR] at h"]),
         *([f"  rw [{', '.join(ones)}] at h"] if ones else []),
         "  exact h",
         "",
-        *(_at_every_count(name, bind, names, params, goal, sides, polynomials) if none else []),
+        *(
+            _at_every_count(name, bind, names, params, goal, sides, none[0], polynomials)
+            if none
+            else []
+        ),
         "end ArchytasZX.Export",
         "",
     ]
     return "\n".join(lines)
+
+
+def _written(side: _Side, name: str, number: str | None = None) -> str:
+    """The expansion of the Lean side ``name`` without the nodes added to it."""
+    whole = f"({name}.famExpand {number or side.number})"
+    return f"({whole}.thinAll {_list(side.added)})" if side.added else whole
+
+
+def _zero_phase(names: Sequence[str], params: str) -> list[str]:
+    """The Lean theorem that the phase 0 is zero."""
+    bind = f"({' '.join(names)} : ℝ) " if names else ""
+    return [
+        f"theorem flat_zero {bind}(j : ℕ) : (cal.env {params}).phase 0 j = 0 := by",
+        "  simp [Cal.env, Cal.at_, cal]",
+        "",
+    ]
+
+
+def _cut(sides: Sequence[_Side], names: Sequence[str]) -> list[str]:
+    """The Lean steps from the sides without their added nodes to those with them."""
+    zero = " ".join(["flat_zero", *names])
+    checks = " ".join(["(by decide +kernel)"] * 3)
+    return [
+        f"  refine FamDiagram.thin_{way} {checks} ({zero}) ?_"
+        for way, side in zip(("left", "right"), sides, strict=True)
+        if side.added
+    ]
 
 
 def _none(
@@ -1147,6 +1184,7 @@ def _at_every_count(
     params: str,
     goal: Sequence[str],
     sides: Sequence[_Side],
+    bare: Sequence[_Side],
     polynomials: str,
 ) -> list[str]:
     """The theorem at every count from those at 0 and above."""
@@ -1174,8 +1212,9 @@ def _at_every_count(
     return [
         "/-- The two sides equal at the count 0. -/",
         f"theorem {name}_zero {bind}:",
-        f"    DEqual (cal.env {params}) {zero[0]} (FL0.famExpand {sides[0].b})",
-        f"      {zero[1]} (FR0.famExpand {sides[1].b}) := by",
+        f"    DEqual (cal.env {params}) {zero[0]} {_written(bare[0], 'FL0', str(sides[0].b))}",
+        f"      {zero[1]} {_written(bare[1], 'FR0', str(sides[1].b))} := by",
+        *_cut(bare, names),
         f"  have h := bounded_counts (C := cal) (FL := FL0) (FR := FR0) cert0 {params}",
         f"    {polynomials}{checks}",
         *wide,
@@ -1183,19 +1222,29 @@ def _at_every_count(
         "  exact h",
         "",
         "/-- The left side at the count `n`. -/",
-        "def sideL : ℕ → FamDiagram\n  | 0 => FL0\n  | _ + 1 => FL",
+        "def sideL : ℕ → Diagram",
+        f"  | 0 => {_written(bare[0], 'FL0', str(sides[0].b))}",
+        f"  | n + 1 => {_written(sides[0], 'FL', _next(sides[0]))}",
         "",
         "/-- The right side at the count `n`. -/",
-        "def sideR : ℕ → FamDiagram\n  | 0 => FR0\n  | _ + 1 => FR",
+        "def sideR : ℕ → Diagram",
+        f"  | 0 => {_written(bare[1], 'FR0', str(sides[1].b))}",
+        f"  | n + 1 => {_written(sides[1], 'FR', _next(sides[1]))}",
         "",
         "/-- The two sides equal at every count. -/",
         f"theorem {name} {bind}: ∀ n : ℕ,",
-        f"    DEqual (cal.env {params}) {goal[0]} ((sideL n).famExpand {sides[0].number})",
-        f"      {goal[1]} ((sideR n).famExpand {sides[1].number})",
+        f"    DEqual (cal.env {params}) {goal[0]} (sideL n)",
+        f"      {goal[1]} (sideR n)",
         f"  | 0 => {' '.join([f'{name}_zero', *names])}",
         f"  | n + 1 => {' '.join([f'{name}_pos', *names])} (n + 1) (Nat.succ_pos n)",
         "",
     ]
+
+
+def _next(side: _Side) -> str:
+    """The number of copies at the count ``n + 1`` in Lean."""
+    many = "n + 1" if side.a == 1 else f"{side.a} * (n + 1)"
+    return f"({many} + {side.b})" if side.b else f"({many})"
 
 
 def _after(path: _Path, run: int, i: int, at: int, p: int, scale: int) -> str:

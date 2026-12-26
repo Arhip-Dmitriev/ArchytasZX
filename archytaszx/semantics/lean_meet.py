@@ -82,7 +82,8 @@ class _PNet:
 @dataclass
 class _Side:
     """One side as one chain box, its node phases, its count ``p n + r``, the nodes of each of its
-    boxes and those of the boxes whose copies count from the other end."""
+    boxes, those of the boxes whose copies count from the other end and the nodes that the text
+    does not have."""
 
     side: _ChainSide
     phases: dict[int, PhaseVector]
@@ -90,6 +91,7 @@ class _Side:
     r: int
     boxes: list[list[int]]
     flipped: list[int]
+    added: list[int]
 
 
 @dataclass
@@ -217,7 +219,8 @@ def _sides(d: Diagram, index: sp.Symbol) -> Iterator[_Side]:
         if len(boxes) == 1 or not ends & _ChainLabels(side, 1).hd:
             own = [sorted(int(x) for x in box.node_scope) for box in boxes]
             flipped = [x for xs, turn in zip(own, turned, strict=True) if turn for x in xs]
-            yield _Side(side, phases, p, r, own, sorted(flipped))
+            added = sorted({x for x, *_ in nodes} - {int(x) for x in d.nodes})
+            yield _Side(side, phases, p, r, own, sorted(flipped), added)
 
 
 class _Parts:
@@ -818,9 +821,10 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
     several = len(s.boxes) > 1
     if several:
         notes = [
-            "`FA` is the side with its chain boxes, as written but for",
+            "`FA` is the side with its chain boxes and",
             f"{WIRE_NODES};",
-            "`main` gives its expansion at the copy count equal to `G` at every index.",
+            f"`{name}` gives its expansion at the copy count, these nodes taken away again",
+            "(`thinAll`: the two wires at each made one), equal to `G` at every index.",
             "`DA` is `FA` with the boxes as one box `cA`, whose copies hold one copy of each,",
             "counted from the end where they meet; `meet_split` proves the two equal at every",
             "count (`split_chFam`). `PS` proves the block of copies of one step against the head",
@@ -837,6 +841,7 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
     hyp = " ".join(m[1] for m in _BINDER.finditer(bind))
     count = _power(nv, s.p, s.r)
     whole = f"(FA.famExpand {count})" if several else f"(LA.expandOpen cA {count})"
+    written = f"({whole}.thinAll {_lnat(s.added)})"
     left = f"({base.left} * ({step.left}) ^ {nv}) {whole}"
     right = f"({base.right} * ({step.right}) ^ {nv}) G"
     ends = (right, left) if turned else (left, right)
@@ -871,16 +876,25 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
         ),
         base.moved(fam, env),
         "/-- The two sides equal at every index. -/",
-        f"theorem {name}{bind} ({nv} : ℕ) :",
+        f"theorem {name}{'_held' if several else ''}{bind} ({nv} : ℕ) :",
         f"    DEqual {env} {ends[0]}\n      {ends[1]} := by",
         *(["  refine DEqual_symm ?_"] if turned else []),
         *(["  rw [← splitA]"] if several else ["  unfold expandOpen", "  rw [holdA]"]),
         f"  exact {proof}",
         "",
-        "end ArchytasZX.Export",
-        "",
     ]
-    return "\n".join(lines)
+    if several:
+        checks = " ".join(["(by decide +kernel)"] * 3)
+        lines += [
+            "/-- The two sides equal at every index, the added nodes taken away. -/",
+            f"theorem {name}{bind} ({nv} : ℕ) :",
+            f"    DEqual {env} {ends[0].replace(whole, written)}",
+            f"      {ends[1].replace(whole, written)} :=",
+            f"  FamDiagram.thin_{'right' if turned else 'left'} {checks}",
+            f"    (fun _ => rfl) ({name}_held {hyp} {nv})",
+            "",
+        ]
+    return "\n".join([*lines, "end ArchytasZX.Export", ""])
 
 
 @dataclass

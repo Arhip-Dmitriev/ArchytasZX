@@ -142,6 +142,12 @@ def test_lean_proves_the_export(name: str, tmp_path: object) -> None:
         ("n + 1 against n and one", "bL := 1", "bL := 2"),
         ("2n against n doubled", "aL := 2", "aL := 3"),
         ("ring with scalars", "d := 2", "d := 4"),
+        ("2n + 1 against n and one", ".thinAll [2, 3]", ".thinAll [2, 0]"),
+        (
+            "ring with scalars",
+            "=> ((FL.famExpand (n + 1)).thinAll [2])",
+            "=> (FL.famExpand (n + 1))",
+        ),
     ],
 )
 def test_lean_refuses_an_altered_copy(name: str, old: str, new: str, tmp_path: object) -> None:

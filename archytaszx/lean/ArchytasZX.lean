@@ -161,6 +161,8 @@ import ArchytasZX.FamDEqual
 import ArchytasZX.ChainOpen
 import ArchytasZX.ChainMeet
 import ArchytasZX.ChainSplit
+import ArchytasZX.StdWire
+import ArchytasZX.StdWireFam
 import ArchytasZX.ChainPeriod
 import ArchytasZX.FamCells
 import ArchytasZX.FamCellsIndex
