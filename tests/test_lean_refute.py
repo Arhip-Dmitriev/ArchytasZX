@@ -1102,3 +1102,31 @@ def test_a_zero_phase_is_scanned_once() -> None:
     r = Phases()
     assert [_silent(r, ph, 4) for ph in (0, 1, 1, 2, 2)] == [True, True, True, False, False]
     assert r.reads == 8
+
+
+def test_a_packed_elimination_counts_at_the_length_of_its_chunks() -> None:
+    from archytaszx.semantics import lean_refute
+
+    with lean_refute._own_packs():
+        lean_refute.PACK_SHORTER.get()["theorem a"] = 7
+        assert lean_refute._plain_length("theorem a : p") == len("theorem a : p") + 7
+        assert lean_refute._plain_length("theorem b : p") == len("theorem b : p")
+    assert not lean_refute.PACK_SHORTER.get()
+
+
+def test_the_choice_between_refutations_reads_the_plain_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from archytaszx.semantics import lean_refute
+
+    sizes: list[tuple[int, int]] = []
+    real = lean_refute._plain_length
+
+    def recorded(src: str) -> int:
+        sizes.append((len(src), real(src)))
+        return sizes[-1][1]
+
+    monkeypatch.setattr(lean_refute, "_plain_length", recorded)
+    source = _packed(monkeypatch, 1 << 16)
+    assert "elimR_packs " in source
+    assert sizes and all(plain >= size for size, plain in sizes)
