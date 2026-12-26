@@ -190,7 +190,9 @@ import ArchytasZX.PairSum
 import ArchytasZX.LinkedMerge
 import ArchytasZX.BoundedWidth
 import ArchytasZX.OpenOps
+import ArchytasZX.OpenPattern
 import ArchytasZX.OpenWidth
+import ArchytasZX.Patterns
 import ArchytasZX.McxFam
 import ArchytasZX.McxTof2
 import ArchytasZX.McxTof
