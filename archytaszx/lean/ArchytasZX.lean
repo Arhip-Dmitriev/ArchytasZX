@@ -247,3 +247,4 @@ import ArchytasZX.TreeDiagram
 import ArchytasZX.TreePiece
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
+import ArchytasZX.RangeScalar
