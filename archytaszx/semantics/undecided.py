@@ -27,6 +27,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
+from archytaszx.algebra.phase import INDEX
 from archytaszx.diagram.graph import BangBoxId, Diagram
 from archytaszx.diagram.mixed import double, is_pure
 
@@ -161,6 +164,7 @@ class _Pair:
     @classmethod
     def of(cls, asked: Asked) -> _Pair:
         """``asked`` read."""
+        from archytaszx.diagram.bangbox import index_symbols
         from archytaszx.semantics.decide import _family, _free_symbols
         from archytaszx.semantics.restrict import EQ, subst_pair, validate
 
@@ -177,7 +181,8 @@ class _Pair:
         counts = one[1] | two[1]
         dims = (one[0] | two[0]) - counts
         others = (one[2] | two[2]) - counts - dims
-        names = (tuple(sorted(found - fixed)) for found in (dims, counts, others))
+        bound = index_symbols(left) | index_symbols(right)
+        names = (tuple(sorted(found - fixed - bound)) for found in (dims, counts, others))
         return cls(Asked(left, right, asked.restriction), *view, *names)
 
     def at(self, names: Iterable[str]) -> tuple[str, _Pair] | None:
@@ -216,7 +221,7 @@ def _classified(pair: _Pair, ran: _Ran) -> str:
             f"The pair is about every {over}, and for symbolic dimensions the program has no "
             "complete method."
         )
-        return f"{text} {_advice(pair)}"
+        return f"{text}{_real_shift(pair)} {_advice(pair)}"
     if not pair.counts:
         return _finite(pair, ran)
     if len(pair.counts) > 1:
@@ -225,6 +230,28 @@ def _classified(pair: _Pair, ran: _Ran) -> str:
             f"method covers one count. {_advice(pair)}"
         )
     return _one_count(pair, ran)
+
+
+def _real_shift(pair: _Pair) -> str:
+    """What an integer parameter would add when an unboxed X(1 -> 1) over D has the phase
+    ``c k / D``, ``c`` reading a real parameter; else empty."""
+    for d in (pair.left, pair.right):
+        boxed = {n for box in d.bang_boxes.values() for n in box.node_scope}
+        for node_id, node in sorted(d.nodes.items()):
+            if node.generator_type.name != "X" or node_id in boxed or node.phase is None:
+                continue
+            rule = getattr(node.phase, "rule", None)
+            if rule is None:
+                continue
+            amount = sp.simplify(rule.to_sympy_turns() * node.phase.dim.to_sympy() / INDEX)
+            names = sorted({s.name for s in amount.free_symbols} & set(pair.others))
+            if names and INDEX not in amount.free_symbols and not amount.is_integer:
+                kind = "is a real parameter" if len(names) == 1 else "are real parameters"
+                return (
+                    " The phase of the X spider is a shift of its register only at integer values "
+                    f"of {_and(names)}, which {kind} here (count declares an integer)."
+                )
+    return ""
 
 
 def _finite(pair: _Pair, ran: _Ran) -> str:

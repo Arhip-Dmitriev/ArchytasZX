@@ -33,6 +33,7 @@ from archytaszx.semantics.restrict import parse_restriction
 from archytaszx.semantics.undecided import Asked
 from tests.test_bounded_width import EQUAL
 from tests.test_general_box import CHAIN, CLOSED
+from tests.test_qft_fourier import ALTERED
 
 OFF = {
     "use_symbolic": False,
@@ -199,6 +200,18 @@ def test_a_general_box_is_named_with_its_count() -> None:
         assert "a general box over n;" in prove(chain, closed, restrict=restrict).why
     assert decide_equal(chain, closed, restrict="n = 1").why == ""
     assert "a general box over n;" in why(chain)
+
+
+def test_a_real_shift_is_named() -> None:
+    for declared, amount, named in (("", "s", True), ("count s\n", "s", False), ("", "5", False)):
+        text = f"dim d\ncount n\n{declared}a = X(1 -> 1, d^n) phase{{k: -{amount}*k/d^n}}\n"
+        diagram = parse_dsl(text + "inputs a.in0\noutputs a.out0\n")
+        assert ("only at integer values of s," in why(diagram)) is named
+
+
+def test_a_copy_index_is_no_symbol_of_the_pair() -> None:
+    text = why(parse_dsl("dim d\n" + ALTERED["shift 3 and 4"][1]))
+    assert "about every d and n," in text
 
 
 def test_the_shell_prints_the_sentences() -> None:
