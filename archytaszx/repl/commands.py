@@ -1455,7 +1455,8 @@ def _refutation(
             return None
     if note:
         source = _channel_noted(source, note)
-    return kernel.Refutation(left, right, dict(point or {}), source, pinned)
+    where = {**whole.point, **(point or {})} if general else point
+    return kernel.Refutation(left, right, dict(where or {}), source, pinned)
 
 
 NOTHING = "opaque diagrams, the whole claim an axiom: Lean proves nothing"

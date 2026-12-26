@@ -743,12 +743,16 @@ def _valid(*sides: Diagram) -> None:
             raise KernelError("; ".join(issues))
 
 
+_MOVE_ERRORS = (family_moves.MoveError, RangeError, LinkError, BangBoxDomainError)
+"""What the operations on general boxes raise where they do not apply."""
+
+
 @contextmanager
 def _moving(name: str) -> Iterator[None]:
     """Errors of a family move as KernelError."""
     try:
         yield
-    except (family_moves.MoveError, RangeError, LinkError, BangBoxDomainError) as exc:
+    except _MOVE_ERRORS as exc:
         raise KernelError(f"{name}: {exc}") from exc
 
 
@@ -3472,7 +3476,7 @@ def _lean(
             if isinstance(theorem, Refutation):
                 return export_general_refutation(theorem.lhs, theorem.rhs, theorem.point, name)
             return export_general(theorem, name)
-        except (lean_net.NetUnsupported, ScalarUnsupported) as exc:
+        except (lean_net.NetUnsupported, ScalarUnsupported, *_MOVE_ERRORS) as exc:
             raise KernelError(f"no Lean export: {exc}") from exc
     if isinstance(theorem, Symbolic):
         if name == "main":
