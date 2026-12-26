@@ -29,6 +29,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import (
@@ -708,6 +710,46 @@ def _maps_fused(t: kernel.Theorem) -> kernel.Theorem:
             return t
 
 
+_FORMS: dict[str, Diagram] = {}
+"""The register form of each diagram :func:`register_rewrite` last read, by its key."""
+_MAX_FORMS = 8
+
+
+def _held_form(d: Diagram) -> kernel.Theorem:
+    """:func:`_register_form`, its right side kept in :data:`_FORMS`."""
+    from archytaszx.rewrite.cache import diagram_key
+
+    t = _register_form(d)
+    if len(_FORMS) >= _MAX_FORMS:
+        _FORMS.clear()
+    _FORMS[str(diagram_key(d))] = t.rhs
+    return t
+
+
+def shift_of(d: Diagram) -> tuple[sp.Expr, sp.Expr] | None:
+    """``(c, D)`` when the kept register form of ``d`` has one phase, ``-c k/D`` on an unboxed
+    X(1 -> 1) over ``D``, ``(0, 1)`` when it has none; else None, and when no form is kept."""
+    from archytaszx.algebra.phase import INDEX
+    from archytaszx.rewrite.cache import diagram_key
+
+    form = _FORMS.get(str(diagram_key(d)))
+    if form is None:
+        return None
+    nodes = form.nodes.items()
+    phased = [n for n, node in nodes if node.phase is not None and not node.phase.is_zero]
+    if not phased:
+        return sp.Integer(0), sp.Integer(1)
+    node = form.nodes[phased[0]]
+    rule = getattr(node.phase, "rule", None)
+    if len(phased) > 1 or rule is None or _boxed(form, phased[0]):
+        return None
+    if node.generator_type.name != "X" or not len(node.inputs) == len(node.outputs) == 1:
+        return None
+    size = node.inputs[0].dim.to_sympy()
+    amount = sp.expand(sp.powsimp(sp.expand(-rule.to_sympy_turns() * size / INDEX)))
+    return None if INDEX in amount.free_symbols else (amount, size)
+
+
 def _register_form(d: Diagram) -> kernel.Theorem:
     """``d = d'`` by the :data:`~archytaszx.semantics.lemmas.REGISTERS` lemmas and
     :func:`~archytaszx.semantics.lemmas.phase_lemmas` on ``d`` with its circuits split
@@ -736,7 +778,7 @@ def register_rewrite(left: Diagram, right: Diagram, index: str, k: str) -> kerne
     """``left = right`` when their register forms (:func:`_register_form`), one of them not the
     side itself, are isomorphic or meet by :func:`digits_induction`."""
     try:
-        a, b = _register_form(left), _register_form(right)
+        a, b = _held_form(left), _held_form(right)
         if a.rhs is left and b.rhs is right:
             raise RadixWindowError("no register lemma applies")
         try:

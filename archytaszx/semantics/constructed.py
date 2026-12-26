@@ -17,7 +17,8 @@
 mod m]`` of the terms, or is the first at which a polynomial factor of a scalar changes; a
 dimension is the least value at which no phase constant of the terms is a whole turn. The terms
 are the difference of the two symbolic contractions, else both contractions, else the phases of
-the diagrams. :func:`refuted` returns the UNEQUAL decision of the first point with an exact Lean
+the diagrams. :func:`shift_sizes` gives the point at which two register shifts differ, tried
+first. :func:`refuted` returns the UNEQUAL decision of the first point with an exact Lean
 refutation, else None.
 """
 
@@ -241,6 +242,81 @@ def sizes(
     return tuple(unique[:MAX_SIZES])
 
 
+def shift_sizes(
+    left: Diagram,
+    right: Diagram,
+    floors: Mapping[str, int] | None = None,
+    fixed: Mapping[str, int] | None = None,
+) -> tuple[tuple[dict[str, Any], str], ...]:
+    """The point at which the register shifts ``a`` and ``b`` of the two sides
+    (:func:`~archytaszx.semantics.radix_window.shift_of`) differ, and its text: the integers of
+    ``a - b`` at values where it is not 0, one digit and the least dimension that does not divide
+    it, or at a fixed dimension the least number of digits; the symbols of ``fixed`` at their
+    values."""
+    from archytaszx.diagram.bangbox import index_symbols
+    from archytaszx.semantics.decide import _free_symbols, _sample_values, dimension_floors
+    from archytaszx.semantics.radix_window import shift_of
+
+    one, two = shift_of(left), shift_of(right)
+    if one is None or two is None or (one[1] != two[1] and 1 not in (one[1], two[1])):
+        return ()
+    size = one[1] if two[1] == 1 else two[1]
+    gap = sp.expand(one[0] - two[0])
+    whole = sorted(gap.free_symbols - size.free_symbols, key=str)
+    if gap == 0 or not gap.is_polynomial(*gap.free_symbols):
+        return ()
+    if not all(x.is_integer for x in whole):
+        return ()
+    dims = {str(x) for d in (left, right) for x in _free_symbols(d)[0]}
+    low = {x: 1 if x in dims else 0 for x in map(str, gap.free_symbols | size.free_symbols)}
+    for name, floor in {**dimension_floors(left, right), **(floors or {})}.items():
+        low[name] = max(low.get(name, 0), floor)
+    held = {
+        x: sp.Integer(fixed[str(x)])
+        for x in gap.free_symbols | size.free_symbols
+        if fixed and str(x) in fixed
+    }
+    whole = [x for x in whole if x not in held]
+    ranges = [range(low[str(x)], low[str(x)] + int(sp.degree(gap, x)) + 1) for x in whole]
+    free = [x for x in size.free_symbols if x not in held]
+    free.sort(key=lambda x: (str(x) not in dims, str(x)))
+    if not free:
+        return ()
+    digits = {x: sp.Integer(max(1, low[str(x)])) for x in free[1:]}
+    for picked in itertools.product(*ranges):
+        at = {**held, **digits, **dict(zip(whole, map(sp.Integer, picked), strict=True))}
+        if gap.xreplace(at) == 0:
+            continue
+        for value in range(max(1, low[str(free[0])]), MAX_DIMENSION + 1):
+            now = {**at, free[0]: sp.Integer(value)}
+            apart, over = gap.xreplace(now), size.xreplace(now)
+            if apart.is_Integer and int(apart) % int(over) != 0:
+                bound = index_symbols(left) | index_symbols(right)
+                values = _sample_values(left, right, floors)
+                point = {k: v[0] for k, v in values.items() if k not in bound}
+                point.update({str(x): int(v) for x, v in now.items()})
+                return ((point, f"the shifts {one[0]} and {two[0]} of the register"),)
+    return ()
+
+
+def _shift_points(
+    left: Diagram, right: Diagram, restriction: Restriction | None
+) -> list[tuple[dict[str, Any], str]]:
+    """:func:`shift_sizes` of the families of ``left`` and ``right``, without the symbols that
+    ``restriction`` fixes; empty when the point is another one in the symbols of ``restriction``."""
+    from archytaszx.semantics.decide import _family
+    from archytaszx.semantics.restrict import EQ, to_original
+
+    clauses = () if restriction is None else restriction.clauses
+    fixed = {c.symbol: int(c.c) for c in clauses if c.form == EQ}
+    out = []
+    for point, text in shift_sizes(_family(left), _family(right), None, fixed):
+        at = {k: v for k, v in point.items() if k not in fixed}
+        if restriction is None or dict(to_original(restriction, at)) == {**point, **fixed}:
+            out.append((at, text))
+    return out
+
+
 def shown_values(values: Sequence[int]) -> str:
     """The boundary values ``values`` in words, outputs then inputs."""
     if not values:
@@ -285,7 +361,14 @@ def refuted(
     entries: list[sp.Expr] = []
     if tensors is not None and difference is None:
         entries = [e for t in tensors for e in (t.entry.to_sympy(), *summed_congruences(t))]
-    for at in sizes(one, two, difference, entries, floors):
+    source_text = (
+        "difference of the contractions" if difference is not None else "phases and counts"
+    )
+    points = [
+        *_shift_points(left, right, restriction),
+        *((p, f"the {source_text}") for p in sizes(one, two, difference, entries, floors)),
+    ]
+    for at, read_from in points:
         inside = dec._witness_assignments(one, two, (at,), floors)
         point = dict(at) if restriction is None else to_original(restriction, at)
         if not inside or (restriction is not None and not in_domain(restriction, point)):
@@ -320,8 +403,7 @@ def refuted(
             method=dec.DecisionMethod.SYMBOLIC_WITNESS,
             reason=f"the sides differ at {where}"
             + ("" if values is None else f", {shown_values(values)}")
-            + "; the size read from the "
-            + ("difference of the contractions" if difference is not None else "phases and counts"),
+            + f"; the size read from {read_from}",
             counterexample=MappingProxyType(dict(at)),
             counterexample_original=(
                 None if restriction is None else MappingProxyType(dict(point))

@@ -318,6 +318,37 @@ def test_digit_circuits_are_proved_at_every_n(name: str) -> None:
     kernel.check(theorem)
 
 
+REFUTED = {
+    "shift 0 and 1": {"d": 2, "n": 1},
+    "shift 3 and 4": {"d": 2, "n": 1},
+    "shift 1 and wires": {"d": 2, "n": 1},
+    "shift s and s + 1": {"d": 2, "n": 1},
+    "shift s and -s": {"d": 3, "n": 1, "s": 1},
+    "shifts s and t, s - t": {"d": 3, "n": 1, "t": 1},
+    "shifts s and s, wires": {"d": 3, "n": 1, "s": 1},
+}
+"""The size read from the two shifts of each altered pair of integer shifts."""
+
+
+@pytest.mark.parametrize("name", sorted(REFUTED))
+def test_a_wrong_integer_shift_is_refuted_at_one_size(name: str) -> None:
+    left, right = (parse_dsl("dim d\n" + text) for text in ALTERED[name])
+    for one, two in ((left, right), (right, left)):
+        decision = decide_equal(one, two, max_samples=0)
+        assert decision.verdict is EqualityVerdict.UNEQUAL, decision.reason
+        point = dict(decision.counterexample or {})
+        assert point.items() >= REFUTED[name].items() and "j" not in point
+        assert decision.refutation is not None and "\naxiom " not in decision.refutation
+        assert "the size read from the shifts " in decision.reason
+
+
+def test_a_wrong_shift_at_a_fixed_dimension_is_refuted_at_a_size_that_shows_it() -> None:
+    left, right = (parse_dsl("dim d = 2\n" + x) for x in (adder("8"), WIRES))
+    decision = decide_equal(left, right, max_samples=0)
+    assert decision.verdict is EqualityVerdict.UNEQUAL, decision.reason
+    assert int(dict(decision.counterexample or {})["n"]) == 4
+
+
 @pytest.mark.parametrize("dim", ["1", "2"])
 def test_qft_at_a_fixed_dimension(dim: str) -> None:
     left, right = (parse_dsl(f"dim d = {dim}\n" + text) for text in (QFT, FOURIER))
