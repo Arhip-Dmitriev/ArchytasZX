@@ -5,9 +5,9 @@ Licensed under the Apache License, Version 2.0.
 import ArchytasZX.FamFlatNode
 
 /-!
-# Circuits of Z, F and pair phases in one box
+# Circuits of gates and pair gates in one box
 
-`OneBox F cls root par K b m`: a boxed diagram of Z spiders, Fourier boxes and pair boxes, every leg
+`OneBox F cls root par K b m`: a boxed diagram of Z spiders, other gates and pair boxes, every leg
 of the one dimension `0`. `cls` names the wire value a leg carries in its copy: `0 … b - 1` the
 boundary slots, `b … b + m - 1` the summed ones; `par` steps from a leg to a neighbour that carries
 the same value, `root c` is where `K + 1` steps end. `box_eval`: the entry of the expansion as a sum
@@ -93,7 +93,7 @@ instance (F : FamDiagram) (p q : Port) : Decidable (F.Near p q) := by unfold Nea
 /-- The legs of the pair boxes. -/
 def pairLegs (F : FamDiagram) : List Port := F.pairs.flatMap fun q => [q.left, q.right]
 
-/-- A diagram of Z spiders, Fourier boxes and pair boxes in one box (see the module text). -/
+/-- A diagram of Z spiders, other gates and pair boxes in one box (see the module text). -/
 structure OneBox (F : FamDiagram) (cls : Port → ℕ) (root : ℕ → Port) (par : Port → Port)
     (K b m : ℕ) : Prop where
   flat : FlatF F
@@ -107,7 +107,9 @@ structure OneBox (F : FamDiagram) (cls : Port → ℕ) (root : ℕ → Port) (pa
   pout : ∀ p ∈ F.pairs, p.node.outs.getD 0 0 = 0
   kind : ∀ x ∈ F.base.nodes, (⟨x.id, true, 0⟩ : Port) ∉ F.pairLegs ∧
     ((x.kind = .Z ∧ 0 < x.outs.length) ∨
-      (x.kind = .F ∧ x.outs.length = 1 ∧ x.ins.length = 1 ∧ (⟨x.id, false, 0⟩ : Port) ∉ F.pairLegs))
+      (x.kind = .F ∧ x.outs.length = 1 ∧ x.ins.length = 1 ∧ (⟨x.id, false, 0⟩ : Port) ∉ F.pairLegs) ∨
+      (x.kind ≠ .Z ∧ x.kind ≠ .F ∧ (∀ a < x.outs.length, (⟨x.id, true, a⟩ : Port) ∉ F.pairLegs) ∧
+        ∀ a < x.ins.length, (⟨x.id, false, a⟩ : Port) ∉ F.pairLegs))
   zcls : ∀ x ∈ F.base.nodes, x.kind = .Z →
     (∀ a < x.outs.length, cls ⟨x.id, true, a⟩ = cls ⟨x.id, true, 0⟩) ∧
       ∀ a < x.ins.length, cls ⟨x.id, false, a⟩ = cls ⟨x.id, true, 0⟩
@@ -279,7 +281,9 @@ theorem box_eval (h : OneBox F cls root par K b m) (hσ : ∀ i < b * n, σ i < 
 noncomputable def nodeV (F : FamDiagram) (n : ℕ) (E : Env) (cls : Port → ℕ) (c : ℕ → ℕ → ℕ) (x : DNode)
     (j : ℕ) : ℂ :=
   if x.kind = .F then fou (E.dimv 0) (c (cls ⟨x.id, true, 0⟩) j) (c (cls ⟨x.id, false, 0⟩) j)
-  else ex (E.phase (ixAt n F.ph x.id j x.ph) (c (cls ⟨x.id, true, 0⟩) j))
+  else if x.kind = .Z then ex (E.phase (ixAt n F.ph x.id j x.ph) (c (cls ⟨x.id, true, 0⟩) j))
+  else val E id ⟨x.kind, (List.range x.outs.length).map fun a => c (cls ⟨x.id, true, a⟩) j,
+    (List.range x.ins.length).map fun a => c (cls ⟨x.id, false, a⟩) j, 0, ixAt n F.ph x.id j x.ph⟩
 
 /-- The summand as a product over copies and pairs of copies. -/
 theorem weight_box (h : OneBox F cls root par K b m) (hσ : ∀ i < b * n, σ i < E.dimv 0)
@@ -294,7 +298,7 @@ theorem weight_box (h : OneBox F cls root par K b m) (hσ : ∀ i < b * n, σ i 
     rw [h.cn_eq hx, prod_range_list]
     refine Finset.prod_congr rfl fun j hj => ?_
     have hj := Finset.mem_range.1 hj
-    obtain ⟨hq, hk | ⟨hk, h1, h2, h3⟩⟩ := h.kind x hx
+    obtain ⟨hq, hk | ⟨hk, h1, h2, h3⟩ | ⟨hz, hf, h1, h2⟩⟩ := h.kind x hx
     · have hpu : (⟨x.id, true, 0⟩ : Port) ∈ F.used := (h.flat.cover x hx).1 0 hk.2
       rw [Z_val (k := clv b n σ a (cls ⟨x.id, true, 0⟩) j) hk.1
         (by rw [h.nd0 hx]; exact clv_lt hσ ha (h.clt _ hpu) hj) true 0 (by simpa using hk.2)
@@ -310,6 +314,17 @@ theorem weight_box (h : OneBox F cls root par K b m) (hσ : ∀ i < b * n, σ i 
       subst hk
       rw [F_val (h.one hq j) (h.one h3 j), hd]
       simp [nodeV, vals]
+    · have side : ∀ (o : Bool) (len : ℕ), (∀ a < len, (⟨x.id, o, a⟩ : Port) ∉ F.pairLegs) →
+          F.sideV n (vals cls b n σ a) x.id o len j =
+            (List.range len).map fun k => clv b n σ a (cls ⟨x.id, o, k⟩) j := fun o len hl => by
+        have e : ∀ k ∈ List.range len, (List.range (F.cnt n j ⟨x.id, o, k⟩)).map
+            (vals cls b n σ a ⟨x.id, o, k⟩ j) = [clv b n σ a (cls ⟨x.id, o, k⟩) j] := fun k hk => by
+          rw [h.one (hl k (List.mem_range.1 hk))]
+          rfl
+        unfold sideV
+        rw [List.flatMap_congr e, List.map_eq_flatMap]
+      unfold nodeV nodeW
+      rw [if_neg hf, if_neg hz, h.nd0 hx, side true _ h1, side false _ h2]
   · refine congrArg List.prod (List.map_congr_left fun p _ => ?_)
     rw [prod_jk]
 

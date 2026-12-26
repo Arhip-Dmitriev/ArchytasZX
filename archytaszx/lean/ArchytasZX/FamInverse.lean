@@ -116,7 +116,7 @@ theorem evalV (hd : 0 < d) (hφ : ∀ k, φ 0 k = 0) (hσ : ∀ i < 2 * n, σ i 
         OneBox.nodeV DV n (radE d n φ) cls (clv 2 n σ [a, b]) ⟨i, .Z, 0, 0, outs, ins⟩ j = 1 :=
       fun i outs ins => Finset.prod_eq_one fun j _ => by
         have : ixAt n DV.ph i j 0 = 0 := rfl
-        simp only [OneBox.nodeV, reduceCtorEq, ite_false, this]
+        simp only [OneBox.nodeV, reduceCtorEq, ite_false, ite_true, this]
         exact zz _
     have nF : ∀ i c e, cls ⟨i, true, 0⟩ = c → cls ⟨i, false, 0⟩ = e → ∏ j ∈ Finset.range n,
         OneBox.nodeV DV n (radE d n φ) cls (clv 2 n σ [a, b]) ⟨i, .F, 0, 0, [0], [0]⟩ j =

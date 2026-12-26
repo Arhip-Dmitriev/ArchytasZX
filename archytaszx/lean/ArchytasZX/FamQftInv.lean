@@ -161,7 +161,7 @@ theorem evalC (w : Bool) (hd : 0 < d) (hφ : ∀ k, φ 0 k = 0) (hσ : ∀ i < 2
           cases w
           · rfl
           · simp [ixAt, DC, List.lookup, show (i == 10) = false by simpa using hi]
-        simp only [OneBox.nodeV, reduceCtorEq, ite_false, this]
+        simp only [OneBox.nodeV, reduceCtorEq, ite_false, ite_true, this]
         exact zz _
     have nF : ∀ i c e, cls ⟨i, true, 0⟩ = c → cls ⟨i, false, 0⟩ = e → ∏ j ∈ Finset.range n,
         OneBox.nodeV (DC w) n (radE d n φ) cls (clv 2 n σ [z, a, b]) ⟨i, .F, 0, 0, [0], [0]⟩ j =

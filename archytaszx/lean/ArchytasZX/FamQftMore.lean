@@ -144,7 +144,7 @@ theorem evalT (hd : 0 < d) (hφ : ∀ k, φ 0 k = 0) (hσ : ∀ i < 2 * n, σ i 
         have : ixAt n DC2.ph i j 0 = 0 := by
           simp [ixAt, DC2, List.lookup, show (i == 10) = false by simpa using hi,
             show (i == 11) = false by simpa using hi']
-        simp only [OneBox.nodeV, reduceCtorEq, ite_false, this]
+        simp only [OneBox.nodeV, reduceCtorEq, ite_false, ite_true, this]
         exact zz _
     have nF : ∀ i c e, cls ⟨i, true, 0⟩ = c → cls ⟨i, false, 0⟩ = e → ∏ j ∈ Finset.range n,
         OneBox.nodeV DC2 n (radE d n φ) cls (clv 2 n σ [z, a, b]) ⟨i, .F, 0, 0, [0], [0]⟩ j =
@@ -165,7 +165,7 @@ theorem evalT (hd : 0 < d) (hφ : ∀ k, φ 0 k = 0) (hσ : ∀ i < 2 * n, σ i 
         ∏ j ∈ Finset.range n, OneBox.nodeV DC2 n (radE d n φ) cls
         (clv 2 n σ [z, a, b]) ⟨i, .Z, 0, 0, [0], [0]⟩ j = ∏ j ∈ Finset.range n, ex (φ (g j) (ext z j)) :=
       fun i g hi hg => Finset.prod_congr rfl fun j _ => by
-        simp only [OneBox.nodeV, reduceCtorEq, ite_false, hg, hi, c2]
+        simp only [OneBox.nodeV, reduceCtorEq, ite_false, ite_true, hg, hi, c2]
         rfl
     rw [n10 10 (fun j => j + 1) rfl fun _ => rfl, n10 11 (fun j => n + 2 + j) rfl fun _ => rfl]
     simp only [c0, c1, c2, c3, c4, qftProd]
@@ -407,7 +407,7 @@ theorem evalI (hd : 0 < d) (hφ : ∀ k, φ 0 k = 0) (hσ : ∀ i < 2 * n, σ i 
         OneBox.nodeV DI n (radE d n φ) clI (clv 2 n σ [z, a, b]) ⟨i, .Z, 0, 0, outs, ins⟩ j = 1 :=
       fun i outs ins => Finset.prod_eq_one fun j _ => by
         have : ixAt n DI.ph i j 0 = 0 := rfl
-        simp only [OneBox.nodeV, reduceCtorEq, ite_false, this]
+        simp only [OneBox.nodeV, reduceCtorEq, ite_false, ite_true, this]
         exact zz _
     have nF : ∀ i c e, clI ⟨i, true, 0⟩ = c → clI ⟨i, false, 0⟩ = e → ∏ j ∈ Finset.range n,
         OneBox.nodeV DI n (radE d n φ) clI (clv 2 n σ [z, a, b]) ⟨i, .F, 0, 0, [0], [0]⟩ j =
