@@ -196,12 +196,12 @@ def _word(diagram: Diagram, index: str, dim: sp.Expr) -> _Word:
     parts: list[Raw | tuple[list[Raw], int, int]] = []
     at, end = diagram.boundary_inputs[0], diagram.boundary_outputs[0]
     while True:
-        bid = owner.get(at.node_id)
-        if bid is None:
+        found = owner.get(at.node_id)
+        if found is None:
             operator, out = through(at)
             parts.append(operator)
         else:
-            box = diagram.bang_boxes[bid]
+            box = diagram.bang_boxes[found]
             ((p, q),) = box.links
             if at != q:
                 raise Outside("a chain is entered beside its link")
@@ -210,7 +210,7 @@ def _word(diagram: Diagram, index: str, dim: sp.Expr) -> _Word:
             while out != p:
                 operator, out = through(at if not inside else partner[out])
                 inside.append(operator)
-                if out != p and owner.get(partner.get(out, end).node_id) != bid:
+                if out != p and owner.get(partner.get(out, end).node_id) != found:
                     raise Outside("a chain is left beside its link")
             parts.append((inside[::-1], *_linear(box.multiplicity.to_sympy(), index)))
         if out == end:
