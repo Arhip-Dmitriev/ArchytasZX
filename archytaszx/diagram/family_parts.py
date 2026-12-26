@@ -16,6 +16,7 @@ one copy, one case of a condition, and the plain diagram once no index is left."
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Literal, TypeAlias
@@ -63,6 +64,7 @@ from archytaszx.diagram.ranges import (
     negated,
     num,
     satisfiable,
+    subst,
     subst_cond,
     subst_term,
     var,
@@ -172,6 +174,67 @@ def with_wires(diagram: Diagram, items: Sequence[int]) -> GeneralDiagram:
         ends: tuple[tuple[Key, tuple[Term, ...]], ...] = ((("wire", n, far), own), (port, terms))
         d.wires.append(Wires("link", w.range, ends, f"wire {w.text}"))
     return d.finish()
+
+
+def without_identities(diagram: Diagram, nodes: Sequence[int]) -> GeneralDiagram:
+    """``diagram`` without the nodes at these positions, each a phaseless Z spider of one input
+    and one output between two links: the two links joined to one."""
+    d = _draft(diagram)
+    if len(set(nodes)) != len(nodes):
+        raise MoveError("a node is taken out twice")
+    for i in nodes:
+        if not 0 <= i < len(d.pieces):
+            raise MoveError("no node at this position")
+        piece = d.pieces[i]
+        node = piece.node
+        if (
+            node.generator_type is not Z_SPIDER
+            or node.phase is not None
+            or [p.direction for p in piece.ports] != [Direction.INPUT, Direction.OUTPUT]
+            or any(p.box is not None for p in piece.ports)
+            or repr(node.inputs[0].dim) != repr(node.outputs[0].dim)
+        ):
+            raise MoveError(f"{piece.name} is no identity spider")
+        if piece.home is not None and d.boxes[piece.home].copy_scalar is not None:
+            raise MoveError(f"{piece.name}: a scalar on its box")
+        keys = [p.key for p in piece.ports]
+        met: tuple[list[tuple[Wires[Key], int]], list[tuple[Wires[Key], int]]] = ([], [])
+        rest = []
+        for w in d.wires:
+            at = [
+                (side, e) for e, (k, _) in enumerate(w.ends) for side in (0, 1) if k == keys[side]
+            ]
+            if not at:
+                rest.append(w)
+            elif w.kind != "link" or len(at) > 1:
+                raise MoveError(f"{piece.name}: {w.text!r} is no link to another node")
+            else:
+                met[at[0][0]].append((w, at[0][1]))
+        d.wires = rest + [_joined(d.assumed, *x, *y) for x in met[0] for y in met[1]]
+        d.wires = [w for w in d.wires if satisfiable(d.assumed, w.range.at(w.range.vars))]
+    d.pieces = [p for i, p in enumerate(d.pieces) if i not in set(nodes)]
+    return d.finish()
+
+
+def _joined(assumed: Cond, x: Wires[Key], i: int, y: Wires[Key], j: int) -> Wires[Key]:
+    """The links ``x`` and ``y`` as one where their ends ``i`` and ``j`` are the same copy."""
+    taken = {*x.range.names, *y.range.names, *names_of(x.range.guard), *names_of(y.range.guard)}
+    fresh = (n for k in itertools.count() if (n := hidden("joined", k)) not in taken)
+    values: dict[str, Term] = {}
+    for v in y.range.vars:
+        new = next(fresh) if v.name in x.range.names else str(v.name)
+        if isinstance(v, Word):
+            values[str(v.name)] = Word(new, subst(v.size, values), subst(v.base, values))
+        else:
+            values[str(v.name)] = var(new)
+    far = [subst_term(t, values) for t in y.ends[j][1]]
+    same = both(*(equal(a, b) for a, b in zip(x.ends[i][1], far, strict=True)))
+    guard = both(x.range.guard, subst_cond(y.range.guard, values), same)
+    other, terms = y.ends[1 - j]
+    ends = (x.ends[1 - i], (other, tuple(subst_term(t, values) for t in terms)))
+    return Wires(
+        "link", Range((*x.range.vars, *values.values()), guard), ends, f"{x.text}; {y.text}"
+    )
 
 
 def with_condition(diagram: Diagram, cond: Cond) -> GeneralDiagram:
@@ -375,4 +438,5 @@ __all__ = [
     "plain_pair",
     "with_condition",
     "with_wires",
+    "without_identities",
 ]

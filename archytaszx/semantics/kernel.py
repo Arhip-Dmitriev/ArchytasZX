@@ -178,7 +178,7 @@ class Inference:
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
     bounded_width, open_width, induction, induction_offset, induction_param,
     induction_offset_param, phase_instance, subst, shift, or for general boxes relabel, tidy,
-    removal, cut, parts, copies, join_items, wires, cases, no_values, without_boxes and
+    removal, cut, parts, copies, join_items, wires, identities, cases, no_values, without_boxes and
     scaled."""
 
     kind: str
@@ -977,6 +977,24 @@ def wires(
     _expects("wires", t, *wired(a, b, items_a, items_b))
     data: dict[str, object] = {"items": (tuple(items_a), tuple(items_b))}
     return Theorem(_TOKEN, a, b, Inference("wires", (t,), data=data))
+
+
+def bare(a: Diagram, b: Diagram, nodes_a: Sequence[int], nodes_b: Sequence[int]) -> Pair:
+    """Both sides without these identity spiders."""
+    with _moving("identities"):
+        _valid(a, b)
+        left = family_parts.without_identities(a, nodes_a)
+        return left, family_moves.aligned(left, family_parts.without_identities(b, nodes_b))
+
+
+@_trace.traced("kernel.identities")
+def identities(
+    t: Theorem, a: Diagram, b: Diagram, nodes_a: Sequence[int], nodes_b: Sequence[int]
+) -> Theorem:
+    """``a = b`` when ``t`` joins the :func:`bare` sides."""
+    _expects("identities", t, *bare(a, b, nodes_a, nodes_b))
+    data: dict[str, object] = {"nodes": (tuple(nodes_a), tuple(nodes_b))}
+    return Theorem(_TOKEN, a, b, Inference("identities", (t,), data=data))
 
 
 def two_cases(a: Diagram, b: Diagram, cond: Cond) -> tuple[Pair, Pair]:

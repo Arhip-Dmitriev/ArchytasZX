@@ -9,6 +9,7 @@ from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.diagram.links import Range, copies
 from archytaszx.diagram.ranges import Term, num, subst_term, term_value, var
 from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 from .test_general_box import CLUSTER, DOUBLE, MIRROR, PAIRS, RING, TREE, TRIPLE
@@ -156,3 +157,27 @@ def test_a_wrong_embedding_is_refused() -> None:
     remove(
         parse_dsl(OPEN_CHAIN.replace("k/d", "j*k/d")), "n", 1, 1, moved(parse_dsl(OPEN_CHAIN), {})
     )
+
+
+@pytest.mark.parametrize("node", ["Z(1 -> 1) phase{k: k/d}", "X(1 -> 1)", "Z(2 -> 1)", "Z(1 -> 1)"])
+def test_only_an_identity_spider_between_links_is_taken_out(node: str) -> None:
+    ends = "s0.in0, q.in1" if "2 ->" in node else "s0.in0"
+    text = f"""count n
+s0 = Z(1 -> 1); t = Z(1 -> 1); q = {node}; v = X(1 -> 1) phase{{k: k/d}}
+repeat j<n as V: v
+link s0.out0 -> v.in0[0] when n>=1
+link v.out0[j] -> v.in0[j+1] when j+1<n
+link v.out0[n-1] -> q.in0 when n>=1
+link s0.out0 -> q.in0 when n=0
+link q.out0 -> t.in0
+inputs {ends}
+outputs t.out0"""
+    a = parse_dsl(text)
+    if node == "Z(1 -> 1)":
+        assert kernel.bare(a, a, (2,), (2,))[0].family is not None
+    else:
+        with pytest.raises(kernel.KernelError, match="no identity spider"):
+            kernel.bare(a, a, (2,), (2,))
+    for place in ((0,), (1,), (2, 2), (9,)):
+        with pytest.raises(kernel.KernelError):
+            kernel.bare(a, a, place, ())
