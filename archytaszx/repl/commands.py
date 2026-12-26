@@ -1470,11 +1470,12 @@ export decide does not make."""
 
 
 def _unexported(proof: object) -> str:
-    """The ``; no Lean export: ...`` note of a proof of general boxes whose Lean file cannot be
-    written; else empty."""
+    """The ``; no Lean export: ...`` note of a proof of general boxes or of a family on one wire
+    whose Lean file cannot be written; else empty."""
     if not isinstance(proof, kernel.Theorem):
         return ""
-    if proof.lhs.family is None and proof.rhs.family is None:
+    general = proof.lhs.family is not None or proof.rhs.family is not None
+    if not general and "open_width" not in proof.leaves():
         return ""
     try:
         kernel.lean(proof)
@@ -1501,7 +1502,7 @@ def _lean_note(session: Session) -> str:
             return f"; no Lean export: {kernel.NO_GENERAL_EXPORT}"
         return _unexported(proof) or LEAN_SAYS
     if held.left.bang_boxes or held.right.bang_boxes:
-        return LEAN_SAYS
+        return _unexported(proof) or LEAN_SAYS
     scalars = unproved_scalars(held.left, held.right)
     known = has_network(held.left) and has_network(held.right)
     counted = has_phase_count(held.left) or has_phase_count(held.right)

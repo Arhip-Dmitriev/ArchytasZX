@@ -273,7 +273,7 @@ def test_a_real_shift_is_named() -> None:
 
 def test_a_copy_index_is_no_symbol_of_the_pair() -> None:
     text = why(parse_dsl("dim d\n" + ALTERED["shift 3 and 4"][1]))
-    assert "about every d and n," in text
+    assert "over the count n at every dimension d," in text
 
 
 def test_the_shell_prints_the_sentences() -> None:
