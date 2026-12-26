@@ -1,0 +1,717 @@
+/-
+Copyright 2026 Arkhip A. Dmitriev
+Licensed under the Apache License, Version 2.0.
+-/
+import ArchytasZX.RangeFam
+
+/-!
+# Spiders split in two and identity spiders on slots
+
+`sum_more` sums over the digits of ports added in pairs. `GFam.ev_unfuse` splits Z spiders, a
+phaseless one taking some of the legs (removal); `GFam.ev_wired` puts an identity spider on slots
+(wires).
+-/
+
+namespace ArchytasZX
+
+open Finset
+
+/-- `ν` with the digits `x` at `p` and `y` at `q`. -/
+def put (ν : Lab → ℕ) (p : Lab) (x : ℕ) (q : Lab) (y : ℕ) : Lab → ℕ :=
+  Function.update (Function.update ν p x) q y
+
+theorem put_fst {ν : Lab → ℕ} {p q : Lab} {x y : ℕ} (h : p ≠ q) : put ν p x q y p = x := by
+  rw [put, Function.update_of_ne h, Function.update_self]
+
+theorem put_snd {ν : Lab → ℕ} {p q : Lab} {x y : ℕ} : put ν p x q y q = y :=
+  Function.update_self ..
+
+theorem put_of {ν : Lab → ℕ} {p q r : Lab} {x y : ℕ} (h : r ≠ p) (h' : r ≠ q) :
+    put ν p x q y r = ν r := by
+  rw [put, Function.update_of_ne h', Function.update_of_ne h]
+
+/-- Port pairs `a h`, `b h` for `h ∈ H` beside the ports `S`. -/
+structure More (S S' H : Finset Lab) (a b : Lab → Lab) : Prop where
+  port : ∀ p, p ∈ S' ↔ p ∈ S ∨ ∃ h ∈ H, p = a h ∨ p = b h
+  a_new : ∀ h ∈ H, a h ∉ S
+  b_new : ∀ h ∈ H, b h ∉ S
+  apart : ∀ h ∈ H, ∀ k ∈ H, a h ≠ b k
+  a_inj : ∀ h ∈ H, ∀ k ∈ H, a h = a k → h = k
+  b_inj : ∀ h ∈ H, ∀ k ∈ H, b h = b k → h = k
+
+theorem sum_more {S S' H : Finset Lab} {a b : Lab → Lab} (m : More S S' H a b) (dim : Lab → ℕ)
+    (f : (Lab → ℕ) → ℂ) (t : Lab → (Lab → ℕ) → ℂ)
+    (hf : ∀ ν ν' : Lab → ℕ, (∀ p ∈ S, ν p = ν' p) → f ν = f ν')
+    (ht : ∀ h ∈ H, ∀ ν ν' : Lab → ℕ, (∀ p ∈ S, ν p = ν' p) → ν (a h) = ν' (a h) →
+      ν (b h) = ν' (b h) → t h ν = t h ν') :
+    ∑ ν ∈ digitsOver (fun p : S' => dim p), f (ext S' ν) * ∏ h ∈ H, t h (ext S' ν) =
+      ∑ ν ∈ digitsOver (fun p : S => dim p), f (ext S ν) * ∏ h ∈ H,
+        ∑ x ∈ range (dim (a h)), ∑ y ∈ range (dim (b h)), t h (put (ext S ν) (a h) x (b h) y) := by
+  classical
+  have e : ∀ ν : S → ℕ, f (ext S ν) * ∏ h ∈ H, ∑ x ∈ range (dim (a h)),
+      ∑ y ∈ range (dim (b h)), t h (put (ext S ν) (a h) x (b h) y) =
+      ∑ μ ∈ Fintype.piFinset (fun h : H => range (dim (a h)) ×ˢ range (dim (b h))),
+        f (ext S ν) * ∏ h : H, t h (put (ext S ν) (a h) (μ h).1 (b h) (μ h).2) := by
+    intro ν
+    rw [← Finset.mul_sum, ← Finset.prod_univ_sum (fun h : H => range (dim (a h)) ×ˢ range (dim (b h)))
+      (fun h z => t h (put (ext S ν) (a h) z.1 (b h) z.2)), ← Finset.prod_coe_sort H]
+    simp only [Finset.sum_product]
+  simp only [e]
+  rw [← Finset.sum_product']
+  symm
+  let mk : (S → ℕ) → (H → ℕ × ℕ) → Lab → ℕ := fun ν μ p =>
+    if p ∈ S then ext S ν p
+    else if e : ∃ h ∈ H, a h = p then (μ ⟨e.choose, e.choose_spec.1⟩).1
+    else if e : ∃ h ∈ H, b h = p then (μ ⟨e.choose, e.choose_spec.1⟩).2
+    else 0
+  have mS : ∀ ν μ, ∀ p ∈ S, mk ν μ p = ext S ν p := fun ν μ p hp => ite_eq_left hp
+  have mA : ∀ ν μ, ∀ h : H, mk ν μ (a h) = (μ h).1 := by
+    intro ν μ h
+    have e : ∃ k ∈ H, a k = a h := ⟨h, h.2, rfl⟩
+    have : (⟨e.choose, e.choose_spec.1⟩ : H) = h :=
+      Subtype.ext (m.a_inj _ e.choose_spec.1 _ h.2 e.choose_spec.2)
+    simp only [mk, m.a_new h h.2, ite_false, dite_eq_left e, this]
+  have mB : ∀ ν μ, ∀ h : H, mk ν μ (b h) = (μ h).2 := by
+    intro ν μ h
+    have e0 : ¬∃ k ∈ H, a k = b h := fun ⟨k, hk, e⟩ => m.apart k hk h h.2 e
+    have e : ∃ k ∈ H, b k = b h := ⟨h, h.2, rfl⟩
+    have : (⟨e.choose, e.choose_spec.1⟩ : H) = h :=
+      Subtype.ext (m.b_inj _ e.choose_spec.1 _ h.2 e.choose_spec.2)
+    simp only [mk, m.b_new h h.2, ite_false, dite_eq_right e0, dite_eq_left e, this]
+  have iS : ∀ p ∈ S, p ∈ S' := fun p hp => (m.port p).2 (Or.inl hp)
+  have iA : ∀ h : H, a h ∈ S' := fun h => (m.port _).2 (Or.inr ⟨h, h.2, Or.inl rfl⟩)
+  have iB : ∀ h : H, b h ∈ S' := fun h => (m.port _).2 (Or.inr ⟨h, h.2, Or.inr rfl⟩)
+  refine Finset.sum_bij' (fun q _ p => mk q.1 q.2 p)
+    (fun ν _ => (fun p => ext S' ν p, fun h => (ext S' ν (a h), ext S' ν (b h)))) ?_ ?_ ?_ ?_ ?_
+  · rintro ⟨ν, μ⟩ h
+    obtain ⟨h1, h2⟩ := Finset.mem_product.1 h
+    have h1 := mem_digitsOver.1 h1
+    have h2 := Fintype.mem_piFinset.1 h2
+    refine mem_digitsOver.2 ?_
+    rintro ⟨p, hp⟩
+    rcases (m.port p).1 hp with hp' | ⟨h, hh, rfl | rfl⟩
+    · change mk ν μ p < _
+      rw [mS ν μ p hp', ext_mem ν hp']
+      exact h1 ⟨p, hp'⟩
+    · change mk ν μ (a h) < _
+      rw [mA ν μ ⟨h, hh⟩]
+      exact Finset.mem_range.1 (Finset.mem_product.1 (h2 ⟨h, hh⟩)).1
+    · change mk ν μ (b h) < _
+      rw [mB ν μ ⟨h, hh⟩]
+      exact Finset.mem_range.1 (Finset.mem_product.1 (h2 ⟨h, hh⟩)).2
+  · intro ν h
+    have h := mem_digitsOver.1 h
+    have at' : ∀ p, p ∈ S' → ext S' ν p < dim p := fun p hp => by
+      rw [ext_mem ν hp]
+      exact h ⟨p, hp⟩
+    refine Finset.mem_product.2 ⟨mem_digitsOver.2 fun p => at' _ (iS p p.2), ?_⟩
+    exact Fintype.mem_piFinset.2 fun h => Finset.mem_product.2
+      ⟨Finset.mem_range.2 (at' _ (iA h)), Finset.mem_range.2 (at' _ (iB h))⟩
+  · rintro ⟨ν, μ⟩ _
+    refine Prod.ext (funext fun p => ?_) (funext fun h => Prod.ext ?_ ?_)
+    · change ext S' (fun p => mk ν μ p) p = ν p
+      rw [ext_mem _ (iS p p.2)]
+      exact (mS ν μ p p.2).trans (ext_mem ν p.2)
+    · change ext S' (fun p => mk ν μ p) (a h) = (μ h).1
+      rw [ext_mem _ (iA h)]
+      exact mA ν μ h
+    · change ext S' (fun p => mk ν μ p) (b h) = (μ h).2
+      rw [ext_mem _ (iB h)]
+      exact mB ν μ h
+  · intro ν _
+    funext ⟨p, hp⟩
+    change mk _ _ p = ν ⟨p, hp⟩
+    rw [← ext_mem ν hp]
+    rcases (m.port p).1 hp with hp' | ⟨h, hh, rfl | rfl⟩
+    · rw [mS _ _ p hp', ext_mem _ hp']
+    · exact mA _ _ ⟨h, hh⟩
+    · exact mB _ _ ⟨h, hh⟩
+  · rintro ⟨ν, μ⟩ _
+    have r : ∀ p (hp : p ∈ S'), ext S' (fun p => mk ν μ p) p = mk ν μ p := fun p hp => ext_mem _ hp
+    refine congrArg₂ (· * ·) (hf _ _ fun p hp => ?_) ?_
+    · rw [r p (iS p hp), mS ν μ p hp]
+    · rw [← Finset.prod_coe_sort H]
+      refine Finset.prod_congr rfl fun h _ => ht h h.2 _ _ (fun p hp => ?_) ?_ ?_
+      · rw [r p (iS p hp), mS ν μ p hp, put_of]
+        · rintro rfl
+          exact m.a_new h h.2 hp
+        · rintro rfl
+          exact m.b_new h h.2 hp
+      · rw [r _ (iA h), mA ν μ h, put_fst (m.apart h h.2 h h.2)]
+      · rw [r _ (iB h), mB ν μ h, put_snd]
+
+namespace RSet
+
+variable {G G' : RSet}
+
+/-- `G'` is `G` with each node `h ∈ H` split in `h` and `c h`, joined at the ports `a h`, `b h`. -/
+structure Unfuse (G G' : RSet) (H : Finset Lab) (a b c : Lab → Lab) : Prop where
+  more : More G.S G'.S H a b
+  dim : ∀ p ∈ G.S, G'.dim p = G.dim p
+  dims : ∀ h ∈ H, G'.dim (b h) = G'.dim (a h)
+  link : ∀ k, k ∈ G'.K ↔ k ∈ G.K ∨ ∃ h ∈ H, k = (a h, b h)
+  slots : G'.B = G.B
+  slot : ∀ b ∈ G.B, G'.slot b = G.slot b
+  sub : ∀ h ∈ H, h ∈ G.N
+  node : ∀ n, n ∈ G'.N ↔ n ∈ G.N ∨ ∃ h ∈ H, n = c h
+  c_new : ∀ h ∈ H, c h ∉ G.N
+  c_inj : ∀ h ∈ H, ∀ k ∈ H, c h = c k → h = k
+  same : ∀ n ∈ G.N, n ∉ H → ∀ ν, G'.w n ν = G.w n ν
+  read : ∀ h ∈ H, ∀ ν ν' : Lab → ℕ, (∀ p ∈ G.S, ν p = ν' p) → ν (a h) = ν' (a h) →
+    ν (b h) = ν' (b h) → G'.w h ν = G'.w h ν' ∧ G'.w (c h) ν = G'.w (c h) ν'
+  weight : ∀ h ∈ H, ∀ ν, G.w h ν = ∑ x ∈ range (G'.dim (a h)),
+    G'.w h (put ν (a h) x (b h) x) * G'.w (c h) (put ν (a h) x (b h) x)
+
+theorem ev_unfuse (hG : G.Ok) {H : Finset Lab} {a b c : Lab → Lab} (u : Unfuse G G' H a b c)
+    (σ : Lab → ℕ) : G.ev σ = G'.ev σ := by
+  classical
+  let f : (Lab → ℕ) → ℂ := fun ν => if G.Pins σ ν then ∏ n ∈ G.N \ H, G.w n ν else 0
+  let t : Lab → (Lab → ℕ) → ℂ := fun h ν =>
+    if ν (a h) = ν (b h) then G'.w h ν * G'.w (c h) ν else 0
+  have hf : ∀ ν ν' : Lab → ℕ, (∀ p ∈ G.S, ν p = ν' p) → f ν = f ν' := by
+    intro ν ν' e
+    have hp : G.Pins σ ν ↔ G.Pins σ ν' := by
+      refine and_congr (forall₂_congr fun k hk => ?_) (forall₂_congr fun b hb => ?_)
+      · rw [e _ (hG.link k hk).1, e _ (hG.link k hk).2]
+      · rw [e _ (hG.slot b hb)]
+    simp only [f, hp]
+    rw [Finset.prod_congr rfl fun n hn => hG.node n (Finset.mem_sdiff.1 hn).1 ν ν' e]
+  have ht : ∀ h ∈ H, ∀ ν ν' : Lab → ℕ, (∀ p ∈ G.S, ν p = ν' p) → ν (a h) = ν' (a h) →
+      ν (b h) = ν' (b h) → t h ν = t h ν' := by
+    intro h hh ν ν' e ea eb
+    obtain ⟨r1, r2⟩ := u.read h hh ν ν' e ea eb
+    simp only [t, ea, eb, r1, r2]
+  have key := sum_more u.more G'.dim f t hf ht
+  have big : ∀ ν : Lab → ℕ, (if G'.Pins σ ν then ∏ n ∈ G'.N, G'.w n ν else 0) =
+      f ν * ∏ h ∈ H, t h ν := by
+    intro ν
+    have hp : G'.Pins σ ν ↔ G.Pins σ ν ∧ ∀ h ∈ H, ν (a h) = ν (b h) := by
+      constructor
+      · rintro ⟨h1, h2⟩
+        refine ⟨⟨fun k hk => h1 k ((u.link k).2 (Or.inl hk)), fun b hb => ?_⟩, fun h hh =>
+          h1 _ ((u.link _).2 (Or.inr ⟨h, hh, rfl⟩))⟩
+        rw [← u.slot b hb]
+        exact h2 b (u.slots ▸ hb)
+      · rintro ⟨⟨h1, h2⟩, h3⟩
+        refine ⟨fun k hk => ?_, fun b hb => ?_⟩
+        · rcases (u.link k).1 hk with hk | ⟨h, hh, rfl⟩
+          · exact h1 k hk
+          · exact h3 h hh
+        · rw [u.slots] at hb
+          rw [u.slot b hb]
+          exact h2 b hb
+    have hN : G'.N = (G.N \ H) ∪ (H ∪ H.image c) := by
+      ext n
+      simp only [u.node, Finset.mem_union, Finset.mem_sdiff, Finset.mem_image]
+      constructor
+      · rintro (h | ⟨h, hh, rfl⟩)
+        · by_cases hn : n ∈ H
+          · exact Or.inr (Or.inl hn)
+          · exact Or.inl ⟨h, hn⟩
+        · exact Or.inr (Or.inr ⟨h, hh, rfl⟩)
+      · rintro (h | h | ⟨h, hh, rfl⟩)
+        · exact Or.inl h.1
+        · exact Or.inl (u.sub _ h)
+        · exact Or.inr ⟨h, hh, rfl⟩
+    have d2 : Disjoint H (H.image c) := by
+      rw [Finset.disjoint_left]
+      intro n hn hn'
+      obtain ⟨h, hh, rfl⟩ := Finset.mem_image.1 hn'
+      exact u.c_new h hh (u.sub _ hn)
+    have d1 : Disjoint (G.N \ H) (H ∪ H.image c) := by
+      rw [Finset.disjoint_left]
+      intro n hn hn'
+      rcases Finset.mem_union.1 hn' with h | h
+      · exact (Finset.mem_sdiff.1 hn).2 h
+      · obtain ⟨l, hl, rfl⟩ := Finset.mem_image.1 h
+        exact u.c_new l hl (Finset.mem_sdiff.1 hn).1
+    have hw : ∏ n ∈ G'.N, G'.w n ν =
+        (∏ n ∈ G.N \ H, G.w n ν) * ∏ h ∈ H, G'.w h ν * G'.w (c h) ν := by
+      rw [hN, Finset.prod_union d1, Finset.prod_union d2,
+        Finset.prod_image fun h hh k hk e => u.c_inj h hh k hk e, Finset.prod_mul_distrib]
+      refine congrArg (· * _) (Finset.prod_congr rfl fun n hn => ?_)
+      exact u.same n (Finset.mem_sdiff.1 hn).1 (Finset.mem_sdiff.1 hn).2 ν
+    by_cases h1 : G.Pins σ ν
+    · by_cases h2 : ∀ h ∈ H, ν (a h) = ν (b h)
+      · rw [ite_eq_left (hp.2 ⟨h1, h2⟩), hw]
+        simp only [f, ite_eq_left h1]
+        exact congrArg _ (Finset.prod_congr rfl fun h hh => (ite_eq_left (h2 h hh)).symm)
+      · rw [ite_eq_right fun h => h2 (hp.1 h).2]
+        obtain ⟨h, h2⟩ := not_forall.1 h2
+        obtain ⟨hh, h2⟩ := Classical.not_imp.1 h2
+        rw [Finset.prod_eq_zero hh (show t h ν = 0 from ite_eq_right h2), mul_zero]
+    · rw [ite_eq_right fun h => h1 (hp.1 h).1]
+      simp only [f, ite_eq_right h1, zero_mul]
+  have small : ∀ ν : Lab → ℕ, (if G.Pins σ ν then ∏ n ∈ G.N, G.w n ν else 0) =
+      f ν * ∏ h ∈ H, ∑ x ∈ range (G'.dim (a h)), ∑ y ∈ range (G'.dim (b h)),
+        t h (put ν (a h) x (b h) y) := by
+    intro ν
+    have e : ∀ h ∈ H, ∑ x ∈ range (G'.dim (a h)), ∑ y ∈ range (G'.dim (b h)),
+        t h (put ν (a h) x (b h) y) = G.w h ν := by
+      intro h hh
+      rw [u.weight h hh, u.dims h hh]
+      refine Finset.sum_congr rfl fun x hx => ?_
+      have ne := u.more.apart h hh h hh
+      rw [Finset.sum_eq_single x]
+      · simp only [t, put_fst ne, put_snd, ite_true]
+      · intro y _ hy
+        simp only [t, put_fst ne, put_snd]
+        exact ite_eq_right fun e => hy e.symm
+      · exact fun h => absurd hx h
+    rw [Finset.prod_congr rfl e]
+    by_cases h1 : G.Pins σ ν
+    · simp only [f, ite_eq_left h1]
+      rw [Finset.prod_sdiff fun h hh => u.sub h hh]
+    · simp only [f, ite_eq_right h1, zero_mul]
+  unfold ev
+  simp only [big, small]
+  rw [key]
+  have : (fun p : G.S => G'.dim p) = fun p : G.S => G.dim p := funext fun p => u.dim p p.2
+  rw [this]
+
+/-- `G'` is `G` with an identity node `c h`, its ports `a h` and `b h`, on each slot `h ∈ H`. -/
+structure Wired (G G' : RSet) (H : Finset Lab) (a b c : Lab → Lab) : Prop where
+  more : More G.S G'.S H a b
+  dim : ∀ p ∈ G.S, G'.dim p = G.dim p
+  dims : ∀ h ∈ H, G'.dim (a h) = G.dim (G.slot h) ∧ G'.dim (b h) = G.dim (G.slot h)
+  sub : ∀ h ∈ H, h ∈ G.B
+  link : ∀ k, k ∈ G'.K ↔ k ∈ G.K ∨ ∃ h ∈ H, k = (a h, G.slot h)
+  slots : G'.B = G.B
+  slot : ∀ b ∈ G.B, b ∉ H → G'.slot b = G.slot b
+  far : ∀ h ∈ H, G'.slot h = b h
+  node : ∀ n, n ∈ G'.N ↔ n ∈ G.N ∨ ∃ h ∈ H, n = c h
+  c_new : ∀ h ∈ H, c h ∉ G.N
+  c_inj : ∀ h ∈ H, ∀ k ∈ H, c h = c k → h = k
+  same : ∀ n ∈ G.N, ∀ ν, G'.w n ν = G.w n ν
+  weight : ∀ h ∈ H, ∀ ν : Lab → ℕ, ν (a h) < G'.dim (a h) →
+    G'.w (c h) ν = if ν (a h) = ν (b h) then 1 else 0
+
+theorem ev_wired (hG : G.Ok) {H : Finset Lab} {a b c : Lab → Lab} (u : Wired G G' H a b c)
+    (σ : Lab → ℕ) : G.ev σ = G'.ev σ := by
+  classical
+  let f : (Lab → ℕ) → ℂ := fun ν => if G.Pins σ ν then ∏ n ∈ G.N, G.w n ν else 0
+  let t : Lab → (Lab → ℕ) → ℂ := fun h ν =>
+    if ν (a h) = ν (G.slot h) ∧ ν (b h) = ν (a h) then 1 else 0
+  have hf : ∀ ν ν' : Lab → ℕ, (∀ p ∈ G.S, ν p = ν' p) → f ν = f ν' := by
+    intro ν ν' e
+    have hp : G.Pins σ ν ↔ G.Pins σ ν' := by
+      refine and_congr (forall₂_congr fun k hk => ?_) (forall₂_congr fun b hb => ?_)
+      · rw [e _ (hG.link k hk).1, e _ (hG.link k hk).2]
+      · rw [e _ (hG.slot b hb)]
+    simp only [f, hp]
+    rw [Finset.prod_congr rfl fun n hn => hG.node n hn ν ν' e]
+  have ht : ∀ h ∈ H, ∀ ν ν' : Lab → ℕ, (∀ p ∈ G.S, ν p = ν' p) → ν (a h) = ν' (a h) →
+      ν (b h) = ν' (b h) → t h ν = t h ν' := by
+    intro h hh ν ν' e ea eb
+    simp only [t, ea, eb, e _ (hG.slot h (u.sub h hh))]
+  have key := sum_more u.more G'.dim f t hf ht
+  have big : ∀ ν ∈ digitsOver (fun p : G'.S => G'.dim p),
+      (if G'.Pins σ (ext G'.S ν) then ∏ n ∈ G'.N, G'.w n (ext G'.S ν) else 0) =
+      f (ext G'.S ν) * ∏ h ∈ H, t h (ext G'.S ν) := by
+    intro ν' hν
+    have low : ∀ h ∈ H, ext G'.S ν' (a h) < G'.dim (a h) := by
+      intro h hh
+      have : a h ∈ G'.S := (u.more.port _).2 (Or.inr ⟨h, hh, Or.inl rfl⟩)
+      rw [ext_mem ν' this]
+      exact mem_digitsOver.1 hν ⟨_, this⟩
+    generalize ext G'.S ν' = ν at low
+    have hN : G'.N = G.N ∪ H.image c := by
+      ext n
+      simp only [u.node, Finset.mem_union, Finset.mem_image]
+      exact or_congr_right ⟨fun ⟨h, hh, e⟩ => ⟨h, hh, e.symm⟩, fun ⟨h, hh, e⟩ => ⟨h, hh, e.symm⟩⟩
+    have d : Disjoint G.N (H.image c) := by
+      rw [Finset.disjoint_left]
+      intro n hn hn'
+      obtain ⟨h, hh, rfl⟩ := Finset.mem_image.1 hn'
+      exact u.c_new h hh hn
+    have hw : ∏ n ∈ G'.N, G'.w n ν =
+        (∏ n ∈ G.N, G.w n ν) * ∏ h ∈ H, if ν (a h) = ν (b h) then 1 else 0 := by
+      rw [hN, Finset.prod_union d, Finset.prod_image fun h hh k hk e => u.c_inj h hh k hk e,
+        Finset.prod_congr rfl fun n hn => u.same n hn ν,
+        Finset.prod_congr rfl fun h hh => u.weight h hh ν (low h hh)]
+    by_cases h2 : ∀ h ∈ H, ν (a h) = ν (G.slot h) ∧ ν (b h) = ν (a h)
+    · have hp : G'.Pins σ ν ↔ G.Pins σ ν := by
+        constructor
+        · rintro ⟨h1, h3⟩
+          refine ⟨fun k hk => h1 k ((u.link k).2 (Or.inl hk)), fun b hb => ?_⟩
+          have := h3 b (u.slots ▸ hb)
+          by_cases hh : b ∈ H
+          · rw [u.far b hh] at this
+            rw [← (h2 b hh).1, ← (h2 b hh).2, this]
+          · rwa [u.slot b hb hh] at this
+        · rintro ⟨h1, h3⟩
+          refine ⟨fun k hk => ?_, fun b hb => ?_⟩
+          · rcases (u.link k).1 hk with hk | ⟨h, hh, rfl⟩
+            · exact h1 k hk
+            · exact (h2 h hh).1
+          · rw [u.slots] at hb
+            by_cases hh : b ∈ H
+            · rw [u.far b hh, (h2 b hh).2, (h2 b hh).1, h3 b hb]
+            · rw [u.slot b hb hh, h3 b hb]
+      have e1 : ∏ h ∈ H, t h ν = 1 := Finset.prod_eq_one fun h hh => ite_eq_left (h2 h hh)
+      have e2 : (∏ h ∈ H, if ν (a h) = ν (b h) then (1 : ℂ) else 0) = 1 :=
+        Finset.prod_eq_one fun h hh => ite_eq_left (h2 h hh).2.symm
+      rw [hw, e1, e2, mul_one, mul_one]
+      simp only [f, hp]
+    · obtain ⟨h, h3⟩ := not_forall.1 h2
+      obtain ⟨hh, h3⟩ := Classical.not_imp.1 h3
+      rw [Finset.prod_eq_zero hh (show t h ν = 0 from ite_eq_right h3), mul_zero]
+      by_cases hp : G'.Pins σ ν
+      · rw [ite_eq_left hp, hw, Finset.prod_eq_zero hh, mul_zero]
+        refine ite_eq_right fun e => h3 ⟨hp.1 _ ((u.link _).2 (Or.inr ⟨h, hh, rfl⟩)), e.symm⟩
+      · exact ite_eq_right hp
+  have small : ∀ ν ∈ digitsOver (fun p : G.S => G.dim p),
+      (if G.Pins σ (ext G.S ν) then ∏ n ∈ G.N, G.w n (ext G.S ν) else 0) =
+      f (ext G.S ν) * ∏ h ∈ H, ∑ x ∈ range (G'.dim (a h)), ∑ y ∈ range (G'.dim (b h)),
+        t h (put (ext G.S ν) (a h) x (b h) y) := by
+    intro ν hν
+    refine (mul_one (f (ext G.S ν))).symm.trans
+      (congrArg (f (ext G.S ν) * ·) (Finset.prod_eq_one ?_).symm)
+    intro h hh
+    have hs := hG.slot h (u.sub h hh)
+    have ne := u.more.apart h hh h hh
+    have na : G.slot h ≠ a h := fun e => u.more.a_new h hh (e ▸ hs)
+    have nb : G.slot h ≠ b h := fun e => u.more.b_new h hh (e ▸ hs)
+    have low : ext G.S ν (G.slot h) < G.dim (G.slot h) := by
+      rw [ext_mem ν hs]
+      exact mem_digitsOver.1 hν ⟨_, hs⟩
+    simp only [t, put_fst ne, put_snd, put_of na nb]
+    rw [(u.dims h hh).1, (u.dims h hh).2,
+      Finset.sum_eq_single (ext G.S ν (G.slot h)) _ fun h => absurd (Finset.mem_range.2 low) h,
+      Finset.sum_eq_single (ext G.S ν (G.slot h)) _ fun h => absurd (Finset.mem_range.2 low) h]
+    · exact ite_eq_left ⟨rfl, rfl⟩
+    · exact fun y _ hy => ite_eq_right fun e => hy e.2
+    · exact fun x _ hx => Finset.sum_eq_zero fun y _ => ite_eq_right fun e => hx e.1
+  unfold ev
+  rw [Finset.sum_congr rfl big, Finset.sum_congr rfl small, key]
+  have : (fun p : G.S => G'.dim p) = fun p : G.S => G.dim p := funext fun p => u.dim p p.2
+  rw [this]
+
+end RSet
+
+namespace GFam
+
+variable {A A' : GFam}
+
+/-- `A'` is `A` with each Z spider copy `h` of `H` split: `h` keeps its coefficients and some
+ports, the phaseless copy `c h` takes the others, and a link joins the ports `a h` and `b h`. -/
+structure Unfuse (A A' : GFam) (H : Lab → Prop) (a b c : Lab → Lab) : Prop where
+  port : ∀ p, A'.S p ↔ A.S p ∨ ∃ h, H h ∧ (p = a h ∨ p = b h)
+  a_new : ∀ h, H h → ¬A.S (a h)
+  b_new : ∀ h, H h → ¬A.S (b h)
+  apart : ∀ h, H h → ∀ k, H k → a h ≠ b k
+  inj : ∀ h, H h → ∀ k, H k → (a h = a k → h = k) ∧ (b h = b k → h = k) ∧ (c h = c k → h = k)
+  dim : ∀ p, A.S p → A'.dim p = A.dim p
+  link : ∀ k, A'.K k ↔ A.K k ∨ ∃ h, H h ∧ k = (a h, b h)
+  slots : ∀ b, A'.B b ↔ A.B b
+  slot : ∀ b, A.B b → A'.slot b = A.slot b
+  node : ∀ n, A'.N n ↔ A.N n ∨ ∃ h, H h ∧ n = c h
+  c_new : ∀ h, H h → ¬A.N (c h)
+  hub : ∀ h, H h → A.N h ∧ ∃ d f, A.kind h = .Z d f ∧ A'.kind h = .Z d f ∧
+    A'.kind (c h) = .Z d (fun _ => 1) ∧ A'.dim (a h) = d ∧ A'.dim (b h) = d ∧
+    A'.own (a h) = h ∧ A'.own (b h) = c h
+  kind : ∀ n, A.N n → ¬H n → A'.kind n = A.kind n
+  own : ∀ p, A.S p → A'.own p = A.own p ∨ H (A.own p) ∧ A'.own p = c (A.own p)
+  out : ∀ p, A.S p → A'.out p = A.out p
+
+theorem Unfuse.finH {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a b c) :
+    {h | H h}.Finite :=
+  A.finN.subset fun h hh => (u.hub h hh).1
+
+theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a b c)
+    (σ : Lab → ℕ) : A.ev σ = A'.ev σ := by
+  classical
+  have mH : ∀ h, h ∈ u.finH.toFinset ↔ H h := fun h => u.finH.mem_toFinset
+  have cH : ∀ h k, H h → H k → c h ≠ k := fun h k hh hk e =>
+    u.c_new h hh (e.symm ▸ (u.hub k hk).1)
+  have cinj : ∀ h k, H h → H k → c h = c k → h = k := fun h k hh hk => (u.inj h hh k hk).2.2
+  refine RSet.ev_unfuse (a := a) (b := b) (c := c) A.ok (H := u.finH.toFinset) ?_ σ
+  -- the ports at the two parts of a hub
+  have old : ∀ h, H h → ∀ p, (∃ o, p ∈ A'.side h o) ↔ (A.S p ∧ A.own p = h ∧ A'.own p = h) ∨
+      p = a h := by
+    intro h hh p
+    constructor
+    · rintro ⟨o, h1, h2, _⟩
+      rcases (u.port p).1 h1 with h1 | ⟨k, hk, rfl | rfl⟩
+      · rcases u.own p h1 with e | ⟨hk, e⟩
+        · exact Or.inl ⟨h1, e ▸ h2, h2⟩
+        · exact absurd (e.symm.trans h2) (cH _ _ hk hh)
+      · obtain ⟨_, _, _, _, _, _, _, _, e, _⟩ := u.hub k hk
+        exact Or.inr (by rw [e.symm.trans h2])
+      · obtain ⟨_, _, _, _, _, _, _, _, _, e⟩ := u.hub k hk
+        exact absurd (e.symm.trans h2) (cH _ _ hk hh)
+    · rintro (⟨h1, _, h2⟩ | rfl)
+      · exact ⟨_, (u.port p).2 (Or.inl h1), h2, rfl⟩
+      · obtain ⟨_, _, _, _, _, _, _, _, e, _⟩ := u.hub h hh
+        exact ⟨_, (u.port _).2 (Or.inr ⟨h, hh, Or.inl rfl⟩), e, rfl⟩
+  have new : ∀ h, H h → ∀ p, (∃ o, p ∈ A'.side (c h) o) ↔
+      (A.S p ∧ A.own p = h ∧ A'.own p = c h) ∨ p = b h := by
+    intro h hh p
+    constructor
+    · rintro ⟨o, h1, h2, _⟩
+      rcases (u.port p).1 h1 with h1 | ⟨k, hk, rfl | rfl⟩
+      · rcases u.own p h1 with e | ⟨hk, e⟩
+        · exact absurd (A.home p h1) (by rw [← e, h2]; exact u.c_new h hh)
+        · exact Or.inl ⟨h1, cinj _ _ hk hh (e.symm.trans h2), h2⟩
+      · obtain ⟨_, _, _, _, _, _, _, _, e, _⟩ := u.hub k hk
+        exact absurd (e.symm.trans h2) fun e => cH _ _ hh hk e.symm
+      · obtain ⟨_, _, _, _, _, _, _, _, _, e⟩ := u.hub k hk
+        exact Or.inr (by rw [cinj _ _ hk hh (e.symm.trans h2)])
+    · rintro (⟨h1, _, h2⟩ | rfl)
+      · exact ⟨_, (u.port p).2 (Or.inl h1), h2, rfl⟩
+      · obtain ⟨_, _, _, _, _, _, _, _, _, e⟩ := u.hub h hh
+        exact ⟨_, (u.port _).2 (Or.inr ⟨h, hh, Or.inr rfl⟩), e, rfl⟩
+  have either : ∀ (X : GFam) n p (P : Prop), ((p ∈ X.side n true ∨ p ∈ X.side n false) → P) ↔
+      ((∃ o, p ∈ X.side n o) → P) := by
+    intro X n p P
+    refine imp_congr ⟨fun h => h.elim (⟨_, ·⟩) (⟨_, ·⟩), ?_⟩ Iff.rfl
+    rintro ⟨_ | _, h⟩
+    · exact Or.inr h
+    · exact Or.inl h
+  have here : ∀ h p, (∃ o, p ∈ A.side h o) ↔ A.S p ∧ A.own p = h :=
+    fun h p => ⟨fun ⟨_, h1, h2, _⟩ => ⟨h1, h2⟩, fun ⟨h1, h2⟩ => ⟨_, h1, h2, rfl⟩⟩
+  constructor
+  · constructor
+    · intro p
+      rw [mem_S, mem_S, u.port]
+      simp only [mH]
+    · exact fun h hh hp => u.a_new h ((mH h).1 hh) (mem_S.1 hp)
+    · exact fun h hh hp => u.b_new h ((mH h).1 hh) (mem_S.1 hp)
+    · exact fun h hh k hk => u.apart h ((mH h).1 hh) k ((mH k).1 hk)
+    · exact fun h hh k hk => (u.inj h ((mH h).1 hh) k ((mH k).1 hk)).1
+    · exact fun h hh k hk => (u.inj h ((mH h).1 hh) k ((mH k).1 hk)).2.1
+  · exact fun p hp => u.dim p (mem_S.1 hp)
+  · intro h hh
+    obtain ⟨_, _, _, _, _, _, e1, e2, _⟩ := u.hub h ((mH h).1 hh)
+    exact e2.trans e1.symm
+  · intro k
+    rw [mem_K, mem_K, u.link]
+    simp only [mH]
+  · exact Finset.ext fun b => by rw [mem_B, mem_B, u.slots]
+  · exact fun b hb => u.slot b (mem_B.1 hb)
+  · exact fun h hh => mem_N.2 (u.hub h ((mH h).1 hh)).1
+  · intro n
+    rw [mem_N, mem_N, u.node]
+    simp only [mH]
+  · exact fun h hh hn => u.c_new h ((mH h).1 hh) (mem_N.1 hn)
+  · exact fun h hh k hk e => cinj h k ((mH h).1 hh) ((mH k).1 hk) e
+  · intro n hn hh ν
+    have hn := mem_N.1 hn
+    have hh : ¬H n := fun h => hh ((mH n).2 h)
+    have side : ∀ o, A'.side n o = A.side n o := by
+      intro o
+      ext p
+      constructor
+      · rintro ⟨h1, h2, h3⟩
+        rcases (u.port p).1 h1 with h1 | ⟨k, hk, rfl | rfl⟩
+        · rcases u.own p h1 with e | ⟨hk, e⟩
+          · exact ⟨h1, e ▸ h2, u.out p h1 ▸ h3⟩
+          · exact absurd hn (by rw [← h2, e]; exact u.c_new _ hk)
+        · obtain ⟨_, _, _, _, _, _, _, _, e, _⟩ := u.hub k hk
+          exact absurd hk (e.symm.trans h2 ▸ hh)
+        · obtain ⟨_, _, _, _, _, _, _, _, _, e⟩ := u.hub k hk
+          exact absurd hn (by rw [← h2, e]; exact u.c_new _ hk)
+      · rintro ⟨h1, h2, h3⟩
+        refine ⟨(u.port p).2 (Or.inl h1), ?_, (u.out p h1).trans h3⟩
+        rcases u.own p h1 with e | ⟨hk, _⟩
+        · exact e.trans h2
+        · exact absurd (h2 ▸ hk) hh
+    change (A'.kind n).val (A'.side n true) (A'.side n false) ν =
+      (A.kind n).val (A.side n true) (A.side n false) ν
+    rw [side, side, u.kind n hn hh]
+  · intro h hh ν ν' e ea eb
+    have hh := (mH h).1 hh
+    obtain ⟨_, d, f, _, k2, k3, _⟩ := u.hub h hh
+    constructor
+    · refine NK.val_congr fun p hp => ?_
+      have hp : ∃ o, p ∈ A'.side h o := by
+        rcases hp with hp | hp | hp
+        · exact ⟨_, hp⟩
+        · exact ⟨_, hp⟩
+        · rw [k2] at hp
+          exact absurd hp List.not_mem_nil
+      rcases (old h hh p).1 hp with hp | rfl
+      · exact e p (mem_S.2 hp.1)
+      · exact ea
+    · refine NK.val_congr fun p hp => ?_
+      have hp : ∃ o, p ∈ A'.side (c h) o := by
+        rcases hp with hp | hp | hp
+        · exact ⟨_, hp⟩
+        · exact ⟨_, hp⟩
+        · rw [k3] at hp
+          exact absurd hp List.not_mem_nil
+      rcases (new h hh p).1 hp with hp | rfl
+      · exact e p (mem_S.2 hp.1)
+      · exact eb
+  · intro h hh ν
+    have hh := (mH h).1 hh
+    obtain ⟨_, d, f, k1, k2, k3, d1, _⟩ := u.hub h hh
+    change (A.kind h).val (A.side h true) (A.side h false) ν = ∑ x ∈ range (A'.dim (a h)),
+      (A'.kind h).val (A'.side h true) (A'.side h false) (put ν (a h) x (b h) x) *
+      (A'.kind (c h)).val (A'.side (c h) true) (A'.side (c h) false) (put ν (a h) x (b h) x)
+    rw [k1, k2, k3, d1]
+    simp only [NK.val, either, old h hh, new h hh, here]
+    have nab := u.apart h hh h hh
+    have at' : ∀ x p, A.S p → put ν (a h) x (b h) x p = ν p := fun x p hp =>
+      put_of (fun e => u.a_new h hh (e ▸ hp)) fun e => u.b_new h hh (e ▸ hp)
+    have one : ∀ x < d, (∑ k ∈ range d, if ∀ p, (A.S p ∧ A.own p = h ∧ A'.own p = h) ∨ p = a h →
+        put ν (a h) x (b h) x p = k then f k else 0) =
+        if ∀ p, A.S p ∧ A.own p = h ∧ A'.own p = h → ν p = x then f x else 0 := by
+      intro x hx
+      rw [Finset.sum_eq_single x _ fun h => absurd (Finset.mem_range.2 hx) h]
+      · refine if_congr ⟨fun e p hp => ?_, ?_⟩ rfl rfl
+        · rw [← at' x p hp.1]
+          exact e p (Or.inl hp)
+        · rintro e p (hp | rfl)
+          · rw [at' x p hp.1]
+            exact e p hp
+          · exact put_fst nab
+      · intro k _ hk
+        refine ite_eq_right fun e => hk ?_
+        rw [← e _ (Or.inr rfl), put_fst nab]
+    have two : ∀ x < d, (∑ k ∈ range d, if ∀ p, (A.S p ∧ A.own p = h ∧ A'.own p = c h) ∨
+        p = b h → put ν (a h) x (b h) x p = k then (1 : ℂ) else 0) =
+        if ∀ p, A.S p ∧ A.own p = h ∧ A'.own p = c h → ν p = x then 1 else 0 := by
+      intro x hx
+      rw [Finset.sum_eq_single x _ fun h => absurd (Finset.mem_range.2 hx) h]
+      · refine if_congr ⟨fun e p hp => ?_, ?_⟩ rfl rfl
+        · rw [← at' x p hp.1]
+          exact e p (Or.inl hp)
+        · rintro e p (hp | rfl)
+          · rw [at' x p hp.1]
+            exact e p hp
+          · exact put_snd
+      · intro k _ hk
+        refine ite_eq_right fun e => hk ?_
+        rw [← e _ (Or.inr rfl), put_snd]
+    refine Finset.sum_congr rfl fun x hx => ?_
+    have hx := Finset.mem_range.1 hx
+    refine Eq.trans ?_ (congrArg₂ (· * ·) (one x hx) (two x hx)).symm
+    by_cases h1 : ∀ p, A.S p ∧ A.own p = h ∧ A'.own p = h → ν p = x
+    · by_cases h2 : ∀ p, A.S p ∧ A.own p = h ∧ A'.own p = c h → ν p = x
+      · rw [ite_eq_left h1, ite_eq_left h2, mul_one]
+        refine ite_eq_left fun p hp => ?_
+        rcases u.own p hp.1 with e | ⟨_, e⟩
+        · exact h1 p ⟨hp.1, hp.2, e.trans hp.2⟩
+        · exact h2 p ⟨hp.1, hp.2, by rw [e, hp.2]⟩
+      · rw [ite_eq_right h2, mul_zero]
+        exact ite_eq_right fun e => h2 fun p hp => e p ⟨hp.1, hp.2.1⟩
+    · rw [ite_eq_right h1, zero_mul]
+      exact ite_eq_right fun e => h1 fun p hp => e p ⟨hp.1, hp.2.1⟩
+
+/-- `A'` is `A` with a phaseless spider `c h` on each slot `h` of `H`, its port `a h` linked to
+the port of the slot and `b h` the new port of the slot; `g` takes them back to `h`. -/
+structure Wired (A A' : GFam) (H : Lab → Prop) (a b c g : Lab → Lab) : Prop where
+  port : ∀ p, A'.S p ↔ A.S p ∨ ∃ h, H h ∧ (p = a h ∨ p = b h)
+  a_new : ∀ h, H h → ¬A.S (a h)
+  b_new : ∀ h, H h → ¬A.S (b h)
+  apart : ∀ h, H h → ∀ k, H k → a h ≠ b k
+  back : ∀ h, H h → g (a h) = h ∧ g (b h) = h ∧ g (c h) = h
+  dim : ∀ p, A.S p → A'.dim p = A.dim p
+  link : ∀ k, A'.K k ↔ A.K k ∨ ∃ h, H h ∧ k = (a h, A.slot h)
+  slots : ∀ b, A'.B b ↔ A.B b
+  slot : ∀ b, A.B b → ¬H b → A'.slot b = A.slot b
+  node : ∀ n, A'.N n ↔ A.N n ∨ ∃ h, H h ∧ n = c h
+  c_new : ∀ h, H h → ¬A.N (c h)
+  wire : ∀ h, H h → A.B h ∧ A'.slot h = b h ∧
+    A'.kind (c h) = .Z (A.dim (A.slot h)) (fun _ => 1) ∧ A'.dim (a h) = A.dim (A.slot h) ∧
+    A'.dim (b h) = A.dim (A.slot h) ∧ A'.own (a h) = c h ∧ A'.own (b h) = c h
+  kind : ∀ n, A.N n → A'.kind n = A.kind n
+  own : ∀ p, A.S p → A'.own p = A.own p
+  out : ∀ p, A.S p → A'.out p = A.out p
+
+theorem ev_wired {H : Lab → Prop} {a b c g : Lab → Lab} (u : Wired A A' H a b c g)
+    (σ : Lab → ℕ) : A.ev σ = A'.ev σ := by
+  classical
+  have fH : {h | H h}.Finite := A.finB.subset fun h hh => (u.wire h hh).1
+  have mH : ∀ h, h ∈ fH.toFinset ↔ H h := fun h => fH.mem_toFinset
+  have cinj : ∀ h k, H h → H k → c h = c k → h = k := fun h k hh hk e => by
+    rw [← (u.back h hh).2.2, e, (u.back k hk).2.2]
+  refine RSet.ev_wired (a := a) (b := b) (c := c) A.ok (H := fH.toFinset) ?_ σ
+  constructor
+  · constructor
+    · intro p
+      rw [mem_S, mem_S, u.port]
+      simp only [mH]
+    · exact fun h hh hp => u.a_new h ((mH h).1 hh) (mem_S.1 hp)
+    · exact fun h hh hp => u.b_new h ((mH h).1 hh) (mem_S.1 hp)
+    · exact fun h hh k hk => u.apart h ((mH h).1 hh) k ((mH k).1 hk)
+    · intro h hh k hk e
+      rw [← (u.back h ((mH h).1 hh)).1, e, (u.back k ((mH k).1 hk)).1]
+    · intro h hh k hk e
+      rw [← (u.back h ((mH h).1 hh)).2.1, e, (u.back k ((mH k).1 hk)).2.1]
+  · exact fun p hp => u.dim p (mem_S.1 hp)
+  · intro h hh
+    obtain ⟨_, _, _, e1, e2, _⟩ := u.wire h ((mH h).1 hh)
+    exact ⟨e1, e2⟩
+  · exact fun h hh => mem_B.2 (u.wire h ((mH h).1 hh)).1
+  · intro k
+    rw [mem_K, mem_K, u.link]
+    simp only [mH]
+    rfl
+  · exact Finset.ext fun b => by rw [mem_B, mem_B, u.slots]
+  · exact fun b hb hh => u.slot b (mem_B.1 hb) fun h => hh ((mH b).2 h)
+  · exact fun h hh => (u.wire h ((mH h).1 hh)).2.1
+  · intro n
+    rw [mem_N, mem_N, u.node]
+    simp only [mH]
+  · exact fun h hh hn => u.c_new h ((mH h).1 hh) (mem_N.1 hn)
+  · exact fun h hh k hk e => cinj h k ((mH h).1 hh) ((mH k).1 hk) e
+  · intro n hn ν
+    have hn := mem_N.1 hn
+    have side : ∀ o, A'.side n o = A.side n o := by
+      intro o
+      ext p
+      constructor
+      · rintro ⟨h1, h2, h3⟩
+        rcases (u.port p).1 h1 with h1 | ⟨k, hk, rfl | rfl⟩
+        · exact ⟨h1, u.own p h1 ▸ h2, u.out p h1 ▸ h3⟩
+        · obtain ⟨_, _, _, _, _, e, _⟩ := u.wire k hk
+          exact absurd hn (by rw [← h2, e]; exact u.c_new _ hk)
+        · obtain ⟨_, _, _, _, _, _, e⟩ := u.wire k hk
+          exact absurd hn (by rw [← h2, e]; exact u.c_new _ hk)
+      · rintro ⟨h1, h2, h3⟩
+        exact ⟨(u.port p).2 (Or.inl h1), (u.own p h1).trans h2, (u.out p h1).trans h3⟩
+    change (A'.kind n).val (A'.side n true) (A'.side n false) ν =
+      (A.kind n).val (A.side n true) (A.side n false) ν
+    rw [side, side, u.kind n hn]
+  · intro h hh ν low
+    have hh := (mH h).1 hh
+    obtain ⟨_, _, k, d1, _, o1, o2⟩ := u.wire h hh
+    have mem : ∀ p, (p ∈ A'.side (c h) true ∨ p ∈ A'.side (c h) false) ↔ p = a h ∨ p = b h := by
+      intro p
+      have : (p ∈ A'.side (c h) true ∨ p ∈ A'.side (c h) false) ↔ A'.S p ∧ A'.own p = c h := by
+        constructor
+        · rintro (h | h)
+          · exact ⟨h.1, h.2.1⟩
+          · exact ⟨h.1, h.2.1⟩
+        · rintro ⟨h1, h2⟩
+          cases e : A'.out p
+          · exact Or.inr ⟨h1, h2, e⟩
+          · exact Or.inl ⟨h1, h2, e⟩
+      rw [this]
+      constructor
+      · rintro ⟨h1, h2⟩
+        rcases (u.port p).1 h1 with h1 | ⟨k, hk, rfl | rfl⟩
+        · exact absurd (A.home p h1) (by rw [← u.own p h1, h2]; exact u.c_new h hh)
+        · obtain ⟨_, _, _, _, _, e, _⟩ := u.wire k hk
+          exact Or.inl (by rw [cinj _ _ hk hh (e.symm.trans h2)])
+        · obtain ⟨_, _, _, _, _, _, e⟩ := u.wire k hk
+          exact Or.inr (by rw [cinj _ _ hk hh (e.symm.trans h2)])
+      · rintro (rfl | rfl)
+        · exact ⟨(u.port _).2 (Or.inr ⟨h, hh, Or.inl rfl⟩), o1⟩
+        · exact ⟨(u.port _).2 (Or.inr ⟨h, hh, Or.inr rfl⟩), o2⟩
+    change (A'.kind (c h)).val (A'.side (c h) true) (A'.side (c h) false) ν = _
+    have low : ν (a h) < A.dim (A.slot h) := d1 ▸ low
+    rw [k]
+    simp only [NK.val, mem]
+    rw [Finset.sum_eq_single (ν (a h)) _ fun h => absurd (Finset.mem_range.2 low) h]
+    · refine if_congr ⟨fun e => (e _ (Or.inr rfl)).symm, ?_⟩ rfl rfl
+      rintro e p (rfl | rfl)
+      · rfl
+      · exact e.symm
+    · exact fun k _ hk => ite_eq_right fun e => hk (e _ (Or.inl rfl)).symm
+
+end GFam
+
+end ArchytasZX
