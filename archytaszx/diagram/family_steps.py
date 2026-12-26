@@ -17,6 +17,8 @@
 for each box, and gives the copies left over as a :class:`~archytaszx.diagram.family_glue.Context`
 with the match of the larger diagram and the smaller one in that context. An identity spider on
 the boundary can be left out of the image: the smaller diagram then keeps its own.
+:func:`pocket` takes the copies left over as a diagram inside the larger one, in the place of one
+node of the smaller one.
 """
 
 from __future__ import annotations
@@ -24,16 +26,27 @@ from __future__ import annotations
 import itertools
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.family_glue import Context, Slots
 from archytaszx.diagram.family_match import LegPiece, Legs, Piece
-from archytaszx.diagram.family_moves import Key, MoveError, _draft, _family, _own, blocks_of
-from archytaszx.diagram.general import Family
+from archytaszx.diagram.family_moves import (
+    Key,
+    MoveError,
+    _draft,
+    _family,
+    _own,
+    _solved,
+    blocks_of,
+)
+from archytaszx.diagram.family_parts import with_wires
+from archytaszx.diagram.general import Family, GeneralDiagram
 from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.diagram.links import Range, Wires, member
 from archytaszx.diagram.ranges import (
+    FALSE,
     TRUE,
     Cond,
     Lin,
@@ -199,12 +212,11 @@ class _Around:
                 guard = both(w.range.guard, parts[e][0], parts[1 - e][1])
                 if not satisfiable(assumed, _own(Range(w.range.vars, guard))):
                     continue
-                kind = "inputs" if port.direction is Direction.INPUT else "outputs"
                 for cond, slot in self.slots(w.ends[1 - e][0], parts[1 - e][2]):
                     rng = Range(w.range.vars, both(guard, cond))
                     if satisfiable(assumed, _own(rng)):
                         end: tuple[Key, tuple[Term, ...]] = (port, terms)
-                        inner.append((Wires(kind, rng, (end,), w.text), slot))  # type: ignore[arg-type]
+                        inner.append((Wires(_side(port), rng, (end,), w.text), slot))
         d.wires = [*outer, *(w for w, _ in inner), *links]
         context = Context(d.finish(False), tuple(s for _, s in inner))
         return self.match(context, keep)
@@ -260,4 +272,182 @@ def around(
     return _Around(big, small, maps, ends).run()
 
 
-__all__ = ["Step", "around", "ends_of", "shifts"]
+@dataclass(frozen=True)
+class Pocket:
+    """The larger diagram is ``inside`` in ``context`` by the match ``first``; with ``simple`` in
+    its place it is, by the match ``second``, the smaller one in ``outer``, identity spiders on
+    every boundary item."""
+
+    context: Context
+    inside: GeneralDiagram
+    simple: GeneralDiagram
+    outer: Context
+    first: tuple[list[Piece], list[Piece]]
+    second: tuple[list[Piece], list[Piece]]
+
+
+class _Pocket(_Around):
+    """One :func:`pocket` call: the copies left over and the node at ``seed``, without indices,
+    against that node in the smaller diagram."""
+
+    def __init__(
+        self, big: Diagram, small: Diagram, maps: Sequence[tuple[Term, ...]], seed: int
+    ) -> None:
+        super().__init__(big, small, maps, ())
+        self.seed = seed
+        if self.f.legs or any(b.copy_scalar is not None for b in self.f.boxes):
+            raise MoveError("a range of legs, or a scalar per copy")
+
+    def sides(self, port: PortRef, terms: Sequence[Term]) -> tuple[Cond, Cond]:
+        """When the copy ``terms`` of ``port`` is in the pocket, and when outside."""
+        i = int(port.node_id)
+        if i == self.seed:
+            return TRUE, FALSE
+        if i >= self.own or self.f.homes[i] is None:
+            return FALSE, TRUE
+        cond, _ = self.old(self.f.homes[i], terms)
+        return negated(cond), cond
+
+    def seat(self, port: PortRef, terms: Sequence[Term], rng: Range) -> PortRef:
+        """The port of the seed that the copy ``terms`` of ``port``, outside the pocket, meets in
+        the smaller diagram."""
+        own = both(self.f.assumed, _own(rng))
+        _, at = self.old(self.f.homes[int(port.node_id)], terms)
+        for w in self.g.wires:
+            if w.kind != "link":
+                continue
+            for e in (0, 1):
+                far = w.ends[1 - e][0]
+                if w.ends[e][0] != port or int(far.node_id) != self.seed:
+                    continue
+                if not satisfiable(own, negated(member(w, e, at)[0])):
+                    return far
+        raise MoveError("the pocket has no place in the smaller diagram")
+
+    def drawn(self, inside: bool) -> GeneralDiagram:
+        """The copies inside or outside the pocket, their links, then the links between the two
+        as boundary items; outside, the boundary first."""
+        f, assumed = self.f, self.f.assumed
+        d = _draft(self.big)
+        for b, box in enumerate(self.g.boxes):
+            cond, _ = self.old(b, f.boxes[b].range.vars)
+            guard = both(f.boxes[b].range.guard, negated(cond) if inside else cond)
+            d.boxes[b] = replace(f.boxes[b], range=Range(f.boxes[b].range.vars, guard))
+            assert box.parent is None
+        d.pieces = [d.pieces[i] for i in self.nodes(inside)]
+        wires = [] if inside else [w for w in d.wires if w.kind != "link"]
+        for w, x, y in self.links():
+            here = 0 if inside else 1
+            guard = both(w.range.guard, x[here], y[here])
+            if satisfiable(assumed, _own(Range(w.range.vars, guard))):
+                wires.append(Wires("link", Range(w.range.vars, guard), w.ends, w.text))
+        for w, e, rng in self.crossing():
+            port, terms = w.ends[e if inside else 1 - e]
+            wires.append(Wires(_side(port), rng, ((port, terms),), w.text))
+        d.wires = wires
+        if inside:
+            d.scalar = Scalar.one()
+        return d.finish(False)
+
+    def nodes(self, inside: bool) -> list[int]:
+        """The nodes with copies inside or outside the pocket."""
+        boxed = [i for i in range(self.own) if self.f.homes[i] is not None]
+        if inside:
+            return sorted([*boxed, self.seed])
+        return [i for i in range(len(self.f.nodes)) if i != self.seed]
+
+    def links(self) -> Iterator[tuple[Wires[PortRef], tuple[Cond, Cond], tuple[Cond, Cond]]]:
+        """The links with the :meth:`sides` of their ends."""
+        for w in self.f.wires:
+            if w.kind == "link":
+                yield w, self.sides(*w.ends[0]), self.sides(*w.ends[1])
+
+    def crossing(self) -> Iterator[tuple[Wires[PortRef], int, Range]]:
+        """The links with the end inside the pocket and the range where the other is outside,
+        without indices of one value."""
+        for w, *ends in self.links():
+            for e in (0, 1):
+                guard = both(w.range.guard, ends[e][0], ends[1 - e][1])
+                rng = Range(w.range.vars, guard)
+                if satisfiable(self.f.assumed, _own(rng)):
+                    rng, own = _solved(self.f.assumed, rng)
+                    found = tuple((p, tuple(subst_term(t, own) for t in ts)) for p, ts in w.ends)
+                    yield Wires("link", rng, found, w.text), e, rng
+
+    def solved(self) -> Pocket:
+        """The pocket, its place in the smaller diagram and the two matches."""
+        f, g = self.f, self.g
+        if repr(self.big.scalar) != repr(self.small.scalar):
+            raise MoveError("the scalar changes with the count")
+        inside, outside = self.drawn(True), self.drawn(False)
+        crossing = list(self.crossing())
+        inner = tuple(Slots(0, m, rng.vars) for m, (_, _, rng) in enumerate(crossing))
+        seed = f.nodes[self.seed]
+        ends = [self.seat(*w.ends[1 - e], rng) for w, e, rng in crossing]
+        items = [
+            Wires(_side(p), rng, ((replace(p, node_id=NodeId(0)), ()),), w.text)
+            for p, (w, _, rng) in zip(ends, crossing, strict=True)
+        ]
+        alone = (seed[0], replace(seed[1], id=NodeId(0)))
+        family = Family(f.counts, f.dims, f.stated, (alone,), (), (None,), (), tuple(items))
+        simple = GeneralDiagram(family, Scalar.one(), {})
+        around = with_wires(self.small, range(len(self.items)))
+        outer = _spiders(around, self.own)
+        near, far = self.nodes(True), self.nodes(False)
+        first: tuple[list[Piece], list[Piece]] = ([], [])
+        second: tuple[list[Piece], list[Piece]] = ([], [])
+        extra = len(f.nodes) - self.own
+
+        def add(to: tuple[list[Piece], list[Piece]], i: int, k: int, *way: object) -> None:
+            cond, terms, back = way
+            to[0].append(Piece(i, k, cond, terms))  # type: ignore[arg-type]
+            to[1].append(Piece(k, i, TRUE, back))  # type: ignore[arg-type]
+
+        for i in range(len(f.nodes)):
+            rng = f.range_of(f.homes[i])
+            within, without = self.sides(PortRef(NodeId(i), Direction.INPUT, 0), rng.vars)
+            if i in near:
+                add(first, i, len(far) + near.index(i), within, rng.vars, rng.vars)
+            if i not in far:
+                add(second, len(far), extra + i, TRUE, (), ())
+                continue
+            add(first, i, far.index(i), without, rng.vars, rng.vars)
+            if i >= self.own:
+                add(second, far.index(i), i - self.own, TRUE, rng.vars, rng.vars)
+            else:
+                box = g.homes[i]
+                _, at = self.old(box, rng.vars)
+                add(
+                    second, far.index(i), extra + i, TRUE, at, () if box is None else self.maps[box]
+                )
+        return Pocket(Context(outside, inner), inside, simple, outer, first, second)
+
+
+def _side(port: PortRef) -> Literal["inputs", "outputs"]:
+    return "inputs" if port.direction is Direction.INPUT else "outputs"
+
+
+def _spiders(d: GeneralDiagram, own: int) -> Context:
+    """The identity spiders of ``d``, the nodes from ``own`` on, as a context."""
+    draft = _draft(d)
+    draft.pieces = draft.pieces[own:]
+    outer = [w for w in draft.wires if w.kind != "link"]
+    inner: list[Wires[Key]] = []
+    for w in draft.wires:
+        port, terms = w.ends[0]
+        assert isinstance(port, PortRef)
+        if w.kind == "link" and int(port.node_id) >= own:
+            inner.append(Wires(_side(port), w.range, ((port, terms),), w.text))
+    draft.wires = [*outer, *inner]
+    draft.scalar = Scalar.one()
+    slots = tuple(Slots(0, k, w.range.vars) for k, w in enumerate(inner))
+    return Context(draft.finish(False), slots)
+
+
+def pocket(big: Diagram, small: Diagram, maps: Sequence[tuple[Term, ...]], seed: int) -> Pocket:
+    """What is left of ``big`` without the image of ``small``, with the node at ``seed``, as a
+    diagram between the image and that node: ``big`` as for :func:`around`."""
+    return _Pocket(big, small, maps, seed).solved()
+
+
+__all__ = ["Pocket", "Step", "around", "ends_of", "pocket", "shifts"]
