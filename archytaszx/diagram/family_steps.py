@@ -312,6 +312,8 @@ class _Pocket(_Around):
         """The port of the seed that the copy ``terms`` of ``port``, outside the pocket, meets in
         the smaller diagram."""
         own = both(self.f.assumed, _own(rng))
+        if int(port.node_id) >= self.own:
+            raise MoveError("the pocket meets the boundary")
         _, at = self.old(self.f.homes[int(port.node_id)], terms)
         for w in self.g.wires:
             if w.kind != "link":
