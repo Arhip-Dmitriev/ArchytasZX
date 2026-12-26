@@ -4,7 +4,6 @@ Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.BoundedWidth
 import Mathlib.Analysis.Fourier.ZMod
-import Mathlib.LinearAlgebra.Charpoly.Basic
 
 /-!
 # Operators on one wire of any dimension
@@ -13,8 +12,8 @@ Nodes with one output and one input of dimension `d` are combinations (`Op`) of 
 `F^f |a⟩⟨b| F^-g` for labels `a`, `b` (`It`, `ri`), matrices over `ZMod d`. Products need
 `F^4 = 1`, `F^2 |a⟩ = |-a⟩`, `⟨a|b⟩ = [a = b]` when no two labels agree mod `d`, and
 `⟨a|F|b⟩ = w^(ab) s`, `w = e^(2πi/d)` and `s = 1/√d` two variables of the coefficients (`ri_mul`).
-`check_sound`: the sides `c0 P^n c1 Q^n c2` of two wires are equal at every `n` when they are at as
-many `n` as the bases have elements that `y ↦ P y Q` maps into their span (`all_powers`).
+`check_sound`: the sides `c0 P^n c1 Q^n c2` of two wires are equal at every `n` when they are at the
+first `r` ones and their middles `P^r c1 Q^r` are one combination of those before (`all_powers`).
 `large_holds`, `small_holds`: the nodes as operators above the labels, and at one `d` as all
 entries.
 -/
@@ -231,21 +230,46 @@ structure Op where
   t : List (It × El)
   deriving DecidableEq, Repr
 
+/-- What is known of `d`: `lo ≤ d`, and `d = md` when `md` is not 0. -/
+structure Bd where
+  lo : ℕ
+  md : ℕ := 0
+  deriving DecidableEq, Repr
+
+/-- Whether `B` holds for `d`. -/
+def Bd.Ok (B : Bd) (d : ℕ) : Prop := B.lo ≤ d ∧ (B.md = 0 ∨ B.md = d)
+
+/-- The basis element with its labels below `m`; `m = 0` keeps them. -/
+def nr (m : ℕ) : It → It
+  | .f j => .f j
+  | .r a f b g => if m = 0 then .r a f b g else .r (a % m) f (b % m) g
+
+theorem ri_nr {m : ℕ} (h : m = 0 ∨ m = d) (i : It) : ri d (nr m i) = ri d i := by
+  cases i with
+  | f j => rfl
+  | r a f b g =>
+    rw [nr]
+    split
+    · rfl
+    · next h0 =>
+      obtain rfl := h.resolve_left h0
+      simp only [ri, ZMod.intCast_mod]
+
 /-- `c i` added to a combination. -/
 def ins (i : It) (c : El) : List (It × El) → List (It × El)
   | [] => [(i, c)]
   | (j, e) :: r => if j = i then (j, add c e) :: r else (j, e) :: ins i c r
 
 /-- The product of two terms added to `a`. -/
-def insM (phi : List ℤ) (p q : It × El) (a : List (It × El)) : List (It × El) :=
+def insM (m : ℕ) (phi : List ℤ) (p q : It × El) (a : List (It × El)) : List (It × El) :=
   if (imul p.1 q.1).1 = [] then a
-  else ins (imul p.1 q.1).2 (BW.mul phi (imul p.1 q.1).1 (BW.mul phi p.2 q.2)) a
+  else ins (nr m (imul p.1 q.1).2) (BW.mul phi (imul p.1 q.1).1 (BW.mul phi p.2 q.2)) a
 
 /-- The product of two operators. -/
-def Op.mul (B : ℕ) (phi : List ℤ) (x y : Op) : Op where
-  ok := x.ok && y.ok && x.t.all fun p => y.t.all fun q => iok B p.1 q.1
+def Op.mul (B : Bd) (phi : List ℤ) (x y : Op) : Op where
+  ok := x.ok && y.ok && x.t.all fun p => y.t.all fun q => iok B.lo p.1 q.1
   D := x.D * y.D
-  t := x.t.foldr (fun p a => y.t.foldr (fun q a => insM phi p q a) a) []
+  t := x.t.foldr (fun p a => y.t.foldr (fun q a => insM B.md phi p q a) a) []
 
 /-- Whether two operators have the same coefficients. -/
 def Op.eqv (phi : List ℤ) (x y : Op) : Bool :=
@@ -283,25 +307,25 @@ theorem xs_ne (hps : ∀ x ∈ ps, x ≠ 0) : ∀ x ∈ xs d ps, x ≠ 0 := by
 
 section prods
 
-variable (hz : cvz z phi = 0) (hps : ∀ x ∈ ps, x ≠ 0) {B : ℕ} (hB : B ≤ d)
+variable (hz : cvz z phi = 0) (hps : ∀ x ∈ ps, x ≠ 0) {B : Bd} (hB : B.Ok d)
 
 include hz hps hB
 
-theorem sm_insM {p q : It × El} (h : iok B p.1 q.1 = true) (a : List (It × El)) :
-    sm d z (xs d ps) (insM phi p q a) = (ev z (xs d ps) p.2 • ri d p.1) *
+theorem sm_insM {p q : It × El} (h : iok B.lo p.1 q.1 = true) (a : List (It × El)) :
+    sm d z (xs d ps) (insM B.md phi p q a) = (ev z (xs d ps) p.2 • ri d p.1) *
       (ev z (xs d ps) q.2 • ri d q.1) + sm d z (xs d ps) a := by
-  rw [Matrix.smul_mul, Matrix.mul_smul, ri_mul (z := z) (ps := ps) hB h, insM]
+  rw [Matrix.smul_mul, Matrix.mul_smul, ri_mul (z := z) (ps := ps) hB.1 h, insM]
   split
   · next e => rw [e, ev_nil, zero_smul, smul_zero, smul_zero, zero_add]
-  · rw [sm_ins, ev_mul hz (xs_ne hps), ev_mul hz (xs_ne hps), smul_smul, smul_smul]
+  · rw [sm_ins, ri_nr hB.2, ev_mul hz (xs_ne hps), ev_mul hz (xs_ne hps), smul_smul, smul_smul]
     congr 2
     ring
 
 theorem rep_mul {x y : Op} (h : (Op.mul B phi x y).ok = true) :
     (Op.mul B phi x y).rep d z (xs d ps) = x.rep d z (xs d ps) * y.rep d z (xs d ps) := by
   simp only [Op.mul, Bool.and_eq_true, List.all_eq_true] at h
-  have inner : ∀ (p : It × El) (l a : List (It × El)), (∀ q ∈ l, iok B p.1 q.1 = true) →
-      sm d z (xs d ps) (l.foldr (fun q a => insM phi p q a) a) =
+  have inner : ∀ (p : It × El) (l a : List (It × El)), (∀ q ∈ l, iok B.lo p.1 q.1 = true) →
+      sm d z (xs d ps) (l.foldr (fun q a => insM B.md phi p q a) a) =
         (ev z (xs d ps) p.2 • ri d p.1) * sm d z (xs d ps) l + sm d z (xs d ps) a := by
     intro p l a hl
     induction l with
@@ -309,8 +333,8 @@ theorem rep_mul {x y : Op} (h : (Op.mul B phi x y).ok = true) :
     | cons q l ih =>
       rw [List.foldr_cons, sm_insM hz hps hB (hl q List.mem_cons_self),
         ih fun q hq => hl q (List.mem_cons_of_mem _ hq), sm_cons, mul_add, add_assoc]
-  have outer : ∀ l : List (It × El), (∀ p ∈ l, ∀ q ∈ y.t, iok B p.1 q.1 = true) →
-      sm d z (xs d ps) (l.foldr (fun p a => y.t.foldr (fun q a => insM phi p q a) a) []) =
+  have outer : ∀ l : List (It × El), (∀ p ∈ l, ∀ q ∈ y.t, iok B.lo p.1 q.1 = true) →
+      sm d z (xs d ps) (l.foldr (fun p a => y.t.foldr (fun q a => insM B.md phi p q a) a) []) =
         sm d z (xs d ps) l * sm d z (xs d ps) y.t := by
     intro l hl
     induction l with
@@ -354,45 +378,55 @@ theorem rep_eqv {vs : List ℂ} {x y : Op} (h : Op.eqv phi x y = true) :
 
 end prods
 
-/-! ## Every count from finitely many -/
+/-! ## Every count from a recurrence -/
 
+/-- `Σ cs_i T^i v`. -/
+def com {V : Type} [AddCommGroup V] [Module ℂ V] (T : V →ₗ[ℂ] V) : List ℂ → V → V
+  | [], _ => 0
+  | c :: cs, v => c • v + com T cs (T v)
+
+theorem com_mem {V : Type} [AddCommGroup V] [Module ℂ V] (T : V →ₗ[ℂ] V) (U : Submodule ℂ V) :
+    ∀ (cs : List ℂ) (v : V), (∀ m < cs.length, (T ^ m) v ∈ U) → com T cs v ∈ U
+  | [], _, _ => zero_mem _
+  | c :: cs, v, h => by
+    refine add_mem (U.smul_mem _ (by simpa using h 0 (by simp))) (com_mem T U cs (T v) fun m hm => ?_)
+    have := h (m + 1) (by simpa using hm)
+    rwa [pow_succ, Module.End.mul_apply] at this
+
+/-- `φ` is zero on every `T^n v` when it is on the first ones and the next is a combination of
+these. -/
 theorem all_powers {V W : Type} [AddCommGroup V] [Module ℂ V] [AddCommGroup W] [Module ℂ W]
-    (f : V →ₗ[ℂ] V) (φ : V →ₗ[ℂ] W) (S : List V) (hf : ∀ s ∈ S, f s ∈ Submodule.span ℂ {x | x ∈ S})
-    {v : V} (hv : v ∈ Submodule.span ℂ {x | x ∈ S}) (h : ∀ n < S.length, φ ((f ^ n) v) = 0)
-    (n : ℕ) : φ ((f ^ n) v) = 0 := by
-  classical
-  set U := Submodule.span ℂ {x | x ∈ S} with hU
-  have hfin : {x | x ∈ S}.Finite := S.finite_toSet
-  have : FiniteDimensional ℂ U := FiniteDimensional.span_of_finite ℂ hfin
-  have hr : Module.finrank ℂ U ≤ S.length := by
-    have h1 := finrank_span_finset_le_card (R := ℂ) S.toFinset
-    have h2 : (S.toFinset : Set V) = {x | x ∈ S} := by ext; simp
-    rw [h2] at h1
-    exact h1.trans S.toFinset_card_le
-  have hfU : ∀ x ∈ U, f x ∈ U := by
-    intro x hx
-    have : U ≤ U.comap f := Submodule.span_le.2 fun s hs => hf s hs
-    exact this hx
-  let g : U →ₗ[ℂ] U := f.restrict hfU
-  have hg : ∀ m, ((g ^ m) ⟨v, hv⟩ : V) = (f ^ m) v := by
-    intro m
-    induction m with
-    | zero => rfl
-    | succ m ih =>
-      rw [pow_succ', pow_succ', Module.End.mul_apply, Module.End.mul_apply, ← ih]
-      rfl
-  rw [← hg, LinearMap.pow_eq_aeval_mod_charpoly]
-  set p := (Polynomial.X ^ n %ₘ g.charpoly) with hp
-  by_cases h0 : p = 0
-  · simp [h0]
-  have hdeg : p.natDegree < Module.finrank ℂ U := by
-    rw [← LinearMap.charpoly_natDegree g]
-    exact Polynomial.natDegree_lt_natDegree h0
-      (Polynomial.degree_modByMonic_lt _ (LinearMap.charpoly_monic g))
-  rw [Polynomial.aeval_eq_sum_range' hdeg, LinearMap.sum_apply, Submodule.coe_sum, map_sum]
-  refine Finset.sum_eq_zero fun m hm => ?_
-  rw [LinearMap.smul_apply, Submodule.coe_smul, map_smul, hg,
-    h m ((Finset.mem_range.1 hm).trans_le hr), smul_zero]
+    (T : V →ₗ[ℂ] V) (φ : V →ₗ[ℂ] W) {D : ℂ} (hD : D ≠ 0) (cs : List ℂ) {v : V}
+    (h : ∀ m < cs.length, φ ((T ^ m) v) = 0) (rel : D • (T ^ cs.length) v = com T cs v) (n : ℕ) :
+    φ ((T ^ n) v) = 0 := by
+  set S : Set V := {x | ∃ m < cs.length, (T ^ m) v = x} with hS
+  have top : (T ^ cs.length) v ∈ Submodule.span ℂ S := by
+    have := com_mem T (Submodule.span ℂ S) cs v fun m hm => Submodule.subset_span ⟨m, hm, rfl⟩
+    rw [← rel] at this
+    simpa [smul_smul, inv_mul_cancel₀ hD] using (Submodule.span ℂ S).smul_mem D⁻¹ this
+  have closed : Submodule.span ℂ S ≤ (Submodule.span ℂ S).comap T := by
+    refine Submodule.span_le.2 ?_
+    rintro x ⟨m, hm, rfl⟩
+    change T ((T ^ m) v) ∈ Submodule.span ℂ S
+    rw [← Module.End.mul_apply, ← pow_succ']
+    rcases Nat.lt_or_ge (m + 1) cs.length with h1 | h1
+    · exact Submodule.subset_span ⟨_, h1, rfl⟩
+    · rwa [show m + 1 = cs.length by omega]
+  have all : ∀ n, (T ^ n) v ∈ Submodule.span ℂ S := by
+    intro n
+    induction n with
+    | zero =>
+      rcases Nat.eq_zero_or_pos cs.length with h0 | h0
+      · rwa [h0] at top
+      · exact Submodule.subset_span ⟨0, h0, rfl⟩
+    | succ n ih =>
+      rw [pow_succ', Module.End.mul_apply]
+      exact closed ih
+  have zero : Submodule.span ℂ S ≤ LinearMap.ker φ := by
+    refine Submodule.span_le.2 ?_
+    rintro x ⟨m, hm, rfl⟩
+    exact h m hm
+  exact zero (all n)
 
 /-! ## Two sides -/
 
@@ -409,90 +443,39 @@ structure Sd where
 noncomputable def Sd.rep (d : ℕ) [NeZero d] (z : ℂ) (vs : List ℂ) (x : Sd) (n : ℕ) : Mt d :=
   x.c0.rep d z vs * (x.p.rep d z vs ^ n * x.c1.rep d z vs * x.q.rep d z vs ^ n) * x.c2.rep d z vs
 
-/-- Whether every nonzero term of `l` is one of `b`. -/
-def within (phi : List ℤ) (b : List It) (l : List (It × El)) : Bool :=
-  l.all fun p => isZ phi p.2 || decide (p.1 ∈ b)
-
-/-- Whether `b` holds the terms of `c1` and those of `P y Q` for each of its elements `y`. -/
-def Sd.closed (B : ℕ) (phi : List ℤ) (x : Sd) (b : List It) : Bool :=
-  within phi b x.c1.t && b.all fun i => x.p.t.all fun p => isZ phi p.2 || (iok B p.1 i &&
-    x.q.t.all fun q => isZ phi q.2 || (decide ((imul p.1 i).1 = []) ||
-      (iok B (imul p.1 i).2 q.1 && (decide ((imul (imul p.1 i).2 q.1).1 = []) ||
-        decide ((imul (imul p.1 i).2 q.1).2 ∈ b)))))
+/-- `a + c x`. -/
+def Op.axp (phi : List ℤ) (c : El) (x a : Op) : Op where
+  ok := a.ok && x.ok && decide (0 < a.D) && decide (0 < x.D)
+  D := Nat.lcm a.D x.D
+  t := x.t.foldr (fun p s => ins p.1 (scl (Nat.lcm a.D x.D / x.D : ℕ) (BW.mul phi c p.2)) s)
+    (a.t.map fun p => (p.1, scl (Nat.lcm a.D x.D / a.D : ℕ) p.2))
 
 /-- Whether the sides with the middles `y` and `y'` are equal, now and after each of the next
-`k` copies. -/
-def run (B : ℕ) (phi : List ℤ) (l r : Sd) : ℕ → Op → Op → Bool
-  | 0, _, _ => true
-  | k + 1, y, y' => Op.eqv phi ((l.c0.mul B phi y).mul B phi l.c2) ((r.c0.mul B phi y').mul B phi r.c2) &&
-    run B phi l r k ((l.p.mul B phi y).mul B phi l.q) ((r.p.mul B phi y').mul B phi r.q)
+copies, one for each of `cs`, and `D` times the last middles are `a` and `a'` plus the
+combinations `cs` of those before. -/
+def run (B : Bd) (phi : List ℤ) (l r : Sd) (D : ℕ) : List El → Op → Op → Op → Op → Bool
+  | [], y, y', a, a' => Op.eqv phi (y.axp phi (cst D) ⟨true, 1, []⟩) a &&
+    Op.eqv phi (y'.axp phi (cst D) ⟨true, 1, []⟩) a'
+  | c :: cs, y, y', a, a' =>
+    Op.eqv phi ((l.c0.mul B phi y).mul B phi l.c2) ((r.c0.mul B phi y').mul B phi r.c2) &&
+    ((l.p.mul B phi y).mul B phi l.q).ok && ((r.p.mul B phi y').mul B phi r.q).ok &&
+    (y.axp phi c a).ok && (y'.axp phi c a').ok &&
+    run B phi l r D cs ((l.p.mul B phi y).mul B phi l.q) ((r.p.mul B phi y').mul B phi r.q)
+      (y.axp phi c a) (y'.axp phi c a')
 
-/-- The check of two sides over the bases `bl` and `br`. -/
-def check (B : ℕ) (phi : List ℤ) (l r : Sd) (bl br : List It) : Bool :=
-  l.closed B phi bl && r.closed B phi br && run B phi l r (bl.length + br.length) l.c1 r.c1
+/-- Whether the parts of two sides are equal one by one. -/
+def Sd.eqv (phi : List ℤ) (l r : Sd) : Bool :=
+  Op.eqv phi l.c0 r.c0 && Op.eqv phi l.p r.p && Op.eqv phi l.c1 r.c1 && Op.eqv phi l.q r.q &&
+    Op.eqv phi l.c2 r.c2
+
+/-- The check of two sides by their parts, or by the recurrence `D v_r = Σ cs_i v_i` of their
+middles. -/
+def check (B : Bd) (phi : List ℤ) (l r : Sd) (D : ℕ) (cs : List El) : Bool :=
+  Sd.eqv phi l r || decide (0 < D) && run B phi l r D cs l.c1 r.c1 ⟨true, 1, []⟩ ⟨true, 1, []⟩
 
 section sides
 
-variable (hz : cvz z phi = 0) (hps : ∀ x ∈ ps, x ≠ 0) {B : ℕ} (hB : B ≤ d)
-
-include hz in
-theorem within_mem {vs : List ℂ} {b : List It} : ∀ {l : List (It × El)}, within phi b l = true →
-    sm d z vs l ∈ Submodule.span ℂ {x | x ∈ b.map (ri d)}
-  | [], _ => by simp [sm]
-  | p :: l, h => by
-    simp only [within, List.all_cons, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
-    rw [sm_cons]
-    refine add_mem ?_ (within_mem h.2)
-    rcases h.1 with h | h
-    · rw [ev_isZ hz h, zero_smul]; exact zero_mem _
-    · exact Submodule.smul_mem _ _ (Submodule.subset_span (List.mem_map_of_mem h))
-
-include hz in
-theorem closed_mem {vs : List ℂ} {b : List It} (hvs : vs = xs d ps) {x : Sd}
-    (hB : B ≤ d) (h : x.closed B phi b = true) :
-    (∀ s ∈ b.map (ri d), x.p.rep d z vs * s * x.q.rep d z vs ∈
-      Submodule.span ℂ {x | x ∈ b.map (ri d)}) := by
-  subst hvs
-  simp only [Sd.closed, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
-  intro s hs
-  obtain ⟨i, hi, rfl⟩ := List.mem_map.1 hs
-  have h3 := h.2 i hi
-  rw [Op.rep, Op.rep, Matrix.smul_mul, Matrix.smul_mul, Matrix.mul_smul]
-  refine Submodule.smul_mem _ _ (Submodule.smul_mem _ _ ?_)
-  have part : ∀ p ∈ x.p.t, ∀ q ∈ x.q.t, (ev z (xs d ps) p.2 • ri d p.1) * ri d i *
-      (ev z (xs d ps) q.2 • ri d q.1) ∈
-      Submodule.span ℂ {x | x ∈ b.map (ri d)} := by
-    intro p hp q hq
-    rcases h3 p hp with h5 | h5
-    · rw [ev_isZ hz h5, zero_smul, zero_mul, zero_mul]; exact zero_mem _
-    rcases h5.2 q hq with h4 | h4
-    · rw [ev_isZ hz h4, zero_smul, mul_zero]; exact zero_mem _
-    rw [Matrix.smul_mul, Matrix.smul_mul, Matrix.mul_smul]
-    refine Submodule.smul_mem _ _ (Submodule.smul_mem _ _ ?_)
-    rw [ri_mul (z := z) (ps := ps) hB h5.1, Matrix.smul_mul]
-    by_cases e : (imul p.1 i).1 = []
-    · rw [e, ev_nil, zero_smul]; exact zero_mem _
-    simp only [decide_eq_true_eq, e, false_or] at h4
-    rw [ri_mul (z := z) (ps := ps) hB h4.1]
-    refine Submodule.smul_mem _ _ ?_
-    rcases h4.2 with h4 | h4
-    · rw [h4, ev_nil, zero_smul]; exact zero_mem _
-    · exact Submodule.smul_mem _ _ (Submodule.subset_span (List.mem_map_of_mem h4))
-  generalize x.p.t = l at part
-  clear h3
-  induction l with
-  | nil => simp [sm]
-  | cons p l ih =>
-    rw [sm_cons, add_mul, add_mul]
-    refine add_mem ?_ (ih fun p hp => part p (List.mem_cons_of_mem _ hp))
-    have := part p List.mem_cons_self
-    generalize x.q.t = l' at this
-    induction l' with
-    | nil => simp [sm]
-    | cons q l' ih' =>
-      rw [sm_cons, mul_add]
-      exact add_mem (this q List.mem_cons_self)
-        (ih' fun q hq => this q (List.mem_cons_of_mem _ hq))
+variable (hz : cvz z phi = 0) (hps : ∀ x ∈ ps, x ≠ 0) {B : Bd} (hB : B.Ok d)
 
 /-- One copy on both sides. -/
 noncomputable def stp (d : ℕ) [NeZero d] (z : ℂ) (vs : List ℂ) (l r : Sd) :
@@ -525,14 +508,67 @@ theorem stp_pow {vs : List ℂ} (l r : Sd) (y : Mt d × Mt d) (n : ℕ) : (stp d
     simp only [pow_succ' (Op.rep d z vs l.p), pow_succ' (Op.rep d z vs r.p),
       pow_succ (Op.rep d z vs l.q), pow_succ (Op.rep d z vs r.q), mul_assoc]
 
+include hz hps in
+theorem rep_axp {c : El} {x a : Op} (h : (x.axp phi c a).ok = true) :
+    (x.axp phi c a).rep d z (xs d ps) =
+      a.rep d z (xs d ps) + ev z (xs d ps) c • x.rep d z (xs d ps) := by
+  simp only [Op.axp, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨-, ha⟩, hx⟩ := h
+  have part : ∀ {k : ℕ}, 0 < k → k ∣ Nat.lcm a.D x.D →
+      ((Nat.lcm a.D x.D : ℕ) : ℂ)⁻¹ * ((Nat.lcm a.D x.D / k : ℕ) : ℂ) = (k : ℂ)⁻¹ := by
+    intro k hk hd
+    have hL : ((Nat.lcm a.D x.D : ℕ) : ℂ) ≠ 0 := by exact_mod_cast (Nat.lcm_pos ha hx).ne'
+    have hk' : (k : ℂ) ≠ 0 := by exact_mod_cast hk.ne'
+    have e : ((Nat.lcm a.D x.D / k : ℕ) : ℂ) * (k : ℂ) = ((Nat.lcm a.D x.D : ℕ) : ℂ) := by
+      exact_mod_cast Nat.div_mul_cancel hd
+    rw [inv_mul_eq_iff_eq_mul₀ hL, ← e, mul_assoc, mul_inv_cancel₀ hk', mul_one]
+  have first : ∀ (k : ℕ) (l : List (It × El)),
+      sm d z (xs d ps) (l.map fun p => (p.1, scl k p.2)) = (k : ℂ) • sm d z (xs d ps) l := by
+    intro k l
+    induction l with
+    | nil => simp [sm]
+    | cons p l ih => rw [List.map_cons, sm_cons, sm_cons, ih, ev_scl, smul_add, smul_smul]; simp
+  have second : ∀ (k : ℕ) (l s : List (It × El)),
+      sm d z (xs d ps) (l.foldr (fun p s => ins p.1 (scl k (BW.mul phi c p.2)) s) s) =
+        ((k : ℂ) * ev z (xs d ps) c) • sm d z (xs d ps) l + sm d z (xs d ps) s := by
+    intro k l s
+    induction l with
+    | nil => simp [sm]
+    | cons p l ih =>
+      rw [List.foldr_cons, sm_ins, ih, sm_cons, ev_scl, ev_mul hz (xs_ne hps), smul_add, smul_smul,
+        add_assoc]
+      simp [mul_assoc]
+  rw [Op.rep, Op.rep, Op.rep, Op.axp, second, first, smul_add, smul_smul, smul_smul, ← mul_assoc,
+    part ha (Nat.dvd_lcm_left _ _), part hx (Nat.dvd_lcm_right _ _), add_comm, smul_smul,
+    mul_comm (ev z (xs d ps) c)]
+
 include hz hps hB in
-theorem run_zero (l r : Sd) : ∀ (k : ℕ) (y y' : Op), run B phi l r k y y' = true → ∀ m < k,
-    dif d z (xs d ps) l r ((stp d z (xs d ps) l r ^ m)
-      (y.rep d z (xs d ps), y'.rep d z (xs d ps))) = 0
-  | 0, _, _, _, _, hm => absurd hm (Nat.not_lt_zero _)
-  | k + 1, y, y', h, m, hm => by
+theorem run_sound (l r : Sd) (D : ℕ) : ∀ (cs : List El) (y y' a a' : Op),
+    run B phi l r D cs y y' a a' = true →
+    (∀ m < cs.length, dif d z (xs d ps) l r ((stp d z (xs d ps) l r ^ m)
+      (y.rep d z (xs d ps), y'.rep d z (xs d ps))) = 0) ∧
+    (D : ℂ) • (stp d z (xs d ps) l r ^ cs.length) (y.rep d z (xs d ps), y'.rep d z (xs d ps)) =
+      (a.rep d z (xs d ps), a'.rep d z (xs d ps)) +
+        com (stp d z (xs d ps) l r) (cs.map (ev z (xs d ps)))
+          (y.rep d z (xs d ps), y'.rep d z (xs d ps))
+  | [], y, y', a, a', h => by
     rw [run, Bool.and_eq_true] at h
-    have ok := h.1
+    have ok : ∀ {x x' : Op}, Op.eqv phi x x' = true → x.ok = true := by
+      intro x x' h
+      simp only [Op.eqv, Bool.and_eq_true] at h
+      exact h.1.1.1.1
+    have zero : Op.rep d z (xs d ps) ⟨true, 1, []⟩ = 0 := by simp [Op.rep, sm]
+    have e1 := rep_eqv (d := d) hz (vs := xs d ps) h.1
+    have e2 := rep_eqv (d := d) hz (vs := xs d ps) h.2
+    rw [rep_axp hz hps (ok h.1), zero, zero_add, ev_cst] at e1
+    rw [rep_axp hz hps (ok h.2), zero, zero_add, ev_cst] at e2
+    refine ⟨fun m hm => absurd hm (Nat.not_lt_zero _), ?_⟩
+    rw [← e1, ← e2]
+    simp [com]
+  | c :: cs, y, y', a, a', h => by
+    simp only [run, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨h0, p1⟩, p2⟩, a1⟩, a2⟩, h⟩ := h
+    have ok := h0
     simp only [Op.eqv, Bool.and_eq_true] at ok
     have mulok : ∀ {a b : Op}, (Op.mul B phi a b).ok = true → a.ok = true ∧ b.ok = true := by
       intro a b h
@@ -540,73 +576,47 @@ theorem run_zero (l r : Sd) : ∀ (k : ℕ) (y y' : Op), run B phi l r k y y' = 
       exact h.1
     have o1 := ok.1.1.1.1
     have o2 := ok.1.1.1.2
-    cases m with
-    | zero =>
-      have e := rep_eqv (d := d) hz (vs := xs d ps) h.1
-      rw [rep_mul hz hps hB o1, rep_mul hz hps hB (mulok o1).1, rep_mul hz hps hB o2,
-        rep_mul hz hps hB (mulok o2).1] at e
-      rw [pow_zero, Module.End.one_apply, dif_apply, ← mul_assoc, ← mul_assoc, e, sub_self]
-    | succ m =>
-      obtain ⟨k, rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-      have next := run_zero l r _ _ _ h.2 m (by omega)
-      have h2 := h.2
-      rw [run, Bool.and_eq_true] at h2
-      have ok2 := h2.1
-      simp only [Op.eqv, Bool.and_eq_true] at ok2
-      have p1 := (mulok (mulok ok2.1.1.1.1).1).2
-      have p2 := (mulok (mulok ok2.1.1.1.2).1).2
+    obtain ⟨i1, i2⟩ := run_sound l r D cs _ _ _ _ h
+    have next : (((l.p.mul B phi y).mul B phi l.q).rep d z (xs d ps),
+        ((r.p.mul B phi y').mul B phi r.q).rep d z (xs d ps)) =
+        stp d z (xs d ps) l r (y.rep d z (xs d ps), y'.rep d z (xs d ps)) := by
       rw [rep_mul hz hps hB p1, rep_mul hz hps hB (mulok p1).1, rep_mul hz hps hB p2,
-        rep_mul hz hps hB (mulok p2).1, mul_assoc, mul_assoc] at next
-      rw [pow_succ, Module.End.mul_apply, stp_apply]
-      exact next
+        rep_mul hz hps hB (mulok p2).1, mul_assoc, mul_assoc, stp_apply]
+    rw [next] at i1 i2
+    constructor
+    · intro m hm
+      cases m with
+      | zero =>
+        have e := rep_eqv (d := d) hz (vs := xs d ps) h0
+        rw [rep_mul hz hps hB o1, rep_mul hz hps hB (mulok o1).1, rep_mul hz hps hB o2,
+          rep_mul hz hps hB (mulok o2).1] at e
+        rw [pow_zero, Module.End.one_apply, dif_apply, ← mul_assoc, ← mul_assoc, e, sub_self]
+      | succ m =>
+        rw [pow_succ, Module.End.mul_apply]
+        exact i1 m (by simpa using hm)
+    · rw [List.length_cons, pow_succ, Module.End.mul_apply, i2, rep_axp hz hps a1,
+        rep_axp hz hps a2, List.map_cons, com, ← add_assoc]
+      rfl
 
 include hz hps hB in
 /-- Two sides that pass `check` are equal at every count. -/
-theorem check_sound {l r : Sd} {bl br : List It} (h : check B phi l r bl br = true) (n : ℕ) :
+theorem check_sound {l r : Sd} {D : ℕ} {cs : List El} (h : check B phi l r D cs = true) (n : ℕ) :
     l.rep d z (xs d ps) n = r.rep d z (xs d ps) n := by
-  simp only [check, Bool.and_eq_true] at h
-  obtain ⟨⟨hl, hr⟩, hrun⟩ := h
-  have wl : within phi bl l.c1.t = true := by
-    simp only [Sd.closed, Bool.and_eq_true] at hl; exact hl.1
-  have wr : within phi br r.c1.t = true := by
-    simp only [Sd.closed, Bool.and_eq_true] at hr; exact hr.1
-  set S : List (Mt d × Mt d) :=
-    (bl.map (ri d)).map (fun x => (x, 0)) ++ (br.map (ri d)).map (fun x => (0, x)) with hS
-  have inl : ∀ x ∈ Submodule.span ℂ {x | x ∈ bl.map (ri d)}, ((x, 0) : Mt d × Mt d) ∈
-      Submodule.span ℂ {x | x ∈ S} := by
-    intro x hx
-    have : Submodule.span ℂ {x | x ∈ bl.map (ri d)} ≤
-        (Submodule.span ℂ {x | x ∈ S}).comap (LinearMap.inl ℂ (Mt d) (Mt d)) :=
-      Submodule.span_le.2 fun s hs => Submodule.subset_span
-        (List.mem_append_left _ (List.mem_map_of_mem hs))
-    exact this hx
-  have inr : ∀ x ∈ Submodule.span ℂ {x | x ∈ br.map (ri d)}, ((0, x) : Mt d × Mt d) ∈
-      Submodule.span ℂ {x | x ∈ S} := by
-    intro x hx
-    have : Submodule.span ℂ {x | x ∈ br.map (ri d)} ≤
-        (Submodule.span ℂ {x | x ∈ S}).comap (LinearMap.inr ℂ (Mt d) (Mt d)) :=
-      Submodule.span_le.2 fun s hs => Submodule.subset_span
-        (List.mem_append_right _ (List.mem_map_of_mem hs))
-    exact this hx
-  have key := all_powers (stp d z (xs d ps) l r) (dif d z (xs d ps) l r) S
-    (v := (l.c1.rep d z (xs d ps), r.c1.rep d z (xs d ps))) ?_ ?_ ?_ n
-  · rw [stp_pow, dif_apply, sub_eq_zero] at key
-    simp only [Sd.rep, mul_assoc] at key ⊢
-    exact key
-  · intro s hs
-    rcases List.mem_append.1 hs with hs | hs
-    · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hs
-      rw [stp_apply, zero_mul, mul_zero, ← mul_assoc]
-      exact inl _ (closed_mem hz rfl hB hl x hx)
-    · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hs
-      rw [stp_apply, zero_mul, mul_zero, ← mul_assoc]
-      exact inr _ (closed_mem hz rfl hB hr x hx)
-  · have := add_mem (inl _ (Submodule.smul_mem _ (l.c1.D : ℂ)⁻¹ (within_mem (d := d) hz (vs := xs d ps) wl)))
-      (inr _ (Submodule.smul_mem _ (r.c1.D : ℂ)⁻¹ (within_mem (d := d) hz (vs := xs d ps) wr)))
-    rwa [Prod.mk_add_mk, add_zero, zero_add] at this
-  · have hlen : S.length = bl.length + br.length := by simp [hS]
-    rw [hlen]
-    exact run_zero hz hps hB l r _ _ _ hrun
+  simp only [check, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+  rcases h with h | h
+  · simp only [Sd.eqv, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩ := h
+    rw [Sd.rep, Sd.rep, rep_eqv hz h0, rep_eqv hz h1, rep_eqv hz h2, rep_eqv hz h3, rep_eqv hz h4]
+  obtain ⟨h1, h2⟩ := run_sound hz hps hB l r D cs _ _ _ _ h.2
+  have zero : Op.rep d z (xs d ps) ⟨true, 1, []⟩ = 0 := by simp [Op.rep, sm]
+  rw [zero, Prod.mk_zero_zero, zero_add] at h2
+  have key := all_powers (stp d z (xs d ps) l r) (dif d z (xs d ps) l r)
+    (D := (D : ℂ)) (by exact_mod_cast h.1.ne') (cs.map (ev z (xs d ps)))
+    (v := (l.c1.rep d z (xs d ps), r.c1.rep d z (xs d ps)))
+    (by rwa [List.length_map]) (by rwa [List.length_map]) n
+  rw [stp_pow, dif_apply, sub_eq_zero] at key
+  simp only [Sd.rep, mul_assoc] at key ⊢
+  exact key
 
 end sides
 

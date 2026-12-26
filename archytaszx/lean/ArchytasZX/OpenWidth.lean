@@ -449,18 +449,18 @@ theorem word_eval {F : FamDiagram} {w : Word} (E : Env) (hE : E.dimv 0 = d) (hP 
 /-! ## Checked pairs -/
 
 /-- A node as an operator. -/
-def Md.nd (m : Md) (B : ℕ) (phi : List ℤ) : NK → Op
+def Md.nd (m : Md) (B : Bd) (phi : List ℤ) : NK → Op
   | (.F, _) => m.fo
   | (.Z, j) => m.zo j
   | (.X, j) => (m.fo.mul B phi (m.zo j)).mul B phi m.fi
   | _ => { ok := false, t := [] }
 
 /-- A run of nodes as an operator. -/
-def Md.word (m : Md) (B : ℕ) (phi : List ℤ) (l : List NK) : Op :=
+def Md.word (m : Md) (B : Bd) (phi : List ℤ) (l : List NK) : Op :=
   l.foldr (fun x a => (m.nd B phi x).mul B phi a) m.one
 
 /-- A power. -/
-def Md.powr (m : Md) (B : ℕ) (phi : List ℤ) (x : Op) : ℕ → Op
+def Md.powr (m : Md) (B : Bd) (phi : List ℤ) (x : Op) : ℕ → Op
   | 0 => m.one
   | k + 1 => x.mul B phi (m.powr B phi x k)
 
@@ -482,7 +482,7 @@ structure Cn where
   deriving DecidableEq, Repr
 
 /-- The wire `w` with its copies and scalar as `c0 P^n c1 Q^n c2`. -/
-def side (m : Md) (B : ℕ) (phi : List ℤ) (w : Word) (c : Cn) : Sd :=
+def side (m : Md) (B : Bd) (phi : List ℤ) (w : Word) (c : Cn) : Sd :=
   match w.outs, w.boxes with
   | [u], [] => ⟨((m.word B phi u).sc phi c.g0).cl phi, (m.one.sc phi c.g1).cl phi, m.one, m.one, m.one⟩
   | [u, v], [x] =>
@@ -500,10 +500,11 @@ def side (m : Md) (B : ℕ) (phi : List ℤ) (w : Word) (c : Cn) : Sd :=
 /-- No product of a side compared labels that may agree mod `d`. -/
 def Sd.ok (x : Sd) : Bool := x.c0.ok && x.p.ok && x.c1.ok && x.q.ok && x.c2.ok
 
-/-- The check of two wires over the bases `bl` and `br`. -/
-def agree (m : Md) (B : ℕ) (phi : List ℤ) (wl wr : Word) (cl cr : Cn) (bl br : List It) : Bool :=
+/-- The check of two wires by the recurrence `D`, `cs`. -/
+def agree (m : Md) (B : Bd) (phi : List ℤ) (wl wr : Word) (cl cr : Cn) (D : ℕ)
+    (cs : List El) : Bool :=
   (side m B phi wl cl).ok && (side m B phi wr cr).ok &&
-    check B phi (side m B phi wl cl) (side m B phi wr cr) bl br
+    check B phi (side m B phi wl cl) (side m B phi wr cr) D cs
 
 /-- The scalar of a side at the count `n`. -/
 noncomputable def sca (C : Cal) (d : ℕ) (gs : List ℝ) (c : Cn) (n : ℕ) : ℂ :=
@@ -516,14 +517,14 @@ theorem sca_one {C : Cal} {gs : List ℝ} {c : Cn} {n : ℕ} (h0 : c.g0 = (cst 1
 
 section final
 
-variable {C : Cal} {gs : List ℝ} {m : Md} {B : ℕ}
+variable {C : Cal} {gs : List ℝ} {m : Md} {B : Bd}
 
 theorem mul_ok {phi : List ℤ} {a b : Op} (h : (Op.mul B phi a b).ok = true) :
     a.ok = true ∧ b.ok = true := by
   simp only [Op.mul, Bool.and_eq_true] at h
   exact h.1
 
-variable (hphi : cvz (om C.M) C.phi = 0) (hB : B ≤ d) (hm : m.Holds C d gs)
+variable (hphi : cvz (om C.M) C.phi = 0) (hB : B.Ok d) (hm : m.Holds C d gs)
 
 theorem cl_ok (phi : List ℤ) (x : Op) : (x.cl phi).ok = x.ok := rfl
 
@@ -658,8 +659,8 @@ structure Fit (F : FamDiagram) (w : Word) : Prop where
 include hphi hB hm in
 /-- Two families on one wire of dimension `d` that pass `agree` are equal at every count. -/
 theorem agree_sound {FL FR : FamDiagram} {wl wr : Word} (hl : Fit FL wl) (hr : Fit FR wr)
-    {cl cr : Cn} (al : 0 < cl.a) (ar : 0 < cr.a) {bl br : List It}
-    (h : agree m B C.phi wl wr cl cr bl br = true) (n : ℕ) :
+    {cl cr : Cn} (al : 0 < cl.a) (ar : 0 < cr.a) {D : ℕ} {cs : List El}
+    (h : agree m B C.phi wl wr cl cr D cs = true) (n : ℕ) :
     DEqual (env C d gs) (sca C d gs cl n) (FL.famExpand (cl.a * n + cl.b))
       (sca C d gs cr n) (FR.famExpand (cr.a * n + cr.b)) := by
   simp only [agree, Bool.and_eq_true] at h
@@ -693,44 +694,161 @@ end final
 
 end mat
 
-/-- The bases of both sides at one dimension, and `(k, l)` with `√d = k √(Π l)`. -/
+/-! ## The same numbers over a larger root of unity -/
+
+/-- The table over `e^(2πi/(M r))`. -/
+def fine (C : Cal) (r : ℕ) (phi : List ℤ) : Cal where
+  dims := C.dims
+  tab := C.tab.map fun t => t.map fun x => (x.1 * r, x.2)
+  M := C.M * r
+  phi := phi
+
+theorem fine_at (C : Cal) (r : ℕ) (phi : List ℤ) (i v : ℕ) :
+    (fine C r phi).at_ i v = ((C.at_ i v).1 * r, (C.at_ i v).2) := by
+  simp only [Cal.at_, fine, List.getD_eq_getElem?_getD, List.getElem?_map]
+  cases C.tab[i]? with
+  | none => simp
+  | some t =>
+    simp only [Option.map_some, Option.getD_some, List.getElem?_map]
+    cases t[v]? with
+    | none => simp
+    | some x => simp
+
+theorem env_fine (C : Cal) {r : ℕ} (hr : 0 < r) (phi : List ℤ) (d : ℕ) (gs : List ℝ) :
+    env (fine C r phi) d gs = env C d gs := by
+  have hr' : (r : ℝ) ≠ 0 := by exact_mod_cast hr.ne'
+  have h : (fine C r phi).env gs = C.env gs := by
+    unfold Cal.env
+    congr 1
+    funext i v
+    rw [fine_at]
+    simp only [fine, Nat.cast_mul]
+    rw [mul_div_mul_right _ _ hr']
+  rw [env, env, h]
+
+/-- A vector over the powers of `z^r` as one over those of `z`. -/
+def spread (r : ℕ) : List ℤ → List ℤ
+  | [] => []
+  | a :: l => a :: (List.replicate (r - 1) 0 ++ spread r l)
+
+theorem cvz_spread (z : ℂ) {r : ℕ} (hr : 0 < r) (l : List ℤ) : cvz z (spread r l) = cvz (z ^ r) l := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    obtain ⟨k, rfl⟩ : ∃ k, r = k + 1 := ⟨r - 1, by omega⟩
+    rw [spread, cvz, cvz, cvz_append_replicate, ih, Nat.add_sub_cancel, pow_succ]
+    ring
+
+/-- The numbers of a side over the powers of `z`. -/
+def Cn.fine (c : Cn) (r : ℕ) : Cn where
+  a := c.a
+  b := c.b
+  g0 := (c.g0.1.map fun t => (t.1, spread r t.2), c.g0.2)
+  g1 := (c.g1.1.map fun t => (t.1, spread r t.2), c.g1.2)
+
+theorem sca_fine (C : Cal) {r : ℕ} (hr : 0 < r) (phi : List ℤ) (d : ℕ) [NeZero d] (gs : List ℝ)
+    (c : Cn) (n : ℕ) : sca (fine C r phi) d gs (c.fine r) n = sca C d gs c n := by
+  have hr' : (r : ℂ) ≠ 0 := by exact_mod_cast hr.ne'
+  have hom : om (C.M * r) ^ r = om C.M := by
+    rw [om, om, ← Complex.exp_nat_mul]
+    congr 1
+    push_cast
+    rw [← mul_div_assoc, mul_comm (r : ℂ), mul_div_mul_right _ _ hr']
+  have h : ∀ a : El, ev (om (C.M * r)) (vals d gs) (a.map fun t => (t.1, spread r t.2)) =
+      ev (om C.M) (vals d gs) a := by
+    intro a
+    rw [ev, ev, List.map_map]
+    congr 1
+    refine List.map_congr_left fun t _ => ?_
+    rw [Function.comp_apply, cvz_spread _ hr, hom]
+  simp only [sca, Cn.fine]
+  rw [show (OW.fine C r phi).M = C.M * r from rfl, h, h]
+
+/-- The recurrence `D`, `cs` at one dimension, `(k, l)` with `√d = k √(Π l)`, and the numbers over
+the root of unity of the order `M r` with its polynomial `phi` (`phiOK`); `op` for the check by
+operators. -/
 structure AtD where
+  op : Bool := false
+  r : ℕ := 1
+  phi : List ℤ := []
+  f : List ℤ := []
+  g : List ℤ := []
+  ps : List ℕ := []
   k : ℕ := 1
   l : List ℕ := []
-  bl : List It
-  br : List It
+  D : ℕ := 1
+  cs : List El := []
   deriving DecidableEq, Repr
 
-/-- The check at the dimension `d` by matrices. -/
-def agreeAt (C : Cal) (wl wr : Word) (cl cr : Cn) (d : ℕ) (c : AtD) : Bool :=
+/-- The check at the dimension `d` by matrices, over the numbers of `C`. -/
+def matAt (C : Cal) (wl wr : Word) (cl cr : Cn) (d : ℕ) (c : AtD) : Bool :=
   (decide (c.k * c.k * c.l.prod = d ∧ d ∣ C.M) && c.l.all (okP C) &&
     (scl c.k (prodE C.phi (c.l.map (rootP C)))).all fun t => decide (t.1 = [])) &&
-  agree (small C d c.k c.l) d C.phi wl wr cl cr c.bl c.br
+  agree (small C d c.k c.l) ⟨d, 0⟩ C.phi wl wr cl cr c.D c.cs
+
+theorem matAt_sound {C : Cal} (gs : List ℝ) (hM : 0 < C.M) (hphi : cvz (om C.M) C.phi = 0)
+    {FL FR : FamDiagram} {wl wr : Word} (hl : Fit FL wl) (hr : Fit FR wr) {cl cr : Cn}
+    (al : 0 < cl.a) (ar : 0 < cr.a) {d : ℕ} [NeZero d] {c : AtD}
+    (h : matAt C wl wr cl cr d c = true) (n : ℕ) :
+    DEqual (env C d gs) (sca C d gs cl n) (FL.famExpand (cl.a * n + cl.b))
+      (sca C d gs cr n) (FR.famExpand (cr.a * n + cr.b)) := by
+  rw [matAt, Bool.and_eq_true] at h
+  exact agree_sound (B := ⟨d, 0⟩) hphi ⟨le_rfl, .inl rfl⟩ (small_holds hM hphi h.1) hl hr al ar h.2 n
+
+/-- The check at the dimension `d`: by operators with their labels mod `d`, or by matrices. -/
+def agreeAt (C : Cal) (wl wr : Word) (cl cr : Cn) (d : ℕ) (c : AtD) : Bool :=
+  match c.op with
+  | true => agree (large C) ⟨d, d⟩ C.phi wl wr cl cr c.D c.cs
+  | false => decide (0 < c.r) && phiOK (C.M * c.r) c.phi c.f c.g c.ps &&
+    matAt (fine C c.r c.phi) wl wr (cl.fine c.r) (cr.fine c.r) d c
+
+theorem agreeAt_sound {C : Cal} (gs : List ℝ) (hphi : cvz (om C.M) C.phi = 0)
+    {FL FR : FamDiagram} {wl wr : Word} (hl : Fit FL wl) (hr : Fit FR wr) {cl cr : Cn}
+    (al : 0 < cl.a) (ar : 0 < cr.a) {d : ℕ} [NeZero d] (big : (large C).Holds C d gs) {c : AtD}
+    (h : agreeAt C wl wr cl cr d c = true) (n : ℕ) :
+    DEqual (env C d gs) (sca C d gs cl n) (FL.famExpand (cl.a * n + cl.b))
+      (sca C d gs cr n) (FR.famExpand (cr.a * n + cr.b)) := by
+  cases ho : c.op with
+  | true =>
+    have h : agree (large C) ⟨d, d⟩ C.phi wl wr cl cr c.D c.cs = true := by
+      rw [agreeAt, ho] at h
+      exact h
+    exact agree_sound (m := large C) (B := ⟨d, d⟩) hphi ⟨le_rfl, .inr rfl⟩ big hl hr al ar h n
+  | false =>
+    have h : (decide (0 < c.r) && phiOK (C.M * c.r) c.phi c.f c.g c.ps &&
+        matAt (fine C c.r c.phi) wl wr (cl.fine c.r) (cr.fine c.r) d c) = true := by
+      rw [agreeAt, ho] at h
+      exact h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨h0, h1⟩, h2⟩ := h
+    obtain ⟨hM', hphi'⟩ := phi_zero h1
+    have e := matAt_sound (C := fine C c.r c.phi) gs hM' hphi' hl hr
+      (cl := cl.fine c.r) (cr := cr.fine c.r) al ar h2 n
+    rw [env_fine C h0, sca_fine C h0, sca_fine C h0] at e
+    exact e
 
 /-- Two families on one wire are equal at every dimension `d ≥ lo` and every count: `big` is the
-check of the operators, whose labels differ by less than `B`, and `fin` that of the matrices at each
-`d < B`. -/
+check of the operators, whose labels differ by less than `B`, and `fin` that at each `d < B`. -/
 theorem open_width {C : Cal} (gs : List ℝ) {f g : List ℤ} {ps : List ℕ}
     (hC : phiOK C.M C.phi f g ps = true) {FL FR : FamDiagram} {wl wr : Word} (hl : Fit FL wl)
     (hr : Fit FR wr) {cl cr : Cn} (al : 0 < cl.a) (ar : 0 < cr.a) {lo B : ℕ} (hlo : 0 < lo)
-    (htab : (C.tab.all fun t => decide (t.length ≤ lo)) = true) {bl br : List It}
-    (big : agree (large C) B C.phi wl wr cl cr bl br = true) (c : ℕ → AtD)
+    (htab : (C.tab.all fun t => decide (t.length ≤ lo)) = true) {D : ℕ} {cs : List El}
+    (big : agree (large C) ⟨B, 0⟩ C.phi wl wr cl cr D cs = true) (c : ℕ → AtD)
     (fin : ∀ d < B, lo ≤ d → agreeAt C wl wr cl cr d (c d) = true) (d : ℕ) (hd : lo ≤ d) (n : ℕ) :
     DEqual (env C d gs) (sca C d gs cl n) (FL.famExpand (cl.a * n + cl.b))
       (sca C d gs cr n) (FR.famExpand (cr.a * n + cr.b)) := by
   obtain ⟨hM, hphi⟩ := phi_zero hC
   have : NeZero d := ⟨by omega⟩
-  rcases Nat.lt_or_ge d B with h | h
-  · have hc := fin d h hd
-    rw [agreeAt, Bool.and_eq_true] at hc
-    exact agree_sound hphi le_rfl (small_holds hM hphi hc.1) hl hr al ar hc.2 n
-  · refine agree_sound hphi h (large_holds hM hphi fun i => ?_) hl hr al ar big n
+  have big_holds : (large C).Holds C d gs := large_holds hM hphi fun i => by
     rw [List.getD_eq_getElem?_getD]
     cases hi : C.tab[i]? with
     | none => simp
     | some t =>
       rw [List.all_eq_true] at htab
       exact (of_decide_eq_true (htab t (List.mem_of_getElem? hi))).trans hd
+  rcases Nat.lt_or_ge d B with h | h
+  · exact agreeAt_sound gs hphi hl hr al ar big_holds (fin d h hd) n
+  · exact agree_sound (m := large C) (B := ⟨B, 0⟩) hphi ⟨h, .inl rfl⟩ big_holds hl hr al ar big n
 
 end OW
 

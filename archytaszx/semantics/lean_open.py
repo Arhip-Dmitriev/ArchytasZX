@@ -15,9 +15,10 @@
 
 A side is written as one template ``FamDiagram`` over the dimension ``0``, its nodes numbered from
 the output to the input, beside the ``Word`` of their kinds and phase vectors that ``okW`` compares
-it with. The bases are those of :class:`~archytaszx.semantics.open_width.Line` above the labels and
-at each smaller dimension; the kernel of Lean checks them (``agree``, ``agreeAt``). An empty
-segment beside a chain is written as a phaseless ``Z(1 -> 1)``.
+it with. The recurrences of the middles ``P^n c1 Q^n`` above the labels and at each smaller
+dimension are those of :func:`~archytaszx.semantics.recurrence.recurrence`; the kernel of
+Lean checks them (``agree``, ``agreeAt``). An empty segment beside a chain is written as a
+phaseless ``Z(1 -> 1)``.
 """
 
 from __future__ import annotations
@@ -36,13 +37,18 @@ from archytaszx.algebra.laurent import (
     common_ring,
     split_turns,
 )
+from archytaszx.algebra.pathsum import Cyclo
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics import bounded_width as bw
 from archytaszx.semantics import open_width as ow
 from archytaszx.semantics.lean_bounded import _list, _names, _polynomials, _square
 from archytaszx.semantics.lean_net import NetUnsupported
+from archytaszx.semantics.lean_open_read import ReadBackError, read_back
 
 _ROOTS = {2: 8, 3: 12, 5: 5}
+
+MAX_SIZE = 3000
+"""The most integers in the middles of the counts that a check compares."""
 
 _HEADER = """import ArchytasZX.OpenWidth
 
@@ -56,8 +62,10 @@ open link end stands behind a phaseless `Z(1 -> 1)`.
 
 `wL` and `wR` are the nodes along the wire (`okW`). `big` checks them as combinations of `F^k` and
 `|a⟩⟨b|` with `w = e^(2πi/d)` and `s = 1/√d` as variables, at every `d ≥ {bound}`, where no two
-labels agree mod `d`{small}. Both checks compare as many counts as the bases have elements
-(`OW.all_powers`), and `OW.open_width` turns them into the equality at every count.
+labels agree mod `d`{small}. Both checks compare the parts of
+the sides one by one, or else the first counts, and check that the next one is a combination of
+these, `D v_r = Σ cs_i v_i` (`OW.all_powers`); `OW.open_width` turns them
+into the equality at every count.
 -/
 
 namespace ArchytasZX.Export
@@ -167,20 +175,9 @@ def _wire(diagram: Diagram, word: ow._Word, phases: _Phases) -> _Wire:
     return out
 
 
-def _item(x: Any) -> str:
-    """A basis element as an ``It``."""
-    if isinstance(x, int):
-        return f".f {x}"
-    (u, v) = x
-    if isinstance(u, int):
-        return f".r {u} 0 {v} 0"
-    (a, f), (b, g) = u, v
-    return f".r ({a}) {f} ({b}) {g}"
-
-
-def _coefficient(ring: LaurentRing, params: Sequence[str], terms: Terms) -> str:
-    """``terms`` as an ``El`` in ``w``, ``s`` and the parameters over its denominator."""
-    value: Laurent = bw.element(ring, terms)
+def _element(ring: LaurentRing, value: Laurent) -> str:
+    """``value`` times its denominator as an ``El`` in ``w``, ``s`` and the parameters."""
+    params = [x for x in ring.names if x not in (ow.W, ow.S)]
     order = [ring.names.index(x) for x in (ow.W, ow.S, *params)]
     cells = []
     for key, vec in value.terms.items():
@@ -192,17 +189,55 @@ def _coefficient(ring: LaurentRing, params: Sequence[str], terms: Terms) -> str:
         while cs and not cs[-1]:
             cs.pop()
         cells.append(f"({_list(ks)}, {_list(cs)})")
-    return f"({_list(cells)}, {value.den})"
+    return _list(cells)
 
 
-def _ring(line: ow.Line) -> LaurentRing:
-    """The ring of both sides' numbers with the roots of unity and ``√d`` of each small ``d``."""
+def _coefficient(ring: LaurentRing, terms: Terms) -> str:
+    """``terms`` as an ``El`` over its denominator."""
+    value: Laurent = bw.element(ring, terms)
+    return f"({_element(ring, value)}, {value.den})"
+
+
+def _terms(value: Laurent) -> Terms:
+    """``value`` as numbers times exponentials."""
+    ring = value.ring
+    return [
+        (
+            Cyclo(ring.m, {i: Fraction(x, value.den) for i, x in enumerate(vec) if x}),
+            {x: Fraction(k, ring.scale) for x, k in zip(ring.names, key, strict=True) if k},
+        )
+        for key, vec in value.terms.items()
+    ]
+
+
+def _rule(ring: LaurentRing, pair: ow.Pair) -> tuple[int, str]:
+    """The recurrence of the middles of ``pair`` as ``D`` and ``cs``, empty for sides with the same
+    parts."""
+    if pair.left == pair.right:
+        return 1, "[]"
+    found = pair.recurrence()
+    if found is None:
+        raise NetUnsupported("no short recurrence of the copies was found")
+    size = pair.size(len(found)) * ring.degree
+    if size > MAX_SIZE:
+        raise NetUnsupported(f"the check in Lean would hold {size} numbers (limit {MAX_SIZE})")
+    values = [bw.element(ring, _terms(c)) for c in found]
+    den = math.lcm(1, *(c.den for c in values))
+    cells = []
+    for c in values:
+        vecs = {k: tuple(den // c.den * x for x in v) for k, v in c.terms.items()}
+        cells.append(_element(ring, Laurent(ring, vecs)))
+    return den, _list(cells)
+
+
+def _ring(line: ow.Line, d: int = 0) -> LaurentRing:
+    """The ring of both sides' numbers, with the roots of unity and ``√d`` of a small ``d``."""
     order = 1
-    for d in line.small:
+    if d:
         primes = _square(d)[1]
         if any(p not in _ROOTS for p in primes):
             raise NetUnsupported(f"the check at {line.dim} = {d} needs the square root of {d}")
-        order = math.lcm(order, d, *(_ROOTS[p] for p in primes))
+        order = math.lcm(d, *(_ROOTS[p] for p in primes))
     terms = [t for w in line.words for r in w.nodes() for group in r.values() for t in group]
     terms += [t for w in line.words for group in (w.start, w.ratio) for t in group]
     splits = [(Fraction(0), parts) for _c, parts in terms]
@@ -216,8 +251,15 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
     try:
         line = ow.line(left, right)
         ring = _ring(line)
-        bases = [("", line.above.bases)]
-        bases += [(str(d), line.at(d).bases) for d in line.small]
+        rules = {0: _rule(ring, line.above)}
+        fine: dict[int, LaurentRing] = {}
+        for d in line.small:
+            pair = line.equal_at(d)
+            if pair is None:
+                raise NetUnsupported(f"the sides differ at {line.dim} = {d}")
+            if isinstance(pair.left.p, ow.Matrix):
+                fine[d] = _ring(line, d)
+            rules[d] = _rule(fine.get(d, ring), pair)
     except (bw.Outside, bw.OverLimit, LaurentError) as exc:
         raise NetUnsupported(str(exc)) from exc
     phases = _Phases()
@@ -234,7 +276,9 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
             name=name,
             floor=line.floor,
             bound=line.open_from,
-            small=f"; `fin` checks them as matrices at d = {small}" if small else "",
+            small=f"; `fin` checks them at d = {small}, with labels mod `d` or as matrices"
+            if small
+            else "",
         ),
         "/-- The phase vectors as `(e, ks)`: `e / M` turns and `ks` times the parameters. -/",
         "def cal : Cal where",
@@ -246,7 +290,7 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
     ]
     units = []
     for tag, said, wire, word in zip("LR", ("left", "right"), wires, line.words, strict=True):
-        numbers = [_coefficient(ring, symbols, t) for t in (word.start, word.ratio)]
+        numbers = [_coefficient(ring, t) for t in (word.start, word.ratio)]
         units.append(all(x == "([([], [1])], 1)" for x in numbers))
         scalar = "" if units[-1] else f", g0 := {numbers[0]}, g1 := {numbers[1]}"
         lines += [
@@ -263,20 +307,35 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
             "  ⟨by decide +kernel, rfl, by decide +kernel, fun _ => rfl⟩",
             "",
         ]
-    for tag, sides in bases:
-        for side, basis in zip("LR", sides, strict=True):
-            lines += [f"def b{side}{tag} : List It := {_list(map(_item, basis))}", ""]
+    lines += [f"def cs : List El := {rules[0][1]}", ""]
+    for d in line.small:
+        lines += [f"/-- The recurrence at d = {d}. -/", f"def at{d} : AtD where"]
+        if d in fine:
+            parts = zip(("phi", "f", "g", "ps"), _polynomials(fine[d].m), strict=True)
+            k, over = _square(d)
+            lines += [
+                f"  r := {fine[d].m // ring.m}",
+                *(f"  {x} := {_list(value)}" for x, value in parts),
+                f"  k := {k}",
+                f"  l := {_list(over)}",
+            ]
+        else:
+            lines += ["  op := true"]
+        lines += [
+            f"  D := {rules[d][0]}",
+            f"  cs := {rules[d][1]}",
+            "",
+        ]
     lines += [
-        f"theorem big : agree (large cal) {bound} cal.phi wL wR cL cR bL bR = true := by",
-        "  decide +kernel",
+        f"theorem big : agree (large cal) ⟨{bound}, 0⟩ cal.phi wL wR cL cR {rules[0][0]} cs =",
+        "    true := by decide +kernel",
         "",
-        "/-- The bases at the small dimensions. -/",
+        "/-- The data at the small dimensions. -/",
         "def at_ : ℕ → AtD",
     ]
     for d in line.small:
-        k, over = _square(d)
-        lines += [f"  | {d} => {{ k := {k}, l := {_list(over)}, bl := bL{d}, br := bR{d} }}"]
-    lines += ["  | _ => { bl := [], br := [] }", ""]
+        lines += [f"  | {d} => at{d}"]
+    lines += ["  | _ => {}", ""]
     for d in line.small:
         lines += [
             f"theorem fin_{d} : agreeAt cal wL wR cL cR {d} (at_ {d}) = true := by decide +kernel",
@@ -322,7 +381,14 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
         "end ArchytasZX.Export",
         "",
     ]
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    try:
+        read_back(
+            text, name, (left, right), line.dim, line.index, dict(zip(names, symbols, strict=True))
+        )
+    except ReadBackError as exc:
+        raise NetUnsupported(f"the text does not read back as the pair: {exc}") from exc
+    return text
 
 
 __all__ = ["export_open"]

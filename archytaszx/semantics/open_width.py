@@ -21,8 +21,10 @@ the ``|u><v|`` with ``u, v`` among ``F^f |a>`` (:class:`Operator`), whose produc
 every ``d`` above :attr:`Line.exact_above`. A side is ``c0 P^n c1 Q^n c2`` (:class:`Side`); its
 ``c1``, ``P c1 Q``, ... lie in the span of a basis that ``y -> P y Q`` maps into itself, so by
 Cayley-Hamilton two sides that agree at as many counts as both bases have elements
-(:attr:`Pair.steps`) agree at every count. At a smaller ``d`` (:meth:`Line.small`) the nodes are
-``d x d`` matrices with numbers for ``w`` and ``s`` (:class:`Matrix`) and the ``|x><y|`` the basis.
+(:attr:`Pair.steps`) agree at every count. At a smaller ``d``
+(:meth:`Line.small`) the labels are read mod ``d`` (:meth:`Line.near`); where the sides then
+differ as operators, the nodes are ``d x d`` matrices with numbers for ``w`` and ``s``
+(:class:`Matrix`) and the ``|x><y|`` the basis.
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ from archytaszx.diagram.bangbox import free_mult_symbols, index_symbols
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, Node, NodeId, PortRef
 from archytaszx.semantics.bounded_width import Outside, OverLimit, element
 from archytaszx.semantics.periodic import PeriodicError, shift_ratio
+from archytaszx.semantics.recurrence import Vector, recurrence
 
 MAX_STEPS = 128
 """The most counts compared."""
@@ -79,14 +82,21 @@ def _turn(k: int, u: Vec) -> Vec:
 
 @dataclass(frozen=True)
 class Operator:
-    """A combination of ``F^k`` and ``|u><v|`` without zero coefficients."""
+    """A combination of ``F^k`` and ``|u><v|`` without zero coefficients, the labels below ``mod``
+    unless it is 0."""
 
     ring: LaurentRing
     terms: Mapping[Any, Laurent]
+    mod: int = 0
 
     def made(self, terms: Mapping[Any, Laurent]) -> Self:
         """The combination ``terms`` of the same basis."""
         return replace(self, terms={k: v for k, v in terms.items() if v.terms})
+
+    def _turned(self, k: int, u: Vec) -> Vec:
+        """``F^k u``."""
+        a, f = _turn(k, u)
+        return (a % self.mod if self.mod else a), f
 
     def _inner(self, u: Vec, v: Vec) -> Laurent:
         """``<u|v>``."""
@@ -103,9 +113,9 @@ class Operator:
                 value = c * e
                 item: Item
                 if isinstance(x, int):
-                    item = (x + y) % 4 if isinstance(y, int) else (_turn(x, y[0]), y[1])
+                    item = (x + y) % 4 if isinstance(y, int) else (self._turned(x, y[0]), y[1])
                 elif isinstance(y, int):
-                    item = (x[0], _turn(-y, x[1]))
+                    item = (x[0], self._turned(-y, x[1]))
                 else:
                     item = (x[0], y[1])
                     value = value * self._inner(x[1], y[0])
@@ -208,7 +218,7 @@ def _node(node: Node, dim: sp.Expr) -> Raw:
     return out
 
 
-def _powers_of(expr: sp.Expr, dim: sp.Expr) -> Terms:
+def powers_of(expr: sp.Expr, dim: sp.Expr) -> Terms:
     """The scalar ``expr`` with the powers of ``dim`` as powers of ``s``."""
     out: Terms = []
     for term in sp.Add.make_args(sp.expand(sp.powsimp(expr), power_base=True)):
@@ -293,8 +303,8 @@ def _word(diagram: Diagram, index: str, dim: sp.Expr) -> _Word:
     scalar = diagram.scalar.to_sympy()
     zero = {x: sp.Integer(0) for x in scalar.free_symbols if str(x) == index}
     ratio = shift_ratio(diagram, index, 1)
-    start = _powers_of(scalar.xreplace(zero), dim)
-    return _Word(parts[::-1], start, _powers_of(ratio, dim), trail[::-1])
+    start = powers_of(scalar.xreplace(zero), dim)
+    return _Word(parts[::-1], start, powers_of(ratio, dim), trail[::-1])
 
 
 # -- the pair -------------------------------------------------------------------------------
@@ -328,6 +338,32 @@ class Pair:
         """The elements of both bases."""
         return sum(map(len, self.bases))
 
+    def size(self, steps: int) -> int:
+        """The terms of the coefficients of both sides' ``P^n c1 Q^n`` for ``n <= steps``."""
+        out = 0
+        for side in (self.left, self.right):
+            y = side.c1
+            for n in range(steps + 1):
+                out += sum(len(c.terms) for c in y.terms.values())
+                if n < steps:
+                    y = side.p * y * side.q
+        return out
+
+    def recurrence(self) -> list[Laurent] | None:
+        """``c`` with ``v_r = sum c_i v_i`` for the pairs ``v_n`` of both sides' ``P^n c1 Q^n``."""
+        sides = (self.left, self.right)
+
+        def step(v: Vector) -> Vector:
+            out: Vector = {}
+            for t, side in enumerate(sides):
+                part = {k: c for (u, k), c in v.items() if u == t}
+                y = side.p * side.p.made(part) * side.q
+                out |= {(t, k): c for k, c in y.terms.items()}
+            return out
+
+        start: Vector = {(t, k): c for t, x in enumerate(sides) for k, c in x.c1.terms.items()}
+        return recurrence(self.left.p.ring, step, start, self.steps)
+
 
 @dataclass(frozen=True)
 class Line:
@@ -356,8 +392,31 @@ class Line:
         """The dimensions from the least that the phases allow up to :attr:`exact_above`."""
         return range(self.floor, self.exact_above + 1)
 
+    def near(self, d: int) -> Pair:
+        """The pair as operators at dimension ``d``, labels that agree mod ``d`` as one."""
+        if d < self.floor:
+            raise Outside(f"the phases need {self.dim} >= {self.floor}")
+        ring = self.above.left.p.ring
+
+        def make(raw: Raw) -> Operator:
+            return Operator(ring, _elements(ring, raw), d)
+
+        return _pair(ring, self.words, make)
+
+    def equal_at(self, d: int) -> Pair | None:
+        """The operators, or else the matrices, by which the sides are equal at dimension ``d``
+        and every count; None when they differ."""
+        try:
+            pair = self.near(d)
+            if first_difference(pair) is None:
+                return pair
+        except OverLimit:
+            pass
+        pair = self.at(d)
+        return pair if first_difference(pair) is None else None
+
     def at(self, d: int) -> Pair:
-        """The pair at dimension ``d``."""
+        """The pair as matrices at dimension ``d``."""
         if d < self.floor:
             raise Outside(f"the phases need {self.dim} >= {self.floor}")
         if 2 * d * d > MAX_STEPS:
@@ -517,7 +576,7 @@ def holds(pair: Line) -> bool:
     """Whether the sides are equal at every count and every dimension from the least that the
     phases allow."""
     return first_difference(pair.above) is None and all(
-        first_difference(pair.at(d)) is None for d in pair.small
+        pair.equal_at(d) is not None for d in pair.small
     )
 
 
@@ -525,9 +584,7 @@ def least_dimension(pair: Line, further: int = 4) -> int | None:
     """The least dimension at which the sides differ at some count, among :attr:`Line.small` and
     the ``further`` next."""
     last = pair.open_from + further
-    return next(
-        (d for d in range(pair.floor, last) if first_difference(pair.at(d)) is not None), None
-    )
+    return next((d for d in range(pair.floor, last) if pair.equal_at(d) is None), None)
 
 
 def first_difference(pair: Pair) -> int | None:

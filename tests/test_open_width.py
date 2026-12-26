@@ -42,6 +42,25 @@ chain A: c.out0 -> a.in0
 inputs a.in0
 outputs c.out0"""
 
+MET = """count n
+repeat n as A: u = X(1 -> 1, literal 2) phase{1: 1/4, 2: 1/3}
+m = Z(1 -> 1, literal 2)
+repeat n as B: v = X(1 -> 1, literal 2) phase{1: 3/4, 2: 2/3}
+wire u.out0 -- m.in0, m.out0 -- v.in0
+chain A: u.out0 -> u.in0
+chain B: v.out0 -> v.in0
+inputs u.in0
+outputs v.out0"""
+AROUND = (
+    "count n\n"
+    + "\n".join(f"f{k} = F(literal 2)" for k in range(4))
+    + """
+wire f0.out0 -- f1.in0, f1.out0 -- f2.in0, f2.out0 -- f3.in0
+inputs f0.in0
+outputs f3.out0"""
+)
+"""Two chains that cancel, against the fourth power of ``F``."""
+
 
 def read(source: str) -> Diagram:
     """The diagram of ``source`` with every dimension 2 as ``d``."""
@@ -102,6 +121,17 @@ def test_matrices_at_a_small_dimension_agree_with_the_span_there(name: str, d: i
     assert ow.first_difference(pair.at(d)) == (None if found is None else found.count)
 
 
+def test_labels_far_apart_need_no_matrices() -> None:
+    source = TURNED.replace("1: 1/8", "1: 1/8, 11: 1/5")
+    left = read(source)
+    line = ow.line(left, left)
+    assert line.small == range(12, 23) and ow.holds(line)
+    with pytest.raises(bw.OverLimit):
+        line.at(12)
+    other = ow.line(left, read(source.replace("1/5", "2/5")))
+    assert ow.first_difference(other.near(12)) == 1
+
+
 def test_labels_that_agree_at_a_small_dimension_give_the_bound() -> None:
     left, right = map(read, EQUAL["several labels undone"])
     assert ow.line(left, right).exact_above == 2
@@ -136,7 +166,7 @@ def test_the_rung_and_the_kernel_agree(name: str) -> None:
 
 
 def test_decide_settles_a_pair_at_every_dimension() -> None:
-    decision = decide_equal(*map(read, EQUAL["undone"]))
+    decision = decide_equal(*map(read, (MET, AROUND)))
     assert decision.verdict is EqualityVerdict.EQUAL
     assert decision.reason.startswith("open width")
 
@@ -196,10 +226,10 @@ def test_scalars(one: str, two: str, equal: bool) -> None:
 
 def test_a_limit_leaves_the_pair_unknown_with_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ow, "MAX_TERMS", 1)
-    decision = decide_equal(*map(read, EQUAL["undone"]))
+    decision = decide_equal(*map(read, (MET, AROUND)))
     assert decision.verdict is EqualityVerdict.UNKNOWN
     said = undecided.of_decision(decision)
-    assert "on one wire" in said and "limit 1" in said and "for example d = 2" in said
+    assert "on one wire" in said and "limit 1" in said and "for example d = 3" in said
 
 
 def test_other_shapes_are_outside() -> None:
