@@ -870,6 +870,17 @@ def _xshift(refuter: Any, n: Any, dn: int) -> int:
     return 0
 
 
+def _silent(refuter: Any, ph: int, n: int) -> bool:
+    """Whether ``refuter``'s phase ``ph`` is zero at every ``k < n``, kept per phase and order."""
+    if not ph:
+        return True
+    seen = refuter.__dict__.setdefault("_silent", {})
+    key = ph, n, refuter.M
+    if key not in seen:
+        seen[key] = not any(refuter.P(ph, k)[0] for k in range(n))
+    return bool(seen[key])
+
+
 class _Last(list):  # type: ignore[type-arg]
     """A list that keeps only its last appended element."""
 
@@ -941,7 +952,7 @@ def _sym_plan(
             continue
         if ((dn <= MAX_XSTEP) != pinned and not big) or (dn > MAX_XSTEP and n.ph):
             continue
-        if any(refuter.P(n.ph, k)[0] for k in range(dn)):
+        if not _silent(refuter, n.ph, dn):
             continue
         rest = [j for j in st.ns if j != i]
         e = _xexpr(st, n, dn)
@@ -954,7 +965,7 @@ def _sym_plan(
         dn = dimv(n.dim)
         if not _bun_x(n.kind) or len(n.outs) != 1 or n.ins:
             continue
-        if not 0 < dn <= MAX_XSTEP or m % dn or any(refuter.P(n.ph, k)[0] for k in range(dn)):
+        if not 0 < dn <= MAX_XSTEP or m % dn or not _silent(refuter, n.ph, dn):
             continue
         big = dn ** refuter.mult(n.kind[1])
         rest = [j for j in st.ns if j != i]
@@ -1488,7 +1499,7 @@ def _zsteps(
         legs = _legs(net, i)
         if n.kind != "Z" or dn <= 0 or not legs:
             continue
-        if any(refuter.P(n.ph, k)[0] for k in range(dn)):
+        if not _silent(refuter, n.ph, dn):
             continue
         es = [st.texpr(x) for x in legs]
         if any(x not in ok for e in es for x in vars_(e)) or any(ub(e, d) >= dn for e in es):

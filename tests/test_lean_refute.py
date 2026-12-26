@@ -38,6 +38,7 @@ from archytaszx.semantics.lean_subst import (
     _acoef,
     _aleg,
     _gsolve,
+    _silent,
     coefficients,
     ev,
     lin,
@@ -1033,3 +1034,17 @@ def test_a_root_of_a_rational_square_is_inverted_by_its_conjugate() -> None:
     gauss = sp.Poly(1 + 2 * z + 2 * z**4, z, domain="QQ").rem(r.phi())
     for f in (gauss, sp.Poly(2 + z, z, domain="QQ")):
         assert (f * r.inverse(f)).rem(r.phi()) == sp.Poly(1, z, domain="QQ")
+
+
+def test_a_zero_phase_is_scanned_once() -> None:
+    class Phases:
+        M = 5
+        reads = 0
+
+        def P(self, ph: int, k: int) -> tuple[int, tuple[int, ...]]:
+            self.reads += 1
+            return (int(ph == 2 and k == 3), ())
+
+    r = Phases()
+    assert [_silent(r, ph, 4) for ph in (0, 1, 1, 2, 2)] == [True, True, True, False, False]
+    assert r.reads == 8
