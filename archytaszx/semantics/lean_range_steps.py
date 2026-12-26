@@ -22,8 +22,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.family_fuse import Joint
 from archytaszx.diagram.family_glue import Context
@@ -33,6 +34,7 @@ from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import W_NODE, X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.diagram.links import Range, Wires
+from archytaszx.diagram.mixed import is_pure
 from archytaszx.diagram.ranges import (
     TRUE,
     Cond,
@@ -123,7 +125,8 @@ class RangeExport(FamWriter):
         self.leaves = 0
         self.plain: list[str] = []
         self.proved: dict[tuple[str, str], str] = {}
-        self.heads = {"import ArchytasZX.RangeMore"}
+        self.rates: dict[str, str] = {}
+        self.heads = {"import ArchytasZX.RangeMore", "import ArchytasZX.RangeScalar"}
 
     def theorem(self, t: Theorem) -> str:
         """The lemma ``lhs.ev σ = rhs.ev σ`` of ``t``."""
@@ -831,39 +834,161 @@ class RangeExport(FamWriter):
 
     # -- the file --------------------------------------------------------------------------------
 
-    def source(self, t: Theorem, name: str) -> str:
-        """The file with the theorem ``name``."""
-        families = [d.family for d in _diagrams(t) if d.family is not None]
+    def named(self, theorems: Sequence[Theorem]) -> None:
+        """Names the sizes and the phase parameters of ``theorems``."""
+        families = [d.family for t in theorems for d in _diagrams(t) if d.family is not None]
         self.sizes = tuple(sorted(set[str]().union(*map(sizes, families))))
         for f in families:
             known = {*f.counts, *f.dims, *f.indices, *(n for n, _ in f.readings), *self.sizes}
             for _, node in f.nodes:
                 for x in sorted(() if node.phase is None else node.phase.free_symbols - known):
                     self.reals.setdefault(x, "r_" + re.sub(r"\W", "_", x))
-        scalar, t = _without_scalar(t)
+
+    def state(self, t: Theorem, name: str) -> None:
+        """Adds the theorem ``name``, its parameters given by :meth:`named`."""
+        whole = t
+        t = _without_scalar(t)
         last = self.theorem(t)
         a, c = self.fam(t.lhs), self.fam(t.rhs)
         proof = f"{last} {self.args(a.params)} σ"
-        factor = ""
-        if scalar is not None:
-            free = {str(x.name) for x in scalar.free_symbols}
-            if not free <= {*a.params, *self.reals}:
-                raise NetUnsupported("a scalar with a parameter of its own")
-            factor = self.printer(a).sym.render(scalar, "ℂ", "ℕ") + " * "
-            proof = f"congrArg ({factor}·) ({proof})"
+        one, two = "", ""
+        if t is not whole:
+            one, two, steps = self.factors(whole, a)
+            proof = f"by\n  rw [{last} {self.args(a.params, '(by gd)')} σ]{steps}"
         self.decls.append(
             "/-- Both sides have the same entries at every value of the counts, dimensions and "
             "phase\nparameters the conditions allow. -/\n"
             f"theorem {name} {self.binders(a.params, a.family.assumed)} (σ : Lab → ℕ) :\n"
-            f"    {factor}{a.call}.ev σ = {factor}{c.call}.ev σ :=\n  {proof}"
+            f"    {one}{a.call}.ev σ = {two}{c.call}.ev σ :=\n  {proof}"
         )
-        return lean_text(self)
+
+    def factors(self, t: Theorem, a: _Fam) -> tuple[str, str, str]:
+        """The factors of both sides, and the tactics that join them once the values are one."""
+        from archytaszx.semantics.box_scalars import factors, match_scalars
+
+        match = match_scalars(t.lhs, t.rhs)
+        sides = (t.lhs, t.rhs)
+        found = [factors(d) for d in sides]
+        texts = [{i: (rng, self.scalar(a, rng, x)) for i, (rng, x) in f.items()} for f in found]
+        steps: list[str] = []
+        rates: list[dict[int, str]] = [
+            {i: self.rate(a, *x) for i, x in row.items()} for row in texts
+        ]
+        for row in match.rows:
+            for k in (0, 1):
+                if len(row[k]) == 1 < len(row[1 - k]):
+                    parts = [texts[1 - k][i][1] for i in row[1 - k]]
+                    name, lemmas = self.rate_parts(a, texts[k][row[k][0]][0], parts)
+                    rates[k][row[k][0]] = name
+                    steps += lemmas
+        for i, j in match.flips:
+            steps.append(self.rate_flip(a, rates[1][j], rates[0][i], texts[0][i][0]))
+        shown = [
+            "" if d.scalar.is_one or match.powers[1 - k] else self.scalar(a, Range(), d.scalar)
+            for k, d in enumerate(sides)
+        ]
+        for k, powers in enumerate(match.powers):
+            if powers:
+                parts = [shown[k]] if shown[k] else []
+                for i, count in powers:
+                    text = f"({texts[k][i][1]}) ^ ({nat(count, a.params)})"
+                    parts.append(text)
+                    steps.append(self.rate_power(a, rates[k][i], text))
+                shown[1 - k] = " * ".join(parts)
+        args = self.args(a.params, "(by gd)")
+        out = [
+            "".join(f"{x} * " for x in (*([text] if text else []), *names))
+            for text, names in zip(
+                shown, ([f"({q} {args})" for q in r.values()] for r in rates), strict=True
+            )
+        ]
+        lines = "".join(f"\n  rw [{name} {args}]" for name in steps)
+        return out[0], out[1], lines + ("" if out[0] == out[1] and not steps else "\n  try ring")
+
+    def scalar(self, a: _Fam, rng: Range, scalar: Scalar) -> str:
+        """A scalar over the indices of ``rng``."""
+        alt = _alt(rng, lambda q: _label(0, list(q.values())))
+        if not scalar.free_symbols <= {*a.params, *self.reals, *alt.names}:
+            raise NetUnsupported("a scalar with a parameter of its own")
+        return self.printer(a, alt).sym.render(scalar.to_sympy(), "ℂ", "ℕ")
+
+    def rate(self, a: _Fam, rng: Range, text: str) -> str:
+        """The product over a range of the scalar ``text`` of a copy: its name."""
+        alt = _alt(rng, lambda q: _label(0, list(q.values())))
+        body = (
+            f"GFam.rate (fun p => {alt.stated(a.params, 'p')})\n"
+            f"    ({self.finite([alt], a, 1)})\n"
+            f"    (fun p => {_table([(alt.label, text)], '1')})"
+        )
+        if body not in self.rates:
+            self.rates[body] = self.fresh("Q")
+            self.decls.append(
+                f"@[reducible] noncomputable def {self.rates[body]} "
+                f"{self.binders(a.params, a.family.assumed)} : ℂ :=\n  {body}"
+            )
+        return self.rates[body]
+
+    def rate_parts(self, a: _Fam, rng: Range, parts: Sequence[str]) -> tuple[str, list[str]]:
+        """The product over ``rng`` of the product of ``parts``, and the lemmas that split it."""
+        text, name = parts[-1], self.rate(a, rng, parts[-1])
+        pattern = _alt(rng, lambda q: _label(0, list(q.values()))).pattern()
+        lemmas = []
+        for part in reversed(parts[:-1]):
+            text = f"({part}) * ({text})"
+            rest, name = name, self.rate(a, rng, text)
+            lemmas.append(self.fresh("e"))
+            args = self.args(a.params)
+            self.decls.append(
+                f"theorem {lemmas[-1]} {self.binders(a.params, a.family.assumed)} :\n"
+                f"    {name} {args} = {self.rate(a, rng, part)} {args} * {rest} {args} :=\n"
+                f"  GFam.rate_mul (by rintro p {pattern}; rfl)"
+            )
+        return name, lemmas[::-1]
+
+    def rate_flip(self, a: _Fam, rate: str, other: str, rng: Range) -> str:
+        """``rate`` is ``other`` with its copies in reverse: the name of the lemma."""
+        from archytaszx.semantics.box_scalars import copies_below
+
+        count = copies_below(rng)
+        assert count is not None
+        n, name, args = nat(count, a.params), self.fresh("e"), self.args(a.params)
+        way = "  · rintro ⟨v, rfl, h⟩\n    exact ⟨v, rfl, by omega⟩\n"
+        self.decls.append(
+            f"theorem {name} {self.binders(a.params, a.family.assumed)} :\n"
+            f"    {rate} {args} = {other} {args} := by\n"
+            f"  refine GFam.rate_flip (n := {n}) (fun p => ?_) fun v w h => ?_\n"
+            f"  · constructor\n{way.replace('  ·', '    ·', 1).replace('    exact', '      exact')}"
+            f"{way.replace('  ·', '    ·', 1).replace('    exact', '      exact')}"
+            "  · obtain rfl := h\n"
+            "    first\n      | rfl\n      | (simp; done)\n"
+            "      | (push_cast; field_simp; done)\n      | (push_cast; field_simp; ring)"
+        )
+        return name
+
+    def rate_power(self, a: _Fam, rate: str, text: str) -> str:
+        """``rate`` is the power ``text``: the name of the lemma."""
+        name = self.fresh("e")
+        way = "  · rintro ⟨v, rfl, h⟩\n    exact ⟨v, rfl, by omega⟩\n"
+        self.decls.append(
+            f"theorem {name} {self.binders(a.params, a.family.assumed)} :\n"
+            f"    {rate} {self.args(a.params)} = {text} := by\n"
+            f"  refine GFam.rate_pow (fun p => ?_) fun v => rfl\n  constructor\n{way}{way}".rstrip()
+        )
+        return name
 
 
-def lean_text(out: RangeExport) -> str:
-    """The file of the declarations of ``out``."""
+DOUBLED = (
+    "The two sides are the doubled diagrams: each node next to its conjugate, a discard a spider "
+    "that\n  joins the two copies of its wire"
+)
+"""The header note of a file about diagrams with discards."""
+
+
+def lean_text(out: RangeExport, note: str = "") -> str:
+    """The file of the declarations of ``out``, ``note`` in its header."""
+    first = f"  {note}.\n" if note else ""
     return (
-        "/-\n  Each diagram is a GFam: its ports, links, boundary slots and node copies as "
+        f"/-\n{first}  Each diagram is a GFam: its ports, links, boundary slots and node copies as "
         "predicates on\n  labels (family, numbers, words), its value the sum GFam.ev.\n"
         + "".join(
             f"  The {w} side has no general boxes: each label has no index.\n" for w in out.plain
@@ -876,35 +1001,49 @@ def lean_text(out: RangeExport) -> str:
     )
 
 
-def _without_scalar(t: Theorem) -> tuple[Any, Theorem]:
-    """The scalar of both sides, None for 1, and the theorem without it."""
+def _without_scalar(t: Theorem) -> Theorem:
+    """The theorem without the scalars of the diagrams and of their boxes."""
     from archytaszx.semantics import kernel
 
-    scalar = t.lhs.scalar.to_sympy()
-    if scalar == 1 and t.rhs.scalar.to_sympy() == 1:
-        return None, t
     if t.inference.kind == "scaled":
-        return scalar, t.inference.premises[0]
+        return t.inference.premises[0]
+    sides = [d.family for d in (t.lhs, t.rhs)]
+    if all(d.scalar.is_one for d in (t.lhs, t.rhs)) and not any(
+        b.copy_scalar is not None for f in sides if f is not None for b in f.boxes
+    ):
+        return t
     if t.inference.kind == "relabel":
-        return scalar, kernel.relabel(kernel.unscaled(t.lhs), kernel.unscaled(t.rhs))
+        return kernel.relabel(kernel.unscaled(t.lhs), kernel.unscaled(t.rhs))
     raise NetUnsupported("a scalar on a diagram with general boxes")
 
 
 def export_general(t: Theorem, name: str = "main") -> str:
     """The Lean source of ``t``; NetUnsupported when a rule or a generator has no export. A side
     without general boxes is stated as a family without boxes."""
+    from archytaszx.semantics import kernel
+
     out = RangeExport()
-    plain = [w for w, d in (("left", t.lhs), ("right", t.rhs)) if d.family is None]
+    out.plain = [w for w, d in (("left", t.lhs), ("right", t.rhs)) if d.family is None]
     if t.inference.kind == "as_family":
         (t,) = t.inference.premises
-    out.plain = plain
-    text = out.source(t, name)
-    params = out.fam(_without_scalar(t)[1].lhs).params
-    named = {lean: n for n, lean in (*params.items(), *out.reals.items())}
-    try:
-        read_back(text, name, (t.lhs, t.rhs), named)
-    except ReadBackError as exc:
-        raise NetUnsupported(f"the file read back is not the pair: {exc}") from exc
+    if not (is_pure(t.lhs) and is_pure(t.rhs)) and t.inference.kind == "relabel":
+        two, bare = kernel.channel_pairs(t.lhs, t.rhs)
+        again = None if bare is None else kernel.relabel(*bare)
+        t = kernel.channels(kernel.relabel(*two), again, t.lhs, t.rhs)
+    stated = {name: t}
+    if t.inference.kind == "channels":
+        stated = dict(zip((name, f"{name}_without_discard"), t.inference.premises, strict=False))
+    out.named(list(stated.values()))
+    for title, one in stated.items():
+        out.state(one, title)
+    text = lean_text(out, DOUBLED if t.inference.kind == "channels" else "")
+    for title, one in stated.items():
+        params = out.fam(_without_scalar(one).lhs).params
+        named = {lean: n for n, lean in (*params.items(), *out.reals.items())}
+        try:
+            read_back(text, title, (one.lhs, one.rhs), named)
+        except ReadBackError as exc:
+            raise NetUnsupported(f"the file read back is not the pair: {exc}") from exc
     return text
 
 

@@ -1681,11 +1681,11 @@ def _asked(
 
 def general_reason(*diagrams: Diagram) -> str:
     """The counts that keep the general boxes of ``diagrams`` symbolic, as a sentence."""
-    from archytaszx.semantics.kernel import uncovered
+    from archytaszx.semantics.box_scalars import unmatched
 
     names = sorted({n for d in diagrams if d.family is not None for n in d.family.open})
-    parts = list(dict.fromkeys(part for d in diagrams if (part := uncovered(d)) is not None))
-    held = f" ({' and '.join(parts)}: the rules do not cover it)" if parts else ""
+    part = unmatched(*diagrams) if len(diagrams) == 2 else None
+    held = f" ({part})" if part else ""
     return (
         f"general boxes with symbolic {', '.join(names)}: "
         f"no rule decides them for every value{held}; "

@@ -27,6 +27,7 @@ import itertools
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import BangBoxDomainError
 from archytaszx.diagram.family_fuse import Joint, fuse
 from archytaszx.diagram.family_glue import Context, at_terms, glue
@@ -46,6 +47,7 @@ from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, NodeId, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
+from archytaszx.diagram.mixed import is_pure
 from archytaszx.diagram.ranges import (
     Cond,
     Lin,
@@ -65,6 +67,7 @@ from archytaszx.diagram.ranges import (
     var,
 )
 from archytaszx.semantics import kernel
+from archytaszx.semantics.box_scalars import ScalarMatchError, match_scalars
 
 DEPTH = 10
 """The most equations one inside the other."""
@@ -874,6 +877,27 @@ def count_proof(left: Diagram, right: Diagram, count: str) -> kernel.Theorem | N
     return search.solve(left, right)
 
 
+def _rated(d: Diagram) -> bool:
+    """Whether a box has a scalar."""
+    return d.family is not None and any(b.copy_scalar is not None for b in d.family.boxes)
+
+
+def _channels(
+    left: Diagram, right: Diagram, ways: Sequence[str] | None, stopped: list[str] | None
+) -> kernel.Theorem | None:
+    """:func:`general_proof` of the doubled sides, and of the sides at the counts without a
+    discard."""
+    try:
+        two, bare = kernel.channel_pairs(left, right)
+        found = [general_proof(*pair, ways, stopped) for pair in (two, bare) if pair is not None]
+        if any(t is None for t in found):
+            return None
+        first, *rest = [t for t in found if t is not None]
+        return kernel.channels(first, rest[0] if rest else None, left, right)
+    except kernel.KernelError:
+        return None
+
+
 def general_proof(
     left: Diagram,
     right: Diagram,
@@ -890,13 +914,22 @@ def general_proof(
         pass
     if left.family is None and right.family is None:
         return None
+    if not (is_pure(left) and is_pure(right)):
+        return _channels(left, right, ways, stopped)
     pair, apart = (left, right), False
     if left.family is not None and right.family is not None:
         try:
             pair = kernel.unscaled(left), kernel.unscaled(right)
         except kernel.KernelError:
             return None
-        apart = left.scalar == right.scalar and left.scalar != pair[0].scalar
+        rated = _rated(left) or _rated(right)
+        if rated or any(d.scalar != Scalar.one() for d in (left, right)):
+            try:
+                match_scalars(left, right)
+                apart = True
+            except ScalarMatchError:
+                if rated:
+                    return None
         if not apart:
             pair = left, right
     cut = ""

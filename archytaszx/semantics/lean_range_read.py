@@ -28,7 +28,7 @@ from typing import Any
 import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.phase import INDEX, PhaseVector
-from archytaszx.diagram.general import Family
+from archytaszx.diagram.general import Box, Family
 from archytaszx.diagram.generators import (
     DIM_BINDER,
     DIM_SPLITTER,
@@ -400,7 +400,7 @@ class _Reader:
         self.items = [
             Wires(w.kind, w.range, (end,)) for w in f.wires if w.kind != "link" for end in w.ends
         ]
-        if any(b.copy_scalar is not None for b in f.boxes) or diagram.divisors:
+        if diagram.divisors:
             raise ReadBackError("a scalar that the Lean file does not state")
         self.scalar = diagram.scalar.to_sympy()
 
@@ -642,10 +642,36 @@ class _Reader:
             return sp.Symbol(name, integer=True, nonnegative=True)
         return sp.Symbol(name, real=True)
 
-    def factor(self, text: str | None) -> None:
-        """``text`` is the scalar of the diagram, no text the scalar 1."""
-        found = sp.Integer(1) if text is None else _Real(self, None).value(_product(text))
+    def factor(self, given: str, args: str, text: str) -> None:
+        """``given`` is the scalar of the diagram, left out when 1, times the product of each box
+        with a scalar, in order, read from the declarations of the file ``text``."""
+        rates = re.findall(rf"\((Q\d+) {re.escape(args)} \(by gd\)\) \* ", given)
+        tail = "".join(f"({q} {args} (by gd)) * " for q in rates)
+        if not given.endswith(tail):
+            raise ReadBackError("the scalar of the main theorem")
+        plain = given[: len(given) - len(tail)].removesuffix(" * ")
+        found = _Real(self, None).value(_product(plain)) if plain else sp.Integer(1)
         self.equal(found, self.scalar, "scalar")
+        boxes = [b for b in self.f.boxes if b.copy_scalar is not None]
+        for name, box in self.pairs(rates, boxes):
+            self.rate(name, box, text)
+
+    def rate(self, name: str, box: Box, text: str) -> None:
+        """The product ``name`` is over the range of ``box`` and of its scalar."""
+        form = (
+            rf"^@\[reducible\] noncomputable def {name} (.*?) : ℂ :=\n"
+            r"  GFam\.rate \(fun p => (.*)\)\n"
+            rf"    \(.*\)\n    \(fun p => match p with \| (.*?) => (.*) \| _ => 1\)$"
+        )
+        found = re.findall(form, re.sub(r"\n +rintro p ", " rintro p ", text), re.MULTILINE)
+        if len(found) != 1 or text.count(f"def {name} ") != 1 or found[0][0] != self.fields.head:
+            raise ReadBackError("the scalar of a box in the Lean file")
+        _, inside, at, value = found[0]
+        label, terms = self.range(_parsed(inside), "p", box.range)
+        self.label(label, 0, box.range.vars, box.range.guard, terms)
+        real = _Real(self, (self.pattern(_parsed(at), 0, box.range), box.range.guard))
+        assert box.copy_scalar is not None
+        self.equal(real.value(_parsed(value)), box.copy_scalar.to_sympy(), "scalar on a box")
 
     def check(self) -> None:
         self.sets()
@@ -868,8 +894,8 @@ def _compare(
     _meanings(pair, {named.get(n, "") for n in lists.group(2).split()}, False)
     args = " ".join(names)
     m = re.fullmatch(
-        rf"(?:(.+) \* )?\((\w+) {re.escape(args)} \(by gd\)\)\.ev σ = "
-        rf"(?:(.+) \* )?\((\w+) {re.escape(args)} \(by gd\)\)\.ev σ",
+        rf"((?:.+ \* )?)\((\w+) {re.escape(args)} \(by gd\)\)\.ev σ = "
+        rf"((?:.+ \* )?)\((\w+) {re.escape(args)} \(by gd\)\)\.ev σ",
         claim,
     )
     if m is None:
@@ -883,7 +909,7 @@ def _compare(
         for one, other in ((stated, reader.assumed), (reader.assumed, stated)):
             if one != other and satisfiable(one, negated(other)):
                 reader.fail("condition on the counts and dimensions")
-        reader.factor(factor)
+        reader.factor(factor, args, text)
         reader.check()
     left, right = (d.family for d in pair)
     assert left is not None and right is not None

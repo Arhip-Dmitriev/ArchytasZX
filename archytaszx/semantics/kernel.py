@@ -99,6 +99,7 @@ from archytaszx.diagram.generators import MIXED_ONLY
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
 from archytaszx.diagram.links import LinkError, Range
 from archytaszx.diagram.ranges import (
+    FALSE,
     Cond,
     RangeError,
     Term,
@@ -712,18 +713,26 @@ def relabel(a: Diagram, b: Diagram) -> Theorem:
 
 
 def unscaled(d: Diagram) -> Diagram:
-    """A diagram with general boxes with the scalar 1."""
+    """A diagram with general boxes with the scalar 1 and no scalars on its boxes."""
     if d.family is None or d.divisors:
         raise KernelError("scaled: no general boxes, or a scalar with a divisor")
-    return GeneralDiagram(d.family, Scalar.one(), d.parameters)
+    boxes = tuple(replace(b, copy_scalar=None) for b in d.family.boxes)
+    return GeneralDiagram(replace(d.family, boxes=boxes), Scalar.one(), d.parameters)
 
 
 @_trace.traced("kernel.scaled")
 def scaled(t: Theorem, a: Diagram, b: Diagram) -> Theorem:
-    """``a = b`` when both have one scalar and ``t`` joins them without it."""
-    if repr(a.scalar) != repr(b.scalar) or a.parameters or b.parameters:
-        raise KernelError("scaled: different scalars, or a parameter with a value")
+    """``a = b`` when both have one total scalar
+    (:func:`~archytaszx.semantics.box_scalars.match_scalars`) and ``t`` joins them without it."""
+    from archytaszx.semantics.box_scalars import ScalarMatchError, match_scalars
+
+    if a.parameters or b.parameters:
+        raise KernelError("scaled: a parameter with a value")
     _expects("scaled", t, unscaled(a), unscaled(b))
+    try:
+        match_scalars(a, b)
+    except ScalarMatchError as exc:
+        raise KernelError(f"scaled: {exc}") from exc
     return Theorem(_TOKEN, a, b, Inference("scaled", (t,)))
 
 
@@ -757,6 +766,39 @@ def uncovered(d: Diagram) -> str | None:
     if any(node.generator_type.name in MIXED_ONLY for _, node in d.family.nodes):
         return "a discard"
     return None
+
+
+def channel_pairs(a: Diagram, b: Diagram) -> tuple[Pair, Pair | None]:
+    """The doubled sides of a pair with a discard, and the sides at the counts at which neither
+    has one, None when there are none."""
+    from archytaszx.diagram.family_double import doubled, without_discard
+    from archytaszx.diagram.mixed import is_pure
+
+    with _moving("channels"):
+        family_moves.aligned(a, b)
+        if is_pure(a) and is_pure(b):
+            raise KernelError("channels: no side has a discard")
+        two = doubled(a), doubled(b)
+        cond = without_discard(a, b)
+        if cond == FALSE:
+            return two, None
+        bare = tuple(family_moves.tidy(family_parts.with_condition(d, cond)) for d in (a, b))
+        if not all(map(is_pure, bare)):
+            raise KernelError("channels: a discard at counts at which there should be none")
+        return two, (bare[0], bare[1])
+
+
+@_trace.traced("kernel.channels")
+def channels(t: Theorem, bare: Theorem | None, a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` as channels when ``t`` joins the doubled sides, and as diagrams by ``bare`` at the
+    counts at which neither has a discard (:func:`channel_pairs`)."""
+    two, one = channel_pairs(a, b)
+    _expects("channels", t, *two)
+    if (one is None) != (bare is None):
+        raise KernelError("channels: the counts without a discard need an equation of their own")
+    if one is not None and bare is not None:
+        _expects("channels", bare, *one)
+    return Theorem(_TOKEN, a, b, Inference("channels", (t,) if bare is None else (t, bare)))
 
 
 def _valid(*sides: Diagram) -> None:
@@ -2392,7 +2434,7 @@ def _source_of(proof: object, describe: Callable[[Diagram], str] | None) -> str:
     if isinstance(proof, RestrictedProof) and isinstance(proof.proof, Symbolic):
         return restricted_symbolic(proof, describe).source
     theorem = check(proof)
-    if not _states(theorem.lhs, theorem.rhs):
+    if not _states(theorem.lhs, theorem.rhs) and theorem.lhs.family is None:
         try:
             return symbolic(double(theorem.lhs), double(theorem.rhs), describe=describe).source
         except KernelError:
