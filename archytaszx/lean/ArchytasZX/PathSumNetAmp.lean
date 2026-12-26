@@ -389,6 +389,51 @@ theorem NetPSDA.eval_eq {E : Env} {N : Net} {M : ℕ} {A : ℕ → ℂ} {own : O
   rw [bsum_append]
   rfl
 
+/-- A node's fragment with no atoms. -/
+def noAtoms (p : Node × Frag) : Node × Frag × Atoms := (p.1, p.2, [])
+
+/-- A network without atoms as one with atoms. -/
+theorem NetPSD.noAtoms {E : Env} {N : Net} {M : ℕ} {own : Own} {labs : List ℕ}
+    {dig : ℕ → List ℕ} {ps : List (Node × Frag)} (A : ℕ → ℂ) (h : NetPSD E N M own labs dig ps) :
+    NetPSDA E N M A own labs dig (ps.map PSem.noAtoms) where
+  ownok := h.ownok
+  nodes := by rw [h.nodes, List.map_map]; rfl
+  node := by
+    intro p hp σ hσ
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
+    exact fvalA_of M A q.2 [] _ (by simp [avars])
+      (atoms_nil A M _ _ (h.node q hq σ hσ))
+  disj := by
+    refine List.pairwise_map.2 (List.pairwise_map.2 ?_)
+    refine (List.pairwise_map.1 h.disj).imp fun hab => ?_
+    exact ⟨⟨hab.1, fun y _ hy => by simp [PSem.noAtoms, avars] at hy⟩,
+      ⟨hab.2, fun y _ hy => by simp [PSem.noAtoms, avars] at hy⟩⟩
+  dims := h.dims
+  cover := h.cover
+  sub := h.sub
+
+theorem val_lift (M : ℕ) (c : ℂ) (A : ℕ → ℂ) (s : Data) (σ : ℕ → ZMod 2) :
+    val M c s σ = valA M c A ⟨s, [], []⟩ σ := by
+  simp [valA, bsum, aval_nil]
+
+/-- The sum of a network without atoms as its sum with atoms. -/
+theorem valA_noAtoms (M : ℕ) (A : ℕ → ℂ) (dig : ℕ → List ℕ) (N : Net) (ps : List (Node × Frag))
+    (σ : ℕ → ZMod 2) :
+    valA M (joinAll ((ps.map noAtoms).map (·.2.1))).c A
+        (netDataA dig N ((ps.map noAtoms).map (·.2.1)) ((ps.map noAtoms).map (·.2.2))) σ =
+      val M (joinAll (ps.map Prod.snd)).c (netDataD dig N (ps.map Prod.snd)) σ := by
+  have h1 : (ps.map noAtoms).map (·.2.1) = ps.map Prod.snd := by rw [List.map_map]; rfl
+  have h2 : ((ps.map noAtoms).map (·.2.2)).flatten = [] := by
+    rw [List.flatten_eq_nil_iff]
+    intro l hl
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hl
+    obtain ⟨r, _, rfl⟩ := List.mem_map.1 hq
+    rfl
+  unfold netDataA valA
+  rw [h1, h2]
+  simp only [aval_nil, one_mul]
+  rfl
+
 /-- `equal_psd2` with atoms. -/
 theorem equal_psda2 {E : Env} {N₁ N₂ : Net} {M : ℕ} {A : ℕ → ℂ} {own₁ own₂ : Own}
     {labs₁ labs₂ : List ℕ} {dig₁ dig₂ : ℕ → List ℕ} {ps₁ ps₂ : List (Node × Frag × Atoms)}

@@ -23,6 +23,7 @@ variables, then export_proof's steps. None enumerates a sum.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -1333,11 +1334,19 @@ BATCH_NEXT = 8
 """The fewest variables a later :func:`_batch` round sums together."""
 
 
-def _batch(raw: PathSum) -> tuple[list[tuple[list[int], list[tuple[int, int]]]], PathSum]:
+def _batch(
+    raw: PathSum, trace: Sequence[Step] | None = None
+) -> tuple[list[tuple[list[int], list[tuple[int, int]]]], PathSum]:
     """Rounds of variables summed together, each reading exactly ``[y z] + [y w]`` at half
     coefficients, with the renaming of each round as edges (variable, parent) from the root of
-    its class; and the path sum after them. No round when the first is below BATCH_MIN."""
+    its class; and the path sum after them. No round when the first is below BATCH_MIN. With
+    ``trace``, only the variables its leading [HH] steps sum, each class kept under the name the
+    steps keep."""
     from archytaszx.algebra.pathsum import f2_add
+
+    led = list(itertools.takewhile(lambda s: s.rule == "hh_pivot", trace or ()))
+    summed = {s.var for s in led}
+    gone_at = {s.pivot: i for i, s in enumerate(led)}
 
     rounds: list[tuple[list[int], list[tuple[int, int]]]] = []
     if raw.amps:
@@ -1361,7 +1370,7 @@ def _batch(raw: PathSum) -> tuple[list[tuple[list[int], list[tuple[int, int]]]],
         near: dict[int, list[int]] = {}
         for y in sorted(out.path):
             found = terms.get(y, [])
-            if y in held or y in ends or len(found) != 2:
+            if y in held or y in ends or len(found) != 2 or (trace is not None and y not in summed):
                 continue
             if any(len(mono) != 2 or c != Fraction(1, 2) for mono, c in found):
                 continue
@@ -1369,8 +1378,10 @@ def _batch(raw: PathSum) -> tuple[list[tuple[list[int], list[tuple[int, int]]]],
             a, b = find(z), find(w)
             if z in ys or w in ys or a == b or (a not in out.path and b not in out.path):
                 continue
-            if b not in out.path:
+            if b not in out.path or gone_at.get(b, len(led)) > gone_at.get(a, len(led)):
                 a, b = b, a
+            if trace is not None and b not in gone_at:
+                continue
             root[b] = a
             ys.append(y)
             ends |= {z, w}
@@ -3802,7 +3813,7 @@ def _table_rows(
             continue
         lhs, rhs = sp.expand(models[0] * value(a)), sp.expand(models[1] * value(b))
         try:
-            proof = sc.prove(lhs, rhs)
+            proof = halved_proof(sc, lhs, rhs, HALVES)
         except ScalarUnsupported as exc:
             raise PathSumUnsupported(f"no proof at a boundary value: {exc}") from exc
         lines += [
@@ -3841,11 +3852,13 @@ def net_amp_body(
     m_min: int = 1,
     shared: Any = None,
     prefer: Mapping[Any, int] | None = None,
+    listed: bool = False,
 ) -> tuple[NetBody, Any]:
     """The lines proving ``Equal E sL NL sR NR`` for two networks with amplitude atoms (see
     :func:`export_net`), the left side's nodes in ``prefer`` on those phase indices (see
     :func:`_net_side`), and the atoms' coefficients (a lean_amp.Coefs, ``shared`` when
-    given)."""
+    given); with ``listed``, a side of CONG_NODES nodes or more and no atoms through
+    :func:`_lifted`."""
     from archytaszx.semantics.lean_amp import (
         Coefs,
         afac_lines,
@@ -3866,13 +3879,22 @@ def net_amp_body(
     amp = Coefs(m) if shared is None else shared
     if amp.m != m:
         raise PathSumUnsupported(f"the shared coefficients are over zeta_{amp.m}, not zeta_{m}")
-    side_l, _ = _net_side(left, m, phases, 1 << 16, coefs, amp, tabs, prefer)
-    side_r, _ = _net_side(right, m, phases, 1 << 17, coefs, amp, tabs)
+    lift_l, lift_r = (
+        _lifted(tag, x, raw, m, phases, 1 << bit, amp) if listed else None
+        for tag, x, raw, bit in (("L", left, raw_l, 16), ("R", right, raw_r, 17))
+    )
+    side_l = (
+        lift_l.side if lift_l else _net_side(left, m, phases, 1 << 16, coefs, amp, tabs, prefer)[0]
+    )
+    side_r = lift_r.side if lift_r else _net_side(right, m, phases, 1 << 17, coefs, amp, tabs)[0]
     if [side_l.k_of[i] for i in range(side_l.boundary)] != [
         side_r.k_of[i] for i in range(side_r.boundary)
     ]:
         raise PathSumUnsupported("the boundary ports carry different dimensions")
-    run_l, run_r = _net_run(side_l, amp, True), _net_run(side_r, amp, True)
+    run_l = lift_l.run if lift_l else _net_run(side_l, amp, True)
+    run_r = lift_r.run if lift_r else _net_run(side_r, amp, True)
+    raw_l = lift_l.raw if lift_l else raw_l
+    raw_r = lift_r.raw if lift_r else raw_r
     plan: AmpPlan | None = None
     table: list[tuple[Tally, Tally]] = []
     saved = (run_l.snapshot(), run_r.snapshot(), len(amp.values))
@@ -3888,17 +3910,27 @@ def net_amp_body(
     fl_lines, f_l = afac_lines("L", run_l, sc)
     fr_lines, f_r = afac_lines("R", run_r, sc)
     s_l, s_r = sc.text(side_l.scalar), sc.text(side_r.scalar)
-    w_l, w_r = sp.Mul(*side_l.weights), sp.Mul(*side_r.weights)
+    w_l, w_r = (2**x.summed_at_once * sp.Mul(*x.weights) for x in (side_l, side_r))
     lhs = f_l * side_l.scalar * w_l * Inv(Rt(2)) ** side_l.sqrt2_inv * Om(m) ** k_l
     rhs = f_r * side_r.scalar * w_r * Inv(Rt(2)) ** side_r.sqrt2_inv * Om(m) ** k_r
     bnd = list(range(side_l.bnd_vars))
-    pins_l, t_l, rw_l = _start_amp("L", side_l, m)
-    pins_r, t_r, rw_r = _start_amp("R", side_r, m)
+    pins_l, t_l, rw_l = lift_l.start if lift_l else _start_amp("L", side_l, m)
+    pins_r, t_r, rw_r = lift_r.start if lift_r else _start_amp("R", side_r, m)
+    b_l, b_r = (
+        f"({2**x.summed_at_once} : ℂ) * " if x.summed_at_once else "" for x in (side_l, side_r)
+    )
     const_l = (
-        f"({sc.text(f_l)}) * (({s_l}) * ({_weights_text(side_l)}(rt 2)⁻¹ ^ {side_l.sqrt2_inv}))"
+        f"({sc.text(f_l)}) * "
+        f"(({s_l}) * ({b_l}{_weights_text(side_l)}(rt 2)⁻¹ ^ {side_l.sqrt2_inv}))"
     )
     const_r = (
-        f"({sc.text(f_r)}) * (({s_r}) * ({_weights_text(side_r)}(rt 2)⁻¹ ^ {side_r.sqrt2_inv}))"
+        f"({sc.text(f_r)}) * "
+        f"(({s_r}) * ({b_r}{_weights_text(side_r)}(rt 2)⁻¹ ^ {side_r.sqrt2_inv}))"
+    )
+    table_ph = _phase_table(phases, m) if lift_l or lift_r else None
+    off = table_ph[1] if table_ph else []
+    net_l, net_r = (
+        f"net{x}.noAtoms A" if y else f"net{x}" for x, y in (("L", lift_l), ("R", lift_r))
     )
     if plan is None:
         compared = _table_rows(table, m, amp, sc, (lhs, rhs), (const_l, const_r))
@@ -3926,9 +3958,10 @@ def net_amp_body(
             "    (by decide +kernel) (by decide +kernel)",
             "  first | (rw [facL, facR]; exact consts) | rw [facL, facR]",
         ]
+    firsts = [f"lift{x}" if y else f"c{x}" for x, y in (("L", lift_l), ("R", lift_r))]
     lines = [
-        *_anet_lines("L", side_l, m),
-        *_anet_lines("R", side_r, m),
+        *(_listed_lines("L", side_l, m, off) if lift_l else _anet_lines("L", side_l, m)),
+        *(_listed_lines("R", side_r, m, off) if lift_r else _anet_lines("R", side_r, m)),
         f"def stepsL : List AStep := [{', '.join(run_l.steps)}]",
         f"def stepsR : List AStep := [{', '.join(run_r.steps)}]",
         "",
@@ -3944,9 +3977,9 @@ def net_amp_body(
         *_chain_lines("aruns", m, t_l, t_r, (len(run_l.steps), len(run_r.steps))),
         "/-- The two networks are equal. -/",
         f"theorem {name} : Equal E ({s_l}) NL ({s_r}) NR := by",
-        "  apply equal_psda2 _ _ netL netR rfl",
+        f"  apply equal_psda2 _ _ ({net_l}) ({net_r}) rfl",
         "  intro σ",
-        "  rw [cL, cR, ← valA_smul, ← valA_smul,",
+        f"  rw [{', '.join(firsts)}, ← valA_smul, ← valA_smul,",
         *(f"    {step}," for step in (*rw_l, *rw_r)),
         "    aruns_eq (by norm_num) reqsL qreqsL arunsL_ok arunsL_eq,",
         "    aruns_eq (by norm_num) reqsR qreqsR arunsR_ok arunsR_eq,",
@@ -3954,7 +3987,66 @@ def net_amp_body(
         "",
     ]
     sides = ((left, side_l, 1 << 16), (right, side_r, 1 << 17))
-    return NetBody(lines, {**side_l.k_of, **side_r.k_of}, s_l, s_r, m, sides=sides), amp
+    body = NetBody(
+        lines,
+        {**side_l.k_of, **side_r.k_of},
+        s_l,
+        s_r,
+        m,
+        sides=sides,
+        table=table_ph,
+        large=table_ph is not None,
+    )
+    return body, amp
+
+
+@dataclass
+class _Lifted:
+    """A side without atoms summed as a plain path sum: the side, the sum its run starts from,
+    that run, and the start lines, state and rewrites in the place of :func:`_start_amp`'s."""
+
+    side: _NetSide
+    raw: PathSum
+    run: Any
+    start: tuple[list[str], str, list[str]]
+
+
+def _lifted(
+    tag: str,
+    diagram: Diagram,
+    raw: PathSum,
+    m: int,
+    phases: list[tuple[str, int]],
+    label0: int,
+    coefs: Any,
+) -> _Lifted | None:
+    """The side ``tag`` with its nodes listed, its pins in one table and its first [HH] steps in
+    rounds; None for one with atoms, under CONG_NODES nodes or with a node :class:`NS` lacks."""
+    from archytaszx.semantics.lean_amp import AmpRun
+
+    if raw.amps or len(diagram.nodes) < CONG_NODES:
+        return None
+    before = len(phases)
+    side, _ = _net_side(diagram, m, phases, label0, {}, share=True)
+    if not side.rows:
+        del phases[before:]
+        return None
+    side.batch, raw = _batch(raw, reduce(raw).trace)
+    lines, data, rewrites = _batched(tag, side, m, True)
+    run = AmpRun(coefs, sorted(raw.path), [], [])
+    order = [f".perm {run.cur}"] if run.cur else []
+    run.inner([*([] if side.batch else side.steps), ".norm", *order])
+    total = f"({2**side.summed_at_once} : ℂ) * " if side.batch else ""
+    lines += [
+        f"theorem lift{tag} (σ : ℕ → ZMod 2) :",
+        f"    valA {m} (joinAll ((ps{tag}.map noAtoms).map (·.2.1))).c A (netDataA dig{tag} N{tag}",
+        f"      ((ps{tag}.map noAtoms).map (·.2.1)) ((ps{tag}.map noAtoms).map (·.2.2))) σ =",
+        f"    valA {m} ({total}(rt 2)⁻¹ ^ {side.sqrt2_inv}) A ⟨{data}, [], []⟩ σ := by",
+        f"  rw [valA_noAtoms, {', '.join([f'c{tag}', *rewrites])}]",
+        f"  exact val_lift {m} _ A {data} σ",
+        "",
+    ]
+    return _Lifted(side, raw, run, (lines, f"(⟨{data}, [], []⟩ : AData)", []))
 
 
 NET_OPTIONS = [
@@ -4378,10 +4470,18 @@ def _export_quarter_net(left: Diagram, right: Diagram, name: str, diagrams: bool
 def _export_amp_net(left: Diagram, right: Diagram, name: str, diagrams: bool = False) -> str:
     """:func:`export_net` for networks whose path sums carry amplitude atoms
     (ArchytasZX/PathSumNetAmp.lean)."""
+    from archytaszx.semantics.lean_literals import table_defs
+
     phases: list[tuple[str, int]] = []
     coefs: dict[int, str] = {}
     tabs: dict[int, str] = {}
-    body, amp = net_amp_body(left, right, name, phases, coefs, tabs)
+    try:
+        body, amp = net_amp_body(left, right, name, phases, coefs, tabs, listed=True)
+    except PathSumUnsupported:
+        if max(len(left.nodes), len(right.nodes)) < CONG_NODES:
+            raise
+        phases, coefs, tabs = [], {}, {}
+        body, amp = net_amp_body(left, right, name, phases, coefs, tabs)
     ns = "ArchytasZX.PathSumNetProof"
     sc = _scalars()
     support = any("afinalS_perm" in ln for ln in body.lines)
@@ -4390,6 +4490,7 @@ def _export_amp_net(left: Diagram, right: Diagram, name: str, diagrams: bool = F
         "import ArchytasZX.PathSumNetAmp",
         *(["import ArchytasZX.PathSumSupport"] if support else []),
         *(["import ArchytasZX.PathSumTable"] if table else []),
+        *(LARGE_IMPORTS if body.large else []),
         "",
         "/-!",
         f"# Path-sum proof `{name}` over the networks with amplitude atoms",
@@ -4405,14 +4506,22 @@ def _export_amp_net(left: Diagram, right: Diagram, name: str, diagrams: bool = F
         "",
         *NET_OPTIONS,
         "",
+        *(["set_option Elab.async false", "set_option linter.all false", ""] if body.large else []),
         *amp.lean_def(sc),
-        *net_env(phases, body.labs, "2 ^ k", body.m, coefs, tabs),
+        *net_env(phases, body.labs, "2 ^ k", body.m, coefs, tabs, body.table),
         *body.lines,
-        *(diagram_lines(body, name) if diagrams else []),
+        *(diagram_lines(body, name, reads=body.large) if diagrams else []),
         f"end {ns}",
         "",
     ]
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    return table_defs(text) if body.large else text
+
+
+LARGE_IMPORTS = [
+    f"import ArchytasZX.{x}" for x in ("PathSumNodes", "Lit", "BridgeRead", "PathSumPinBlocks")
+]
+"""The imports of a proof with a side from :func:`_lifted`."""
 
 
 def _qpoly(q: ModPoly) -> str:

@@ -22,7 +22,7 @@ from fractions import Fraction
 
 import pytest
 
-from archytaszx.algebra.pathsum import Cyclo, PathSum, PhasePoly
+from archytaszx.algebra.pathsum import Cyclo, PathSum, PhasePoly, reduce
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel, lean_sym
 from archytaszx.semantics import lean_net as L
@@ -176,3 +176,58 @@ def test_lean_refuses_a_wrong_table_in_blocks(
     source = _PINNED.format(root=root, rank=rank, path=path)
     ok, output = L.check(source, f"{tmp_path}/blocks.lean")
     assert ok == accepted, output
+
+
+def _lifted_source(monkeypatch: pytest.MonkeyPatch) -> str:
+    """The export of a chain of Hadamards against two weighted spiders that cancel."""
+    for name in ("BATCH_MIN", "BATCH_NEXT", "CONG_NODES"):
+        monkeypatch.setattr(P, name, 1 if name != "CONG_NODES" else 5)
+    monkeypatch.setattr(P, "PIN_TABLE", 0)
+    names = ["h0", "h1", "a", "b", "h2", "h3", "h4", "h5"]
+    chain = "; ".join(
+        f"{n} = F(literal 2)" if n[0] == "h" else f"{n} = Z(1 -> 1, literal 2)" for n in names
+    )
+    wires = "; ".join(f"wire {n}.out0 -- {k}.in0" for n, k in itertools.pairwise(names))
+    weights = "; ".join(f"{n} = Z(1 -> 1, literal 2) weight {{1: {w}}}" for n, w in WEIGHTS)
+    right = f"{weights}; wire a.out0 -- b.in0"
+    return P.export_net(parse_dsl(f"{chain}; {wires}"), parse_dsl(right), "lifted", diagrams=True)
+
+
+WEIGHTS = (("a", "3"), ("b", "1/3"))
+"""Two spiders' weights on |1>, whose product is 1."""
+
+
+def test_a_side_without_atoms_is_listed_against_one_with_atoms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _lifted_source(monkeypatch)
+    assert "theorem liftL" in source and "netL.noAtoms A" in source and "theorem cR" in source
+    assert "pins_chain pinsL rawL" in source and "theorem half0L_ok" in source
+    assert "def stepsL : List AStep" in source and "noncomputable def stepsL" not in source
+    assert kernel.diagram_level(source)
+
+
+@needs_lean
+def test_lean_checks_a_listed_side_against_one_with_atoms(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: object
+) -> None:
+    source = _lifted_source(monkeypatch)
+    ok, output = L.check(source, f"{tmp_path}/lifted.lean")
+    assert ok, output
+
+
+def test_the_rounds_along_a_trace_end_in_the_same_sum(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(P, "BATCH_MIN", 1)
+    monkeypatch.setattr(P, "BATCH_NEXT", 1)
+    raw = PathSum((0, 9), set(), PhasePoly(), Cyclo.rational(1))
+    raw.path = set(range(1, 9))
+    for y in range(1, 9, 2):
+        for v in (y - 1, y + 1):
+            raw.phase.add(frozenset({y, v}), Fraction(1, 2))
+    raw.phase.add(frozenset({8, 9}), Fraction(1, 8))
+    red = reduce(raw)
+    rounds, out = P._batch(raw, red.trace)
+    end = reduce(out)
+    summed = {y for ys, _edges in rounds for y in ys}
+    assert summed and summed <= {s.var for s in red.trace if s.rule == "hh_pivot"}
+    assert end.path == red.path and end.phase.terms == red.phase.terms

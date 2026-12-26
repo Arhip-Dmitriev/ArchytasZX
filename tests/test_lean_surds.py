@@ -155,7 +155,7 @@ def test_long_weights_export_without_axioms(name: str, n: int, tmp_path: Path) -
     source = _export(name, n, tmp_path / "x.lean")
     assert kernel._OPAQUE_AXIOM.search(source) is None
     assert kernel.diagram_level(source)
-    assert "pinsA pinsL" in source
+    assert "theorem liftL" in source and "pinsB_sound" in source
 
 
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
