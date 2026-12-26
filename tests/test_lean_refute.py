@@ -967,3 +967,12 @@ def test_a_difference_is_named_at_the_index_where_it_is() -> None:
     right = parse_diagram("a = Z(1 -> 1, literal 3) phase {2: 1/2}")
     assert differ_at(left, right, (2, 2)) == (2, 2)
     assert differ_at(left, right, (1, 1)) == (2, 2)
+
+
+@pytest.mark.slow
+def test_a_sign_in_the_count_modulo_34_is_refuted_at_33_pairs() -> None:
+    decision = decide_equal(parse_dsl(BELL_REGISTER_ALTERED), parse_dsl(BELL_REGISTER))
+    assert decision.verdict is EqualityVerdict.UNEQUAL
+    assert dict(decision.counterexample or {}) == {"d": 1, "n": 33}
+    assert decision.refutation is not None
+    assert "the families instantiated at n = 33" in decision.refutation

@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import math
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from fractions import Fraction
 from typing import Any
 
@@ -42,6 +43,17 @@ NUMERIC_FLOOR = 10**-25
 
 class RecheckFailed(NetUnsupported):
     """A refutation's evidence did not hold when rechecked."""
+
+
+WITNESS: ContextVar[list[tuple[int, ...]] | None] = ContextVar("witness", default=None)
+"""Takes the boundary values of each refutation that passes its recheck, one per slot."""
+
+
+def _record(found: Any, sigma: Mapping[int, int] | None) -> None:
+    """Appends the boundary values ``sigma`` of the refuter ``found`` to :data:`WITNESS`."""
+    taken = WITNESS.get()
+    if taken is not None and sigma is not None:
+        taken.append(found.slot_values(sigma))
 
 
 def _order_ok(p: int, w: int, m: int) -> bool:
@@ -178,6 +190,7 @@ def checked_residue(
     why = recheck_residue(left, right, point, describe, found)
     if why is not None:
         raise RecheckFailed(f"residue recheck failed: {why}")
+    _record(found, getattr(found, "sigma", None))
     return source
 
 
@@ -243,6 +256,7 @@ def checked_numeric(
     why = recheck_numeric(left, right, point, describe, found)
     if why is not None:
         raise RecheckFailed(f"numeric recheck failed: {why}")
+    _record(found, found.evidence[0])
     return source
 
 

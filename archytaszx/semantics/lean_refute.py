@@ -31,6 +31,7 @@ import itertools
 import math
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from fractions import Fraction
 from typing import Any, cast
 
@@ -72,6 +73,9 @@ from archytaszx.semantics.lean_subst import (
 K = "(by decide +kernel)"
 PERM = f"(perm_of_permB _ _ {K})"
 MAX_ASSIGNMENTS = 4096
+ONLY_POINT: ContextVar[bool] = ContextVar("only_point", default=False)
+"""Whether a refutation is built at the given point alone."""
+
 MAX_POINTS = 16
 BRUTE_LIMIT = 256
 MAX_TERMS = 200_000
@@ -270,8 +274,9 @@ def export_refutation(
     first: NetUnsupported | None = None
     failed: NetUnsupported | None = None
     candidates = [dict(point)]
-    with contextlib.suppress(Exception):
-        candidates += _by_size(sample_grid(left, right))[:MAX_POINTS]
+    if not ONLY_POINT.get():
+        with contextlib.suppress(Exception):
+            candidates += _by_size(sample_grid(left, right))[:MAX_POINTS]
     seen: list[dict[str, object]] = []
     for candidate in candidates:
         if candidate not in seen:
@@ -716,7 +721,7 @@ def _instantiated_refutation(
     mults = sorted(free_mult_symbols(left) | free_mult_symbols(right))
     first: NetUnsupported | None = None
     ready: list[tuple[dict[str, object], list[Diagram], dict[str, object]]] = []
-    grid = _by_size(sample_grid(left, right))[:MAX_POINTS]
+    grid = [] if ONLY_POINT.get() else _by_size(sample_grid(left, right))[:MAX_POINTS]
     cands: list[dict[str, Any]] = [dict(point), *grid]
     for cand in cands:
         if any(m not in cand for m in mults) or any(cand == c for c, _p, _r in ready):

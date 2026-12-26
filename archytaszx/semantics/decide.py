@@ -1932,10 +1932,42 @@ def _decide_rewritten(
             decision = decide_restricted(
                 left, right, restriction, family_first=family_first, **options
             )
-            return _certify(decision, left, right, describe, prove_equal) if certify else decision
+            return (
+                _finished(decision, left, right, describe, prove_equal, options)
+                if certify
+                else decision
+            )
     decision = _decide(left, right, floors=None, **options)  # type: ignore[arg-type]
     decision = _settle_sizes(decision, left, right, None, options)
-    return _certify(decision, left, right, describe, prove_equal) if certify else decision
+    if not certify:
+        return decision
+    return _finished(decision, left, right, describe, prove_equal, options)
+
+
+def _finished(
+    decision: Decision,
+    left: Diagram,
+    right: Diagram,
+    describe: Callable[[Diagram], str] | None,
+    prove_equal: bool,
+    options: Mapping[str, object],
+) -> Decision:
+    """``decision`` certified, or when undecided the UNEQUAL one at a size read from its terms
+    (:func:`~archytaszx.semantics.constructed.refuted`)."""
+    from archytaszx.semantics.constructed import refuted
+
+    if (
+        decision.verdict is EqualityVerdict.UNKNOWN
+        and not _NESTED.get()
+        and options.get("use_symbolic")
+        and options.get("samples") is None
+        and not options.get("mixed")
+    ):
+        with _trace.span("decide.constructed_size"):
+            found = refuted(left, right, decision, describe)
+        if found is not None:
+            return found
+    return _certify(decision, left, right, describe, prove_equal)
 
 
 def _settle_sizes(
