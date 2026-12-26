@@ -3234,11 +3234,18 @@ def _lean(
         ]
         tail = f"end {OPAQUE_NS}"
     else:
-        header = [
-            "/-",
+        composed = [
             "  ArchytasZX proof export. Each axiom states one rewrite-rule instance, isomorphism,",
             "  algebraic meet, symbolic contraction, instantiation, peeling or context plug the",
             "  ArchytasZX kernel checked; Lean checks how they compose.",
+        ]
+        alone = [
+            "  ArchytasZX proof export. Lean proves nothing here: the claim rests on the one axiom",
+            "  below, a step only the ArchytasZX kernel checked.",
+        ]
+        header = [
+            "/-",
+            *(alone if proves_nothing("\n".join(out.decls)) else composed),
             *notes,
             "-/",
             "",
@@ -3384,6 +3391,19 @@ def _induction_rung_run(x: Diagram, y: Diagram) -> Theorem | None:
 
 OPAQUE_NS = "ArchytasZX.Opaque"
 """The namespace of the opaque diagrams in an export that imports the Lean library."""
+
+_STEP_AXIOM = re.compile(r"^axiom (?!Diagram\b|d\d+\b)", re.MULTILINE)
+_STEP_THEOREM = re.compile(r"^theorem (?:step|C)\d", re.MULTILINE)
+
+
+def proves_nothing(source: str) -> bool:
+    """Whether a Lean export has one step, declared as an axiom."""
+    return (
+        len(_STEP_AXIOM.findall(source)) == 1
+        and _STEP_THEOREM.search(source) is None
+        and f"namespace {OPAQUE_NS}" not in source
+    )
+
 
 _FINAL_DECL = re.compile(r"^(?:private\s+)?(?:theorem|lemma)\s+[^\s(:{\[]+", re.MULTILINE)
 

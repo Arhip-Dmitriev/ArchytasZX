@@ -836,3 +836,17 @@ def test_lean_refuses_unsupported_scalars(monkeypatch: pytest.MonkeyPatch) -> No
         K.lean(sym, "foo")
     with pytest.raises(K.KernelError, match="probe"):
         K.lean(K.Refutation(small, small, {}), "foo")
+
+
+@pytest.mark.parametrize(
+    ("source", "alone"),
+    [
+        ("axiom Diagram : Type\naxiom d0 : Diagram\naxiom periodic1 : d0 = d0\n", True),
+        ("axiom Diagram : Type\naxiom ax1 : True\naxiom ax2 : True\n", False),
+        ("axiom unproved_x1 : True\ntheorem step2 : True := by trivial\n", False),
+        ("axiom unproved_x1 : True\ntheorem main : True := unproved_x1\n", True),
+        ("theorem main : True := trivial\n", False),
+    ],
+)
+def test_an_export_of_one_axiom_proves_nothing(source: str, alone: bool) -> None:
+    assert K.proves_nothing("\n" + source) is alone

@@ -1450,6 +1450,9 @@ def _refutation(
     return kernel.Refutation(left, right, dict(point or {}), source, pinned)
 
 
+NOTHING = "opaque diagrams, the whole claim an axiom: Lean proves nothing"
+"""What an opaque export of one axiom proves."""
+
 _ASSUMED = re.compile(r"lean: (.*(?:an axiom|unproved step).*)")
 
 LEAN_SAYS = "; certificate lean says which steps Lean proves"
@@ -2355,7 +2358,11 @@ def _axioms_how(source: str) -> str:
         proved = _count(source.count("\naxiom net"), "symbolic contraction")
         return f"opaque diagrams, every step an axiom but {proved} proved over networks"
     if "import ArchytasZX" not in source:
+        if kernel.proves_nothing(source):
+            return NOTHING
         return "opaque diagrams, every step an axiom"
+    if kernel.proves_nothing(source):
+        return "tensor-network semantics, the one step an axiom: Lean proves nothing"
     unproved = source.count("\naxiom ")
     return f"tensor-network semantics, {unproved} unproved step(s)"
 

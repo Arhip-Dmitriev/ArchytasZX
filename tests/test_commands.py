@@ -33,6 +33,7 @@ from archytaszx.repl.commands import (
     COMMANDS,
     HELP,
     LEAN_SAYS,
+    NOTHING,
     CommandDomainError,
     CommandError,
     CommandGrammarError,
@@ -1000,7 +1001,7 @@ class TestDecisionProofs:
             t for t in texts(ok(s, f"decide against @r{clause}")) if t.startswith("proof: ")
         )
         export = texts(ok(s, "certificate lean notexts"))
-        assert any(t == "lean: opaque diagrams, every step an axiom" for t in export) != proved
+        assert any(t == "lean: " + NOTHING for t in export) != proved
         assert ("Lean: " in proof) != proved
 
     def test_the_proof_line_of_a_family_points_to_the_export(self) -> None:

@@ -4173,6 +4173,8 @@ class _Export:
             notes.append(f"  {self.sym.name(sym, 'ℂ')} stands for the scalar {expr}")
         if self.unproved:
             notes.append("  unproved steps: " + ", ".join(self.unproved))
+            if len(self.unproved) == 1 and not any("theorem step" in d for d in self.decls):
+                notes.append("  Lean proves nothing here: the claim rests on that one step")
         if self.scalar_gap:
             notes.append(f"  the diagrams' own scalars are not compared: {self.scalar_gap}")
         header = [
