@@ -11,13 +11,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Ideal membership with cofactors in lean_scalar._lift."""
+"""Ideal membership with cofactors in lean_scalar._lift, and exports of scalars written in two
+ways."""
 
 from __future__ import annotations
 
+import pytest
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
-from archytaszx.semantics.lean_scalar import _lift
+from archytaszx.repl.commands import Session, run
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics.lean_scalar import MOST_PRIME, Om, Scalars, ScalarUnsupported, _lift
 
 
 def _cyclic(n: int) -> tuple[list[sp.Symbol], list[sp.Expr]]:
@@ -48,3 +52,31 @@ def test_cyclic4_non_member_is_refused() -> None:
     xs, rels = _cyclic(4)
     assert _lift(xs[0], rels, xs) is None
     assert _lift(sp.Integer(1), rels, xs) is None
+
+
+def _export(left: str, right: str) -> str:
+    session = Session()
+    session.names["lhs"], session.names["rhs"] = parse_dsl(left), parse_dsl(right)
+    assert run(session, "load @lhs").ok
+    assert run(session, "decide against @rhs").ok
+    return "\n".join(b.text for b in run(session, "certificate lean notexts").blocks)
+
+
+def test_one_diagram_with_two_fractions_rewrites_the_scalar_only() -> None:
+    spider = "dim d = 3\na = Z(1 -> 1, d)\nscalar "
+    source = _export(spider + "1/(1+sqrt(2))", spider + "sqrt(2)-1")
+    assert "theorem main_diagrams" in source
+    assert source.rstrip().endswith("  rw [hc]\n\nend ArchytasZX.Export")
+    pair = "dim d = 3\na = Z(1 -> 1, d)\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nscalar "
+    assert "  rw [e, hc]" in _export(pair + "1/(1+sqrt(2))", spider + "sqrt(2)-1")
+
+
+def test_a_root_of_large_prime_order_is_proved_by_ring_or_refused() -> None:
+    order = 1_000_000_007
+    scalar = f"\nscalar exp(pi*I/{order})"
+    spider = "dim d = 3\na = Z(1 -> 1, d)"
+    two = spider + "\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0"
+    assert "theorem main_diagrams" in _export(two + scalar, spider + scalar)
+    root = Om(sp.Integer(order))
+    with pytest.raises(ScalarUnsupported, match=f"prime factor above {MOST_PRIME}"):
+        Scalars(str, lambda s: (str(s), "ℝ"), str).prove(root**2, root)

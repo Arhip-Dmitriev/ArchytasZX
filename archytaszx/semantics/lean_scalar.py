@@ -130,6 +130,10 @@ def _closed_root(expr: sp.Expr) -> sp.Expr | None:
     return Rt(sp.Integer(p * q)) / (q if expr.args[1] > 0 else p)
 
 
+MOST_PRIME = 100_000
+"""The largest prime factor of the order of a root of unity whose sum of powers is written out."""
+
+
 class Range:
     """While open, ``sc`` proves values nonzero for ``0 < k < dim``, or at ``k = at`` in place of
     a variable ``k``."""
@@ -736,7 +740,9 @@ class Scalars:
                 return sym(expr)
             raise ScalarUnsupported(f"no polynomial model for {expr}")
 
-        diff = poly(lhs) - poly(rhs)
+        diff = sp.expand(poly(lhs) - poly(rhs))
+        if diff == 0:
+            return "by ring"
         seen: set[sp.Expr] = set()
         queue = list(atoms)
         while queue:
@@ -772,6 +778,10 @@ class Scalars:
                 if not m.is_Integer:
                     raise ScalarUnsupported("a root of unity of symbolic order")
                 order = int(m)
+                if max(sp.primefactors(order), default=1) > MOST_PRIME:
+                    raise ScalarUnsupported(
+                        f"a root of unity of order {order}, with a prime factor above {MOST_PRIME}"
+                    )
                 relations.append((s**order - 1, f"(om_pow_self {order} (by norm_num))"))
                 for prime in sp.primefactors(order):
                     step = order // prime
@@ -867,10 +877,8 @@ class Scalars:
             relations += self._power_relations(atoms, sym)
         gens = list(atoms.values())
         if not gens or not relations:
-            if sp.expand(diff) == 0:
-                return "by ring"
             raise ScalarUnsupported(f"{lhs} = {rhs} does not hold")
-        quotients = _lift(sp.expand(diff), [r for r, _ in relations], gens)
+        quotients = _lift(diff, [r for r, _ in relations], gens)
         if quotients is None:
             raise ScalarUnsupported(f"{lhs} = {rhs} is not implied by the relations")
         back = {s: a for a, s in atoms.items()}
