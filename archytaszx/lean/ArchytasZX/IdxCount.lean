@@ -241,20 +241,36 @@ theorem legDim_all {e : IEnd} {x : INode} (hx : X.nodes[e.node]? = some x) {a : 
   simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk, Option.getD_some]
   exact ha _ (List.getElem_mem hk)
 
-/-- The value of copy `j`, `z` past the copies. -/
-def cp {n : ℕ} {P : Type} (z : P) (a : Fin n → P) (j : ℕ) : P := if h : j < n then a ⟨j, h⟩ else z
+/-- Two diagrams with equal entries at every slot digits below the dimensions. -/
+theorem idx_dequal {Y : IDiagram} {m : ℕ} {s t : ℂ} (h : X.Good n) (h' : Y.Good m)
+    (hd : (X.slots n).map (X.legDim n) = (Y.slots m).map (Y.legDim m))
+    (e : ∀ σ : ℕ → ℕ, (∀ i (hi : i < (X.slots n).length), σ i < E.dimv (X.legDim n (X.slots n)[i])) →
+      s * (X.expand n).eval E σ = t * (Y.expand m).eval E σ) :
+    DEqual E s (X.expand n) t (Y.expand m) := by
+  have hb : ∀ {Z : IDiagram} {k : ℕ}, Z.Good k → (Z.expand k).bdims = (Z.slots k).map (Z.legDim k) :=
+    fun {Z k} g => by
+      unfold Diagram.bdims
+      rw [bnd_eq, List.map_map]
+      exact List.map_congr_left fun e he => portDim_eq g ((g.legs e).1 (List.mem_append_left _ he))
+  refine ⟨by rw [hb h, hb h', hd], fun σ hσ => e σ fun i hi => ?_⟩
+  have := hσ i (by rw [bnd_eq]; simpa using hi)
+  rw [hb h] at this
+  simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi] using this
 
-theorem cp_lt {n : ℕ} {P : Type} (z : P) (a : Fin n → P) (j : Fin n) : cp z a j = a j := by
-  simp [cp]
+/-- The value of copy `j`, `z` past the copies. -/
+def ofCopy {n : ℕ} {P : Type} (z : P) (a : Fin n → P) (j : ℕ) : P := if h : j < n then a ⟨j, h⟩ else z
+
+theorem ofCopy_lt {n : ℕ} {P : Type} (z : P) (a : Fin n → P) (j : Fin n) : ofCopy z a j = a j := by
+  simp [ofCopy]
 
 /-- A sum over one value per copy of a product over the copies. -/
 theorem sum_copies {P : Type} [DecidableEq P] (n : ℕ) (z : P) (B : Finset P) (g : ℕ → P → ℂ) :
-    ∑ a ∈ Fintype.piFinset (fun _ : Fin n => B), ∏ j ∈ Finset.range n, g j (cp z a j) =
+    ∑ a ∈ Fintype.piFinset (fun _ : Fin n => B), ∏ j ∈ Finset.range n, g j (ofCopy z a j) =
       ∏ j ∈ Finset.range n, ∑ b ∈ B, g j b := by
   rw [Finset.prod_range, Finset.prod_univ_sum]
   refine Finset.sum_congr rfl fun a _ => ?_
   rw [Finset.prod_range]
-  exact Finset.prod_congr rfl fun j _ => by rw [cp_lt]
+  exact Finset.prod_congr rfl fun j _ => by rw [ofCopy_lt]
 
 end IDiagram
 
