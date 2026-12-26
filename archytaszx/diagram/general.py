@@ -479,7 +479,11 @@ class GeneralDiagram(Diagram):
         substitution takes for the others."""
         named = (*self._family.counts, *self._family.dims)
         numbers = {n: v for n, v in mapping.items() if n in named and isinstance(v, int)}
-        rest = {n: v for n, v in mapping.items() if n not in numbers}
+        bound = self._family.indices
+        rest = {n: v for n, v in mapping.items() if n not in numbers and n not in bound}
+        caught = {str(s) for v in rest.values() for s in getattr(v, "free_symbols", ())} & bound
+        if caught:
+            raise GeneralBoxError(f"a value reads {sorted(caught)}, the name of an index here")
         wrong = sorted(n for n in rest if n in self._family.open)
         if wrong:
             raise GeneralBoxError(f"the ranges of a general box take numbers for {wrong}")

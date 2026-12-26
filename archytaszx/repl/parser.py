@@ -2426,6 +2426,8 @@ def parse_dsl(source: str) -> Diagram:
     def read(reserved: str) -> _Dsl:
         dsl = reader(_Abstraction(f"{source} {reserved}", pre.reuse), pre.mults, pre.default_dim)
         dsl.names = pre.names
+        if isinstance(dsl, GeneralDsl):
+            dsl.source = source
         with _trace.span("input.parse.statements"):
             for text in statements:
                 dsl.statement(text)

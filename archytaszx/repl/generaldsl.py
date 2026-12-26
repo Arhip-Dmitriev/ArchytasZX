@@ -158,13 +158,14 @@ class _Repeat:
 
 @dataclass
 class GeneralDsl(_Dsl):
-    """One parse of a general program."""
+    """One parse of the general program ``source``."""
 
     repeats: dict[str, _Repeat] = field(default_factory=dict)
     links: list[str] = field(default_factory=list)
     slots: list[tuple[str, str]] = field(default_factory=list)
     stated: list[str] = field(default_factory=list)
     readings: dict[str, Reading] = field(default_factory=dict)
+    source: str = ""
 
     def statement(self, text: str) -> None:
         keyword, rest = _keyword(text)
@@ -244,7 +245,6 @@ class GeneralDsl(_Dsl):
         """The boxes in declaration order, each parent before its children."""
         known = (*self.counts(), *sorted(self.dims()))
         places = {name: i for i, name in enumerate(self.repeats)}
-        text = " ".join(r.ranges for r in self.repeats.values())
         out: list[Box] = []
         for name, box in self.repeats.items():
             parent = None
@@ -258,7 +258,7 @@ class GeneralDsl(_Dsl):
             above = Range() if parent is None else out[parent].range
             ranges = box.ranges
             if box.counted:
-                index = box.index or self._fresh(text, {*known, *above.names})
+                index = box.index or self._fresh({*known, *above.names})
                 ranges = f"{index} < {self._counted(ranges)}"
             elif box.index is not None:
                 raise ParseGrammarError(f"'index {box.index}': the ranges name the indices")
@@ -271,9 +271,9 @@ class GeneralDsl(_Dsl):
             out.append(Box(name, rng, parent))
         return out
 
-    @staticmethod
-    def _fresh(text: str, taken: Collection[str]) -> str:
-        used = {*re.findall(r"\w+", text), *taken}
+    def _fresh(self, taken: Collection[str]) -> str:
+        """An index name that no word of the program is."""
+        used = {*re.findall(r"\w+", self.source), *taken}
         return next(n for n in ("j", *(f"j{i}" for i in range(1, len(used) + 2))) if n not in used)
 
     @staticmethod
@@ -388,7 +388,10 @@ class GeneralDsl(_Dsl):
                 reading = _digit_sum(inner, scope, known)
             name = next((n for n, r in self.readings.items() if r == reading), None)
             if name is None:
-                name = f"digits_{len(self.readings)}"
+                stem = "digits_"
+                while stem in self.source:
+                    stem += "_"
+                name = f"{stem}{len(self.readings)}"
                 self.readings[name] = reading
             out, pos = f"{out}{text[pos : match.start()]}{name}", stop + 1
         return out + text[pos:]
@@ -660,7 +663,7 @@ def general_text(diagram: GeneralDiagram) -> str:
     readings = {name: reading_text(r) for name, r in family.readings}
 
     def shown(text: str) -> str:
-        return re.sub(r"\bdigits_[0-9]+\b", lambda m: readings.get(m[0], m[0]), text)
+        return re.sub(r"\b\w+\b", lambda m: readings.get(m[0], m[0]), text)
 
     roles = {n: r for n, r in _symbols(diagram.carrier).items() if n not in family.indices}
     roles |= dict.fromkeys(family.dims, "dimension") | dict.fromkeys(family.counts, "multiplicity")

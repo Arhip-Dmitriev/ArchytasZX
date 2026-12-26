@@ -692,3 +692,32 @@ def test_plain_programs_stay_plain() -> None:
     old = "count n; v = Z(1 -> 1); repeat n as V: v; inputs v.in0; outputs v.out0"
     assert parse_dsl(old).family is None
     assert len(parse_dsl(old).bang_boxes) == 1
+
+
+def test_a_name_of_the_program_is_never_taken_for_an_index_or_a_digit() -> None:
+    layer = (
+        "count n\nv = Z(1 -> 1) phase{k: %s}\nrepeat w in 2^n as V: v\n"
+        "inputs v.in0[w]\noutputs v.out0[w]"
+    )
+    for name in ("digits_0", "digits__0", "digits_1"):
+        same = parse_dsl(layer % f"{name}*val(w)*k/d")
+        other = parse_dsl(layer % "val(w)*val(w)*k/d")
+        renamed = parse_dsl(layer % "x*val(w)*k/d")
+        assert isinstance(same, GeneralDiagram)
+        assert canonical_key(parse_dsl(general_text(same))) == canonical_key(same)
+        assert decide_equal(same, other, restrict="n = 2").verdict is not EqualityVerdict.EQUAL
+        assert isomorphic(same.substitute({"n": 2, name: 3}), renamed.substitute({"n": 2, "x": 3}))
+    sites = (
+        "count n\nv = Z(1 -> 1) phase{k: %s*k/d}; u = Z(1 -> 1)\nrepeat n as V: v\n"
+        "repeat i<n as U: u\nlink v.out0[a] -> u.in0[a]\ninputs v.in0[a]\noutputs u.out0[a]"
+    )
+    free, indexed = (sites % "j", (sites % "j").replace("repeat n", "repeat j<n"))
+    a, b = parse_dsl(free), parse_dsl(indexed)
+    assert decide_equal(a, b, restrict="n = 2").verdict is not EqualityVerdict.EQUAL
+    assert isomorphic(
+        a.substitute({"n": 2, "j": 1}), parse_dsl(sites % "x").substitute({"n": 2, "x": 1})
+    )
+    assert isinstance(b, GeneralDiagram)
+    assert canonical_key(b.substitute({"j": 1})) == canonical_key(b)
+    with pytest.raises(GeneralBoxError, match="name of an index"):
+        parse_dsl(indexed.replace("j*k/d", "j*x*k/d")).substitute({"x": Mult.symbol("j")})
