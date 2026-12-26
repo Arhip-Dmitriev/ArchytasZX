@@ -478,6 +478,25 @@ theorem net_congr {E : Env} {M N : ArchytasZX.Net} {lab lab' : Lab → ℕ} {nd 
   obtain ⟨b, h1, h2⟩ := ho l hl
   exact ⟨b, mem_B.2 h1, h2⟩
 
+/-- The networks of two sides without indices are equal when the sides are, seen through
+renamings of both. -/
+theorem net_equal {A' C' : GFam} {E : Env} {M N : ArchytasZX.Net} {lab lab' : Lab → ℕ}
+    {nd nd' : Lab → Node} {ns ns' : List Lab} {s t : ℂ} {f g fN gN f' g' fN' gN' β δ : Lab → Lab}
+    (m : Map A A' f g fN gN β) (m' : Map C C' f' g' fN' gN' β) (hδ : ∀ b, A'.B b → δ (β b) = b)
+    (h : Net A' E M lab nd ns) (h' : Net C' E N lab' nd' ns') (hB : ∀ b, A'.B b ↔ C'.B b)
+    (hs : ∀ b, A'.B b → lab (A'.slot b) = lab' (C'.slot b)) (hp : M.bnd.Perm N.bnd)
+    (e : ∀ σ, s * A.ev σ = t * C.ev σ) : Equal E s M t N := by
+  refine RSet.leaf_equal A'.ok C'.ok h.leaf h'.leaf (Finset.ext fun b => by simp [hB])
+    (fun b hb => hs b (mem_B.1 hb)) hp fun σ => ?_
+  have e1 := e (σ ∘ δ)
+  rw [ev_map m, ev_map m'] at e1
+  have back : ∀ b, A'.B b → (σ ∘ δ ∘ β) b = σ b := fun b hb => congrArg σ (hδ b hb)
+  rw [show A'.r.ev σ = A'.r.ev (σ ∘ δ ∘ β) from
+      RSet.ev_congr fun b hb => (back b (mem_B.1 hb)).symm,
+    show C'.r.ev σ = C'.r.ev (σ ∘ δ ∘ β) from
+      RSet.ev_congr fun b hb => (back b ((hB b).2 (mem_B.1 hb))).symm]
+  exact e1
+
 /-- The entry of a Z spider with the output ports `os` and the input ports `is`. -/
 theorem val_Z {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os is : List Lab}
     (hc : ∀ k < d, c k = ex (φ k)) (hO : ∀ p, p ∈ O ↔ p ∈ os) (hI : ∀ p, p ∈ I ↔ p ∈ is)

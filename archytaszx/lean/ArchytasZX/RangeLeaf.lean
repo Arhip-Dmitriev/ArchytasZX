@@ -180,6 +180,20 @@ theorem ev_congr {σ σ' : Lab → ℕ} (h : ∀ b ∈ G.B, σ b = σ' b) : G.ev
     and_congr_right fun _ => forall₂_congr fun b hb => by rw [h b hb]
   simp only [this]
 
+/-- The networks of two diagrams without indices are equal when the diagrams are. -/
+theorem leaf_equal (hG : G.Ok) (hH : H.Ok) {E : Env} {M N : Net} {lab lab' : Lab → ℕ}
+    {nd nd' : Lab → Node} {s t : ℂ} (h : Leaf G E M lab nd) (h' : Leaf H E N lab' nd')
+    (hB : G.B = H.B) (hs : ∀ b ∈ G.B, lab (G.slot b) = lab' (H.slot b))
+    (hp : M.bnd.Perm N.bnd) (e : ∀ σ, s * G.ev σ = t * H.ev σ) : Equal E s M t N := by
+  refine ⟨hp, fun τ hτ => ?_⟩
+  have e1 := e fun b => τ (lab (G.slot b))
+  have e2 : H.ev (fun b => τ (lab (G.slot b))) = eval E N τ := by
+    rw [← ev_leaf hH h' τ (hτ.perm hp)]
+    refine ev_congr fun b hb => ?_
+    rw [← hB] at hb
+    exact congrArg τ (hs b hb)
+  rwa [ev_leaf hG h τ hτ, e2] at e1
+
 /-- Two diagrams without indices are equal when their networks are. -/
 theorem leaf_congr (hG : G.Ok) (hH : H.Ok) {E : Env} {M N : Net} {lab lab' : Lab → ℕ}
     {nd nd' : Lab → Node} {s t : ℂ} (h : Leaf G E M lab nd) (h' : Leaf H E N lab' nd')
