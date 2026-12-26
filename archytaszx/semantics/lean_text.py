@@ -1062,9 +1062,10 @@ def _open_values(
     point: Mapping[str, int],
     known: Mapping[str, int],
     given: Sequence[Mapping[str, int]],
+    given_only: bool = False,
 ) -> tuple[tuple[str, int], ...]:
     """The names that ``texts`` leave open with their values in ``point``, else in ``known``;
-    ``given`` has the sizes of each side."""
+    ``given`` has the sizes of each side, ``given_only`` whether the proof ends at numbers."""
     free = [
         name.strip()
         for text in texts
@@ -1087,6 +1088,10 @@ def _open_values(
     if missing := [x for x in free if x not in point]:
         if not point:
             unsaid = ", ".join(sorted(set(missing)))
+            if given_only:
+                raise TextUnread(
+                    f"the proof is only at given sizes, and a text leaves {unsaid} open"
+                )
             raise TextUnread(f"the proof does not speak of {unsaid}, which a text leaves open")
         raise TextUnread(f"the proof gives no value of {', '.join(sorted(set(missing)))}")
     return tuple((x, point[x]) for x in dict.fromkeys(free))
@@ -1182,7 +1187,8 @@ def with_text(
     held = [bool(discards(pair_side)) for pair_side in (left, right)]
     if ending.free is not None:
         return _open(source, ending, texts, (held[0], held[1]), origins)
-    at = _At(_open_values(texts, point, known, (given_l, given_r)))
+    only = "\ntheorem main_at" in source
+    at = _At(_open_values(texts, point, known, (given_l, given_r), only))
     _named(texts, dict(at.point))
     phases, given, unfold = _phases(source, ending)
     phase = f"text_phases ({f'ΦQ {given}' if given else 'ΦQ'}) [{unfold}]"
@@ -1298,6 +1304,8 @@ def _open(
     unfold = f"{unfold.removesuffix(', ΦQ')}, Δ"
     if "Fam.env" in unfold:
         unfold += ", Fam.dimv"
+    if "\ndef bundL " in source:
+        unfold += ", bundL, List.lookup, ksOf, List.getD"
     out = [_HEAD]
     _unsaid(texts, free.names)
     _named(texts, free.names)
@@ -1305,6 +1313,7 @@ def _open(
     proved = _proof_sizes(source, ending)
     for i, text in enumerate(texts):
         _sizes_covered(text)
+        _powers_covered(text)
         for values in (dict(zip(free.names, free.numbers, strict=True)), free.least):
             _covered(text, values, free.positive)
         _sizes_proved(text, values, free, proved)
@@ -1622,18 +1631,22 @@ def _unsaid(texts: Sequence[str], names: Iterable[str]) -> None:
                 raise TextUnread(f"the proof does not speak of {name}, which a text leaves open")
 
 
+def _bracketed(text: str, start: int) -> str:
+    """``text`` from ``start``, behind an opening bracket, to the bracket that closes it."""
+    depth, stop = 1, start
+    while depth and stop < len(text):
+        depth += (text[stop] in "([{") - (text[stop] in ")]}")
+        stop += 1
+    return text[start : stop - (not depth)]
+
+
 def _sums_of_roots(value: str) -> None:
     """TextUnread when the constant ``value`` holds a root of a root or of a sum, or a fractional
     power of a negative number."""
     if re.search(r"\(-\s*(?!1\))\d+\)\s*\^\s*\([^()]*/", value):
         raise TextUnread("a scalar has a fractional power of a negative number")
     for m in re.finditer(r"sqrt\(", value):
-        depth, stop = 1, m.end()
-        while depth and stop < len(value):
-            depth += (value[stop] == "(") - (value[stop] == ")")
-            stop += 1
-        inner = value[m.end() : stop - 1]
-        if re.search(r"sqrt|[-+]|\bI\b|\bpi\b", inner):
+        if re.search(r"sqrt|[-+]|\bI\b|\bpi\b", _bracketed(value, m.end())):
             raise TextUnread("a scalar has the root of a root, of a sum or of a phase")
 
 
@@ -1676,6 +1689,28 @@ def _origin(side: Diagram, text: str, plain: str) -> str:
 _UNREAD_WORDS = ("tree", "pairs", "align", "left", "right", "let")
 
 
+def _powers_covered(text: str) -> None:
+    """TextUnread for a phase of ``text`` with a power whose exponent is more than sums and products
+    of numbers and sizes."""
+    for row in _statements(text):
+        for m in re.finditer(r"\bphase\s*[{(\[]", row):
+            inner = _bracketed(row, m.end())
+            level = re.match(r"\s*([A-Za-z_]\w*)\s*:", inner)
+            for power in re.finditer(r"(?:\^|\*\*)\s*(\w+|\(|)", inner):
+                exponent = power[1]
+                stop = power.end()
+                if exponent == "(":
+                    exponent = _bracketed(inner, stop)
+                    stop += len(exponent) + 1
+                bare = re.fullmatch(r"[\w\s+*()]+", exponent) and "**" not in exponent
+                if (
+                    not bare
+                    or re.match(r"\s*(?:\^|\*\*)", inner[stop:])
+                    or (level and re.search(rf"\b{level[1]}\b", exponent))
+                ):
+                    raise TextUnread("a phase has a power whose exponent is not a sum of sizes")
+
+
 def _named(texts: Sequence[str], names: Iterable[str]) -> None:
     """Raises TextUnread for a name that no text uses."""
     for name in names:
@@ -1694,6 +1729,9 @@ def _covered(text: str, values: Mapping[str, int], positive: Sequence[str] | Non
             raise TextUnread("the text has a repeated part in another one")
         if positive is not None and "scalar " in row:
             _sums_of_roots(row)
+        for m in re.finditer(r"\bphase\s*[{(\[]", row):
+            if re.search(r"\b(?:pi|sqrt|exp|I)\b|\^\s*\([^()]*/", _bracketed(row, m.end())):
+                raise TextUnread("a phase has pi, a root or a fractional power")
     why = unread(text, values, positive)
     if why is not None:
         raise TextUnread(why)

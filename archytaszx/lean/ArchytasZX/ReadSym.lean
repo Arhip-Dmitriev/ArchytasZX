@@ -280,6 +280,26 @@ theorem phaseAt_level (c n : ℕ) (e : Ex) (es : List (Tok × Ex)) (k : ℕ) :
       if n = k then (e.val fun x => if x = c then k else 0).re else phaseAt es k := by
   by_cases h : n = k <;> simp [phaseAt, at_, List.find?, isAt, h]
 
+/-- The number that sums and products of numbers make. -/
+def Ex.nt : Ex → Option ℕ
+  | num n => some n
+  | add a b => a.nt.bind fun x => b.nt.map (x + ·)
+  | mul a b => a.nt.bind fun x => b.nt.map (x * ·)
+  | _ => none
+
+theorem Ex.val_nt (ρ : ℕ → ℂ) : ∀ (e : Ex) {m : ℕ}, e.nt = some m → e.val ρ = m
+  | num n, m, h => by
+    simp only [Ex.nt, Option.some.injEq] at h
+    simp only [Ex.val, h]
+  | add a b, m, h => by
+    simp only [Ex.nt, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+    obtain ⟨x, hx, y, hy, rfl⟩ := h
+    simp only [Ex.val, a.val_nt ρ hx, b.val_nt ρ hy, Nat.cast_add]
+  | mul a b, m, h => by
+    simp only [Ex.nt, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+    obtain ⟨x, hx, y, hy, rfl⟩ := h
+    simp only [Ex.val, a.val_nt ρ hx, b.val_nt ρ hy, Nat.cast_mul]
+
 /-- The real value of an expression without roots, `pi`, `I`. -/
 noncomputable def Ex.rl (ρ : ℕ → ℝ) : Ex → ℝ
   | num n => n
@@ -289,7 +309,7 @@ noncomputable def Ex.rl (ρ : ℕ → ℝ) : Ex → ℝ
   | sub a b => a.rl ρ - b.rl ρ
   | mul a b => a.rl ρ * b.rl ρ
   | div a b => a.rl ρ / b.rl ρ
-  | pow a (.num n) => a.rl ρ ^ n
+  | pow a b => a.rl ρ ^ b.nt.getD 0
   | _ => 0
 
 /-- Whether `rl` is the value. -/
@@ -298,7 +318,7 @@ def Ex.isRl : Ex → Bool
   | var c => c != code ['p', 'i'] && c != code ['I']
   | neg a => a.isRl
   | add a b | sub a b | mul a b | div a b => a.isRl && b.isRl
-  | pow a (.num _) => a.isRl
+  | pow a b => a.isRl && b.nt.isSome
   | _ => false
 
 theorem Ex.val_rl (ρ : ℕ → ℝ) : ∀ e : Ex, e.isRl = true → e.val (fun x => (ρ x : ℂ)) = (e.rl ρ : ℂ)
@@ -319,9 +339,11 @@ theorem Ex.val_rl (ρ : ℕ → ℝ) : ∀ e : Ex, e.isRl = true → e.val (fun 
   | div a b, h => by
     simp only [Ex.isRl, Bool.and_eq_true] at h
     simp only [Ex.val, Ex.rl, a.val_rl ρ h.1, b.val_rl ρ h.2, Complex.ofReal_div]
-  | pow a (.num n), h => by
-    simp only [Ex.isRl] at h
-    simp only [Ex.val, Ex.rl, a.val_rl ρ h, Complex.cpow_natCast, Complex.ofReal_pow]
+  | pow a b, h => by
+    simp only [Ex.isRl, Bool.and_eq_true, Option.isSome_iff_exists] at h
+    obtain ⟨h, m, hm⟩ := h
+    simp only [Ex.val, Ex.rl, a.val_rl ρ h, b.val_nt _ hm, hm, Option.getD_some,
+      Complex.cpow_natCast, Complex.ofReal_pow]
 
 theorem Ex.re_rl {e : Ex} (h : e.isRl = true) (c k : ℕ) :
     (e.val fun x => if x = c then k else 0).re = e.rl fun x => if x = c then k else 0 := by
@@ -369,15 +391,16 @@ macro "text_rules " "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tact
          · have h0' : 0 < k := by exact_mod_cast h0
            try simp only [phaseAt_level, phaseAt_nil]
            try rw [phaseAt_rule _ _ _ _ _ (by decide), Ex.re_rl (by rfl)]
-           simp only [Ex.rl, if_true, if_neg h0'.ne', back_mod h0' hk]
+           simp only [Ex.rl, Ex.nt, Option.bind_some, Option.map_some, Option.getD_some, if_true,
+             if_neg h0'.ne', back_mod h0' hk]
            turns
          · subst h0
            try simp only [phaseAt_level, phaseAt_nil, back_zero]
            try rw [phaseAt_rule _ _ _ _ _ (by decide), Ex.re_rl (by rfl)]
-           simp [Ex.rl])
+           simp [Ex.rl, Ex.nt])
       | (try simp only [phaseAt_level, phaseAt_nil]
          repeat rw [Ex.re_rl (by rfl)]
-         simp only [Ex.rl]
+         simp only [Ex.rl, Ex.nt, Option.bind_some, Option.map_some, Option.getD_some]
          split_ifs <;> first
            | rfl
            | (exfalso; omega)
@@ -797,6 +820,8 @@ macro "text_sizes " "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tact
     | (simp only [$ls,*]; done)
     | (simp only [$ls,*]; size_ring)
     | size_ring
-    | rfl))
+    | rfl
+    | (simp [$ls,*]; done)
+    | (simp [$ls,*]; size_ring)))
 
 end ArchytasZX.Read

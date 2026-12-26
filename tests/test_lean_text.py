@@ -658,3 +658,48 @@ def test_a_refuted_text_with_a_link_is_refused() -> None:
     source, lines = _export(session, CERT)
     assert "main_text" not in source
     assert "a link, a when or a repeat over a range" in " ".join(lines)
+
+
+def _spider_pair(head: str, dim: str, left: str, right: str) -> tuple[str, str]:
+    return (
+        f"{head}\na = Z(1 -> 1, {dim}) phase{{{left}}}\nb = Z(1 -> 1, {dim})\nwire a.out0 -- b.in0",
+        f"{head}\na = Z(1 -> 1, {dim}) phase{{{right}}}",
+    )
+
+
+@pytest.mark.parametrize("head", ["dim d = 3", "dim d"])
+@pytest.mark.parametrize("phase", ["k: k*pi", "1: sqrt(4)", "k: k*4^(1/2)/3", "1: exp(0)/3"])
+def test_a_phase_with_a_root_or_pi_is_refused(head: str, phase: str) -> None:
+    source, lines = _export(_decided(*_spider_pair(head, "d", phase, phase)), CERT)
+    assert "main_text" not in source
+    assert "a phase has pi, a root or a fractional power" in " ".join(lines)
+
+
+@pytest.mark.parametrize("phase", ["k: k*d^-1", "k: k/d^(n-1)"])
+def test_a_phase_over_another_power_of_an_open_size_is_refused(phase: str) -> None:
+    pair = _spider_pair("dim d\ncount n", "d^n", phase, phase)
+    source, lines = _export(_decided(*pair), CERT)
+    assert "main_text" not in source
+    assert "whose exponent is not a sum of sizes" in " ".join(lines)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [("k: k/d^(n+1)", "k: k/(d*d^n)"), ("k: k/d^(2*n)", "k: k/(d^n)^2")],
+)
+def test_a_phase_over_one_size_written_in_two_ways_is_stated(left: str, right: str) -> None:
+    pair = _spider_pair("dim d\ncount n", "d^(n+1)", left, right)
+    source, _ = _export(_decided(*pair), CERT)
+    assert "theorem main_text" in source
+
+
+def test_a_proof_at_a_given_size_names_the_open_size() -> None:
+    session = Session()
+    spider = "dim d\na = Z(1 -> 1, d)"
+    session.names["lhs"] = parse_dsl(f"{spider}\nb = Z(1 -> 1, d)\nwire a.out0 -- b.in0")
+    session.names["rhs"] = parse_dsl(spider)
+    assert run(session, "load @lhs").ok
+    assert run(session, "decide against @rhs for d = 2").ok
+    source, lines = _export(session, "certificate lean")
+    assert "main_text" not in source
+    assert "the proof is only at given sizes, and a text leaves d open" in " ".join(lines)
