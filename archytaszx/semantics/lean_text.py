@@ -605,7 +605,9 @@ def _phases(source: str, ending: _Ending) -> tuple[str, str, str]:
         given, unfold = _args(_bare(f[0][:-4]))[1:], "F, Fam.env, Φ, ΦQ"
     else:
         given, unfold = f[1:], "E, Φ, ΦQ"
-    return "def ΦQ " + body.replace("ℝ", "ℚ"), " ".join(given), unfold + named
+    own = dict.fromkeys(re.findall(r"[^\W\d]\w*", body))
+    mark = "noncomputable " * any(f"\nnoncomputable def {x} " in source for x in own if x != "Φ")
+    return f"{mark}def ΦQ {body.replace('ℝ', 'ℚ')}", " ".join(given), unfold + named
 
 
 def _chunked(items: Iterable[tuple[str, int, int]]) -> list[list[tuple[str, int, int]]]:
