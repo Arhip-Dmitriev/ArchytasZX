@@ -759,3 +759,51 @@ def test_a_name_of_the_program_is_never_taken_for_an_index_or_a_digit() -> None:
     assert canonical_key(b.substitute({"j": 1})) == canonical_key(b)
     with pytest.raises(GeneralBoxError, match="name of an index"):
         parse_dsl(indexed.replace("j*k/d", "j*x*k/d")).substitute({"x": Mult.symbol("j")})
+
+
+_TWO_READERS = """count n >= 2
+v = Z(1 -> 1) phase{{k: {v}*k/d}}; w = Z(1 -> 1) phase{{k: {w}*k/d}}
+repeat {a} in 2^n as V: v
+repeat {b} in 3^n as W: w
+inputs v.in0[{a}]
+outputs v.out0[{a}]
+inputs w.in0[{b}]
+outputs w.out0[{b}]"""
+
+
+def _two_readers(a: str, b: str, v: int = 0, w: int = 0) -> str:
+    """Key of two boxes over words, the phase of each reading one digit of its own index."""
+    text = _TWO_READERS.format(a=a, b=b, v=f"{a}[{v}]", w=f"{b}[{w}]")
+    return canonical_key(parse_dsl(text))
+
+
+@pytest.mark.parametrize(
+    "names", [("i", "j"), ("j", "i"), ("index_1", "index_0"), ("read_1", "read_0"), ("w", "v")]
+)
+def test_key_of_two_boxes_ignores_index_names(names: tuple[str, str]) -> None:
+    assert _two_readers(*names) == _two_readers("j", "j")
+
+
+@pytest.mark.parametrize("digits", [(0, 1), (1, 0), (1, 1)])
+def test_key_of_two_boxes_tells_digits_apart(digits: tuple[int, int]) -> None:
+    assert _two_readers("j", "j", *digits) != _two_readers("j", "j")
+    assert _two_readers("i", "j", *digits) == _two_readers("j", "j", *digits)
+
+
+def _counted(count: str, index: str, start: str = "") -> str:
+    """Key of a row of wires with one box, its count and its index named."""
+    return canonical_key(
+        parse_dsl(
+            f"""count {count} >= 1
+v = Z(1 -> 1) phase{{k: {index}*k/d}}
+repeat {start}{index}<{count} as B: v
+inputs v.in0[{index}]
+outputs v.out0[{index}]"""
+        )
+    )
+
+
+def test_key_keeps_counts_apart_from_made_index_names() -> None:
+    assert _counted("index_0", "i") == _counted("index_0", "index_1")
+    assert _counted("index_0", "i") != _counted("n", "i")
+    assert _counted("index_0", "i") != _counted("index_0", "i", "1<=")

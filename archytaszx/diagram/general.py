@@ -26,7 +26,7 @@ index tuple in lexicographic order; the legs of a leg range follow the same orde
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Any, NoReturn, TypeAlias
@@ -121,7 +121,15 @@ class DigitSum:
 
 
 Reading: TypeAlias = Lin | DigitSum
+
 """What a phase or scalar reads from a word."""
+
+
+def _read_names(reading: Reading) -> frozenset[str]:
+    """Every name a reading reads."""
+    if isinstance(reading, Lin):
+        return frozenset(names_of(reading))
+    return frozenset().union(*(names_of(t) for t in (reading.word, reading.low, reading.high)))
 
 
 def reading_text(reading: Reading) -> str:
@@ -204,12 +212,7 @@ class Family:
         for wires in self.wires:
             used = used.union(*(names_of(t) for _, terms in wires.ends for t in terms))
         for _, reading in self.readings:
-            parts: tuple[Term, ...] = (
-                (reading,)
-                if isinstance(reading, Lin)
-                else (reading.word, reading.low, reading.high)
-            )
-            used = used.union(*map(names_of, parts))
+            used |= _read_names(reading)
         return tuple(n for n in (*self.counts, *self.dims) if n in used)
 
     @cached_property
@@ -255,29 +258,56 @@ class Family:
         def fresh(stem: str) -> Iterator[str]:
             return (n for k in itertools.count() if (n := hidden(stem, k)) not in taken)
 
-        names = fresh("index")
+        names, symbols = fresh("index"), fresh("read")
+        readings: dict[str, Reading] = {}
+
+        def told(used: Iterable[str], values: Values) -> dict[str, Term]:
+            """``values`` and a symbol for what each reading among ``used`` reads there."""
+            here = [
+                (n, subst(r, values) if isinstance(r, Lin) else r.given(values), r)
+                for n, r in self.readings
+                if n in used
+            ]
+            out = dict(values)
+            for n, now, before in sorted(here, key=lambda x: str(x[1])):
+                if now == before:
+                    continue
+                same = [m for m, r in readings.items() if r == now]
+                new = same[0] if same else next(symbols)
+                readings[new] = now
+                out[n] = var(new)
+            return out
+
         found: list[dict[str, Term]] = []
         boxes: list[Box] = []
         for box in self.boxes:
             values = dict(found[box.parent]) if box.parent is not None else {}
             rng = _range_named(box.range, values, names)
             found.append(values)
-            boxes.append(replace(box, range=rng, copy_scalar=_scalar_read(box.copy_scalar, values)))
+            scalar = box.copy_scalar
+            if scalar is not None:
+                scalar = _scalar_read(scalar, told(scalar.free_symbols, values))
+            boxes.append(replace(box, range=rng, copy_scalar=scalar))
         wires = []
         for w in self.wires:
             values = {}
             rng = _range_named(w.range, values, fresh("wire"))
             ends = tuple((p, tuple(subst_term(t, values) for t in terms)) for p, terms in w.ends)
             wires.append(Wires(w.kind, rng, ends, w.text))
-        every = {n: t for values in found for n, t in values.items()}
+        indices = {n for values in found for n in values}
         nodes = []
         for (name, node), home in zip(self.nodes, self.homes, strict=True):
-            nodes.append((name, node if home is None else node_read(node, found[home])))
-        readings = tuple(
-            (n, subst(r, every) if isinstance(r, Lin) else r.given(every)) for n, r in self.readings
-        )
+            if home is not None:
+                used = set() if node.phase is None else node.phase.free_symbols
+                node = node_read(node, told(used, found[home]))
+            nodes.append((name, node))
+        kept = [(n, r) for n, r in self.readings if not indices & _read_names(r)]
         return replace(
-            self, boxes=tuple(boxes), wires=tuple(wires), nodes=tuple(nodes), readings=readings
+            self,
+            boxes=tuple(boxes),
+            wires=tuple(wires),
+            nodes=tuple(nodes),
+            readings=(*kept, *readings.items()),
         )
 
     @cached_property
