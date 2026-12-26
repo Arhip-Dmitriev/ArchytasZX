@@ -1,0 +1,609 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Diagrams with general boxes written in Lean, for every count.
+
+Each diagram becomes a ``GFam`` of ``ArchytasZX.RangeFam``: predicates on labels
+``(family, numbers, words)``. :meth:`FamWriter.map_lemma` writes a renaming between two of them.
+The witnesses are written out; what is left are linear facts for ``omega``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+
+from archytaszx.diagram.family_moves import _draft
+from archytaszx.diagram.general import Family
+from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
+from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.diagram.links import Range, Wires
+from archytaszx.diagram.ranges import (
+    Atom,
+    Cond,
+    Lin,
+    Quot,
+    Term,
+    at_most,
+    names_of,
+    num,
+    satisfiable,
+    var,
+)
+from archytaszx.semantics.lean_net import NetUnsupported, _Export
+
+Names = Mapping[str, str]
+"""The Lean term of each name."""
+
+
+# -- terms and conditions ------------------------------------------------------------------------
+
+
+def _is_nat(term: Lin) -> bool:
+    """Whether every part of ``term`` is a natural number as written."""
+    return (
+        term.const >= 0
+        and all(c > 0 for _, c in term.coeffs)
+        and all(
+            isinstance(a, str) or (isinstance(a, Quot) and _is_nat(a.of)) for a, _ in term.coeffs
+        )
+    )
+
+
+def _atom(atom: Atom, names: Names, ints: bool) -> str:
+    if isinstance(atom, str):
+        return f"({names[atom]} : ℤ)" if ints else names[atom]
+    if isinstance(atom, Quot):
+        inner = _sum(atom.of, names, ints)
+        return f"({inner} {'%' if atom.rest else '/'} {atom.by})"
+    raise NetUnsupported("a digit of a word in the Lean export of a general box")
+
+
+def _sum(term: Lin, names: Names, ints: bool) -> str:
+    parts = [
+        _atom(a, names, ints) if c == 1 else f"{c if c > 0 else f'({c})'} * {_atom(a, names, ints)}"
+        for a, c in term.coeffs
+    ]
+    if term.const or not parts:
+        parts.append(str(term.const) if term.const >= 0 else f"({term.const})")
+    return parts[0] if len(parts) == 1 else f"({' + '.join(parts)})"
+
+
+def nat(term: Term, names: Names) -> str:
+    """``term`` as a Lean natural number."""
+    if not isinstance(term, Lin):
+        raise NetUnsupported("a word in the Lean export of a general box")
+    return _sum(term, names, False) if _is_nat(term) else f"(Int.toNat {_sum(term, names, True)})"
+
+
+def prop(cond: Cond, names: Names) -> str:
+    """``cond`` as a Lean proposition."""
+    if cond.kind in ("and", "or"):
+        if not cond.parts:
+            return "True" if cond.kind == "and" else "False"
+        return (
+            "("
+            + {"and": " ∧ ", "or": " ∨ "}[cond.kind].join(prop(p, names) for p in cond.parts)
+            + ")"
+        )
+    t = cond.term
+    plus = Lin(max(t.const, 0), tuple((a, c) for a, c in t.coeffs if c > 0))
+    minus = Lin(max(-t.const, 0), tuple((a, -c) for a, c in t.coeffs if c < 0))
+    ints = not (_is_nat(plus) and _is_nat(minus))
+    sign = "≤" if cond.kind == "le" else "="
+    return f"{_sum(plus, names, ints)} {sign} {_sum(minus, names, ints)}"
+
+
+def _table(cases: Sequence[tuple[str, str]], rest: str, on: str = "p") -> str:
+    return f"match {on} with " + "".join(f"| {a} => {b} " for a, b in cases) + f"| _ => {rest}"
+
+
+def _pick(i: int, n: int, inner: str) -> str:
+    """The proof ``inner`` of alternative ``i`` of ``n``."""
+    out = inner if i == n - 1 else f"Or.inl {inner}"
+    for _ in range(i):
+        out = f"Or.inr ({out})"
+    return f"({out})"
+
+
+def _choice(ways: Sequence[tuple[str, str]]) -> str:
+    """The value of the first condition that holds, the last one without a test."""
+    out = ways[-1][1]
+    for cond, value in reversed(ways[:-1]):
+        out = f"(if {cond} then {value} else {out})"
+    return out
+
+
+def _through(i: int, n: int, lab: str) -> str:
+    """The proof that a :func:`_choice` of ``n`` has its value ``i``."""
+    out = f"(by {lab})"
+    if i < n - 1:
+        out = f"((ite_eq_left (by gd)).trans {out})"
+    for _ in range(i):
+        out = f"((ite_eq_right (by gd)).trans {out})"
+    return out
+
+
+NOWHERE = "(0, [], [])"
+NO_LEG = "absurd hp (List.not_mem_nil)"
+
+
+# -- one side ------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Alt:
+    """One family of labels: its range, its Lean index names and its label over them."""
+
+    range: Range
+    names: dict[str, str]
+    label: str
+
+    @property
+    def binders(self) -> list[str]:
+        return list(self.names.values())
+
+    def stated(self, params: Names, on: str) -> str:
+        """``on`` is a label of the family."""
+        guard = prop(self.range.guard, {**params, **self.names})
+        bound = f"∃ {' '.join(self.binders)}, " if self.names else ""
+        return f"({bound}{on} = {self.label} ∧ {guard})"
+
+    def pattern(self) -> str:
+        return "⟨" + ", ".join([*self.binders, "rfl", "h"]) + "⟩"
+
+
+@dataclass
+class _Fam:
+    """A diagram as a Lean ``GFam``: its alternatives of ports, links, slots and node copies."""
+
+    family: Family
+    params: dict[str, str]
+    refs: list[PortRef]
+    links: list[Wires[PortRef]]
+    items: list[Wires[PortRef]]
+    ports: list[_Alt]
+    joins: list[_Alt]
+    slots: list[_Alt]
+    nodes: list[_Alt]
+    call: str = ""
+    name: str = ""
+
+    def terms(self, alt: _Alt, terms: Sequence[Term]) -> list[str]:
+        """Terms over the indices of ``alt`` in Lean."""
+        return [nat(t, {**self.params, **alt.names}) for t in terms]
+
+
+def _label(i: int, terms: Sequence[str]) -> str:
+    return f"({i}, [{', '.join(terms)}], [])"
+
+
+def _alt(rng: Range, label: Callable[[dict[str, str]], str]) -> _Alt:
+    names = {}
+    for i, v in enumerate(rng.vars):
+        if not isinstance(v, Lin):
+            raise NetUnsupported("a word index in the Lean export of a general box")
+        names[str(v.name)] = f"v{i}"
+    return _Alt(rng, names, label(names))
+
+
+def _cases(alts: Sequence[_Alt], extra: str = "") -> str:
+    """The ``rintro`` pattern of a label of one of the families."""
+    one = [a.pattern() for a in alts]
+    if extra:
+        one = [f"⟨{p}, {extra}⟩" for p in one] if len(one) == 1 else one
+    body = " | ".join(one)
+    if len(one) != 1:
+        body = f"({body})"
+    if extra and len(one) != 1:
+        return f"⟨{body}, {extra}⟩"
+    return body
+
+
+@dataclass
+class _Map:
+    """Where each family goes, as ``(target, terms)`` over the indices of the source, both ways."""
+
+    ports: list[tuple[int, list[str]] | None]
+    ports_back: list[tuple[int, list[str]]]
+    nodes: list[tuple[int, list[str]] | None]
+    nodes_back: list[tuple[int, list[str]]]
+    links: list[tuple[int, list[str]] | None]
+    links_back: list[tuple[int, list[str]]]
+    slots: list[tuple[int, list[str]] | None]
+    slots_back: list[tuple[int, list[str]]]
+    groups: dict[int, list[int]] = field(default_factory=dict)
+    """The slots of the source that one slot of the target stands for."""
+
+
+class FamWriter:
+    """Declarations of diagrams with general boxes and of renamings."""
+
+    def __init__(self) -> None:
+        self.decls: list[str] = []
+        self.fams: dict[str, _Fam] = {}
+        self.made = 0
+        self.reals: dict[str, str] = {}
+        self.beta = ""
+
+    def fresh(self, stem: str) -> str:
+        self.made += 1
+        return f"{stem}{self.made}"
+
+    # -- contexts --------------------------------------------------------------------------------
+
+    def params(self, f: Family) -> dict[str, str]:
+        """The Lean names of the counts and dimensions."""
+        out: dict[str, str] = {}
+        for n in (*f.counts, *f.dims):
+            plain = "p_" + re.sub(r"\W", "_", n.replace("·", ""))
+            while plain in out.values():
+                plain += "'"
+            out[n] = plain
+        return out
+
+    def binders(self, params: Names, assumed: Cond) -> str:
+        reals = "".join(f"({n} : ℝ) " for n in self.reals.values())
+        return f"{reals}({' '.join(params.values())} : ℕ) (hp : {prop(assumed, params)})"
+
+    def args(self, params: Names, proof: str = "hp") -> str:
+        return " ".join([*self.reals.values(), *params.values(), proof])
+
+    # -- one side --------------------------------------------------------------------------------
+
+    def bound(self, assumed: Cond, ranges: Sequence[Range]) -> Lin:
+        """A term above every index value."""
+        names = sorted({n for r in ranges for n in _count_names(r)})
+        most = num(1)
+        for _ in range(12):
+            low = [(r, var(str(v.name))) for r in ranges for v in r.vars]
+            if not any(satisfiable(assumed, r.guard, at_most(most, v)) for r, v in low):
+                return most
+            most = most * 2
+            for n in names:
+                most = most + var(n)
+        raise NetUnsupported("no bound on an index of a general box")
+
+    def finite(self, xs: Sequence[_Alt], fam: _Fam, size: int) -> str:
+        """The labels of ``xs``, families below ``size``, are finitely many."""
+        if not xs:
+            return "Set.finite_empty.subset (fun _ h => h)"
+        long = max(len(x.names) for x in xs)
+        most = nat(self.bound(fam.family.assumed, [x.range for x in xs]), fam.params)
+        tail = "refine ⟨by simp, ⟨by simp, ?_⟩, by simp, by simp⟩ <;> simp <;> omega"
+        if not long:
+            tail = "refine ⟨by simp, ⟨by simp, by simp⟩, by simp, by simp⟩"
+        return f"finite_labels {size} {long} {most} (by rintro p {_cases(xs)} <;> {tail})"
+
+    def fam(self, diagram: Diagram) -> _Fam:
+        """The declaration of ``diagram``."""
+        d = _draft(diagram)
+        f = diagram.family
+        assert f is not None
+        if str(diagram.scalar.to_sympy()) != "1" or any(b.copy_scalar is not None for b in f.boxes):
+            raise NetUnsupported("a scalar on a diagram with general boxes")
+        params = self.params(f)
+        refs = list(f.ports)
+        pid = {ref: i for i, ref in enumerate(refs)}
+        links: list[Wires[PortRef]] = [w for w in f.wires if w.kind == "link"]
+        items: list[Wires[PortRef]] = [w for w in d.wires if w.kind != "link"]  # type: ignore[misc]
+
+        def end(w: Wires[PortRef], k: int, names: dict[str, str]) -> str:
+            ref, terms = w.ends[k]
+            return _label(pid[ref], [nat(t, {**params, **names}) for t in terms])
+
+        def own(i: int) -> Callable[[dict[str, str]], str]:
+            return lambda q: _label(i, list(q.values()))
+
+        def both_ends(w: Wires[PortRef]) -> Callable[[dict[str, str]], str]:
+            return lambda q: f"({end(w, 0, q)}, {end(w, 1, q)})"
+
+        out = _Fam(
+            f,
+            params,
+            refs,
+            links,
+            items,
+            [_alt(r, own(i)) for i, r in enumerate(f.ports.values())],
+            [_alt(w.range, both_ends(w)) for w in links],
+            [_alt(w.range, own(i)) for i, w in enumerate(items)],
+            [_alt(f.range_of(h), own(i)) for i, h in enumerate(f.homes)],
+        )
+        self.declare(out, end)
+        return out
+
+    def kind(self, fam: _Fam, i: int) -> str:
+        """The ``NK`` of node ``i`` over its indices."""
+        f, alt = fam.family, fam.nodes[i]
+        node = f.nodes[i][1]
+        if node.generator_type not in (Z_SPIDER, X_SPIDER) or not (node.inputs or node.outputs):
+            raise NetUnsupported(f"a general box around {node.generator_type.name}")
+        if node.phase is not None and node.phase.is_weighted:
+            raise NetUnsupported("a weighted spider in a general box")
+        dim = (*node.inputs, *node.outputs)[0].dim
+        out = self.printer(fam, alt)
+        letter = "Z" if node.generator_type == Z_SPIDER else "X"
+        body = "0" if node.phase is None or node.phase.is_zero else out.phase_body(node.phase)
+        width = out.sym.render(dim.to_sympy(), "ℕ", "ℕ")
+        return f"NK.{letter} {width} (fun k => ex ({body}))"
+
+    def printer(self, fam: _Fam, alt: _Alt | None = None) -> _Export:
+        """A writer of dimensions and phases over the indices of ``alt``."""
+        out = _Export(lambda d: "")
+        out.sym.params.update({n: (t, "ℕ") for n, t in fam.params.items()})
+        out.sym.params.update({n: (t, "ℝ") for n, t in self.reals.items()})
+        if alt is not None:
+            for name, reading in fam.family.readings:
+                if isinstance(reading, Lin) and names_in_scope(reading, fam, alt):
+                    text = nat(reading, {**fam.params, **alt.names})
+                    out.sym.params[name] = (f"({text} : ℕ)", "ℕ")
+        return out
+
+    def declare(self, fam: _Fam, end: Callable[[Wires[PortRef], int, dict[str, str]], str]) -> None:
+        f, params = fam.family, fam.params
+        ports, nodes, slots = fam.ports, fam.nodes, fam.slots
+        printer = self.printer(fam)
+
+        def alts(xs: Sequence[_Alt], on: str) -> str:
+            return " ∨ ".join(a.stated(params, on) for a in xs) or "False"
+
+        owner = [int(r.node_id) for r in fam.refs]
+        own = [
+            (a.label, _label(owner[i], a.binders[: len(nodes[owner[i]].names)]))
+            for i, a in enumerate(ports)
+        ]
+        dims = [
+            (
+                str(i),
+                printer.sym.render(
+                    f.nodes[owner[i]][1].legs(r.direction)[r.index].dim.to_sympy(), "ℕ", "ℕ"
+                ),
+            )
+            for i, r in enumerate(fam.refs)
+        ]
+        outs = [
+            (str(i), "true" if r.direction is Direction.OUTPUT else "false")
+            for i, r in enumerate(fam.refs)
+        ]
+        size = max([len(fam.refs), len(nodes), len(slots), 1])
+
+        def fin(xs: Sequence[_Alt]) -> str:
+            return self.finite(xs, fam, size)
+
+        def each(xs: Sequence[_Alt], one: Callable[[int, _Alt], str], on: str = "p") -> str:
+            if not xs:
+                return "fun _ h => h.elim"
+            lines = "".join(f"\n    · exact {one(i, a)}" for i, a in enumerate(xs))
+            return f"by\n    rintro {on} {_cases(xs)}{lines}"
+
+        def port(ref: PortRef, terms: list[str]) -> str:
+            i = fam.refs.index(ref)
+            return _pick(i, len(ports), _proof(terms))
+
+        def link(i: int, a: _Alt) -> str:
+            w = fam.links[i]
+            return "⟨" + ", ".join(port(ref, fam.terms(a, terms)) for ref, terms in w.ends) + "⟩"
+
+        def held(i: int, a: _Alt) -> str:
+            ref, terms = fam.items[i].ends[0]
+            return port(ref, fam.terms(a, terms))
+
+        def home(i: int, a: _Alt) -> str:
+            node = owner[i]
+            return _pick(node, len(nodes), _proof(a.binders[: len(nodes[node].names)]))
+
+        body = [
+            f"  S p := {alts(ports, 'p')}",
+            f"  K k := {alts(fam.joins, 'k')}",
+            f"  B b := {alts(slots, 'b')}",
+            f"  N n := {alts(nodes, 'n')}",
+            f"  dim p := {_table(dims, '0', 'p.1')}",
+            f"  own p := {_table(own, NOWHERE)}",
+            f"  out p := {_table(outs, 'false', 'p.1')}",
+            "  slot b := "
+            + _table(
+                [(a.label, end(w, 0, a.names)) for a, w in zip(slots, fam.items, strict=True)],
+                NOWHERE,
+                "b",
+            ),
+            "  kind n := "
+            + _table(
+                [(a.label, self.kind(fam, i)) for i, a in enumerate(nodes)],
+                "NK.L [] (fun _ => 1)",
+                "n",
+            ),
+            f"  finS := {fin(ports)}",
+            f"  finB := {fin(slots)}",
+            f"  finN := {fin(nodes)}",
+            f"  link := {each(fam.joins, link, 'k')}",
+            f"  held := {each(slots, held, 'b')}",
+            f"  home := {each(ports, home)}",
+            f"  legs := {each(nodes, lambda i, a: f'fun p hp => {NO_LEG}', 'n')}",
+        ]
+        head = self.binders(params, f.assumed)
+        text = f"{head} : GFam where\n" + "\n".join(body)
+        if text in self.fams:
+            fam.name, fam.call = self.fams[text].name, self.fams[text].call
+            return
+        fam.name = self.fresh("F")
+        fam.call = f"({fam.name} {self.args(params, '(by gd)')})"
+        self.fams[text] = fam
+        self.decls.append(f"@[reducible] noncomputable def {fam.name} {text}")
+
+    # -- renamings -------------------------------------------------------------------------------
+
+    def named(self, params: Names, assumed: Cond, stem: str, cases: list[tuple[str, str]]) -> str:
+        """A function on labels, applied to the parameters."""
+        name = self.fresh(stem)
+        self.decls.append(
+            f"@[reducible] def {name} {self.binders(params, assumed)} : Lab → Lab := fun p =>\n"
+            f"  {_table(cases, NOWHERE)}"
+        )
+        return name
+
+    def map_lemma(
+        self, a: _Fam, c: _Fam, m: _Map, source: str, place: str = "", beta: str = ""
+    ) -> str:
+        """``GFam.Map`` from ``source`` to ``c``, the name of the lemma; ``place`` lists the
+        definitions that give the place of a label when ``source`` is a place of ``a``, ``beta``
+        the map of slots when it is there already."""
+        params, assumed = c.params, c.family.assumed
+
+        def way(
+            xs: Sequence[_Alt], to: Sequence[tuple[int, list[str]] | None]
+        ) -> list[tuple[str, str]]:
+            return [(x.label, _label(*t)) for x, t in zip(xs, to, strict=True) if t is not None]
+
+        f = self.named(params, assumed, "f", way(a.ports, m.ports))
+        g = self.named(params, assumed, "g", way(c.ports, m.ports_back))
+        fn = self.named(params, assumed, "u", way(a.nodes, m.nodes))
+        gn = self.named(params, assumed, "w", way(c.nodes, m.nodes_back))
+        whole = way(c.slots, m.slots_back)
+        for i, ks in m.groups.items():
+            ways = [(prop(a.slots[k].range.guard, params), _label(k, [])) for k in ks]
+            whole[i] = whole[i][0], _choice(ways)
+        beta = beta or self.named(params, assumed, "b", whole)
+        self.beta = beta
+        args = self.args(params)
+        name = self.fresh("m")
+        extra = "e" if place else ""
+        there = f"by first | rfl | (simp [{place}] <;> omega)"
+        lab = f"(first | rfl | (simp [{f}, {g}, {fn}, {gn}, {beta}] <;> omega))"
+
+        def split(xs: Sequence[_Alt], on: str, own: bool) -> tuple[str, str]:
+            if not xs:
+                return (
+                    f"rintro {on} h",
+                    "\n    exact h.elim" if not own or not extra else "\n    exact h.1.elim",
+                )
+            return f"rintro {on} {_cases(xs, extra if own else '')}", ""
+
+        def block(xs: Sequence[_Alt], on: str, own: bool, one: Callable[[int], str]) -> str:
+            head, rest = split(xs, on, own)
+            if rest:
+                return f"  · {head}{rest}\n"
+            lines = ""
+            for i in range(len(xs)):
+                text = one(i)
+                if own and place:
+                    dead = f"first | (exfalso; omega) | exact absurd e (by simp [{place}])"
+                    text = dead if text == gone else f"simp [{place}] at e; {text}"
+                lines += f"    · {text}\n"
+            return f"  · {head}\n{lines}"
+
+        gone = "exfalso; omega"
+        inside = f", {there}" if extra else ""
+
+        def proof(terms: Sequence[str]) -> str:
+            return _proof(terms, lab)
+
+        def into(i: int) -> str:
+            t = m.ports[i]
+            if t is None:
+                return gone
+            return (
+                f"exact ⟨{_pick(t[0], len(c.ports), proof(t[1]))}, by {lab}, by {lab}, by {lab}, "
+                f"by {lab}⟩"
+            )
+
+        def back(i: int) -> str:
+            t = m.ports_back[i]
+            here = _pick(t[0], len(a.ports), proof(t[1]))
+            here = f"⟨{here}{inside}⟩" if extra else here
+            return f"exact ⟨{here}, by {lab}⟩"
+
+        def link(i: int) -> str:
+            t = m.links[i]
+            if t is None:
+                return gone
+            return f"exact Or.inl {_pick(t[0], len(c.joins), proof(t[1]))}"
+
+        def link_back(i: int) -> str:
+            t = m.links_back[i]
+            here = _pick(t[0], len(a.joins), proof(t[1]))
+            here = f"⟨{here}{inside}⟩" if extra else here
+            return f"exact Or.inl {here}"
+
+        def of_group(i: int) -> str:
+            ks = m.groups[i]
+            there = " ∨ ".join(prop(a.slots[k].range.guard, params) for k in ks)
+            text = f"rcases (by gd : {there}) with {' | '.join('e0' for _ in ks)}"
+            for n, k in enumerate(ks):
+                text += (
+                    f"\n      · have e1 : {beta} {args} {_label(i, [])} = {_label(k, [])} := "
+                    f"{_through(n, len(ks), lab)}\n        rw [e1]\n"
+                    f"        exact ⟨{_pick(k, len(a.slots), proof([]))}, by {lab}⟩"
+                )
+            return text
+
+        def slot(i: int) -> str:
+            if i in m.groups:
+                return of_group(i)
+            t = m.slots_back[i]
+            here = _pick(t[0], len(a.slots), proof(t[1]))
+            here = f"⟨{here}{inside}⟩" if extra else here
+            return f"exact ⟨{here}, by {lab}⟩"
+
+        def onto(i: int) -> str:
+            t = m.slots[i]
+            if t is None:
+                return gone
+            same = f"by {lab}"
+            if t[0] in m.groups:
+                ks = m.groups[t[0]]
+                same = _through(ks.index(i), len(ks), lab)
+            return f"exact ⟨{_label(*t)}, {_pick(t[0], len(c.slots), proof(t[1]))}, {same}⟩"
+
+        def node(i: int) -> str:
+            t = m.nodes[i]
+            if t is None:
+                return gone
+            kind = f"(first | rfl | (simp [{fn}, NK.map] <;> omega))"
+            return f"exact ⟨{_pick(t[0], len(c.nodes), proof(t[1]))}, by {lab}, by {kind}⟩"
+
+        def node_back(i: int) -> str:
+            t = m.nodes_back[i]
+            here = _pick(t[0], len(a.nodes), proof(t[1]))
+            here = f"⟨{here}{inside}⟩" if extra else here
+            return f"exact ⟨{here}, by {lab}⟩"
+
+        self.decls.append(
+            f"theorem {name} {self.binders(params, assumed)} :\n"
+            f"    GFam.Map {source} {c.call} ({f} {args}) ({g} {args})\n"
+            f"      ({fn} {args}) ({gn} {args}) ({beta} {args}) := by\n  constructor\n"
+            + block(a.ports, "p", True, into)
+            + block(c.ports, "p", False, back)
+            + block(a.joins, "k", True, link)
+            + block(c.joins, "k", False, link_back)
+            + block(c.slots, "b", False, slot)
+            + block(a.slots, "b", True, onto)
+            + block(a.nodes, "n", True, node)
+            + block(c.nodes, "n", False, node_back)
+        )
+        return name
+
+
+def _proof(terms: Sequence[str], lab: str = "rfl") -> str:
+    """A label of a family at ``terms``: its equation and its guard."""
+    first = "rfl" if lab == "rfl" else f"by {lab}"
+    return "⟨" + ", ".join([*terms, first, "by gd"]) + "⟩"
+
+
+def names_in_scope(reading: Lin, fam: _Fam, alt: _Alt) -> bool:
+    """Whether ``reading`` reads parameters and indices of ``alt`` only."""
+    return names_of(reading) <= {*fam.params, *alt.names}
+
+
+def _count_names(rng: Range) -> set[str]:
+    return set(names_of(rng.guard)) - set(rng.names)
