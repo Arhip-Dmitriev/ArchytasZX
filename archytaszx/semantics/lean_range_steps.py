@@ -635,7 +635,8 @@ class RangeExport(FamWriter):
         )
         return (
             "\n".join(sorted(self.heads))
-            + "\n\nset_option maxRecDepth 100000\nset_option linter.all false\nopen ArchytasZX\n\nnamespace General\n\n"
+            + "\n\nset_option maxRecDepth 100000\nset_option linter.all false\n"
+            "open ArchytasZX\n\nnamespace General\n\n"
             + "\n\n".join(self.decls)
             + "\n\nend General\n"
         )
