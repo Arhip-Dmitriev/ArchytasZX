@@ -10,9 +10,11 @@ from typing import Any, cast
 import pytest
 
 from archytaszx.diagram import family_moves, family_parts
+from archytaszx.diagram.family_double import doubled
 from archytaszx.diagram.family_moves import Embedding
 from archytaszx.diagram.graph import Diagram
 from archytaszx.diagram.links import Range
+from archytaszx.diagram.mixed import double
 from archytaszx.diagram.ranges import at_most, both, num, var
 from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl
@@ -22,7 +24,7 @@ from archytaszx.semantics.decision_check import least_counts
 from archytaszx.semantics.family_proof import general_proof
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_range_read import ReadBackError, read_back
-from archytaszx.semantics.lean_range_steps import RangeExport, export_general
+from archytaszx.semantics.lean_range_steps import RangeExport, export_general, lean_text
 
 from .test_as_written import compared
 from .test_family_moves import moved, port
@@ -178,20 +180,13 @@ def test_proved_for_every_count_and_refuted_when_altered(name: str) -> None:
     assert (left + right).count(old) and altered.verdict is EqualityVerdict.UNEQUAL
 
 
-@pytest.mark.parametrize(
-    ("line", "missing"),
-    [("", None), ("\ncopy scalar V: 2", "a scalar on a diagram")],
-)
-def test_the_export_of_a_box_with_w_nodes(line: str, missing: str | None) -> None:
+@pytest.mark.parametrize("line", ["", "\ncopy scalar V: 2"])
+def test_the_export_of_a_box_with_w_nodes(line: str) -> None:
     text = "count n\nw = W(1 -> 2)\nrepeat {0}<n as V: w\n"
     text += "inputs w.in0[{0}]\noutputs w.out0[{0}], w.out1[{0}]" + line
     found = decide_equal(parse_dsl(text.format("j")), parse_dsl(text.format("i")))
     assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
-    if missing is None:
-        assert "GFam.gW" in kernel.lean(found.proof)
-    else:
-        with pytest.raises(kernel.KernelError, match=f"no Lean export: {missing}"):
-            kernel.lean(found.proof)
+    assert "GFam.gW" in kernel.lean(found.proof)
 
 
 def steps(t: kernel.Theorem) -> Iterator[kernel.Theorem]:
@@ -466,18 +461,96 @@ def test_boundary_items_of_two_dimensions_are_not_aligned() -> None:
         kernel.opened(parse_dsl(text % "d"), parse_dsl(text % "e"), (), ())
 
 
+def _scalars(name: str) -> tuple[str, str]:
+    """The ring with scalars on its boxes, on both sides or in the scalar of the other."""
+    split = RING_TWO.replace("as V: v,w", "as V: v\nrepeat j<n as U: w")
+    return {
+        "same": (f"{RING_ONE}\ncopy scalar V: 2", f"{RING_TWO}\ncopy scalar V: 2"),
+        "index": (f"{RING_ONE}\ncopy scalar V: 2^j", f"{RING_TWO}\ncopy scalar V: 2^j"),
+        "parts": (
+            f"{RING_ONE}\ncopy scalar V: 1/d",
+            f"{split}\ncopy scalar V: 1/sqrt(d)\ncopy scalar U: 1/sqrt(d)",
+        ),
+        "flip": (f"{RING_ONE}\ncopy scalar V: 2^j", f"{RING_TWO}\ncopy scalar V: 2^(n-1-j)"),
+        "power": (f"{RING_ONE}\ncopy scalar V: 1/sqrt(d)", f"{RING_TWO}\nscalar 1/sqrt(d)^n"),
+    }[name]
+
+
 @pytest.mark.parametrize(
-    ("line", "part"),
+    ("name", "old", "new"),
     [
-        ("copy scalar V: 2", "a scalar on a box"),
+        ("same", "V: 2", "V: 3"),
+        ("index", "2^j", "2^(j+1)"),
+        ("parts", "U: 1/sqrt(d)", "U: 1/d"),
+        ("flip", "2^(n-1-j)", "2^(n-j)"),
+        ("power", "scalar 1/sqrt(d)^n", "scalar 1/sqrt(d)^(n+1)"),
     ],
 )
-def test_no_equal_without_a_lean_lemma(line: str, part: str) -> None:
-    left, right = (parse_dsl(f"{text}\n{line}") for text in EQUATIONS["ring"][:2])
-    assert general_proof(left, right) is None
-    found = decide_equal(left, right)
-    assert found.verdict is EqualityVerdict.UNKNOWN and f"({part}: " in found.reason
-    assert general_proof(left, left) is not None
+def test_scalars_on_the_boxes_are_stated_in_the_export(name: str, old: str, new: str) -> None:
+    left, right = _scalars(name)
+    pair = parse_dsl(left), parse_dsl(right)
+    found = decide_equal(*pair)
+    assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
+    kernel.check(found.proof)
+    text = kernel.lean(found.proof)
+    assert "GFam.rate" in text and "sorry" not in text
+    other = pair[0], parse_dsl(right.replace(old, new))
+    with pytest.raises(ReadBackError):
+        read_back(text, "main", other, {"p_n": "n", "p_d": "d"})
+    with pytest.raises(kernel.KernelError, match="scaled"):
+        kernel.scaled(found.proof.inference.premises[0], *other)
+    assert decide_equal(*other).verdict is EqualityVerdict.UNEQUAL
+
+
+def test_scalars_that_are_not_matched_leave_the_pair_open() -> None:
+    left, right = (
+        f"{text}\ncopy scalar V: {x}"
+        for text, x in ((RING_ONE, "(-1)^j"), (RING_TWO, "(-1)^(n+1+j)"))
+    )
+    found = decide_equal(parse_dsl(left), parse_dsl(right))
+    assert found.verdict is EqualityVerdict.UNKNOWN and "different scalars" in found.reason
+
+
+_LOST = """count n
+v = Z(1 -> 2)%s; g = G(1 -> 0)
+repeat {0}<n as V: v,g
+link v.out1[{0}] -> g.in0[{0}]
+inputs v.in0[{0}]
+outputs v.out0[{0}]"""
+
+
+def test_a_discard_is_decided_on_the_doubled_pair() -> None:
+    left, right = (_LOST.replace("%s", x) for x in (" phase{1: 1/3}", ""))
+    pair = parse_dsl(left.replace("{0}", "j")), parse_dsl(right.replace("{0}", "j"))
+    proof = general_proof(*pair)
+    assert proof is not None and proof.inference.kind == "channels"
+    kernel.check(proof)
+    text = kernel.lean(proof)
+    assert "theorem main " in text and "theorem main_without_discard " in text
+    two, bare = kernel.channel_pairs(*pair)
+    assert bare is not None
+    read_back(text, "main", two, {"p_n": "n", "p_d": "d"})
+    read_back(text, "main_without_discard", bare, {"p_n": "n", "p_d": "d"})
+    with pytest.raises(kernel.KernelError, match="equation of their own"):
+        kernel.channels(proof.inference.premises[0], None, *pair)
+    for x in pair:
+        for n in (0, 1, 2):
+            put = {"n": n, "d": 2}
+            made = doubled(x).substitute(put), double(x.substitute(put))
+            assert decide_equal(*made).verdict is EqualityVerdict.EQUAL
+    kept = parse_dsl(
+        "count n\nv = Z(1 -> 1)\nrepeat j<n as V: v\ninputs v.in0[j]\noutputs v.out0[j]"
+    )
+    assert general_proof(kept, pair[1]) is None
+
+
+def test_a_phase_outside_the_discarded_boxes_counts_without_a_copy() -> None:
+    body = _LOST.replace("%s", "").replace("{0}", "j")[len("count n\n") :]
+    text = "count n\nz = Z(0 -> 0, 2) phase{1: 1/3}\n" + body
+    pair = parse_dsl(text), parse_dsl(text.replace("1/3", "-1/3"))
+    _, bare = kernel.channel_pairs(*pair)
+    assert bare is not None and general_proof(*bare) is None and general_proof(*pair) is None
+    assert decide_equal(*pair).verdict is EqualityVerdict.UNEQUAL
 
 
 @pytest.mark.parametrize("scalar", ["2", "1/d", "2^n", "1/sqrt(d)", "I/d^n"])
@@ -500,7 +573,8 @@ def _stated(name: str) -> tuple[str, str, tuple[Diagram, Diagram], dict[str, str
     proof = general_proof(left, right)
     assert proof is not None
     out = RangeExport()
-    text = out.source(proof, "main")
+    out.state(proof, "main")
+    text = lean_text(out)
     params = out.fam(proof.lhs).params
     return text, "main", (proof.lhs, proof.rhs), {lean: n for n, lean in params.items()}
 
@@ -661,12 +735,12 @@ def test_decide_names_the_lean_export_where_there_is_one(dim: str, said: str) ->
     assert said in note and "not the pair" not in note
 
 
-_COPIES = """count n
-w = W(1 -> 2)
-repeat {0}<n as V: w
-inputs w.in0[{0}]
-outputs w.out0[{0}], w.out1[{0}]
-copy scalar V: 2"""
+_COPIES = """dim d
+count n
+v = Z(1 -> 1, d^{0})
+repeat {0}<n as V: v
+inputs v.in0[{0}]
+outputs v.out0[{0}]"""
 
 
 @pytest.mark.parametrize(
