@@ -66,9 +66,12 @@ ALTERED: dict[str, tuple[str, Change, Change]] = {
         None,
     ),
     "Z for X": ("ghz", ("g4 = X", "g4 = Z"), None),
-    "outputs in the other order": (
+    "children in the other order": (
         "ghz",
-        ("outputs g3.out0, g4.out0", "outputs g4.out0, g3.out0"),
+        (
+            "g3.out0, g4.out0\noutputs g3.out0, g4.out0",
+            "g4.out0, g3.out0\noutputs g4.out0, g3.out0",
+        ),
         None,
     ),
     "one level more": ("ghz", ("repeat n as", "repeat n + 1 as"), None),
@@ -172,7 +175,7 @@ def test_an_equation_with_other_names(name: str) -> None:
 
 
 def test_an_equation_at_a_fixed_dimension() -> None:
-    left, right = (t.replace("dim d", "dim 3").replace("d)", "3)") for t in SIDES["ghz"][:2])
+    left, right = (t.replace("dim d", "").replace("d)", "3)") for t in SIDES["ghz"][:2])
     source = _export(left, right.replace("d^(-1/2)", "3^(-1/2)"), 0)
     assert source is not None and "(rt 3)⁻¹ (idxL.expand n)" in source
     assert "FamGhz.famGhz 3 (by decide) n" in source and "dimension 3" in source
