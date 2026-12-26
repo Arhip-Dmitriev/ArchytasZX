@@ -2912,13 +2912,14 @@ class _Refuter:
         """Per leaf without a `gs` entry, in a table of at least `LEAF_GEN_MIN` entries or a
         field of order at least `WIDE_ORDER`, its
         closed form `NF` (checked by `leafV`): `.z`, `.x` or `.f` with the residues at each
-        value packed `b` bits each, else `.raw`; None otherwise."""
+        value packed `b` bits each, else (and in a table shorter than the dimension) `.raw`;
+        None otherwise."""
         out: list[str | None] = []
         for n, (_scope, tab), g0 in zip(net.nodes, leaves, gs, strict=True):
             if g0 is not None or len(tab) < LEAF_GEN_MIN and self.M < WIDE_ORDER:
                 out.append(None)
                 continue
-            out.append(self.nf_of(n))
+            out.append(self.nf_of(n) if len(tab) >= self.dimv(n.dim) else ".raw")
         return out
 
     def nf_of(self, n: LNode) -> str:

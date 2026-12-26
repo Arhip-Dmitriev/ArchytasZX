@@ -31,7 +31,13 @@ from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_net import LNet, LNode
 from archytaszx.semantics.lean_numeric import export_numeric_refutation
-from archytaszx.semantics.lean_refute import _expanded, _Refuter, differ_at, export_refutation
+from archytaszx.semantics.lean_refute import (
+    _expanded,
+    _primes,
+    _Refuter,
+    differ_at,
+    export_refutation,
+)
 from archytaszx.semantics.lean_scalar import Inv, Rt
 from archytaszx.semantics.lean_subst import (
     State,
@@ -1034,6 +1040,17 @@ def test_a_root_of_a_rational_square_is_inverted_by_its_conjugate() -> None:
     gauss = sp.Poly(1 + 2 * z + 2 * z**4, z, domain="QQ").rem(r.phi())
     for f in (gauss, sp.Poly(2 + z, z, domain="QQ")):
         assert (f * r.inverse(f)).rem(r.phi()) == sp.Poly(1, z, domain="QQ")
+
+
+def test_a_pinned_node_in_a_wide_order_has_no_vector() -> None:
+    d = parse_diagram("a = Z(0 -> 1, literal 300) phase{k: k/300}")
+    r = _Refuter(d, parse_diagram("a = Z(0 -> 1, literal 300)"), {}, None)
+    r.setup_env()
+    r.choose_m()
+    r.M = 300**3
+    r.p, r.w = next(iter(_primes(r.M)))
+    assert r.v_tables(r.a.net, [((), [1])], [None]) == [".raw"]
+    assert str(r.v_tables(r.a.net, [((0,), [1] * 300)], [None])[0]).startswith("(.z ")
 
 
 def test_a_zero_phase_is_scanned_once() -> None:
