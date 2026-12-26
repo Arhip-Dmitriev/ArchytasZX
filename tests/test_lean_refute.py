@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 from pathlib import Path
 from typing import Any
@@ -331,6 +332,45 @@ def test_lean_checks_a_refutation_with_big_powers(tmp_path: Path) -> None:
 
 def test_a_large_network_is_contracted() -> None:
     assert "elimR " in _refutation("contracted")
+
+
+def _star(d: int, phase: str) -> str:
+    """A Z spider with three legs, each through two X boxes with ``phase``."""
+    parts = [f"z = Z(0 -> 3, literal {d})"]
+    for i, j in itertools.product(range(3), range(2)):
+        parts.append(f"a{i}{j} = X(1 -> 1, literal {d}) phase {{1: {phase}}}")
+        parts.append(f"wire {f'a{i}{j - 1}.out0' if j else f'z.out{i}'} -- a{i}{j}.in0")
+    return "; ".join(parts)
+
+
+def _packed(monkeypatch: pytest.MonkeyPatch, fields: int) -> str:
+    """The refutation of a star with every elimination on numbers of at most ``fields``."""
+    from archytaszx.semantics import lean_refute
+
+    monkeypatch.setattr(lean_refute, "ELIM_DESCENT", False)
+    monkeypatch.setattr(lean_refute, "ELIM_CHUNK", 1)
+    monkeypatch.setattr(lean_refute, "ELIM_PACK", fields)
+    monkeypatch.setattr(lean_refute, "ELIM_PACK_MIN", 1)
+    left, right = (parse_diagram(_star(3, phase)) for phase in ("1/3", "0"))
+    return export_refutation(left, right, decide_equal(left, right).counterexample or {})
+
+
+def test_large_eliminations_multiply_packed_tables(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "(5, 3, 126), (4, 3, 42)" in _packed(monkeypatch, 9)
+    source = _packed(monkeypatch, 3)
+    assert (
+        "elimR_packs " in source and "(5, 0, 2), (4, 3, 42)" in source and "elimCD_ok" not in source
+    )
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("fields", [3, 9])
+def test_lean_checks_packed_eliminations(
+    fields: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    passed, message = L.check(_packed(monkeypatch, fields), str(tmp_path / "packed.lean"))
+    assert passed, message
 
 
 @pytest.mark.parametrize("name", ["weighted", "x_weighted"])
