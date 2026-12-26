@@ -2917,7 +2917,7 @@ def leafL (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : ℕ
     sc'.all (fun x => sc.contains x && S.dim x == d) &&
     (xexpr bs d n).norm U σ == e && e.vars.all (sc'.contains ·) &&
     (nlegs n).all (fun x => ((texpr bs x).norm U σ).vars.all (sc.contains ·)) &&
-    (List.range d).all fun s => tab.getD s 0 == tmN p w M (tXT M (P n.ph) d [s] []) * 1 % p
+    xAll p w M (P n.ph) d (tab.getD · 0)
 
 theorem leafL_leafS (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
     (U : List ℕ) (σ : ℕ → ℕ) (bs : List (ℕ × LX)) (n : Node) (sc sc' : List ℕ) (e : LX) (d : ℕ)
@@ -2945,7 +2945,11 @@ theorem leafL_leafS (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) 
     simp only [LX.norm_eval]
     rfl
   rw [hA]
-  exact (htab _ (Nat.mod_lt _ hd)).symm ▸ rfl
+  have h1 : ∀ t, tmN p w M t * 1 % p = tmN p w M t := fun t => by
+    rcases Nat.eq_zero_or_pos p with rfl | hp
+    · simp
+    · rw [mul_one, Nat.mod_eq_of_lt (tmN_lt p w M hp.ne' t)]
+  rw [h1, ← xAll_eq p w M _ _ hd (Nat.dvd_of_mod_eq_zero hM) _ htab _ (Nat.mod_lt _ hd)]
 
 /-! ## Z steps -/
 

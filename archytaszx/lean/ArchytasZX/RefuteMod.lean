@@ -1346,6 +1346,139 @@ theorem tmN_tXT (p w M d : ℕ) (P : ℕ → ℕ × List ℤ) (hd : 0 < d) (hdM 
       _ = _ := by ring
   rw [add_assoc, hx, ← add_assoc, Nat.add_mul_mod_self_left]
 
+/-- `Σ cs[i] z ^ i` mod `p` by Horner's rule. -/
+def hor (p z : ℕ) : List ℕ → ℕ
+  | [] => 0
+  | c :: cs => (c + z * hor p z cs) % p
+
+theorem hor_cast (p z : ℕ) : ∀ (d : ℕ) (c : ℕ → ℕ),
+    (hor p z ((List.range d).map c) : ZMod p) = ∑ k ∈ range d, (c k : ZMod p) * (z : ZMod p) ^ k := by
+  intro d
+  induction d with
+  | zero => intro c; simp [hor]
+  | succ d ih =>
+    intro c
+    rw [List.range_succ_eq_map, List.map_cons, List.map_map, hor, ZMod.natCast_mod, Nat.cast_add,
+      Nat.cast_mul, ih, Finset.sum_range_succ', Finset.mul_sum, pow_zero, mul_one, add_comm]
+    congr 1
+    refine Finset.sum_congr rfl fun k _ => ?_
+    simp only [Function.comp_apply]
+    ring
+
+/-- The residues of an X spider with the one output `s` are `f s` for `s < d`, by Horner's rule. -/
+def xHor (p w M : ℕ) (P : ℕ → ℕ × List ℤ) (d : ℕ) (f : ℕ → ℕ) : Bool :=
+  (List.range d).all fun s =>
+    f s == hor p (pm p M w (M / d * s % M)) ((List.range d).map fun k => pm p M w ((P k).1 % M))
+
+/-- The `a` with `P 1 = P 0 + M / d * a` mod `M`, when there is one. -/
+def xSl (M : ℕ) (P : ℕ → ℕ × List ℤ) (d : ℕ) : ℕ :=
+  ((P 1).1 % M + (M - (P 0).1 % M)) % M / (M / d)
+
+/-- `xHor` for phases `P 0 + M / d * a * k`: `d` times the unit `P 0` where `d ∣ a + s`, else 0. -/
+def xLin (p w M : ℕ) (P : ℕ → ℕ × List ℤ) (d a : ℕ) (f : ℕ → ℕ) : Bool :=
+  (List.range d).all (fun k => (P k).1 % M == ((P 0).1 + M / d * (a * k)) % M) &&
+    (List.range d).all fun s =>
+      if (a + s) % d = 0 then f s == d * pm p M w ((P 0).1 % M) % p
+      else f s == 0 && Nat.gcd (pm p M w (M / d * (a + s) % M) + (p - 1)) p == 1
+
+/-- The residues of an X spider with the one output `s` are `f s` for `s < d`: by `xLin` or
+`xHor` when `w ^ M = 1` mod `p`, else each by its own sum. -/
+def xAll (p w M : ℕ) (P : ℕ → ℕ × List ℤ) (d : ℕ) (f : ℕ → ℕ) : Bool :=
+  (0 < p && 0 < M && pm p M w M == 1 % p &&
+    (xLin p w M P d (xSl M P d) f || xHor p w M P d f)) ||
+  (List.range d).all fun s => f s == tmN p w M (tXT M P d [s] [])
+
+theorem tmv_tXT (p w M : ℕ) (P : ℕ → ℕ × List ℤ) (d s : ℕ) :
+    tmv p w (tXT M P d [s] []) =
+      ∑ k ∈ range d, (w : ZMod p) ^ ((P k).1 + M / d * (k * s)) := by
+  rw [← List.toFinset_range, List.sum_toFinset _ List.nodup_range]
+  simp [tmv, tXT, List.map_map, Function.comp_def]
+
+theorem tmN_lt (p w M : ℕ) (hp : p ≠ 0) (t : Terms) : tmN p w M t < p := by
+  cases t with
+  | nil => simpa [tmN] using Nat.pos_of_ne_zero hp
+  | cons q t => exact Nat.mod_lt _ (Nat.pos_of_ne_zero hp)
+
+theorem pow_modM {p w M : ℕ} (hw : (w : ZMod p) ^ M = 1) (e : ℕ) :
+    (w : ZMod p) ^ (e % M) = (w : ZMod p) ^ e := by
+  conv_rhs => rw [← Nat.div_add_mod e M, pow_add, pow_mul, hw, one_pow, one_mul]
+
+theorem pm_cast {p w M : ℕ} (hw : (w : ZMod p) ^ M = 1) (hM0 : 0 < M) (e : ℕ) :
+    (pm p M w (e % M) : ZMod p) = (w : ZMod p) ^ e := by
+  rw [pm_eq p M w _ ((Nat.mod_lt _ hM0).trans M.lt_two_pow_self), ZMod.natCast_mod, Nat.cast_pow,
+    pow_modM hw]
+
+theorem xAll_eq (p w M : ℕ)
+    (P : ℕ → ℕ × List ℤ) (d : ℕ) (hd : 0 < d) (hdM : d ∣ M) (f : ℕ → ℕ)
+    (h : xAll p w M P d f = true) (s : ℕ) (hs : s < d) :
+    f s = tmN p w M (tXT M P d [s] []) := by
+  simp only [xAll, Bool.or_eq_true (_ && _), Bool.and_eq_true, decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨hp0, hM0⟩, hw1⟩, h⟩ | h
+  swap
+  · simp only [List.all_eq_true, List.mem_range, beq_iff_eq] at h
+    exact h s hs
+  have hp : p ≠ 0 := hp0.ne'
+  have hw : (w : ZMod p) ^ M = 1 := by
+    have e := beq_iff_eq.1 hw1
+    rw [pm_eq p M w M M.lt_two_pow_self] at e
+    rw [← Nat.cast_pow, ← ZMod.natCast_mod, e, ZMod.natCast_mod, Nat.cast_one]
+  have hcast : ∀ x, x < p → (x : ZMod p) = tmv p w (tXT M P d [s] []) →
+      x = tmN p w M (tXT M P d [s] []) := by
+    intro x hx e
+    rw [← tmN_castW p w M hp hw hM0, ZMod.natCast_eq_natCast_iff'] at e
+    rwa [Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt (tmN_lt p w M hp _)] at e
+  simp only [Bool.or_eq_true] at h
+  rcases h with h | h
+  · generalize xSl M P d = a at h
+    simp only [xLin, Bool.and_eq_true, List.all_eq_true, List.mem_range, beq_iff_eq] at h
+    obtain ⟨hP, hf⟩ := h
+    have hfs := hf s hs
+    obtain ⟨q, rfl⟩ := hdM
+    rw [Nat.mul_div_cancel_left _ hd] at hP hfs
+    have hS : tmv p w (tXT (d * q) P d [s] []) =
+        (w : ZMod p) ^ (P 0).1 * ∑ k ∈ range d, ((w : ZMod p) ^ (q * (a + s))) ^ k := by
+      rw [tmv_tXT, Finset.mul_sum, Nat.mul_div_cancel_left _ hd]
+      refine Finset.sum_congr rfl fun k hk => ?_
+      rw [pow_add, ← pow_modM hw (P k).1, hP k (Finset.mem_range.1 hk), pow_modM hw, ← pow_add,
+        ← pow_mul, ← pow_add]
+      congr 1
+      ring
+    split_ifs at hfs with hz
+    · simp only [beq_iff_eq] at hfs
+      refine hcast _ (hfs ▸ Nat.mod_lt _ hp0) ?_
+      obtain ⟨r, hr⟩ := Nat.dvd_of_mod_eq_zero hz
+      have h1 : (w : ZMod p) ^ (q * (a + s)) = 1 := by
+        rw [hr, show q * (d * r) = d * q * r by ring, pow_mul, hw, one_pow]
+      rw [hfs, hS, h1, ZMod.natCast_mod, Nat.cast_mul, pm_cast hw hM0]
+      simp [mul_comm]
+    · simp only [Bool.and_eq_true, beq_iff_eq] at hfs
+      refine hcast _ (hfs.1 ▸ hp0) ?_
+      rw [hfs.1, hS]
+      set z := (w : ZMod p) ^ (q * (a + s)) with hzdef
+      have hu : IsUnit (z - 1) := by
+        have hc := (ZMod.isUnit_iff_coprime _ p).2 hfs.2
+        have e : ((pm p (d * q) w (q * (a + s) % (d * q)) + (p - 1) : ℕ) : ZMod p) = z - 1 := by
+          rw [Nat.cast_add, pm_cast hw hM0, Nat.cast_sub hp0, ZMod.natCast_self, Nat.cast_one]
+          ring
+        rwa [e] at hc
+      have hzd : z ^ d = 1 := by
+        rw [hzdef, ← pow_mul, show q * (a + s) * d = d * q * (a + s) by ring, pow_mul, hw, one_pow]
+      have hg := geom_sum_mul z d
+      rw [hzd, sub_self] at hg
+      rw [hu.mul_left_eq_zero.1 hg, mul_zero, Nat.cast_zero]
+  · simp only [xHor, List.all_eq_true, List.mem_range, beq_iff_eq] at h
+    have hfs := h s hs
+    refine hcast _ ?_ ?_
+    · rw [hfs]
+      obtain ⟨n, rfl⟩ := Nat.exists_eq_succ_of_ne_zero hd.ne'
+      rw [List.range_succ_eq_map, List.map_cons]
+      exact Nat.mod_lt _ hp0
+    · rw [hfs, hor_cast, tmv_tXT]
+      refine Finset.sum_congr rfl fun k _ => ?_
+      rw [pm_cast hw hM0, pm_cast hw hM0, ← pow_mul, ← pow_add]
+      congr 1
+      ring
+
 /-- An X node's factor holds the entry of `g` at `(Σ outs + (d - 1) Σ ins) % d`, with its labels
 in `U` read from `σ`, and covers its other labels; `g` holds the residue of the node's entry with
 the one output `s` and no inputs at each `s < d`. -/
@@ -1354,7 +1487,7 @@ def leafXR (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : �
   let d := S.dimv n.dim
   (n.kind == .X && M % d == 0 && 0 < d) &&
     (n.outs ++ n.ins).all (fun x => F.scope.contains x || U.contains x) &&
-    (List.range d).all (fun s => g.get (fun _ => s) [0] == tmN p w M (tXT M (P n.ph) d [s] [])) &&
+    xAll p w M (P n.ph) d (fun s => g.get (fun _ => s) [0]) &&
     (assigns S.dim F.scope).all fun τ => F.at τ == g.get (fun _ =>
       ((n.outs.map (pin U σ τ)).sum + (d - 1) * (n.ins.map (pin U σ τ)).sum) % d) [0]
 
@@ -1380,7 +1513,8 @@ theorem leafXR_valW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) 
   rw [F.at_congr τ ρ fun l hl => (hρτ l hl).symm, hF ρ hρ, hval, ← tmN_castW p w M hp hw hM0]
   congr 1
   simp only [valW, hbs, Bool.false_eq_true, ite_false, hk, tensorW, tensorT]
-  rw [tmN_tXT p w M _ (P n.ph) hd hdM, hg _ (Nat.mod_lt _ hd)]
+  rw [tmN_tXT p w M _ (P n.ph) hd hdM]
+  exact (xAll_eq p w M _ _ hd hdM _ hg _ (Nat.mod_lt _ hd)).symm
 
 theorem leafXR_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
     (hp : p ≠ 0) (hw : (w : ZMod p) ^ M = 1) (hM0 : 0 < M) (hMb : M ≤ 2 ^ 64) (U : List ℕ)
@@ -1420,7 +1554,7 @@ def leafXD (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : �
   let d := S.dimv n.dim
   (n.kind == .X && M % d == 0 && 0 < d) && (n.outs ++ n.ins).Nodup &&
     (n.outs ++ n.ins).isPerm F.scope && (n.outs ++ n.ins).all (fun x => !U.contains x) &&
-    (List.range d).all (fun s => (G >>> (b * s)) % 2 ^ b == tmN p w M (tXT M (P n.ph) d [s] [])) &&
+    xAll p w M (P n.ph) d (fun s => (G >>> (b * s)) % 2 ^ b) &&
     RT.beq F.table (xdesc S.dim d G b
       (fun x => (if n.outs.contains x then 1 else 0) + (if n.ins.contains x then d - 1 else 0))
       F.scope 0)
@@ -1457,7 +1591,7 @@ theorem leafXD_valW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) 
   simp only [valW, hbs, Bool.false_eq_true, ite_false, hk, tensorW, tensorT]
   have key : ∀ f : ℕ → ℕ, (F.scope.map f).sum = ((n.outs ++ n.ins).map f).sum :=
     fun f => ((hperm.map f).sum_eq).symm
-  rw [tmN_tXT p w M _ (P n.ph) hd hdM, ← hG _ (Nat.mod_lt _ hd), RFac.at, hT,
+  rw [tmN_tXT p w M _ (P n.ph) hd hdM, ← xAll_eq p w M _ _ hd hdM _ hG _ (Nat.mod_lt _ hd), RFac.at, hT,
     xdesc_get _ _ _ _ _ τ _ _ hτ, Nat.zero_add, key, sum_cf _ _ _ hnd τ]
 
 theorem leafXD_val (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
@@ -1541,8 +1675,7 @@ def nfOK (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : ℕ)
       (List.range (S.dimv n.dim)).all fun k =>
         gb G b k == tmN p w M [(1, (P n.ph k).1, (P n.ph k).2)]
   | .x G b => n.kind == .X && M % S.dimv n.dim == 0 && 0 < S.dimv n.dim &&
-      (List.range (S.dimv n.dim)).all fun s =>
-        gb G b s == tmN p w M (tXT M (P n.ph) (S.dimv n.dim) [s] [])
+      xAll p w M (P n.ph) (S.dimv n.dim) (gb G b)
   | .f G b => n.kind == .F && n.outs.length == 1 && n.ins.length == 1 &&
       M % S.dimv n.dim == 0 && 0 < S.dimv n.dim &&
       (List.range (S.dimv n.dim)).all fun s =>
@@ -1604,7 +1737,7 @@ theorem nfVal_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
     have hdM : S.dimv n.dim ∣ M := Nat.dvd_of_mod_eq_zero hmod
     have hbs : isBS n = false := by simp [isBS, hk]
     simp only [nfVal, valW, hbs, Bool.false_eq_true, ite_false, hk, tensorW, tensorT]
-    rw [tmN_tXT p w M _ (P n.ph) hd hdM, hG _ (Nat.mod_lt _ hd)]
+    rw [tmN_tXT p w M _ (P n.ph) hd hdM, xAll_eq p w M _ _ hd hdM _ hG _ (Nat.mod_lt _ hd)]
   | f G b =>
     simp only [nfOK, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
       decide_eq_true_eq] at h
