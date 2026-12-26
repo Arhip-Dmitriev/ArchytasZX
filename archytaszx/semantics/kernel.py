@@ -702,9 +702,26 @@ def tidied(t: Theorem, a: Diagram, b: Diagram) -> Theorem:
     return Theorem(_TOKEN, a, b, Inference("tidy", (t,)))
 
 
+def uncovered(d: Diagram) -> str | None:
+    """The part of a diagram with general boxes that the Lean lemmas of their rules do not
+    state, or None."""
+    if d.family is None:
+        return None
+    if d.scalar.to_sympy() != 1 or d.divisors:
+        return "a scalar"
+    if any(box.copy_scalar is not None for box in d.family.boxes):
+        return "a scalar on a box"
+    if any(node.generator_type.name in MIXED_ONLY for _, node in d.family.nodes):
+        return "a discard"
+    return None
+
+
 def _valid(*sides: Diagram) -> None:
-    """KernelError on a side with a port copy without exactly one partner."""
+    """KernelError on a side with a port copy without exactly one partner, or with a part that is
+    :func:`uncovered`."""
     for side in sides:
+        if (part := uncovered(side)) is not None:
+            raise KernelError(f"{part} next to general boxes: no Lean lemma covers it")
         if isinstance(side, GeneralDiagram) and (issues := general_issues(side)):
             raise KernelError("; ".join(issues))
 

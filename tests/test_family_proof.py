@@ -454,6 +454,22 @@ def test_boundary_items_of_two_dimensions_are_not_aligned() -> None:
         kernel.opened(parse_dsl(text % "d"), parse_dsl(text % "e"), (), ())
 
 
+@pytest.mark.parametrize(
+    ("line", "part"),
+    [
+        ("scalar 2", "a scalar"),
+        ("scalar d^2", "a scalar"),
+        ("copy scalar V: 2", "a scalar on a box"),
+    ],
+)
+def test_no_equal_without_a_lean_lemma(line: str, part: str) -> None:
+    left, right = (parse_dsl(f"{text}\n{line}") for text in EQUATIONS["ring"][:2])
+    assert general_proof(left, right) is None
+    found = decide_equal(left, right)
+    assert found.verdict is EqualityVerdict.UNKNOWN and f"({part}: " in found.reason
+    assert general_proof(left, left) is not None
+
+
 def _stated(name: str) -> tuple[str, str, tuple[Diagram, Diagram], dict[str, str]]:
     """The export of an equation and what its read-back is given."""
     left, right = map(parse_dsl, EQUATIONS[name][:2])
