@@ -1592,6 +1592,11 @@ def decide_general(
                 prove_equal=prove_equal,
                 family_first=family_first,
             )
+    except BangBoxError:
+        refused = count_not_allowed(left, right, restrict)
+        if refused is None:
+            raise
+        return refused
     finally:
         _RESIDUAL_PATHS.reset(residual)
         _USE_PATH_SUM.reset(token)
@@ -1681,6 +1686,34 @@ def _decide_general_boxes(
             else MappingProxyType({**{c.symbol: c.c for c in at.clauses}, **point})
         ),
     )
+
+
+def count_not_allowed(
+    left: Diagram, right: Diagram, restrict: Restriction | str | Mapping[str, str] | None
+) -> Decision | None:
+    """UNKNOWN when putting in the clauses of ``restrict`` gives a box a negative or fractional
+    count, else None."""
+    from archytaszx.semantics import restrict as R
+
+    if restrict is None:
+        return None
+    clauses = R.parse_restriction(restrict)
+    clauses = R.Restriction(tuple(c for c in clauses.clauses if c.form == R.EQ))
+    if clauses.empty:
+        return None
+    try:
+        clauses = R.validate(clauses, left, right)
+        R.subst_pair(left, right, clauses)
+    except DecideGrammarError:
+        return None
+    except BangBoxError as exc:
+        return Decision(
+            EqualityVerdict.UNKNOWN,
+            DecisionMethod.NONE,
+            f"a box count is not allowed at {clauses.text()}, so there is no diagram: {exc}",
+            restriction=clauses,
+        )
+    return None
 
 
 def _at_box_floors(decision: Decision, left: Diagram, right: Diagram) -> Decision:

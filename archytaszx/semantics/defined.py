@@ -345,17 +345,31 @@ def holds_where(left: Diagram, right: Diagram, restriction: Restriction | None =
 
 
 def counts_where(left: Diagram, right: Diagram, restriction: Restriction | None = None) -> str:
-    """``; for n >= 3, where no box has a negative count`` for a claim of the pair, empty when
-    none ever has or ``restriction`` fixes or replaces a symbol; KernelError when no such least
-    count is found."""
-    from archytaszx.semantics.kernel import box_floors
-    from archytaszx.semantics.restrict import SIDE
+    """``; for n >= 3, where no box has a negative count`` for a claim of the pair with the
+    clauses of ``restriction`` put in, empty when none ever has; KernelError when a count is
+    not allowed there or no such least count is found."""
+    from archytaszx.diagram.bangbox import BangBoxError
+    from archytaszx.semantics.kernel import KernelError, box_floors
+    from archytaszx.semantics.restrict import EQ, FINITE, GE, Restriction, subst_pair
 
     clauses = () if restriction is None else tuple(restriction.clauses)
-    if any(c.form != SIDE for c in clauses):
+    if any(c.form == FINITE for c in clauses):
         return ""
-    text = ", ".join(c.text() for c in box_floors(left, right, clauses))
-    return f"; for {text}, where no box has a negative count" if text else ""
+    if restriction is not None:
+        try:
+            fixed = Restriction(tuple(c for c in clauses if c.form == EQ))
+            left, right = subst_pair(left, right, fixed)
+        except BangBoxError as exc:
+            raise KernelError(f"a box count is not allowed at {fixed.text()}: {exc}") from exc
+    shifts = {c.fresh: c for c in clauses if c.form == GE and c.fresh}
+    names = []
+    for floor in box_floors(left, right, clauses):
+        shift = shifts.get(floor.symbol)
+        low = floor.domain.lo if floor.domain is not None else None
+        names.append(
+            floor.text() if shift is None or low is None else f"{shift.symbol} >= {shift.c + low}"
+        )
+    return f"; for {', '.join(names)}, where no box has a negative count" if names else ""
 
 
 def undefined_at(values: Mapping[str, object], *diagrams: Diagram) -> str:

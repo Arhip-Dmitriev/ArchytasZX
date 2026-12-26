@@ -407,6 +407,44 @@ def test_decide_names_the_floor_of_a_count() -> None:
         assert note is None or note in decision.reason
 
 
+@pytest.mark.parametrize(
+    ("count", "restrict", "equal", "note"),
+    [
+        ("n - 9", "n = 4", False, "not allowed at n = 4"),
+        ("n - 9", "n = 12", True, None),
+        ("n - 9", "n = 2*m", True, "for m >= 5,"),
+        ("n - 9", "n = 2*m + 9", True, None),
+        ("n - 9", "n >= 5", True, "for n >= 9,"),
+        ("n - 9", "n >= 9", True, None),
+        ("2^(n - 2)", "n = 1", False, "not allowed at n = 1"),
+        ("2^(n - 2)", "n = 2*m", True, "for m >= 1,"),
+    ],
+)
+def test_a_restriction_carries_the_floor_of_a_count(
+    count: str, restrict: str, equal: bool, note: str | None
+) -> None:
+    from archytaszx.repl.parser import parse_dsl
+    from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+    from archytaszx.semantics.prove import prove_general
+
+    right = f"""dim d
+count n
+a = Z(1 -> 1, d)
+repeat {count} as A: a
+inputs a.in0
+outputs a.out0
+"""
+    left = right.replace("repeat", "b = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nrepeat")
+    left = left.replace(": a\n", ": a, b\n").replace("outputs a", "outputs b")
+    pair = parse_dsl(left), parse_dsl(right)
+    decision = decide_equal(*pair, restrict=restrict, max_samples=0)
+    assert (decision.verdict is EqualityVerdict.EQUAL) is equal, decision.reason
+    assert ("negative count" in decision.reason) is (equal and note is not None)
+    assert note is None or note in decision.reason
+    proof = prove_general(*pair, restrict=restrict, max_samples=0)
+    assert proof.proved is equal, proof.reason
+
+
 def test_a_box_negative_at_zero_holds_from_its_floor() -> None:
     """n - 1 copies of 2 = n copies of 2 halved: no side has a box at n = 0, so the theorem
     holds for n >= 1 and no induction over n takes it."""

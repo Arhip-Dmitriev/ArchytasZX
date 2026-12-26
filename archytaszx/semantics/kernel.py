@@ -463,9 +463,11 @@ def _mult_floor(
     )
 
 
-def _every_copy_floor(d: Diagram, box: BangBox, lows: Mapping[str, int]) -> tuple[str, int] | None:
-    """:func:`_mult_floor` of a multiplicity reading the indices of the boxes around ``box``,
-    each at least its value in the first copy, copy pair or tree level."""
+def _every_copy_floor(
+    d: Diagram, box: BangBox, count: sp.Expr, lows: Mapping[str, int]
+) -> tuple[str, int] | None:
+    """:func:`_mult_floor` of ``count``, reading the indices of the boxes around ``box``, each
+    at least its value in the first copy, copy pair or tree level."""
     first: dict[str, int] = {}
     at = box.parent
     while at is not None:
@@ -481,13 +483,19 @@ def _every_copy_floor(d: Diagram, box: BangBox, lows: Mapping[str, int]) -> tupl
             if name is not None:
                 first.setdefault(name, low)
         at = outer.parent
-    return _mult_floor(box.multiplicity.to_sympy(), {**lows, **first}, first)
+    return _mult_floor(count, {**lows, **first}, first)
 
 
-def _with_box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> tuple[Clause, ...]:
+def _with_box_floors(
+    lhs: Diagram,
+    rhs: Diagram,
+    domain: tuple[Clause, ...],
+    values: Mapping[str, sp.Expr] | None = None,
+) -> tuple[Clause, ...]:
     """``domain`` with a side clause ``x >= v`` for each free multiplicity ``x`` whose boxes on
-    either side are negative below ``v``, in some copy for a box reading a copy index;
-    KernelError when a box multiplicity is negative under every floor."""
+    either side are negative below ``v``, in some copy for a box reading a copy index, each
+    symbol of ``values`` read as its expression; KernelError when a box multiplicity is negative
+    under every floor."""
     from archytaszx.diagram.bangbox import index_symbols
     from archytaszx.semantics.restrict import MULTIPLICITY, SIDE
 
@@ -507,10 +515,14 @@ def _with_box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> 
             if not names:
                 continue
             known = {**lows, **needed}
+            count = box.multiplicity.to_sympy()
+            if values:
+                put = {x: values[x.name] for x in count.free_symbols if x.name in values}
+                count = count.xreplace(put)
             if names & indices:
-                found = _every_copy_floor(d, box, known)
+                found = _every_copy_floor(d, box, count, known)
             else:
-                found = _mult_floor(box.multiplicity.to_sympy(), known)
+                found = _mult_floor(count, known)
             if found is not None:
                 needed[found[0]] = max(needed.get(found[0], 0), found[1])
     if not needed:
@@ -519,8 +531,17 @@ def _with_box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> 
 
 
 def box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> tuple[Clause, ...]:
-    """The side clauses :func:`_with_box_floors` adds to ``domain``."""
-    return tuple(c for c in _with_box_floors(lhs, rhs, domain) if c not in domain)
+    """The side clauses :func:`_with_box_floors` adds to ``domain``, a count its clauses
+    replace read as the replacing expression."""
+    from archytaszx.diagram.bangbox import Mult
+    from archytaszx.semantics.restrict import AFFINE, GE, MULTIPLICITY
+
+    values = {
+        c.symbol: c.a * Mult(c.fresh).to_sympy() + c.c
+        for c in domain
+        if c.kind == MULTIPLICITY and c.form in (AFFINE, GE) and c.fresh
+    }
+    return tuple(c for c in _with_box_floors(lhs, rhs, domain, values) if c not in domain)
 
 
 def _floor_clause(name: str, low: int) -> Clause:

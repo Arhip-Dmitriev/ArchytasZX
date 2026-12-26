@@ -1243,6 +1243,11 @@ def _family_line(
     """The line of a restricted claim that its family proof covers."""
     where = defined_text(left, right)
     at = f"where the scalars are defined, {where} " if where else ""
+    try:
+        counts = counts_where(left, right).replace("; for ", "with ")
+    except kernel.KernelError:
+        counts = "only at sizes where no box has a negative count"
+    at += f"{counts}, " if counts else ""
     return f"{command}: holds for every {_every(restriction)} {at}(family proof specialised)"  # type: ignore[arg-type]
 
 

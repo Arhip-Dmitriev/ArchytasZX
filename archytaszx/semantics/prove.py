@@ -1658,6 +1658,13 @@ def prove_general(
             return outcome
         return _residual_refuted(start, goal, outcome, max_residual_paths)
     if restrict is not None:
+        from archytaszx.semantics.decide import count_not_allowed
+
+        refused = count_not_allowed(start, goal, restrict)
+        if refused is not None:
+            return ProofOutcome(
+                ProofStatus.NOT_FOUND, refused.reason, restriction=refused.restriction
+            )
         return restricted_outcome(
             start,
             goal,
