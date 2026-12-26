@@ -840,9 +840,13 @@ def _check_symbol_role_collisions(
     # unordered cross-role pairs over {dimension, exponent, phase, scalar} are genuine
     # collisions, since the four roles accept different substitution domains: positive
     # integers, nonnegative integers, reals mod one turn, and arbitrary complex.
+    # A copy index may be read in exponents and in phases.
     if roles is None:
         roles = _symbol_roles(diagram)
+    indices = {box.index for box in diagram.bang_boxes.values()}
     for name, by_role in sorted(roles.items()):
+        if name in indices and by_role.keys() == {"exponent", "multiplicity"}:
+            continue
         if len(by_role) > 1:
             issues.append(
                 ValidationIssue(

@@ -672,6 +672,20 @@ class TestParameterEnvironmentChecks:
         diagram.set_parameters({"theta": -7})
         assert validate(diagram).is_valid
 
+    @pytest.mark.parametrize("dim", ["d^j", "d^(j + 1)"])
+    def test_a_copy_index_may_be_in_exponents_and_phases(self, dim: str) -> None:
+        from archytaszx.repl.parser import parse_dsl
+
+        text = f"""dim d
+count n
+s = Z(1 -> 1, {dim})
+w = Z(1 -> 1, d) phase{{k: j*k/d}}
+repeat n as B index j: s, w
+inputs s.in0, w.in0
+outputs s.out0, w.out0
+"""
+        assert validate(parse_dsl(text)).is_valid
+
     def test_a_name_in_two_roles_is_reported_once_as_a_role_collision(self) -> None:
         diagram = self._node_over(Dim.symbol("d") ** Dim.symbol("d"))
         diagram.set_parameters({"d": 0})
