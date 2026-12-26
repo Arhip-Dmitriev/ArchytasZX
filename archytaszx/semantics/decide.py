@@ -1752,7 +1752,7 @@ def _decide_open_counts(
     grid = sample_grid(left, right)
     if not rest.empty:
         rest = validate_restriction(rest, left, right)
-    for samples in (_least_samples(left, right, grid), grid):
+    for samples in (grid, _least_samples(left, right, grid)):
         kept = [
             s
             for s in samples
