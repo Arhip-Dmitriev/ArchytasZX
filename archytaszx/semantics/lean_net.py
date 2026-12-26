@@ -65,6 +65,7 @@ from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.semantics.defined import Defined, defined_conditions
 from archytaszx.semantics.denote import DenoteDomainError, resolve_dim
 from archytaszx.semantics.digit_poly import DigitPoly, digit_poly
+from archytaszx.semantics.lean_coef import Coefs, linear_turns
 from archytaszx.semantics.lean_scalar import (
     II,
     NC,
@@ -778,6 +779,8 @@ class _Export:
         self.phase_tables: dict[int, tuple[list[int], int]] = {}
         self.poly_phases = False
         self.phase_polys: dict[int, DigitPoly] = {}
+        self.coef_pvs: dict[int, PhaseVector] = {}
+        """The phase vector of each phase index at a symbolic dimension."""
         self.poly_of: dict[PhaseVector, DigitPoly | None] = {}
         self.table_names: dict[tuple[int, ...], str] = {}
         self.table_defs: list[str] = []
@@ -1005,6 +1008,8 @@ class _Export:
             self.phase_key[key] = len(self.phases)
             if weights is not None:
                 self.weight_tab[len(self.phases)] = weights
+            if not pv.dim.is_concrete:
+                self.coef_pvs[len(self.phases)] = pv
             self.phases.append(f"fun k => {body}")
             tab = _phase_table(pv)
             dp = self.phase_poly(pv)
@@ -1033,8 +1038,16 @@ class _Export:
         return body
 
     def weights_rule(self, pv: PhaseVector) -> str:
-        """The coefficient vector of ``pv`` at a symbolic dimension: its weight entries, then its
-        weight rule, times e^{2πi} of its phases, as the body of a Lean ``fun k``."""
+        """The coefficient vector of ``pv`` at a symbolic dimension: :meth:`weight_body` times
+        e^{2πi} of its phases, as the body of a Lean ``fun k``."""
+        body = self.weight_body(pv)
+        if pv.entries() or pv.rule is not None:
+            return f"({body}) * ex ({self.phase_body(pv)})"
+        return body
+
+    def weight_body(self, pv: PhaseVector) -> str:
+        """The weights of ``pv`` at a symbolic dimension, its entries, then its rule, as the body
+        of a Lean ``fun k``."""
         rule = pv.weight_rule
         if rule is not None and INDEX in rule.to_sympy().free_symbols:
             k = sp.Symbol("k_lean_index", integer=True, nonnegative=True)
@@ -1048,8 +1061,6 @@ class _Export:
             body = "1" if rule is None else self.sc.text(self.scalar(rule))
         for index, weight in sorted(pv.weights().items(), reverse=True):
             body = f"if k = {index} then {self.sc.text(self.scalar(weight))} else {body}"
-        if pv.entries() or pv.rule is not None:
-            return f"(if k = 0 then 1 else {body}) * ex ({self.phase_body(pv)})"
         return f"if k = 0 then 1 else {body}"
 
     def zp_kind(self, node: Node) -> tuple[Any, int]:
@@ -1115,7 +1126,10 @@ class _Export:
             return f"(mul_ne_zero {self.nonzero(k[1])} {self.nonzero(k[2])})"
         if isinstance(k, _Named):
             return k.nonzero or f"(by (try simp only [{self.sdefs()}]); nzt)"
-        return self.sc.nonzero_expr(k)
+        try:
+            return self.sc.nonzero_expr(k)
+        except ScalarUnsupported as exc:
+            raise NetUnsupported(str(exc)) from exc
 
     def flat(self, k: object) -> sp.Expr:
         """A product tree as one model."""
@@ -4919,8 +4933,22 @@ def _phaseless(c: _Ctx, n: LNode) -> str:
     return "(by phz)"
 
 
-def _phase_sum() -> str:
+def _phase_sum(c: _Ctx, *nodes: LNode) -> str:
+    """A proof of ``∀ k < E.dimv dz, ex (E.phase r k) = ex (E.phase a k) * ex (E.phase b k)`` for
+    the nodes ``r``, ``a``, ``b``."""
+    pvs = c.ex.coef_pvs
+    known = all(n.ph == 0 or n.ph in pvs for n in nodes)
+    if known and not linear_turns([pvs.get(n.ph) for n in nodes]):
+        return _coefs(c, nodes, lambda q: q.product(""))
     return "(by phs)"
+
+
+def _coefs(c: _Ctx, nodes: Sequence[LNode], proof: Callable[[Coefs], str]) -> str:
+    """``proof`` of the coefficients of ``nodes`` at their symbolic dimension."""
+    try:
+        return proof(Coefs(c.ex, nodes[0].dim, nodes))
+    except ScalarUnsupported as exc:
+        raise NetUnsupported(str(exc)) from exc
 
 
 def _positive() -> str:
@@ -4974,13 +5002,13 @@ def _fusion(c: _Ctx) -> _Spec:
         lemma = (
             f"fusionX {c.env} {first.ph} {second.ph} {r.ph} {r.dim} {w} {_list(first.outs)} "
             f"{_list(first.ins)} {_list(second.outs)} {_list(second.ins)} {_list(r.outs)} "
-            f"{_list(r.ins)} IFACE {_positive()} {_chks(9)} {_phase_sum()}"
+            f"{_list(r.ins)} IFACE {_positive()} {_chks(9)} {_phase_sum(c, r, first, second)}"
         )
     elif na.kind == "Z":
         lemma = (
             f"fusionZ {c.env} {na.ph} {nb.ph} {r.ph} {r.dim} {w} {_list(na.outs)} "
             f"{_list(na.ins)} {_list(nb.outs)} {_list(nb.ins)} {_list(r.outs)} {_list(r.ins)} "
-            f"IFACE {_chks(4)} {_phase_sum()}"
+            f"IFACE {_chks(4)} {_phase_sum(c, r, na, nb)}"
         )
     else:
         raise NetUnsupported(f"fusion of {na.kind}")
@@ -5012,7 +5040,7 @@ def _fusion_bundled(c: _Ctx, na: LNode, nb: LNode, rid: NodeId, r: LNode, w: int
         lemma = (
             f"fusionZG {c.env} {fmtz(c1)} {fmtz(c2)} {na.ph} {nb.ph} {r.ph} {r.dim} {w} "
             f"{_list(na.outs)} {_list(i1)} {_list(t1)} {_list(nb.outs)} {_list(i2)} {_list(t2)} "
-            f"{_list(r.outs)} {_list(i3)} IFACE {_chks(9)} {_phase_sum()}"
+            f"{_list(r.outs)} {_list(i3)} IFACE {_chks(9)} {_phase_sum(c, r, na, nb)}"
         )
         return _Spec((m.a_id, m.b_id), [(rid, r)], _as_r(lemma, [rn], [r]))
     _need(_head(na.kind) in ("X", "XB") and _head(nb.kind) in ("X", "XB"), "fusion across kinds")
@@ -5060,7 +5088,7 @@ def _fusion_bundled(c: _Ctx, na: LNode, nb: LNode, rid: NodeId, r: LNode, w: int
         f"{first.ph} {second.ph} "
         f"{r.ph} {r.dim} {w} {_list(f[2])} {_list(f[3])} {_list(f[4])} {_list(f[5])} "
         f"{_list(g[2])} {_list(g[3])} {_list(g[4])} {_list(g[5])} {_list(pr[2])} {_list(pr[4])} "
-        f"IFACE {_chks(4)} {_positive()} {_chks(10)} {_phase_sum()}"
+        f"IFACE {_chks(4)} {_positive()} {_chks(10)} {_phase_sum(c, r, first, second)}"
     )
     return _Spec((ids[id(first)], ids[id(second)]), [(rid, r)], _as_r(lemma, [rn], [r]))
 
@@ -5716,7 +5744,7 @@ def _coef_hyp(c: _Ctx, left: LNode, right: Sequence[LNode], fn: str = "zc") -> s
     """A proof of ``∀ k < E.dimv dz, fn E left k = ∏ fn E right k``."""
     d_expr = c.ex.dim_exprs[left.dim]
     if not d_expr.is_Integer:
-        return f"(by intro k hk; simp only [{fn}, {c.ex.unfold}, Φ]; {_coef_sym(c)})"
+        return _coefs(c, [left, *right], lambda q: q.product(fn))
     cases = []
     for k in range(int(d_expr)):
         lhs = _zc_terms(c, left, k)[0]
@@ -5737,13 +5765,25 @@ def _coef_at(c: _Ctx, k: int, lhs: sp.Expr, rhs: sp.Expr, nodes: Sequence[LNode]
     return f"simp only [zc]; {body}"
 
 
-def _coef_sym(c: _Ctx) -> str:
-    """Tactics closing a coefficient identity at a symbolic index once ``zc`` is unfolded."""
-    psi = "(try simp only [Ψ]); " if c.ex.weight_tab else ""
+def _coef_zero(c: _Ctx, n: LNode) -> str:
+    """A proof of ``zc E n 0 = 1``."""
+    if n.kind == "Z":
+        return f"(by simp [zc, {c.ex.unfold}, Φ, ex_zero])"
+    if not c.ex.dim_exprs[n.dim].is_Integer:
+        return f"(by simp [zc, {c.ex.unfold}, Φ, Ψ, ex_zero])"
+    return f"(by {_coef_at(c, 0, _zc_terms(c, n, 0)[0], ONE, [n])})"
+
+
+def _coef_eq(
+    c: _Ctx, nodes: Sequence[LNode], right: Callable[[Callable[[int], sp.Expr]], sp.Expr]
+) -> tuple[str, str]:
+    """At a symbolic dimension, tactics for the coefficient of ``nodes[0]`` at 0 and a proof of
+    ``∀ k < E.dimv dz, k ≠ 0 → c₀ k = right`` of the other nodes' models."""
+    body = _coefs(c, nodes, lambda q: q.equation(right))
+    psi = ", Ψ" if c.ex.weight_tab else ""
     return (
-        f"{psi}(try split_ifs) <;> first | (exfalso; omega) | (simp [ex_zero]; done) | "
-        "(norm_num [ex_zero]; done) | ring1 | (subst_vars; norm_num [ex_zero, rt_one]; done) | "
-        "(subst_vars; push_cast; ring; done) | (exfalso; simp_all; done) | (simp_all; done)"
+        f"simp [zc, {c.ex.unfold}, Φ{psi}, ex_zero]",
+        f"(by\n    intro k hk hk0\n    {body})",
     )
 
 
@@ -5758,12 +5798,11 @@ def _zc_ad(c: _Ctx) -> _Spec:
     _need(all(n.kind in _ZC for n in (na, nb, r)), "spider effects")
     d_expr = c.ex.dim_exprs[w.dim]
     if not d_expr.is_Integer:
-        sym = _coef_sym(c)
+        h0, hc = _coef_eq(c, [r, na, nb], lambda v: v(1) + v(2))
         lemma = (
             f"zcAd {c.env} {w.dim} {x} {y} {i} {_zc(na)} {_zc(nb)} {_zc(r)} IFACE (by decide) "
             f"(by decide) (by decide) rfl rfl rfl rfl rfl rfl (by decide) (by decide) (by decide) "
-            f"{_CHK} {_CHK} {_CHK} (by simp only [zc, {c.ex.unfold}, Φ]; {sym}) "
-            f"(by intro k hk hk0; simp only [zc, {c.ex.unfold}, Φ]; {sym})"
+            f"{_CHK} {_CHK} {_CHK} (by {h0}) {hc}"
         )
         return _Spec((nodes["w"], nodes["za"], nodes["zb"]), [(rid, r)], lemma)
     nodes3 = [r, na, nb]
@@ -5855,8 +5894,7 @@ def _zc_ti(c: _Ctx) -> _Spec:
             f"    interval_cases k\n    {body})"
         )
     else:
-        unf = f"simp only [zc, {c.ex.unfold}, Φ]; {_coef_sym(c)}"
-        h0, hc = unf, f"(by intro k hk hk0; {unf})"
+        h0, hc = _coef_eq(c, [ef], lambda _: -ONE)
     lemma = (
         f"zcTi {c.env} {w.dim} {e} {o} {i} {_zc(ef)} IFACE (by decide) rfl rfl {_CHK} "
         f"{_chks(2)} (by decide) (by decide) (by {h0}) {hc}"
@@ -5888,8 +5926,7 @@ def _zc_t(c: _Ctx) -> _Spec:
                 f"    interval_cases k\n    {body})"
             )
         else:
-            unf = f"simp only [zc, {c.ex.unfold}, Φ]; {_coef_sym(c)}"
-            h0, hc = unf, f"(by intro k hk hk0; {unf})"
+            h0, hc = _coef_eq(c, [ef], lambda _: ONE)
     lemma = (
         f"zcT {c.env} {w.dim} {e} {o} {i} {_zc(ef)} IFACE (by decide) rfl rfl {_chks(3)} "
         f"(by decide) (by decide) (by {h0}) {hc}"
@@ -5918,10 +5955,7 @@ def _zc_pcy(c: _Ctx) -> _Spec:
             return "(fun _ _ => rfl)"
         return _coef_hyp(c, m, [n])
 
-    if n.kind == "Z":
-        h0 = f"(by simp [zc, {c.ex.unfold}, Φ, ex_zero])"
-    else:
-        h0 = f"(by {_coef_at(c, 0, _zc_terms(c, n, 0)[0], ONE, [n])})"
+    h0 = _coef_zero(c, n)
     lemma = (
         f"zcPcy {c.env} {w.dim} {u} {x} {y} {i} {p} {q} {_zc(n)} {_zc(m1)} {_zc(m2)} IFACE "
         f"(by decide) (by decide) (by decide) rfl rfl rfl rfl rfl rfl {_chks(6)} (by decide) "
@@ -6473,10 +6507,7 @@ def _qf_e(c: _Ctx) -> _Spec:
     _need((bn.dim, bn.ph, sn.dim, sn.ph) == (d2, dn, dn, d2), "E connective dimensions")
     for n in (pn, zn, xn, gn, hn, rn):
         _phaseless(c, n)
-    if mn.kind == "Z":
-        h0 = f"(by simp [zc, {c.ex.unfold}, Φ, ex_zero])"
-    else:
-        h0 = f"(by {_coef_at(c, 0, _zc_terms(c, mn, 0)[0], ONE, [mn])})"
+    h0 = _coef_zero(c, mn)
     e = len(ws)
     r = c.rt(dn)
     k_model = r ** (3 - e)
@@ -8597,7 +8628,9 @@ def _template_fusion(c: _Ctx) -> _Spec:
     _need(na.dim == nb.dim == r.dim, "fusion across dims")
     ws = [c.wire(w) for w in c.match.wires]
     if na.kind == nb.kind == r.kind == "Z":
-        hc = "(by intro k hk; simp only [zc, one_mul]; revert k hk; phs)"
+        hc = _phase_sum(c, r, na, nb)
+        last = "revert k hk; phs" if hc == "(by phs)" else f"exact {hc} k hk"
+        hc = f"(by intro k hk; simp only [zc, one_mul]; {last})"
     else:
         hc = _coef_hyp(c, r, [na, nb])
     lemma = (

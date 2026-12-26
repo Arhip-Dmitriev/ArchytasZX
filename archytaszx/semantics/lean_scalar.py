@@ -130,6 +130,35 @@ def _closed_root(expr: sp.Expr) -> sp.Expr | None:
     return Rt(sp.Integer(p * q)) / (q if expr.args[1] > 0 else p)
 
 
+class Range:
+    """While open, ``sc`` proves values nonzero for ``0 < k < dim``, or at ``k = at`` in place of
+    a variable ``k``."""
+
+    def __init__(self, sc: Scalars, k: sp.Symbol, dim: sp.Expr, at: int | None) -> None:
+        self.sc, self.k, self.dim, self.at = sc, k, dim, at
+
+    def __enter__(self) -> None:
+        self.sc.range = self
+
+    def __exit__(self, *_: object) -> None:
+        self.sc.range = None
+
+    def least(self, free: Sequence[sp.Symbol]) -> list[tuple[sp.Symbol, sp.Expr, sp.Symbol]]:
+        """Each symbol of ``free`` as a least value plus a natural variable, ``k`` first."""
+        out = []
+        low = sp.Integer(1 if self.at is None else self.at)
+        needs_k = self.at is None and (self.k in free or self.dim in free)
+        if needs_k:
+            s = sp.Symbol("u_k", nonnegative=True)
+            out.append((self.k, low + s, s))
+            low = low + s
+        for j, x in enumerate(x for x in free if x != self.k):
+            t = sp.Symbol(f"u_{j}", nonnegative=True)
+            base = low + 1 if x == self.dim else sp.Integer(1 if x in self.dim.free_symbols else 0)
+            out.append((x, base + t, t))
+        return out
+
+
 @dataclass
 class Scalars:
     """Renders scalars over named symbols and proves identities between them.
@@ -148,6 +177,7 @@ class Scalars:
     alg: Field | None = None
     closed: bool = False
     products: bool = False
+    range: Range | None = None
 
     # conversion from engine scalars
 
@@ -379,6 +409,8 @@ class Scalars:
 
     def nonzero(self, atom: sp.Expr) -> str:
         """A Lean proof that ``atom ≠ 0``."""
+        if self.range is not None and (atom.is_Add or atom.is_Mul or atom.is_Pow):
+            return self._nonzero_in_range(atom)
         if isinstance(atom, Rt):
             x = self.nat_text(atom.args[0])
             return f"(rt_ne {x} {self.positive(x)})"
@@ -400,7 +432,125 @@ class Scalars:
             )
         if atom.is_Integer:
             return f"(by norm_num : ({int(atom)} : ℂ) ≠ 0)"
+        if atom.is_Add and atom.free_symbols:
+            return self._nonzero_in_range(atom)
+        if isinstance(atom, GS) or atom.is_Symbol:
+            raise ScalarUnsupported(f"no proof that {atom} is nonzero")
         return f"(by norm_num [Complex.ext_iff] : {self.text(atom)} ≠ 0)"
+
+    def _nonzero_in_range(self, e: sp.Expr) -> str:
+        """``e ≠ 0`` factor by factor; a polynomial with rational coefficients in naturals is
+        moved to the least values of :class:`Range`, else to 0, and has positive coefficients
+        there."""
+        if e.is_Mul:
+            args = list(e.args)
+            proof = self.nonzero(args[0])
+            for a in args[1:]:
+                proof = f"(mul_ne_zero {proof} {self.nonzero(a)})"
+            return proof
+        if e.is_Pow:
+            return f"(pow_ne_zero _ {self.nonzero(e.args[0])})"
+        free = sorted(e.free_symbols, key=str)
+        if not free or not all(str(x) in self.nats for x in free) or not e.is_polynomial(*free):
+            raise ScalarUnsupported(f"no proof that {e} is nonzero")
+        poly = sp.Poly(e, *free)
+        if not all(c.is_Rational for c in poly.coeffs()):
+            raise ScalarUnsupported(f"no proof that {e} is nonzero")
+        m = sp.ilcm(1, *(c.q for c in poly.coeffs()))
+        bounds = self.range or Range(self, sp.Symbol("k"), sp.Integer(1), 0)
+        least = bounds.least(free)
+        moved = {x: v for x, v, _ in least}
+        new = [t for _, _, t in least]
+        shifted = sp.Poly(sp.expand((m * e).xreplace(moved)), *new)
+        const = shifted.coeff_monomial(1)
+        if const < 0:
+            m, shifted, const = -m, -shifted, -const
+        if const == 0 or any(c < 0 for c in shifted.coeffs()):
+            raise ScalarUnsupported(f"no proof that {e} is nonzero for every index")
+        whole = self.int_text(sp.expand(m * e))
+
+        def small(v: sp.Expr) -> str:
+            return self.int_text(v, {str(t) for t in new})
+
+        steps = []
+        for x, v, t in least:
+            name, low = self.nat(x), v - t
+            gap = f"((({name} : ℤ) - {small(low)}).toNat)"
+            steps.append(
+                f"obtain ⟨{t}, h{t}⟩ : ∃ {t} : ℕ, ({name} : ℤ) = {small(v)} := ⟨{gap}, by omega⟩"
+            )
+        used = ", ".join(f"h{t}" for x, _, t in reversed(least) if x in free)
+        steps.append(f"rw [show {whole} = {small(shifted.as_expr())} from by rw [{used}]; ring]")
+        steps.append("positivity")
+        return (
+            f"((fun h => absurd (show (({whole} : ℤ) : ℂ) = 0 by push_cast; "
+            f"linear_combination ({self.text(sp.Integer(m))}) * h) "
+            f"(Int.cast_ne_zero.2 (by {'; '.join(steps)}))) : {self.text(e)} ≠ 0)"
+        )
+
+    def int_text(self, expr: sp.Expr, own: frozenset[str] | set[str] = frozenset()) -> str:
+        """A polynomial with integer coefficients in naturals as a Lean ℤ term; the symbols named
+        in ``own`` keep their names."""
+        expr = sp.sympify(expr)
+        if expr.is_Integer:
+            return f"({int(expr)} : ℤ)"
+        if expr.is_Symbol:
+            return f"({expr if str(expr) in own else self.nat(expr)} : ℤ)"
+        if expr.is_Add or expr.is_Mul:
+            op = " + " if expr.is_Add else " * "
+            return "(" + op.join(self.int_text(a, own) for a in expr.args) + ")"
+        if expr.is_Pow and expr.args[1].is_Integer and int(expr.args[1]) >= 0:
+            return f"({self.int_text(expr.args[0], own)} ^ {int(expr.args[1])})"
+        raise ScalarUnsupported(f"cannot write {expr} as an integer")
+
+    def _cofactor(self, q: sp.Expr, back: dict[sp.Symbol, sp.Expr]) -> str:
+        """``q`` in Lean with the atom ``back[s]`` for each symbol ``s``, powers kept apart."""
+        if q.is_Symbol:
+            return self.text(back[q])
+        if q.is_Add or q.is_Mul:
+            op = " + " if q.is_Add else " * "
+            return "(" + op.join(self._cofactor(a, back) for a in q.args) + ")"
+        if q.is_Pow:
+            return f"({self._cofactor(q.args[0], back)} ^ {int(q.args[1])})"
+        return self.text(q)
+
+    def _power_relations(
+        self, atoms: dict[sp.Expr, sp.Symbol], sym: Callable[[sp.Expr], sp.Symbol]
+    ) -> list[tuple[sp.Expr, str]]:
+        """``(p/q)^e q^e = p^e``, ``(p m)^e = p^e m^e`` for a prime ``p`` and ``((-1)^e)^2 = 1``
+        for the powers of rationals among ``atoms``."""
+        out = []
+        queue = [a for a in atoms if a.is_Pow and a.args[0].is_Rational]
+
+        def power(b: sp.Expr, e: sp.Expr) -> tuple[sp.Expr, str]:
+            if b == 1:
+                return sp.Integer(1), "(1 : ℂ)"
+            a = sp.Pow(b, e, evaluate=False)
+            if a not in atoms:
+                queue.append(a)
+            return sym(a), f"({self.text(b)} ^ {self.nat_text(e)})"
+
+        while queue:
+            a = queue.pop()
+            b, e = a.args
+            s, st = power(b, e)
+            if b == 0 or b == 1:
+                continue
+            if b == -1:
+                proof = "(by rw [← pow_mul, mul_comm, pow_mul]; norm_num)"
+                out.append((s**2 - 1, f"({st} ^ 2 = 1 := {proof})"))
+                continue
+            join = "(by rw [← mul_pow]; norm_num)"
+            if b.q != 1:
+                (q, qt), (p, pt) = power(sp.Integer(b.q), e), power(sp.Integer(b.p), e)
+                out.append((s * q - p, f"({st} * {qt} = {pt} := {join})"))
+                continue
+            f = -1 if b < 0 else min(sp.primefactors(b))
+            if b / f == 1:
+                continue
+            (p, pt), (r, rt) = power(sp.Integer(f), e), power(sp.Integer(b / f), e)
+            out.append((s - p * r, f"({st} = {pt} * {rt} := {join})"))
+        return out
 
     def nonzero_expr(self, expr: sp.Expr) -> str:
         """A Lean proof that ``expr`` as written by :meth:`text` is nonzero."""
@@ -545,7 +695,11 @@ class Scalars:
             elif isinstance(atom, Rt):
                 x = atom.args[0]
                 before = set(atoms)
-                relations.append((s**2 - poly(x), f"(rt_sq' {self.nat_text(x)})"))
+                square = f"(rt_sq' {self.nat_text(x)})"
+                if self.range is not None and not (x.is_Symbol or x.is_Integer):
+                    side = self.text(atom)
+                    square = f"({side} ^ 2 = {self.text(x)} := (by rw [rt_sq']; push_cast; ring))"
+                relations.append((s**2 - poly(x), square))
                 queue += [a for a in atoms if a not in before]
             elif isinstance(atom, Cr):
                 before = set(atoms)
@@ -652,6 +806,8 @@ class Scalars:
                         f"{self.nonzero(inner)}, one_pow]))"
                     )
                     relations.append((atoms[partner] * atoms[atom] - 1, proof))
+        if self.range is not None:
+            relations += self._power_relations(atoms, sym)
         gens = list(atoms.values())
         if not gens or not relations:
             if sp.expand(diff) == 0:
@@ -671,7 +827,8 @@ class Scalars:
                 haves.append(f"have r{i} : {proof[1:-1]}")
             else:
                 haves.append(f"have r{i} := {proof}")
-            terms.append(f"({self.text(q.xreplace(back))}) * r{i}")
+            cof = self.text(q.xreplace(back)) if self.range is None else self._cofactor(q, back)
+            terms.append(f"({cof}) * r{i}")
         if not terms:
             return "by ring"
         return "by " + "; ".join([*haves, "linear_combination " + " + ".join(terms)])
