@@ -3764,14 +3764,18 @@ def _regrouped_induction(
     :func:`~archytaszx.semantics.radix_window.register_rewrite`'s or
     :func:`~archytaszx.semantics.radix_window.regrouped_induction`'s
     kernel theorem over the one free multiplicity; None when it does not settle."""
-    from archytaszx.semantics import radix_window
+    from archytaszx.semantics import kernel, radix_window
 
     mults = free_mult_symbols(left) | free_mult_symbols(right)
     if len(mults) != 1:
         return None
     (index,) = mults
     k = "k" if index != "k" else "k1"
-    errors: tuple[type[Exception], ...] = (radix_window.RadixWindowError, *_INDUCTION_ERRORS)
+    errors: tuple[type[Exception], ...] = (
+        radix_window.RadixWindowError,
+        kernel.KernelError,
+        *_INDUCTION_ERRORS,
+    )
     for route, how in (
         (radix_window.digits_induction, "digits passed through one register"),
         (radix_window.register_rewrite, "digit circuits read as maps of one register"),
@@ -3859,12 +3863,16 @@ def _meeting_induction(
     """The refutation of :func:`_refuted_at` at :data:`REFUTED_SIZES`, else an EQUAL carrying
     :func:`~archytaszx.semantics.meeting.meeting_induction`'s kernel theorem over the first
     multiplicity that settles; None when none does."""
-    from archytaszx.semantics import meeting
+    from archytaszx.semantics import kernel, meeting
 
     mults = free_mult_symbols(left) | free_mult_symbols(right)
     names = itertools.chain(("k",), (f"k{i}" for i in itertools.count(1)))
     k = next(name for name in names if name not in mults)
-    errors: tuple[type[Exception], ...] = (meeting.MeetingError, *_INDUCTION_ERRORS)
+    errors: tuple[type[Exception], ...] = (
+        meeting.MeetingError,
+        kernel.KernelError,
+        *_INDUCTION_ERRORS,
+    )
     with _trace.span("decide.induction.meeting"):
         for index in sorted(mults):
             for size in REFUTED_SIZES:

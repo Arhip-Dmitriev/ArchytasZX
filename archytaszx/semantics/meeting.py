@@ -294,7 +294,10 @@ def decided(a: Diagram, b: Diagram, contract: bool = True) -> kernel.Theorem:
         raise MeetingError(f"a lemma was not decided: {exc}") from exc
     if found.verdict is not EqualityVerdict.EQUAL:
         raise MeetingError(f"a lemma does not hold: {found.reason}")
-    return kernel.from_decision(found, a, b)
+    try:
+        return kernel.from_decision(found, a, b)
+    except kernel.KernelError as exc:
+        raise MeetingError(f"a lemma was not proved: {exc}") from exc
 
 
 def _origins(exposed: Diagram, source: Diagram, hypothesis: Diagram, k: str) -> dict[NodeId, int]:

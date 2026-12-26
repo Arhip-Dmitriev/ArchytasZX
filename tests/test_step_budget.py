@@ -19,8 +19,15 @@ import pytest
 
 from archytaszx.algebra.scalar import ScalarBudgetError
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import check, contract_symbolic, kernel, periodic
+from archytaszx.semantics import (
+    check,
+    contract_symbolic,
+    kernel,
+    meeting,
+    periodic,
+)
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.prove import induction_base
 
 
 def two(first: str, other: str) -> str:
@@ -33,6 +40,17 @@ def two(first: str, other: str) -> str:
         "w.out0 -- v.in1, w.out1 -- v.in2\n"
         "chain A: v.out0 -> u.in0\ninputs u.in0\noutputs v.out0"
     )
+
+
+FED_BACK = """dim d
+count n
+repeat 2*n + 1 as A: a0 = W(1 -> 2, d), a1 = Z(3 -> 1, d) phase{{1: {0}}}, \
+a2 = Z(0 -> 1, d) phase{{1: -s+t, 2: 1/2}}
+wire a0.out1 -- a0.in0, a1.out0 -- a1.in2, a0.out0 -- a1.in1
+chain A: a2.out0 -> a1.in0
+inputs a1.in0
+outputs a2.out0"""
+"""Copies whose base case holds by a contraction at ``d >= 3`` only."""
 
 
 def over(*_args: object, **_options: object) -> None:
@@ -67,3 +85,12 @@ def test_the_kernel_refuses_a_comparison_above_the_budget(monkeypatch: pytest.Mo
     monkeypatch.setattr(check, "compare_symbolic", over)
     with pytest.raises(kernel.KernelError, match="step budget"):
         kernel.contraction(side, side)
+
+
+def test_a_base_case_the_kernel_refuses_leaves_the_route_undecided() -> None:
+    pair = [parse_dsl(FED_BACK.format(phase)) for phase in ("1/2", "3/5")]
+    base = [induction_base(side, "n") for side in pair]
+    with pytest.raises(meeting.MeetingError):
+        meeting.decided(base[0], base[1])
+    decision = decide_equal(*pair)
+    assert decision.verdict is not EqualityVerdict.UNEQUAL
