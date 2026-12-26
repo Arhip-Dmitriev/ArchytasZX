@@ -261,17 +261,17 @@ def _undo(D: _LDiag, g: Gadget, ph: int) -> _Side:
 
 
 def _groups(text: str) -> list[str]:
-    """The top-level bracket groups of ``text``."""
+    """The top-level arguments of ``text``: bracket groups and single words."""
     out, depth, start = [], 0, 0
-    for k, ch in enumerate(text):
+    for k, ch in enumerate(text + " "):
         if ch in "([{⟨":
-            if depth == 0:
-                start = k
             depth += 1
         elif ch in ")]}⟩":
             depth -= 1
-            if depth == 0:
-                out.append(text[start : k + 1])
+        elif ch == " " and depth == 0:
+            if start < k:
+                out.append(text[start:k])
+            start = k + 1
     return out
 
 
@@ -393,3 +393,21 @@ def export_copy_phase(
     )
     end = source.rindex("\nend ")
     return source[:end].rstrip() + "\n" + extra + source[end:]
+
+
+_HEADER = """  `main` is over the two diagrams as written, `L0` and `L1`, one spider a copy reading
+  the copy index in its phase (`LDiagram.DEqualL`). `gadget_main` and `gadget_diagrams` are over
+  `D0` and `D1`, where that phase is an open leg; `LDiagram.evalL_eq_of_gad` sets the leg to the
+  index.
+"""
+
+
+def export_copy_family(left: Diagram, right: Diagram, name: str = "main") -> str:
+    """:func:`export_copy_phase` with the theorem over the engine's diagrams named ``name``."""
+    source = export_copy_phase(left, right)
+    for old, new in (("main", "gadget_main"), ("main_diagrams", "gadget_diagrams")):
+        source = re.sub(rf"\b{old}\b", new, source)
+    source = re.sub(r"\bmain_diagrams_original\b", name, source)
+    if "\n-/\n" not in source or "\naxiom " in source:
+        raise NetUnsupported("the gadget pair's export does not read as written")
+    return source.replace("\n-/\n", f"\n{_HEADER}-/\n", 1)

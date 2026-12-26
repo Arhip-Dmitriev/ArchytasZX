@@ -1174,7 +1174,8 @@ def export_meeting(left: Diagram, right: Diagram, name: str = "main") -> str:
     count symbol: chain boxes that cancel against a side without boxes (``meet_diagrams``), or
     two single chain boxes of ``p n`` and ``q n`` copies (``regroup_diagrams``), or one chain box
     whose block of some copies is a scalar on its head (``period_diagrams``), or boxes of the
-    same count on both sides, copy by copy (``export_cells``);
+    same count on both sides, copy by copy (``export_cells``), or one box a side with one phase
+    reading the copy index (``export_copy_family``);
     :class:`PathSumUnsupported` outside that form."""
     boxed = [bool(d.bang_boxes) for d in (left, right)]
     symbols = {
@@ -1196,11 +1197,17 @@ def export_meeting(left: Diagram, right: Diagram, name: str = "main") -> str:
     reasons: list[str] = []
     if all(boxed):
         from archytaszx.semantics.lean_cells import export_cells
+        from archytaszx.semantics.lean_copyphase import export_copy_family
+        from archytaszx.semantics.lean_net import NetUnsupported
 
         try:
             return export_cells(left, right, index, name)
         except PathSumUnsupported as exc:
             reasons.append(str(exc))
+        try:
+            return export_copy_family(left, right, name)
+        except (NetUnsupported, ScalarUnsupported) as exc:
+            reasons.append(f"copy-index phases: {exc}")
         tries = [(a, b) for a in _sides(left, index) for b in _sides(right, index)]
         for a, b in tries:
             if len(left.bang_boxes) != 1 or len(right.bang_boxes) != 1:
