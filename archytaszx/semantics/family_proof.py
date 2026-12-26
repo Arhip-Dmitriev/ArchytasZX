@@ -14,7 +14,8 @@
 """Search for kernel proofs of equations between diagrams with general boxes, for every value of
 the counts.
 
-An equation is made tidy, then split: by a condition without indices, into parts no link joins,
+An equation is made tidy, then settled when the copies of one side are the copies of the other
+under other names, or split: by a condition without indices, into parts no link joins,
 into its copies once the links both sides share are cut, or by induction on a count, what a
 removal leaves being the next equation. Without an index left it goes to
 :func:`~archytaszx.semantics.decide.decide_equal`.
@@ -26,6 +27,7 @@ import itertools
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
+from archytaszx.diagram.family_match import find_match
 from archytaszx.diagram.family_moves import (
     Embedding,
     LostLink,
@@ -37,6 +39,7 @@ from archytaszx.diagram.family_moves import (
 )
 from archytaszx.diagram.family_parts import Places, names_in, plain_pair
 from archytaszx.diagram.general import Family
+from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
 from archytaszx.diagram.ranges import (
@@ -56,6 +59,9 @@ from archytaszx.semantics import kernel
 DEPTH = 10
 """The most equations one inside the other."""
 
+MATCHING = False
+"""Whether :func:`default_ways` has ``match``, whose rules have no Lean lemma."""
+
 GOALS = 120
 """The most equations of one search."""
 
@@ -70,9 +76,15 @@ def plain_proof(a: Diagram, b: Diagram) -> kernel.Theorem | None:
     return None
 
 
+def default_ways() -> tuple[str, ...]:
+    """What a search tries on an equation with indices."""
+    return ("match", "copies", "induction") if MATCHING else ("copies", "induction")
+
+
 @dataclass
 class _Search:
-    """One search: ``ways`` lists what is tried on an equation with indices, in order."""
+    """One search: ``ways`` lists what is tried on an equation with indices, ``match`` first,
+    the others in order."""
 
     ways: Sequence[str] = ("copies", "induction")
     left: int = GOALS
@@ -115,6 +127,10 @@ class _Search:
         except kernel.KernelError:
             pass
         assert a.family is not None and b.family is not None
+        if "match" in self.ways:
+            found = self.matched(a, b)
+            if found is not None:
+                return found
         groups = _joinable(a, b)
         if groups:
             x, y = kernel.joined_items(a, b, groups)
@@ -132,10 +148,29 @@ class _Search:
         if not a.family.boxes and not b.family.boxes:
             found = self.plain(*plain_pair(a, b))
             return None if found is None else kernel.without_boxes(found, a, b)
-        for way in self.ways:
+        for way in (w for w in self.ways if w != "match"):
             found = self.copies(a, b, depth) if way == "copies" else self.induction(a, b, depth)
             if found is not None:
                 return found
+        return None
+
+    def matched(self, a: Diagram, b: Diagram) -> kernel.Theorem | None:
+        """The copies of one side as copies of the other, as they are or without the identity
+        spiders between links."""
+        spiders = _identities(a), _identities(b)
+        for nodes in (((), ()), spiders) if any(spiders) else (((), ()),):
+            try:
+                x, y = kernel.bare(a, b, *nodes) if any(nodes) else (a, b)
+                u, v = (tidy(x), tidy(aligned(x, y))) if any(nodes) else (a, b)
+                pieces = find_match(u, v)
+                if pieces is None:
+                    continue
+                found = kernel.renamed_copies(u, v, *pieces)
+                if any(nodes):
+                    found = kernel.identities(kernel.tidied(found, x, y), a, b, *nodes)
+                return found
+            except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
+                self.notes.append(str(exc))
         return None
 
     # -- copies --------------------------------------------------------------------------------
@@ -272,6 +307,22 @@ def _joinable(a: Diagram, b: Diagram) -> list[tuple[int, ...]]:
             continue
         good.append(group)
     return good
+
+
+def _identities(d: Diagram) -> tuple[int, ...]:
+    """The phaseless Z spiders of one input and one output that only links meet."""
+    f = d.family
+    assert f is not None
+    bound = {int(p.node_id) for w in f.wires if w.kind != "link" for p, _ in w.ends}
+    legs = {int(p.node_id) for p, _ in f.legs}
+    return tuple(
+        i
+        for i, (_, n) in enumerate(f.nodes)
+        if n.generator_type is Z_SPIDER
+        and n.phase is None
+        and (len(n.inputs), len(n.outputs)) == (1, 1)
+        and i not in bound | legs
+    )
 
 
 def _open_condition(f: Family) -> Cond | None:
@@ -579,11 +630,14 @@ def _slot(f: Family, node: int) -> PortRef | None:
 def general_proof(
     left: Diagram,
     right: Diagram,
-    ways: Sequence[str] = ("copies", "induction"),
+    ways: Sequence[str] | None = None,
     stopped: list[str] | None = None,
 ) -> kernel.Theorem | None:
-    """A theorem ``left = right``, or None; without ``ways`` only for identical diagrams.
-    ``stopped`` takes the size at which the search was cut off."""
+    """A theorem ``left = right``, or None; ``ways`` are :func:`default_ways` unless given, and
+    empty for identical diagrams only. ``stopped`` takes the size at which the search was cut
+    off."""
+    if ways is None:
+        ways = default_ways()
     try:
         return kernel.relabel(left, right)
     except kernel.KernelError:
@@ -607,4 +661,4 @@ def general_proof(
     return found
 
 
-__all__ = ["DEPTH", "GOALS", "general_proof", "plain_proof"]
+__all__ = ["DEPTH", "GOALS", "MATCHING", "default_ways", "general_proof", "plain_proof"]

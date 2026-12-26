@@ -91,6 +91,7 @@ from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.bangbox import BangBoxDomainError, free_mult_symbols, index_symbols
 from archytaszx.diagram.compare import isomorphic, isomorphism
+from archytaszx.diagram.family_match import Piece, check_match
 from archytaszx.diagram.general import GeneralDiagram, general_issues
 from archytaszx.diagram.generators import MIXED_ONLY
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
@@ -178,8 +179,8 @@ class Inference:
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
     bounded_width, open_width, induction, induction_offset, induction_param,
     induction_offset_param, phase_instance, subst, shift, or for general boxes relabel, tidy,
-    removal, cut, parts, copies, join_items, wires, identities, cases, no_values, without_boxes and
-    scaled."""
+    removal, cut, parts, copies, join_items, wires, identities, renamed_copies, cases, no_values,
+    without_boxes and scaled."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -995,6 +996,20 @@ def identities(
     _expects("identities", t, *bare(a, b, nodes_a, nodes_b))
     data: dict[str, object] = {"nodes": (tuple(nodes_a), tuple(nodes_b))}
     return Theorem(_TOKEN, a, b, Inference("identities", (t,), data=data))
+
+
+@_trace.traced("kernel.renamed_copies")
+def renamed_copies(
+    a: Diagram, b: Diagram, there: Sequence[Piece], back: Sequence[Piece]
+) -> Theorem:
+    """``a = b`` when the pieces ``there`` map the node copies of ``a`` one to one onto those of
+    ``b``, with the inverse ``back``, and keep nodes, links and boundary slots
+    (:func:`~archytaszx.diagram.family_match.check_match`)."""
+    with _moving("renamed_copies"):
+        _valid(a, b)
+        check_match(a, b, there, back)
+    data: dict[str, object] = {"there": tuple(there), "back": tuple(back)}
+    return Theorem(_TOKEN, a, b, Inference("renamed_copies", data=data))
 
 
 def two_cases(a: Diagram, b: Diagram, cond: Cond) -> tuple[Pair, Pair]:
