@@ -255,6 +255,9 @@ def test_an_export_says_where_its_texts_come_from() -> None:
     source, lines = _export(_decided(HALVES, noted), "certificate lean")
     assert "T0 is as typed; T1 is as typed without its comments" in lines[0]
     assert "/-- The text of side 1, as typed without its comments. -/" in source
+    assert "main_typed states the same of the whole typed text, U1;" in lines[0]
+    assert _literal(source, "U1") == noted
+    assert "\ntheorem main_typed : Same T0 (full U1) := by\n" in source
     session = Session()
     session.names["rhs"] = parse_dsl("a = Z(1 -> 1, 2)")
     assert run(session, "load sum_{k=0}^{2-1} |k><k|").ok
@@ -275,9 +278,9 @@ def test_an_export_says_where_its_texts_come_from() -> None:
 def test_an_omitted_dimension_is_filled_in(left: str, right: str, full: str, sizes: str) -> None:
     source, lines = _export(_decided(left, right), "certificate lean")
     assert _literal(source, "T0") == full + "\n"
-    name = left[4] if left.startswith("dim") else "d"
-    said = f"T0 is as typed, its omitted dimension {name} filled in"
-    assert f"{said} by ArchytasZX; T1 is as typed;" in lines[0]
+    said = "T0 is as typed, its omitted dimension filled in"
+    assert f"{said}; T1 is as typed; main_typed" in lines[0]
+    assert _literal(source, "U0") == left
     assert f"T1, {sizes}" in lines[0]
 
 

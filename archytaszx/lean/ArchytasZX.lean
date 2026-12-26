@@ -213,6 +213,7 @@ import ArchytasZX.BridgeChunk
 import ArchytasZX.BridgeRead
 import ArchytasZX.ReadForm
 import ArchytasZX.ReadPage
+import ArchytasZX.ReadTyped
 import ArchytasZX.ReadPerm
 import ArchytasZX.ReadSize
 import ArchytasZX.ReadSym

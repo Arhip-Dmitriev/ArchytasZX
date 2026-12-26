@@ -54,6 +54,7 @@ from archytaszx.semantics.lean_text_open import (
 )
 from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic
 from archytaszx.semantics.lean_text_size import missing_size
+from archytaszx.semantics.lean_typed import bare_text, full_text, with_typed
 
 GENERAL_TEXT = (
     "a text has a link, a when or a repeat over a range, which the Lean reader does not read"
@@ -138,6 +139,10 @@ def stated(source: str) -> str | None:
         re.search(rf"^/-- The text of side {i}, ([^.:]*)[.:]", source, re.MULTILINE) for i in (0, 1)
     ]
     texts = "; ".join(f"T{i} is {m[1]}" for i, m in enumerate(origins) if m is not None)
+    typed = re.search(r"^theorem main_typed.* : (.*) := by$", source, re.MULTILINE)
+    if typed is not None:
+        read = " and ".join(re.findall(r"\bU[01]\b", typed[1]))
+        texts += f"; main_typed states the same of the whole typed text, {read}"
     mixed = re.search(r"\bcls% true T0 |\bsym% \w+ T0 true ", source) is not None
     what = "channel" if mixed else "tensor"
     same = f"different {what}s" if main["kind"] == "Differ" else f"the same {what}"
@@ -269,7 +274,8 @@ def _bare(term: str) -> str:
 
 
 def _quote(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+    said = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return '"' + re.sub(r"[\x00-\x1f\x7f]", lambda m: f"\\x{ord(m[0]):02x}", said) + '"'
 
 
 def _listed(items: str) -> list[str]:
@@ -1179,7 +1185,7 @@ def with_text(
     """``source`` ending in ``main_text`` over the block texts of ``left`` and ``right``;
     TextUnread when the export or a text is not covered."""
     from archytaszx.diagram.mixed import discards, double
-    from archytaszx.repl.blocktext import BlockTextError, source_text
+    from archytaszx.repl.blocktext import BlockTextError, reads_as, source_text
     from archytaszx.repl.generaldsl import is_general
     from archytaszx.repl.parser import parse_dsl
 
@@ -1191,6 +1197,7 @@ def with_text(
     )
     values = {s: v for s, v in {**given_l, **given_r}.items() if v == given_r.get(s, v)}
     texts, origins = [], []
+    typed_as: list[str | None] = []
     for pair_side in (left, right):
         try:
             text = source_text(pair_side)
@@ -1198,10 +1205,16 @@ def with_text(
             if is_general([row.strip() for row in _statements(typed) if row.strip()]):
                 raise TextUnread(GENERAL_TEXT)
             origins.append(_origin(pair_side, text, typed))
-            if (full := _completed(typed, pair_side)) is not None:
-                typed, name = full
-                origins[-1] += f", its omitted dimension {name} filled in by ArchytasZX"
+            if full_text(_closed(typed)) != _closed(full_text(typed)):
+                raise TextUnread("a generator without its dimension has a blank before its bracket")
+            if (full := full_text(text)) != typed and reads_as(full, pair_side):
+                typed = full
+                origins[-1] += ", its omitted dimension filled in"
             texts.append(typed)
+            whole_text = text == pair_side.source and full_text(text) == typed
+            if whole_text and re.search(r"[^\n -~]", text) and not reads_as(typed, pair_side):
+                raise TextUnread("a comment has characters that end a line")
+            typed_as.append(text if whole_text and text.rstrip("\n") + "\n" != typed else None)
         except BlockTextError as exc:
             raise TextUnread(str(exc)) from exc
     declared = [*_declared(texts), *given_l, *given_r]
@@ -1213,7 +1226,7 @@ def with_text(
     ending = _ending(source, values, spelt, written)
     held = [bool(discards(pair_side)) for pair_side in (left, right)]
     if ending.free is not None:
-        return _open(source, ending, texts, (held[0], held[1]), origins)
+        return _with_typed(_open(source, ending, texts, (held[0], held[1]), origins), typed_as)
     only = "\ntheorem main_at" in source
     at = _At(_open_values(texts, point, known, (given_l, given_r), only))
     _named(texts, dict(at.point))
@@ -1301,7 +1314,18 @@ def with_text(
     whole = source[:stop] + "\n" + "".join(out) + source[stop + len(f"\nend {ending.space}\n") :]
     for module in dict.fromkeys(modules):
         whole = _imported(whole, f"ArchytasZX.{module}")
-    return whole
+    return _with_typed(whole, typed_as)
+
+
+def _closed(text: str) -> str:
+    """``text`` without the blanks between a generator and its bracket."""
+    return re.sub(r"\b(Z|X|W|G|F|T|Ti) +\(", r"\1(", text)
+
+
+def _with_typed(source: str, typed: Sequence[str | None]) -> str:
+    """:func:`~archytaszx.semantics.lean_typed.with_typed` with its import."""
+    whole = with_typed(source, typed, _quote)
+    return whole if whole == source else _imported(whole, "ArchytasZX.ReadTyped")
 
 
 def _marked(out: list[str], origins: Sequence[str]) -> None:
@@ -1679,31 +1703,10 @@ def _sums_of_roots(value: str) -> None:
 
 def _plain(text: str) -> str:
     """``text`` without its comments; TextUnread for other characters than printable ASCII."""
-    if re.search(r"[^\n -~]", text):
+    bare = bare_text(text)
+    if re.search(r"[^\n -~]", bare):
         raise TextUnread("the text has characters that Lean does not read")
-    rows = [row.split("#", 1)[0].rstrip() for row in text.split("\n")]
-    return "\n".join(rows).rstrip("\n") + "\n"
-
-
-_LEGS = re.compile(r"\b([A-Z]\w*)\(\s*(\d+\s*->\s*\d+)\s*\)")
-_ALONE = re.compile(r"(?<![\w.])(F|T|Ti|G)(?:\(\s*\)|(?![\w(.]|\s*=))")
-
-
-def _completed(text: str, side: Diagram) -> tuple[str, str] | None:
-    """``text`` with its default dimension written at every generator that omits it, and the name
-    of that dimension; None when none does or the result does not say ``side``."""
-    from archytaszx.repl.blocktext import reads_as
-
-    dims = re.search(r"(?:^|[\n;])\s*dim\s+(\w+)", text)
-    name = dims[1] if dims is not None else "d"
-    omits = _LEGS.search(text) or _ALONE.search(text)
-    if not omits:
-        return None
-    full = _LEGS.sub(rf"\1(\2, {name})", text)
-    full = _ALONE.sub(rf"\1({name})", full)
-    if dims is None:
-        full = f"dim {name}\n{full}"
-    return (full, name) if reads_as(full, side) else None
+    return bare
 
 
 def _origin(side: Diagram, text: str, plain: str) -> str:
