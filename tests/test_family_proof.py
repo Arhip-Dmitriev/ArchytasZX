@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -11,6 +13,7 @@ from archytaszx.diagram.family_moves import Embedding
 from archytaszx.diagram.graph import Diagram
 from archytaszx.diagram.links import Range
 from archytaszx.diagram.ranges import at_most, both, num, var
+from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
@@ -568,3 +571,70 @@ def test_a_writer_that_drops_a_phase_exports_nothing(monkeypatch: pytest.MonkeyP
     )
     with pytest.raises(NetUnsupported, match="another phase"):
         export_general(proof)
+
+
+_ROW_TWO = """count n
+u = Z(1 -> 1)%s; v = Z(1 -> 1)%s
+repeat j<n as U: u
+repeat j<n as V: v
+link u.out0[j] -> v.in0[n-1-j]
+inputs u.in0[j]
+outputs v.out0[j]"""
+
+
+def test_a_phase_of_a_reversed_row_is_exported_with_its_own_index() -> None:
+    left = parse_dsl(_ROW_TWO % (" phase{k: j*k/d}", ""))
+    proof = general_proof(left, parse_dsl(_ROW_TWO % ("", " phase{k: (n-1-j)*k/d}")))
+    assert proof is not None and "r_j" not in export_general(proof)
+    assert general_proof(left, parse_dsl(_ROW_TWO % ("", " phase{k: (n-j)*k/d}"))) is None
+
+
+@pytest.mark.parametrize(
+    ("field", "old", "new"),
+    [
+        ("dim p", "0 => p_d", "0 => (p_d / 2 * 2)"),
+        ("dim p", "0 => p_d", "0 => (p_d - 2 + 2)"),
+        ("kind n", "NK.Z p_d", "NK.Z (p_d / 2 * 2)"),
+        ("kind n", "(k : ℝ)", "((k / 2 : ℕ) : ℝ) * 2"),
+    ],
+)
+def test_a_quotient_or_difference_of_whole_numbers_is_not_read(
+    field: str, old: str, new: str
+) -> None:
+    text, main, pair, named = _stated("ring")
+    start = text.index(f"  {field} := ")
+    end = text.index("\n", start)
+    assert old in text[start:end]
+    changed = text[:start] + text[start:end].replace(old, new, 1) + text[end:]
+    with pytest.raises(ReadBackError, match="between whole numbers"):
+        read_back(changed, main, pair, named)
+
+
+def test_boundaries_of_two_dimensions_with_the_value_zero_have_no_theorem() -> None:
+    text = (
+        "count n\ndim d, e\nv = Z(1 -> 1, %s)\nz = Z(0 -> 1, 2) phase{k: k/2}; o = Z(1 -> 0, 2)\n"
+    )
+    text += "repeat j<n as V: v\nlink z.out0 -> o.in0\ninputs v.in0[j]\noutputs v.out0[j]"
+    left, right = parse_dsl(text % "d"), parse_dsl(text % "e")
+    assert general_proof(left, right) is None
+    assert decide_equal(left, right).verdict is not EqualityVerdict.EQUAL
+    with pytest.raises(kernel.KernelError, match="different boundaries"):
+        kernel.Theorem(kernel._TOKEN, left, right, kernel.Inference("relabel"))
+
+
+@pytest.mark.parametrize(
+    ("dim", "said"),
+    [("d", "certificate lean says"), ("d^j", "no Lean export: a wire dimension that depends on")],
+)
+def test_decide_names_the_lean_export_where_there_is_one(dim: str, said: str) -> None:
+    one = f"dim d\ncount n\nv = Z(1 -> 1, {dim}) phase{{k: 2*k/d}}\nrepeat j<n as V: v\n"
+    one += "inputs v.in0[j]\noutputs v.out0[j]"
+    spider = f"Z(1 -> 1, {dim}) phase{{k: k/d}}"
+    two = f"dim d\ncount n\nv = {spider}; w = {spider}\n"
+    two += "repeat j<n as V: v,w\nlink v.out0[j] -> w.in0[j]\ninputs v.in0[j]\noutputs w.out0[j]"
+    pair = parse_dsl(one), parse_dsl(two)
+    proof = general_proof(*pair)
+    assert proof is not None
+    held = SimpleNamespace(left=pair[0], right=pair[1])
+    note = commands._lean_note(cast(Any, SimpleNamespace(compared=held, last_proof=proof)))
+    assert said in note and "not the pair" not in note
