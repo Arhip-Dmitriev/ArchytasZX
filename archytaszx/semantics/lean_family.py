@@ -12,11 +12,12 @@
 # limitations under the License.
 
 """Lean output for a pair of boxed diagrams that a theorem of the library states for every count
-n and every dimension d > 0. export_family compares both sides, as expressions in n and d, with
-the texts of each family (:func:`~archytaszx.semantics.lean_adder.reference`), in either order,
-and writes the family's diagrams as ``FamDiagram`` literals, their equality with the library's
-two diagrams by ``rfl``, and the theorem over their expansions at every n; None when no family is
-the pair. Aligned boxes are first merged into one.
+n and every dimension d > 0, or for every count at one dimension. export_family compares both
+sides, as expressions in n and d, with the texts of each family
+(:func:`~archytaszx.semantics.lean_adder.reference`), in either order, and writes the family's
+diagrams as ``FamDiagram`` literals, their equality with the library's two diagrams by ``rfl``, and
+the theorem over their expansions at every n; None when no family is the pair. Aligned boxes are
+first merged into one.
 """
 
 from __future__ import annotations
@@ -29,7 +30,13 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.boundary import same_boundary
-from archytaszx.semantics.lean_adder import base_dimension, fam_literal, reference, turn_ratio
+from archytaszx.semantics.lean_adder import (
+    base_dimension,
+    box_indices,
+    fam_literal,
+    reference,
+    turn_ratio,
+)
 
 SHIFTS = ("SHIFT", "TURN")
 """The words of a family text that stand for integers; ``SUM`` is their sum."""
@@ -255,6 +262,39 @@ outputs t.out1
 """
 
 
+_INCREMENT = """
+count n
+x = Z(1 -> 2, d)
+y = X(2 -> 1, d)
+w = Z(1 -> 1, d)
+v = Ti(d)
+t = T(d)
+wire x.out0 -- y.in0, w.out0 -- v.in0, v.out0 -- y.in1, x.out1 -- t.in0, t.out0 -- w.in0
+repeat n as C index j: x, y, w, v
+pairs P of C index m: t
+left P: x.out1
+right P: w.in0
+inputs x.in0
+outputs y.out0
+"""
+
+_SUCCESSOR = """
+count n
+h = Z(0 -> 1, literal 1)
+b = B(d, d^j)
+s = X(1 -> 1, d^n) phase{k: -k/d^n}
+t = S(d, d^j)
+e = Z(1 -> 0, literal 1)
+wire h.out0 -- b.in1, b.out0 -- s.in0, s.out0 -- t.in0, t.out1 -- e.in0
+repeat n as V index j: b
+chain V: b.out0 -> b.in1
+repeat n as U index j: t
+chain U: t.in0 -> t.out1
+inputs b.in0
+outputs t.out0
+"""
+
+
 def _symbols(exprs: Iterable[sp.Expr]) -> list[sp.Symbol]:
     """The free symbols of ``exprs``, in order of name."""
     found = {s for e in exprs for s in e.free_symbols}
@@ -267,7 +307,8 @@ class Family:
     and ``d > 0``: its Lean namespace, proof term and environment, the names and texts of its
     sides, what it says, the left text the Lean diagram is written from when not the left side's
     own, and whether the integers must add up to zero; the words of SHIFTS stand for the integers,
-    numbers or polynomials in integer symbols."""
+    numbers or polynomials in integer symbols. With ``base`` the theorem holds at that ``d`` only;
+    ``scalars`` are the factors of the sides, as expressions in ``n`` and as Lean terms."""
 
     ns: str
     proof: str
@@ -277,6 +318,8 @@ class Family:
     texts: tuple[str, str]
     drawn: str | None = None
     cancels: bool = False
+    base: int | None = None
+    scalars: tuple[tuple[str, str], tuple[str, str]] = (("1", "1"), ("1", "1"))
 
     @property
     def arity(self) -> int:
@@ -317,7 +360,7 @@ class Family:
         from archytaszx.repl.parser import parse_dsl
 
         marks = MARKS[: self.arity]
-        phases = (*PHASES, (f"-{sum(marks)}*d**(-n)*x", "fun n _ => n + 1"))
+        phases = (*PHASES, (f"-{sum(marks) or 1}*d**(-n)*x", "fun n _ => n + 1"))
         left, right = self.at(marks).texts
         texts = (self.drawn or left, right)
         first, second = (fam_literal(parse_dsl("dim d" + t), "d", phases) for t in texts)
@@ -426,6 +469,19 @@ FAMILIES = (
         (_SWAPPED_WIRE, _FOURIER_TOP),
         _SWAPPED_NODE,
     ),
+    Family(
+        "FamInc",
+        "FamInc.famInc n",
+        "FamDiagram.radE 2 n (FamQftInv.φs 1 2 n)",
+        ("FamInc.DI", "FamReg.DR true true true"),
+        (
+            "The ripple increment on n qubits, scaled by (√2) ^ n, is the shift by 1 of the",
+            "register of size 2 ^ n, qubit 0 least significant.",
+        ),
+        (_INCREMENT, _SUCCESSOR),
+        base=2,
+        scalars=(("2**(n/2)", "(rt 2 ^ n)"), ("1", "1")),
+    ),
 )
 """The families export_family tries, in order."""
 
@@ -434,10 +490,11 @@ def _shifts(side: Diagram, symbol: str, d: str) -> tuple[sp.Expr, ...] | None:
     """The nonzero integers ``s`` of the unary phase rules ``s d^(j - n) k`` turns of ``side``,
     each a polynomial with integer coefficients in integer symbols other than ``d`` and
     ``symbol``; None when a rule has another form."""
+    index, _ = box_indices(side) or ("j", "m")
     phases = (node.phase for node in side.nodes.values())
     found = (getattr(p, "rule", None) for p in phases if p is not None)
     turns = [rule.to_sympy_turns() for rule in found if rule is not None]
-    ratios = [sp.expand(turn_ratio(t, f"{d}**(j - {symbol})*x")) for t in turns]
+    ratios = [sp.expand(turn_ratio(t, f"{d}**({index} - {symbol})*x")) for t in turns]
     symbols = _symbols(ratios)
     own = {d, symbol, *(b.index for b in side.bang_boxes.values())}
     if len(symbols) > len(NAMES) or any(
@@ -479,13 +536,23 @@ def _families(shifts: tuple[sp.Expr, ...]) -> Iterator[tuple[Family, tuple[sp.Ex
                 yield family, order
 
 
+def _scaled(family: Family, sides: tuple[Diagram, Diagram], symbol: str) -> bool:
+    """Whether the sides' scalars are the family's."""
+    for side, (text, _) in zip(sides, family.scalars, strict=True):
+        own = side.scalar.to_sympy()
+        count = next((s for s in own.free_symbols if s.name == symbol), sp.Symbol(symbol))
+        if sp.simplify(own - sp.sympify(text, {"n": count})) != 0:
+            return False
+    return True
+
+
 def _found(
     lhs: Diagram, rhs: Diagram, symbol: str
 ) -> tuple[Family, tuple[sp.Expr, ...], bool] | None:
-    """The family whose diagrams are ``lhs`` and ``rhs``, aligned boxes merged and scalars ``1``,
-    its shifts, and whether in the other order."""
+    """The family whose diagrams are ``lhs`` and ``rhs``, aligned boxes merged and the scalars its
+    own, its shifts, and whether in the other order."""
     d = base_dimension(lhs)
-    if d is None or any(s.scalar.to_sympy() != 1 for s in (lhs, rhs)):
+    if d is None:
         return None
     lhs, rhs = _merged(lhs), _merged(rhs)
     for flipped in (False, True):
@@ -494,7 +561,9 @@ def _found(
         if shifts is None:
             continue
         for family, order in _families(shifts):
-            if all(
+            if family.base is not None and d != str(family.base):
+                continue
+            if _scaled(family, sides, symbol) and all(
                 reference(side, text, symbol, d) is not None
                 for side, text in zip(sides, family.at(order).texts, strict=True)
             ):
@@ -517,14 +586,21 @@ def export_family(
     fam, lits = family.at(shifts), family.literals()
     a, b = fam.sides[::-1] if flipped else fam.sides
     names = "".join(f"{name} " for name in NAMES[: len(_symbols(shifts))])
+    factors = [lean for _, lean in fam.scalars[:: -1 if flipped else 1]]
+    every, given, args = "every", "∀ (d : ℕ), 0 < d → ", "d hd "
+    where = "d > 0"
+    if fam.base is not None:
+        every, given, args, where = "the", "", "", f"dimension {fam.base}"
+    first, second = factors
+    equal = f"({fam.env}) {first} (famL.famExpand n) {second} (famR.famExpand n)"
     lines = [
         "/-",
         "  ArchytasZX proof export. The two sides, node ids renumbered, are the boxed diagrams",
         "  famL and famR, their dimensions powers of d and n the number of copies; boxes aligned",
         "  copy by copy are written as one box.",
         *(f"  {line}" for line in fam.says),
-        f"  {fam.proof.split()[0]} proves their expansions the same tensor for every n and every",
-        f"  d > 0; famL and famR are {a} and {b} by rfl.",
+        f"  {fam.proof.split()[0]} proves their expansions the same tensor for every n and {every}",
+        f"  {where}; famL and famR are {a} and {b} by rfl.",
         "-/",
         "",
         "import ArchytasZX",
@@ -543,9 +619,9 @@ def export_family(
         "",
         f"theorem famR_eq : famR = {b} := rfl",
         "",
-        f"theorem {name} : ∀ (d : ℕ), 0 < d → ∀ ({names}n : ℕ),",
-        f"    DEqual ({fam.env}) 1 (famL.famExpand n) 1 (famR.famExpand n) :=",
-        f"  fun d hd {names}n => by",
+        f"theorem {name} : {given}∀ ({names}n : ℕ),",
+        f"    DEqual {equal} :=",
+        f"  fun {args}{names}n => by",
         f"    rw [famL_eq, famR_eq]; exact {f'({fam.proof}).symm' if flipped else fam.proof}",
         "",
         f"end ArchytasZX.Export.{fam.ns}",

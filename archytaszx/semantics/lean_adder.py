@@ -615,18 +615,29 @@ def base_dimension(dg: Diagram) -> str | None:
     return None
 
 
+def box_indices(side: Diagram) -> tuple[str, str] | None:
+    """The index of the boxes of ``side`` and the second index of its pair boxes, ``j`` and ``m``
+    where it has none; None when two boxes differ in one."""
+    boxes = side.bang_boxes.values()
+    own = {b.index for b in boxes if b.index is not None} or {"j"}
+    second = {b.pair_index for b in boxes if b.pair_index is not None} or {"m"} - own or {"j"}
+    return (own.pop(), second.pop()) if len(own) == len(second) == 1 else None
+
+
 def reference(side: Diagram, text: str, symbol: str, d: str) -> Diagram | None:
-    """The diagram of ``text`` with its count ``n`` and dimension ``d`` renamed to ``symbol``
-    and ``d`` and the scalar and sizes of ``side``, when ``side`` is that diagram up to a renaming
-    of nodes and boxes, every dimension and phase equal as an expression; None otherwise."""
+    """The diagram of ``text`` with its count ``n``, dimension ``d`` and box indices ``j`` and
+    ``m`` renamed to ``symbol``, ``d`` and those of ``side``, and the scalar and sizes of
+    ``side``, when ``side`` is that diagram up to a renaming of nodes and boxes, every dimension
+    and phase equal as an expression; None otherwise."""
     from archytaszx.diagram.compare import isomorphic
     from archytaszx.repl.parser import parse_dsl
 
-    if d == symbol or {d, symbol} & {"j", "k", "m", "x", "y"}:
+    names = box_indices(side)
+    if names is None or len({d, symbol, *names, "k", "x", "y"}) < 7:
         return None
-    own = {"n": symbol, "d": "d" if d.isdigit() else d}
+    own = {"n": symbol, "d": "d" if d.isdigit() else d, "j": names[0], "m": names[1]}
     size = side.parameters.get(d)
-    body = re.sub(r"\b[nd]\b", lambda m: own[m[0]], text)
+    body = re.sub(r"\b[ndjm]\b", lambda m: own[m[0]], text)
     ref = parse_dsl(f"dim {own['d']}{'' if size is None else f' = {size}'}{body}")
     if d.isdigit():
         ref = ref.substitute({"d": int(d)})
