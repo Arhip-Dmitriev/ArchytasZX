@@ -989,6 +989,7 @@ def _read(
                 f"\ntheorem T{i}_keys :\n    {_bare(dia)} = {name}.expandK {parts[1]} := by\n"
                 "  decide +kernel\n"
             )
+    direct = f"kdbl% T{i}" if doubled[0] and check.startswith("chkP ") else "krfl"
     return f"""
 /-- The text of side {i}. -/
 def T{i} : String := {_quote(text)}
@@ -1005,7 +1006,7 @@ theorem T{i}_read : {at.read} (chars% T{i}) = some T{i}_src :=
   kread% T{i}
 
 theorem T{i}_src_chk : {check} {classes} {given}
-    (some T{i}_src) = true := krfl
+    (some T{i}_src) = true := {direct}
 
 theorem T{i}_chk : {check} {classes} {given}
     ({at.read} (chars% T{i})) = true :=

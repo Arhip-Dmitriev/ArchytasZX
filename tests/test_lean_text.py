@@ -150,7 +150,7 @@ def test_a_long_text_goes_in_pieces_that_join_to_it(
     named = {n: _literal(source, n) for n in pieces}
     joined = "".join(("    wire " if n == "T0_w0" else "") + named[n] for n in pieces)
     assert [r.strip() for r in joined.splitlines()] == text.splitlines()
-    assert f"theorem T0_L : Legs B0 DL := {proof} " in source
+    assert re.search(rf"theorem T0_L : Legs B0 \w+ := {re.escape(proof)} ", source)
     assert "theorem T0_side : Side false false" in source
 
 

@@ -137,4 +137,11 @@ elab "kread% " t:ident : term <= ty => do
   let e ← kernelArgs (mkAppN (mkConst ``readC_by) #[csE, l, toExpr TT, toExpr own, aE, SE]) 4
   return mkApp e fin
 
+/-- The proof of `chkP` for the text `t` doubled, the doubled text written out. -/
+elab "kdbl% " t:ident : term <= ty => do
+  let some (_, lhs, _) := (← instantiateMVars ty).eq? | throwError "no equation"
+  let #[T, dv, PL, sc, ec, _, g, D, o] := lhs.getAppArgs | throwError "no check"
+  let X ← auxSrc (← srcOf t).dblK
+  kernelArgs (mkAppN (mkConst ``chkP_dbl) #[T, dv, PL, sc, ec, g, D, o.appArg!, X]) 2
+
 end ArchytasZX.Read

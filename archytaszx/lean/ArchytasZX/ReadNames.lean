@@ -135,4 +135,83 @@ theorem readC_by (cs : List (ℕ × ℕ)) (l : List Char) (TT : List Tok) (own :
   rw [if_pos ⟨h7, h8⟩]
   simp only [Option.bind_some, h9, Bool.true_or, if_true, h6]
 
+/-! ## Discards -/
+
+def isG : Kind → Bool
+  | .G => true
+  | _ => false
+
+def isF : Kind → Bool
+  | .F => true
+  | _ => false
+
+theorem isG_eq (k : Kind) : isG k = decide (k = .G) := by cases k <;> rfl
+
+theorem isF_eq (k : Kind) : isF k = decide (k = .F) := by cases k <;> rfl
+
+theorem beq_dec (a b : ℕ) : Nat.beq a b = decide (a = b) :=
+  Bool.eq_iff_iff.2 (by rw [Nat.beq_eq, decide_eq_true_eq])
+
+/-- The place of the node with id `i`, the length without one. -/
+def atK (l : List DNode) (i : ℕ) : ℕ :=
+  List.rec 0 (fun n _ r => bif Nat.beq n.id i then 0 else Nat.succ r) l
+
+theorem atK_eq (l : List DNode) (i : ℕ) : atK l i = l.findIdx fun n => decide (n.id = i) := by
+  induction l with
+  | nil => rfl
+  | cons n l ih =>
+    have e : atK (n :: l) i = bif Nat.beq n.id i then 0 else Nat.succ (atK l i) := rfl
+    rw [e, ih, List.findIdx_cons, beq_dec]
+    cases decide (n.id = i) <;> rfl
+
+/-- `Src.dbl` by comparisons that the kernel computes. -/
+def Src.dblK (s : Src) : Src :=
+  let N := s.nodes.filter fun n => !isG n.kind
+  let fs := N.filter fun n => isF n.kind
+  let gs := s.nodes.filter fun n => isG n.kind && (s.outs ++ s.ins).any fun p => Nat.beq p.node n.id
+  let has (l : List DNode) (i : ℕ) : Bool := l.any fun n => Nat.beq n.id i
+  let at_ (l : List DNode) (i : ℕ) : ℕ := atK l i
+  let F (i j : ℕ) : ℕ := 2 * N.length + 2 * at_ fs i + j
+  let C (i : ℕ) : ℕ := 2 * N.length + 2 * fs.length + at_ gs i
+  let c0 (p : Port) : Port := if has gs p.node then ⟨C p.node, p.out, 0⟩
+    else { p with node := at_ N p.node }
+  let c1 (p : Port) : Port := if has gs p.node then ⟨C p.node, p.out, 1⟩
+    else if p.out && has fs p.node then ⟨F p.node 1, true, 0⟩
+    else { p with node := N.length + at_ N p.node }
+  { s with
+    nodes := N.map (fun n => { n with id := at_ N n.id }) ++
+      N.map (fun n => { n with id := N.length + at_ N n.id, ph := match n.kind with
+        | .Z | .ZW => n.ph + 1
+        | .X => n.ph + 2
+        | _ => n.ph }) ++
+      fs.flatMap (fun n => [{ n with id := F n.id 0 }, { n with id := F n.id 1 }]) ++
+      gs.map fun n =>
+        ⟨C n.id, .Z, n.dim, 0, n.outs.flatMap fun d => [d, d], n.ins.flatMap fun d => [d, d]⟩
+    wires := s.wires.flatMap (fun w =>
+        if s.nodes.any fun n => Nat.beq n.id w.1.node && isG n.kind then [(c0 w.2, c1 w.2)]
+        else if s.nodes.any fun n => Nat.beq n.id w.2.node && isG n.kind then [(c0 w.1, c1 w.1)]
+        else [(c0 w.1, c0 w.2), (c1 w.1, c1 w.2)]) ++
+      fs.flatMap fun n => [(⟨N.length + at_ N n.id, true, 0⟩, ⟨F n.id 0, false, 0⟩),
+        (⟨F n.id 0, true, 0⟩, ⟨F n.id 1, false, 0⟩)]
+    outs := s.outs.map c0 ++ s.outs.map c1
+    ins := s.ins.map c0 ++ s.ins.map c1 }
+
+theorem dblK_eq (s : Src) : s.dblK = s.dbl := by
+  simp only [Src.dblK, Src.dbl, isG_eq, isF_eq, beq_dec, atK_eq, Bool.decide_and, decide_not,
+    Bool.decide_eq_true]
+  all_goals rfl
+
+/-- `chkP` for a doubled text. -/
+noncomputable def chkD (T : Tab) (dv : ℕ → ℕ) (PL : List PhC) (sc : List Ex) (ec : List (Ex × ℕ))
+    (g : Bool) (D : Diagram) (S X : Src) : Bool :=
+  andK (ownB S.phases sc ec g S) (andK S.onceb
+    (andK (decide (X.boxes = [])) (chk T dv (phbL PL dv S) X.dia D)))
+
+theorem chkP_dbl (T : Tab) (dv : ℕ → ℕ) (PL : List PhC) (sc : List Ex) (ec : List (Ex × ℕ))
+    (g : Bool) (D : Diagram) (S X : Src) (h : S.dblK = X) (k : chkD T dv PL sc ec g D S X = true) :
+    chkP T dv PL sc ec true g D (some S) = true := by
+  subst h
+  rw [dblK_eq] at k
+  exact k
+
 end ArchytasZX.Read
