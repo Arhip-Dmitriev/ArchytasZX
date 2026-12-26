@@ -1655,6 +1655,25 @@ def numbers_put_in(
     return subst_pair(left, right, fixed), fixed, rest
 
 
+def _with_least_counts(
+    left: Diagram, right: Diagram, samples: tuple[Mapping[str, CheckAssignmentValue], ...]
+) -> tuple[Mapping[str, CheckAssignmentValue], ...]:
+    """``samples``, and their other values at the least counts the conditions allow, and at those
+    with one count larger by 1."""
+    from archytaszx.semantics.decision_check import least_counts
+
+    least = least_counts(left, right)
+    if least is None:
+        return samples
+    points = [least, *({**least, n: least[n] + 1} for n in least)]
+    others = [{k: v for k, v in s.items() if k not in least} for s in samples]
+    out = list(samples)
+    for new in ({**other, **point} for point in points for other in others):
+        if new not in out:
+            out.append(MappingProxyType(new))
+    return tuple(out)
+
+
 def _decide_open_counts(
     left: Diagram, right: Diagram, at: Restriction, rest: Restriction
 ) -> Decision:
@@ -1681,7 +1700,7 @@ def _decide_open_counts(
     proof = general_proof(left, right, ())
     if proof is not None:
         return equal(proof)
-    samples = sample_grid(left, right)
+    samples = _with_least_counts(left, right, sample_grid(left, right))
     if not rest.empty:
         rest = validate_restriction(rest, left, right)
         samples = tuple(

@@ -39,6 +39,7 @@ import sympy as sp  # type: ignore[import-untyped]
 from archytaszx import trace as _trace
 from archytaszx.diagram.bangbox import index_symbols
 from archytaszx.diagram.graph import Diagram
+from archytaszx.diagram.ranges import at_most, both, equal, num, satisfiable, var
 from archytaszx.semantics.residue_check import WORK_LIMIT, ResidueCheck, residue_check
 
 if TYPE_CHECKING:
@@ -247,15 +248,43 @@ def _at_values(
     return subst_one(left, at), subst_one(right, at), [c for c in clauses if c not in fixed]
 
 
+_MOST = 16
+
+
+def least_counts(left: Diagram, right: Diagram) -> dict[str, int] | None:
+    """The smallest counts of the general boxes of a pair that the conditions allow, up to
+    :data:`_MOST`: the least largest one, then each in name order."""
+    families = [d.family for d in (left, right) if d.family is not None]
+    names = sorted({n for f in families for n in f.counts})
+    assumed = both(*(f.assumed for f in families))
+    small = (both(*(at_most(var(n), num(k)) for n in names)) for k in range(_MOST + 1))
+    within = next((c for c in small if satisfiable(assumed, c)), None)
+    if within is None:
+        return None
+    at = {}
+    for n in names:
+        at[n] = next(
+            k for k in range(_MOST + 1) if satisfiable(assumed, within, equal(var(n), num(k)))
+        )
+        assumed = both(assumed, equal(var(n), num(at[n])))
+    return at
+
+
 def _at_small_counts(
     left: Diagram, right: Diagram
 ) -> tuple[dict[str, int], Diagram, Diagram] | None:
-    """The counts of the general boxes of a pair, each 2, 1 or 3, and the pair expanded there."""
+    """The counts of the general boxes of a pair, all 2, 1 or 3, else :func:`least_counts`, and
+    the pair expanded there."""
     from archytaszx.diagram.bangbox import BangBoxDomainError
 
     names = {n for d in (left, right) if d.family is not None for n in d.family.open}
     for value in (2, 1, 3):
         at = dict.fromkeys(sorted(names), value)
+        with contextlib.suppress(BangBoxDomainError):
+            return at, left.substitute(at), right.substitute(at)
+    least = least_counts(left, right)
+    if least is not None:
+        at = {n: least.get(n, 2) for n in sorted(names)}
         with contextlib.suppress(BangBoxDomainError):
             return at, left.substitute(at), right.substitute(at)
     return None
