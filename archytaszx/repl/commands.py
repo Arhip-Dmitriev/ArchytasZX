@@ -156,7 +156,7 @@ from archytaszx.semantics.decide import (
     sample_grid,
 )
 from archytaszx.semantics.decision_check import ValueCheck
-from archytaszx.semantics.defined import defined_text, holds_where
+from archytaszx.semantics.defined import counts_where, defined_text, holds_where
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.discard_sizes import size_restrictions
 from archytaszx.semantics.induction import (
@@ -1228,6 +1228,15 @@ def _is_why(block: Block) -> bool:
     return isinstance(block, Text) and block.text.startswith("why: ")
 
 
+def _where_text(left: Diagram, right: Diagram, restriction: Restriction | None) -> str:
+    """The values at which the scalars are defined and no box has a negative count."""
+    try:
+        counts = counts_where(left, right, restriction)
+    except kernel.KernelError as exc:
+        counts = f"; only at sizes where no box has a negative count: {exc}"
+    return holds_where(left, right, restriction) + counts
+
+
 def _family_line(
     command: str, left: Diagram, right: Diagram, restriction: Restriction | None
 ) -> str:
@@ -1618,7 +1627,7 @@ def _prove(
             kind = f"{kind} on the doubled diagrams (DOUBLED)"
         elif outcome.mixed is not None:
             kind = f"{kind} with the discard rules (NATIVE)"
-        blocks: list[Block] = [Text(head + holds_where(left, right, outcome.restriction))]
+        blocks: list[Block] = [Text(head + _where_text(left, right, outcome.restriction))]
         for label, one in outcome.instances:
             blocks.append(Text(f"prove: instance {label}: {one.reason}"))
         if outcome.restriction is not None:
@@ -1789,7 +1798,7 @@ def _induct(
         f"via {discharge}: {result.reason}"
     )
     if result.proved:
-        line += holds_where(left, right, rr)
+        line += _where_text(left, right, rr)
     blocks: list[Block] = [Text(line), Text(f"witness: {_assignment_text(result.witness)}")]
     if rr is not None and result.family_holds and result.proved:
         blocks.append(Text(_family_line("induct", left, right, rr)))

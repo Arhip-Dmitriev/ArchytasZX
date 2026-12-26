@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 __all__ = [
     "Defined",
     "cancelled",
+    "counts_where",
     "defined_conditions",
     "defined_text",
     "holds_where",
@@ -341,6 +342,20 @@ def holds_where(left: Diagram, right: Diagram, restriction: Restriction | None =
     at = ", ".join(f"{name} = {sizes[name]}" for name in sorted(missed))
     note = f" (not at the written {at})" if at else ""
     return f"; holds where the scalars are defined: {text}{note}"
+
+
+def counts_where(left: Diagram, right: Diagram, restriction: Restriction | None = None) -> str:
+    """``; for n >= 3, where no box has a negative count`` for a claim of the pair, empty when
+    none ever has or ``restriction`` fixes or replaces a symbol; KernelError when no such least
+    count is found."""
+    from archytaszx.semantics.kernel import box_floors
+    from archytaszx.semantics.restrict import SIDE
+
+    clauses = () if restriction is None else tuple(restriction.clauses)
+    if any(c.form != SIDE for c in clauses):
+        return ""
+    text = ", ".join(c.text() for c in box_floors(left, right, clauses))
+    return f"; for {text}, where no box has a negative count" if text else ""
 
 
 def undefined_at(values: Mapping[str, object], *diagrams: Diagram) -> str:

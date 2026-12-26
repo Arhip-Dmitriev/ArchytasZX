@@ -367,6 +367,46 @@ def test_the_floor_of_a_count_negative_past_small_values() -> None:
     assert [c.text() for c in K.contraction(left, left).domain] == ["n >= 11"]
 
 
+_INNER = """dim d
+count n
+c = Z(1 -> 1, d)
+a = Z(1 -> 1, d)
+repeat n as A index j: a, c
+repeat {count} as B in A: a
+inputs c.in0, a.in0
+outputs c.out0, a.out0
+"""
+"""A box in each of n copies, its count reading the copy index j."""
+
+
+def test_the_floor_of_a_count_reading_a_copy_index() -> None:
+    from archytaszx.repl.parser import parse_dsl
+
+    def domain(diagram: Diagram) -> list[str]:
+        return [c.text() for c in K.refl(diagram).domain]
+
+    assert domain(parse_dsl(_INNER.replace("{count}", "j"))) == []
+    assert domain(parse_dsl(_INNER.replace("{count}", "(n - 3)*(j + 1)"))) == ["n >= 3"]
+    for count in ("j - 2", "(j - 1)*(j - 3)", "2^(j - 1)"):
+        with pytest.raises(K.KernelError, match="in some copy"):
+            K.refl(parse_dsl(_INNER.replace("{count}", count)))
+
+
+def test_decide_names_the_floor_of_a_count() -> None:
+    from archytaszx.repl.parser import parse_dsl
+    from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+
+    for count, note in (("j", None), ("(n - 3)*(j + 1)", "for n >= 3"), ("j - 2", "")):
+        right = _INNER.replace("{count}", count)
+        left = right.replace("repeat n", "b = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nrepeat n")
+        left = left.replace(": a", ": a, b").replace("c.out0, a.out0", "c.out0, b.out0")
+        decision = decide_equal(parse_dsl(left), parse_dsl(right), max_samples=0)
+        equal = decision.verdict is EqualityVerdict.EQUAL
+        assert equal is (note != ""), decision.reason
+        assert ("negative count" in decision.reason) is (note is not None)
+        assert note is None or note in decision.reason
+
+
 def test_a_box_negative_at_zero_holds_from_its_floor() -> None:
     """n - 1 copies of 2 = n copies of 2 halved: no side has a box at n = 0, so the theorem
     holds for n >= 1 and no induction over n takes it."""

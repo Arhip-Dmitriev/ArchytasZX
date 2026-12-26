@@ -134,6 +134,7 @@ from archytaszx.semantics.prove import (
 from archytaszx.semantics.restrict import Clause, Restriction
 
 if TYPE_CHECKING:
+    from archytaszx.diagram.bangbox import BangBox
     from archytaszx.semantics.bounded_width import Span
     from archytaszx.semantics.contract_symbolic import SymbolicTensor
 
@@ -435,10 +436,12 @@ def _nonnegative_from(expr: sp.Expr, lows: Mapping[sp.Symbol, int]) -> bool:
     return moved.is_polynomial(*names) and all(c >= 0 for c in sp.Poly(moved, *names).coeffs())
 
 
-def _mult_floor(expr: sp.Expr, lows: Mapping[str, int]) -> tuple[str, int] | None:
+def _mult_floor(
+    expr: sp.Expr, lows: Mapping[str, int], indices: Collection[str] = ()
+) -> tuple[str, int] | None:
     """None when the multiplicity ``expr`` is non-negative at every point from ``lows`` on
-    (:func:`_nonnegative_from`); else ``(x, v)``, ``expr`` of one symbol ``x`` non-negative
-    from ``v`` on. KernelError when no such floor is found."""
+    (:func:`_nonnegative_from`); else ``(x, v)``, ``expr`` of one symbol ``x`` outside
+    ``indices`` non-negative from ``v`` on. KernelError when no such floor is found."""
     symbols = sorted(expr.free_symbols, key=lambda s: str(s.name))
     starts = {s: lows.get(str(s.name), 0) for s in symbols}
     if _nonnegative_from(expr, starts):
@@ -448,18 +451,43 @@ def _mult_floor(expr: sp.Expr, lows: Mapping[str, int]) -> tuple[str, int] | Non
         top = poly.total_degree()
         if any(c < 0 for m, c in poly.terms() if sum(m) == top and top > 0):
             raise KernelError(f"the box multiplicity {expr} is negative for large values")
-    if len(symbols) == 1:
-        (x,) = symbols
+    free = [x for x in symbols if x.name not in indices]
+    if len(free) == 1:
+        (x,) = free
         for v in range(starts[x] + 1, starts[x] + _MAX_FLOOR):
-            if _nonnegative_from(expr, {x: v}):
+            if _nonnegative_from(expr, {**starts, x: v}):
                 return str(x.name), v
-    raise KernelError(f"the box multiplicity {expr} is negative and no floor of one symbol helps")
+    where = " in some copy" if indices else ""
+    raise KernelError(
+        f"the box multiplicity {expr} is negative{where} and no floor of one symbol helps"
+    )
+
+
+def _every_copy_floor(d: Diagram, box: BangBox, lows: Mapping[str, int]) -> tuple[str, int] | None:
+    """:func:`_mult_floor` of a multiplicity reading the indices of the boxes around ``box``,
+    each at least its value in the first copy, copy pair or tree level."""
+    first: dict[str, int] = {}
+    at = box.parent
+    while at is not None:
+        outer = d.bang_boxes[at]
+        paired = None if outer.pair_of is None else d.bang_boxes[outer.pair_of].index
+        for name, low in (
+            (outer.index, 0),
+            (paired, 0),
+            (outer.pair_index, 1),
+            (outer.level, 1),
+            (outer.position, 0),
+        ):
+            if name is not None:
+                first.setdefault(name, low)
+        at = outer.parent
+    return _mult_floor(box.multiplicity.to_sympy(), {**lows, **first}, first)
 
 
 def _with_box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> tuple[Clause, ...]:
     """``domain`` with a side clause ``x >= v`` for each free multiplicity ``x`` whose boxes on
-    either side are negative below ``v`` (boxes reading a copy index left out); KernelError
-    when a box multiplicity is negative under every floor."""
+    either side are negative below ``v``, in some copy for a box reading a copy index;
+    KernelError when a box multiplicity is negative under every floor."""
     from archytaszx.diagram.bangbox import index_symbols
     from archytaszx.semantics.restrict import MULTIPLICITY, SIDE
 
@@ -476,14 +504,23 @@ def _with_box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> 
         indices = index_symbols(d) if d.bang_boxes else frozenset()
         for box in d.bang_boxes.values():
             names = box.multiplicity.free_symbols
-            if not names or names & indices:
+            if not names:
                 continue
-            found = _mult_floor(box.multiplicity.to_sympy(), {**lows, **needed})
+            known = {**lows, **needed}
+            if names & indices:
+                found = _every_copy_floor(d, box, known)
+            else:
+                found = _mult_floor(box.multiplicity.to_sympy(), known)
             if found is not None:
                 needed[found[0]] = max(needed.get(found[0], 0), found[1])
     if not needed:
         return domain
     return (*domain, *(_floor_clause(x, v) for x, v in sorted(needed.items())))
+
+
+def box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> tuple[Clause, ...]:
+    """The side clauses :func:`_with_box_floors` adds to ``domain``."""
+    return tuple(c for c in _with_box_floors(lhs, rhs, domain) if c not in domain)
 
 
 def _floor_clause(name: str, low: int) -> Clause:

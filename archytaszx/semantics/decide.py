@@ -1598,6 +1598,7 @@ def decide_general(
     decision = _where_defined(decision, left, right)
     if not value_check:
         return _asked(decision, left, right, restrict)
+    decision = _at_box_floors(decision, left, right)
     seeded = decision_check.SEED.set(
         decision_check.SEED.get() if check_seed is None else check_seed
     )
@@ -1680,6 +1681,26 @@ def _decide_general_boxes(
             else MappingProxyType({**{c.symbol: c.c for c in at.clauses}, **point})
         ),
     )
+
+
+def _at_box_floors(decision: Decision, left: Diagram, right: Diagram) -> Decision:
+    """``decision``, an EQUAL naming the least counts at which no box of either side has a
+    negative count, UNKNOWN when none are found."""
+    from archytaszx.semantics import kernel
+    from archytaszx.semantics.defined import counts_where
+
+    if not decision.claims_equal:
+        return decision
+    try:
+        note = counts_where(left, right, decision.restriction)
+    except kernel.KernelError as exc:
+        return Decision(
+            EqualityVerdict.UNKNOWN,
+            DecisionMethod.NONE,
+            f"{exc}; at sizes without a negative count: {decision.reason}",
+            parameters_agree=decision.parameters_agree,
+        )
+    return replace(decision, reason=decision.reason + note) if note else decision
 
 
 def _where_defined(decision: Decision, left: Diagram, right: Diagram) -> Decision:
