@@ -23,6 +23,7 @@ from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_steps import RangeExport, export_general
 
+from .test_as_written import compared
 from .test_family_moves import moved, port
 from .test_general_box import CHAIN, CLUSTER, DOUBLE, FFT, PAIRS, TREE, TRIPLE
 
@@ -638,3 +639,30 @@ def test_decide_names_the_lean_export_where_there_is_one(dim: str, said: str) ->
     held = SimpleNamespace(left=pair[0], right=pair[1])
     note = commands._lean_note(cast(Any, SimpleNamespace(compared=held, last_proof=proof)))
     assert said in note and "not the pair" not in note
+
+
+_COPIES = """count n
+w = W(1 -> 2)
+scalar 2
+repeat {0}<n: w
+inputs w.in0[{0}]
+outputs w.out0[{0}], w.out1[{0}]"""
+
+
+@pytest.mark.parametrize(
+    ("pair", "head", "exported"),
+    [
+        ((RING_ONE, RING_TWO), "proof", True),
+        ((_COPIES.format("j"), _COPIES.format("i")), "proof", False),
+        ((RING_ONE.replace("2*k/d", "k/d"), RING_TWO), "disproof", True),
+    ],
+)
+def test_the_answer_names_certificate_lean_only_with_an_export(
+    pair: tuple[str, str], head: str, exported: bool
+) -> None:
+    session, text = compared(*pair)
+    line = next(x for x in text.splitlines() if f"{head}: re-checkable" in x)
+    verified = commands.format_outcome(commands.run(session, "certificate verify"))
+    for said in (line, verified):
+        assert ("certificate lean" in said) == exported, said
+        assert ("no Lean export" in said) != exported, said

@@ -1336,7 +1336,9 @@ def _decide(
             )
         else:
             assumed = _lean_note(session)
-            line = "proof: re-checkable; certificate kernel / certificate lean"
+            line = "proof: re-checkable; certificate kernel"
+            if not assumed.startswith("; no Lean export"):
+                line += " / certificate lean"
             blocks.append(Text(line + assumed))
             condition = _symbolic_condition(evidence)
             if condition:
@@ -1460,6 +1462,20 @@ LEAN_SAYS = "; certificate lean says which steps Lean proves"
 export decide does not make."""
 
 
+def _unexported(proof: object) -> str:
+    """The ``; no Lean export: ...`` note of a proof of general boxes whose Lean file cannot be
+    written; else empty."""
+    if not isinstance(proof, kernel.Theorem):
+        return ""
+    if proof.lhs.family is None and proof.rhs.family is None:
+        return ""
+    try:
+        kernel.lean(proof)
+    except kernel.KernelError as exc:
+        return f"; {_one_line(exc)}"
+    return ""
+
+
 def _lean_note(session: Session) -> str:
     """``; Lean: `` and what the Lean export of the latest proof takes as axioms, as
     ``certificate lean`` says it, or :data:`LEAN_SAYS`; empty when it proves every step. The
@@ -1476,11 +1492,7 @@ def _lean_note(session: Session) -> str:
     if held.left.family is not None or held.right.family is not None:
         if not isinstance(proof, kernel.Theorem):
             return f"; no Lean export: {kernel.NO_GENERAL_EXPORT}"
-        try:
-            kernel.lean(proof)
-        except kernel.KernelError as exc:
-            return f"; {_one_line(exc)}"
-        return LEAN_SAYS
+        return _unexported(proof) or LEAN_SAYS
     if held.left.bang_boxes or held.right.bang_boxes:
         return LEAN_SAYS
     scalars = unproved_scalars(held.left, held.right)
@@ -2518,7 +2530,8 @@ def _verify(session: Session, args: str) -> Outcome:
         blocks.append(Text(f"emitted {_artefact_line(artefact)}"))
     blocks.append(Text(f"verifying {_artefact_line(artefact)}"))
     if isinstance(artefact, kernel.Theorem):
-        text = "verify: verified: the proof kernel built it; certificate lean exports it"
+        text = "verify: verified: the proof kernel built it"
+        text += _unexported(artefact) or "; certificate lean exports it"
         blocks.append(Text(text))
         return _ok("certificate", blocks, artefact)
     if isinstance(artefact, kernel.Refutation):
