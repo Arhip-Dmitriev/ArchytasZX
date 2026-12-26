@@ -553,7 +553,27 @@ def test_a_phase_outside_the_discarded_boxes_counts_without_a_copy() -> None:
     assert decide_equal(*pair).verdict is EqualityVerdict.UNEQUAL
 
 
-@pytest.mark.parametrize("scalar", ["2", "1/d", "2^n", "1/sqrt(d)", "I/d^n"])
+def test_a_scalar_without_a_value_at_the_least_count_is_answered() -> None:
+    left, right = (parse_dsl(f"{text}\nscalar 1/sqrt(d*n)") for text in EQUATIONS["ring"][:2])
+    assert decide_equal(left, right).verdict is not EqualityVerdict.UNEQUAL
+
+
+@pytest.mark.parametrize("scalar", ["sqrt(n-1)", "sqrt(d-2)", "sqrt(n-d)"])
+def test_a_root_that_can_be_negative_has_no_export(scalar: str) -> None:
+    left, right = (parse_dsl(f"{text}\nscalar {scalar}") for text in EQUATIONS["ring"][:2])
+    found = decide_equal(left, right)
+    assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
+    with pytest.raises(kernel.KernelError, match="which can be negative"):
+        kernel.lean(found.proof)
+
+
+@pytest.mark.parametrize(
+    "scalar",
+    [
+        *("2", "1/d", "2^n", "1/sqrt(d)", "I/d^n", "1/sqrt(n)", "n^(3/2)", "sqrt(d-1)"),
+        *("sqrt(n+d-1)", "(n-2)^n"),
+    ],
+)
 def test_a_common_scalar_is_stated_in_the_export(scalar: str) -> None:
     left, right = (parse_dsl(f"{text}\nscalar {scalar}") for text in EQUATIONS["ring"][:2])
     found = decide_equal(left, right)
@@ -915,7 +935,14 @@ def test_an_operation_that_does_not_apply_is_no_export() -> None:
 
 
 @pytest.mark.parametrize(
-    ("scalar", "changed"), [("0^n", "0"), ("2 + d", "2 + (p_d : ℂ)"), ("1/d", "0")]
+    ("scalar", "changed"),
+    [
+        ("0^n", "0"),
+        ("2 + d", "2 + (p_d : ℂ)"),
+        ("1/d", "0"),
+        ("1/sqrt(n)", "(Real.sqrt (p_n : ℝ) : ℂ)"),
+        ("sqrt(d-1)", "(Real.sqrt (p_d : ℝ) : ℂ)"),
+    ],
 )
 def test_a_changed_scalar_is_not_read_as_the_scalar(scalar: str, changed: str) -> None:
     pair = tuple(parse_dsl(f"{text}\nscalar {scalar}") for text in EQUATIONS["ring"][:2])

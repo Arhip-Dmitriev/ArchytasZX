@@ -642,6 +642,17 @@ class _Reader:
             return sp.Symbol(name, integer=True, nonnegative=True)
         return sp.Symbol(name, real=True)
 
+    def root(self, x: sp.Expr, given: Cond) -> sp.Expr:
+        """``sqrt(x)`` for an ``x`` that is at least 0 wherever the diagram is allowed and
+        ``given`` holds."""
+        for part in sp.Mul.make_args(sp.factor(x)):
+            if part.is_nonnegative:
+                continue
+            low = _linear(part)
+            if low is None or satisfiable(self.assumed, given, below(low, num(0))):
+                raise ReadBackError(f"the root of {x}, which can be negative")
+        return sp.sqrt(x)
+
     def factor(self, given: str, args: str, text: str) -> None:
         """``given`` is the scalar of the diagram, left out when 1, times the product of each box
         with a scalar, in order, read from the declarations of the file ``text``."""
@@ -704,10 +715,21 @@ def _inverse(x: sp.Expr) -> sp.Expr:
     return out
 
 
+def _linear(x: sp.Expr) -> Lin | None:
+    """``x`` as a whole-number combination of whole names, None for another expression."""
+    out = Lin()
+    for part in sp.Add.make_args(sp.expand(x)):
+        c, atom = part.as_coeff_Mul()
+        if not c.is_Integer or not (atom == 1 or (atom.is_Symbol and atom.is_integer)):
+            return None
+        out = out + (num(int(c)) if atom == 1 else var(str(atom.name)) * int(c))
+    return out
+
+
 def _inverses(x: sp.Expr) -> sp.Expr:
     """``x`` with :func:`_inverse` at its negative powers."""
     return x.replace(
-        lambda e: e.is_Pow and e.exp.is_Integer and e.exp < 0,
+        lambda e: e.is_Pow and e.exp.is_Rational and e.exp < 0,
         lambda e: _inverse(e.base) ** (-e.exp),
     )
 
@@ -765,10 +787,10 @@ class _Real:
             return sp.exp(2 * sp.pi * sp.I * parts[0])
         if head == "om":
             return sp.exp(2 * sp.pi * sp.I / parts[0])
-        if head == "rt":
-            return sp.sqrt(parts[0])
-        if head in ("Real.sqrt", "Complex.exp"):
-            return sp.sqrt(parts[0]) if head == "Real.sqrt" else sp.exp(parts[0])
+        if head in ("rt", "Real.sqrt"):
+            return self.reader.root(parts[0], TRUE if self.at is None else self.at[1])
+        if head == "Complex.exp":
+            return sp.exp(parts[0])
         if head in ("+", "-", "*", "/", "^"):
             a, b = parts
             return (
