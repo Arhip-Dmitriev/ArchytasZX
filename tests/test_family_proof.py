@@ -787,3 +787,83 @@ def test_a_refutation_without_a_general_export_is_one_at_its_counts() -> None:
     assert "disproof: re-checkable; certificate lean" in text
     said = commands.format_outcome(commands.run(session, "certificate lean"))
     assert "Equal (E d) 1 N0 1 N1" in said and "GFam" not in said
+
+
+def _over(row: tuple[str, str], dim: str = "d") -> tuple[Diagram, Diagram]:
+    """A row of fused halves against the row of whole spiders, of dimension ``dim``."""
+    one = f"dim d\ncount n\nv = Z(1 -> 1, {dim}) {row[1]}\nrepeat j<n as V: v\n"
+    two = f"dim d\ncount n\nv = Z(1 -> 1, {dim}) {row[0]}; w = Z(1 -> 1, {dim}) {row[0]}\n"
+    two += "repeat j<n as V: v,w\nlink v.out0[j] -> w.in0[j]\n"
+    tail = "inputs v.in0[j]\noutputs %s.out0[j]"
+    return parse_dsl(one + tail % "v"), parse_dsl(two + tail % "w")
+
+
+@pytest.mark.parametrize(
+    ("pair", "turns"),
+    [
+        (_over(("phase{k: 7*k/d}", "phase{k: 5*k/d}")), "GFam.ex_turn (3)"),
+        (_over(("weight{1: 1/d}", "weight{1: 1/d}")), None),
+        (_over(("weight{1: d-3}", "weight{1: d-3}")), None),
+    ],
+)
+def test_a_refutation_compares_phases_up_to_whole_turns(
+    pair: tuple[Diagram, Diagram], turns: str | None
+) -> None:
+    found = decide_equal(*pair)
+    assert found.verdict is EqualityVerdict.UNEQUAL and found.counterexample is not None
+    ref = kernel.Refutation(*pair, dict(found.counterexample))
+    if turns is None:
+        with pytest.raises(kernel.KernelError, match="weighted spider written over names"):
+            kernel.lean(ref)
+    else:
+        assert turns in kernel.lean(ref)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        ("phase{k: k/d} weight{1: 2}", "phase{k: 2*k/d} weight{1: 4}"),
+        ("weight{1: 1/(d-1)}", "weight{1: 1/(d-1)^2}"),
+    ],
+)
+def test_coefficients_without_a_lean_identity_are_not_exported(row: tuple[str, str]) -> None:
+    proof = decide_equal(*_over(row)).proof
+    assert isinstance(proof, kernel.Theorem)
+    with pytest.raises(kernel.KernelError, match="no Lean export: a weighted spider of a symbolic"):
+        kernel.lean(proof)
+
+
+def test_an_operation_that_does_not_apply_is_no_export() -> None:
+    whole, halves = _row("phase{1: 1/4} weight{1: 2}", "weight{1: 4}", "1 -> 1, 3")
+    with pytest.raises(kernel.KernelError, match="no Lean export"):
+        kernel.lean(kernel.Refutation(halves, whole, {"n": 1}))
+
+
+@pytest.mark.parametrize(
+    ("scalar", "changed"), [("0^n", "0"), ("2 + d", "2 + (p_d : ℂ)"), ("1/d", "0")]
+)
+def test_a_changed_scalar_is_not_read_as_the_scalar(scalar: str, changed: str) -> None:
+    pair = tuple(parse_dsl(f"{text}\nscalar {scalar}") for text in EQUATIONS["ring"][:2])
+    proof = general_proof(pair[0], pair[1])
+    assert proof is not None
+    text = kernel.lean(proof)
+    named = {"p_n": "n", "p_d": "d"}
+    read_back(text, "main", (pair[0], pair[1]), named)
+    found = re.search(r"^theorem main .*\n    (.*) \* \(F\d+ ", text, re.MULTILINE)
+    assert found is not None and found.group(1) != changed
+    with pytest.raises(ReadBackError):
+        read_back(
+            text[: found.start(1)] + changed + text[found.end(1) :],
+            "main",
+            (pair[0], pair[1]),
+            named,
+        )
+
+
+def test_the_disproof_names_every_count_of_its_counterexample() -> None:
+    left, right, old, new = EQUATIONS["ring"][:4]
+    session, _ = compared(left.replace(old, new), right.replace(old, new))
+    for word in ("lean", "kernel", "verify"):
+        said = commands.format_outcome(commands.run(session, f"certificate {word}"))
+        assert re.search(r" at .*\bn = \d", said) is not None, said[:300]
+        assert "no evaluation" not in said
