@@ -63,6 +63,14 @@ inputs g0.in0
 outputs g2.out0
 """
 
+ONLY_F = """
+count n
+g = F(d)
+repeat n as C0: g
+inputs g.in0
+outputs g.out0
+"""
+
 INVERSE = f"""
 count n
 {INVERSE_NODES}
@@ -243,6 +251,7 @@ ALTERED = {
     "twiddle sign": (QFT.replace(TWIDDLE, "-" + TWIDDLE), FOURIER),
     "no F": (QFT.replace("g1 = F(d)", "g1 = Z(1 -> 1, d)"), FOURIER),
     "no pair phases": (QFT.replace(TWIDDLE, "0*x*y"), FOURIER),
+    "no pair gates": (ONLY_F, FOURIER),
     "output order": (QFT, TOP_FIRST),
     "merge order": (QFT, LOW_FIRST_INPUT),
     "size d^(n + 1)": (QFT, LARGER),

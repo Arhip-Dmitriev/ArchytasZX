@@ -24,6 +24,7 @@ import pytest
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel, lean_family
 from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.lean_adder import fam_literal
 from archytaszx.semantics.lean_net import check, lean_project
 
 from .test_qft_fourier import (
@@ -157,3 +158,48 @@ def test_lean_proves_the_family_exports(name: str, tmp_path: object) -> None:
     if "shift" in name:
         wrong = re.sub(r"famShift hd \(\S+\)", "famShift hd (2)", source or "")
         assert not check(wrong, f"{tmp_path}/wrong.lean")[0]
+
+
+SWAPPED_IN = {
+    "twiddle sign": "qft",
+    "no F": "qft",
+    "no pair gates": "qft",
+    "output order": "qft",
+    "merge order": "qft",
+    "size d^(n + 1)": "qft",
+    "inverse sign": "qft then inverse",
+}
+"""The pair of FOUND that each altered pair is put in place of."""
+
+
+def _altered(name: str) -> str:
+    """The export of the true pair with the diagram literals of the altered pair ``name``."""
+    left, right = EQUAL[SWAPPED_IN[name]]
+    source = _export(left, right)
+    assert source is not None
+    for side, true, text in zip("LR", (left, right), ALTERED[name], strict=True):
+        if text != true:
+            literal = fam_literal(parse_dsl("dim d\n" + text), "d")
+            old = re.search(
+                rf"^def fam{side} : FamDiagram := .*?(?=\n\n)", source, re.MULTILINE | re.DOTALL
+            )
+            assert old is not None
+            source = source.replace(old[0], f"def fam{side} : FamDiagram := {literal}")
+    return source
+
+
+@pytest.mark.parametrize("name", sorted(SWAPPED_IN))
+def test_the_source_of_an_altered_circuit_differs(name: str) -> None:
+    assert _altered(name) != _export(*EQUAL[SWAPPED_IN[name]])
+
+
+@pytest.mark.skipif(
+    not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
+    reason="the ArchytasZX Lean project has no Mathlib",
+)
+@pytest.mark.slow
+@pytest.mark.parametrize("name", sorted(SWAPPED_IN))
+def test_lean_refuses_an_altered_circuit(name: str, tmp_path: object) -> None:
+    ok, output = check(_altered(name), f"{tmp_path}/altered.lean")
+    assert not ok
+    assert "error: Type mismatch" in output and "rfl" in output, output
