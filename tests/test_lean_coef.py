@@ -22,6 +22,8 @@ import re
 import pytest
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
 from archytaszx.repl.parser import parse_diagram
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import decide_equal
@@ -47,6 +49,13 @@ FUSED = {
         "phase {k: 2*k/d, 1: 1/3} weight{3: 7/5}",
     ),
     "phases": ("phase {k: k/(k+1)}", "phase {k: k/(k+1)}", "phase {k: 2*k/(k+1)}"),
+    "triangle": (
+        "phase {k: k*(k+1)/4} weight{k: k+1}",
+        "phase {k: k*(k+1)/4} weight{k: 1/(k+1)}",
+        "",
+    ),
+    "halves": ("phase {k: k/2} weight{k: 2}", "phase {k: k^2/2}", "weight{k: 2}"),
+    "sum": ("weight{k: 1/(k+1)+1/(k+2)}", "weight{k: (k+1)*(k+2)}", "weight{k: 2*k+3}"),
 }
 
 
@@ -78,6 +87,20 @@ def test_lean_checks_the_fused_rules_and_refuses_an_altered_weight(tmp_path: obj
     assert bad != sources["rule"]
     ok, _ = lean_check(bad, f"{tmp_path}/bad.lean")
     assert not ok
+
+
+def test_fusion_drops_only_the_whole_part_of_a_phase_rule() -> None:
+    k, dim = INDEX, Dim.symbol("d")
+    for first, second, left in (
+        (k * (k + 1) / 4, k * (k + 1) / 4, 0),
+        (k * (k - 1) / 2, k / D, k / D),
+        (k**3 / 6, -k / 6, 0),
+        (k**2 / 4, k**2 / 4, k**2 / 2),
+        (k / 2, k / (k + 1), k / 2 + k / (k + 1)),
+    ):
+        fused = PhaseVector(dim, rule=Phase(first)) + PhaseVector(dim, rule=Phase(second))
+        turns = fused.stored_rule.to_sympy_turns() if fused.stored_rule is not None else 0
+        assert sp.simplify(turns - left) == 0, (first, second, turns)
 
 
 def test_a_divisor_is_nonzero_on_the_range_of_the_index() -> None:
