@@ -306,7 +306,7 @@ instance (c : ℕ) (r : Bool) (ds : List ℕ) : Decidable (D.HubFit c r ds) := b
 /-- The copy index of a node or port, in the box or not. -/
 def at1 (s : Bool) (j : ℕ) : List ℕ := if s then [j] else []
 
-theorem cidx_one (n : ℕ) (s : Bool) :
+theorem cidx_boxed (n : ℕ) (s : Bool) :
     cidx (fun _ => n) (D.one s) = (cps n s).map (at1 s) := by
   cases s
   · rfl
@@ -316,7 +316,7 @@ theorem rcidx_one (n : ℕ) (s : Bool) :
     rcidx (fun _ => n) (D.one s) = (cps n s).map (at1 s) := by
   have : (D.one s).reverse = D.one s := by cases s <;> rfl
   unfold rcidx
-  rw [this, cidx_one, List.map_map]
+  rw [this, cidx_boxed, List.map_map]
   exact List.map_congr_left fun j _ => by cases s <;> rfl
 
 /-- The value of the port `p` in copy `j`: that of `D`, at a leg of a cut wire that of its
@@ -331,7 +331,7 @@ variable {D} {c : ℕ} {r : Bool} {ds : List ℕ}
 
 theorem mem_one {n : ℕ} {s : Bool} {t : List ℕ} (h : t ∈ cidx (fun _ => n) (D.one s)) :
     t.headD 0 ∈ cps n s ∧ at1 s (t.headD 0) = t := by
-  rw [cidx_one] at h
+  rw [cidx_boxed] at h
   obtain ⟨j, hj, rfl⟩ := List.mem_map.1 h
   cases s with
   | true => exact ⟨hj, rfl⟩
@@ -348,7 +348,7 @@ theorem headD_at1 {n j : ℕ} {s : Bool} (hj : j ∈ cps n s) : (at1 s j).headD 
 
 theorem at1_mem {n j : ℕ} {s : Bool} (hj : j ∈ cps n s) :
     at1 s j ∈ cidx (fun _ => n) (D.one s) := by
-  rw [cidx_one]; exact List.mem_map_of_mem hj
+  rw [cidx_boxed]; exact List.mem_map_of_mem hj
 
 theorem wireAt_get {k : ℕ} (hk : k < D.wires.length) : D.wireAt k = D.wires[k] :=
   List.getD_eq_getElem _ _ hk
@@ -694,7 +694,7 @@ theorem eval_cut {E : Env} (hφ : ∀ t, E.phase 0 t = 0) (n : ℕ) (σ : ℕ �
     refine (prod_map_copies (fun _ => n) (D.nodeChain D.nodes[i].id) fun t =>
       val { E with mult := fun _ => n } id (D.copyNode (fun _ => n) D.nodes[i] t
         (D.copyVal σ' (D.wireVals x)))).symm.trans ?_
-    rw [(h.2.1 _ hy).2.2.1, cidx_one, List.map_map]
+    rw [(h.2.1 _ hy).2.2.1, cidx_boxed, List.map_map]
     exact congrArg List.prod (List.map_congr_left fun j _ =>
       val_mult E _ (show Plain D.nodes[i].kind from (h.2.1 _ hy).2.1) id)
   have right : ((D.cut c r).famExpand n).eval E σ =
