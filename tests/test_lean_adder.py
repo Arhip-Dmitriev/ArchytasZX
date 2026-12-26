@@ -153,6 +153,21 @@ def test_the_literal_refuses_what_it_cannot_state() -> None:
         lean_adder.fam_literal(swapped, "d")
 
 
+@pytest.mark.parametrize("sizes", ["dim d = 11\ncount n = 2", "dim d\ncount n = 3", "dim d = 2"])
+def test_a_family_written_with_its_sizes_exports_the_same_theorem(sizes: str) -> None:
+    def at(text: str, head: str) -> Diagram:
+        return parse_dsl(head + text.replace("count n\n", "" if "count" in head else "count n\n"))
+
+    for left, right in ((FCA, FCA_SPEC), (DRAPER, DRAPER_SPEC)):
+        plain = lean_adder.export_family(at(left, "dim d"), at(right, "dim d"), ("n",))
+        assert plain is not None
+        assert lean_adder.export_family(at(left, sizes), at(right, sizes), ("n",)) == plain
+        late = "n*(n - 1)*(n - 2)*(n - 3)*(n - 4)*(n - 5)"
+        wrong = left.replace("d^(j - m - 1)*x*y", f"d^(j - m - 1 - {late})*x*y", 1)
+        assert wrong != left
+        assert lean_adder.export_family(at(wrong, sizes), at(right, sizes), ("n",)) is None
+
+
 def _decided(left: Diagram, right: Diagram) -> kernel.Theorem:
     decision = decide_equal(left, right, samples=[])
     assert decision.verdict.name == "EQUAL", decision.reason

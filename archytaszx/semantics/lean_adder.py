@@ -601,8 +601,8 @@ def _base(dg: Diagram) -> str | None:
 
 def reference(side: Diagram, text: str, symbol: str, d: str) -> Diagram | None:
     """The diagram of ``text`` with its count ``n`` and dimension ``d`` renamed to ``symbol``
-    and ``d`` and the scalar of ``side``, when ``side`` is that diagram up to a renaming of
-    nodes and boxes, every dimension and phase equal as an expression; None otherwise."""
+    and ``d`` and the scalar and sizes of ``side``, when ``side`` is that diagram up to a renaming
+    of nodes and boxes, every dimension and phase equal as an expression; None otherwise."""
     from archytaszx.diagram.compare import isomorphic
     from archytaszx.repl.parser import parse_dsl
 
@@ -615,6 +615,7 @@ def reference(side: Diagram, text: str, symbol: str, d: str) -> Diagram | None:
     if d.isdigit():
         ref = ref.substitute({"d": int(d)})
     ref.set_scalar(side.scalar)
+    ref.set_parameters(dict(side.parameters))
     return ref if isomorphic(side, ref) else None
 
 
