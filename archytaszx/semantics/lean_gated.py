@@ -23,12 +23,13 @@ contraction is the left side's (:func:`gated`): the file holds the equality
 from __future__ import annotations
 
 import itertools
+import math
 from collections.abc import Callable, Iterator, Sequence
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.phase import INDEX, Phase, PhaseDomainError, PhaseVector
-from archytaszx.algebra.scalar import Scalar
+from archytaszx.algebra.scalar import ModDelta, Scalar
 from archytaszx.diagram.generators import FOURIER_BOX, Z_SPIDER, GeneratorType
 from archytaszx.diagram.graph import Diagram, Direction, GraphError, Node, PortRef
 from archytaszx.semantics.contract_symbolic import SymbolicTensor
@@ -161,6 +162,92 @@ def _ratio_gates(left: Diagram, target: SymbolicTensor, right: SymbolicTensor) -
     return (*phases, *gates)
 
 
+def _by_rule(diagram: Diagram) -> Diagram | None:
+    """``diagram`` with every Z phase rule at a concrete dimension read as its formula, or None
+    when it has none that is 0 at 0 and without entries of its own."""
+    out = diagram.copy()
+    changed = False
+    for node_id, node in diagram.nodes.items():
+        vec = node.phase
+        if node.generator_type is not Z_SPIDER or not isinstance(vec, PhaseVector):
+            continue
+        rule = vec.stored_rule
+        if vec.rule is not None or rule is None or vec.is_weighted or vec._entries:
+            continue
+        if rule.at(0).to_sympy_turns().is_Integer:
+            out.set_phase(node_id, PhaseVector(vec.dim, rule=rule, expand=False))
+            changed = True
+    return out if changed else None
+
+
+def _support(tensor: SymbolicTensor) -> list[tuple[sp.Expr, int]] | None:
+    """The congruences ``x = 0 mod m``, ``x`` linear over the integers, outside which the entry
+    is 0, for an entry that is a nonzero constant times one exponential and deltas; else None."""
+    out: list[tuple[sp.Expr, int]] = []
+    for f in sp.Mul.make_args(tensor.entry.to_sympy()):
+        if isinstance(f, ModDelta):
+            x, m = f.args
+            names = sorted(x.free_symbols, key=str)
+            whole = m.is_Integer and x.is_polynomial(*names) and sp.Poly(x, *names).is_linear
+            if not names or not whole or not all(c.is_Integer for c in sp.Poly(x, *names).coeffs()):
+                return None
+            out.append((x, int(m)))
+        elif not (isinstance(f, sp.exp) or (f.is_number and f.is_zero is False)):
+            return None
+    return out
+
+
+def _supports_differ(target: SymbolicTensor, right: SymbolicTensor) -> bool:
+    """Whether the entry of ``target`` is 0 at some index where that of ``right`` is not, with at
+    most two indices of ``right`` negated: phases and antipodes on the legs of ``right`` then
+    never give ``target``. False when the congruences are not solved."""
+    ours, theirs = _support(target), _support(right)
+    axes = [
+        (sp.Symbol(a.index, integer=True, nonnegative=True), sp.Symbol(b.index, integer=True))
+        for a, b in zip(target.axes, right.axes, strict=True)
+    ]
+    if ours is None or theirs is None or len({m for _x, m in (*ours, *theirs)}) != 1:
+        return False
+    m = ours[0][1] if ours else theirs[0][1]
+    if any(not a.dim.is_concrete or a.dim.to_int() != m for a in (*target.axes, *right.axes)):
+        return False
+    named = {str(a): sp.Symbol(f"x{i}") for i, (a, _b) in enumerate(axes)}
+    known = {str(b): sp.Symbol(f"x{i}") for i, (_a, b) in enumerate(axes)}
+
+    def read(x: sp.Expr, names: dict[str, sp.Symbol], flip: frozenset[int]) -> dict[int, int]:
+        out: dict[int, int] = {}
+        poly = sp.Poly(x, *sorted(x.free_symbols, key=str))
+        for mono, c in poly.terms():
+            at = next((g for g, e in zip(poly.gens, mono, strict=True) if e), None)
+            i = -1 if at is None else int(names[str(at)].name[1:])
+            out[i] = int(c) * (-1 if i in flip else 1) % m
+        return {i: c for i, c in out.items() if c}
+
+    def less(row: dict[int, int], c: int, by: dict[int, int]) -> dict[int, int]:
+        out = {i: (row.get(i, 0) - c * by.get(i, 0)) % m for i in row.keys() | by.keys()}
+        return {i: v for i, v in out.items() if v}
+
+    slots = range(len(axes))
+    most = 3 if len(axes) <= MAX_FLIP_SLOTS else 1
+    for flip in (f for n in range(most) for f in itertools.combinations(slots, n)):
+        rows = [read(x, known, frozenset(flip)) for x, _m in theirs]
+        goals = [read(x, named, frozenset()) for x, _m in ours]
+        while rows:
+            row = rows.pop()
+            if not row:
+                continue
+            at = next((i for i, c in row.items() if i >= 0 and math.gcd(c, m) == 1), None)
+            if at is None:
+                return False
+            inv = pow(row[at], -1, m)
+            row = {i: c * inv % m for i, c in row.items()}
+            rows = [less(q, q.get(at, 0), row) for q in rows]
+            goals = [less(q, q.get(at, 0), row) for q in goals]
+        if not any(goals):
+            return False
+    return True
+
+
 def gated(
     left: Diagram, right: Diagram, search: bool = True, flips: bool = False
 ) -> tuple[Diagram, tuple[Gate, ...]] | None:
@@ -168,7 +255,8 @@ def gated(
     symbolic contraction is ``left``'s, and those gates; None when none of the first
     :data:`MAX_GATED` is, fewer within :data:`GATED_NODES`, and when the two sides have different
     numbers of legs; without ``search`` only the former are tried, with ``flips`` also those of
-    :func:`_flip_sets` on up to :data:`MAX_WIDE_SLOTS` legs."""
+    :func:`_flip_sets` on up to :data:`MAX_WIDE_SLOTS` legs. None at once when
+    :func:`_supports_differ` with the phases of ``right`` read as formulas."""
     from archytaszx.semantics.check import compare_symbolic
     from archytaszx.semantics.contract_symbolic import contract_symbolic
     from archytaszx.semantics.decide import _SYMBOLIC_ERRORS
@@ -182,6 +270,9 @@ def gated(
         return None
     try:
         target = contract_symbolic(left)
+        ruled = _by_rule(right)
+        if ruled is not None and _supports_differ(target, contract_symbolic(ruled)):
+            return None
         first = _ratio_gates(left, target, contract_symbolic(right))
     except errors:
         return None

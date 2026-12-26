@@ -18,7 +18,7 @@ import pytest
 import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.dimension import Dim
-from archytaszx.algebra.phase import Phase, PhaseVector
+from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
 from archytaszx.algebra.scalar import ModDelta
 from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
@@ -195,3 +195,27 @@ def test_a_short_label_table_hiding_a_nonzero_label_is_not_joined(short_first: b
         assert "(1, 1)" in text and "(5, 0)" in text
     for text in joined(table("(0, 0), (1, 1)"), table("(0, 0), (5, 2)")):
         assert "(1, 1)" in text and "(5, 2)" in text
+
+
+def test_no_gates_are_searched_between_different_supports() -> None:
+    from archytaszx.semantics.contract_symbolic import contract_symbolic
+    from archytaszx.semantics.lean_gated import _by_rule, _supports_differ
+
+    dim = Dim(D)
+
+    def wires(crossed: bool, phased: bool) -> Diagram:
+        out = Diagram()
+        rule = Phase(INDEX**2 / D) if phased else None
+        vec = None if rule is None else PhaseVector(dim, rule=rule)
+        a, b = (out.add_node(Z_SPIDER, [dim], [dim], p) for p in (vec, None))
+        ins = [PortRef(n, Direction.INPUT, 0) for n in (a, b)]
+        out.set_boundary_inputs(ins[::-1] if crossed else ins)
+        out.set_boundary_outputs([PortRef(n, Direction.OUTPUT, 0) for n in (a, b)])
+        return out
+
+    ruled = _by_rule(wires(False, True))
+    assert ruled is not None
+    right = contract_symbolic(ruled)
+    assert _supports_differ(contract_symbolic(wires(True, False)), right)
+    assert not _supports_differ(contract_symbolic(wires(False, False)), right)
+    assert gated(wires(True, False), wires(False, True)) is None
