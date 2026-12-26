@@ -7284,14 +7284,51 @@ structure QTm where
   fs : List ℕ
   T : RT
 
+/-- The residue of an X spider of affine phase at the output `s`: `d` times the unit `P 0` where
+`d` divides `s` plus the slope, else 0. -/
+def xcl (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : ℕ) (n : Node) (s : ℕ) : ℕ :=
+  if (xSl M (P n.ph) (S.dimv n.dim) + s) % S.dimv n.dim = 0 then
+    S.dimv n.dim * pm p M w ((P n.ph 0).1 % M) % p else 0
+
+/-- `n` is an X spider of affine phase whose residues are `xcl`. -/
+def xclOK (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (p w : ℕ) (n : Node) : Bool :=
+  n.kind == .X && M % S.dimv n.dim == 0 && 0 < S.dimv n.dim && (0 < p && 0 < M &&
+    pm p M w M == 1 % p && xLin p w M (P n.ph) (S.dimv n.dim) (xSl M (P n.ph) (S.dimv n.dim))
+      (xcl S M P p w n))
+
+/-- The residue of `n` with its labels' values read from `ρ`, by `xcl` when `x`. -/
+def xclV (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ) (n : Node)
+    (x : Bool) (ρ : ℕ → ℕ) : ℕ :=
+  bif x then xcl S M P p w n (((n.outs.map ρ).sum + (S.dimv n.dim - 1) * (n.ins.map ρ).sum) %
+    S.dimv n.dim) else tmN p w M (valQ S M P C ρ n)
+
+theorem xclV_eq (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (n : Node) (ρ : ℕ → ℕ) :
+    xclV S M P C p w n (xclOK S M P p w n) ρ = tmN p w M (valQ S M P C ρ n) := by
+  cases h : xclOK S M P p w n with
+  | false => rfl
+  | true =>
+    simp only [xclV, Bool.cond_true, valQ_eq]
+    simp only [xclOK, Bool.and_eq_true (_ && _) (_ && _), Bool.and_eq_true (_ && _) (decide _),
+      Bool.and_eq_true (_ == _) (_ == _), beq_iff_eq, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨hk, hmod⟩, hd⟩, hG⟩ := h
+    have hdM : S.dimv n.dim ∣ M := Nat.dvd_of_mod_eq_zero hmod
+    have hbs : isBS n = false := by simp [isBS, hk]
+    have hA : xAll p w M (P n.ph) (S.dimv n.dim) (xcl S M P p w n) = true := by
+      rw [Bool.and_eq_true] at hG
+      rw [xAll, hG.1, hG.2]
+      rfl
+    simp only [valW, hbs, Bool.false_eq_true, ite_false, hk, tensorW, tensorT]
+    rw [tmN_tXT p w M _ (P n.ph) hd hdM, xAll_eq p w M _ _ hd hdM _ hA _ (Nat.mod_lt _ hd)]
+
 /-- The table of a leaf template holds its node's residues. -/
 def tmOK (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ) (t : LTm) :
     Bool :=
   t.fs.all (fun i => Nat.blt i t.ds.length) &&
     (nlegs t.n).all (fun x => (t.es.getD x (.c 0)).vars.all fun i => Nat.blt i t.ds.length) &&
     (assigns (fun i => t.ds.getD i 0) (List.range t.ds.length)).all fun τ =>
-      Nat.beq (RT.get τ t.fs t.T)
-        (Nat.mod (tmN p w M (valQ S M P C (fun x => (t.es.getD x (.c 0)).eval τ) t.n)) p)
+      Nat.beq (RT.get τ t.fs t.T) (Nat.mod (xclV S M P C p w t.n (xclOK S M P p w t.n)
+        (fun x => (t.es.getD x (.c 0)).eval τ)) p)
 
 /-- The table of a constraint template holds its residues. -/
 def qmOK (t : QTm) : Bool :=
@@ -7348,7 +7385,7 @@ theorem lf1_spec (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C 
     (hB : ∀ x, B.tx x = texpr bs x) (hV : ∀ x, V.look x = if x ∈ U then some (σ x) else none)
     (t : LTm) (ht : tmOK S M P C p w t = true) (n : Node) (sc : List ℕ) (F : RFac)
     (h : lf1 S.dim B V t n sc F = true) : leafS S M P C p w U σ bs [n] sc F = true := by
-  simp only [tmOK, Bool.and_eq_true, List.all_eq_true, Nat.blt_eq, PT.beqE,
+  simp only [tmOK, xclV_eq, Bool.and_eq_true, List.all_eq_true, Nat.blt_eq, PT.beqE,
     decide_eq_true_eq] at ht
   obtain ⟨⟨t1, t2⟩, t3⟩ := ht
   rw [lf1, Bool.and_eq_true, Bool.and_eq_true, nbeq_iff, List.all_eq_true] at h
