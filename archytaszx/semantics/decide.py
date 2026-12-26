@@ -1780,7 +1780,14 @@ def _decide_open_counts(
                 counterexample_original=MappingProxyType({**fixed, **point}),
                 restriction=None if both.empty else both,
             )
-        return Decision(EqualityVerdict.UNKNOWN, DecisionMethod.NONE, general_reason(left, right))
+        from archytaszx.semantics.undecided import general_boxes
+
+        return Decision(
+            EqualityVerdict.UNKNOWN,
+            DecisionMethod.NONE,
+            general_reason(left, right),
+            asked=general_boxes((left, right)),
+        )
     said = run.comparison.reason if run.comparison is not None else ""
     return Decision(
         EqualityVerdict.UNEQUAL,
