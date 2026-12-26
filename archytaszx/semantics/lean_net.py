@@ -70,6 +70,7 @@ from archytaszx.semantics.lean_scalar import (
     II,
     NC,
     Field,
+    Given,
     Inv,
     Om,
     Rt,
@@ -2165,10 +2166,10 @@ class _Export:
         name = self.fresh(f"unproved_{re.sub(r'[^A-Za-z0-9_]', '_', stem)}_")
         self.unproved.append(name)
         self.decls.append(
-            f"/-- {_comment(note)} -/\naxiom {_join(name, self.binders)} : "
+            f"/-- {_comment(note)} -/\naxiom {_join(name, self.binders, self.hyps)} : "
             f"{self.statement('1', a, self.text(k), b)}"
         )
-        return Proof(f"({_join(name, self.args)})", ONE, k)
+        return Proof(f"({_join(name, self.args, self.hyp_args)})", ONE, k)
 
     def theorem(self, a: Labelled, b: Labelled, k: sp.Expr, tactic: list[str]) -> Proof:
         name = self.fresh("step")
@@ -3997,9 +3998,23 @@ class _Export:
             raise NetUnsupported(f"the condition {c.text()} is outside the exact model")
         return out
 
+    def given(self, name: str, c: Defined) -> Given | None:
+        """The condition ``c`` as a hypothesis on a value, None beside an exponent."""
+        k = sp.Symbol("k_lean_index", integer=True, nonnegative=True)
+        point = c.excluded
+        if point is not None and self.sym.kind_of(point[0], "ℕ") in ("ℕ", "ℤ"):
+            return Given(name, point[0] - point[1], point=point)
+        if c.exponent is not None or len(c.ranges) > 1:
+            return None
+        base = self.sc.model(c.base.xreplace({x: k for x, _ in c.ranges}))
+        return Given(name, base, c.ranges[0][1] if c.ranges else None)
+
     def where_hyps(self, conditions: Sequence[Defined], start: int = 0) -> tuple[str, str]:
         """The hypotheses ``h_def`` of ``conditions`` numbered from ``start``, and their names."""
         named = [(f"h_def{i}", self.condition(c)) for i, c in enumerate(conditions, start)]
+        self.sc.given += [
+            g for (n, _), c in zip(named, conditions, strict=True) if (g := self.given(n, c))
+        ]
         return " ".join(f"({n} : {t})" for n, t in named), " ".join(n for n, _ in named)
 
     def range_mults(self) -> None:

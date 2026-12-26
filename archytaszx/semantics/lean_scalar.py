@@ -159,6 +159,17 @@ class Range:
         return out
 
 
+@dataclass(frozen=True)
+class Given:
+    """A hypothesis ``name``: ``base ≠ 0``, for ``1 ≤ k < dim`` if ``dim`` is set; ``point`` when
+    it is written ``x ≠ value``."""
+
+    name: str
+    base: sp.Expr
+    dim: sp.Expr | None = None
+    point: tuple[sp.Symbol, sp.Expr] | None = None
+
+
 @dataclass
 class Scalars:
     """Renders scalars over named symbols and proves identities between them.
@@ -178,6 +189,7 @@ class Scalars:
     closed: bool = False
     products: bool = False
     range: Range | None = None
+    given: list[Given] = field(default_factory=list)
 
     # conversion from engine scalars
 
@@ -410,7 +422,13 @@ class Scalars:
     def nonzero(self, atom: sp.Expr) -> str:
         """A Lean proof that ``atom ≠ 0``."""
         if self.range is not None and (atom.is_Add or atom.is_Mul or atom.is_Pow):
-            return self._nonzero_in_range(atom)
+            try:
+                return self._nonzero_in_range(atom)
+            except ScalarUnsupported:
+                proof = self._nonzero_given(atom)
+                if proof is None:
+                    raise
+                return proof
         if isinstance(atom, Rt):
             x = self.nat_text(atom.args[0])
             return f"(rt_ne {x} {self.positive(x)})"
@@ -437,6 +455,45 @@ class Scalars:
         if isinstance(atom, GS) or atom.is_Symbol:
             raise ScalarUnsupported(f"no proof that {atom} is nonzero")
         return f"(by norm_num [Complex.ext_iff] : {self.text(atom)} ≠ 0)"
+
+    def _nonzero_given(self, e: sp.Expr) -> str | None:
+        """``e ≠ 0`` from :attr:`given`, each factor of ``e`` a factor of a hypothesis."""
+        if not self.given or e.atoms(sp.Function) or not e.is_polynomial(*e.free_symbols):
+            return None
+        lead, factors = sp.factor_list(e)
+        if not lead.is_Rational:
+            return None
+        proof, form = self.nonzero_expr(lead), lead
+        for f, m in factors:
+            part = self._factor_given(f)
+            if part is None:
+                return None
+            proof = f"(mul_ne_zero {proof} (pow_ne_zero {m} {part}))"
+            form = f"{self.text(lead) if form is lead else form} * {self.text(f)} ^ {m}"
+        text = self.text(e)
+        return f"((by rw [show {text} = {form} by ring]; exact {proof}) : {text} ≠ 0)"
+
+    def _factor_given(self, f: sp.Expr) -> str | None:
+        """``f ≠ 0`` from a hypothesis on a multiple of ``f``."""
+        bounds = self.range
+        for h in self.given:
+            base, args = h.base, ""
+            if h.dim is not None:
+                if bounds is None or sp.expand(h.dim - bounds.dim) != 0:
+                    continue
+                k = "k" if bounds.at is None else str(bounds.at)
+                args = f" {k} h0 hkd"
+                if bounds.at is not None:
+                    base = base.xreplace({bounds.k: sp.Integer(bounds.at)})
+            rest = sp.cancel(base / f)
+            if not rest.is_polynomial(*rest.free_symbols):
+                continue
+            by = f"by linear_combination ({self.text(sp.expand(rest))}) * h"
+            if h.point is not None:
+                x, value = (self.text(sp.sympify(v)) for v in h.point)
+                by = f"by exact_mod_cast ({by} : {x} = {value})"
+            return f"((fun h => {h.name}{args} ({by})) : {self.text(f)} ≠ 0)"
+        return None
 
     def _nonzero_in_range(self, e: sp.Expr) -> str:
         """``e ≠ 0`` factor by factor; a polynomial with rational coefficients in naturals is

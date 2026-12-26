@@ -42,6 +42,13 @@ _LITERAL = (
 )
 
 
+_CHOOSE3 = (
+    "(fun m => by induction m with | zero => simp | succ m ih => (rw [Nat.choose_succ_succ]; "
+    "push_cast; rw [ih, Nat.cast_choose_two]; ring) : ∀ m : ℕ, ((Nat.choose m 3 : ℕ) : ℂ) = "
+    "(m : ℂ) * ((m : ℂ) - 1) * ((m : ℂ) - 2) / 6)"
+)
+
+
 class Coefs:
     """The coefficients of the spiders of one step, ``ex`` its exporter, at dimension ``dim``."""
 
@@ -169,6 +176,8 @@ class Coefs:
         models = [self.sc._model(p) for p in right]
         proof = _tactic(self.sc.prove(self.sc._model(left), sp.Add(*models, z, evaluate=False)))
         halves = "all_goals simp only [Nat.cast_choose_two]; " if "Nat.choose" in whole else ""
+        if re.search(r"Nat.choose \S+ 3", whole):
+            halves = f"have c3 := {_CHOOSE3}; all_goals simp only [c3, Nat.cast_choose_two]; "
         add = "rw [← ex_add]; " if len(right) == 2 else ""
         return (
             f"{add}refine ex_congr_int ⟨{whole}, ?_⟩; {red}; "
@@ -242,21 +251,23 @@ def linear_turns(pvs: Sequence[PhaseVector | None]) -> bool:
 
 
 def _integer(expr: sp.Expr, sc: Scalars) -> tuple[sp.Expr, str]:
-    """``expr`` and its Lean ℤ term, for a polynomial in naturals of degree at most 2 in each with
-    integer coefficients over 1, ``x`` and the binomial ``x (x - 1) / 2``, or integer ones."""
+    """``expr`` and its Lean ℤ term, for a polynomial in naturals of degree at most 3 in each with
+    integer coefficients over 1, ``x`` and the binomials of ``x`` over 2 and 3, or integer ones."""
     z = sp.expand(simplify(expr))
     free = sorted(z.free_symbols, key=str)
     if all(str(x) in sc.nats for x in free) and z.is_polynomial(*free):
         if all(c.is_Integer for c in sp.Poly(z, *free, sp.Dummy()).coeffs()):
             return z, sc.int_text(z)
-        pairs = {x: sp.Symbol(f"choose_{i}") for i, x in enumerate(free)}
+        pairs = {(x, j): sp.Symbol(f"choose_{i}_{j}") for i, x in enumerate(free) for j in (2, 3)}
         poly = sp.Poly(z, *free)
-        over = sp.expand(z.replace(sp.Pow, lambda x, e: 2 * pairs[x] + x if e == 2 else x**e))
+        powers = {x**2: 2 * pairs[x, 2] + x for x in free}
+        powers |= {x**3: 6 * pairs[x, 3] + 6 * pairs[x, 2] + x for x in free}
+        over = sp.expand(z.xreplace(powers))
         whole = all(c.is_Integer for c in sp.Poly(over, *free, *pairs.values()).coeffs())
-        if whole and max(poly.degree_list()) <= 2:
+        if whole and max(poly.degree_list()) <= 3:
             text = sc.int_text(over, {str(c) for c in pairs.values()})
-            for x, c in pairs.items():
-                text = text.replace(f"({c} : ℤ)", f"((Nat.choose {sc.nat(x)} 2 : ℕ) : ℤ)")
+            for (x, j), c in pairs.items():
+                text = text.replace(f"({c} : ℤ)", f"((Nat.choose {sc.nat(x)} {j} : ℕ) : ℤ)")
             return z, text
     raise ScalarUnsupported(f"no proof that the phases differ by the whole number {z}")
 

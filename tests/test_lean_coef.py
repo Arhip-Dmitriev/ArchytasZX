@@ -56,6 +56,9 @@ FUSED = {
     ),
     "halves": ("phase {k: k/2} weight{k: 2}", "phase {k: k^2/2}", "weight{k: 2}"),
     "sum": ("weight{k: 1/(k+1)+1/(k+2)}", "weight{k: (k+1)*(k+2)}", "weight{k: 2*k+3}"),
+    "excluded": ("weight{1: 1/(d-3)}", "weight{1: d-3}", ""),
+    "free": ("weight{k: 1/(k+a)}", "weight{k: 1/(k+a)}", "weight{k: 1/(k+a)^2}"),
+    "cubic": ("phase {k: k^3/6} weight{k: k}", "phase {k: -k/6}", "weight{k: k}"),
 }
 
 
@@ -101,6 +104,11 @@ def test_fusion_drops_only_the_whole_part_of_a_phase_rule() -> None:
         fused = PhaseVector(dim, rule=Phase(first)) + PhaseVector(dim, rule=Phase(second))
         turns = fused.stored_rule.to_sympy_turns() if fused.stored_rule is not None else 0
         assert sp.simplify(turns - left) == 0, (first, second, turns)
+
+
+def test_a_divisor_that_may_be_0_is_a_hypothesis() -> None:
+    source = _source(*FUSED["excluded"])
+    assert "\naxiom " not in source and "(h_def0 : d ≠ 3)" in source
 
 
 def test_a_divisor_is_nonzero_on_the_range_of_the_index() -> None:
