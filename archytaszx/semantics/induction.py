@@ -1146,6 +1146,7 @@ def discharge_peeled_hypothesis(
         contracted_left, contracted_right = contract_symbolic_pair(
             left_extra, right_extra, max_steps=max_steps
         )
+        comparison = compare_symbolic(contracted_left, contracted_right)
     except (
         SymbolicContractionUnsupportedError,
         SymbolicContractionDomainError,
@@ -1155,7 +1156,6 @@ def discharge_peeled_hypothesis(
             return lemma
         return TierOutcome(StepDischarge.INDUCTION_REWRITE, False, str(exc), ())
 
-    comparison = compare_symbolic(contracted_left, contracted_right)
     if not comparison.matched and lemma_decision(left_extra, right_extra) is not None:
         return lemma
     if comparison.matched:
@@ -3209,7 +3209,11 @@ def _w_body(
         return None
     try:
         tensor = contract_symbolic(body)
-    except (SymbolicContractionUnsupportedError, SymbolicContractionDomainError):
+    except (
+        SymbolicContractionUnsupportedError,
+        SymbolicContractionDomainError,
+        ScalarBudgetError,
+    ):
         return None
     if tensor.is_variable_rank:
         return None
@@ -3226,11 +3230,14 @@ def _w_body(
     candidate = _w_with_weights(dim, len(outs), weights, Scalar(ratios[0]))
     try:
         left, right = contract_symbolic_pair(body, candidate)
-    except (SymbolicContractionUnsupportedError, SymbolicContractionDomainError):
+        matched = compare_symbolic(left, right).matched
+    except (
+        SymbolicContractionUnsupportedError,
+        SymbolicContractionDomainError,
+        ScalarBudgetError,
+    ):
         return None
-    if not compare_symbolic(left, right).matched:
-        return None
-    return Scalar(ratios[0]), weights
+    return (Scalar(ratios[0]), weights) if matched else None
 
 
 def w_fused(diagram: Diagram) -> Diagram:
@@ -3518,11 +3525,11 @@ def _close_window(replaced: Diagram, target: Diagram, max_steps: int) -> tuple[b
         return True, "the result is isomorphic to the other successor"
     try:
         left, right = contract_symbolic_pair(replaced, target, max_steps=max_steps)
+        comparison = compare_symbolic(left, right)
     except (SymbolicContractionUnsupportedError, SymbolicContractionDomainError) as exc:
         return False, f"symbolic contraction: {exc}"
     except ScalarBudgetError as exc:
         return False, f"symbolic contraction: {exc}"
-    comparison = compare_symbolic(left, right)
     if comparison.matched:
         return True, "the result and the other successor agree under symbolic contraction"
     return False, f"symbolic contraction: {comparison.reason}"
@@ -3633,11 +3640,11 @@ def discharge_symbolic_contraction(
         left, right = contract_symbolic_pair(
             obligation.left_at_successor, obligation.right_at_successor, max_steps=max_steps
         )
+        comparison = compare_symbolic(left, right)
     except (SymbolicContractionUnsupportedError, SymbolicContractionDomainError) as exc:
         return TierOutcome(StepDischarge.SYMBOLIC_CONTRACTION, False, str(exc), ())
     except ScalarBudgetError as exc:
         return TierOutcome(StepDischarge.SYMBOLIC_CONTRACTION, False, str(exc), ())
-    comparison = compare_symbolic(left, right)
     if comparison.matched:
         return TierOutcome(
             StepDischarge.SYMBOLIC_CONTRACTION,

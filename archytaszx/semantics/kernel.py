@@ -1145,13 +1145,13 @@ def contraction(
             left, right = contracted[2], contracted[3]
         else:
             left, right = contract_symbolic_pair(a, b, max_steps=max_steps)
+        comparison = compare_symbolic(left, right)
     except (
         SymbolicContractionUnsupportedError,
         SymbolicContractionDomainError,
         ScalarBudgetError,
     ) as exc:
         raise KernelError(f"no symbolic contraction: {exc}") from exc
-    comparison = compare_symbolic(left, right)
     if not comparison.matched:
         raise KernelError(f"the symbolic contractions differ: {comparison.reason}")
     return Theorem(_TOKEN, a, b, Inference("contraction"))

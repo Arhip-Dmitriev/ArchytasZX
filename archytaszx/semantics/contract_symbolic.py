@@ -1571,6 +1571,11 @@ def chain_period(diagram: Diagram, box_id: BangBoxId, max_steps: int = 64) -> tu
     copy, ports = _open_copy(diagram, box_id)
     outs = [p for p, _q in box.links]
     ins = [q for _p, q in box.links]
+    dims = [_port_dim(diagram, p).to_sympy() for p in outs]
+    if not all(d.is_Integer for d in dims) or math.prod(int(d) for d in dims) > MAX_TRANSFER_SIZE:
+        raise SymbolicContractionUnsupportedError(
+            f"chain box {box_id}: link dimensions not concrete or above {MAX_TRANSFER_SIZE}"
+        )
     if sorted(ports, key=PortRef.sort_key) != sorted([*outs, *ins], key=PortRef.sort_key):
         raise SymbolicContractionUnsupportedError(
             f"chain box {box_id}: a copy has an open port other than its links"
@@ -1584,11 +1589,6 @@ def chain_period(diagram: Diagram, box_id: BangBoxId, max_steps: int = 64) -> tu
         entry = entry * box.copy_scalar.to_sympy()
     if entry.free_symbols - set(axis_of.values()):
         raise SymbolicContractionUnsupportedError(f"chain box {box_id}: a copy reads a symbol")
-    dims = [_port_dim(diagram, p).to_sympy() for p in outs]
-    if not all(d.is_Integer for d in dims) or math.prod(int(d) for d in dims) > MAX_TRANSFER_SIZE:
-        raise SymbolicContractionUnsupportedError(
-            f"chain box {box_id}: link dimensions not concrete or above {MAX_TRANSFER_SIZE}"
-        )
     values = list(itertools.product(*(range(int(d)) for d in dims)))
     size = len(values)
     transfer = sp.Matrix(

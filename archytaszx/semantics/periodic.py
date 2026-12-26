@@ -24,6 +24,9 @@ from archytaszx.algebra.branch import simplify
 from archytaszx.diagram.bangbox import Mult
 from archytaszx.diagram.graph import Diagram
 
+MAX_STEPS = 64
+"""The most steps in simplifying the matrix of one copy."""
+
 
 class PeriodicError(Exception):
     """A side that does not scale by a constant over its index's period."""
@@ -32,6 +35,7 @@ class PeriodicError(Exception):
 def chain_period(diagram: Diagram, index: str) -> tuple[int, sp.Expr] | None:
     """``(p, c)`` of the chain box over ``index`` (``T^p = c I``), or None when no box reads
     ``index``; PeriodicError when ``index`` is read outside the scalar and one such box."""
+    from archytaszx.algebra.scalar import ScalarBudgetError
     from archytaszx.semantics.contract_symbolic import (
         SymbolicContractionDomainError,
         SymbolicContractionUnsupportedError,
@@ -65,9 +69,11 @@ def chain_period(diagram: Diagram, index: str) -> tuple[int, sp.Expr] | None:
     if box.copy_scalar is not None and index in box.copy_scalar.free_symbols:
         raise PeriodicError("a copy scalar reads the index")
     try:
-        return transfer_period(diagram, owners[0])
+        return transfer_period(diagram, owners[0], MAX_STEPS)
     except (SymbolicContractionUnsupportedError, SymbolicContractionDomainError) as exc:
         raise PeriodicError(str(exc)) from exc
+    except ScalarBudgetError as exc:
+        raise PeriodicError(f"the matrix of one copy (limit {MAX_STEPS} steps): {exc}") from exc
 
 
 def shift_ratio(diagram: Diagram, index: str, step: int) -> sp.Expr:
