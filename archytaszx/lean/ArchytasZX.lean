@@ -163,6 +163,8 @@ import ArchytasZX.ChainMeet
 import ArchytasZX.ChainSplit
 import ArchytasZX.ChainPeriod
 import ArchytasZX.FamCells
+import ArchytasZX.FamCellsIndex
+import ArchytasZX.FamCellsMove
 import ArchytasZX.FamFcaEq
 import ArchytasZX.FamFcaSpec
 import ArchytasZX.FamFcaSpecNet
