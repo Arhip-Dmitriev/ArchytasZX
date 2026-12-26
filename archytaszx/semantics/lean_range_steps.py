@@ -585,7 +585,8 @@ class RangeExport(FamWriter):
             if node.generator_type not in (Z_SPIDER, X_SPIDER):
                 fork = node.generator_type == W_NODE
                 rule, once = ("val_W", " (by decide)") if fork else ("val_M", "")
-                own = f"({proofs[0]})\n        ({proofs[1]})"
+                ends = "" if fork else f"(o := {lists[0][1:-1]}) (i := {lists[1][1:-1]}) "
+                own = f"{ends}({proofs[0]})\n        ({proofs[1]})"
                 return f"intro τ\n      exact GFam.{rule} {own}{once} _"
             kind = "Z" if node.generator_type == Z_SPIDER else "X"
             once = " (by decide) (by decide)" if kind == "X" else ""

@@ -1,0 +1,171 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Bang boxes read as index ranges, and the Lean export over them."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from archytaszx.algebra.pathsum import PathSumUnsupported
+from archytaszx.diagram.bangbox import instantiate_symbol, substitute_count
+from archytaszx.diagram.graph import Diagram
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import kernel as K
+from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.box_ranges import as_ranges, export_ranges
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+
+
+def _graph(
+    head: str = "Z(0 -> 3, d)",
+    pair: str = "F(d)",
+    count: str = "n + 1",
+    pairs: str = "",
+    copies: str = "",
+    scalar: str = "1",
+) -> str:
+    """A spider per copy and a node per pair of copies."""
+    return f"""dim d
+count n
+repeat {count} as V index j: v
+v = {head}
+pairs P of V index m: f
+f = {pair}
+left P: v.out1
+right P: v.out2
+wire v.out1 -- f.in0, f.out0 -- v.out2
+outputs v.out0
+{pairs}
+{copies}
+scalar {scalar}
+"""
+
+
+def _circuit(count: str = "n + 1", pair: str = "F(d)", scalars: str = "") -> str:
+    """The same from X spiders through a Fourier box, the pair nodes between two Z spiders."""
+    return f"""dim d
+count n
+g0 = X(0 -> 1, d)
+g1 = F(d)
+g2 = Z(2 -> 1, d)
+g3 = Z(1 -> 2, d)
+g4 = {pair}
+wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g2.out0 -- g3.in0, g3.out1 -- g4.in0, g4.out0 -- g2.in1
+repeat {count} as C index j: g0, g1, g2, g3
+pairs P of C index m: g4
+left P: g3.out1
+right P: g2.in1
+outputs g3.out0
+{scalars}
+"""
+
+
+FAN = """dim d
+count n
+z = Z(1 -> 2, d) phase{1: a}
+f = F(d)
+repeat n as B: f
+wire z.out1 -- f.in0
+inputs z.in0
+outputs f.out0, z.out0
+"""
+"""A spider outside a box with a leg into every copy."""
+
+SCALED = (
+    _circuit(scalars="copy scalar P: sqrt(d)\nscalar d^(-n/2 - 1/2)"),
+    _graph(pairs="copy scalar P: d^(1/2)", copies="copy scalar V: d^(-1/2)"),
+)
+
+
+def _at(text: str, n: int) -> tuple[Diagram, Diagram]:
+    """The program at ``n`` copies by its boxes, and by its ranges."""
+    d = parse_dsl(text)
+    family = as_ranges(d)
+    return substitute_count(instantiate_symbol(d, "n", n), "n", n), family.substitute({"n": n})
+
+
+@pytest.mark.parametrize("n", range(4))
+@pytest.mark.parametrize("text", [_graph(), _circuit("n"), FAN], ids=["graph", "circuit", "fan"])
+def test_the_ranges_give_the_copies_of_the_boxes(text: str, n: int) -> None:
+    boxed, ranged = _at(text, n)
+    assert ranged.family is None
+    assert len(boxed.nodes) == len(ranged.nodes) and len(boxed.wires) == len(ranged.wires)
+    assert decide_equal(boxed, ranged).verdict is EqualityVerdict.EQUAL
+
+
+def test_an_index_phase_is_read_in_its_range() -> None:
+    text = (
+        "dim d\ncount n\nrepeat n as V index j: v\nv = Z(0 -> 1, d) phase{k: j*k/d}\noutputs v.out0"
+    )
+    boxed, ranged = _at(text, 3)
+    assert decide_equal(boxed, ranged).verdict is EqualityVerdict.EQUAL
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "dim d\ncount n\nrepeat n as C: v\nv = Z(1 -> 2, d)\nchain C: v.out1 -> v.in0\n",
+        "dim d\ncount n\nrepeat n as C: v\nv = Z(0 -> 2, d)\noutputs v.out0, v.out1",
+        "dim d\ncount n\nrepeat 2^n as C: v\nv = Z(0 -> 1, d)\noutputs v.out0",
+    ],
+    ids=["chain", "slots", "power"],
+)
+def test_a_box_that_is_no_range_is_refused(text: str) -> None:
+    with pytest.raises(PathSumUnsupported):
+        as_ranges(parse_dsl(text))
+
+
+def test_the_export_has_the_scalars_of_both_sides_and_no_axiom() -> None:
+    source = export_ranges(parse_dsl(SCALED[0]), parse_dsl(SCALED[1]))
+    assert "\naxiom " not in source and "sorry" not in source
+    assert K.diagram_level(source)
+    main = source[source.index("theorem main ") :]
+    assert main.count("(p_n+1) * ((p_n+1) - 1) / 2") == 2
+
+
+ALTERED = {
+    "pair node": (_circuit(), _graph(pair="Z(1 -> 1, d) phase{k: k/d}")),
+    "copies": (_circuit(), _graph(count="n + 2")),
+    "spider": (_circuit(), _graph(head="X(0 -> 3, d)")),
+}
+
+
+@pytest.mark.parametrize("name", ALTERED)
+def test_an_altered_pair_is_not_exported(name: str) -> None:
+    left, right = map(parse_dsl, ALTERED[name])
+    assert decide_equal(left, right).verdict is not EqualityVerdict.EQUAL
+    with pytest.raises(PathSumUnsupported):
+        export_ranges(left, right)
+
+
+def _mathlib() -> bool:
+    return os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib"))
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_proves_the_export_and_refuses_altered_ones(tmp_path: object) -> None:
+    """The scalar of one side, and a link of one side, changed."""
+    source = export_ranges(parse_dsl(SCALED[0]), parse_dsl(SCALED[1]))
+    ok, output = L.check(source + "\n#print axioms General.main\n", f"{tmp_path}/graph.lean")
+    assert ok and "[propext, Classical.choice, Quot.sound]" in output, output
+    at = source.index("theorem main ")
+    for old, new in (("(p_n+1)) * ((", "(p_n+2)) * (("), ("(F1 ", "(F2 ")):
+        assert old in source[at:]
+        bad = source[:at] + source[at:].replace(old, new, 1)
+        if old == "(F1 ":
+            bad = source[:at] + source[at:].replace("(F2 ", "(F3 ", 1)
+        ok, _ = L.check(bad, f"{tmp_path}/graph_bad.lean")
+        assert not ok

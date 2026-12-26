@@ -195,7 +195,7 @@ class _Search:
     def induct(
         self, a: Diagram, b: Diagram, count: str, step: int, depth: int
     ) -> kernel.Theorem | None:
-        """By a removal at ``count + step`` from 1 on; a closing link both sides have is cut."""
+        """By a removal at ``count + step`` from 1 or 0; a closing link both sides have is cut."""
         maps = []
         lost: list[int | None] = []
         for d in (a, b):
@@ -213,14 +213,31 @@ class _Search:
             opened = self.induct(x, y, count, step, depth + 1)
             return None if opened is None else kernel.cut(opened, a, b, *pair)
         pair_of = maps[0], maps[1]
+        for least in (1, 0):
+            proof = self.removed(a, b, count, step, least, pair_of, depth)
+            if proof is not None:
+                return proof
+        return None
+
+    def removed(
+        self,
+        a: Diagram,
+        b: Diagram,
+        count: str,
+        step: int,
+        least: int,
+        maps: tuple[Embedding, Embedding],
+        depth: int,
+    ) -> kernel.Theorem | None:
+        """The removal by ``maps`` at ``count + step`` from ``least`` on."""
+        assert a.family is not None
         try:
-            rests = kernel.removal_rests(a, b, count, step, 1, pair_of)
+            rests = kernel.removal_rests(a, b, count, step, least, maps)
         except kernel.KernelError as exc:
             self.notes.append(str(exc))
             return None
-        assert a.family is not None
         bases = []
-        for k in range(1 + step):
+        for k in range(least + step):
             if not a.family.may(Cond("eq", term=var(count) - k)):
                 continue
             base = self.solve(a.substitute({count: k}), b.substitute({count: k}), depth + 1)
@@ -230,7 +247,7 @@ class _Search:
         rest = self.solve(*rests, depth + 1)
         if rest is None:
             return None
-        return kernel.removal(a, b, count, step, 1, pair_of, bases, rest)
+        return kernel.removal(a, b, count, step, least, maps, bases, rest)
 
 
 def _joinable(a: Diagram, b: Diagram) -> list[tuple[int, ...]]:

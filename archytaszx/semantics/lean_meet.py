@@ -1170,6 +1170,22 @@ def _regroup(a: _Side, b: _Side, index: sp.Symbol, name: str) -> str:
 
 @same_boundary(PathSumUnsupported)
 def export_meeting(left: Diagram, right: Diagram, name: str = "main") -> str:
+    """:func:`export_counted`, then two sides of boxes read as index ranges
+    (``export_ranges``)."""
+    try:
+        return export_counted(left, right, name)
+    except PathSumUnsupported as exc:
+        if not (left.bang_boxes and right.bang_boxes):
+            raise
+        from archytaszx.semantics.box_ranges import export_ranges
+
+        try:
+            return export_ranges(left, right, name)
+        except PathSumUnsupported as other:
+            raise PathSumUnsupported(f"{exc}; index ranges: {other}") from exc
+
+
+def export_counted(left: Diagram, right: Diagram, name: str = "main") -> str:
     """Lean 4 source proving ``left = right`` over the diagrams at every value of their one copy
     count symbol: chain boxes that cancel against a side without boxes (``meet_diagrams``), or
     two single chain boxes of ``p n`` and ``q n`` copies (``regroup_diagrams``), or one chain box
