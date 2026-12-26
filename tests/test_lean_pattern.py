@@ -34,6 +34,8 @@ def test_the_statement_names_the_dimension_the_count_and_the_symbols() -> None:
     text = source("two wires with symbols")
     assert "theorem main (s t : ℝ) (d : ℕ) (hd : 3 ≤ d) (n : ℕ) :" in text
     assert "DEqual (env cal d [s / 2, t / 2]) 1 (FL.famExpand n)" in text
+    words = source("symbols named as Lean words")
+    assert "theorem main (FL_ cal_ hd_ open_ theorem_ : ℝ) (d : ℕ) (hd : " in words
     assert "(FR.famExpand (3 * n + 2))" in source("2n + 1 against 3n + 2")
 
 

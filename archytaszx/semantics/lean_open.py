@@ -350,7 +350,7 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
     phases = _Phases()
     wires = [_wire(d, w, phases) for d, w in zip((left, right), line.words, strict=True)]
     symbols = [x for x in ring.names if x not in (ow.W, ow.S)]
-    names = ["d_" if x == "d" else "n_" if x == "n" else x for x in _names(symbols)]
+    names = _names(symbols)
     params = _list([a if ring.scale == 1 else f"{a} / {ring.scale}" for a in names])
     bind = f"({' '.join(names)} : ℝ) " if names else ""
     bound = line.exact_above + 1

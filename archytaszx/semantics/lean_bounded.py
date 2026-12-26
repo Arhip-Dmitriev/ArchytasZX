@@ -58,22 +58,6 @@ MAX_STEP = 30_000
 
 _KINDS = {k: k for k in ("Z", "X", "F", "W", "T", "Ti", "B", "S")}
 _NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9]*\Z")
-_TAKEN = {
-    "n",
-    "e",
-    "at",
-    "by",
-    "do",
-    "fun",
-    "if",
-    "in",
-    "let",
-    "end",
-    "from",
-    "have",
-    "show",
-    "then",
-}
 
 
 def _port(ref: PortRef) -> Port:
@@ -1239,11 +1223,14 @@ def _each(check: str, count: int) -> list[str]:
 
 
 def _names(symbols: Sequence[str]) -> list[str]:
-    """A Lean variable per symbol."""
+    """A Lean variable per symbol: a lower-case letter other than d, n and e as it is, a word
+    with ``_`` after it."""
     out: list[str] = []
     for k, s in enumerate(symbols):
-        plain = _NAME.match(s) is not None and s not in _TAKEN
-        out.append(s if plain else f"a_{k}")
+        if _NAME.match(s) is None:
+            out.append(f"a_{k}")
+        else:
+            out.append(s if len(s) == 1 and s.islower() and s not in "dne" else f"{s}_")
     return out
 
 

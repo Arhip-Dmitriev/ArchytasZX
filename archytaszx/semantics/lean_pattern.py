@@ -107,7 +107,7 @@ def export_pattern(left: Diagram, right: Diagram, name: str = "main") -> str:
         raise NetUnsupported(str(exc)) from exc
     ring = pair.left.start.ring
     symbols = [x for x in ring.names if x not in (W, S)]
-    names = ["d_" if x == "d" else "n_" if x == "n" else x for x in _names(symbols)]
+    names = _names(symbols)
     params = _list([a if ring.scale == 1 else f"{a} / {ring.scale}" for a in names])
     bind = f"({' '.join(names)} : ℝ) " if names else ""
     phi, quotient, rest, primes = _polynomials(ring.m)
