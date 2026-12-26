@@ -70,7 +70,7 @@ import itertools
 import math
 import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast
@@ -143,6 +143,7 @@ if TYPE_CHECKING:
     from archytaszx.semantics.decision_check import ValueCheck
     from archytaszx.semantics.kernel import Theorem
     from archytaszx.semantics.restrict import Restriction
+    from archytaszx.semantics.undecided import Asked
     from archytaszx.semantics.valuecount import Generalised
 
 
@@ -243,6 +244,16 @@ class Decision:
     checks: tuple[ValueCheck, ...] = ()
     """The residue checks of a claimed equality: the pair, then each unproved leaf of its
     proof."""
+    asked: Asked | None = field(default=None, repr=False, compare=False)
+    """The pair and restriction an UNKNOWN is about."""
+
+    @property
+    def why(self) -> str:
+        """For an UNKNOWN: the class of the pair, whether a complete method exists for it, the
+        limit that stopped it and what to fix; else empty."""
+        from archytaszx.semantics import undecided
+
+        return undecided.of_decision(self)
 
     def __post_init__(self) -> None:
         """Validate the enum and text fields' types."""
@@ -1586,14 +1597,31 @@ def decide_general(
         _USE_PATH_SUM.reset(token)
     decision = _where_defined(decision, left, right)
     if not value_check:
-        return decision
+        return _asked(decision, left, right, restrict)
     seeded = decision_check.SEED.set(
         decision_check.SEED.get() if check_seed is None else check_seed
     )
     try:
-        return decision_check.checked(decision, left, right, channels=mixed)
+        decision = decision_check.checked(decision, left, right, channels=mixed)
     finally:
         decision_check.SEED.reset(seeded)
+    return _asked(decision, left, right, restrict)
+
+
+def _asked(
+    decision: Decision,
+    left: Diagram,
+    right: Diagram,
+    restrict: Restriction | str | Mapping[str, str] | None,
+) -> Decision:
+    """``decision``, an UNKNOWN holding the pair and restriction it is about."""
+    from archytaszx.semantics.restrict import parse_restriction
+    from archytaszx.semantics.undecided import Asked
+
+    if decision.verdict is not EqualityVerdict.UNKNOWN or decision.asked is not None:
+        return decision
+    at = None if restrict is None else parse_restriction(restrict)
+    return replace(decision, asked=Asked(left, right, at))
 
 
 def general_reason(*diagrams: Diagram) -> str:
@@ -1631,7 +1659,14 @@ def _decide_general_boxes(
     while a side keeps a general box."""
     pair, at, rest = numbers_put_in(left, right, restrict)
     if any(side.family is not None for side in pair):
-        return Decision(EqualityVerdict.UNKNOWN, DecisionMethod.NONE, general_reason(*pair))
+        from archytaszx.semantics.undecided import general_boxes
+
+        return Decision(
+            EqualityVerdict.UNKNOWN,
+            DecisionMethod.NONE,
+            general_reason(*pair),
+            asked=general_boxes(pair),
+        )
     found = again(*pair, None if rest.empty else rest)
     point = found.counterexample_original or found.counterexample
     return replace(
@@ -1861,6 +1896,7 @@ def _settle_sizes(
     one is undecided or the sizes are not found."""
     from archytaszx.semantics.discard_sizes import size_restrictions
     from archytaszx.semantics.restrict import to_original
+    from archytaszx.semantics.undecided import CHANNELS, Asked
 
     if options.get("mixed") or (is_pure(left) and is_pure(right)) or decision.claims_unequal:
         return decision
@@ -1868,6 +1904,7 @@ def _settle_sizes(
         sizes = size_restrictions(left, right, restriction)
         held: list[tuple[Restriction, Decision]] = []
         why = "" if sizes is not None else "the sizes without a discard are not determined"
+        asked = Asked(left, right, said=CHANNELS)
         for size in sizes or ():
             one = decide_restricted(
                 _family(left), _family(right), size, family_first=False, **options
@@ -1885,6 +1922,7 @@ def _settle_sizes(
                 )
             if not one.claims_equal:
                 why = f"{where}: {one.reason}"
+                asked = Asked(_family(left), _family(right), size)
                 break
             held.append((size, one))
     if not decision.claims_equal or not (why or held):
@@ -1895,6 +1933,7 @@ def _settle_sizes(
             verdict=EqualityVerdict.UNKNOWN,
             method=DecisionMethod.NONE,
             reason=f"equal as channels ({decision.reason}); undecided {why}",
+            asked=asked,
         )
     settled = "; ".join(f"at {size.text()} by {one.method.value}" for size, one in held)
     loose = any(one.verdict is EqualityVerdict.EQUAL_UNCERTIFIED for _size, one in held)
@@ -2080,6 +2119,7 @@ def _restricted_ladder(
         to_original,
         vanishes_on_range,
     )
+    from archytaszx.semantics.undecided import Asked
 
     def finish(d: Decision) -> Decision:
         if restriction.certifiable:
@@ -2104,6 +2144,7 @@ def _restricted_ladder(
         finite = restriction.finite
         settled: list[str] = []
         left_open: list[str] = []
+        asked: Asked | None = None
         held: list[tuple[Mapping[str, Fraction], Decision]] = []
         loose: list[str] = []
         last: Decision | None = None
@@ -2127,6 +2168,7 @@ def _restricted_ladder(
                 last = one
             else:
                 left_open.append(label)
+                asked = asked or Asked(left, right, restriction.instance_at(at))
         if left_open or last is None:
             return Decision(
                 EqualityVerdict.UNKNOWN,
@@ -2134,6 +2176,7 @@ def _restricted_ladder(
                 f"instances left undecided: {'; '.join(left_open)}"
                 + (f" (equal at {'; '.join(settled)})" if settled else ""),
                 restriction=restriction,
+                asked=asked,
             )
         summary = f"every instance equal ({'; '.join(settled)})"
         if loose:

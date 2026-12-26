@@ -1,0 +1,209 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The sentences of an undecided comparison: its class, the limit and what to fix."""
+
+from __future__ import annotations
+
+import pytest
+
+from archytaszx.diagram.bangbox import instantiate_symbol
+from archytaszx.diagram.graph import Diagram
+from archytaszx.repl.commands import Session, format_outcome, run
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import undecided
+from archytaszx.semantics.decide import (
+    Decision,
+    DecisionMethod,
+    EqualityVerdict,
+    decide_equal,
+)
+from archytaszx.semantics.prove import ProofStatus, prove
+from archytaszx.semantics.restrict import parse_restriction
+from archytaszx.semantics.undecided import Asked
+from tests.test_bounded_width import EQUAL
+from tests.test_general_box import CHAIN, CLOSED
+
+OFF = {
+    "use_symbolic": False,
+    "use_induction": False,
+    "use_saturation": False,
+    "use_path_sum": False,
+}
+
+
+def grid(rows: str = "n", columns: str = "n", dim: str = "literal 2") -> Diagram:
+    """Rows of a chain, each row linked to the next copy by copy."""
+    return parse_dsl(f"""dim d
+count n
+count m
+v = Z(2 -> 2, {dim}) phase{{1: 1/8}}
+h = X(1 -> 1, {dim}) phase{{1: 1/8}}
+s = Z(0 -> 1, {dim})
+t = Z(1 -> 0, {dim})
+wire v.out0 -- h.in0, s.out0 -- v.in1, v.out1 -- t.in0
+repeat {rows} as A: v, h, s, t
+repeat {columns} as B in A: v, h
+chain A: h.out0 -> v.in0
+chain B: v.out1 -> v.in1
+inputs v.in0
+outputs h.out0""")
+
+
+def nested() -> Diagram:
+    """Boxes in boxes without a link between the outer copies."""
+    return parse_dsl("""count n
+z = Z(1 -> 2, literal 2)
+x = X(1 -> 1, literal 2)
+wire z.out1 -- x.in0
+repeat n as A: z, x
+repeat n as B in A: x
+inputs z.in0
+outputs z.out0, x.out0""")
+
+
+def copies(phase: str, dim: str = "literal 2", index: str = "") -> Diagram:
+    """A box of one Z spider per copy."""
+    return parse_dsl(f"""dim d
+count n
+repeat n as A{index}: u = Z(1 -> 1, {dim}) phase{{1: {phase}}}
+inputs u.in0
+outputs u.out0""")
+
+
+def two_counts() -> Diagram:
+    """Two separate boxes of two counts."""
+    return parse_dsl("""count n
+count m
+repeat n as A: u = Z(1 -> 1, literal 2)
+repeat m as B: v = Z(1 -> 1, literal 2)
+inputs u.in0, v.in0
+outputs u.out0, v.out0""")
+
+
+def strands(count: int) -> Diagram:
+    """A chain of ``count`` parallel wires."""
+    every = range(count)
+    nodes = ", ".join(f"u{k} = Z(1 -> 1, literal 2) phase{{1: 1/{k + 3}}}" for k in every)
+    return parse_dsl(f"""count n
+repeat n as A: {nodes}
+chain A: {", ".join(f"u{k}.out0 -> u{k}.in0" for k in every)}
+inputs {", ".join(f"u{k}.in0" for k in every)}
+outputs {", ".join(f"u{k}.out0" for k in every)}""")
+
+
+def spider(phase: str, dim: str = "literal 2") -> Diagram:
+    """One spider."""
+    return parse_dsl(
+        f"dim d\na = Z(1 -> 1, {dim}) phase{{1: {phase}}}\ninputs a.in0\noutputs a.out0"
+    )
+
+
+def why(diagram: Diagram, restrict: str | None = None, **stops: str) -> str:
+    """The sentences of an UNKNOWN about ``diagram`` and itself."""
+    at = None if restrict is None else parse_restriction(restrict)
+    return Decision(
+        EqualityVerdict.UNKNOWN,
+        DecisionMethod.NONE,
+        "bounded width: cuts of dimension 2 and 2: a table is too large; more",
+        stops=tuple(stops.items()),
+        asked=Asked(diagram, diagram, at),
+    ).why
+
+
+CASES = {
+    "grid": (grid(), None, ("a grid", "No method can decide all", "With n fixed", "is finite")),
+    "grid of two counts": (
+        grid("n", "m"),
+        None,
+        ("a grid", "With n fixed, for example n = 2, the program has a complete method for every"),
+    ),
+    "grid at every d": (grid("n", "m", "d"), "d >= 3", ("a grid", "for example d = 3, n = 2")),
+    "nested boxes": (nested(), None, ("bounded width): a box lies inside another box",)),
+    "phase of no period": (copies("2^(-i)", index=" index i"), None, ("does not repeat",)),
+    "two counts": (two_counts(), None, ("covers one count", "for every m")),
+    "symbolic d": (spider("1/8", "d"), None, ("every d,", "for example d = 2, the pair is")),
+    "symbolic d from 5": (spider("1/8", "d"), "d >= 5", ("for example d = 5",)),
+    "symbolic d and n": (copies("1/8", "d"), None, ("every d and n,", "method for every n")),
+    "fixed size": (spider("1/8"), None, ("one fixed size:",)),
+    "fixed size, every s": (spider("s"), None, ("one fixed size, for every value of s:",)),
+    "d fixed": (spider("1/8", "d"), "d = 3", ("one fixed size:",)),
+    "too wide": (strands(8), None, ("joint width D is 512 (limit 256)", "With n fixed")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_the_class_is_named(name: str) -> None:
+    diagram, restrict, parts = CASES[name]
+    said = why(diagram, restrict)
+    for part in parts:
+        assert part in said
+
+
+@pytest.mark.parametrize("name", sorted(set(CASES) - {"grid", "grid of two counts"}))
+def test_no_method_is_said_of_grids_only(name: str) -> None:
+    diagram, restrict, _parts = CASES[name]
+    assert ("No method can" in why(diagram, restrict)) == name.startswith("grid")
+
+
+def test_a_grid_of_fixed_height_is_no_grid() -> None:
+    said = why(grid("n", "m"), "m = 2")
+    assert "No method can" not in said
+    assert "linked with bounded width" in said
+
+
+def test_the_copies_of_a_grid_are_linked_both_ways() -> None:
+    square = instantiate_symbol(grid(), "n", 3)
+    assert (len(square.nodes), len(square.wires)) == (30, 33)
+
+
+def test_the_stop_is_named() -> None:
+    family = copies("1/8")
+    assert "met a limit: cuts of dimension 2 and 2: a table" in why(
+        family, bounded_width="over_limit"
+    )
+    assert "do not allow" in why(family, bounded_width="not_allowed")
+    assert "did not run" in why(family)
+    assert why(family, bounded_width="recheck_failed") == undecided.FAULT
+    assert why(family, value_check="mismatch") == undecided.FAULT
+    assert "refused size" in why(spider("1/8"), oracle="none_evaluated")
+    assert "at the values tried" in why(spider("s"), oracle="no_mismatch")
+
+
+def test_decide_and_prove_fill_what_they_leave_open() -> None:
+    left, right = (parse_dsl(text) for text in EQUAL["chain undone"])
+    assert decide_equal(left, right).why == ""
+    left_open = decide_equal(left, right, **OFF)  # type: ignore[arg-type]
+    assert left_open.verdict is EqualityVerdict.UNKNOWN
+    assert "did not run" in left_open.why
+    outcome = prove(left, right)
+    assert outcome.status is ProofStatus.NOT_FOUND
+    assert outcome.why.startswith(undecided.SEARCH)
+    assert outcome.why.endswith("decide has a complete method for this class.")
+
+
+def test_a_general_box_is_named_with_its_count() -> None:
+    chain, closed = parse_dsl(CHAIN), parse_dsl(CLOSED)
+    for restrict in (None, "n >= 2"):
+        assert "a general box over n;" in decide_equal(chain, closed, restrict=restrict).why
+        assert "a general box over n;" in prove(chain, closed, restrict=restrict).why
+    assert decide_equal(chain, closed, restrict="n = 1").why == ""
+
+
+def test_the_shell_prints_the_sentences() -> None:
+    session = Session()
+    left, right = ("; ".join(text.splitlines()) for text in EQUAL["chain undone"])
+    assert run(session, left).ok
+    outcome = run(session, f"prove against {right}")
+    assert not outcome.ok
+    assert "why: prove looks for" in format_outcome(outcome)

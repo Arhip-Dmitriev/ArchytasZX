@@ -381,6 +381,7 @@ def decided(
     """``general``, or the decision of ``again`` at the written sizes with ``general`` as its
     :attr:`~archytaszx.semantics.decide.Decision.general`."""
     from archytaszx.semantics.decide import Decision, DecisionMethod, EqualityVerdict
+    from archytaszx.semantics.undecided import Asked
 
     found = answer(
         left,
@@ -406,6 +407,8 @@ def decided(
         f"as written ({text}): not decided: {why}",
         general=general,
         written=found.sizes,
+        stops=() if found.result is None else found.result.stops,
+        asked=Asked(left, right, restriction),
     )
 
 
@@ -419,6 +422,7 @@ def proved(
     """``general``, or the outcome of ``again`` at the written sizes with ``general`` as its
     :attr:`~archytaszx.semantics.prove.ProofOutcome.general`."""
     from archytaszx.semantics.prove import ProofOutcome, ProofStatus
+    from archytaszx.semantics.undecided import Asked
 
     found = answer(
         start,
@@ -443,4 +447,5 @@ def proved(
         f"as written ({text}): not decided: {why}",
         general=general,
         written=found.sizes,
+        asked=Asked(start, goal, restriction),
     )

@@ -60,12 +60,13 @@ from __future__ import annotations
 
 import enum
 import functools
+import inspect
 import itertools
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -153,6 +154,9 @@ if TYPE_CHECKING:
     from archytaszx.semantics.as_written import Written
     from archytaszx.semantics.decide import Decision
     from archytaszx.semantics.restrict import Restriction
+    from archytaszx.semantics.undecided import Asked
+
+P = ParamSpec("P")
 
 
 class ProveError(Exception):
@@ -958,6 +962,16 @@ class ProofOutcome:
     sizes: tuple[tuple[Restriction, ProofOutcome], ...] = ()
     """The sizes of a mixed proof at which neither side has a discard, each with the proof of
     the pair at that size."""
+    asked: Asked | None = field(default=None, repr=False, compare=False)
+    """The pair and restriction a NOT_FOUND is about."""
+
+    @property
+    def why(self) -> str:
+        """For a NOT_FOUND: the class of the pair, whether a complete method exists for it and
+        what to fix; else empty."""
+        from archytaszx.semantics import undecided
+
+        return undecided.of_proof(self)
 
     def __post_init__(self) -> None:
         """Validate every field's type, in declaration order."""
@@ -1006,7 +1020,7 @@ def _settle_sizes(
     sides = _family(left), _family(right)
     sizes = size_restrictions(left, right, restriction)
     if sizes is None:
-        return _unsettled(outcome, "the sizes without a discard are not determined")
+        return _unsettled(outcome, left, right, "the sizes without a discard are not determined")
     held: list[tuple[Restriction, ProofOutcome]] = []
     for size in sizes:
         one = _pair_only(*sides, size, run, None)
@@ -1022,7 +1036,7 @@ def _settle_sizes(
                 counterexample_original=None if restriction is None else point,
             )
         if not one.proved:
-            return _unsettled(outcome, f"{where}: {one.reason}")
+            return _unsettled(outcome, left, right, f"{where}: {one.reason}")
         held.append((size, one))
     if not outcome.proved or not held:
         return outcome
@@ -1034,15 +1048,19 @@ def _settle_sizes(
     )
 
 
-def _unsettled(outcome: ProofOutcome, why: str) -> ProofOutcome:
+def _unsettled(outcome: ProofOutcome, start: Diagram, goal: Diagram, why: str) -> ProofOutcome:
     """``outcome``, NOT_FOUND with ``why`` in its text when it was PROVED."""
+    from archytaszx.semantics.undecided import CHANNELS, Asked
+
     if not outcome.proved:
         return outcome
+    asked = Asked(start, goal, said=CHANNELS)
     return ProofOutcome(
         ProofStatus.NOT_FOUND,
         f"proved as channels ({outcome.reason}); not proved {why}",
         search=outcome.search,
         restriction=outcome.restriction,
+        asked=asked,
     )
 
 
@@ -1165,9 +1183,12 @@ def _by_instances(
     """``run`` on each instance of the finite clauses: PROVED when every instance is, carrying
     each instance's outcome; the first REFUTED instance; else NOT_FOUND naming the instances
     left."""
+    from archytaszx.semantics.undecided import Asked
+
     finite = restriction.finite
     done: list[tuple[str, ProofOutcome]] = []
     open_: list[str] = []
+    asked: Asked | None = None
     for combo in itertools.product(*(c.values for c in finite)):
         at = {c.symbol: v for c, v in zip(finite, combo, strict=True)}
         label = ", ".join(f"{k} = {v}" for k, v in at.items())
@@ -1180,11 +1201,13 @@ def _by_instances(
             done.append((label, one))
         else:
             open_.append(label)
+            asked = asked or Asked(left, right, restriction.instance_at(at))
     if open_ or not done:
         settled = f" (proved at {'; '.join(k for k, _o in done)})" if done else ""
         return ProofOutcome(
             ProofStatus.NOT_FOUND,
             f"instances left unproved: {'; '.join(open_)}{settled}",
+            asked=asked,
             restriction=restriction,
             instances=tuple(done),
         )
@@ -1529,10 +1552,12 @@ def _expanding(run: _Prover) -> _Prover:
         if not any(isinstance(x, Diagram) and x.family is not None for x in (start, goal)):
             return run(start, goal, **options)
         from archytaszx.semantics.decide import general_reason, numbers_put_in
+        from archytaszx.semantics.undecided import general_boxes
 
         pair, at, rest = numbers_put_in(start, goal, options.pop("restrict", None))
         if any(x.family is not None for x in pair):
-            return ProofOutcome(ProofStatus.NOT_FOUND, general_reason(*pair))
+            asked = general_boxes(pair)
+            return ProofOutcome(ProofStatus.NOT_FOUND, general_reason(*pair), asked=asked)
         found = run(*pair, restrict=None if rest.empty else rest, **options)
         point = found.counterexample_original or found.counterexample
         return replace(
@@ -1550,7 +1575,27 @@ def _expanding(run: _Prover) -> _Prover:
     return cast(_Prover, wrapped)
 
 
+def _asking(run: Callable[P, ProofOutcome]) -> Callable[P, ProofOutcome]:
+    """``run`` with a NOT_FOUND outcome holding the pair and restriction it is about."""
+
+    @functools.wraps(run)
+    def asking(*args: P.args, **options: P.kwargs) -> ProofOutcome:
+        from archytaszx.semantics.restrict import parse_restriction
+        from archytaszx.semantics.undecided import Asked
+
+        outcome = run(*args, **options)
+        if outcome.status is not ProofStatus.NOT_FOUND or outcome.asked is not None:
+            return outcome
+        named = inspect.signature(run).bind(*args, **options).arguments
+        restrict = named.get("restrict")
+        at = None if restrict is None else parse_restriction(restrict)
+        return replace(outcome, asked=Asked(named["start"], named["goal"], at))
+
+    return asking
+
+
 @_expanding
+@_asking
 def prove_general(
     start: Diagram,
     goal: Diagram,
@@ -1764,6 +1809,7 @@ def prove_general(
 
 
 @_expanding
+@_asking
 def prove_exhaustive_general(
     start: Diagram,
     goal: Diagram,
