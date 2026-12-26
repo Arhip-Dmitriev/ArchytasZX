@@ -1090,6 +1090,28 @@ def test_the_plan_with_less_table_work_is_taken(monkeypatch: pytest.MonkeyPatch)
     assert work[1] < lean_subst.TABLE_WORK_MIN < work[0]
 
 
+def _split_leaves(monkeypatch: pytest.MonkeyPatch) -> str:
+    """A refutation with every leaf table over a label checked in parts of two entries."""
+    monkeypatch.setattr(lean_refute, "SYM_FIRST", 0)
+    monkeypatch.setattr(lean_subst, "_tree_runs", lambda *_: None)
+    monkeypatch.setattr(lean_subst, "LEAF_SPLIT_MIN", 1)
+    monkeypatch.setattr(lean_subst, "LEAF_CHUNK", 2)
+    return _refutation("contracted")
+
+
+def test_a_large_leaf_table_is_checked_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _split_leaves(monkeypatch)
+    assert "leafS_chunks " in source
+    assert "(leafC " in source
+
+
+@pytest.mark.slow
+@needs_lean
+def test_lean_checks_a_leaf_table_in_parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    passed, message = L.check(_split_leaves(monkeypatch), str(tmp_path / "parts.lean"))
+    assert passed, message
+
+
 def test_a_zero_phase_is_scanned_once() -> None:
     class Phases:
         M = 5

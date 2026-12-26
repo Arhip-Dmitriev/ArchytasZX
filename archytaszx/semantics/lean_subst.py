@@ -90,6 +90,9 @@ TREE_WORK = 120_000
 TREE_STEP = 200
 """Work of one step of a tree run besides the expression terms it rewrites."""
 LEAF_WALK_MIN = 1 << 18
+# Entries from which a leaf's table is checked by several theorems, and most entries of one.
+LEAF_SPLIT_MIN = 1 << 14
+LEAF_CHUNK = 1 << 13
 """Child reads of a leaf check by `leafT` past which it reads its table in order (`leafW`)."""
 LEAF_GEN_MIN = 1 << 10
 """Table entries from which a leaf is checked as a closed form (`leafV`, `leafSV`, `leafQV`)."""
@@ -752,6 +755,39 @@ def _fside(n: int, l: int, a: Ex, b: Ex) -> Ex | None:
 
 class EntryCap(Exception):
     """The leaves of a second plan hold more entries than allowed."""
+
+
+def _leaf_chunks(
+    name: str, head: str, args: str, trie: str, nodes: str, sc: list[int], ds: list[int], fac: str
+) -> list[str]:
+    """The theorem ``name`` that `leafS` holds by `leafS_chunks`: the shortest prefix of ``sc`` is
+    fixed that leaves at most `LEAF_CHUNK` entries, one theorem per group of its value lists."""
+    k = 1
+    while k < len(sc) and math.prod(ds[k:]) > LEAF_CHUNK:
+        k += 1
+
+    def nats(xs: Sequence[int]) -> str:
+        return "[" + ", ".join(map(str, xs)) + "]" if xs else "([] : List ℕ)"
+
+    values: list[list[int]] = [[]]
+    for d in reversed(ds[:k]):
+        values = [[j, *vs] for vs in values for j in range(d)]
+    step = max(1, LEAF_CHUNK // math.prod(ds[k:]))
+    parts = [values[i : i + step] for i in range(0, len(values), step)]
+    groups = [f"[{', '.join(map(nats, part))}]" for part in parts]
+    pre, rest, opt = nats(sc[:k]), nats(sc[k:]), "set_option maxHeartbeats 0 in\n"
+    out = [
+        f"{opt}theorem {name}c{i} : ({part} : List (List ℕ)).all (leafC {args} {trie} {nodes} "
+        f"{fac} {pre} {rest}) = true := by decide +kernel"
+        for i, part in enumerate(groups)
+    ]
+    chunks = "".join(f"packs_cons {name}c{i} (" for i in range(len(groups)))
+    out.append(
+        f"{opt}theorem {name} : leafS {head} {nodes} {nats(sc)} {fac} = true :=\n"
+        f"  leafS_chunks {head} {trie} {trie}E {nodes} {pre} {rest} {fac} (by decide +kernel)\n"
+        f"    [{', '.join(groups)}] (by decide +kernel)\n    ({chunks}rfl{')' * len(groups)})"
+    )
+    return out
 
 
 def _table_work(refuter: Any, plan: Plan) -> int:
@@ -2714,6 +2750,11 @@ def sym_decls(
                 f"set_option maxHeartbeats 0 in\ntheorem {xt}L{gi} : leafS {args} {st_last}.bs "
                 f"{rest} = true :=\n  {how} (by decide +kernel)"
             )
+            lemmas.append(f"{xt}L{gi}")
+            continue
+        if gi not in hss and not walk and math.prod(ds) > LEAF_SPLIT_MIN:
+            head = f"{args} {st_last}.bs"
+            out += _leaf_chunks(f"{xt}L{gi}", head, args, f"{xt}bt", ns_text(g), sc, ds, names[gi])
             lemmas.append(f"{xt}L{gi}")
             continue
         how = (

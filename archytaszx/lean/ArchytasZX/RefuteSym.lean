@@ -1795,6 +1795,37 @@ theorem leafS_ofW (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C
     leafS S M P C p w U σ bs g sc F = true :=
   leafS_ofT S M P C p w U σ bs t ht g sc F (leafT_ofW S M P C p w U σ t g sc F h)
 
+/-- The scope conditions of `leafT`. -/
+def leafH (t : BT) (U : List ℕ) (σ : ℕ → ℕ) (g : List Node) (sc : List ℕ) (F : RFac) : Bool :=
+  F.scope.all (sc.contains ·) &&
+  g.all fun n => (nlegs n).all fun x => (((t.look x).getD (.v x)).norm U σ).vars.all
+    (sc.contains ·)
+
+/-- The entry condition of `leafT` at the assignments of `rest` with `pre` set to `vs`. -/
+def leafC (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (t : BT) (g : List Node) (F : RFac) (pre rest vs : List ℕ) : Bool :=
+  (assigns S.dim rest).all fun τ => F.at (setL pre vs τ) == (g.map fun n =>
+    tmN p w M (valQ S M P C
+      (fun x => (((t.look x).getD (.v x)).norm U σ).eval (setL pre vs τ)) n)).foldr
+    (fun a b => a * b % p) 1
+
+/-- `leafS` from checks that cover every value list of the first labels `pre`. -/
+theorem leafS_chunks (S : Shape) (M : ℕ) (P : ℕ → ℕ → ℕ × List ℤ) (C : ℕ → ℕ → Terms) (p w : ℕ)
+    (U : List ℕ) (σ : ℕ → ℕ) (bs : List (ℕ × LX)) (t : BT) (ht : toBT bs = t) (g : List Node)
+    (pre rest : List ℕ) (F : RFac) (h0 : leafH t U σ g (pre ++ rest) F = true)
+    (Ks : List (List (List ℕ))) (hv : combos S.dim pre = Ks.flatten)
+    (h : Ks.all (fun K => K.all (leafC S M P C p w U σ t g F pre rest)) = true) :
+    leafS S M P C p w U σ bs g (pre ++ rest) F = true := by
+  refine leafS_ofT S M P C p w U σ bs t ht g _ F ?_
+  rw [leafH] at h0
+  rw [leafT, h0, Bool.true_and, List.all_eq_true]
+  intro τ' hτ'
+  obtain ⟨vs, hvs, τ, hτ, rfl⟩ := assigns_append_mem S.dim rest pre τ' hτ'
+  rw [hv, List.mem_flatten] at hvs
+  obtain ⟨K, hK, hvK⟩ := hvs
+  have h1 := (List.all_eq_true.1 ((List.all_eq_true.1 h) K hK)) vs hvK
+  exact (List.all_eq_true.1 h1) τ hτ
+
 /-- A constraint's residue factor, checked at every assignment of the labels `sc`, its labels
 in `U` read from `σ`. -/
 def leafQ (p : ℕ) (D : ℕ → ℕ) (U : List ℕ) (σ : ℕ → ℕ) (q : ℕ × LX) (sc : List ℕ) (F : RFac) :
