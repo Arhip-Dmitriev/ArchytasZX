@@ -29,6 +29,7 @@ from archytaszx.diagram.compare import canonical_key, isomorphic
 from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER, GeneratorError, GeneratorType
 from archytaszx.diagram.graph import Diagram, Direction, GraphDomainError, GraphError, PortRef
 from archytaszx.diagram.validate import ValidateError
+from archytaszx.repl.parser import parse_diagram
 from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationStop
 from archytaszx.rewrite.engine import DEFAULT_GUARD, TerminationGuard, apply
 from archytaszx.rewrite.normal_form import (
@@ -65,6 +66,7 @@ from archytaszx.semantics.decide import (
     sample_grid,
 )
 from archytaszx.semantics.denote import DenoteError
+from archytaszx.semantics.restrict import parse_restriction, validate
 
 from . import test_phase8_oracle as T8
 from .helpers import build_ghz_with_copy
@@ -1628,3 +1630,35 @@ def test_a_large_canonical_phase_is_left_to_the_path_sum_rung() -> None:
     var = {v: sp.Symbol(f"x{v}") for v in names}
     with pytest.raises(cs.SymbolicContractionUnsupportedError):
         cs._canon_entry(ps, var)
+
+
+def test_a_polynomial_scalar_is_sampled_up_to_its_degree() -> None:
+    text = "count n\na = Z(0 -> 1, literal 2)\nrepeat n: a\nscalar 2^(n/2)"
+    right = parse_diagram(text)
+    left = parse_diagram(text + "*(n*(n - 1)*(n - 2)*(n - 3) + 1)")
+    assert [dict(sample) for sample in sample_grid(right, right)] == [{"n": k} for k in range(4)]
+    assert dict(sample_grid(left, right)[-1]) == {"n": 4}
+    decision = decide_equal(left, right)
+    assert decision.verdict is EqualityVerdict.UNEQUAL
+    assert dict(decision.counterexample or {}) == {"n": 4}
+
+
+def test_a_scalar_of_high_degree_adds_few_samples() -> None:
+    text = "count n\na = Z(0 -> 1, literal 2)\nrepeat n: a\nscalar (n + 1)^300"
+    diagram = parse_diagram(text)
+    assert [dict(sample) for sample in sample_grid(diagram, diagram)] == [
+        {"n": k} for k in range(9)
+    ]
+
+
+def test_a_claim_past_the_sampled_difference_is_compared_at_its_value() -> None:
+    text = "count n\na = Z(0 -> 1, literal 2)\nrepeat n: a\nscalar 2^(n/2)"
+    right = parse_diagram(text)
+    left = parse_diagram(text + "*(n*(n - 1)*(n - 2)*(n - 3) + 1)")
+    for n in (2, 9):
+        claim = validate(parse_restriction(f"n = {n}"), left, right)
+        found = decide_module._refuted_at_claim(left, right, claim)
+        assert (found is None) == (n == 2)
+        if found is not None:
+            assert found.verdict is EqualityVerdict.UNEQUAL
+            assert dict(found.counterexample or {}) == {"n": n}

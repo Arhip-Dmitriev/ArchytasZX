@@ -297,6 +297,8 @@ class Decision:
 
 DIMENSION_SAMPLE_VALUES: tuple[int, ...] = (2, 3, 4, 1)
 MULTIPLICITY_SAMPLE_VALUES: tuple[int, ...] = (0, 1, 2, 3)
+_SCALAR_DEGREE_SAMPLED = 8
+"""The largest count sampled for the degree of a scalar."""
 PHASE_SAMPLE_VALUES: tuple[CheckAssignmentValue, ...] = (
     sp.Rational(1, 3),
     sp.Rational(1, 4),
@@ -568,12 +570,21 @@ def _phase_degrees(
     left: Diagram, right: Diagram, values: Mapping[str, tuple[CheckAssignmentValue, ...]]
 ) -> dict[str, int]:
     """Each multiplicity symbol in ``values`` sampled at :data:`MULTIPLICITY_SAMPLE_VALUES`
-    mapped to the largest degree in it of a node phase polynomial of ``left`` or ``right``."""
+    mapped to the largest degree in it of a node phase polynomial, or of a term of the scalar up
+    to :data:`_SCALAR_DEGREE_SAMPLED`, of ``left`` or ``right``."""
     names = {n for n, v in values.items() if v is MULTIPLICITY_SAMPLE_VALUES}
     if not names:
         return {}
     exprs: list[sp.Expr] = []
+    degrees: dict[str, int] = {}
     for diagram in (left, right):
+        scalar = diagram.scalar.to_sympy()
+        if any(str(x) in names for x in scalar.free_symbols):
+            for term in sp.Add.make_args(sp.expand(scalar)):
+                for base, exponent in (f.as_base_exp() for f in sp.Mul.make_args(term)):
+                    if str(base) in names and exponent.is_Integer and exponent > 0:
+                        degree = min(int(exponent), _SCALAR_DEGREE_SAMPLED)
+                        degrees[str(base)] = max(degrees.get(str(base), 0), degree)
         for node in diagram.carrier.nodes.values():
             pv = node.phase
             if pv is None or not pv.free_symbols & names:
@@ -582,7 +593,6 @@ def _phase_degrees(
                 exprs.append(pv.stored_rule.to_sympy_turns())
             if pv.rule is not None or pv.stored_rule is None:
                 exprs.extend(ph.to_sympy_turns() for ph in pv.entries().values())
-    degrees: dict[str, int] = {}
     for expr in exprs:
         for sym in expr.free_symbols:
             if str(sym) not in names:
@@ -2526,6 +2536,17 @@ def _restricted_ladder(
                     counterexample_original=MappingProxyType(dict(point)),
                 )
             )
+        elif (
+            point is not None
+            and options.get("use_symbolic", True)
+            and any(
+                int(point.get(name, 0)) > MULTIPLICITY_SAMPLE_VALUES[-1]
+                for name in free_mult_symbols(left) | free_mult_symbols(right)
+            )
+        ):
+            claimed = _refuted_at_claim(left, right, restriction)
+            if claimed is not None:
+                return finish(claimed)
     samples = options.get("samples")
     if samples is not None:
         options = {**options, "samples": restricted_samples(restriction, samples)}  # type: ignore[arg-type]
@@ -2808,6 +2829,32 @@ def _point_sums(left: Diagram, right: Diagram, restriction: Restriction) -> Deci
             if inner.counterexample is None
             else MappingProxyType(to_original(restriction, inner.counterexample))
         ),
+    )
+
+
+def _refuted_at_claim(left: Diagram, right: Diagram, restriction: Restriction) -> Decision | None:
+    """UNEQUAL at the values a point claim fixes when the path sums there differ
+    (:func:`_compare_at_point`), else None."""
+    values = _point_values(restriction)
+    if values is None or not _USE_PATH_SUM.get() or not (is_pure(left) and is_pure(right)):
+        return None
+    found = _path_sum_point(_family(left), _family(right), values, "the claimed point")
+    if isinstance(found, str) or found.status != "unequal":
+        return None
+    if found.index is not None:
+        inner = _entry_decision(found, True)
+    else:
+        inner = Decision(
+            EqualityVerdict.UNEQUAL,
+            DecisionMethod.SYMBOLIC_WITNESS,
+            f"path sums differ: {found.reason}",
+            stops=(("path_sum", "unequal"),),
+            counterexample=MappingProxyType(dict(found.point)),
+        )
+    return replace(
+        inner,
+        restriction=restriction,
+        counterexample_original=inner.counterexample,
     )
 
 
