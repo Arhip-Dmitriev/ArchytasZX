@@ -78,6 +78,19 @@ def test_a_family_pair_at_a_fixed_dimension(dim: str) -> None:
         assert _export(*EQUAL[name], dim=f"dim d = {dim}") == _export(*EQUAL[name])
 
 
+def test_a_family_pair_written_with_its_sizes() -> None:
+    def sized(text: str) -> str:
+        return text.replace("count n\n", "count n = 3\n")
+
+    for name in FOUND:
+        left, right = EQUAL[name]
+        assert sized(left) != left
+        for sides in ((sized(left), sized(right)), (sized(left), right)):
+            assert _export(*sides, dim="dim d = 5") == _export(left, right)
+    for left, right in ALTERED.values():
+        assert _export(sized(left), sized(right), dim="dim d = 5") is None
+
+
 def test_a_family_pair_with_other_names() -> None:
     def named(text: str) -> str:
         return re.sub(r"\bn\b", "c", re.sub(r"\bd\b", "q", text))
