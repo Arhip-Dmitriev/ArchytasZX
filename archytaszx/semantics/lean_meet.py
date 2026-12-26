@@ -19,7 +19,9 @@ counted from where they meet (ArchytasZX/ChainSplit.lean). Against a side withou
 of copies of one step and the head, and the sides at the fewest copies, are proved by the verified
 normaliser (lean_sym.export_symbolic) and closed by ``meet_diagrams``; two single chain boxes of
 ``p n`` and ``q n`` copies are closed by ``regroup_diagrams`` from the equation of ``p`` copies
-with ``q``. The phases of the pieces are read in one table (``Equal.reph``)."""
+with ``q``; one box whose copies return to a scalar after a period by ``period_diagrams``
+(ArchytasZX/ChainPeriod.lean) from the sides at each count below the period. The phases of the
+pieces are read in one table (``Equal.reph``)."""
 
 from __future__ import annotations
 
@@ -53,6 +55,7 @@ from archytaszx.semantics.lean_chainfam import (
     _sh,
     _sh_net,
 )
+from archytaszx.semantics.lean_scalar import Om, Scalars, ScalarUnsupported
 
 WIRE_NODES = "a phaseless Z(1 -> 1) node on each join of two chains and on each open chain end"
 """What the diagram of several chain boxes has beside the engine's, as the header states it."""
@@ -336,6 +339,7 @@ class _Piece:
     count: int
     env: str
     args: str
+    rows: str = "rfl"
 
     def moved(self, goal: tuple[str, str], shared: str) -> str:
         """The proof that ``goal``'s two networks are equal in the environment ``shared``."""
@@ -345,7 +349,7 @@ class _Piece:
             f"    (fun x => by simp only [labDim, Ec, {t}.E, lookup_getD_all {t}.labs 0 x "
             f"(by decide), {t}.Δ])\n"
             f"    (by decide +kernel) rfl {self.count} (by decide +kernel)\n"
-            "    (fun i hi => by interval_cases i <;> rfl)\n"
+            f"    (fun i hi => by interval_cases i <;> {self.rows})\n"
             f"  have h2 := Equal.mapL2 {shared} (ren π{t}0) (ren π{t}1)\n"
             f"    (ren_injective π{t}0 (by decide +kernel) (by decide +kernel))\n"
             f"    (ren_injective π{t}1 (by decide +kernel) (by decide +kernel))\n"
@@ -400,6 +404,16 @@ def _freed(nets: Sequence[_PNet]) -> tuple[list[_PNet], dict[str, str]]:
     return freed, {name: f"(({x.p} : ℝ) / {x.q})" for x, name in names.items()}
 
 
+def _rows_equal(tag: str, d: int) -> str:
+    """The proof that the table rows of piece ``tag`` agree with the shared ones at dimension
+    ``d``."""
+    cases = " | ".join(["_"] * d + ["k"])
+    return (
+        f"first | rfl | (funext k; rcases k with {cases} <;>\n"
+        f"      norm_num [Ec, {tag}.E, {tag}.Φ, g{tag}])"
+    )
+
+
 class _Pieces:
     """The normaliser theorems of an export over one phase table."""
 
@@ -452,24 +466,31 @@ class _Pieces:
         if rows[0][1] != self.table.bodies[0]:
             raise PathSumUnsupported(f"{tag}: the phase table does not start at zero")
         read = {int(i): self.table.index(at(body)) for i, body in rows}
+        maps: list[str] = []
+        same = "rfl"
+        for j, (net, name) in enumerate(((real[0], "N0"), (real[1], found[5]))):
+            piece = _piece_net(src, name)
+            onto = _label_map(piece, net, read)
+            maps.append(f"def π{tag}{j} : List (ℕ × ℕ) := {_relabel(set(onto), onto)}\n")
+            for row, phase in zip(piece[0], net.phases, strict=True):
+                if phase is None or self.of.setdefault(phase, read[row[4]]) == read[row[4]]:
+                    continue
+                if not phase.is_concrete or phase.free_symbols or not phase.dim.is_concrete:
+                    raise PathSumUnsupported("one phase vector has two table rows")
+                read[row[4]] = self.of[phase]
+                same = _rows_equal(tag, int(phase.dim.to_sympy()))
         text = [_piece_source(src, tag, not self.all)]
         text.append(
             f"def g{tag} (i : ℕ) : ℕ := ({_lnat([read[i] for i in range(len(rows))])} : List ℕ)"
             ".getD i 0\n"
         )
-        for j, (net, name) in enumerate(((real[0], "N0"), (real[1], found[5]))):
-            piece = _piece_net(src, name)
-            onto = _label_map(piece, net, read)
-            text.append(f"def π{tag}{j} : List (ℕ × ℕ) := {_relabel(set(onto), onto)}\n")
-            for row, phase in zip(piece[0], net.phases, strict=True):
-                if phase is not None and self.of.setdefault(phase, read[row[4]]) != read[row[4]]:
-                    raise PathSumUnsupported("one phase vector has two table rows")
+        text += maps
         rest = [m[0] for m in _BINDER.finditer(found[1]) if m[1] not in values]
         args = " ".join(
             "(by omega)" if _FLOOR.fullmatch(m[0]) else at(m[1]) for m in _BINDER.finditer(found[1])
         )
         out = _Piece(
-            tag, "\n".join(text), rest, dims[1], found[3], found[4], len(rows), found[2], args
+            tag, "\n".join(text), rest, dims[1], found[3], found[4], len(rows), found[2], args, same
         )
         if self.all and self.all[0].dim != out.dim:
             raise PathSumUnsupported("the pieces differ in dimension")
@@ -680,6 +701,31 @@ def _power(k: str, p: int, r: int) -> str:
     return f"({k} * {p} + {r})"
 
 
+def _flat_lines(
+    flat: Diagram,
+    net: _PNet,
+    nodes: Sequence[tuple[int, str, int, int]],
+    outs: Sequence[LPort],
+    ins: Sequence[LPort],
+    pieces: _Pieces,
+) -> list[str]:
+    """The Lean definition of the side without boxes."""
+    rows = ", ".join(
+        f"⟨{x}, .{k}, 0, {pieces.phase(q)}, {_lnat([0] * no)}, {_lnat([0] * ni)}⟩"
+        for (x, k, no, ni), q in zip(nodes, net.phases, strict=True)
+    )
+    wires = [(_lport(w.a), _lport(w.b)) for w in sorted(flat.wires, key=lambda w: w.sort_key())]
+    return [
+        "/-- The side without boxes. -/",
+        (
+            f"def G : Diagram :=\n  {{ nodes := [{rows}],\n    wires := [{_wires(wires)}],\n"
+            f"    outs := [{', '.join(map(_lp, outs))}],\n"
+            f"    ins := [{', '.join(map(_lp, ins))}] }}"
+        ),
+        "",
+    ]
+
+
 def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) -> str:
     """The export of a side with chains against the box-free ``flat``, stated the other way
     round when ``turned``."""
@@ -714,11 +760,6 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
             "equal to the head, `PB` the two sides at the fewest copies, both by the normaliser.",
         ]
     lines, bind, env, _ = _head("Chains that cancel where they meet", notes, pieces)
-    rows = ", ".join(
-        f"⟨{x}, .{k}, 0, {pieces.phase(q)}, {_lnat([0] * no)}, {_lnat([0] * ni)}⟩"
-        for (x, k, no, ni), q in zip(nodes, net.phases, strict=True)
-    )
-    wires = [(_lport(w.a), _lport(w.b)) for w in sorted(flat.wires, key=lambda w: w.sort_key())]
     nv = _var(str(index))
     u = "(chU cA WA)"
     goal = (
@@ -751,13 +792,7 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
             if several
             else _side_lines("A", s, probe.w, pieces, "The side with its chain box.")
         ),
-        "/-- The side without boxes. -/",
-        (
-            f"def G : Diagram :=\n  {{ nodes := [{rows}],\n    wires := [{_wires(wires)}],\n"
-            f"    outs := [{', '.join(map(_lp, outs))}],\n"
-            f"    ins := [{', '.join(map(_lp, ins))}] }}"
-        ),
-        "",
+        *_flat_lines(flat, net, nodes, outs, ins, pieces),
         (
             f"theorem step{bind} :\n    Equal {env} {step.left} ({goal[0]})\n"
             f"      {step.right} ({goal[1]}) := by"
@@ -774,6 +809,217 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
         *(["  refine DEqual_symm ?_"] if turned else []),
         *(["  rw [← splitA]"] if several else ["  unfold expandOpen", "  rw [holdA]"]),
         f"  exact {proof}",
+        "",
+        "end ArchytasZX.Export",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+@dataclass
+class _Growing:
+    """A scalar of the copy count ``n``, its turns ``e^(2πi (a n + b))`` read as symbols."""
+
+    tag: str
+    scalar: sp.Expr
+    index: sp.Symbol
+    n: str
+    sc: Scalars
+    turns: dict[sp.Symbol, tuple[sp.Rational, sp.Rational]] = field(default_factory=dict)
+    model: sp.Expr = field(init=False)
+
+    def __post_init__(self) -> None:
+        subs: dict[sp.Expr, sp.Symbol] = {}
+        for atom in sorted(self.scalar.atoms(sp.exp), key=sp.default_sort_key):
+            if self.index not in atom.free_symbols:
+                continue
+            arg = sp.expand(atom.args[0] / (2 * sp.pi * sp.I))
+            a, b = arg.coeff(self.index, 1), arg.coeff(self.index, 0)
+            if sp.expand(a * self.index + b - arg) != 0 or not (a.is_Rational and b.is_Rational):
+                raise PathSumUnsupported("a turn that is not linear in the copy count")
+            subs[atom] = sp.Symbol(self.turn(self.n, a, b))
+            self.turns[subs[atom]] = (a, b)
+        rest = self.scalar.xreplace(subs)
+        if rest.free_symbols - {self.index, *self.turns}:
+            raise PathSumUnsupported("a scalar with other symbols than the copy count")
+        self.model = self.sc.model(rest)
+        if self.sc.opaques:
+            raise PathSumUnsupported(f"the scalar {self.scalar}")
+
+    @staticmethod
+    def turn(count: str, a: sp.Rational, b: sp.Rational) -> str:
+        """Lean's ``e^(2πi (a count + b))``."""
+        return f"(ex ((({count} : ℕ) : ℝ) * (({a.p} : ℝ) / {a.q}) + (({b.p} : ℝ) / {b.q})))"
+
+    def root(self, a: sp.Rational) -> tuple[sp.Expr, str, str]:
+        """``e^(2πi a)`` as a root of unity, its Lean text and the proof that ``ex`` of ``a`` is
+        it."""
+        whole = int(sp.floor(a))
+        rest = a - whole
+        proof = f"ex_of {rest.q} {rest.p} ({whole}) (by norm_num) (by norm_num)"
+        return Om(sp.Integer(rest.q)) ** rest.p, f"om {rest.q} ^ {rest.p}", proof
+
+    def lines(self, side: str) -> list[str]:
+        """The Lean definition of the scalar."""
+        return [
+            f"/-- The scalar of the side {side} boxes at `{self.n}` copies; `ex t`: e^(2πi t). -/",
+            f"noncomputable def s{self.tag} ({self.n} : ℕ) : ℂ := {self.sc.text(self.model)}",
+            "",
+        ]
+
+    def grows(self, p: int, ratio: sp.Expr, text: str) -> list[str]:
+        """The Lean theorem that ``p`` more copies scale by ``ratio``, written ``text``."""
+        facts: list[str] = []
+        subs: dict[sp.Expr, sp.Expr] = {}
+        for i, (symbol, (a, b)) in enumerate(self.turns.items()):
+            root, written, proof = self.root(p * a)
+            later = self.turn(f"{self.n} + {p}", a, b)
+            facts += [
+                f"  have e{i} : {later} =\n      {symbol} * {written} :=",
+                f"    ex_shift {p} {self.n} ({proof})",
+            ]
+            subs[symbol] = symbol * root
+        after = self.model.xreplace(subs).xreplace({self.index: self.index + p})
+        proof = self.sc.prove(after, self.model * self.sc.model(ratio))
+        name = f"s{self.tag}"
+        return [
+            f"theorem {name}_grow ({self.n} : ℕ) :",
+            f"    {name} ({self.n} + {p}) = {name} {self.n} * {text} := by",
+            *facts,
+            f"  unfold {name}",
+            *([f"  rw [{', '.join(f'e{i}' for i in range(len(self.turns)))}]"] if facts else []),
+            f"  exact {proof}",
+            "",
+        ]
+
+    def value(self, r: int, value: sp.Expr, text: str) -> list[str]:
+        """The Lean theorem that the scalar at ``r`` copies is ``value``, written ``text``."""
+        facts: list[str] = []
+        subs: dict[sp.Expr, sp.Expr] = {}
+        for i, (symbol, (a, b)) in enumerate(self.turns.items()):
+            root, written, proof = self.root(r * a + b)
+            facts.append(f"  have e{i} : {self.turn(str(r), a, b)} = {written} := {proof}")
+            subs[symbol] = root
+        at = self.model.xreplace({**subs, self.index: sp.Integer(r)})
+        proof = self.sc.prove(at, self.sc.model(value))
+        name = f"s{self.tag}"
+        return [
+            f"theorem {name}_at{r} : {name} {r} = {text} := by",
+            *facts,
+            f"  unfold {name}",
+            *([f"  rw [{', '.join(f'e{i}' for i in range(len(self.turns)))}]"] if facts else []),
+            f"  exact {proof}",
+            "",
+        ]
+
+
+def _closed(scalar: sp.Expr) -> list[sp.Expr]:
+    """Forms of a closed scalar, the one over real and imaginary parts first."""
+    split = sp.radsimp(sp.simplify(sp.expand_complex(scalar)))
+    return list(dict.fromkeys([split, simplify(scalar)]))
+
+
+def _period(
+    s: _Side, flat: Diagram, chained: Diagram, index: sp.Symbol, name: str, turned: bool
+) -> str:
+    """The export of a side with one chain box, whose block of a period's copies is a scalar on
+    the head, against the box-free ``flat``."""
+    from archytaszx.semantics.kernel import _var
+    from archytaszx.semantics.lean_pathsum import _scalars
+    from archytaszx.semantics.periodic import PeriodicError, chain_period, shift_ratio
+
+    if len(s.boxes) != 1 or (s.p, s.r) != (1, 0):
+        raise PathSumUnsupported("not one chain box with the index as its count")
+    try:
+        found = chain_period(chained, str(index))
+        if found is None:
+            raise PathSumUnsupported("no chain box over the index")
+        p = found[0]
+        ra, rb = (shift_ratio(d, str(index), p) for d in (chained, flat))
+    except PeriodicError as exc:
+        raise PathSumUnsupported(str(exc)) from exc
+    net, nodes, outs, ins = _flat_net(flat)
+    parts = _Parts(s, 1 + _ChainLabels(s.side, 1).sizes())
+    if not _fam_ok(parts.w, parts.u, parts.tl.net, parts.cp.net, parts.hd.net, range(parts.m)):
+        raise PathSumUnsupported("the chain's labels are not a chain family's")
+    if parts.m != len(net.net[2]) or str(_flat(flat)[0]) != str(s.side.dim):
+        raise PathSumUnsupported("the two sides differ in boundary")
+    nv = _var(str(index))
+    sc = _scalars()
+    sc.nats.add(str(index))
+    sc.nat = lambda _: nv
+    scalars = [
+        _Growing(tag, sp.sympify(d.scalar.to_sympy()), index, nv, sc)
+        for tag, d in (("A", chained), ("G", flat))
+    ]
+    pieces = _Pieces(s.side.dim)
+    step = pieces.add("PS", parts.block(p), ra, parts.head(), rb)
+    bases: list[tuple[_Piece, sp.Expr, sp.Expr]] = []
+    for r in range(p):
+        a, b = (g.scalar.subs(index, r) for g in scalars)
+        for i, (sa, sb) in enumerate(itertools.product(_closed(a), _closed(b))):
+            try:
+                piece = pieces.add(f"PB{r}", parts.family(r), sa, net, sb)
+            except PathSumUnsupported:
+                if i + 1 == len(_closed(a)) * len(_closed(b)):
+                    raise
+                continue
+            bases.append((piece, sa, sb))
+            break
+    notes = [
+        "`LA` is the side with its chain box `cA`; `main` gives its expansion at every copy count",
+        "equal to `G`, each under its own scalar (`sA`, `sG`). `PS` proves the block of",
+        f"{p} copies against the head equal to the head up to a scalar, `PB0` to `PB{p - 1}` the",
+        f"two sides at 0 to {p - 1} copies, all by the normaliser; `period_diagrams` closes the",
+        "induction.",
+    ]
+    lines, bind, env, _ = _head("A chain periodic in its copies", notes, pieces)
+    u = "(chU cA WA)"
+    goal = (
+        f"blkNet WA {u} (DA.chCp cA WA) (DA.chHdN cA WA) {p}",
+        f"headNet {u} (DA.chHdN cA WA)",
+    )
+    hyp = "".join(f" {m[1]}" for m in _BINDER.finditer(bind))
+    left, right = f"(sA {nv}) (LA.expandOpen cA {nv})", f"(sG {nv}) G"
+    ends = (right, left) if turned else (left, right)
+    lines += [
+        *_side_lines("A", s, parts.w, pieces, "The side with its chain box."),
+        *_flat_lines(flat, net, nodes, outs, ins, pieces),
+        *scalars[0].lines("with"),
+        *scalars[1].lines("without"),
+        *scalars[0].grows(p, ra, step.left),
+        *scalars[1].grows(p, rb, step.right),
+        (
+            f"theorem step{bind} :\n    Equal {env} {step.left} ({goal[0]})\n"
+            f"      {step.right} ({goal[1]}) := by"
+        ),
+        step.moved(goal, env),
+    ]
+    for r, (piece, sa, sb) in enumerate(bases):
+        fam = (f"DA.chFam cA WA {r}", f"G.toNet {parts.m}")
+        lines += [
+            *scalars[0].value(r, sa, piece.left),
+            *scalars[1].value(r, sb, piece.right),
+            (
+                f"theorem base{r}{bind} :\n    Equal {env} (sA {r}) ({fam[0]})\n"
+                f"      (sG {r}) ({fam[1]}) := by"
+            ),
+            f"  rw [sA_at{r}, sG_at{r}]",
+            piece.moved(fam, env),
+        ]
+    lines += [
+        "/-- The two sides equal at every index. -/",
+        f"theorem {name}{bind} ({nv} : ℕ) :",
+        f"    DEqual {env} {ends[0]}\n      {ends[1]} := by",
+        *(["  refine DEqual_symm ?_"] if turned else []),
+        "  unfold expandOpen",
+        "  rw [holdA]",
+        "  exact period_diagrams (by norm_num) okA (by decide +kernel) (by decide +kernel)",
+        "    (by decide +kernel) (by unfold portsOK; decide +kernel) (by decide +kernel)",
+        f"    (fun _ _ => rfl) (fun _ => rfl) (o := {parts.m}) (by decide +kernel) fA sA_grow",
+        f"    sG_grow (step{hyp}) (fun r hr => by",
+        f"      interval_cases r\n{chr(10).join(f'      · exact base{r}{hyp}' for r in range(p))})",
+        f"    {nv}",
         "",
         "end ArchytasZX.Export",
         "",
@@ -859,7 +1105,8 @@ def _regroup(a: _Side, b: _Side, index: sp.Symbol, name: str) -> str:
 def export_meeting(left: Diagram, right: Diagram, name: str = "main") -> str:
     """Lean 4 source proving ``left = right`` over the diagrams at every value of their one copy
     count symbol: chain boxes that cancel against a side without boxes (``meet_diagrams``), or
-    two single chain boxes of ``p n`` and ``q n`` copies (``regroup_diagrams``);
+    two single chain boxes of ``p n`` and ``q n`` copies (``regroup_diagrams``), or one chain box
+    whose block of some copies is a scalar on its head (``period_diagrams``);
     :class:`PathSumUnsupported` outside that form."""
     boxed = [bool(d.bang_boxes) for d in (left, right)]
     symbols = {
@@ -894,6 +1141,10 @@ def export_meeting(left: Diagram, right: Diagram, name: str = "main") -> str:
             try:
                 return _meet(s, flat, index, name, not boxed[0])
             except PathSumUnsupported as exc:
+                reasons.append(str(exc))
+            try:
+                return _period(s, flat, chained, index, name, not boxed[0])
+            except (PathSumUnsupported, ScalarUnsupported) as exc:
                 reasons.append(str(exc))
     raise PathSumUnsupported("; ".join(dict.fromkeys(reasons)))
 

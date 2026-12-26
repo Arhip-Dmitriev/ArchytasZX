@@ -34,6 +34,7 @@ OUTSIDE_LIGHT: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ChainOpen", ("DEqual_of_heldNet", "cyclic_every_diagrams")),
     ("ChainMeet", ("meet_diagrams", "regroup_diagrams")),
     ("ChainSplit", ("meet_split",)),
+    ("ChainPeriod", ("period_diagrams",)),
     ("AdderFamDraperEng", ("AdderFamDraperEng",)),
     ("AdderFamFcaEng", ("AdderFamFcaEng",)),
     ("FamDraperFam", ("FamDraperFam", "famDraper")),
