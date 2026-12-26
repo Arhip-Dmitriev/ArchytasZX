@@ -233,5 +233,7 @@ import ArchytasZX.FamInc
 import ArchytasZX.RangeMatch
 import ArchytasZX.RangeMerge
 import ArchytasZX.IdxDiagram
+import ArchytasZX.IdxCount
+import ArchytasZX.FamWalk
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
