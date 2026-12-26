@@ -166,6 +166,8 @@ import ArchytasZX.FamCells
 import ArchytasZX.FamCellsIndex
 import ArchytasZX.FamCellsMove
 import ArchytasZX.FamHub
+import ArchytasZX.FamOpen
+import ArchytasZX.FamShut
 import ArchytasZX.FamFcaEq
 import ArchytasZX.FamFcaSpec
 import ArchytasZX.FamFcaSpecNet
