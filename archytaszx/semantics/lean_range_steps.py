@@ -21,7 +21,7 @@ of its premise. A rule without a lemma raises NetUnsupported.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from archytaszx.diagram import family_moves, family_parts
@@ -35,17 +35,20 @@ from archytaszx.diagram.ranges import (
     Cond,
     Lin,
     Term,
+    Word,
     both,
     equal,
     hidden,
     num,
     satisfiable,
+    subst,
     subst_cond,
     var,
 )
 from archytaszx.semantics.lean_net import NetUnsupported, _Export
 from archytaszx.semantics.lean_range import (
     FamWriter,
+    WordText,
     _Alt,
     _alt,
     _cases,
@@ -161,6 +164,8 @@ class RangeExport(FamWriter):
     # -- induction on a count --------------------------------------------------------------------
 
     def removal(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        if any(x.words for q in (a, c) for x in (*q.ports, *q.nodes)):
+            raise NetUnsupported("an induction over a box with a word index")
         data = t.inference.data
         count, step, least = data["count"], data["step"], data["least"]
         assert isinstance(count, str) and isinstance(step, int) and isinstance(least, int)
@@ -352,7 +357,7 @@ class RangeExport(FamWriter):
         pi = self.named(params, assumed, "pi", ports)
         pn = self.named(params, assumed, "pn", nodes)
         args, name = self.args(params), self.fresh("s")
-        lab = f"first | rfl | (simp [{pi}, {pn}] <;> omega)"
+        lab = f"first | rfl | glab | (simp [{pi}, {pn}] <;> omega)"
 
         def node(i: int) -> str:
             to, terms = at(i)
@@ -409,13 +414,14 @@ class RangeExport(FamWriter):
         for i, (name, x, y, mx, my) in enumerate(parts):
             new = [n for n in x.params if n not in a.params]
             spot = _label(i, [x.params[n] for n in new])
+            free = sorted(alts[i].binders, key=lambda q: isinstance(q, WordText))
             lemmas = [
                 self.map_lemma(
                     old, to, m, self.at_place(old, s, spot), f"{old.name}, {s[1]}, {s[2]}"
                 )
                 for old, to, m, s in ((a, x, mx, sa), (c, y, my, sc))
             ]
-            given = {**a.params, **dict(zip(new, alts[i].binders, strict=True))}
+            given = {**a.params, **dict(zip(new, free, strict=True))}
             full = self.args({n: given[n] for n in x.params}, "(by gd)")
             body += (
                 f"  · refine (GFam.ev_map ({lemmas[0]} {full}) τ).trans ?_\n"
@@ -453,8 +459,11 @@ class RangeExport(FamWriter):
         where: tuple[family_parts.Places, family_parts.Places]
         where = t.inference.data["places"]  # type: ignore[assignment]
         pair = copy_pair(t.lhs, t.rhs, index, where, names)
+        before = self.fixed
+        self.fixed = {**before, **_fixed_words(index, names)}
         name = self.premise(t.inference.premises[0], *pair)
         x, y = self.fam(pair[0]), self.fam(pair[1])
+        x.params, y.params = self.params(x.family), self.params(y.family)
 
         def at(fam: _Fam, places: family_parts.Places) -> Callable[[int], Spot]:
             def one(i: int) -> Spot:
@@ -465,12 +474,14 @@ class RangeExport(FamWriter):
             return one
 
         maps = [
-            _copy_map(old, new, places, names)
-            for old, new, places in zip((a, c), (x, y), where, strict=True)
+            _copy_map(old, new, d, index, places, names)
+            for old, new, d, places in zip((a, c), (x, y), (t.lhs, t.rhs), where, strict=True)
         ]
         alts = [_alt(index, lambda q: _label(0, list(q.values())))]
         ats = [at(a, where[0]), at(c, where[1])]
-        return self.places(a, c, alts, ats, [(name, x, y, maps[0], maps[1])])
+        body = self.places(a, c, alts, ats, [(name, x, y, maps[0], maps[1])])
+        self.fixed = before
+        return body
 
     # -- sides without indices -------------------------------------------------------------------
 
@@ -506,7 +517,12 @@ class RangeExport(FamWriter):
         again = slots.replace("h", "h2")
         if a.slots:
             same = f"rintro b {slots} <;> rfl"
-            once = f"rintro b {slots} c {again} e <;> first | rfl | exact absurd e (by decide)"
+            rows = [
+                "rfl" if i == j else f"exact absurd (show {x} = {y} from e) (by decide)"
+                for i, x in enumerate(labels)
+                for j, y in enumerate(labels)
+            ]
+            once = f"rintro b {slots} c {again} e" + "".join(f"\n    · {row}" for row in rows)
         else:
             same = once = "exact fun _ h => h.elim"
         return (
@@ -531,6 +547,9 @@ class RangeExport(FamWriter):
         self.decls.append(f"@[reducible] def {nd} : Lab → Node := fun p => {table}")
         inner = set(net.net.summed)
         ends = [a.refs.index(w.ends[0][0]) for w in a.items]
+
+        def held(i: int) -> str:
+            return f"(show {labels[ends[i]]} ∈ {space}.{net.name}.bnd by decide)"
 
         def joined(i: int) -> str:
             lines = []
@@ -580,10 +599,10 @@ class RangeExport(FamWriter):
             + _listed(net.net.summed, labels, len(a.ports))
             + _rows(a.joins, "k", lambda _: "rfl")
             + _rows(a.ports, "p", joined)
-            + _rows(a.slots, "b", lambda _: "decide")
+            + _rows(a.slots, "b", lambda i: f"exact {held(i)}")
             + _rows(a.ports, "p", opened)
             + "  · decide\n  · decide\n  · intro n\n    constructor\n"
-            + f"    · rintro {_cases(a.nodes)} <;> simp\n"
+            + ("    · rintro " + (f"{_cases(a.nodes)} <;> simp\n" if a.nodes else "⟨⟩\n"))
             + _member(order, len(a.nodes), "", "    ")
             + "\n  · decide\n  · rfl\n"
             + _rows(a.nodes, "n", weight)
@@ -634,8 +653,11 @@ class RangeExport(FamWriter):
             f"    {a.call}.ev σ = {c.call}.ev σ :=\n  {last} {self.args(a.params)} σ"
         )
         return (
-            "\n".join(sorted(self.heads))
+            "/-\n  Each diagram is a GFam: its ports, links, boundary slots and node copies as "
+            "predicates on\n  labels (family, numbers, words), its value the sum GFam.ev.\n-/\n"
+            + "\n".join(sorted(self.heads))
             + "\n\nset_option maxRecDepth 100000\nset_option linter.all false\n"
+            "set_option maxHeartbeats 4000000\n"
             "open ArchytasZX\n\nnamespace General\n\n"
             + "\n\n".join(self.decls)
             + "\n\nend General\n"
@@ -736,8 +758,15 @@ class _Follow:
         names = self.kept(old, new)
         rng = Range(old.range.vars, both(old.range.guard, pins))
         gone = _solution(self.c.family.assumed, rng, names)
+        return self.told(old, new, names, gone)
+
+    def told(
+        self, old: _Alt, new: _Alt, names: Sequence[str], gone: Mapping[str, Term]
+    ) -> tuple[list[str], list[str]]:
+        """The indices ``names`` of ``old``, and all of them over those of ``new``."""
         over = {**self.c.params, **dict(zip(names, new.binders, strict=True))}
-        return [old.names[n] for n in names], [nat(gone.get(n, var(n)), over) for n in old.names]
+        terms = [gone.get(n, v) for n, v in zip(old.range.names, old.range.vars, strict=True)]
+        return [old.names[n] for n in names], [nat(term, over) for term in terms]
 
     def run(
         self, old: Sequence[_Alt], new: Sequence[_Alt], nodes: Sequence[int], pins: Sequence[Cond]
@@ -826,16 +855,51 @@ def _part_map(a: _Fam, c: _Fam, nodes: Sequence[bool]) -> _Map:
     return Part(a, c).map()
 
 
-def _copy_map(a: _Fam, c: _Fam, places: family_parts.Places, names: Sequence[str]) -> _Map:
+def _fixed_words(index: Range, names: Sequence[str]) -> dict[str, Word]:
+    """The words among the names of a copy."""
+    values: dict[str, Term] = {}
+    for v, name in zip(index.vars, names, strict=True):
+        new: Term = var(name)
+        if isinstance(v, Word):
+            new = Word(name, subst(v.size, values), subst(v.base, values))
+        values[str(v.name)] = new
+    return {w.name: w for w in values.values() if isinstance(w, Word)}
+
+
+def _copy_map(
+    a: _Fam,
+    c: _Fam,
+    d: Diagram,
+    index: Range,
+    places: family_parts.Places,
+    names: Sequence[str],
+) -> _Map:
     """The renaming of :func:`~archytaszx.diagram.family_parts.one_copy`."""
+    boxes, wires = family_parts.copy_values(d, index, places, names)
+    joins = [v for v, w in zip(wires, a.family.wires, strict=True) if w.kind == "link"]
+    slots = [v for v, w in zip(wires, a.family.wires, strict=True) if w.kind != "link"]
+    at = [boxes[home] for home in a.family.homes if home is not None]
+    follow = _Follow(a, c)
 
-    class Copy(_Follow):
-        def pins(self, node: int) -> Cond:
-            home = a.family.homes[node]
-            assert home is not None
-            return both(*(equal(t, var(n)) for t, n in zip(places[home], names, strict=True)))
+    def run(
+        old: Sequence[_Alt], new: Sequence[_Alt], fixed: Sequence[Mapping[str, Term]]
+    ) -> tuple[list[Spot | None], list[Spot]]:
+        to: list[Spot | None] = []
+        back: list[Spot] = []
+        for i, (x, y, gone) in enumerate(zip(old, new, fixed, strict=True)):
+            kept = [n for n in x.names if n not in gone]
+            there, here = follow.told(x, y, kept, gone)
+            to.append((i, there))
+            back.append((i, here))
+        return to, back
 
-    return Copy(a, c).map()
+    owner = [at[int(r.node_id)] for r in a.refs]
+    return _Map(
+        *run(a.ports, c.ports, owner),
+        *run(a.nodes, c.nodes, at),
+        *run(a.joins, c.joins, joins),
+        *run(a.slots, c.slots, slots),
+    )
 
 
 __all__ = ["RangeExport", "export_general"]

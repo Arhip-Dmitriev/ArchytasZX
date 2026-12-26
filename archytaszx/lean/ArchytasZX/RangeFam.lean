@@ -3,6 +3,7 @@ Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.RangeLeaf
+import ArchytasZX.RangeWord
 import Mathlib.Data.Set.Finite.List
 
 /-!
@@ -20,7 +21,7 @@ namespace ArchytasZX
 open Finset
 
 /-- Closes a guard by linear arithmetic. -/
-macro "gd" : tactic => `(tactic| first | trivial | omega | (simp <;> omega))
+macro "gd" : tactic => `(tactic| first | trivial | omega | gwd | (simp <;> omega))
 
 /-- The kind of a node copy: a Z or X spider with its dimension and coefficients, or an entry `g`
 at the ports `ls`. -/
@@ -85,6 +86,18 @@ theorem NK.val_map (k : NK) {O I : Set Lab} {f : Lab → Lab} (hO : Set.InjOn f 
     refine Finset.sum_congr rfl fun j _ => ?_
     rw [finprod_mem_image hO, finprod_mem_image hI]
   | L ls g => exact congrArg g (by simp [List.map_map, Function.comp_def])
+
+theorem lab_congr {i j : ℕ} {l m : List ℕ} {w v : List (List ℕ)} (h : i = j) (e : l = m)
+    (e' : w = v) : ((i, l, w) : Lab) = (j, m, v) := by
+  rw [h, e, e']
+
+/-- Two labels of the same family with equal indices. -/
+macro "glab" : tactic =>
+  `(tactic| (refine lab_congr (by gom) ?_ ?_ <;>
+    repeat (first
+      | rfl
+      | refine congrArg₂ List.cons (by gom) ?_
+      | refine congrArg₂ List.cons (by gwext) ?_)))
 
 theorem NK.kind_one (d : ℕ) : NK.Z d (fun _ => ex 0) = NK.Z d (fun _ => 1) := by
   simp [ex]

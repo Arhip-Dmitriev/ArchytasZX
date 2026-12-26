@@ -3394,7 +3394,7 @@ def _expanded_export(
     return "/-\n  Every phase is written as a sum.\n" + source.removeprefix("/-\n")
 
 
-NO_GENERAL_EXPORT = "there is none for general boxes with counts left open"
+NO_GENERAL_EXPORT = "there is none for a refutation of general boxes with counts left open"
 
 
 def lean(
@@ -3427,7 +3427,14 @@ def _lean(
 ) -> str:
     """:func:`lean` inside one :func:`lean_sym.memo` scope."""
     if theorem.lhs.family is not None or theorem.rhs.family is not None:
-        raise KernelError(f"no Lean export: {NO_GENERAL_EXPORT}")
+        if not isinstance(theorem, Theorem):
+            raise KernelError(f"no Lean export: {NO_GENERAL_EXPORT}")
+        from archytaszx.semantics.lean_range_steps import export_general
+
+        try:
+            return export_general(theorem, name)
+        except (lean_net.NetUnsupported, ScalarUnsupported) as exc:
+            raise KernelError(f"no Lean export: {exc}") from exc
     if isinstance(theorem, Symbolic):
         if name == "main":
             return theorem.source

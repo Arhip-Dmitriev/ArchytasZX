@@ -31,7 +31,7 @@ from archytaszx.semantics.lean_range import (
 
 def _second(alts: Sequence[_Alt]) -> str:
     """The pattern of a second label, over names of its own, its equation kept as ``e``."""
-    return _cases(alts).replace("h", "h2").replace("v", "u").replace("rfl", "e")
+    return _cases(alts).replace("h", "h2").replace("v", "u").replace("y", "z").replace("rfl", "e")
 
 
 def wired_lemma(out: FamWriter, a: _Fam, c: _Fam, items: Sequence[int]) -> str:
@@ -109,7 +109,7 @@ def wired_lemma(out: FamWriter, a: _Fam, c: _Fam, items: Sequence[int]) -> str:
             f"  · rintro _ {_cases(old)} <;> {text}\n" if old else "  · exact fun _ h => h.elim\n"
         )
 
-    again = _cases(held).replace("h", "h2").replace("v", "u")
+    again = _cases(held).replace("h", "h2").replace("v", "u").replace("y", "z")
     same = "".join(
         f"      · exact {_pick(i, len(a.slots), _proof(x.binders))}\n"
         for i, x in enumerate(a.slots)

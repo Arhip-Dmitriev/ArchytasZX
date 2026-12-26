@@ -156,10 +156,19 @@ def test_proved_for_every_count_and_refuted_when_altered(name: str) -> None:
     found = decide_equal(parse_dsl(left), parse_dsl(right))
     assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
     kernel.check(found.proof)
-    with pytest.raises(kernel.KernelError, match="no Lean export"):
-        kernel.lean(found.proof)
+    source = kernel.lean(found.proof)
+    assert "theorem main " in source and "sorry" not in source and "\naxiom " not in source
     altered = decide_equal(parse_dsl(left.replace(old, new)), parse_dsl(right.replace(old, new)))
     assert (left + right).count(old) and altered.verdict is EqualityVerdict.UNEQUAL
+
+
+def test_a_box_without_a_lean_form_has_no_export() -> None:
+    text = "count n\nw = W(1 -> 2)\nrepeat {0}<n: w\n"
+    text += "inputs w.in0[{0}]\noutputs w.out0[{0}], w.out1[{0}]"
+    found = decide_equal(parse_dsl(text.format("j")), parse_dsl(text.format("i")))
+    assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
+    with pytest.raises(kernel.KernelError, match="no Lean export: a general box around W"):
+        kernel.lean(found.proof)
 
 
 def steps(t: kernel.Theorem) -> Iterator[kernel.Theorem]:

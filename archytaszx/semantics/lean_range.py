@@ -34,17 +34,26 @@ from archytaszx.diagram.ranges import (
     Cond,
     Lin,
     Quot,
+    Read,
     Term,
+    Word,
     at_most,
     names_of,
     num,
     satisfiable,
     var,
+    words_of,
 )
 from archytaszx.semantics.lean_net import NetUnsupported, _Export
 
 Names = Mapping[str, str]
 """The Lean term of each name."""
+
+
+class WordText(str):
+    """The Lean text of a word."""
+
+    __slots__ = ()
 
 
 # -- terms and conditions ------------------------------------------------------------------------
@@ -56,7 +65,8 @@ def _is_nat(term: Lin) -> bool:
         term.const >= 0
         and all(c > 0 for _, c in term.coeffs)
         and all(
-            isinstance(a, str) or (isinstance(a, Quot) and _is_nat(a.of)) for a, _ in term.coeffs
+            isinstance(a, str | Read) or (isinstance(a, Quot) and _is_nat(a.of))
+            for a, _ in term.coeffs
         )
     )
 
@@ -67,7 +77,27 @@ def _atom(atom: Atom, names: Names, ints: bool) -> str:
     if isinstance(atom, Quot):
         inner = _sum(atom.of, names, ints)
         return f"({inner} {'%' if atom.rest else '/'} {atom.by})"
-    raise NetUnsupported("a digit of a word in the Lean export of a general box")
+    word = _word(atom.word, names)
+    if _is_nat(atom.at):
+        text = f"rd {word} {_sum(atom.at, names, False)}"
+    else:
+        text = f"rdz {word} {_sum(atom.at, names, True)}"
+    return f"(({text} : ℕ) : ℤ)" if ints else f"({text})"
+
+
+def _word(word: Word, names: Names) -> WordText:
+    text = names[word.name] if word.name else "([] : List ℕ)"
+    for step in word.steps:
+        x = nat(step.digit, names)
+        text = {
+            "put": f"({text}.set {nat(step.at, names)} {x})",
+            "first": f"({x} :: {text})",
+            "last": f"({text} ++ [{x}])",
+            "init": f"{text}.dropLast",
+            "tail": f"{text}.tail",
+            "rev": f"{text}.reverse",
+        }[step.kind]
+    return WordText(text)
 
 
 def _sum(term: Lin, names: Names, ints: bool) -> str:
@@ -81,9 +111,9 @@ def _sum(term: Lin, names: Names, ints: bool) -> str:
 
 
 def nat(term: Term, names: Names) -> str:
-    """``term`` as a Lean natural number."""
-    if not isinstance(term, Lin):
-        raise NetUnsupported("a word in the Lean export of a general box")
+    """``term`` as a Lean natural number or word."""
+    if isinstance(term, Word):
+        return _word(term, names)
     return _sum(term, names, False) if _is_nat(term) else f"(Int.toNat {_sum(term, names, True)})"
 
 
@@ -103,6 +133,12 @@ def prop(cond: Cond, names: Names) -> str:
     ints = not (_is_nat(plus) and _is_nat(minus))
     sign = "≤" if cond.kind == "le" else "="
     return f"{_sum(plus, names, ints)} {sign} {_sum(minus, names, ints)}"
+
+
+def held(word: Word, names: Names) -> str:
+    """The length and the bound of the digits of a named word."""
+    text = names[word.name]
+    return f"{text}.length = {nat(word.size, names)} ∧ GBelow {nat(word.base, names)} {text}"
 
 
 def _table(cases: Sequence[tuple[str, str]], rest: str, on: str = "p") -> str:
@@ -154,9 +190,16 @@ class _Alt:
     def binders(self) -> list[str]:
         return list(self.names.values())
 
+    @property
+    def words(self) -> list[Word]:
+        """The indices that are words."""
+        return [v for v in self.range.vars if isinstance(v, Word)]
+
     def stated(self, params: Names, on: str) -> str:
         """``on`` is a label of the family."""
-        guard = prop(self.range.guard, {**params, **self.names})
+        names = {**params, **self.names}
+        parts = [held(w, names) for w in self.words]
+        guard = " ∧ ".join([*parts, prop(self.range.guard, names)])
         bound = f"∃ {' '.join(self.binders)}, " if self.names else ""
         return f"({bound}{on} = {self.label} ∧ {guard})"
 
@@ -186,15 +229,15 @@ class _Fam:
 
 
 def _label(i: int, terms: Sequence[str]) -> str:
-    return f"({i}, [{', '.join(terms)}], [])"
+    numbers = [t for t in terms if not isinstance(t, WordText)]
+    words = [t for t in terms if isinstance(t, WordText)]
+    return f"({i}, [{', '.join(numbers)}], [{', '.join(words)}])"
 
 
 def _alt(rng: Range, label: Callable[[dict[str, str]], str]) -> _Alt:
-    names = {}
+    names: dict[str, str] = {}
     for i, v in enumerate(rng.vars):
-        if not isinstance(v, Lin):
-            raise NetUnsupported("a word index in the Lean export of a general box")
-        names[str(v.name)] = f"v{i}"
+        names[str(v.name)] = WordText(f"y{i}") if isinstance(v, Word) else f"v{i}"
     return _Alt(rng, names, label(names))
 
 
@@ -236,6 +279,7 @@ class FamWriter:
         self.made = 0
         self.reals: dict[str, str] = {}
         self.beta = ""
+        self.fixed: dict[str, Word] = {}
 
     def fresh(self, stem: str) -> str:
         self.made += 1
@@ -244,18 +288,22 @@ class FamWriter:
     # -- contexts --------------------------------------------------------------------------------
 
     def params(self, f: Family) -> dict[str, str]:
-        """The Lean names of the counts and dimensions."""
+        """The Lean names of the counts, the dimensions and the fixed words."""
         out: dict[str, str] = {}
-        for n in (*f.counts, *f.dims):
+        for n in (*(n for n in (*f.counts, *f.dims) if n not in self.fixed), *self.fixed):
             plain = "p_" + re.sub(r"\W", "_", n.replace("·", ""))
             while plain in out.values():
                 plain += "'"
-            out[n] = plain
+            out[n] = WordText(plain) if n in self.fixed else plain
         return out
 
     def binders(self, params: Names, assumed: Cond) -> str:
         reals = "".join(f"({n} : ℝ) " for n in self.reals.values())
-        return f"{reals}({' '.join(params.values())} : ℕ) (hp : {prop(assumed, params)})"
+        words = [w for n, w in self.fixed.items() if n in params]
+        numbers = [t for t in params.values() if not isinstance(t, WordText)]
+        lists = "".join(f"({params[w.name]} : List ℕ) " for w in words)
+        stated = " ∧ ".join([*(held(w, params) for w in words), prop(assumed, params)])
+        return f"{reals}({' '.join(numbers)} : ℕ) {lists}(hp : {stated})"
 
     def args(self, params: Names, proof: str = "hp") -> str:
         return " ".join([*self.reals.values(), *params.values(), proof])
@@ -263,11 +311,13 @@ class FamWriter:
     # -- one side --------------------------------------------------------------------------------
 
     def bound(self, assumed: Cond, ranges: Sequence[Range]) -> Lin:
-        """A term above every index value."""
-        names = sorted({n for r in ranges for n in _count_names(r)})
+        """A term above every index value, length and base."""
+        names = sorted({n for r in ranges for n in _count_names(r)} - set(self.fixed))
         most = num(1)
         for _ in range(12):
-            low = [(r, var(str(v.name))) for r in ranges for v in r.vars]
+            low = [(r, v) for r in ranges for v in r.vars if isinstance(v, Lin)]
+            words = [(r, v) for r in ranges for v in r.vars if isinstance(v, Word)]
+            low += [(r, t + 1) for r, v in words for t in (v.size, v.base)]
             if not any(satisfiable(assumed, r.guard, at_most(most, v)) for r, v in low):
                 return most
             most = most * 2
@@ -284,6 +334,15 @@ class FamWriter:
         tail = "refine ⟨by simp, ⟨by simp, ?_⟩, by simp, by simp⟩ <;> simp <;> omega"
         if not long:
             tail = "refine ⟨by simp, ⟨by simp, by simp⟩, by simp, by simp⟩"
+        if any(x.words for x in xs):
+            tail = (
+                "refine ⟨by simp, ⟨by simp <;> omega, ?_⟩, by simp <;> omega, ?_⟩ <;> "
+                "first | gwithin | (simp <;> omega)"
+            )
+            return (
+                f"finite_labels {size} ({long} + {most}) {most} (by\n"
+                f"      rintro p {_cases(xs)} <;> ({tail}))"
+            )
         return f"finite_labels {size} {long} {most} (by rintro p {_cases(xs)} <;> {tail})"
 
     def fam(self, diagram: Diagram) -> _Fam:
@@ -341,7 +400,9 @@ class FamWriter:
     def printer(self, fam: _Fam, alt: _Alt | None = None) -> _Export:
         """A writer of dimensions and phases over the indices of ``alt``."""
         out = _Export(lambda d: "")
-        out.sym.params.update({n: (t, "ℕ") for n, t in fam.params.items()})
+        out.sym.params.update(
+            {n: (t, "ℕ") for n, t in fam.params.items() if not isinstance(t, WordText)}
+        )
         out.sym.params.update({n: (t, "ℝ") for n, t in self.reals.items()})
         if alt is not None:
             for name, reading in fam.family.readings:
@@ -478,8 +539,8 @@ class FamWriter:
         args = self.args(params)
         name = self.fresh("m")
         extra = "e" if place else ""
-        there = f"by first | rfl | (simp [{place}] <;> omega)"
-        lab = f"(first | rfl | (simp [{f}, {g}, {fn}, {gn}, {beta}] <;> omega))"
+        there = f"by first | rfl | glab | (simp [{place}] <;> omega)"
+        lab = f"(first | rfl | glab | (simp [{f}, {g}, {fn}, {gn}, {beta}] <;> omega))"
 
         def split(xs: Sequence[_Alt], on: str, own: bool) -> tuple[str, str]:
             if not xs:
@@ -497,12 +558,12 @@ class FamWriter:
             for i in range(len(xs)):
                 text = one(i)
                 if own and place:
-                    dead = f"first | (exfalso; omega) | exact absurd e (by simp [{place}])"
+                    dead = f"first | (exfalso; gom) | exact absurd e (by simp [{place}])"
                     text = dead if text == gone else f"simp [{place}] at e; {text}"
                 lines += f"    · {text}\n"
             return f"  · {head}\n{lines}"
 
-        gone = "exfalso; omega"
+        gone = "exfalso; gom"
         inside = f", {there}" if extra else ""
 
         def proof(terms: Sequence[str]) -> str:
@@ -606,4 +667,7 @@ def names_in_scope(reading: Lin, fam: _Fam, alt: _Alt) -> bool:
 
 
 def _count_names(rng: Range) -> set[str]:
-    return set(names_of(rng.guard)) - set(rng.names)
+    words = [v for v in rng.vars if isinstance(v, Word)] + list(words_of(rng.guard))
+    named = {w.name for w in words}
+    read = names_of(rng.guard).union(*(names_of(t) for w in words for t in (w.size, w.base)))
+    return set(read) - set(rng.names) - named

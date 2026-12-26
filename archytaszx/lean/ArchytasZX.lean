@@ -224,3 +224,5 @@ import ArchytasZX.LowChain
 import ArchytasZX.FamInverse
 import ArchytasZX.FamQftMore
 import ArchytasZX.FamSwap
+import ArchytasZX.RangeMore
+import ArchytasZX.RangeRemove

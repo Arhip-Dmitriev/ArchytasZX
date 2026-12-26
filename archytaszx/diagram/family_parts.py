@@ -207,6 +207,23 @@ def one_copy(
     """The nodes whose place is the tuple ``names`` of ``index``, scalar 1, and the place of the
     end of each boundary item. ``places`` gives per home box the place of a copy; MoveError when
     a place is outside ``index`` or a link joins two places."""
+    return _copied(diagram, index, places, names)[:2]
+
+
+Fixed: TypeAlias = Sequence[Mapping[str, Term]]
+
+
+def copy_values(
+    diagram: Diagram, index: Range, places: Places, names: Sequence[str]
+) -> tuple[Fixed, Fixed]:
+    """The indices that :func:`one_copy` replaces, with their values, per box and per wire."""
+    return _copied(diagram, index, places, names)[2:]
+
+
+def _copied(
+    diagram: Diagram, index: Range, places: Places, names: Sequence[str]
+) -> tuple[GeneralDiagram, tuple[tuple[Term, ...], ...], Fixed, Fixed]:
+    """:func:`one_copy` and :func:`copy_values`."""
     d = _draft(diagram)
     f = _family(diagram)
     assumed = d.assumed
@@ -294,6 +311,7 @@ def one_copy(
         d.boxes[i] = replace(b, range=Range(rng.vars, both(rng.guard, rest)))
     wires: list[Wires[Key]] = []
     ends: list[tuple[Term, ...]] = []
+    per_wire: list[dict[str, Term]] = []
     for w in d.wires:
         first = place(w.ends[0])
         if w.kind == "link":
@@ -302,6 +320,7 @@ def one_copy(
         else:
             ends.append(first)
         fixed, rest = solved(w, first)
+        per_wire.append(fixed)
         rng, _ = _without(w.range, {}, fixed)
         at = tuple((k, tuple(subst_term(t, fixed) for t in terms)) for k, terms in w.ends)
         wires.append(Wires(w.kind, Range(rng.vars, both(rng.guard, rest)), at, w.text))
@@ -314,7 +333,7 @@ def one_copy(
     d.stated += conjuncts(inside)
     d.stated = tuple(c for c in d.stated if c != TRUE)
     alive = [True] * len(d.boxes)
-    return _with_values(d, order, gone, alive).finish(False), tuple(ends)
+    return _with_values(d, order, gone, alive).finish(False), tuple(ends), gone, per_wire
 
 
 def plain_pair(left: Diagram, right: Diagram) -> tuple[Diagram, Diagram]:

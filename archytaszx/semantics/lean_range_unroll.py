@@ -117,7 +117,7 @@ def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled) -> 
     f, g = there("f", u.ports), back("g", u.ports)
     fn, gn = there("u", u.nodes), back("w", u.nodes)
     beta = back("b", u.items)
-    lab = f"(first | rfl | (simp [{f}, {g}, {fn}, {gn}, {beta}] <;> omega))"
+    lab = f"(first | rfl | glab | (simp [{f}, {g}, {fn}, {gn}, {beta}] <;> omega))"
     name = out.fresh("m")
 
     def new(i: int, n: int) -> str:

@@ -617,8 +617,7 @@ def test_a_general_box_equals_itself_up_to_index_names() -> None:
         found = decide_equal(a, b)
         assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
         kernel.check(found.proof)
-        with pytest.raises(kernel.KernelError, match="general boxes"):
-            kernel.lean(found.proof)
+        assert "theorem main " in kernel.lean(found.proof)
     with pytest.raises(kernel.KernelError):
         kernel.relabel(parse_dsl(MIRROR), parse_dsl(MIRROR.replace("[n-1-j]", "[j]")))
 

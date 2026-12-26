@@ -21,6 +21,7 @@ The larger diagram ``G``, the smaller one ``O`` and the rest ``R`` are ``GFam`` 
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
@@ -233,7 +234,7 @@ class _Side:
         name = out.fresh("r")
         ds = [self.g_o, self.g_r, self.n_o, self.n_r, self.s, self.t, self.hub, j, at]
         defs = ", ".join([*ds, beta_o, beta_r, small.name, rest.name])
-        lab = f"first | rfl | (simp [{defs}] <;> omega)"
+        lab = f"first | rfl | glab | (simp [{defs}] <;> omega)"
         close = (
             f"first | rfl | (exfalso; simp [{defs}] at e; done) | "
             f"(exfalso; simp [{defs}] at e; omega) | (simp [{defs}] at e ⊢ <;> omega)"
@@ -437,8 +438,8 @@ class _Side:
                     (
                         rng.guard,
                         (
-                            f"have e1 : {beta_o} {args} {x.label} = {to} := {ev}\n"
-                            f"        rw [e1]\n        exact ⟨{here}, by {lab}⟩"
+                            f"have e1 : {beta_o} {args} {x.label} = {to} := {ev}; "
+                            f"rw [e1]; exact ⟨{here}, by {lab}⟩"
                         ),
                     )
                 )
@@ -480,7 +481,7 @@ class _Side:
                         continue
                     here = pick(n, len(slots), u)
                     not_j = f"by rintro _ {_second(rest.slots)} hj e <;> "
-                    not_j += f"first | exact absurd hj {not_join} | ({close})"
+                    not_j += f"first | (refine absurd hj ?_; simp [{j}]; done) | ({close})"
                     ways.append(
                         (
                             both(stay, inside),
@@ -544,6 +545,20 @@ class _Side:
                 return close
             return f"exact ⟨{is_join(z)}, by {close}⟩"
 
+        def shut(*open_: str) -> str:
+            """``close``, a slot that is joined refuted by the hypotheses ``open_``."""
+            out = []
+            for n, hyp in enumerate(open_):
+                for z in range(joined):
+                    x = slots[self.tags[z]]
+                    here = pick(z, len(rest.items), x.binders)
+                    text = f"{_label(z, x.binders)} {here}"
+                    if n:
+                        text = re.sub(r"\bv(\d+)", r"u\1", text)
+                    out.append(f"(exact absurd rfl ({hyp} {text} {is_join(z)}))")
+            first, last = close.rsplit(" | ", 1)
+            return " | ".join([first, *out, last])
+
         legs = "exact fun p hp => absurd hp (List.not_mem_nil)"
         body = (
             _rows(
@@ -580,9 +595,9 @@ class _Side:
             + _rows("_", slots, slot_o, " hn")
             + _rows("_", rest.slots, slot_r, " hj")
             + _rows("_", self.slots, slot_onto)
-            + _pairs(slots, slots, " n1", " n2 e", close)
+            + _pairs(slots, slots, " n1", " n2 e", shut("n1", "n2"))
             + _pairs(rest.slots, rest.slots, " n1", " n2 e", close)
-            + _pairs(slots, rest.slots, " n1", " n2 e", close)
+            + _pairs(slots, rest.slots, " n1", " n2 e", shut("n1"))
             + _rows("_", nodes, node_o)
             + _rows("_", rest.nodes, node_r, " hn")
             + _rows("_", self.nodes, node_onto)
@@ -673,10 +688,10 @@ def removal_body(
         if not xs:
             return "fun _ => Iff.rfl"
         rows = "".join(
-            f"\n      · exact {_pick(i, len(xs), _proof(x.binders))}" for i, x in enumerate(xs)
+            f"\n        · exact {_pick(i, len(xs), _proof(x.binders))}" for i, x in enumerate(xs)
         )
-        two = f"\n    · rintro {_cases(xs)}{rows}" * 2
-        return f"by\n    intro b\n    constructor{two}"
+        two = f"\n      · rintro {_cases(xs)}{rows}" * 2
+        return f"by\n      intro b\n      constructor{two}"
 
     def dims(xs: Sequence[_Alt]) -> str:
         return f"by rintro b {_cases(xs)} <;> first | rfl | simp" if xs else "fun _ h => h.elim"

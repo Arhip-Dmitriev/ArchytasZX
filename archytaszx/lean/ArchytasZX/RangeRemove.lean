@@ -149,14 +149,16 @@ theorem hubs' (u : Remove G O R m gO gR nO nR βO βR) :
     simp only [half_inl]
     rcases hk with (⟨h1, h2, hk⟩ | ⟨h1, h2, hk⟩) | ⟨r, r1, r2, e⟩
     · obtain ⟨n1, n2⟩ := u.alone_O _ hk h hh
+      dsimp only at h1 h2 n1 n2
       rw [← inl_half h1, ← inl_half h2]
       exact Or.inr ⟨⟨fun e => n1 (inl_inj e), inl_ne_inr _ _⟩, fun e => n2 (inl_inj e),
         inl_ne_inr _ _⟩
     · obtain ⟨n1, n2⟩ := u.alone_R _ hk h hh
+      dsimp only at h1 h2 n1 n2
       rw [← inr_half h1, ← inr_half h2]
       exact Or.inr ⟨⟨(inl_ne_inr _ _).symm, fun e => n1 (inr_inj e)⟩, (inl_ne_inr _ _).symm,
         fun e => n2 (inr_inj e)⟩
-    · rw [e]
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj e
       by_cases e1 : O.slot (m.j r) = m.s h
       · left
         rw [e1, u.from_O r r1 r2 h hh e1]
@@ -371,7 +373,9 @@ theorem map (u : Remove G O R m gO gR nO nR βO βR) :
       refine (u.link_J r r1 r2).resolve_left ?_
       rintro ⟨h, hh, e1⟩
       refine n (inl h) ⟨h, hh, rfl⟩ ?_
-      rw [e, half_inl, e1, u.from_O r r1 r2 h hh e1]
+      rw [e]
+      change _ = (inl (m.s (half (inl h))), inr (m.t (half (inl h))))
+      rw [half_inl, e1, u.from_O r r1 r2 h hh e1]
   · intro k hk
     rcases u.link_onto k hk with ⟨l, hl, e⟩ | ⟨l, hl, e⟩ | ⟨r, r1, r2, n, e⟩
     · have a1 := gO' _ (O.link l hl).1 fun h hh => (u.alone_O l hl h hh).1
