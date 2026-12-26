@@ -1181,6 +1181,7 @@ class _Refuter:
 
     closed = False
     summed_at: Mapping[int, int] | None = None
+    order: Sequence[int] | None = None
 
     def __init__(
         self,
@@ -2527,6 +2528,9 @@ class _Refuter:
             raise NetUnsupported("the networks agree mod p at every assignment checked")
         sigma, plans = found[0], found[1]
         self.sigma, self.residues = sigma, [pl[2] for pl in plans]
+        self.orders = [
+            [step[0] for step in (pl[1] if pl[0] == "res" else pl[1].final)[1]] for pl in plans
+        ]
         self.entries = sum(self.table_entries(pl[1][1]) for pl in plans if pl[0] == "res")
         if self.root:
             self.plans2 = found[2]
@@ -2672,7 +2676,10 @@ class _Refuter:
         return acc
 
     def share_node_res(self, other: _Refuter) -> None:
-        """Takes ``other``'s :meth:`node_res` values when both evaluate every node alike."""
+        """Takes ``other``'s :meth:`node_res` values when both evaluate every node alike, and drops
+        ``other``'s :meth:`res_sum` tables."""
+        other.__dict__.pop("_rsum", None)
+        other.__dict__.pop("_rarr", None)
         names = ("M", "ptab", "tabs", "polys", "sparse", "ctab", "qtab", "dimv_tab", "ks")
         if all(getattr(self, k, None) == getattr(other, k, None) for k in names):
             self.__dict__["_node_res"] = other.__dict__.setdefault("_node_res", {})
@@ -4082,13 +4089,33 @@ class _Refuter:
         entries, else, when that order exceeds the residue entry limits, the one whose new
         table is smallest; each step its label, the factors it sums and its new factor (the
         factor list after it: the one before it without the summed factors, then the new one);
-        a constant new factor is kept with no scope, its full form in `_untrim`."""
+        a constant new factor is kept with no scope, its full form in `_untrim`; in
+        :attr:`order` when that lists the same labels."""
+        if self.order is not None and sorted(self.order) == sorted(labels):
+            return self._eliminate_in(leaves, self.order)
         start = self.__dict__.get("_res_entries", 0)
         try:
             return self._res_eliminate(leaves, labels, False)
         except NetUnsupported:
             self.__dict__["_res_entries"] = start
             return self._res_eliminate(leaves, labels, True)
+
+    def _eliminate_in(
+        self, leaves: list[Any], order: Sequence[int]
+    ) -> tuple[list[Any], list[tuple[int, list[Any], Any]], list[Any]]:
+        """`res_eliminate` with the labels summed in ``order``, no table kept in a memo."""
+        facs, steps = list(leaves), []
+        for l in order:
+            ins = [f for f in facs if l in f[0]]
+            scope = tuple(dict.fromkeys(x for f in ins for x in f[0] if x != l))
+            dims = [self.labdim(x) for x in scope]
+            self.res_count(math.prod(dims))
+            table = self._res_sum(scope, l, ins, dims)
+            self.__dict__.pop("_rarr", None)
+            new = (scope, table) if len(set(table)) > 1 else ((), table[:1])
+            facs = [*(f for f in facs if l not in f[0]), new]
+            steps.append((l, ins, new))
+        return leaves, steps, facs
 
     def _res_eliminate(
         self, leaves: list[Any], labels: Sequence[int], by_size: bool

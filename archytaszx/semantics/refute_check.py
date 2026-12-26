@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 from typing import Any
 
@@ -51,12 +51,15 @@ def _order_ok(p: int, w: int, m: int) -> bool:
     return all(pow(w, m // q, p) != 1 for q in sp.primefactors(m))
 
 
-def _net_residue(r: Any, net: LNet, sigma: Mapping[int, int]) -> int:
+def _net_residue(
+    r: Any, net: LNet, sigma: Mapping[int, int], order: Sequence[int] | None = None
+) -> int:
     """The residue of ``net``'s entry at ``sigma`` on ``r``: leaf tables tabulated and
-    eliminated, else the substitution contraction."""
+    eliminated, else the substitution contraction; the labels ``order`` lists summed in it."""
     from archytaszx.semantics.lean_refute import SYM_FIRST
     from archytaszx.semantics.lean_subst import sym_plan
 
+    r.order = order
     widest = max(
         (
             math.prod(r.labdim(x) for x in dict.fromkeys((*n.outs, *n.ins)) if x not in sigma)
@@ -129,6 +132,7 @@ def recheck_residue(
         if isinstance(found, _Refuter):
             fresh.share_node_res(found)
         a, b = fresh.a.net, fresh.b.net
+        orders = getattr(found, "orders", None) or [None, None]
         k0, k1 = _kw(fresh.sqw_list(a)), _kw(fresh.sqw_list(b))
         s0, s1 = fresh.at_point(fresh.s0), fresh.at_point(fresh.s1)
         if fresh.sparse_all:
@@ -138,11 +142,13 @@ def recheck_residue(
         fr = [sum(c * pow(w, i, p) for i, c in _coeff_terms(f, lcd)) % p for f in fs]
         if root:
             fresh.set_root(u)
-        res = [_net_residue(fresh, net, sigma) for net in (a, b)]
+        res = [_net_residue(fresh, net, sigma, o) for net, o in zip((a, b), orders, strict=True)]
         res2 = None
         if root:
             fresh.set_root(p - u)
-            res2 = [_net_residue(fresh, net, sigma) for net in (a, b)]
+            res2 = [
+                _net_residue(fresh, net, sigma, o) for net, o in zip((a, b), orders, strict=True)
+            ]
     except NetUnsupported as exc:
         return f"the fresh evaluation failed ({exc})"
     searched = getattr(found, "residues", None)

@@ -956,7 +956,7 @@ def test_the_recheck_keeps_its_own_sums() -> None:
     fresh.setup_env()
     fresh.choose_m()
     fresh.p, fresh.w = found.p, found.w
-    fresh.share_node_res(found)
     assert found.__dict__["_rsum"]
+    fresh.share_node_res(found)
     assert fresh.__dict__["_node_res"] is found.__dict__["_node_res"]
     assert not fresh.__dict__.get("_rsum")
