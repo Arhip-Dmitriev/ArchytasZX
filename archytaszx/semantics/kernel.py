@@ -4465,7 +4465,16 @@ def _lean_restricted(
                 f"for {held}: the box floors, the hypotheses {held} of the theorem and of its "
                 "lemmas and steps that hold only from them"
             )
-        return header(lean(bare, name, describe, semantic=semantic, guards=guards), note)
+        source = lean(bare, name, describe, semantic=semantic, guards=guards)
+        if semantic and not theorem.assumptions and _OPAQUE_AXIOM.search(source):
+            from archytaszx.algebra.pathsum import PathSumUnsupported
+            from archytaszx.semantics.box_ranges import export_ranges
+
+            try:
+                return export_ranges(theorem.lhs, theorem.rhs, name, guards)
+            except PathSumUnsupported:
+                pass
+        return header(source, note)
     origin = theorem.origin
     family_base = theorem
     while family_base.inference.kind == "subst" and not (

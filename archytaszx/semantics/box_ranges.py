@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from typing import Literal
 
@@ -30,10 +31,27 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import BangBox, Mult, free_mult_symbols
+from archytaszx.diagram.family_moves import MoveError, aligned
 from archytaszx.diagram.general import Box, Family, GeneralDiagram, general_issues, port_text
 from archytaszx.diagram.graph import BangBoxId, Diagram, Node, NodeId, PortRef
 from archytaszx.diagram.links import Range, Wires
-from archytaszx.diagram.ranges import Cond, Lin, at_most, below, both, num, show, subst, var
+from archytaszx.diagram.ranges import (
+    Cond,
+    Lin,
+    at_most,
+    below,
+    both,
+    equal,
+    names_of,
+    negated,
+    num,
+    satisfiable,
+    show,
+    subst,
+    subst_cond,
+    subst_term,
+    var,
+)
 
 
 def _linear(mult: Mult) -> Lin:
@@ -41,8 +59,6 @@ def _linear(mult: Mult) -> Lin:
     out = num(0)
     for term in sp.Add.make_args(sp.expand(mult.to_sympy())):
         c, x = term.as_coeff_Mul()
-        if c < 0:
-            raise PathSumUnsupported("a multiplicity can be negative")
         if x.is_Symbol:
             out = out + var(str(x)) * int(c)
         elif x == 1:
@@ -81,7 +97,13 @@ class _Reader:
         self.pairs: set[int] = set()
         self.right: dict[PortRef, int] = {}
         self.wires: list[Wires[PortRef]] = []
-        for bid, box in sorted(d.bang_boxes.items(), key=lambda x: x[1].pair_of is not None):
+        self.path: dict[int, tuple[tuple[str, BangBoxId], ...]] = {}
+        self.first: dict[PortRef, BangBoxId] = {}
+        self.last: dict[PortRef, BangBoxId] = {}
+        self.sizes: list[tuple[Lin, ...]] = []
+        for bid, box in sorted(
+            d.bang_boxes.items(), key=lambda x: (x[1].pair_of is not None, self.depth(x[1]))
+        ):
             self.add(bid, box)
         self.names: dict[NodeId, str] = {}
         for i in self.ids:
@@ -103,13 +125,18 @@ class _Reader:
         self.boxes.append(Box(f"R{len(self.boxes)}", rng, parent))
         return len(self.boxes) - 1
 
+    def depth(self, box: BangBox) -> int:
+        """How many boxes are around ``box``."""
+        return 0 if box.parent is None else 1 + self.depth(self.d.bang_boxes[box.parent])
+
     def add(self, bid: BangBoxId, box: BangBox) -> None:
         """The range of one box and of the legs it repeats."""
-        if box.parent is not None or box.links or box.cyclic or box.sheets or box.tree:
-            raise PathSumUnsupported("a nested, linked, doubled or tree box is not read as a range")
+        if box.cyclic or box.sheets or box.tree:
+            raise PathSumUnsupported("a cyclic, doubled or tree box is not read as a range")
         if box.align is not None or box.feed is not None or box.level or box.position:
             raise PathSumUnsupported("an aligned or fed box is not read as a range")
-        if any(n in self.homes for n in box.node_scope):
+        up = None if box.parent is None else self.of[box.parent]
+        if any(self.homes.get(n) != up for n in box.node_scope):
             raise PathSumUnsupported("a node lies in two boxes")
         counts = {x for b in self.d.bang_boxes.values() for x in b.multiplicity.free_symbols}
         if {str(box.index), str(box.pair_index)} & counts:
@@ -118,8 +145,16 @@ class _Reader:
             self.pair(bid, box, box.pair_of)
             return
         j, count = box.index or next(self.fresh), _linear(box.multiplicity)
-        rng = Range((var(j),), _within(j, num(0), count))
-        self.of[bid] = self.put(rng)
+        around, above = (Range(), ()) if up is None else (self.boxes[up].range, self.path[up])
+        if names_of(count) & {j, *around.names}:
+            raise PathSumUnsupported("a multiplicity reads an index")
+        rng = Range((*around.vars, var(j)), both(around.guard, _within(j, num(0), count)))
+        self.of[bid] = self.put(rng, up)
+        self.path[self.of[bid]] = (*above, (j, bid))
+        for p, q in box.links:
+            if p in self.last or q in self.first:
+                raise PathSumUnsupported("a port is linked twice")
+            self.last[p], self.first[q] = bid, bid
         self.homes |= dict.fromkeys(box.node_scope, self.of[bid])
         for p in box.port_scope:
             self.grow(p, self.of[bid])
@@ -155,8 +190,95 @@ class _Reader:
                     raise PathSumUnsupported("a port of a pair box lies outside its box")
                 self.legs[p] = self.put(legs, self.of[of])
 
+    def end(self, p: PortRef) -> tuple[dict[str, Lin], list[tuple[str, Lin]], list[Lin]]:
+        """The index of each box around a port on an outside wire: the first or last copy where
+        the box links the port, else free; the free ones with their counts; the counts of the
+        boxes that fix one."""
+        at, free, fixed = dict[str, Lin](), list[tuple[str, Lin]](), list[Lin]()
+        if p in self.legs:
+            raise PathSumUnsupported("a wire joins two boxes")
+        for name, bid in self.path.get(self.homes.get(p.node_id, -1), ()):
+            count = _linear(self.d.bang_boxes[bid].multiplicity)
+            if self.first.get(p) == bid or self.last.get(p) == bid:
+                at[name] = num(0) if self.first.get(p) == bid else count - 1
+                fixed.append(count)
+            else:
+                at[name] = var(name)
+                free.append((name, count))
+        return at, free, fixed
+
+    def joined(
+        self, a: PortRef, b: PortRef
+    ) -> tuple[Range, list[Lin], tuple[Lin, ...], tuple[Lin, ...]]:
+        """An outside wire between ports of boxes with links or in boxes: the free indices at
+        ``a``, those at ``b`` in their order, the counts of the boxes that fix one, and the
+        terms at both ends."""
+        x, free, fixed = self.end(a)
+        y, other, more = self.end(b)
+        if [c for _, c in free] != [c for _, c in other]:
+            raise PathSumUnsupported("a wire joins boxes of different counts")
+        same = {m: var(n) for (n, _), (m, _) in zip(free, other, strict=True)}
+        if any(m in x and n != m for (n, _), (m, _) in zip(free, other, strict=True)):
+            raise PathSumUnsupported("a wire joins two copies of one box")
+        guard = both(*(_within(n, num(0), c) for n, c in free))
+        ends = tuple(x.values()), tuple(subst(t, same) for t in y.values())
+        return Range(tuple(var(n) for n, _ in free), guard), [*fixed, *more], *ends
+
+    def chained(self, box: BangBox, p: PortRef, q: PortRef) -> Iterator[Wires[PortRef]]:
+        """The links of a box from each copy to the next, and the wire past it when it has no
+        copy."""
+        bid = self.last[p]
+        path = self.path[self.homes[p.node_id]]
+        if path != self.path[self.homes[q.node_id]] or p in self.legs or q in self.legs:
+            raise PathSumUnsupported("a link joins ports of different boxes")
+        rng = self.boxes[self.homes[p.node_id]].range
+        name, count = next(n for n, b in path if b == bid), _linear(box.multiplicity)
+        after = tuple(subst(var(n), {name: var(name) + 1}) for n, _ in path)
+        text = f"link {self.shown(p)} -> {self.shown(q)}"
+        guard = both(rng.guard, below(var(name) + 1, count))
+        yield Wires(
+            "link", Range(rng.vars, guard), ((self.ref(p), rng.vars), (self.ref(q), after)), text
+        )
+        if not satisfiable(self.assumed, equal(count, num(0))):
+            return
+        far = [
+            next((w.b if w.a == x else w.a for w in self.d.wires if x in (w.a, w.b)), None)
+            for x in (p, q)
+        ]
+        if far[0] is None or far[1] is None:
+            raise PathSumUnsupported("a linked port on the boundary")
+        if any(x in self.first or x in self.last or x.node_id in box.node_scope for x in far if x):
+            raise PathSumUnsupported("a link leads to another link")
+        (one, fixed, _, s), (two, more, _, t) = self.joined(p, far[0]), self.joined(q, far[1])
+        if fixed != [count] or more != [count] or one != two:
+            raise PathSumUnsupported("the ways past an empty box differ")
+        guard = both(one.guard, equal(count, num(0)))
+        yield Wires(
+            "link", Range(one.vars, guard), ((self.ref(far[0]), s), (self.ref(far[1]), t)), text
+        )
+
+    @property
+    def assumed(self) -> Cond:
+        """Counts at least 0, and :meth:`stated`."""
+        return both(*(at_most(num(0), var(n)) for n in free_mult_symbols(self.d)), *self.stated())
+
+    def stated(self) -> list[Cond]:
+        """No negative multiplicity."""
+        found = [_linear(b.multiplicity) for b in self.d.bang_boxes.values()]
+        out = [at_most(num(0), c) for c in found if c.const < 0 or any(k < 0 for _, k in c.coeffs)]
+        return list(dict.fromkeys(out))
+
     def wire(self, a: PortRef, b: PortRef) -> Wires[PortRef]:
         """The copies of one wire."""
+        linked = any(p in self.first or p in self.last for p in (a, b))
+        inner = any(len(self.path.get(self.homes.get(p.node_id, -1), ())) > 1 for p in (a, b))
+        if linked or inner:
+            rng, fixed, at_a, at_b = self.joined(a, b)
+            guard = both(rng.guard, *(at_most(num(1), c) for c in fixed))
+            text = f"link {self.shown(a)} -> {self.shown(b)}"
+            return Wires(
+                "link", Range(rng.vars, guard), ((self.ref(a), at_a), (self.ref(b), at_b)), text
+            )
         for x, y in ((a, b), (b, a)):
             if x not in self.legs and x.node_id not in self.homes and y.node_id in self.homes:
                 if y in self.legs:
@@ -192,6 +314,9 @@ class _Reader:
             self.wires.append(
                 Wires(kind, rng, ((self.ref(p), rng.vars),), f"{kind} {self.shown(p)}")
             )
+            path = self.path.get(-1 if home is None or p in self.legs else home, ())
+            sizes = tuple(_linear(self.d.bang_boxes[b].multiplicity) for _, b in path)
+            self.sizes.append(sizes if len(sizes) == len(rng.vars) else ())
 
     def scalar(self) -> list[tuple[sp.Expr, tuple[Lin, bool]]]:
         """The copy scalars, each with the count of its box and whether it is one per pair."""
@@ -199,6 +324,8 @@ class _Reader:
         for box in self.d.bang_boxes.values():
             if box.copy_scalar is None:
                 continue
+            if box.parent is not None:
+                raise PathSumUnsupported("a copy scalar in a nested box")
             c = box.copy_scalar.to_sympy()
             if {str(x) for x in c.free_symbols} & {str(box.index), str(box.pair_index)}:
                 raise PathSumUnsupported("a copy scalar reads its index")
@@ -211,6 +338,9 @@ class _Reader:
         d = self.d
         for w in d.wires:
             self.wires.append(self.wire(w.a, w.b))
+        for box in d.bang_boxes.values():
+            for p, q in box.links:
+                self.wires += self.chained(box, p, q)
         self.slots("inputs", list(d.boundary_inputs))
         self.slots("outputs", list(d.boundary_outputs))
         dims = {
@@ -219,7 +349,7 @@ class _Reader:
         family = Family(
             counts=tuple(sorted(free_mult_symbols(d))),
             dims=tuple(sorted(dims)),
-            stated=(),
+            stated=tuple(self.stated()),
             nodes=tuple(
                 (self.names[n], replace(d.nodes[n], id=self.ids[n])) for n in sorted(d.nodes)
             ),
@@ -238,13 +368,81 @@ class _Reader:
         return out
 
 
-def as_ranges(d: Diagram) -> GeneralDiagram:
-    """``d`` without its scalars, its boxes as index ranges, its nodes named by kind and box;
-    :class:`PathSumUnsupported` for a nested, linked, tree, aligned or fed box, and for a copy
-    scalar that reads its index."""
+def _reader(d: Diagram) -> tuple[GeneralDiagram, _Reader]:
     if d.parameters or d.divisors or d.family is not None:
         raise PathSumUnsupported("a diagram with given values or divisors is not read as ranges")
-    return _Reader(d).read()
+    reader = _Reader(d)
+    return reader.read(), reader
+
+
+def as_ranges(d: Diagram) -> GeneralDiagram:
+    """``d`` without its scalars, its boxes as index ranges, its nodes named by kind and box;
+    :class:`PathSumUnsupported` for a cyclic, tree, aligned or fed box, and for a copy scalar
+    that reads its index."""
+    return _reader(d)[0]
+
+
+def _divided(
+    x: Wires[PortRef], size: tuple[Lin, ...], at: Lin
+) -> tuple[tuple[Wires[PortRef], tuple[Lin, ...]], tuple[Wires[PortRef], tuple[Lin, ...]]]:
+    """A boundary item before the value ``at`` of its first index, and from it on."""
+    (name, *_), rest = x.range.names, size[0] - at
+    one = replace(x, range=Range(x.range.vars, both(x.range.guard, below(var(name), at))))
+    one_only = rest == num(1)
+    values = {name: at if one_only else var(name) + at}
+    guard = both(subst_cond(x.range.guard, values), at_most(num(0), values[name] - at))
+    ends = tuple((p, tuple(subst_term(t, values) for t in terms)) for p, terms in x.ends)
+    two = replace(x, range=Range(x.range.vars[1 if one_only else 0 :], guard), ends=ends)
+    return (one, (at, *size[1:])), (two, size[1:] if one_only else (rest, *size[1:]))
+
+
+def ranges_of(left: Diagram, right: Diagram) -> tuple[GeneralDiagram, GeneralDiagram]:
+    """Both sides by :func:`as_ranges`, under the conditions of both, a boundary item of one
+    divided where the other has two."""
+    (a, x), (b, y) = _reader(left), _reader(right)
+    assert a.family is not None and b.family is not None
+    stated = tuple(dict.fromkeys((*a.family.stated, *b.family.stated)))
+    todo = []
+    for d, reader in ((a, x), (b, y)):
+        assert d.family is not None
+        items = [w for w in d.family.wires if w.kind != "link"]
+        todo.append(list(zip(items, reader.sizes, strict=True)))
+    done: tuple[list[Wires[PortRef]], list[Wires[PortRef]]] = ([], [])
+    while todo[0] and todo[1]:
+        sizes = todo[0][0][1], todo[1][0][1]
+        for k, one, two in ((0, sizes[0], sizes[1]), (1, sizes[1], sizes[0])):
+            gap = one[0] - two[0] if one and len(one) == len(two) and one[1:] == two[1:] else num(0)
+            if not gap.coeffs and gap.const > 0:
+                todo[k][:1] = _divided(todo[k][0][0], one, two[0])
+        for k in (0, 1):
+            done[k].append(todo[k].pop(0)[0])
+    out = []
+    for d, items, rest in zip((a, b), done, todo, strict=True):
+        assert d.family is not None
+        links = [w for w in d.family.wires if w.kind == "link"]
+        family = replace(d.family, stated=stated, wires=(*links, *items, *(w for w, _ in rest)))
+        out.append(GeneralDiagram(family, Scalar.one(), {}))
+        if issues := general_issues(out[-1]):
+            raise PathSumUnsupported(f"the boxes are not read as ranges: {issues[0]}")
+    try:
+        return out[0], aligned(*out)
+    except MoveError as exc:
+        raise PathSumUnsupported(f"the boundaries read as ranges differ: {exc}") from exc
+
+
+def _same_scalars(left: Diagram, right: Diagram) -> bool:
+    """Both scalars, their copy scalars to the number of copies, are one expression."""
+    sides = []
+    for d in (left, right):
+        out = d.scalar.to_sympy()
+        for c, (count, paired) in _Reader(d).scalar():
+            n = sp.Add(count.const, *(k * sp.Symbol(str(a)) for a, k in count.coeffs))
+            out *= c ** (n * (n - 1) / 2 if paired else n)
+        sides.append(out)
+    names = sorted({str(x) for e in sides for x in e.free_symbols})
+    known = {sp.Symbol(x): sp.Symbol(x, positive=True, integer=True) for x in names}
+    one, two = (e.subs({x: known[sp.Symbol(str(x))] for x in e.free_symbols}) for e in sides)
+    return bool(sp.simplify(sp.expand(sp.powsimp(one / two))) == 1)
 
 
 def _scalar_text(d: Diagram) -> str:
@@ -258,9 +456,11 @@ def _scalar_text(d: Diagram) -> str:
         raise ScalarUnsupported(f"the scalar reads {x}")
 
     known = set(free_mult_symbols(d)) | {x for n in d.nodes.values() for x in _dims(n)}
-    sc = Scalars(name, other, lambda _: "(by omega)", nats=known)
+    sc = Scalars(name, other, lambda _: "(by omega)", nats=known, products=True, powers=True)
     try:
-        out = [sc.text(sc.model(d.scalar.to_sympy()))]
+        out = [
+            sc.text(sc.model(d.scalar.to_sympy().replace(sp.Pow, lambda x, k: x ** sp.expand(k))))
+        ]
         for c, (count, paired) in _Reader(d).scalar():
             n = "(" + show(subst(count, {n: var(f"p_{n}") for n in known})) + ")"
             power = f"({n} * ({n} - 1) / 2)" if paired else n
@@ -273,8 +473,9 @@ def _scalar_text(d: Diagram) -> str:
 
 
 _NOTE = """  The boxes of the program are read as ranges of indices: `n` copies are the indices
-  0 <= j < n, the copies of a pair box the indices 0 <= j < k < n. `main` has the scalar of each
-  side times its copy scalars, each to the number of its copies.
+  0 <= j < n, a link of a box joins the copies j and j + 1, the copies of a pair box are the
+  indices 0 <= j < k < n. `main` has the scalar of each side times its copy scalars, each to the
+  number of its copies, for the counts its hypothesis names.
 """
 _STATED = re.compile(
     r"^theorem unscaled ((?:\([^\n]*\) )+)\(σ : Lab → ℕ\) :\n    (\(F\d+ [^\n]*\)\.ev σ) = "
@@ -283,16 +484,29 @@ _STATED = re.compile(
 )
 
 
-def export_ranges(left: Diagram, right: Diagram, name: str = "main") -> str:
-    """Lean 4 source proving ``left = right`` over the diagrams at every count, their boxes read
-    by :func:`as_ranges`; :class:`PathSumUnsupported` when no proof is found."""
-    from archytaszx.semantics.family_proof import general_proof
+def export_ranges(
+    left: Diagram, right: Diagram, name: str = "main", floors: Mapping[str, int] | None = None
+) -> str:
+    """Lean 4 source proving ``left = right`` over the diagrams at every count, or at those from
+    ``floors`` on, their boxes read by :func:`as_ranges`; :class:`PathSumUnsupported` when no
+    proof is found."""
+    from archytaszx.semantics.family_proof import GATHER, general_proof
     from archytaszx.semantics.kernel import KernelError, lean
     from archytaszx.semantics.lean_net import NetUnsupported
 
-    a, b = as_ranges(left), as_ranges(right)
+    a, b = ranges_of(left, right)
+    assert a.family is not None
+    least = [at_most(num(k), var(n)) for n, k in (floors or {}).items()]
+    least += [at_most(num(0), var(n)) for n in a.family.counts]
+    if satisfiable(*least, negated(both(*a.family.stated))):
+        raise PathSumUnsupported("a multiplicity is negative at a count of the claim")
     scalars = _scalar_text(left), _scalar_text(right)
-    found = general_proof(a, b)
+    if not _same_scalars(left, right):
+        raise PathSumUnsupported("the scalars of the two sides are not proved equal")
+    found = general_proof(a, b, GATHER)
+    boxes = [*left.bang_boxes.values(), *right.bang_boxes.values()]
+    if found is None and not any(x.links or x.parent is not None for x in boxes):
+        found = general_proof(a, b)
     if found is None:
         raise PathSumUnsupported("no proof over the ranges of the boxes")
     try:
@@ -309,7 +523,7 @@ def export_ranges(left: Diagram, right: Diagram, name: str = "main") -> str:
         f"theorem {name} {stated[1]}(σ : Lab → ℕ) :\n"
         f"    ({scalars[0]}) * {stated[2]} =\n      ({scalars[1]}) * {stated[3]} := by\n"
         f"  rw [unscaled {args} σ]\n"
-        "  first | rfl | (congr 1; ring) | (congr 1; field_simp; done) "
+        "  first | done | rfl | (congr 1; ring) | (congr 1; field_simp; done) "
         "| (congr 1; field_simp; ring)\n"
     )
     if scalars[0] == scalars[1]:
@@ -318,4 +532,4 @@ def export_ranges(left: Diagram, right: Diagram, name: str = "main") -> str:
     return source.replace("\n-/\n", f"\n{_NOTE}-/\n", 1)
 
 
-__all__ = ["as_ranges", "export_ranges"]
+__all__ = ["as_ranges", "export_ranges", "ranges_of"]

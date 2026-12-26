@@ -22,13 +22,16 @@ import pytest
 
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.phase import PhaseVector
+
+
+from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import instantiate_symbol, substitute_count
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Session, format_outcome, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics.box_ranges import as_ranges, export_ranges
+from archytaszx.semantics.box_ranges import as_ranges, export_ranges, ranges_of
 from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
@@ -90,6 +93,83 @@ outputs f.out0, z.out0
 """
 """A spider outside a box with a leg into every copy."""
 
+
+def _line(
+    extra: bool = True, gate: str = "F(d)", start: str = "X(0 -> 1, d)", count: str = "n"
+) -> str:
+    """Spiders in a row with a gate between two, each with a further unit when ``extra``."""
+    more = f"s = {start}\nf = F(d)\nwire s.out0 -- f.in0, f.out0 -- v.in1" if extra else ""
+    return f"""dim d
+count n
+a = Z(0 -> 1, d)
+b = Z(1 -> 0, d)
+h = {gate}
+v = Z({2 if extra else 1} -> 2, d)
+{more}
+wire a.out0 -- h.in0, h.out0 -- v.in0, v.out1 -- b.in0
+repeat {count} as C: h, v{", s, f" if extra else ""}
+chain C: v.out1 -> h.in0
+outputs v.out0
+"""
+
+
+def _grid(gate: str = "F(d)", top: str = "X(0 -> 1, d)", scalar: str = "((n)^2 - 2*(n))/2") -> str:
+    """The graph state of an n by n grid."""
+    return f"""dim d
+count n
+v = Z(2 -> 3, d)
+hv = {gate}
+hh = F(d)
+hs = X(0 -> 1, d)
+he = Z(1 -> 0, d)
+vs = {top}
+ve = Z(1 -> 0, d)
+wire hv.out0 -- v.in0, hh.out0 -- v.in1, hs.out0 -- hh.in0, v.out1 -- he.in0
+wire vs.out0 -- hv.in0, v.out2 -- ve.in0
+repeat n as R: v, hv, hh, hs, he
+repeat n as C in R: v, hv, hh
+chain C: v.out1 -> hh.in0
+chain R: v.out2 -> hv.in0
+repeat n as PH: vs
+repeat n as PT: ve
+outputs v.out0
+scalar d^({scalar})
+"""
+
+
+ROWS = """dim d
+count n
+g0 = X(0 -> 1, d)
+g1 = F(d)
+g2 = Z(2 -> 2, d)
+g3 = F(d)
+g4 = X(0 -> 1, d)
+g5 = Z(1 -> 0, d)
+g6 = X(0 -> 1, d)
+g7 = F(d)
+g8 = Z(2 -> 2, d)
+g9 = F(d)
+g10 = X(0 -> 1, d)
+g11 = Z(1 -> 0, d)
+g12 = Z(1 -> 2, d)
+g13 = Z(2 -> 1, d)
+g14 = F(d)
+g15 = Z(1 -> 1, d)
+wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g3.out0 -- g2.in1, g4.out0 -- g3.in0
+wire g2.out1 -- g5.in0, g6.out0 -- g7.in0, g7.out0 -- g8.in0, g9.out0 -- g8.in1
+wire g10.out0 -- g9.in0, g8.out1 -- g11.in0, g2.out0 -- g12.in0, g8.out0 -- g13.in0
+wire g12.out1 -- g14.in0, g14.out0 -- g13.in1, g13.out0 -- g15.in0
+repeat n as C0: g0, g1, g2, g3, g15
+chain C0: g2.out1 -> g3.in0
+repeat n - 1 as C1: g6, g7, g8, g9, g10, g11, g12, g13, g14
+chain C1: g13.out0 -> g12.in0
+repeat n as C1i in C1: g6, g7, g8, g9, g12, g13, g14
+chain C1i: g8.out1 -> g9.in0
+outputs g12.out0, g15.out0
+scalar d^(n*(n - 1)/2 - n/2)
+"""
+"""The same state made row by row, the last row a box of its own."""
+
 SCALED = (
     _circuit(scalars="copy scalar P: sqrt(d)\nscalar d^(-n/2 - 1/2)"),
     _graph(pairs="copy scalar P: d^(1/2)", copies="copy scalar V: d^(-1/2)"),
@@ -104,12 +184,50 @@ def _at(text: str, n: int) -> tuple[Diagram, Diagram]:
 
 
 @pytest.mark.parametrize("n", range(4))
-@pytest.mark.parametrize("text", [_graph(), _circuit("n"), FAN], ids=["graph", "circuit", "fan"])
+@pytest.mark.parametrize(
+    "text",
+    [_graph(), _circuit("n"), FAN, _line(), _line(False)],
+    ids=["graph", "circuit", "fan", "line", "plain line"],
+)
 def test_the_ranges_give_the_copies_of_the_boxes(text: str, n: int) -> None:
     boxed, ranged = _at(text, n)
     assert ranged.family is None
     assert len(boxed.nodes) == len(ranged.nodes) and len(boxed.wires) == len(ranged.wires)
     assert decide_equal(boxed, ranged).verdict is EqualityVerdict.EQUAL
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])
+@pytest.mark.parametrize("text", [_grid(), ROWS], ids=["grid", "rows"])
+def test_nested_boxes_with_links_are_read_as_ranges(text: str, n: int) -> None:
+    boxed, ranged = _at(text, n)
+    boxed.set_scalar(Scalar.one())
+    assert ranged.family is None
+    assert decide_equal(boxed, ranged).verdict is EqualityVerdict.EQUAL
+
+
+def test_a_negative_count_is_a_condition_of_the_export() -> None:
+    left, right = parse_dsl(ROWS), parse_dsl(_grid())
+    a, b = ranges_of(left, right)
+    assert a.family is not None and b.family is not None
+    assert a.family.stated == b.family.stated and len(a.family.stated) == 1
+    with pytest.raises(PathSumUnsupported, match="negative"):
+        export_ranges(left, right)
+
+
+def test_the_grid_is_exported_from_one_copy_on() -> None:
+    source = export_ranges(parse_dsl(ROWS), parse_dsl(_grid()), floors={"n": 1})
+    assert "\naxiom " not in source and "sorry" not in source and K.diagram_level(source)
+    assert "1 ≤ p_n" in source[source.index("theorem main ") :]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [_grid("Z(1 -> 1, d)"), _grid(top="Z(0 -> 1, d)"), _grid(scalar="((n)^2 - n)/2")],
+    ids=["gate", "start", "scalar"],
+)
+def test_an_altered_grid_is_not_exported(text: str) -> None:
+    with pytest.raises(PathSumUnsupported):
+        export_ranges(parse_dsl(ROWS), parse_dsl(text), floors={"n": 1})
 
 
 def test_an_index_phase_is_read_in_its_range() -> None:
@@ -146,6 +264,9 @@ ALTERED = {
     "pair node": (_circuit(), _graph(pair="Z(1 -> 1, d) phase{k: k/d}")),
     "copies": (_circuit(), _graph(count="n + 2")),
     "spider": (_circuit(), _graph(head="X(0 -> 3, d)")),
+    "unit": (_line(start="Z(0 -> 1, d)"), _line(False)),
+    "gate": (_line(), _line(False, "Z(1 -> 1, d)")),
+    "length": (_line(), _line(False, count="n + 1")),
 }
 
 
@@ -223,6 +344,23 @@ def test_a_number_of_copies_given_by_an_index_follows_its_new_name() -> None:
 
 def _counts(diagram: Diagram) -> set[str]:
     return {x for b in diagram.bang_boxes.values() for x in b.multiplicity.free_symbols}
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_proves_a_row_of_spiders_and_refuses_altered_ones(tmp_path: object) -> None:
+    """A spider of the left side and the scalar of one side changed."""
+    source = export_ranges(parse_dsl(_line()), parse_dsl(_line(False)))
+    ok, output = L.check(source + "\n#print axioms General.main\n", f"{tmp_path}/line.lean")
+    assert ok and "[propext, Classical.choice, Quot.sound]" in output, output
+    kind, at = source.index("  kind n := "), source.index("theorem main ")
+    first = source.index("NK.X", kind)
+    assert first < source.index("\n", kind)
+    spider = source[:first] + "NK.Z" + source[first + 4 :]
+    scalar = source[:at] + source[at:].replace("((1)) * (F1", "((2)) * (F1", 1)
+    for bad in (spider, scalar):
+        assert bad != source
+        ok, _ = L.check(bad, f"{tmp_path}/line_bad.lean")
+        assert not ok
 
 
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")

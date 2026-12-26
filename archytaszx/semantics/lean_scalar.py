@@ -181,7 +181,8 @@ class Scalars:
     ``nat`` names a natural-number symbol's Lean binder, ``other`` a real or complex one with
     its Lean type; ``positive`` gives the Lean proof that a natural expression is positive;
     with ``closed`` a root of a closed expression of rational value is a root of that value;
-    with ``products`` an exponent may hold products of natural symbols.
+    with ``products`` an exponent may hold products of natural symbols, with ``powers`` their
+    powers.
     """
 
     nat: Callable[[sp.Symbol], str]
@@ -192,6 +193,7 @@ class Scalars:
     alg: Field | None = None
     closed: bool = False
     products: bool = False
+    powers: bool = False
     range: Range | None = None
     given: list[Given] = field(default_factory=list)
 
@@ -300,8 +302,8 @@ class Scalars:
                 x.is_Symbol and x.is_integer and x.is_nonnegative and n.is_Integer and n > 0
                 for x, n in powers
             )
-            natural = self.products and sym.is_Mul and self._nat_arg(sym)
-            if not (sym.is_Symbol or counts or natural):
+            many = (self.products and sym.is_Mul) or (self.powers and sym.is_Pow)
+            if not (sym.is_Symbol or counts or (many and self._nat_arg(sym))):
                 raise ScalarUnsupported(f"the exponent {exp}")
             out = out * sp.Pow(self.model(base**coeff), sym)
         return out
