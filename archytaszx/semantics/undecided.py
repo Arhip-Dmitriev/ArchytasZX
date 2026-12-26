@@ -140,16 +140,14 @@ def general_boxes(
     parts = tuple(dict.fromkeys(part for d in bare if (part := uncovered(d)) is not None))
     if not searched:
         text += " this command compares such pairs at given values only."
-    elif any(d.family is None for d in pair):
-        text += " the rules for every value need such a box on both sides, and one side has none."
     elif parts:
         text += f" the rules for every value do not cover {_and(parts)} next to such a box."
     elif stopped:
         text += f" the search for a proof for every value was cut off at {_and(stopped)}."
     else:
         text += (
-            " the rules for every value (each copy alone, induction over a count) give no proof, "
-            "which says nothing about equality."
+            " the rules for every value (each copy alone, matched copies, fusion, induction and "
+            "recursion over a count) give no proof, which says nothing about equality."
         )
     said = f"{text} With {names} fixed, the boxes are expanded and that size is compared."
     return Asked(*pair, said=said)

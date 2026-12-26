@@ -203,8 +203,15 @@ def test_decide_and_prove_fill_what_they_leave_open() -> None:
     assert outcome.why.endswith("decide has a complete method for this class.")
 
 
+def shifted() -> tuple[Diagram, Diagram]:
+    """A chain of phases against their sum, a pair the rules for general boxes do not prove."""
+    chain = CHAIN.replace("v = Z(1 -> 1)", "v = Z(1 -> 1) phase{k: k/d}")
+    closed = CLOSED.replace("h = Z(0 -> 1)", "h = Z(0 -> 1) phase{k: n*k/d}")
+    return parse_dsl("dim d\n" + chain), parse_dsl("dim d\n" + closed)
+
+
 def test_a_general_box_is_named_with_its_count() -> None:
-    chain, closed = parse_dsl(CHAIN), parse_dsl(CLOSED)
+    chain, closed = shifted()
     for restrict in (None, "n >= 2"):
         assert "a general box over n;" in decide_equal(chain, closed, restrict=restrict).why
         assert "a general box over n;" in prove(chain, closed, restrict=restrict).why
@@ -244,8 +251,9 @@ def test_a_limit_of_the_search_is_named() -> None:
 def test_the_rules_for_general_boxes_name_what_stopped_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    chain, closed = parse_dsl(CHAIN), parse_dsl(CLOSED)
-    assert "one side has none." in decide_equal(chain, closed).why
+    chain, closed = shifted()
+    cut = f"was cut off at {family_proof.GOALS} equations."
+    assert cut in decide_equal(chain, closed).why
     assert "at given values only" in prove(chain, closed).why
     pair = [parse_dsl(SITE.replace("2*k/d", f"{x}*k/d")) for x in ("j", "(n-1-j)")]
     assert "give no proof, which says nothing about equality" in decide_equal(*pair).why
