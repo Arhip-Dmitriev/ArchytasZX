@@ -1129,6 +1129,12 @@ def export_meeting(left: Diagram, right: Diagram, name: str = "main") -> str:
         raise PathSumUnsupported("a phase reads the copy count")
     reasons: list[str] = []
     if all(boxed):
+        from archytaszx.semantics.lean_cells import export_cells
+
+        try:
+            return export_cells(left, right, index, name)
+        except PathSumUnsupported as exc:
+            reasons.append(str(exc))
         tries = [(a, b) for a in _sides(left, index) for b in _sides(right, index)]
         for a, b in tries:
             if len(left.bang_boxes) != 1 or len(right.bang_boxes) != 1:
