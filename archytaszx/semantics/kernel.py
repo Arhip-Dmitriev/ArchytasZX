@@ -3463,11 +3463,14 @@ def _lean(
     if zero := zero_copy_dimension(theorem.lhs, theorem.rhs):
         raise KernelError(f"no export: {zero}")
     if theorem.lhs.family is not None or theorem.rhs.family is not None:
-        if not isinstance(theorem, Theorem):
-            raise KernelError(f"no Lean export: {NO_GENERAL_EXPORT}")
+        from archytaszx.semantics.lean_range_refute import export_general_refutation
         from archytaszx.semantics.lean_range_steps import export_general
 
+        if isinstance(theorem, Symbolic):
+            raise KernelError(f"no Lean export: {NO_GENERAL_EXPORT}")
         try:
+            if isinstance(theorem, Refutation):
+                return export_general_refutation(theorem.lhs, theorem.rhs, theorem.point, name)
             return export_general(theorem, name)
         except (lean_net.NetUnsupported, ScalarUnsupported) as exc:
             raise KernelError(f"no Lean export: {exc}") from exc

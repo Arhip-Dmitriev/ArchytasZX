@@ -761,3 +761,29 @@ def test_a_base_case_in_another_order_is_proved_again(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(kernel, "without_boxes", once)
     assert "theorem main" in export_general(proof) and len(refused) == 1
+
+
+@pytest.mark.parametrize("name", ["ring", "open chain"])
+def test_a_refuted_pair_of_general_boxes_is_stated_for_every_count(name: str) -> None:
+    left, right, old, new = EQUATIONS[name][:4]
+    pair = parse_dsl(left.replace(old, new)), parse_dsl(right.replace(old, new))
+    found = decide_equal(*pair)
+    assert found.counterexample is not None
+    text = kernel.lean(kernel.Refutation(*pair, dict(found.counterexample)))
+    assert "¬ ∀ (p_n p_d : ℕ)" in text and "GFam.net_equal" in text and "sorry" not in text
+    named = {"p_n": "n", "p_d": "d"}
+    read_back(text, "main", pair, named, True)
+    with pytest.raises(ReadBackError):
+        read_back(text, "main", (parse_dsl(left), pair[1]), named, True)
+    with pytest.raises(ReadBackError):
+        read_back(text, "main", pair, named)
+    session, _ = compared(left.replace(old, new), right.replace(old, new))
+    assert "¬ ∀ (p_n p_d : ℕ)" in commands.format_outcome(commands.run(session, "certificate lean"))
+
+
+def test_a_refutation_without_a_general_export_is_one_at_its_counts() -> None:
+    left, right, old, new = EQUATIONS["tree"][:4]
+    session, text = compared(left.replace(old, new), right.replace(old, new))
+    assert "disproof: re-checkable; certificate lean" in text
+    said = commands.format_outcome(commands.run(session, "certificate lean"))
+    assert "Equal (E d) 1 N0 1 N1" in said and "GFam" not in said

@@ -1426,8 +1426,10 @@ def _refutation(
     """The refutation of ``left = right`` at ``point`` with its Lean export (``source`` when
     given, none yet when ``late``), pinned to ``point`` when ``pinned``, or None when it has
     none; a mixed pair's over its doubles, or over the pair at ``point``'s size without a
-    discard."""
-    if left.family is not None or right.family is not None:
+    discard. The export of general boxes states the pair for every count, else at ``point``."""
+    whole = kernel.Refutation(left, right, dict(point or {}))
+    general = left.family is not None or right.family is not None
+    if general:
         left, right = _at_counts(left, point or {}), _at_counts(right, point or {})
         free = _free_symbols(left)[0] | _free_symbols(right)[0]
         point = {k: v for k, v in (point or {}).items() if k in free}
@@ -1443,9 +1445,13 @@ def _refutation(
         ref = kernel.Refutation(left, right, dict(point or {}), pinned=pinned)
         if late and not note:
             return ref
-        try:
-            source = kernel.lean(ref, describe=lambda d: _math(d, True))
-        except kernel.KernelError:
+        for one in (whole, ref) if general else (ref,):
+            try:
+                source = kernel.lean(one, describe=lambda d: _math(d, True))
+                break
+            except kernel.KernelError:
+                continue
+        else:
             return None
     if note:
         source = _channel_noted(source, note)
