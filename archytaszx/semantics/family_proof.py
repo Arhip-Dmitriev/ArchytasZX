@@ -327,7 +327,7 @@ def _cut_pair(a: Diagram, b: Diagram, i: int, j: int) -> bool | None:
     for turned in (False, True):
         try:
             kernel.opened(a, b, [(i, False)], [(j, turned)])
-        except kernel.KernelError:
+        except (kernel.KernelError, RangeError):
             continue
         return turned
     return None
@@ -337,6 +337,8 @@ def _nearness(a: Diagram, b: Diagram, i: int, j: int) -> int:
     """How many ends of the two links have the same terms at a port of the same name."""
     assert a.family is not None and b.family is not None
     x, y = a.family.wires[i], b.family.wires[j]
+    if [isinstance(v, Word) for v in x.range.vars] != [isinstance(v, Word) for v in y.range.vars]:
+        return 0
     names = dict(zip(y.range.names, x.range.vars, strict=False))
     ends = {(b.family.port_names[p], tuple(subst_term(t, names) for t in ts)) for p, ts in y.ends}
     return sum((a.family.port_names[p], ts) in ends for p, ts in x.ends)

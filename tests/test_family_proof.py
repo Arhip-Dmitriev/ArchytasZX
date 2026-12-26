@@ -146,9 +146,16 @@ link w.out0[j] -> v.in0[j+1] when j+1<n
 link w.out0[n-1] -> v.in0[0] when n>=1"""
 
 
+def _worded(ring: str) -> str:
+    """A ring for every word of ``m`` digits."""
+    text = re.sub(r"\[([^]]*)\]", r"[\1,r]", ring)
+    return text.replace("count n", "count n, m").replace("j<n as", "j<n, r in 2^m as")
+
+
 EQUATIONS = {
     "chain": (CHAIN_ONE, CHAIN_TWO, "2*k/d", "k/d"),
     "ring": (RING_ONE, RING_TWO, "2*k/d", "k/d"),
+    "ring of words": (_worded(RING_ONE), _worded(RING_TWO), "2*k/d", "k/d"),
     "open chain": (SITE, SITES, "2*k/d", "k/d"),
     "pairs": (PAIRS, PAIRS_TWICE, "-k/d", "k/d"),
     "triple": (TRIPLE, TRIPLE_TWICE, "-k/d", "k/d"),
