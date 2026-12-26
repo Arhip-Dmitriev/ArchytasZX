@@ -185,7 +185,7 @@ def gated(
         first = _ratio_gates(left, target, contract_symbolic(right))
     except errors:
         return None
-    tries = min(MAX_GATED, GATED_NODES // (len(left.nodes) + len(right.nodes)))
+    tries = min(MAX_GATED, GATED_NODES // max(1, len(left.nodes) + len(right.nodes)))
     for gates in itertools.chain(
         [first] if first else [],
         itertools.islice(_gate_sets(left, slots), tries if search else 0),
