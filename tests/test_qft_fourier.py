@@ -12,13 +12,16 @@
 # limitations under the License.
 
 """The n-digit QFT circuit equal to F over d^n between digit chains, its inverse, the two in
-series and shifts by a fixed integer, at open n with a kernel proof without assumptions; altered
-circuits, digit orders and sizes not proved EQUAL."""
+series in either order and shifts by integers, fixed or symbolic, at open n with a kernel proof
+without assumptions; altered circuits, digit orders and sizes not proved EQUAL."""
 
 from __future__ import annotations
 
 import pytest
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel, lemmas
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
@@ -101,6 +104,24 @@ align C1 with C0
 inputs g0.in0
 outputs g9.out0
 """
+
+INVERSE_FIRST = f"""
+count n
+{QFT_NODES}
+{INVERSE_NODES}
+wire g9.out0 -- g0.in0
+repeat n as C0 index j: g5, g6, g7, g8, g9, g0, g1, g2
+{QFT_PAIRS}
+{INVERSE_PAIRS.format(box="C0")}
+inputs g5.in0
+outputs g2.out0
+"""
+
+INVERSE_FIRST_BOXES = (
+    TWO_BOXES.replace("wire g2.out0 -- g5.in0", "wire g9.out0 -- g0.in0")
+    .replace("inputs g0.in0", "inputs g5.in0")
+    .replace("outputs g9.out0", "outputs g2.out0")
+)
 
 FOURIER = """
 count n
@@ -214,6 +235,11 @@ def adder(*shifts: str) -> str:
     )
 
 
+def symbolic(names: str, left: str, right: str) -> tuple[str, str]:
+    """Both texts with the declaration ``names``."""
+    return f"{names}\n{left}", f"{names}\n{right}"
+
+
 def shift(amount: str) -> str:
     """The register bound copy by copy (copy 0 the top digit), shifted by ``amount``, split."""
     return f"""
@@ -244,6 +270,14 @@ EQUAL = {
     "shift 5": (adder("5"), shift("5")),
     "shifts 1 and 2": (adder("1", "2"), shift("3")),
     "shifts 2 and -2": (adder("2", "-2"), WIRES),
+    "inverse then qft": (INVERSE_FIRST, WIRES),
+    "inverse then qft, two boxes": (INVERSE_FIRST_BOXES, WIRES),
+    "shift s": symbolic("count s", adder("s"), shift("s")),
+    "shift -s": symbolic("count s", adder("-s"), shift("-s")),
+    "shift 2 s + 1": symbolic("count s", adder("(2*s + 1)"), shift("(2*s + 1)")),
+    "shift s, s > 0": symbolic("dim s", adder("s"), shift("s")),
+    "shifts s and t": symbolic("count s, t", adder("s", "t"), shift("(s + t)")),
+    "shifts s and -s": symbolic("count s", adder("s", "-s"), WIRES),
 }
 
 ALTERED = {
@@ -261,7 +295,13 @@ ALTERED = {
     "shift 0 and 1": (adder("0"), shift("1")),
     "shift 3 and 4": (adder("3"), shift("4")),
     "shift 1 and wires": (adder("1"), WIRES),
-    "shift s": (adder("s"), shift("s")),
+    "shift s, s real": (adder("s"), shift("s")),
+    "shift s and s + 1": symbolic("count s", adder("s"), shift("(s + 1)")),
+    "shift s and -s": symbolic("count s", adder("s"), shift("-s")),
+    "shifts s and t, s - t": symbolic("count s, t", adder("s", "t"), shift("(s - t)")),
+    "shifts s and s, wires": symbolic("count s", adder("s", "s"), WIRES),
+    "inverse first, twiddle": (INVERSE_FIRST.replace("-" + TWIDDLE, "-d^(j - m - 2)*x*y"), WIRES),
+    "inverse first, sign": (INVERSE_FIRST.replace("-" + TWIDDLE, TWIDDLE), WIRES),
     "shift 1/2": (adder("(1/2)"), shift("(1/2)")),
 }
 
@@ -301,9 +341,30 @@ def test_the_radix_lemmas_are_kernel_theorems() -> None:
         lemmas.COOLEY_TUKEY_N,
         lemmas.LOW_SPLIT,
         lemmas.LOW_BIND,
+        lemmas.PAIR_WIRES_LOW,
+        lemmas.DIGIT_PHASE,
         *lemmas.REGISTERS,
     ):
         theorem = lemmas.proved(entry)
         assert isinstance(theorem, kernel.Theorem)
         assert theorem.assumptions == ()
         kernel.check(theorem)
+
+
+def test_the_digit_phase_lemma_is_false_with_another_exponent() -> None:
+    left, right = lemmas.sides(lemmas.DIGIT_PHASE)
+    for node_id, node in left.nodes.items():
+        if node.phase is not None and node.phase.rule is not None:
+            turns = node.phase.rule.to_sympy_turns() * left.nodes[node_id].inputs[0].dim.to_sympy()
+            left.set_phase(node_id, PhaseVector(node.phase.dim, rule=Phase(turns)))
+    assert decide_equal(left, right).verdict is not EqualityVerdict.EQUAL
+
+
+def test_the_register_phase_is_a_shift_at_integer_factors_only() -> None:
+    size = sp.Symbol("d", integer=True, positive=True)
+    dim = Dim.from_sympy(size)
+    whole = sp.Symbol("s", integer=True, nonnegative=True)
+    for factor, proved in ((3 / size, True), (whole / size, True), (1 / (2 * size), False)):
+        left, right = lemmas._fourier_phase_sides(dim, factor, size)
+        verdict = decide_equal(left, right).verdict
+        assert (verdict is EqualityVerdict.EQUAL) is proved, (factor, verdict)

@@ -592,7 +592,7 @@ def digits_induction(left: Diagram, right: Diagram, index: str, k: str) -> kerne
     against any other side by :data:`~archytaszx.semantics.lemmas.RADIX_PASS`, and wires against
     a side with no chain box through
     :func:`~archytaszx.semantics.lemmas.bound_digits`; each in :func:`_window_induction`."""
-    from archytaszx.semantics.lemmas import PAIR_WIRES, RADIX_PASS, bound_digits
+    from archytaszx.semantics.lemmas import PAIR_WIRES, PAIR_WIRES_LOW, RADIX_PASS, bound_digits
 
     reasons = ["no side is a register or a box of wires"]
     for own, other in ((left, right), (right, left)):
@@ -601,11 +601,11 @@ def digits_induction(left: Diagram, right: Diagram, index: str, k: str) -> kerne
         try:
             if wires is not None and wires[1] == index:
                 if chained:
-                    t = _onto_wires(own, other, index, k, (PAIR_WIRES,))
+                    t = _onto_wires(own, other, index, k, (PAIR_WIRES, PAIR_WIRES_LOW))
                 else:
                     register = bound_digits(wires[0], index)
                     crossed = _window_induction(register, own, index, k, (RADIX_PASS,))
-                    straight = _onto_wires(register, other, index, k, (PAIR_WIRES,))
+                    straight = _onto_wires(register, other, index, k, (PAIR_WIRES, PAIR_WIRES_LOW))
                     t = kernel.trans(kernel.symm(crossed), straight)
             elif chained:
                 t = _window_induction(own, other, index, k, (RADIX_PASS,))
@@ -617,26 +617,119 @@ def digits_induction(left: Diagram, right: Diagram, index: str, k: str) -> kerne
     raise RadixWindowError("; ".join(reasons))
 
 
-def _register_form(d: Diagram) -> kernel.Theorem:
-    """``d = d'`` by the :data:`~archytaszx.semantics.lemmas.REGISTERS` lemmas while one
-    applies, at most ``MAX_ROUNDS`` times, unboxed identities removed after each."""
-    from archytaszx.semantics.lemmas import REGISTERS, LemmaError, rewrite
+def _circuit_parts(d: Diagram, box_id: BangBoxId) -> list[frozenset[NodeId]]:
+    """The scope of a box cut at every wire that lies on no cycle of its wires and of its pair
+    boxes, each part before the parts its wires lead to."""
+    scope = d.bang_boxes[box_id].node_scope
+    edges = [
+        (w.a.node_id, w.b.node_id)
+        if w.a.direction is Direction.OUTPUT
+        else (w.b.node_id, w.a.node_id)
+        for w in d.wires
+        if w.a.node_id in scope and w.b.node_id in scope
+    ]
+    cuttable = len(edges)
+    for box in d.bang_boxes.values():
+        if box.pair_of == box_id:
+            edges += [(p.node_id, q.node_id) for p in box.left_ports for q in box.right_ports]
 
-    t = kernel.refl(d)
+    def reached(start: NodeId, used: list[tuple[NodeId, NodeId]]) -> frozenset[NodeId]:
+        seen, todo = {start}, [start]
+        while todo:
+            at = todo.pop()
+            for a, b in used:
+                for u, v in ((a, b), (b, a)):
+                    if u == at and v not in seen:
+                        seen.add(v)
+                        todo.append(v)
+        return frozenset(seen)
+
+    bridges = [
+        i
+        for i, (a, b) in enumerate(edges[:cuttable])
+        if b not in reached(a, [e for k, e in enumerate(edges) if k != i])
+    ]
+    inner = [e for k, e in enumerate(edges) if k not in bridges]
+    left = {reached(n, inner) for n in sorted(scope)}
+    parts: list[frozenset[NodeId]] = []
+    while left:
+        later = {b for i in bridges for a, b in [edges[i]] if any(a in p for p in left)}
+        first = min((p for p in left if not p & later), key=min)
+        parts.append(first)
+        left.remove(first)
+    return parts
+
+
+def _circuits_split(d: Diagram) -> kernel.Theorem:
+    """``d = d'``: aligned boxes merged, then every box without links split into aligned boxes
+    over its :func:`_circuit_parts` (:func:`~archytaszx.semantics.kernel.align_merge` read
+    backwards)."""
+    t = _align_merges(kernel.refl(d))
+    for box_id, box in sorted(t.rhs.bang_boxes.items()):
+        if box.links or box.pair_of is not None or box.parent is not None or not box.node_scope:
+            continue
+        parts = _circuit_parts(t.rhs, box_id)
+        if len(parts) < 2:
+            continue
+        out = t.rhs.copy()
+        out.set_bang_box_extension(box_id, node_scope=parts[0], groups=())
+        owner = dict.fromkeys(parts[0], box_id)
+        for part in parts[1:]:
+            new = out.add_bang_box(box.multiplicity, node_scope=part, index=box.index, align=box_id)
+            owner |= dict.fromkeys(part, new)
+        for pair_id, pair in sorted(t.rhs.bang_boxes.items()):
+            if pair.pair_of == box_id:
+                (port, *_rest) = pair.left_ports
+                out.set_bang_box_extension(pair_id, pair_of=owner[port.node_id])
+        try:
+            t = kernel.trans(t, kernel.symm(kernel.align_merge(out, t.rhs)))
+        except kernel.KernelError:
+            continue
+    return t
+
+
+def _maps_fused(t: kernel.Theorem) -> kernel.Theorem:
+    """``t`` continued by fusing wired unboxed Z(1 -> 1) spiders while a pair is left."""
+    from archytaszx.semantics.lemmas import _fusion
+
+    while True:
+        d = t.rhs
+        maps = {
+            n
+            for n, node in d.nodes.items()
+            if node.generator_type.name == "Z" and len(node.inputs) == len(node.outputs) == 1
+        }
+        for wire in sorted(d.wires, key=lambda w: w.sort_key()):
+            a, b = wire.a.node_id, wire.b.node_id
+            if a != b and {a, b} <= maps and not _boxed(d, a) and not _boxed(d, b):
+                t = kernel.trans(t, cast("kernel.Theorem", _fusion(d, a, b)[0]))
+                break
+        else:
+            return t
+
+
+def _register_form(d: Diagram) -> kernel.Theorem:
+    """``d = d'`` by the :data:`~archytaszx.semantics.lemmas.REGISTERS` lemmas and
+    :func:`~archytaszx.semantics.lemmas.phase_lemmas` on ``d`` with its circuits split
+    (:func:`_circuits_split`) while one applies, at most ``MAX_ROUNDS`` times, unboxed
+    identities removed and unboxed Z spiders fused after each; reflexivity when none does."""
+    from archytaszx.semantics.lemmas import REGISTERS, LemmaError, phase_lemmas, rewrite
+
+    t = start = _circuits_split(d)
     for _ in range(MAX_ROUNDS):
         nxt: kernel.Theorem | None = None
-        for entry in REGISTERS:
+        for entry in (*REGISTERS, *phase_lemmas(t.rhs)):
             try:
                 step = cast("kernel.Theorem | None", rewrite(t.rhs, entry))
             except (LemmaError, kernel.KernelError, InductionDomainError):
                 continue
             if step is not None:
-                nxt = _wires_joined(kernel.trans(t, step))
+                nxt = _wires_joined(_maps_fused(kernel.trans(t, step)))
                 break
         if nxt is None:
             break
         t = nxt
-    return t
+    return kernel.refl(d) if t is start else t
 
 
 def register_rewrite(left: Diagram, right: Diagram, index: str, k: str) -> kernel.Theorem:

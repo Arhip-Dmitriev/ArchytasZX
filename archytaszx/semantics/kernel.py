@@ -1492,15 +1492,21 @@ def _parameter_move(
 
 
 @_trace.traced("kernel.phase_instance")
-def phase_instance(t: Theorem, symbol: str, value: object) -> Theorem:
+def phase_instance(
+    t: Theorem, symbol: str, value: object, *, normalize: bool = False, expand: bool = True
+) -> Theorem:
     """``t`` with the phase parameter ``symbol`` (no clause on it) replaced by the real
-    ``value`` in both sides (:func:`_parameter_checked`)."""
+    ``value`` in both sides (:func:`_parameter_checked`), phases expanded (when ``expand``) and
+    powers combined when ``normalize``."""
     from archytaszx.semantics.induction import substitute_parameter
 
     expr = _parameter_checked(t.lhs, t.rhs, symbol, value)
     _refuse_on("phase_instance", (t,), frozenset({symbol}))
     try:
-        lhs, rhs = (substitute_parameter(d, symbol, expr, normalize=False) for d in (t.lhs, t.rhs))
+        lhs, rhs = (
+            substitute_parameter(d, symbol, expr, normalize=normalize, expand=expand)
+            for d in (t.lhs, t.rhs)
+        )
     except _INDUCTION_ERRORS as exc:
         raise KernelError(f"phase_instance raised {type(exc).__name__}: {exc}") from exc
     data: dict[str, object] = {"symbol": symbol, "value": expr}
@@ -3170,12 +3176,11 @@ def _lean(
             except (lean_net.NetUnsupported, ScalarUnsupported):
                 pass
         boxed = free_mult_symbols(theorem.lhs) & free_mult_symbols(theorem.rhs)
-        family = (
-            lean_adder.export_family(theorem.lhs, theorem.rhs, theorem.variables, name)
-            or lean_family.export_family(theorem.lhs, theorem.rhs, theorem.variables, name)
-            if set(theorem.variables) <= boxed
-            else None
-        )
+        counts = tuple(v for v in theorem.variables if v in boxed)
+        family = None
+        if counts == tuple(theorem.variables):
+            family = lean_adder.export_family(theorem.lhs, theorem.rhs, counts, name)
+        family = family or lean_family.export_family(theorem.lhs, theorem.rhs, counts, name)
         if family is not None:
             return family
         values = (

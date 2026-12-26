@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from functools import partial
 from itertools import pairwise
 from typing import TYPE_CHECKING, cast
 
@@ -45,8 +46,9 @@ from archytaszx.diagram.generators import (
     FOURIER_BOX,
     X_SPIDER,
     Z_SPIDER,
+    GeneratorType,
 )
-from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
 
 if TYPE_CHECKING:
     from archytaszx.semantics.induction import CutRegion
@@ -700,6 +702,26 @@ PAIR_WIRES = Lemma(
 )
 
 
+def _low_first(value: sp.Expr) -> tuple[Diagram, Diagram]:
+    """The sides of :data:`PAIR_WIRES` with the low wire first."""
+    left, right = _pair_wires_sides(value)
+    for side in (left, right):
+        side.set_boundary_inputs(side.boundary_inputs[::-1])
+        side.set_boundary_outputs(side.boundary_outputs[::-1])
+    return left, right
+
+
+PAIR_WIRES_LOW = Lemma(
+    name="pair_wires_low",
+    symbol="t",
+    statement="B(s, t) then S(s, t) is the identity on both wires, the low wire written first",
+    build=_low_first,
+    prove=_contracted,
+    values=lambda diagram: _binder_values(diagram, (DIM_SPLITTER,)),
+    proves_instances=True,
+)
+
+
 def _radix_values(diagram: Diagram) -> list[sp.Expr]:
     """The symbolic multiplicities ``m`` of the chain boxes of ``diagram`` holding a leg of
     dimension ``d^e`` (``d`` the dimension symbol), in box order."""
@@ -1196,6 +1218,23 @@ inputs s.in0
 outputs b.out0
 """
 
+_TOP_SPLIT_BIND_LEFT = """
+dim d
+count p
+s = S(d^j, d)
+e = Z(1 -> 0, literal 1)
+h = Z(0 -> 1, literal 1)
+b = B(d^j, d)
+wire s.out0 -- e.in0, h.out0 -- b.in0, s.out1 -- b.in1
+repeat p as U index j: s
+chain U: s.in0 -> s.out0
+repeat p as V index j: b
+chain V: b.out0 -> b.in0
+align V with U
+inputs s.in0
+outputs b.out0
+"""
+
 _LOW_SPLIT_BIND_RIGHT = """
 dim d
 count p
@@ -1260,6 +1299,17 @@ LOW_SPLIT_BIND = Lemma(
     values=_radix_values,
 )
 
+TOP_SPLIT_BIND = Lemma(
+    name="top_split_bind",
+    symbol="p",
+    statement=(
+        "a d^p register split by an S(d^j, d) chain, top digit first, and bound back by an "
+        "aligned B(d^j, d) chain is the identity"
+    ),
+    build=lambda p: _dsl_sides(_TOP_SPLIT_BIND_LEFT, _LOW_SPLIT_BIND_RIGHT, p),
+    values=_radix_values,
+)
+
 
 def _fourier_values(diagram: Diagram) -> list[sp.Expr]:
     """The dimensions of the F boxes of ``diagram`` followed by three more."""
@@ -1296,10 +1346,206 @@ FOUR_FOURIER = Lemma(
     proves_instances=True,
 )
 
+_DIGIT_PHASE_LEFT = """
+dim d
+count p
+s = S(d, d^j)
+e = Z(1 -> 0, literal 1)
+w = Z(1 -> 1, d) phase{k: c*d^j*k}
+wire s.out1 -- e.in0, s.out0 -- w.in0
+repeat p as U index j: s
+chain U: s.in0 -> s.out1
+repeat p as W index j: w
+align W with U
+inputs s.in0
+outputs w.out0
+"""
+
+_DIGIT_PHASE_RIGHT = """
+dim d
+count p
+z = Z(1 -> 1, d^p) phase{k: c*k}
+s = S(d, d^j)
+e = Z(1 -> 0, literal 1)
+wire z.out0 -- s.in0, s.out1 -- e.in0
+repeat p as U index j: s
+chain U: s.in0 -> s.out1
+inputs z.in0
+outputs s.out0
+"""
+
+DIGIT_PHASE = Lemma(
+    name="digit_phase",
+    symbol="p",
+    statement=(
+        "the phases c d^j k_j on the digits of an S(d, d^j) chain over p copies, low digit first, "
+        "are the phase c k on its d^p register, for every real c"
+    ),
+    build=lambda p: _dsl_sides(_DIGIT_PHASE_LEFT, _DIGIT_PHASE_RIGHT, p),
+    values=_radix_values,
+)
+
+
+def _unary_turns(node: Node) -> sp.Expr | None:
+    """The turns of a Z(1 -> 1)'s phase rule, or None."""
+    if node.generator_type is not Z_SPIDER or len(node.inputs) != 1 or len(node.outputs) != 1:
+        return None
+    rule = None if node.phase is None else getattr(node.phase, "rule", None)
+    return None if rule is None else sp.powsimp(rule.to_sympy_turns())
+
+
+def _factored_sides(factor: sp.Expr, expand: bool, p: sp.Expr) -> tuple[Diagram, Diagram]:
+    """Both sides of :data:`DIGIT_PHASE` at ``p`` with ``factor`` for ``c``."""
+    from archytaszx.semantics.induction import substitute_parameter
+
+    left, right = DIGIT_PHASE.build(p)
+    return (
+        substitute_parameter(left, "c", factor, expand=expand),
+        substitute_parameter(right, "c", factor, expand=expand),
+    )
+
+
+def _digit_phases(diagram: Diagram) -> Iterator[Lemma]:
+    """:data:`DIGIT_PHASE` at the factor ``c`` of each boxed phase rule ``c d^j k`` turns, the
+    factor expanded, then as written."""
+    from archytaszx.semantics import kernel
+
+    for box in diagram.bang_boxes.values():
+        if len(box.node_scope) != 1 or box.links or box.index is None:
+            continue
+        node = diagram.nodes[next(iter(box.node_scope))]
+        turns = _unary_turns(node)
+        if turns is None:
+            continue
+        at = next((s for s in turns.free_symbols if s.name == box.index), None)
+        if at is None:
+            continue
+        written = sp.powsimp(turns / (node.inputs[0].dim.to_sympy() ** at * INDEX))
+        for factor, expand in ((sp.expand(written), True), (written, False)):
+            if factor.free_symbols & {at, INDEX}:
+                continue
+
+            def prove(
+                _left: Diagram,
+                _right: Diagram,
+                _symbol: str,
+                factor: sp.Expr = factor,
+                expand: bool = expand,
+            ) -> object:
+                theorem = cast("Theorem", proved(DIGIT_PHASE))
+                return kernel.phase_instance(theorem, "c", factor, normalize=True, expand=expand)
+
+            yield Lemma(
+                name=f"digit_phase, c = {factor}" + ("" if expand else " as written"),
+                symbol="p",
+                statement=DIGIT_PHASE.statement,
+                build=partial(_factored_sides, factor, expand),
+                prove=prove,
+                values=_radix_values,
+            )
+
+
+def _fourier_phase_sides(dim: Dim, factor: sp.Expr, _value: sp.Expr) -> tuple[Diagram, Diagram]:
+    """Left: F, Z(1 -> 1) with the phase ``factor k``, three F over ``dim``. Right: X(1 -> 1)
+    with the phase ``- factor k``."""
+    left, right = Diagram(), Diagram()
+
+    def spider(d: Diagram, kind: GeneratorType, sign: int) -> NodeId:
+        return d.add_node(
+            kind,
+            [dim],
+            [dim],
+            phase=PhaseVector(dim, rule=Phase(sp.powsimp(sp.expand(sign * factor * INDEX)))),
+        )
+
+    row = [left.add_node(FOURIER_BOX, [dim], [dim]), spider(left, Z_SPIDER, 1)]
+    row += [left.add_node(FOURIER_BOX, [dim], [dim]) for _ in range(3)]
+    for a, b in pairwise(row):
+        left.add_wire(_out(a), _in(b))
+    left.set_boundary_inputs([_in(row[0])])
+    left.set_boundary_outputs([_out(row[-1])])
+    x = spider(right, X_SPIDER, -1)
+    right.set_boundary_inputs([_in(x)])
+    right.set_boundary_outputs([_out(x)])
+    return left, right
+
+
+def _fourier_phases(diagram: Diagram) -> Iterator[Lemma]:
+    """For each unboxed Z(1 -> 1) with a phase ``c k`` between F boxes: F, the phase and three F
+    over ``D`` are the X spider with the phase ``-c k``, by contraction (``c D`` an integer)."""
+    boxed = {n for box in diagram.bang_boxes.values() for n in box.node_scope}
+    partners = _partners(diagram)
+    for node_id, node in sorted(diagram.nodes.items()):
+        turns = None if node_id in boxed else _unary_turns(node)
+        ends = (partners.get(_in(node_id)), partners.get(_out(node_id)))
+        if turns is None or any(
+            e is None or diagram.nodes[e.node_id].generator_type is not FOURIER_BOX for e in ends
+        ):
+            continue
+        factor, dim = sp.expand(turns / INDEX), node.inputs[0].dim
+        if INDEX in factor.free_symbols:
+            continue
+        yield Lemma(
+            name=f"fourier_phase over {dim}, c = {factor}",
+            symbol="d",
+            statement="F, the phase c k and three F over D are an X spider with the phase -c k",
+            build=partial(_fourier_phase_sides, dim, factor),
+            prove=_contracted,
+            values=lambda _diagram: [Dim.symbol("d").to_sympy()],
+            proves_instances=True,
+        )
+
+
+def _spider_sides(
+    kind: GeneratorType, dim: Dim, turns: sp.Expr, expanded: sp.Expr, _value: sp.Expr
+) -> tuple[Diagram, Diagram]:
+    """One spider with one input, one output and the phase ``turns``; the same with
+    ``expanded``."""
+    out: list[Diagram] = []
+    for rule in (turns, expanded):
+        d = Diagram()
+        x = d.add_node(kind, [dim], [dim], phase=PhaseVector(dim, rule=Phase(rule)))
+        d.set_boundary_inputs([_in(x)])
+        d.set_boundary_outputs([_out(x)])
+        out.append(d)
+    return out[0], out[1]
+
+
+def _expanded_phases(diagram: Diagram) -> Iterator[Lemma]:
+    """For each unboxed Z or X with one input, one output and a phase rule that is not expanded:
+    the spider with the rule expanded, by contraction."""
+    boxed = {n for box in diagram.bang_boxes.values() for n in box.node_scope}
+    for node_id, node in sorted(diagram.nodes.items()):
+        rule = None if node.phase is None else getattr(node.phase, "rule", None)
+        if node_id in boxed or rule is None or len(node.inputs) != 1 or len(node.outputs) != 1:
+            continue
+        if node.generator_type not in (Z_SPIDER, X_SPIDER):
+            continue
+        dim, turns = node.inputs[0].dim, rule.to_sympy_turns()
+        expanded = sp.powsimp(sp.expand(turns))
+        if Phase(expanded) == rule:
+            continue
+        yield Lemma(
+            name=f"expanded phase {turns} of {node.generator_type.name} over {dim}",
+            symbol="d",
+            statement="a spider with its phase expanded",
+            build=partial(_spider_sides, node.generator_type, dim, turns, expanded),
+            prove=_contracted,
+            values=lambda _diagram: [Dim.symbol("d").to_sympy()],
+            proves_instances=True,
+        )
+
+
+def phase_lemmas(diagram: Diagram) -> tuple[Lemma, ...]:
+    """The expanded phase, digit phase and Fourier phase lemmas at the phases of ``diagram``."""
+    return (*_expanded_phases(diagram), *_digit_phases(diagram), *_fourier_phases(diagram))
+
+
 REGISTERS: tuple[Lemma, ...] = (
     QFT_FOURIER,
     INVERSE_QFT_FOURIER,
     LOW_SPLIT_BIND,
+    TOP_SPLIT_BIND,
     FOUR_FOURIER,
 )
 

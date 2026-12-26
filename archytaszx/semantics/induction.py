@@ -2515,10 +2515,14 @@ def _phase_symbols(diagram: Diagram) -> frozenset[str]:
     return frozenset(phases - others - index_symbols(diagram))
 
 
-def _mapped_phase(phase: PhaseVector, name: str, value: sp.Expr) -> PhaseVector:
-    """``phase`` with ``name`` replaced by ``value``, each turns expression expanded and its
-    powers combined."""
-    return _phase_map(phase.substitute({name: value}), lambda e: powsimp(sp.expand(e)))
+def _mapped_phase(
+    phase: PhaseVector, name: str, value: sp.Expr, expand: bool = True
+) -> PhaseVector:
+    """``phase`` with ``name`` replaced by ``value``, each turns expression expanded (unless not
+    ``expand``) and its powers combined."""
+    return _phase_map(
+        phase.substitute({name: value}), lambda e: powsimp(sp.expand(e) if expand else e)
+    )
 
 
 def _phase_map(moved: PhaseVector, f: Callable[[sp.Expr], sp.Expr]) -> PhaseVector:
@@ -2545,17 +2549,17 @@ def parameter_symbol(name: str) -> sp.Symbol:
 
 
 def substitute_parameter(
-    diagram: Diagram, name: str, value: sp.Expr, *, normalize: bool = True
+    diagram: Diagram, name: str, value: sp.Expr, *, normalize: bool = True, expand: bool = True
 ) -> Diagram:
     """``diagram`` with the phase parameter ``name`` replaced by ``value`` in every node phase,
-    expanded and powers combined when ``normalize``."""
+    expanded (when ``expand``) and powers combined when ``normalize``."""
     if name not in _phase_symbols(diagram) and name in _all_free_symbols(diagram):
         raise InductionDomainError(f"{name!r} is read outside node phases")
     working = diagram.copy()
     for node_id, node in sorted(diagram.nodes.items()):
         if node.phase is not None and name in node.phase.free_symbols:
             phase = (
-                _mapped_phase(node.phase, name, value)
+                _mapped_phase(node.phase, name, value, expand)
                 if normalize
                 else node.phase.substitute({name: value})
             )
