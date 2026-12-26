@@ -597,7 +597,7 @@ class _Reader:
         for k in sorted(named):
             wanted = sp.Integer(0) if pv is None else pv.get(k).to_sympy_turns()
             self.equal(real.value(t, sp.Integer(k)), wanted, "phase")
-        k = sp.Symbol("k", positive=True)
+        k = PHASE_K
         wanted = sp.Integer(0)
         if pv is not None and pv.rule is not None:
             wanted = pv.rule.to_sympy_turns().xreplace({INDEX: k})
@@ -616,20 +616,31 @@ class _Reader:
             wanted = pv.weight(i).to_sympy() * turned(pv.get(i).to_sympy_turns())
             self.equal(real.value(t, sp.Integer(i)), wanted, "weight")
         if fixed is None:
-            k = sp.Symbol("k", positive=True)
+            k = PHASE_K
             weight = sp.Integer(1) if pv.weight_rule is None else pv.weight_rule.to_sympy()
             phase = sp.Integer(0) if pv.rule is None else pv.rule.to_sympy_turns()
             wanted = (weight * turned(phase)).xreplace({INDEX: k})
             self.equal(real.value(t, k), wanted, "weight")
 
     def equal(self, a: sp.Expr, b: sp.Expr, what: str) -> None:
-        plain = {s: sp.Symbol(str(s.name), positive=True) for s in b.free_symbols}
-        if sp.simplify(sp.expand(a - b.xreplace(plain))) != 0:
+        """``a`` and ``b`` are equal; an inverse of a number that may be 0 is compared as a term."""
+        plain = {s: s if s == PHASE_K else self.symbol(str(s.name)) for s in b.free_symbols}
+        if sp.simplify(sp.expand(a - _inverses(b.xreplace(plain)))) != 0:
             self.fail(what)
+
+    def symbol(self, name: str) -> sp.Symbol:
+        """A dimension is at least 1; a count, an index or a reading is whole and at least 0; any
+        other parameter is real."""
+        f = self.f
+        if name in f.dims:
+            return sp.Symbol(name, integer=True, positive=True)
+        if name in f.counts or name in f.indices or name in dict(f.readings):
+            return sp.Symbol(name, integer=True, nonnegative=True)
+        return sp.Symbol(name, real=True)
 
     def factor(self, text: str | None) -> None:
         """``text`` is the scalar of the diagram, no text the scalar 1."""
-        found = sp.Integer(1) if text is None else _Real(self, None).value(_parsed(text))
+        found = sp.Integer(1) if text is None else _Real(self, None).value(_product(text))
         self.equal(found, self.scalar, "scalar")
 
     def check(self) -> None:
@@ -645,6 +656,39 @@ def _numbers(t: Any) -> set[int]:
     if t[:2] == ("=", ("name", "k")) and t[2][0] == "num":
         return {t[2][1]}
     return set().union(*map(_numbers, t)) if t else set()
+
+
+PHASE_K = sp.Symbol("phase index", integer=True, positive=True)
+"""An index above 0 that the file does not name."""
+
+INVERSE = sp.Function("inverse")
+"""The inverse of a number that may be 0."""
+
+
+def _inverse(x: sp.Expr) -> sp.Expr:
+    """``1 / x``, factor by factor."""
+    out = sp.Integer(1)
+    for part in sp.Mul.make_args(sp.factor(x)):
+        base, power = part.as_base_exp()
+        out *= 1 / part if part.is_nonzero else INVERSE(base) ** power
+    return out
+
+
+def _inverses(x: sp.Expr) -> sp.Expr:
+    """``x`` with :func:`_inverse` at its negative powers."""
+    return x.replace(
+        lambda e: e.is_Pow and e.exp.is_Integer and e.exp < 0,
+        lambda e: _inverse(e.base) ** (-e.exp),
+    )
+
+
+def _product(text: str) -> Tree:
+    """``text`` as it stands before a ``*``."""
+    head, *parts = _parsed(f"{text} * 1")
+    if head != "*" or parts[1] != ("num", 1):
+        raise ReadBackError("the scalar of the main theorem")
+    given: Tree = parts[0]
+    return given
 
 
 CONSTANTS = {"Complex.I": sp.I, "Real.pi": sp.pi}
@@ -669,7 +713,7 @@ class _Real:
             if rest[0] in CONSTANTS:
                 return CONSTANTS[rest[0]]
             if rest[0] in self.reader.named:
-                return sp.Symbol(self.reader.named[rest[0]], positive=True)
+                return self.reader.symbol(self.reader.named[rest[0]])
             return self.reading(t)
         if head == "cast":
             if rest[1] not in ("ℕ", "ℝ", "ℂ"):
@@ -686,7 +730,7 @@ class _Real:
         if head == "neg":
             return -parts[0]
         if head == "inv":
-            return 1 / parts[0]
+            return _inverse(parts[0])
         if head == "ex":
             return sp.exp(2 * sp.pi * sp.I * parts[0])
         if head == "om":
@@ -697,7 +741,11 @@ class _Real:
             return sp.sqrt(parts[0]) if head == "Real.sqrt" else sp.exp(parts[0])
         if head in ("+", "-", "*", "/", "^"):
             a, b = parts
-            return {"+": a + b, "-": a - b, "*": a * b, "^": a**b}[head] if head != "/" else a / b
+            return (
+                {"+": a + b, "-": a - b, "*": a * b, "^": a**b}[head]
+                if head != "/"
+                else a * _inverse(b)
+            )
         raise ReadBackError(f"the expression {head!r} in the Lean file")
 
     def reading(self, t: Tree) -> sp.Expr:
@@ -715,7 +763,7 @@ class _Real:
                 or not satisfiable(self.reader.assumed, given, c, negated(equal(v, reading)))
                 for c, v in ways
             ):
-                return sp.Symbol(name, positive=True)
+                return self.reader.symbol(name)
         raise ReadBackError("a number in a phase of the Lean file that the diagram does not read")
 
 
