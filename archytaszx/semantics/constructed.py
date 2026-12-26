@@ -14,10 +14,11 @@
 """Refutation of an undecided pair at a size read from its terms.
 
 :func:`sizes` gives at most :data:`MAX_SIZES` points: a count solves a congruence ``[a n + b = 0
-mod m]`` of the terms, a dimension is the least value at which no phase constant of the terms is
-a whole turn. The terms are the difference of the two symbolic contractions, else both
-contractions, else the phases of the diagrams. :func:`refuted` returns the UNEQUAL decision of the
-first point with an exact Lean refutation, else None.
+mod m]`` of the terms, or is the first at which a polynomial factor of a scalar changes; a
+dimension is the least value at which no phase constant of the terms is a whole turn. The terms
+are the difference of the two symbolic contractions, else both contractions, else the phases of
+the diagrams. :func:`refuted` returns the UNEQUAL decision of the first point with an exact Lean
+refutation, else None.
 """
 
 from __future__ import annotations
@@ -134,6 +135,31 @@ def _solved_counts(
     return out
 
 
+def _changed_counts(
+    diagrams: Sequence[Diagram], counts: frozenset[str], least: Mapping[str, int]
+) -> list[dict[str, int]]:
+    """Per factor of the scalars of ``diagrams`` that is a polynomial in one count, the least
+    value of the count at which it is not its first value."""
+    out: list[dict[str, int]] = []
+    for diagram in diagrams:
+        for factor in sp.Mul.make_args(sp.factor_terms(diagram.scalar.to_sympy())):
+            base = factor.as_base_exp()[0]
+            if len(base.free_symbols) != 1:
+                continue
+            (symbol,) = base.free_symbols
+            name = str(symbol.name)
+            if name not in counts or not base.is_polynomial(symbol):
+                continue
+            low = least.get(name, 0)
+            first = base.xreplace({symbol: sp.Integer(low)})
+            for value in range(low + 1, low + int(sp.degree(base, symbol)) + 1):
+                if sp.expand(base.xreplace({symbol: sp.Integer(value)}) - first) != 0:
+                    if {name: value} not in out:
+                        out.append({name: value})
+                    break
+    return out
+
+
 def _diagram_turns(diagram: Diagram) -> list[sp.Expr]:
     """The phases of ``diagram``'s nodes in turns: the entries and the rule of each."""
     out: list[sp.Expr] = []
@@ -196,6 +222,10 @@ def sizes(
     solved = _solved_counts(
         [difference] if difference is not None else entries, counts, {k: 0 for k in counts}
     )
+    if difference is None:
+        for extra in _changed_counts((left, right), counts, {k: 0 for k in counts}):
+            if extra not in solved:
+                solved.append(extra)
     least: dict[str, Any] = {k: low.get(k, 1) for k in names if k in base}
     points: list[dict[str, Any]] = []
     for extra in solved:

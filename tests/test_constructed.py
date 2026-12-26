@@ -87,3 +87,10 @@ def test_the_values_of_a_repeated_wire_are_listed_per_copy() -> None:
     refuter.hint = values
     bnd = refuter.a.net.bnd
     assert refuter.hinted(bnd) == [tuple(refuter.sigma[x] for x in bnd)]
+
+
+def test_a_scalar_that_first_changes_at_count_four_gives_that_size() -> None:
+    body = "count n\nrepeat n: Z(0 -> 1, literal 2)\n"
+    left = parse_dsl(body + "scalar 1 + n*(n - 1)*(n - 2)*(n - 3)")
+    assert constructed.sizes(left, parse_dsl(body), None, []) == ({"n": 4},)
+    assert constructed.sizes(parse_dsl(body), parse_dsl(body), None, []) == ()
