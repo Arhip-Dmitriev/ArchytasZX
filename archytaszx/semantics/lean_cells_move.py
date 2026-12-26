@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -38,7 +39,16 @@ from archytaszx.semantics.lean_cells import (
     uncut,
 )
 from archytaszx.semantics.lean_chainfam import LPort, _lnat
-from archytaszx.semantics.lean_meet import _BINDER, _bent, _diagram, _faces, _head, _Pieces, _PNet
+from archytaszx.semantics.lean_meet import (
+    _BINDER,
+    _bent,
+    _diagram,
+    _faces,
+    _head,
+    _Piece,
+    _Pieces,
+    _PNet,
+)
 
 FULL = 2
 """The most links that get different gates."""
@@ -50,14 +60,18 @@ Word = tuple[PhaseVector | None, ...]
 """Gates on a link from its input on: a phase of a Z node, or F at None."""
 
 
-def _gates(words: Sequence[Word], merge: bool) -> Open:
-    """The gates on each link, a phaseless Z(1 -> 1) for no gate, after a Z on all for ``merge``."""
+def _gates(words: Sequence[Word], merge: int) -> Open:
+    """The gates on each link, a phaseless Z(1 -> 1) for no gate, after a Z from ``merge`` links
+    to all when that is not 0."""
     if merge:
-        n = len(words)
         z = Open(
-            [(0, "Z", n, n)], {}, [], *([(0, out, i) for i in range(n)] for out in (True, False))
+            [(0, "Z", len(words), merge)],
+            {},
+            [],
+            [(0, True, i) for i in range(len(words))],
+            [(0, False, i) for i in range(merge)],
         )
-        gated = _gates(words, False)
+        gated = _gates(words, 0)
         return _seq(1, z, gated)
     phases: dict[int, PhaseVector] = {}
     out = Open([], phases, [], [], [])
@@ -106,7 +120,19 @@ def _seq(k: int, first: Open, second: Open) -> Open:
     )
 
 
-def _back(a: _Fam, words: Sequence[Word], merge: bool, start: int) -> Open:
+def _tie(d: Open, p: int) -> Open:
+    """Lean's ``tie``: the first slot and the one after ``p`` more as outputs, those as inputs."""
+    slots = [*d.outs, *d.ins]
+    return replace(d, outs=[*slots[:1], *slots[1 + p :]], ins=slots[1 : 1 + p])
+
+
+def _joint(outs: int) -> Open:
+    """Lean's ``T21`` or ``T22``: a phaseless Z on two inputs."""
+    slots = ([(0, out, i) for i in range(n)] for out, n in ((True, outs), (False, 2)))
+    return Open([(0, "Z", outs, 2)], {}, [], *slots)
+
+
+def _back(a: _Fam, words: Sequence[Word], merge: int, start: int) -> Open:
     """The part of ``a`` outside its boxes after the adjoint of ``_gates`` on the link starts."""
     starts, last = a.ends(False)
     rest = a.opened(False, starts, [*a.own(False), *last])
@@ -121,27 +147,32 @@ def _back(a: _Fam, words: Sequence[Word], merge: bool, start: int) -> Open:
             start += 1
         outs.append(at)
     if merge:
-        nodes.append((start, "Z", len(outs), len(outs)))
+        nodes.append((start, "Z", merge, len(outs)))
         wires += [(at, (start, False, i)) for i, at in enumerate(outs)]
-        outs = [(start, True, i) for i in range(len(outs))]
+        outs = [(start, True, i) for i in range(merge)]
     return Open(nodes, phases, wires, outs, rest.ins)
 
 
-def _choices(a: _Fam, b: _Fam) -> Iterator[tuple[tuple[Word, ...], bool]]:
-    """The gates tried on the links and whether a Z joins the links before them: powers of F, on a
-    single link also a phase of the diagrams or its negative before or after them."""
+def _choices(a: _Fam, b: _Fam) -> Iterator[tuple[tuple[Word, ...], int]]:
+    """The gates tried on the links of ``a`` and the links of ``b`` a Z joins before them, 0 for
+    none: powers of F, on a single link also a phase of the diagrams or its negative before or
+    after them. Links in different numbers are always joined."""
     links = len(a.links)
     powers: list[Word] = [(None,) * t for t in range(4)]
     if links > FULL:
-        yield from (((powers[t],) * links, False) for t in (1, 3, 2))
+        joined = 0 if links == len(b.links) else len(b.links)
+        yield from (((powers[t],) * links, joined) for t in ((0, 1, 3, 2) if joined else (1, 3, 2)))
         return
     ranked = sorted(
         itertools.product(powers, repeat=links),
         key=lambda t: (sum(map(bool, t)), [*map(len, t)]),
     )
-    yield from ((t, False) for t in ranked[1:])
+    if links != len(b.links):
+        yield from ((t, len(b.links)) for t in ranked)
+        return
+    yield from ((t, 0) for t in ranked[1:])
     if links > 1:
-        yield from ((t, True) for t in ranked)
+        yield from ((t, links) for t in ranked)
         return
     seen: list[PhaseVector] = []
     for side in (a, b):
@@ -152,8 +183,8 @@ def _choices(a: _Fam, b: _Fam) -> Iterator[tuple[tuple[Word, ...], bool]]:
                     if y not in seen:
                         seen.append(y)
     for q in seen[:PHASES]:
-        yield from ((((*p, q),), False) for p in powers)
-        yield from ((((q, *p),), False) for p in powers[1:])
+        yield from ((((*p, q),), 0) for p in powers)
+        yield from ((((q, *p),), 0) for p in powers[1:])
 
 
 def _agree(dim: Dim, a: _PNet, sa: sp.Expr, b: _PNet, sb: sp.Expr) -> bool:
@@ -167,7 +198,7 @@ def _agree(dim: Dim, a: _PNet, sa: sp.Expr, b: _PNet, sb: sp.Expr) -> bool:
 
 def export_moved(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> str:
     """The export of two families whose cells are equal up to gates on the links."""
-    if not a.links:
+    if not a.links or not b.links:
         raise PathSumUnsupported("no links to move a diagram on")
     own = len(a.own(False))
     if own != len(b.own(False)) or len(a.own(True)) != len(b.own(True)):
@@ -193,15 +224,30 @@ def export_moved(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> 
             )
             if not _agree(dim, pairs[0][0], a.r, pairs[0][1], b.r):
                 continue
-            for free in (True, False):
+            ways: list[tuple[tuple[_PNet, _PNet], ...]] = [pairs]
+            if len(b.links) == 1:
+                one = _tie(cell_b, len(b.own(True)))
+                ways.append(
+                    (
+                        *pairs[:2],
+                        (
+                            _seq(2 * k, _tie(_seq(k, x, turned), own), _joint(1)).net(),
+                            _seq(k, _tie(rest_b, own), _joint(1)).net(),
+                        ),
+                        (one.net(), _seq(k, one, _joint(2)).net()),
+                    )
+                )
+            scalars = ((a.r, b.r), (sp.S.One, sp.S.One), (a.a, b.a), (sp.S.One, sp.S.One))
+            for way, free in itertools.product(ways, (True, False)):
                 pieces = _Pieces(dim, free)
                 try:
-                    cell = pieces.add("PC", pairs[0][0], a.r, pairs[0][1], b.r)
-                    split = pieces.add("PQ", pairs[1][0], sp.S.One, pairs[1][1], sp.S.One)
-                    join = pieces.add("PR", pairs[2][0], a.a, pairs[2][1], b.a)
+                    proved = [
+                        pieces.add(tag, m, u, n, v)
+                        for tag, (m, n), (u, v) in zip(("PC", "PQ", "PR", "PK"), way, scalars)
+                    ]
                 except PathSumUnsupported:
                     continue
-                return _written(a, b, x, q, k, pieces, (cell, split, join), pairs, nv, times, name)
+                return _written(a, b, x, q, k, pieces, proved, way, nv, times, name)
     raise PathSumUnsupported("no gates on the links pass through the copies")
 
 
@@ -212,8 +258,8 @@ def _written(
     q: Open,
     k: int,
     pieces: _Pieces,
-    proved: tuple,  # type: ignore[type-arg]
-    pairs: tuple,  # type: ignore[type-arg]
+    proved: Sequence[_Piece],
+    pairs: Sequence[tuple[_PNet, _PNet]],
     nv: str,
     times: str,
     name: str,
@@ -228,6 +274,14 @@ def _written(
         "the boxes is `MQ` and then `MX`, `PR` that the part of `FB` outside is `MX` and then",
         "`MQ`, all by the normaliser; `move_diagrams` moves `MX` through the copies one by one.",
     ]
+    tied = len(pairs) == 4
+    if tied:
+        notes[-2:] = [
+            "the boxes is `MQ` and then `MX`, `PR` that the part of `FB` outside is `MX` and then",
+            "`MQ` where the link of `FB` starts and ends at one value, `PK` that the link keeps",
+            "its value through a copy, all by the normaliser; `move_diagrams_tied` moves `MX`",
+            "through the copies one by one.",
+        ]
     lines, bind, env, _ = _head("Boxes equal up to a diagram on the links", notes, pieces)
     hyp = "".join(f" {m[1]}" for m in _BINDER.finditer(bind))
     dk = "(by decide +kernel)"
@@ -251,7 +305,17 @@ def _written(
         (f"(FA.restI 0).toNet {ks[1]}", f"(seq {k} MQ MX).toNet {ks[1]}"),
         (f"(seq {k} MX (FamDiagram.turn MQ {own})).toNet {ks[2]}", f"(FB.restI 0).toNet {ks[2]}"),
     ]
-    for tag, piece, goal in zip(("cell", "split", "join"), proved, goals, strict=True):
+    if tied:
+        kept = f"(FamDiagram.tie (FB.cellI 0 0) {len(b.own(True))})"
+        whole = f"(seq {k} MX (FamDiagram.turn MQ {own}))"
+        goals[2:] = [
+            (
+                f"(seq {2 * k} (FamDiagram.tie {whole} {own}) FamDiagram.T21).toNet {ks[2]}",
+                f"(seq {k} (FamDiagram.tie (FB.restI 0) {own}) FamDiagram.T21).toNet {ks[2]}",
+            ),
+            (f"{kept}.toNet {ks[3]}", f"(seq {k} {kept} FamDiagram.T22).toNet {ks[3]}"),
+        ]
+    for tag, piece, goal in zip(("cell", "split", "join", "keep"), proved, goals):
         lines += [
             (
                 f"theorem {tag}{bind} :\n    Equal {env} {piece.left} ({goal[0]})\n"
@@ -259,25 +323,30 @@ def _written(
             ),
             piece.moved(goal, env),
         ]
-    cell, _, join = proved
-    ds = _lnat([0] * len(a.links))
+    cell, _, join = proved[:3]
+    da = _lnat([0] * len(a.links))
+    if tied:
+        proof = [
+            f"  FamDiagram.move_diagrams_tied (da := {da})",
+            f"    {' '.join([dk] * 8)}",
+            f"    (k' := {2 * k}) {dk} (fun _ => rfl) (fun _ _ => rfl) {' '.join([dk] * 4)}",
+            *["    (by unfold Diagram.portsOK; decide +kernel)"] * 8,
+            f"    (cell{hyp}) (split{hyp}) (join{hyp}) (keep{hyp}) {times}",
+        ]
+    else:
+        proof = [
+            f"  FamDiagram.move_diagrams (da := {da}) (db := {_lnat([0] * len(b.links))})",
+            f"    {' '.join([dk] * 9)}",
+            f"    (fun _ _ => rfl) {' '.join([dk] * 3)}",
+            *["    (by unfold Diagram.portsOK; decide +kernel)"] * 6,
+            f"    (cell{hyp}) (split{hyp}) (join{hyp}) {times}",
+        ]
     lines += [
         "/-- The two sides equal at every index. -/",
         f"theorem {name}{bind} ({nv} : ℕ) :",
         f"    DEqual {env} ({join.left} * ({cell.left}) ^ {times}) {expansion('A', a, times)}",
         f"      ({join.right} * ({cell.right}) ^ {times}) {expansion('B', b, times)} :=",
-        *uncut(
-            a,
-            b,
-            times,
-            [
-                f"  FamDiagram.move_diagrams (da := {ds}) (db := {ds})",
-                f"    {' '.join([dk] * 9)}",
-                f"    (fun _ _ => rfl) {' '.join([dk] * 3)}",
-                *["    (by unfold Diagram.portsOK; decide +kernel)"] * 6,
-                f"    (cell{hyp}) (split{hyp}) (join{hyp}) {times}",
-            ],
-        ),
+        *uncut(a, b, times, proof),
         "",
         "end ArchytasZX.Export",
         "",

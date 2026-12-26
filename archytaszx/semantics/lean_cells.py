@@ -209,7 +209,7 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
     if p != 1 and simplify(ratio - 1) != 0:
         raise PathSumUnsupported("a growing scalar with several copies per step")
     boxed = {int(x) for box in boxes for x in box.node_scope}
-    if not links and any((a[0] in boxed) != (b[0] in boxed) for a, b in wires):
+    if any((a[0] in boxed) != (b[0] in boxed) for a, b in wires):
         if len(boxes) != 1 or boxes[0].index is not None:
             raise PathSumUnsupported("wires into several boxes, or into one with an index")
         wires = [(b, a) if a[0] in boxed and b[0] not in boxed else (a, b) for a, b in wires]
@@ -233,7 +233,8 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
 
 
 def _cut(d: _Fam, back: bool) -> _Fam:
-    """Lean's ``Diagram.cut``: each wire into the box on a chain of spiders."""
+    """Lean's ``Diagram.cut``: each wire into the box on a chain of spiders, those links before
+    the links ``d`` has (``Diagram.cutL``)."""
     boxed = set(d.boxes[0])
     rows = {n[0]: n for n in d.nodes}
     knots: list[Row] = []
@@ -261,7 +262,7 @@ def _cut(d: _Fam, back: bool) -> _Fam:
         nodes=[*d.nodes, *knots, *caps],
         wires=wires,
         boxes=[[*d.boxes[0], *(x for x, *_ in knots)]],
-        links=links,
+        links=[*links, *d.links],
         whole=d,
         back=back,
     )
@@ -284,9 +285,11 @@ def orders(a: _Fam, b: _Fam) -> Iterator[None]:
 
 def expansion(tag: str, s: _Fam, times: str) -> str:
     """A side at every count in the claim."""
-    return (
-        f"(F{tag}.famExpand {times})" if s.whole is None else f"(D{tag}.expandK fun _ => {times})"
-    )
+    if s.whole is None:
+        return f"(F{tag}.famExpand {times})"
+    if s.whole.links:
+        return f"((D{tag}.linked L{tag}).famExpand {times})"
+    return f"(D{tag}.expandK fun _ => {times})"
 
 
 def _bool(s: _Fam) -> str:
@@ -296,11 +299,15 @@ def _bool(s: _Fam) -> str:
 
 def uncut(a: _Fam, b: _Fam, times: str, proof: Sequence[str]) -> list[str]:
     """The proof over the cuts as one over the sides."""
-    ds = f"(ds := {_lnat([0] * len(a.links))})"
     out = list(proof)
     for tag, s, side in (("A", a, "left"), ("B", b, "right")):
         if s.whole is not None:
-            head = f"  Diagram.cut_{side} (D := D{tag}) (c := {s.cut}) (r := {_bool(s)}) {ds}"
+            given = s.whole.links
+            head = f"  Diagram.cut_{side} (D := D{tag})"
+            if given:
+                head = f"  Diagram.cut_linked_{side} (C := D{tag}) (L := L{tag})"
+            ds = _lnat([0] * (len(s.links) - len(given)))
+            head += f" (c := {s.cut}) (r := {_bool(s)}) (ds := {ds})"
             out = [f"{head}", f"    (by decide +kernel) (fun _ => rfl) {times} (", *out]
             out[-1] += ")"
     return out
@@ -310,14 +317,18 @@ def family(tag: str, s: _Fam, pieces: _Pieces, fixed: int) -> list[str]:
     """The Lean definition of a side; the phase rows from ``fixed`` on read the copy."""
     if s.whole is not None:
         text = family(tag, replace(s.whole, whole=None), pieces, fixed)
+        given = f"L{tag}" if s.whole.links else ""
+        cut = f"cutL {given}" if given else "cut"
+        linked = [f"def {given} : List FLink :=\n  {text[5][11:]}", ""] if given else []
         return [
             text[0],
             f"def D{tag} : Diagram :=",
             text[2].replace("  base :=\n    ", "  "),
             *text[3:5],
             "",
+            *linked,
             "/-- The same with the wires into the box on chains of spiders. -/",
-            f"def F{tag} : FamDiagram := D{tag}.cut {s.cut} {_bool(s)}",
+            f"def F{tag} : FamDiagram := D{tag}.{cut} {s.cut} {_bool(s)}",
             "",
         ]
     step = len(pieces.table.bodies) - fixed
@@ -355,7 +366,8 @@ def sides_note(a: _Fam, b: _Fam) -> list[str]:
     """What the header says of the two sides."""
     if a.whole is not None or b.whole is not None:
         return [
-            "`DA` or `DB` is a side as written, `FA` and `FB` have the wires into a box on",
+            "`DA` or `DB` is a side as written, with the links `LA` or `LB` of its box if it has",
+            "any; `FA` and `FB` have the wires into a box on",
             "chains of spiders (`Diagram.cut`)"
             + (
                 " and a phaseless Z(1 -> 1) node on each chain end that is open."
@@ -481,7 +493,7 @@ def export_cells(left: Diagram, right: Diagram, index: sp.Symbol, name: str) -> 
         raise PathSumUnsupported("the two sides differ in dimension")
     count = sp.Integer(p) * index + r
     a, b = _fam(left, index, count), _fam(right, index, count)
-    if len(a.links) != len(b.links) or len(a.links) > MAX_LINKS:
+    if bool(a.links) != bool(b.links) or max(len(a.links), len(b.links)) > MAX_LINKS:
         raise PathSumUnsupported("the boxes differ in links, or have too many")
     nv = _var(str(index))
     times = nv if (p, r) == (1, 0) else f"({nv} + {r})" if p == 1 else f"({nv} * {p} + {r})"

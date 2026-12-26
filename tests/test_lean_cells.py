@@ -114,6 +114,23 @@ def _moved(gates: str, first: str, last: str) -> str:
     )
 
 
+def _syndrome(zero: str = "X(0 -> 1, d)", last: str = "i.out0") -> str:
+    """A chain through copies that each write the value of one spider outside on it."""
+    return (
+        f"count n\ni = Z(1 -> 2, d)\nrepeat n as V: z = Z(1 -> 1, d), o = {zero}, "
+        f"x = X(2 -> 1, d)\nwire {last} -- z.in0, o.out0 -- x.in0, i.out1 -- x.in1\n"
+        "chain V: x.out0 -> z.in0\ninputs i.in0\noutputs z.out0, x.out0"
+    )
+
+
+def _read(scalar: str = "1") -> str:
+    """One spider with a leg into every copy and one on the boundary."""
+    return (
+        f"count n\ni = Z(1 -> 2, d)\nrepeat n as V: e = Z(1 -> 1, d)\n"
+        f"wire i.out0 -- e.in0\ninputs i.in0\noutputs e.out0, i.out1\nscalar {scalar}"
+    )
+
+
 def _hub(gates: str, kind: str = "X", scalar: str = "1") -> str:
     """A spider outside the box with a leg into every copy, ``gates`` on it."""
     rows = [f"g{i} = {g}" for i, g in enumerate(gates.split(";"))]
@@ -162,10 +179,16 @@ EQUAL = {
     "hub": (_hub(WIRE), _hub(FOUR)),
     "hub_chain": (_fan(WIRE, WIRE), _hub(WIRE, "Z")),
     "hub_sum": (_fan("F(d)", "F(d)"), _hub(WIRE)),
+    "syndrome": (_syndrome(), _read()),
 }
 """Chains equal copy by copy."""
 
-CUT = {"hub": "DA.expandK", "hub_chain": "FA.famExpand", "hub_sum": "FA.famExpand"}
+CUT = {
+    "hub": "DA.expandK",
+    "hub_chain": "FA.famExpand",
+    "hub_sum": "FA.famExpand",
+    "syndrome": "(DA.linked LA).famExpand",
+}
 """The left side of the claims whose chains come from a cut."""
 
 ALTERED = {
@@ -186,6 +209,8 @@ ALTERED = {
     "hub": (_hub(WIRE), _hub(INVERSE)),
     "hub_chain": (_fan(WIRE, WIRE), _hub(WIRE)),
     "hub_sum": (_fan("F(d)", "F(d)"), _hub(INVERSE)),
+    "syndrome": (_syndrome("X(0 -> 1, d) phase{k: k/d}"), _read()),
+    "syndrome_scalar": (_syndrome(), _read("d^n")),
     "hub_scalar": (_fan("F(d)", "F(d)"), _hub(WIRE, scalar="d^n")),
 }
 """A gate, an end, the closing gate, the scalar, a turn of the copies, the start, the
@@ -248,8 +273,9 @@ def _altered(source: str, family: str, change: tuple[str, str]) -> str:
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
 def test_lean_rejects_an_altered_export(tmp_path: object) -> None:
     """A phase of a copy, the wiring of the chain, the count of one side, the scalar per copy,
-    the spider with a leg into every copy."""
+    the spider with a leg into every copy, the ends of a link beside such a spider."""
     turns, two, loops, hub = map(_export, ("turns", "two", "loops", "hub_sum"))
+    syndrome = _export("syndrome")
     links = re.search(r"links := \[⟨(.*?), (⟨.*?⟩), (.*?)⟩,\s+⟨(.*?), (⟨.*?⟩), ", two)
     assert links is not None
     altered = [
@@ -260,6 +286,9 @@ def test_lean_rejects_an_altered_export(tmp_path: object) -> None:
         _altered(loops, "FB", (r"\^ n\) \(FB", "^ (2 * n)) (FB")),
         _altered(hub, "DB", (r"\.X", ".Z")),
         _altered(hub, "DB", (r"\(DB\.expandK fun _ => n\)", "(DB.expandK fun _ => n + 1)")),
+        _altered(syndrome, "DA", (r"\.X", ".Z")),
+        _altered(syndrome, "LA", (r"⟨(⟨.*?⟩), (⟨.*?⟩), (⟨.*?⟩), (⟨.*?⟩)⟩", r"⟨\1, \2, \4, \3⟩")),
+        _altered(syndrome, "DB", (r"\^ n\) \(DB", "^ (n + 1)) (DB")),
     ]
     for i, bad in enumerate(altered):
         ok, _ = L.check(bad, f"{tmp_path}/altered{i}.lean")
