@@ -8,6 +8,7 @@ import pytest
 
 from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.family_moves import Embedding
+from archytaszx.diagram.links import Range
 from archytaszx.diagram.ranges import at_most, both, num, var
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
@@ -282,3 +283,118 @@ def test_the_other_rules_check_their_premises() -> None:
         kernel.copy_pair(x, x, index, ({0: (var("j"),)}, {0: (var("j"),)}), ["n"])
     with pytest.raises(family_moves.MoveError, match="joins two parts"):
         family_parts.part(b, frozenset({0}))
+
+
+LAYER = """count {n}
+v = Z(1 -> 1) phase{{k: {p}*k/d}}
+repeat {s}<=j<{n} as V: v
+inputs v.in0[j]
+outputs v.out0[j]"""
+TURN = """count {n}
+v = Z(1 -> 1); u = Z(1 -> 1) phase{{k: k/d}}
+repeat 10<=j<=2*{n}-10 as V: v
+repeat 10<=j<=2*{n}-10 as U: u
+link v.out0[j] -> u.in0[{p}] when 10<=j and j<=2*{n}-10
+inputs v.in0[j]
+outputs u.out0[j]"""
+HUB = """count n, b >= 2
+h = Z(1 -> 2); u = Z(1 -> 0) phase{{k: {p}*k/d}}
+repeat w in b^n as H: h
+repeat w in b^n, t<n when t>={s} and w[t+1]=1 as U: u
+repeat t<n when t>={s} and w[t+1]=1 in H: h.out1
+link h.out1[w,t] -> u.in0[w,t]
+inputs h.in0[w]
+outputs h.out0[w]"""
+
+
+MADE = (
+    "index_0",
+    "wire_0",
+    "reading_0",
+    "copy_0",
+    "digits_0",
+    "j_apart",
+    "index",
+    "wires",
+    "copies",
+)
+
+
+@pytest.mark.parametrize("name", MADE)
+def test_a_name_of_the_program_is_no_made_name(name: str) -> None:
+    pairs = [
+        (LAYER.format(n="n", s=5, p="j"), LAYER.format(n="n", s=5, p=name)),
+        (LAYER.format(n="n", s=5, p=f"(j+{name})"), LAYER.format(n="n", s=5, p="(2*j)")),
+        (TURN.format(n=name, p="j"), TURN.format(n=name, p=f"2*{name}-j")),
+    ]
+    for text, other in pairs:
+        found = decide_equal(parse_dsl(text), parse_dsl(other))
+        assert found.verdict is not EqualityVerdict.EQUAL
+    a = parse_dsl(LAYER.format(n=name, s=0, p="x"))
+    b = parse_dsl(LAYER.replace("j", "i").format(n=name, s=0, p="x"))
+    assert decide_equal(a, b).verdict is EqualityVerdict.EQUAL
+
+
+@pytest.mark.parametrize("start", [3, 5])
+def test_a_word_keeps_its_size_in_an_induction(start: int) -> None:
+    a, b = (parse_dsl(HUB.format(s=start, p=p)) for p in ("1", "0"))
+    assert decide_equal(a, b).verdict is not EqualityVerdict.EQUAL
+    assert general_proof(a, b) is None
+
+
+@pytest.mark.parametrize("phase", ["%s[5]", "val(%s[5..n-1])"])
+def test_two_fixed_words_keep_their_own_names(phase: str) -> None:
+    net = (
+        "count n\nh = Z(1 -> 1); v = Z(1 -> 1) phase{k: PHASE*k/d}\nrepeat w in 2^n as H: h\n"
+        "repeat w in 2^n, x in 2^n as V: v\nrepeat x in 2^n in H: h.out0\n"
+        "link h.out0[w,x] -> v.in0[w,x]\ninputs h.in0[w]\noutputs v.out0[w,x]"
+    )
+    a, b = (parse_dsl(net.replace("PHASE", phase % name)) for name in "wx")
+    assert decide_equal(a, b).verdict is not EqualityVerdict.EQUAL
+    assert general_proof(a, b) is None
+
+
+def test_the_copies_and_cases_rules_refuse_other_indices() -> None:
+    a, b = (parse_dsl(LAYER.format(n="n", s=0, p=p)) for p in ("j", "0"))
+    index = Range((var("i"),), at_most(num(-9), var("i")))
+    shifted = {0: (var("j") - 9,)}
+    with pytest.raises(kernel.KernelError, match="can be negative"):
+        kernel.copy_pair(a, b, index, (shifted, shifted), ("c",))
+    grid = "count n\nv = Z(1 -> 1) phase{k: %s*k/d}\nrepeat i<n, j<n as V: v\n"
+    grid += "inputs v.in0[i,j]\noutputs v.out0[i,j]"
+    x, y = parse_dsl(grid % "i"), parse_dsl(grid % "j")
+    assert x.family is not None
+    own = {0: (var("i"), var("j"))}
+    with pytest.raises(kernel.KernelError, match="one name for each"):
+        kernel.copy_pair(x, y, x.family.boxes[0].range, (own, own), ("c", "c"))
+    cond = at_most(num(1), var("j"))
+    halves = [kernel.relabel(*pair) for pair in kernel.two_cases(a, a, cond)]
+    with pytest.raises(kernel.KernelError, match="names no count"):
+        kernel.cases(halves[0], halves[1], a, a, cond)
+
+
+@pytest.mark.parametrize("phases", [("w[5]+x[6]", "x[5]+w[6]"), ("w[5]", "x[5]")])
+def test_the_words_of_two_nested_boxes_differ(phases: tuple[str, str]) -> None:
+    text = (
+        "count n\nh = Z(1 -> 1); v = Z(1 -> 1) phase{k: (PHASE)*k/d}\nrepeat w in 2^n as H: h\n"
+        "repeat w in 2^n, x in 2^n as V: v\nrepeat x in 2^n in H: h.out0\n"
+        "link h.out0[w,x] -> v.in0[w,x]\ninputs h.in0[w]\noutputs v.out0[w,x]"
+    )
+    a, b = (parse_dsl(text.replace("PHASE", p)) for p in phases)
+    assert decide_equal(a, b).verdict is not EqualityVerdict.EQUAL
+    assert decide_equal(a, a).verdict is EqualityVerdict.EQUAL
+
+
+def test_the_least_allowed_counts_refute() -> None:
+    row = "count n >= 4\n" + LAYER.format(n="n", s=0, p="%s").split("\n", 1)[1]
+    found = decide_equal(parse_dsl(row % "1"), parse_dsl(row % "0"))
+    assert found.verdict is EqualityVerdict.UNEQUAL
+    assert found.counterexample is not None and found.counterexample["n"] == 4
+    assert decide_equal(parse_dsl(row % "j"), parse_dsl(row % "j")).verdict is EqualityVerdict.EQUAL
+
+
+def test_boundary_items_of_two_dimensions_are_not_aligned() -> None:
+    text = "count n\ndim d, e\nv = Z(1 -> 1, %s)\nrepeat j<n as V: v\n"
+    text += "inputs v.in0[j]\noutputs v.out0[j]"
+    with pytest.raises(kernel.KernelError, match="different dimensions"):
+        kernel.opened(parse_dsl(text % "d"), parse_dsl(text % "e"), (), ())

@@ -421,6 +421,7 @@ SUPPORTED = {
     "compare": {"canonical_form", "canonical_key", "compare_structure"},
     "cuccaro_cell": {"cell_difference"},
     "decide": {"decide_equal", "decide_general", "interface_reason", "sample_grid"},
+    "decision_check": {"least_counts"},
     "defined": {"holds_where"},
     "discard_sizes": {"discard_free", "size_restrictions"},
     "family_moves": {"blocks_of", "tidy"},
