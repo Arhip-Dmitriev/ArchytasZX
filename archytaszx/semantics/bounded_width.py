@@ -54,7 +54,15 @@ from archytaszx.diagram.bangbox import (
     free_mult_symbols,
     index_symbols,
 )
-from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, Node, NodeId, PortRef
+from archytaszx.diagram.graph import (
+    BangBoxId,
+    Diagram,
+    Direction,
+    GeneralBoxError,
+    Node,
+    NodeId,
+    PortRef,
+)
 
 MAX_PERIOD = 64
 """The longest period of the copies settled."""
@@ -955,7 +963,10 @@ class Family:
 
 
 def family(left: Diagram, right: Diagram) -> Family | Outside:
-    """The pair read as a :class:`Family`, or the part of it that is outside."""
+    """The pair read as a :class:`Family`, or the part of it that is outside; GeneralBoxError for
+    a general box on either side."""
+    if left.family is not None or right.family is not None:
+        raise GeneralBoxError("not supported for general boxes: families of bounded width")
     try:
         return _family(left, right)
     except Outside as exc:

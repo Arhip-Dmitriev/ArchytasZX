@@ -198,6 +198,7 @@ def test_a_general_box_is_named_with_its_count() -> None:
         assert "a general box over n;" in decide_equal(chain, closed, restrict=restrict).why
         assert "a general box over n;" in prove(chain, closed, restrict=restrict).why
     assert decide_equal(chain, closed, restrict="n = 1").why == ""
+    assert "a general box over n;" in why(chain)
 
 
 def test_the_shell_prints_the_sentences() -> None:

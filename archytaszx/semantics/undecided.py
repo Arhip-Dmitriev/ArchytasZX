@@ -130,6 +130,8 @@ def _sentences(asked: Asked, written: Written | None, ran: _Ran) -> str:
         if written is not None:
             left, right = at_written(asked.left, asked.right, written)
             asked = Asked(left, right, _kept(asked.restriction, left, right))
+        if asked.left.family is not None or asked.right.family is not None:
+            return general_boxes((asked.left, asked.right)).said
         return _classified(_Pair.of(asked), ran)
     except DOMAIN_ERRORS as exc:
         return f"The class of the pair could not be read: {type(exc).__name__}: {exc}."
