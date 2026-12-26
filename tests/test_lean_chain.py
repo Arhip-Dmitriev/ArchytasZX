@@ -26,6 +26,8 @@ import pytest
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.diagram.graph import Diagram, NodeId
 from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import kernel as K
+from archytaszx.semantics import lean_cells
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.kernel import Theorem
@@ -200,8 +202,6 @@ def test_chains_equal_up_to_a_change_of_basis_on_the_link_export() -> None:
 
 
 def test_a_theorem_without_a_chain_window_is_refused() -> None:
-    from archytaszx.semantics import kernel as K
-
     wire = parse_dsl("a = Z(1 -> 1, literal 2)")
     with pytest.raises(PathSumUnsupported):
         export_chain(K.refl(wire))
@@ -367,7 +367,6 @@ def test_lean_proves_the_mixed_dimension_chain(pair: tuple[str, str], tmp_path: 
 
 
 def _tree_window() -> object:
-    from archytaszx.semantics import kernel as K
     from archytaszx.semantics.decide import decide_equal
     from tests.test_tree_window import SPEC as TSPEC
     from tests.test_tree_window import TREE
@@ -562,14 +561,37 @@ def test_lean_refuses_wrong_diagrams_of_a_chain(
         assert not ok and "decide" in output, output
 
 
+def _point_theorem() -> Theorem:
+    pair = parse_dsl(OPEN_CIRCUIT), parse_dsl(OPEN_SPEC)
+    return K.check(decide_equal(*pair, restrict="n = 30").proof)
+
+
+def test_a_point_of_equal_copies_is_the_corollary_of_every_count() -> None:
+    source = K.lean(_point_theorem())
+    assert "FamDiagram.cells_diagrams" in source and "(FA.famExpand (30 : ℕ))" in source
+    assert "theorem main (n : ℕ) :" in source and "theorem main_at :" in source
+    assert K._OPAQUE_AXIOM.search(source) is None and "\naxiom " not in source
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_proves_a_point_of_equal_copies(tmp_path: object) -> None:
+    source = K.lean(_point_theorem()) + "\n#print axioms ArchytasZX.Export.main_at\n"
+    ok, output = L.check(source, f"{tmp_path}/point.lean")
+    assert ok and "[propext, Classical.choice, Quot.sound]" in output, output
+
+
 def test_a_point_past_the_size_limits_takes_the_opaque_export(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from archytaszx.semantics import kernel as K
+    """The exports of one point, the one at every count refused."""
 
-    pair = parse_dsl(OPEN_CIRCUIT), parse_dsl(OPEN_SPEC)
-    theorem = K.check(decide_equal(*pair, restrict="n = 30").proof)
-    assert "two-ended chain families" in K.lean(theorem)
+    def refused(*args: object) -> str:
+        raise PathSumUnsupported("no copy by copy export")
+
+    monkeypatch.setattr(lean_cells, "export_cells", refused)
+    theorem = _point_theorem()
+    source = K.lean(theorem)
+    assert "two-ended chain families" in source and K._OPAQUE_AXIOM.search(source) is None
     monkeypatch.setattr(K, "CHAIN_MOST", 300)
     monkeypatch.setattr(K._concrete_export, "__defaults__", (None, 1000))
     assert K._OPAQUE_AXIOM.search(K.lean(theorem)) is not None
