@@ -122,7 +122,7 @@ def why(diagram: Diagram, restrict: str | None = None, **stops: str) -> str:
 
 
 CASES = {
-    "grid": (grid(), None, ("a grid", "No method can decide all", "With n fixed", "is finite")),
+    "grid": (grid(), None, ("a grid", "no complete method for grids", "With n fixed", "is finite")),
     "grid of two counts": (
         grid("n", "m"),
         None,
@@ -151,14 +151,14 @@ def test_the_class_is_named(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", sorted(set(CASES) - {"grid", "grid of two counts"}))
-def test_no_method_is_said_of_grids_only(name: str) -> None:
+def test_the_grid_sentence_is_said_of_grids_only(name: str) -> None:
     diagram, restrict, _parts = CASES[name]
-    assert ("No method can" in why(diagram, restrict)) == name.startswith("grid")
+    assert ("method for grids" in why(diagram, restrict)) == name.startswith("grid")
 
 
 def test_a_grid_of_fixed_height_is_no_grid() -> None:
     said = why(grid("n", "m"), "m = 2")
-    assert "No method can" not in said
+    assert "method for grids" not in said
     assert "linked with bounded width" in said
 
 

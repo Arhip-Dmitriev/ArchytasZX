@@ -41,9 +41,8 @@ FAULT = (
     "program, and nothing is claimed about the pair."
 )
 GRID = (
-    "The pair holds a grid (a chain of chains linked copy by copy). No method can decide all "
-    "such pairs at every size, even at a fixed dimension, as they express the tiling of n by n "
-    "squares; this pair may still have a proof."
+    "The pair holds a grid (a chain of chains linked copy by copy). The program has no complete "
+    "method for grids; this pair may still have a proof."
 )
 CHANNELS = (
     "The sides are equal as channels. At the sizes where neither side has a discard they are "
