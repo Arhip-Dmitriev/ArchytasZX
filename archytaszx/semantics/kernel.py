@@ -280,6 +280,17 @@ def statement(
     return ", ".join(parts)
 
 
+def _open_floors(theorem: Theorem) -> dict[str, int]:
+    """The least value of each dimension over which an ``open_width`` step of the proof holds."""
+    out: dict[str, int] = {}
+    if theorem.inference.kind == "open_width":
+        out[str(theorem.inference.data["dim"])] = int(str(theorem.inference.data["floor"]))
+    for premise in theorem.inference.premises:
+        for d, low in _open_floors(premise).items():
+            out[d] = max(low, out.get(d, low))
+    return out
+
+
 def _claim_text(claim: Theorem | Symbolic) -> str:
     """:func:`statement` of ``claim``, then its integer symbols that are no multiplicity and no
     dimension, each with its declared sign and parity, then where its scalars are defined."""
@@ -300,6 +311,10 @@ def _claim_text(claim: Theorem | Symbolic) -> str:
         dims, mults, _others = _free_symbols(side)
         known |= (dims - counts) | mults | index_symbols(side)
     parts = [said] if said else []
+    if isinstance(claim, Theorem):
+        free = set().union(*(_free_symbols(side)[0] for side in sides))
+        floors = _open_floors(claim)
+        parts += [f"for all {d} >= {floors[d]}" for d in sorted(floors) if d in free]
     for name, symbols in sorted(_symbol_table(*sides).items()):
         if name in known or not any(s.is_integer for s in symbols):
             continue
@@ -1821,7 +1836,7 @@ def open_width(start: Diagram, goal: Diagram) -> Theorem:
     if not held:
         raise KernelError("open width: the sides differ as operators")
     data: dict[str, object] = {"index": pair.index, "dim": pair.dim, "small": pair.small}
-    data["steps"] = pair.above.steps
+    data |= {"steps": pair.above.steps, "floor": pair.floor}
     return Theorem(_TOKEN, start, goal, Inference("open_width", data=data))
 
 

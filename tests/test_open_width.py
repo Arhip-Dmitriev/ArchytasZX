@@ -124,6 +124,8 @@ def test_the_rung_and_the_kernel_agree(name: str) -> None:
         assert verdict is EqualityVerdict.EQUAL and point is None
         theorem = kernel.open_width(left, right)
         assert theorem.inference.data["small"] == ow.line(left, right).small
+        least = ow.line(left, right).floor
+        assert theorem.statement() == f"for all n, for all d >= {least}"
         source = kernel.lean(theorem)
         assert "import ArchytasZX.OpenWidth" in source and "(d : ℕ) (hd : " in source
         return
