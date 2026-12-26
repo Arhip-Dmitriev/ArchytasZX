@@ -450,6 +450,9 @@ class FamWriter:
         )
         out.sym.params.update({n: (t, "ℝ") for n, t in self.reals.items()})
         if alt is not None:
+            out.sym.params.update(
+                {n: (t, "ℕ") for n, t in alt.names.items() if not isinstance(t, WordText)}
+            )
             for name, reading in fam.family.readings:
                 if isinstance(reading, Lin) and names_in_scope(reading, fam, alt):
                     text = nat(reading, {**fam.params, **alt.names})

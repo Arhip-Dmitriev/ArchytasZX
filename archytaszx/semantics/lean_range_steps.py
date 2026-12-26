@@ -503,7 +503,7 @@ class RangeExport(FamWriter):
         self.decls.append(f"namespace {space}\n{body}\nend {space}")
         inside = re.search(r"^namespace (\S+)", body, re.MULTILINE)
         space += "" if inside is None else f".{inside.group(1)}"
-        given = {**a.params, **{v: v for v in self.reals.values()}}
+        given = {**a.params, **self.reals}
         for symbol, reading in _plain_readings(a.family, c.family).items():
             given[symbol] = nat(reading, a.params)
         missing = [raw for raw, _, _ in out.param_items() if raw not in given]
@@ -648,7 +648,7 @@ class RangeExport(FamWriter):
         for d in _diagrams(t):
             f = d.family
             assert f is not None
-            known = {*f.counts, *f.dims, *(n for n, _ in f.readings)}
+            known = {*f.counts, *f.dims, *f.indices, *(n for n, _ in f.readings)}
             for _, node in f.nodes:
                 for x in sorted(() if node.phase is None else node.phase.free_symbols - known):
                     self.reals.setdefault(x, "r_" + re.sub(r"\W", "_", x))

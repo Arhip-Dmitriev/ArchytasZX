@@ -608,7 +608,8 @@ class _Real:
             raise ReadBackError("an index in a dimension of the Lean file")
         terms, given = self.at
         ways = terms.term(t)
-        for name, reading in self.reader.f.readings:
+        own = [(str(v.name), v) for v in terms.names.values() if isinstance(v, Lin) and v.name]
+        for name, reading in (*own, *self.reader.f.readings):
             if not isinstance(reading, Lin) or not names_of(reading) & names_of_all(terms):
                 continue
             if all(
@@ -672,6 +673,23 @@ def read_back(
         raise ReadBackError(f"the Lean file and the diagram are not compared: {exc}") from exc
 
 
+def _meanings(pair: tuple[Diagram, Diagram], meant: set[str], real: bool) -> None:
+    """A natural parameter is a count or a dimension of both sides, a real one no count,
+    dimension, index or reading of either side."""
+    for d in pair:
+        f = d.family
+        if f is None:
+            raise ReadBackError("a diagram without general boxes")
+        free = {*f.counts, *f.dims}
+        bound = {
+            *f.indices,
+            *(n for n, _ in f.readings),
+            *(n for b in f.boxes for n in b.range.names),
+        }
+        if meant & (free | bound) if real else not meant <= free:
+            raise ReadBackError("a parameter of the Lean file with another meaning in the diagram")
+
+
 def _compare(text: str, name: str, pair: tuple[Diagram, Diagram], named: Mapping[str, str]) -> None:
     found = re.findall(
         rf"^theorem {name} (.*?) \(σ : Lab → ℕ\) :\n    (.*?) :=\n", text, re.MULTILINE
@@ -685,6 +703,8 @@ def _compare(text: str, name: str, pair: tuple[Diagram, Diagram], named: Mapping
     names = [*re.findall(r"\((\S+) : ℝ\)", lists.group(1)), *lists.group(2).split()]
     if len({named.get(n) for n in names} - {None}) != len(names):
         raise ReadBackError("two parameters of the Lean file with one meaning")
+    _meanings(pair, {named.get(n, "") for n in names[: -len(lists.group(2).split())]}, True)
+    _meanings(pair, {named.get(n, "") for n in lists.group(2).split()}, False)
     args = " ".join(names)
     m = re.fullmatch(
         rf"\((\w+) {re.escape(args)} \(by gd\)\)\.ev σ = \((\w+) {re.escape(args)} \(by gd\)\)"

@@ -513,6 +513,35 @@ def test_a_changed_family_is_not_read_as_the_pair(
         read_back(changed, main, pair, named)
 
 
+_SITE_ONE = """count n
+v = Z(1 -> 1) phase{k: 2*(PHASE)*k/d}
+repeat j<n as V: v
+inputs v.in0[j]
+outputs v.out0[j]"""
+
+_SITE_TWO = """count n
+v = Z(1 -> 1) phase{k: (PHASE)*k/d}; w = Z(1 -> 1) phase{k: (PHASE)*k/d}
+repeat j<n as V: v,w
+link v.out0[j] -> w.in0[j]
+inputs v.in0[j]
+outputs w.out0[j]"""
+
+
+@pytest.mark.parametrize("phase", ["j", "j+1", "j-n", "j*n", "j*a"])
+def test_a_phase_that_reads_the_index_of_its_box_is_exported_with_it(phase: str) -> None:
+    left, right = (parse_dsl(text.replace("PHASE", phase)) for text in (_SITE_ONE, _SITE_TWO))
+    proof = general_proof(left, right)
+    assert proof is not None
+    text = export_general(proof)
+    assert "r_j" not in text and "v0 : ℝ" in text
+    shared = text.replace("(v0 : ℝ)", "r_j").replace("(p_n p_d : ℕ)", "(r_j : ℝ) (p_n p_d : ℕ)")
+    shared = shared.replace("p_n p_d (by gd)", "r_j p_n p_d (by gd)")
+    named = {"p_n": "n", "p_d": "d", "r_a": "a"}
+    read_back(text, "main", (left, right), named)
+    with pytest.raises(ReadBackError):
+        read_back(shared, "main", (left, right), {**named, "r_j": "j"})
+
+
 def test_the_statement_of_another_pair_is_refused() -> None:
     text, main, (left, right), named = _stated("ring")
     with pytest.raises(ReadBackError):
