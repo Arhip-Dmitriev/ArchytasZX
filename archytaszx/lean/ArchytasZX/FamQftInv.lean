@@ -319,6 +319,29 @@ theorem evalW (hφ : ∀ k, φ 0 k = 0) (hσ : ∀ i < 2 * n, σ i < d) :
       rw [b1 u hc j hj, h j hj]
   · exact fun _ _ _ _ _ => rfl
 
+/-- The rows of the QFT circuit's matrix are orthonormal: the sum over its output digits. -/
+theorem wires_sum {d n : ℕ} (hd : 0 < d) {x y : ℕ → ℕ} (hx : ∀ t < n, x t < d) (hy : ∀ t < n, y t < d) :
+    ∑ z ∈ Word d n, qftProd d n (ext z) x * (starRingEnd ℂ) (qftProd d n (ext z) y) =
+      if ∀ j < n, y j = x j then 1 else 0 := by
+  have hD : 0 < d ^ n := by positivity
+  have e : ∀ z ∈ Word d n, qftProd d n (ext z) x * (starRingEnd ℂ) (qftProd d n (ext z) y) =
+      (fun k => (starRingEnd ℂ) (fou (d ^ n) (digVal d y n) k) *
+        om (d ^ n) ^ (k * 0) * fou (d ^ n) k (digVal d x n)) (lowVal d (ext z) n) :=
+    fun z _ => by
+      rw [qftProd_eq hd, qftProd_eq hd, ← lowVal_lo, ← digVal_hi, ← digVal_hi]
+      simp only [mul_one, mul_zero, pow_zero]
+      rw [fou_symm _ (digVal d y n)]
+      ring
+  rw [Finset.sum_congr rfl e, sum_word_low d n fun k => (starRingEnd ℂ) (fou (d ^ n) (digVal d y n) k) *
+    om (d ^ n) ^ (k * 0) * fou (d ^ n) k (digVal d x n), fourier_shift _ _ _ _ hD, zero_add,
+    Nat.mod_eq_of_lt (digVal_lt' hx), Nat.mod_eq_of_lt (digVal_lt' hy)]
+  refine if_congr ⟨fun h j hj => (digVal_inj hx hy h j hj).symm, fun h => ?_⟩ rfl rfl
+  have : ∀ m ≤ n, digVal d x m = digVal d y m := fun m => by
+    induction m with
+    | zero => intro _; rfl
+    | succ m ih => intro hm; rw [digVal, digVal, ih (by omega), h m (by omega)]
+  exact this n le_rfl
+
 /-- The QFT circuit followed by its inverse is `n` wires. -/
 theorem famInverse {d : ℕ} (hd : 0 < d) (n : ℕ) :
     DEqual (radE d n FamQft.φ0) 1 ((DC false).famExpand n) 1 (DW.famExpand n) := by
@@ -330,27 +353,8 @@ theorem famInverse {d : ℕ} (hd : 0 < d) (n : ℕ) :
   have hσ' : ∀ i < 2 * n, σ i < d := fun i hi => by
     rw [← dv_zero (d := d) FamQft.φ0 (show 0 < n by omega)]; exact hσ i hi
   rw [evalC false hd (fun _ => rfl) hσ', evalW (fun _ => rfl) hσ']
-  have hD : 0 < d ^ n := by positivity
-  have hy : ∀ t < n, σ t < d := fun t ht => hσ' t (by omega)
-  have hx : ∀ t < n, σ (n + t) < d := fun t ht => hσ' (n + t) (by omega)
-  have e : ∀ z ∈ Word d n, qftProd d n (ext z) (fun t => σ (n + t)) * (if false = true then
-      ∏ j ∈ Finset.range n, ex (FamQft.φ0 (j + 1) (ext z j)) else 1) *
-      (starRingEnd ℂ) (qftProd d n (ext z) σ) = (fun k => (starRingEnd ℂ) (fou (d ^ n) (digVal d σ n) k) *
-        om (d ^ n) ^ (k * 0) * fou (d ^ n) k (digVal d (fun t => σ (n + t)) n)) (lowVal d (ext z) n) :=
-    fun z _ => by
-      rw [qftProd_eq hd, qftProd_eq hd, ← lowVal_lo, ← digVal_hi, ← digVal_hi]
-      simp only [Bool.false_eq_true, ite_false, mul_one, mul_zero, pow_zero]
-      rw [fou_symm _ (digVal d σ n)]
-      ring
-  rw [Finset.sum_congr rfl e, sum_word_low d n fun k => (starRingEnd ℂ) (fou (d ^ n) (digVal d σ n) k) *
-    om (d ^ n) ^ (k * 0) * fou (d ^ n) k (digVal d (fun t => σ (n + t)) n), fourier_shift _ _ _ _ hD, zero_add,
-    Nat.mod_eq_of_lt (digVal_lt' hx), Nat.mod_eq_of_lt (digVal_lt' hy)]
-  refine if_congr ⟨fun h j hj => (digVal_inj hx hy h j hj).symm, fun h => ?_⟩ rfl rfl
-  have : ∀ m ≤ n, digVal d (fun t => σ (n + t)) m = digVal d σ m := fun m => by
-    induction m with
-    | zero => intro _; rfl
-    | succ m ih => intro hm; rw [digVal, digVal, ih (by omega), h m (by omega)]
-  exact this n le_rfl
+  simp only [Bool.false_eq_true, ite_false, mul_one]
+  exact wires_sum hd (fun t ht => hσ' (n + t) (by omega)) fun t ht => hσ' t (by omega)
 
 end FamQftInv
 

@@ -222,3 +222,5 @@ import ArchytasZX.FamQftInv
 import ArchytasZX.RadixPass
 import ArchytasZX.LowChain
 import ArchytasZX.FamInverse
+import ArchytasZX.FamQftMore
+import ArchytasZX.FamSwap

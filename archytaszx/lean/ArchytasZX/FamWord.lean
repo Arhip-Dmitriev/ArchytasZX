@@ -9,7 +9,8 @@ import ArchytasZX.CopyPin
 # Sums over digit words
 
 `sum_word_prod`: a sum over words of a product over digits is the product of the sums. `sum_word_low`:
-a sum over words of a function of their value is the sum over the values. `cube_word`: three Fourier
+a sum over words of a function of their value is the sum over the values, digit `0` least
+significant (`sum_word_dig`: most significant). `cube_word`: three Fourier
 boxes on every digit are the conjugate Fourier box on it. `turn_flip`: the Fourier box, a phase
 `s k / D` and the conjugate Fourier box are an X spider with the phase `- s k / D`.
 -/
@@ -82,6 +83,20 @@ theorem sum_word_low (d n : ℕ) (g : ℕ → ℂ) :
     refine Finset.eq_of_subset_of_card_le (fun k hk => ?_) ?_
     · obtain ⟨z, hz, rfl⟩ := Finset.mem_image.1 hk
       exact Finset.mem_range.2 (lowVal_lt fun j hj => ext_lt hz hj)
+    · rw [Finset.card_image_of_injOn hinj]
+      simp [Word, Fintype.card_piFinset]
+  rw [← himg, Finset.sum_image hinj]
+
+theorem sum_word_dig (d n : ℕ) (g : ℕ → ℂ) :
+    ∑ z ∈ Word d n, g (digVal d (ext z) n) = ∑ k ∈ Finset.range (d ^ n), g k := by
+  have hinj : Set.InjOn (fun z : Fin n → ℕ => digVal d (ext z) n) (Word d n) := fun z hz w hw h => by
+    funext j
+    have := digVal_inj (fun j hj => ext_lt hz hj) (fun j hj => ext_lt hw hj) h j j.2
+    rwa [ext_fin, ext_fin] at this
+  have himg : (Word d n).image (fun z => digVal d (ext z) n) = Finset.range (d ^ n) := by
+    refine Finset.eq_of_subset_of_card_le (fun k hk => ?_) ?_
+    · obtain ⟨z, hz, rfl⟩ := Finset.mem_image.1 hk
+      exact Finset.mem_range.2 (digVal_lt' fun j hj => ext_lt hz hj)
     · rw [Finset.card_image_of_injOn hinj]
       simp [Word, Fintype.card_piFinset]
   rw [← himg, Finset.sum_image hinj]
