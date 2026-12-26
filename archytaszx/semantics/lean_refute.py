@@ -4876,9 +4876,7 @@ def _rfac_unpk(f: Any, dim: Callable[[int], int], p: int) -> str:
     vals = [0] * len(pos)
     for t, q in enumerate(pos):
         vals[q] = tab[t]
-    n = 0
-    for v in reversed(vals):
-        n = (n << b) | v
+    n = int("".join(f"{v:0{b}b}" for v in reversed(vals)) or "0", 2)
     return f"⟨{_ints_nat(list(scope))}, RT.unpk {b} {_ints_nat(dims)} {_nat_chunks(n)}⟩"
 
 
