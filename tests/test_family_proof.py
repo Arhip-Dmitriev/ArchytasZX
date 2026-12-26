@@ -13,6 +13,7 @@ from archytaszx.diagram.ranges import at_most, both, num, var
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.decision_check import least_counts
 from archytaszx.semantics.family_proof import general_proof
 
 from .test_family_moves import moved, port
@@ -391,6 +392,26 @@ def test_the_least_allowed_counts_refute() -> None:
     assert found.verdict is EqualityVerdict.UNEQUAL
     assert found.counterexample is not None and found.counterexample["n"] == 4
     assert decide_equal(parse_dsl(row % "j"), parse_dsl(row % "j")).verdict is EqualityVerdict.EQUAL
+
+
+@pytest.mark.parametrize("least", [4, 17, 100])
+def test_the_value_check_runs_at_the_least_allowed_count(least: int) -> None:
+    row = f"count n >= {least}\n" + LAYER.format(n="n", s=0, p="%s").split("\n", 1)[1]
+    pair = parse_dsl(row % "j"), parse_dsl(row % "j")
+    assert least_counts(*pair) == {"n": least}
+    (check, *_) = decide_equal(*pair).checks
+    assert check.status == "pass"
+    assert {point["n"] for point, _ in check.points} == {least}
+    changed = decide_equal(parse_dsl(row % "1"), pair[1])
+    assert changed.verdict is not EqualityVerdict.EQUAL
+
+
+def test_the_value_check_says_when_no_count_can_be_expanded() -> None:
+    text = (
+        "count n >= 40\nv = Z(1 -> 1)\nrepeat x in 2^n as V: v\ninputs v.in0[x]\noutputs v.out0[x]"
+    )
+    (check, *_) = decide_equal(parse_dsl(text), parse_dsl(text)).checks
+    assert check.status == "not run" and "no allowed counts" in check.reason
 
 
 def test_boundary_items_of_two_dimensions_are_not_aligned() -> None:

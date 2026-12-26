@@ -21,13 +21,14 @@ and the claim's clauses; other symbols stay generic. A pass is recorded and prov
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import contextvars
 import hashlib
 import os
 import random
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -39,7 +40,7 @@ import sympy as sp  # type: ignore[import-untyped]
 from archytaszx import trace as _trace
 from archytaszx.diagram.bangbox import index_symbols
 from archytaszx.diagram.graph import Diagram
-from archytaszx.diagram.ranges import at_most, both, equal, num, satisfiable, var
+from archytaszx.diagram.ranges import Cond, at_most, both, equal, num, satisfiable, var
 from archytaszx.semantics.residue_check import WORK_LIMIT, ResidueCheck, residue_check
 
 if TYPE_CHECKING:
@@ -248,25 +249,34 @@ def _at_values(
     return subst_one(left, at), subst_one(right, at), [c for c in clauses if c not in fixed]
 
 
-_MOST = 16
+_MOST = 1 << 20
 
 
 def least_counts(left: Diagram, right: Diagram) -> dict[str, int] | None:
-    """The smallest counts of the general boxes of a pair that the conditions allow, up to
+    """The smallest counts of the general boxes of a pair that the conditions allow, below
     :data:`_MOST`: the least largest one, then each in name order."""
     families = [d.family for d in (left, right) if d.family is not None]
     names = sorted({n for f in families for n in f.counts})
     assumed = both(*(f.assumed for f in families))
-    small = (both(*(at_most(var(n), num(k)) for n in names)) for k in range(_MOST + 1))
-    within = next((c for c in small if satisfiable(assumed, c)), None)
-    if within is None:
+
+    def least(within: Callable[[int], Cond]) -> int | None:
+        high = 1
+        while not satisfiable(assumed, within(high)):
+            high *= 2
+            if high > _MOST:
+                return None
+        return bisect.bisect_left(range(high), True, key=lambda k: satisfiable(assumed, within(k)))
+
+    top = least(lambda k: both(*(at_most(var(n), num(k)) for n in names)))
+    if top is None:
         return None
+    assumed = both(assumed, *(at_most(var(n), num(top)) for n in names))
     at = {}
     for n in names:
-        at[n] = next(
-            k for k in range(_MOST + 1) if satisfiable(assumed, within, equal(var(n), num(k)))
-        )
-        assumed = both(assumed, equal(var(n), num(at[n])))
+        found = least(lambda k, n=n: at_most(var(n), num(k)))  # type: ignore[misc]
+        assert found is not None
+        at[n] = found
+        assumed = both(assumed, equal(var(n), num(found)))
     return at
 
 
@@ -306,7 +316,9 @@ def _check_pair(
     if left.family is not None or right.family is not None:
         expanded = _at_small_counts(left, right)
         if expanded is None:
-            return ValueCheck(what, "not run", (), "no small counts the general boxes take"), 0
+            return ValueCheck(
+                what, "not run", (), "no allowed counts with few enough copies to expand"
+            ), 0
         at, a, b = expanded
         clauses = [c for c in clauses if c.symbol not in at]
         whole, used = _check_pair(what, a, b, clauses, work, floors, equations, channels)
