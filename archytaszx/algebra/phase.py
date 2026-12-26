@@ -744,7 +744,7 @@ class PhaseVector:
             for i in indices
         }
         rules = [r for r in (self._rule, other._rule) if r is not None]
-        rule = rules[0] + rules[1] if len(rules) == 2 else (rules[0] if rules else None)
+        rule = _whole_dropped(rules[0] + rules[1]) if len(rules) == 2 else next(iter(rules), None)
         if not self.is_weighted and not other.is_weighted:
             return PhaseVector(self._dim, merged, rule)
         weights = {
@@ -752,7 +752,7 @@ class PhaseVector:
         }
         weight_rules = [r for r in (self._weight_rule, other._weight_rule) if r is not None]
         weight_rule = (
-            weight_rules[0] * weight_rules[1]
+            _cancelled(weight_rules[0] * weight_rules[1])
             if len(weight_rules) == 2
             else (weight_rules[0] if weight_rules else None)
         )
@@ -914,6 +914,50 @@ class PhaseVector:
         if weight_rule is not None:
             weights.append(f"k: {weight_rule.to_sympy().xreplace({INDEX: sp.Symbol('k')})}")
         return f"{text} weights{{{', '.join(weights)}}}"
+
+
+def _rational(expr: sp.Expr) -> bool:
+    """Whether ``expr`` is a quotient of polynomials with rational coefficients in naturals."""
+    names = expr.free_symbols
+    natural = all(x == INDEX or (x.is_integer and x.is_nonnegative) for x in names)
+    return bool(names) and natural and bool(expr.is_rational_function(*names))
+
+
+def _cancelled(weight: Scalar) -> Scalar:
+    """``weight`` with common factors of a quotient of polynomials cancelled."""
+    from archytaszx.algebra.scalar import Scalar
+
+    expr = weight.to_sympy()
+    if not _rational(expr) or expr.is_polynomial(*expr.free_symbols):
+        return weight
+    return Scalar(sp.cancel(expr))
+
+
+def _whole_dropped(rule: Phase) -> Phase:
+    """``rule`` without its polynomial part when that is a whole number at all naturals: integer
+    coefficients over products of binomials."""
+    expr = rule.to_sympy_turns()
+    if not _rational(expr):
+        return rule
+    names = sorted(expr.free_symbols, key=str)
+    parts = sp.expand(expr if expr.is_polynomial(*names) else sp.cancel(expr))
+    whole = sp.Add(*(t for t in sp.Add.make_args(parts) if t.is_polynomial(*names)))
+    if whole == 0 or not _whole_valued(sp.Poly(whole, *names)):
+        return rule
+    return Phase(parts - whole)
+
+
+def _whole_valued(poly: sp.Poly) -> bool:
+    """Whether ``poly`` is a whole number at all naturals: its differences at 0 are."""
+    values = {(): poly.as_expr()}
+    for x, degree in zip(poly.gens, poly.degree_list(), strict=True):
+        step: dict[tuple[int, ...], sp.Expr] = {}
+        for at, e in values.items():
+            for i in range(degree + 1):
+                step[(*at, i)] = e
+                e = sp.expand(e.subs(x, x + 1) - e)
+        values = {at: e.subs(x, 0) for at, e in step.items()}
+    return all(bool(v.is_Integer) for v in values.values())
 
 
 def _scalar_mapping(
