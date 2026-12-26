@@ -1416,6 +1416,9 @@ macro "scal" : tactic => `(tactic| (
 
 theorem cast_div (a c : ℕ) : (a : ℝ) / (c : ℝ) = (((a : ℚ) / (c : ℚ) : ℚ) : ℝ) := by push_cast; rfl
 
+/-- An empty row of a table over `M` reads 0. -/
+theorem cast_none (M k : ℕ) : ((([] : List ℕ).getD k 0 : ℕ) : ℝ) / ((M : ℕ) : ℝ) = 0 := by simp
+
 /-- One entry of a phase table over the rationals and over the reals. -/
 theorem ite_rat {p : Prop} [Decidable p] {a x : ℝ} {b y : ℚ} (h : a = (b : ℝ)) (g : x = (y : ℝ)) :
     (if p then a else x) = ((if p then b else y : ℚ) : ℝ) := by
@@ -1425,6 +1428,7 @@ theorem ite_rat {p : Prop} [Decidable p] {a x : ℝ} {b y : ℚ} (h : a = (b : �
 macro "text_phases " q:term:max " [" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   repeat' (first
     | exact fun _ h => absurd h List.not_mem_nil
+    | refine List.forall_mem_cons.2 ⟨PhC.ok_zero rfl fun _ => cast_none _ _, ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_zero rfl fun _ => rfl, ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_list _ _ rfl (fun _ => rfl) (by decide +kernel), ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_of $q rfl (fun k => ?_) (by decide +kernel), ?_⟩)
@@ -1455,6 +1459,7 @@ macro "text_weights " q:term:max " [" ps:Lean.Parser.Tactic.simpLemma,* "]"
     " [" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
   repeat' (first
     | exact fun _ h => absurd h List.not_mem_nil
+    | refine List.forall_mem_cons.2 ⟨PhC.ok_zero rfl fun _ => cast_none _ _, ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_zero rfl fun _ => rfl, ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_list _ _ rfl (fun _ => rfl) (by decide +kernel), ?_⟩
     | refine List.forall_mem_cons.2 ⟨PhC.ok_of $q rfl (fun k => ?_) (by decide +kernel), ?_⟩
