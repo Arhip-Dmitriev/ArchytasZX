@@ -2849,10 +2849,23 @@ def pkP (f : List ℕ × RT → ℕ) : List (List ℕ × RT) → ℕ
   | [] => 1
   | c :: cs => Nat.mul (f c) (pkP f cs)
 
-/-- `Σ_{j < n} f j`. -/
-def pkJ (f : ℕ → ℕ) : ℕ → ℕ
-  | 0 => 0
-  | n + 1 => Nat.add (pkJ f n) (f n)
+/-- `f` on every subtable of a level; a leaf is itself. -/
+def RT.mp (f : RT → RT) : RT → RT
+  | .cons h t => .cons (f h) (RT.mp f t)
+  | T => T
+
+/-- A table with one level per label of the scope, its levels at `l` without their first
+subtable. -/
+def RT.nx (l : ℕ) : List ℕ → RT → RT
+  | [], T => T
+  | y :: ys, T => if y = l then T.rest else RT.mp (RT.nx l ys) T
+
+/-- The sum over the first `n` values of `l` of the product of the packed cursors, the
+cursors' tables moved one value of `l` at a time. -/
+def pkJ (p l : ℕ) (L : List (ℕ × ℕ × ℕ)) : ℕ → List (List ℕ × RT) → ℕ
+  | 0, _ => 0
+  | n + 1, cs => Nat.add (pkP (pkH p l 0 L) cs)
+      (pkJ p l L n (cs.map fun c => (c.1, RT.nx l c.1 c.2)))
 
 /-- `f` holds of the first `n` subtables, each with its `s` bits of the number. -/
 def rdS (f : RT → ℕ → Bool) (s : ℕ) : ℕ → RT → ℕ → Bool
@@ -2889,7 +2902,7 @@ def elimP (p w : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac)
   !new.scope.contains l && (advSAll (new.scope ++ [l]) (ins.map RFac.scope)).all (· == []) &&
     L.map Prod.fst == new.scope && lvOk w L (ins.map RFac.scope) && Nat.ble 1 p &&
     Nat.ble (p ^ ins.length * D l) (2 ^ w - 1) &&
-    rdH p L new.table (pkJ (fun j => pkP (pkH p l j L) cs) (D l))
+    rdH p L new.table (pkJ p l L (D l) cs)
 
 /-- `τ` is an assignment of the levels: read values at the fixed ones, below `d` at the free. -/
 def inLv (τ : ℕ → ℕ) : List (ℕ × ℕ × ℕ) → Prop
@@ -2919,13 +2932,6 @@ theorem pkS_eq (f : RT → ℕ) (s : ℕ) : ∀ (n : ℕ) (T : RT),
     refine sum_congr rfl fun v _ => ?_
     rw [mul_assoc, ← pow_add]
     congr 2
-
-open Finset in
-theorem pkJ_eq (f : ℕ → ℕ) : ∀ n, pkJ f n = ∑ j ∈ range n, f j := by
-  intro n
-  induction n with
-  | zero => rfl
-  | succ n ih => rw [sum_range_succ, ← ih]; rfl
 
 theorem pkP_eq (f : List ℕ × RT → ℕ) : ∀ cs, pkP f cs = (cs.map f).prod := by
   intro cs
@@ -2999,6 +3005,78 @@ theorem pkH_free (p l j x d s : ℕ) (L : List (ℕ × ℕ × ℕ)) (c : List �
           pkS (fun T => pkH p l j L (ys, T)) s (d + 1) T := by simp [pkH, hz]
       rw [e, pkS_eq]
       simp [adv1]
+
+theorem RT.nx_leaf (l v : ℕ) : ∀ ys : List ℕ, RT.nx l ys (.leaf v) = .leaf v
+  | [] => rfl
+  | y :: ys => by by_cases h : y = l <;> simp [RT.nx, h, RT.rest, RT.mp]
+
+theorem RT.child_mp (l : ℕ) (ys : List ℕ) : ∀ (T : RT) (k : ℕ),
+    (RT.mp (RT.nx l ys) T).child k = RT.nx l ys (T.child k)
+  | .cons _ _, 0 => rfl
+  | .cons _ t, k + 1 => RT.child_mp l ys t k
+  | .leaf v, k => by simp [RT.mp, RT.child, RT.nx_leaf]
+  | .nil, k => by simp [RT.mp, RT.child, RT.nx_leaf]
+
+theorem adv1_nx (l x v : ℕ) (hx : x ≠ l) (c : List ℕ × RT) :
+    adv1 x v (c.1, RT.nx l c.1 c.2) = ((adv1 x v c).1, RT.nx l (adv1 x v c).1 (adv1 x v c).2) := by
+  obtain ⟨t, T⟩ := c
+  cases t with
+  | nil => rfl
+  | cons y ys =>
+    by_cases hy : y = x
+    · have hl : y ≠ l := by rw [hy]; exact hx
+      simp [adv1, hy, RT.nx, hx, RT.child_mp]
+    · simp [adv1, hy]
+
+/-- Moving the table by one value of `l` moves the packed cursor by one. -/
+theorem pkH_nx (p l j : ℕ) : ∀ (L : List (ℕ × ℕ × ℕ)) (c : List ℕ × RT),
+    l ∉ L.map Prod.fst → pkH p l j L (c.1, RT.nx l c.1 c.2) = pkH p l (j + 1) L c := by
+  intro L
+  induction L with
+  | nil =>
+    intro c _
+    obtain ⟨t, T⟩ := c
+    show RT.get (fun _ => 0) [] (adv1 l j (t, RT.nx l t T)).2 % p =
+      RT.get (fun _ => 0) [] (adv1 l (j + 1) (t, T)).2 % p
+    cases t with
+    | nil => rfl
+    | cons y ys =>
+      by_cases hy : y = l
+      · simp [adv1, RT.nx, hy, RT.child_rest]
+      · simp only [adv1, RT.nx, hy, ite_false]
+        cases T <;> rfl
+  | cons a L ih =>
+    intro c hl
+    obtain ⟨x, d, s⟩ := a
+    simp only [List.map_cons, List.mem_cons, not_or] at hl
+    obtain ⟨hx, hL⟩ := hl
+    cases d with
+    | zero => rw [pkH_fix, pkH_fix, adv1_nx l x s (Ne.symm hx), ih _ hL]
+    | succ d =>
+      by_cases h : c.1.head? = some x
+      · rw [pkH_free p l j x d s L (c.1, RT.nx l c.1 c.2) h, pkH_free p l (j + 1) x d s L c h]
+        refine Finset.sum_congr rfl fun v _ => ?_
+        rw [adv1_nx l x v (Ne.symm hx), ih _ hL]
+      · rw [pkH_skip p l j x _ s L (c.1, RT.nx l c.1 c.2) h, pkH_skip p l (j + 1) x _ s L c h,
+          ih _ hL]
+
+open Finset in
+theorem pkJ_eq (p l : ℕ) (L : List (ℕ × ℕ × ℕ)) (hl : l ∉ L.map Prod.fst) :
+    ∀ (n : ℕ) (cs : List (List ℕ × RT)),
+      pkJ p l L n cs = ∑ j ∈ range n, (cs.map (pkH p l j L)).prod := by
+  intro n
+  induction n with
+  | zero => intro cs; rfl
+  | succ n ih =>
+    intro cs
+    have h : pkJ p l L (n + 1) cs = pkP (pkH p l 0 L) cs +
+        pkJ p l L n (cs.map fun c => (c.1, RT.nx l c.1 c.2)) := rfl
+    rw [h, ih, pkP_eq, sum_range_succ', add_comm]
+    congr 1
+    refine sum_congr rfl fun j _ => ?_
+    rw [List.map_map]
+    congr 1
+    exact List.map_congr_left fun c _ => pkH_nx p l j L c hl
 
 theorem prod_skip (x : ℕ) (A : List ℕ × RT → ℕ) (B : List ℕ × RT → ℕ) :
     ∀ cs : List (List ℕ × RT), (∀ c, c.1.head? ≠ some x → A c = B c) →
@@ -3290,10 +3368,10 @@ theorem elimP_ok (p w : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new :
   have hfst : cs.map Prod.fst = ins.map RFac.scope := by rw [hcs, List.map_map]; rfl
   rw [← hfst] at hL
   let b : ℕ → List (List ℕ × RT) → ℕ := fun j cs => (cs.map (pkH p l j [])).prod
-  have e : pkJ (fun j => pkP (pkH p l j L) cs) (D l) =
+  have e : pkJ p l L (D l) cs =
       pkG (fun cs => ∑ j ∈ Finset.range (D l), b j cs) L cs := by
-    rw [pkJ_eq, ← pkG_sum]
-    exact Finset.sum_congr rfl fun j _ => by rw [pkP_eq, prod_pkH p w l j L cs hL]
+    rw [pkJ_eq p l L (by rw [hS]; simpa using hl), ← pkG_sum]
+    exact Finset.sum_congr rfl fun j _ => by rw [prod_pkH p w l j L cs hL]
   rw [e] at hR
   have hb : ∀ cs' : List (List ℕ × RT), cs'.length = ins.length →
       ∑ j ∈ Finset.range (D l), b j cs' < 2 ^ w := by

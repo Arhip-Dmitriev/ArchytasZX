@@ -98,7 +98,7 @@ ELIM_CHUNK = 2_000
 ELIM_MANY = 1_000
 ELIM_CHUNK_BIG = 200_000
 # `elimR_packs`: most fields of one theorem's packed numbers, and fewest per packed number.
-ELIM_PACK = 8_192
+ELIM_PACK = 32_768
 ELIM_PACK_MIN = 16
 # Entry sums above which an elimination of a fallback (shift step) plan is chunked, not a descent.
 XA_DESC_MAX = 10_000
