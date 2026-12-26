@@ -23,13 +23,14 @@ import pytest
 import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.diagram.graph import Diagram
-from archytaszx.repl.parser import parse_diagram
+from archytaszx.repl.parser import parse_diagram, parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_net import LNet, LNode
 from archytaszx.semantics.lean_numeric import export_numeric_refutation
-from archytaszx.semantics.lean_refute import _Refuter, export_refutation
+from archytaszx.semantics.lean_refute import _expanded, _Refuter, differ_at, export_refutation
 from archytaszx.semantics.lean_scalar import Inv, Rt
 from archytaszx.semantics.lean_subst import (
     State,
@@ -894,3 +895,68 @@ def test_lean_checks_even_dimensions(d: int, tmp_path: Path) -> None:
     assert source is not None
     ok, message = L.check(source, str(tmp_path / "even.lean"))
     assert ok, message
+
+
+BELL_REGISTER_ALTERED = """
+dim d
+count n
+g0 = X(0 -> 1, d)
+g1 = F(d)
+g2 = X(0 -> 1, d)
+g3 = Z(1 -> 2, d)
+g4 = X(2 -> 1, d)
+g5 = X(0 -> 1, literal 34) phase{k: -k/34}
+g6 = X(0 -> 1, literal 34)
+g7 = Z(1 -> 2, literal 34)
+g8 = X(2 -> 1, literal 34)
+g9 = Z(1 -> 1, literal 34) phase{33: 1/2}
+g10 = Z(1 -> 2, literal 34)
+g11 = X(2 -> 1, literal 34)
+g12 = F(literal 34)
+g13 = F(literal 34)
+g14 = X(1 -> 0, literal 34)
+g15 = X(1 -> 0, literal 34) phase{k: k/34}
+wire g0.out0 -- g1.in0, g1.out0 -- g3.in0, g2.out0 -- g4.in0, g3.out1 -- g4.in1
+wire g5.out0 -- g7.in0, g6.out0 -- g8.in0, g7.out1 -- g8.in1, g8.out0 -- g9.in0
+wire g7.out0 -- g10.in0, g9.out0 -- g11.in0, g10.out1 -- g12.in0, g12.out0 -- g13.in0
+wire g13.out0 -- g11.in1, g11.out0 -- g14.in0, g10.out0 -- g15.in0
+repeat n: g0, g1, g2, g3, g4, g5, g7, g10, g12, g13, g15
+outputs g3.out0, g4.out0
+scalar 1/(34*d^(n/2))
+"""
+
+BELL_REGISTER = """
+dim d
+count n
+repeat n: Z(0 -> 2, d)
+scalar d^(-n/2)
+"""
+
+
+def _at_no_pairs() -> list[Diagram]:
+    point = {"d": 1, "n": 0}
+    texts = (BELL_REGISTER_ALTERED, BELL_REGISTER)
+    return [instantiate(_expanded(parse_dsl(t), point, {"n"}), {"d": 1}) for t in texts]
+
+
+def test_sides_equal_modulo_the_first_prime_stay_equal_modulo_the_next() -> None:
+    left, right = _at_no_pairs()
+    with pytest.raises(L.NetUnsupported, match="agree mod p"):
+        _Refuter(left, right, {}, None).run("main")
+    with pytest.raises(L.NetUnsupported):
+        export_refutation(left, right, {})
+    assert not differ_at(left, right, ())
+
+
+def test_the_recheck_keeps_its_own_sums() -> None:
+    left, right = _at_no_pairs()
+    found, fresh = (_Refuter(left, right, {}, None) for _ in range(2))
+    with pytest.raises(L.NetUnsupported):
+        found.run("main")
+    fresh.setup_env()
+    fresh.choose_m()
+    fresh.p, fresh.w = found.p, found.w
+    fresh.share_node_res(found)
+    assert found.__dict__["_rsum"]
+    assert fresh.__dict__["_node_res"] is found.__dict__["_node_res"]
+    assert not fresh.__dict__.get("_rsum")

@@ -2672,13 +2672,10 @@ class _Refuter:
         return acc
 
     def share_node_res(self, other: _Refuter) -> None:
-        """Takes ``other``'s :meth:`node_res` values when both evaluate every node alike, and its
-        :meth:`res_sum` values when also ``p`` and the label table agree."""
+        """Takes ``other``'s :meth:`node_res` values when both evaluate every node alike."""
         names = ("M", "ptab", "tabs", "polys", "sparse", "ctab", "qtab", "dimv_tab", "ks")
         if all(getattr(self, k, None) == getattr(other, k, None) for k in names):
             self.__dict__["_node_res"] = other.__dict__.setdefault("_node_res", {})
-            if self.p == other.p and self.out.labs == other.out.labs:
-                self.__dict__["_rsum"] = other.__dict__.setdefault("_rsum", {})
 
     def hinted(self, bnd: Sequence[int]) -> list[tuple[int, ...]]:
         """The engine's witness index as a value per boundary label, when it fits: a bundled
@@ -3977,7 +3974,7 @@ class _Refuter:
         if count:
             self.res_count(math.prod(dims))
         memo: dict[Any, list[int]] = self.__dict__.setdefault("_rsum", {})
-        key = (tuple(scope), l, tuple((tuple(fs), tuple(tab)) for fs, tab in ins))
+        key = (self.p, tuple(scope), l, tuple((tuple(fs), tuple(tab)) for fs, tab in ins))
         if key not in memo:
             memo[key] = self._res_sum(scope, l, ins, dims)
         return memo[key]
