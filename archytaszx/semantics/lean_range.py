@@ -45,6 +45,9 @@ from archytaszx.diagram.ranges import (
     Term,
     Word,
     at_most,
+    below,
+    equal,
+    holds,
     names_of,
     num,
     satisfiable,
@@ -84,12 +87,38 @@ def _atom(atom: Atom, names: Names, ints: bool) -> str:
     if isinstance(atom, Quot):
         inner = _sum(atom.of, names, ints)
         return f"({inner} {'%' if atom.rest else '/'} {atom.by})"
-    word = _word(atom.word, names)
-    if _is_nat(atom.at):
-        text = f"rd {word} {_sum(atom.at, names, False)}"
+    text = _digit(atom.word, atom.at, names)
+    return f"(({text} : ℕ) : ℤ)" if ints else text
+
+
+def _digit(word: Word, at: Lin, names: Names) -> str:
+    """The digit of ``word`` at ``at``, read through its steps as
+    :func:`~archytaszx.diagram.ranges.satisfiable` does."""
+    if not word.steps:
+        text = names[word.name] if word.name else "([] : List ℕ)"
+        if _is_nat(at):
+            return f"(rd {text} {_sum(at, names, False)})"
+        return f"(rdz {text} {_sum(at, names, True)})"
+    step, low = word.steps[-1], word.before
+    size, new = low.length, num(0)
+    if step.kind == "rev":
+        return _digit(low, size - 1 - at, names)
+    if step.kind == "init":
+        here = at_most(size - 1, at)
+    elif step.kind == "tail":
+        here = below(at, num(0))
     else:
-        text = f"rdz {word} {_sum(atom.at, names, True)}"
-    return f"(({text} : ℕ) : ℤ)" if ints else f"({text})"
+        new = step.digit
+        here = equal(at, {"put": step.at, "first": num(0), "last": size}[step.kind])
+    if here.term.is_number:
+        if holds(here, {}):
+            return nat(new, names)
+        return _digit(low, at + _SHIFT.get(step.kind, 0), names)
+    rest = _digit(low, at + _SHIFT.get(step.kind, 0), names)
+    return f"(if {prop(here, names)} then {nat(new, names)} else {rest})"
+
+
+_SHIFT = {"first": -1, "tail": 1}
 
 
 def _word(word: Word, names: Names) -> WordText:
@@ -351,7 +380,7 @@ class FamWriter:
         if any(x.words for x in xs):
             tail = (
                 "refine ⟨by simp, ⟨by simp <;> omega, ?_⟩, by simp <;> omega, ?_⟩ <;> "
-                "first | (simp <;> omega) | gwithin"
+                "first | (simp <;> gom) | gwithin"
             )
             return (
                 f"finite_labels {size} ({long} + {most}) {most} (by\n"

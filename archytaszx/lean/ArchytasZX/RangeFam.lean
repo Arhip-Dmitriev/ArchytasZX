@@ -507,7 +507,7 @@ theorem sum_ite_ne (l : List ℕ) :
     by_cases h : x = 0
     · subst h
       simpa using ih
-    · rw [List.filter_cons_of_pos (by simpa using h), List.map_cons, List.sum_cons, ih, if_neg h,
+    · rw [List.filter_cons_of_pos (by simpa using h), List.map_cons, List.sum_cons, ih, ite_eq_right h,
         List.length_cons, Nat.add_comm]
 
 /-- The entry of a node by sums, with the output ports `os` and the input ports `is`. -/

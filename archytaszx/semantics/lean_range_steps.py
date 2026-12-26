@@ -251,14 +251,16 @@ class RangeExport(FamWriter):
         items: tuple[Sequence[int], Sequence[int]] = t.inference.data["items"]  # type: ignore[assignment]
         left, right = wired(t.lhs, t.rhs, *items)
         name = self.premise(t.inference.premises[0], left, right)
-        one = wired_lemma(self, a, self.fam(left), items[0])
-        two = wired_lemma(self, c, self.fam(right), items[1])
         args = self.args(a.params, "(by gd)")
-        return (
-            f"  refine (GFam.ev_wired ({one} {args}) σ).trans ?_\n"
-            f"  refine ({name} {args} σ).trans ?_\n"
-            f"  exact (GFam.ev_wired ({two} {args}) σ).symm"
-        )
+        out = ""
+        if items[0]:
+            one = wired_lemma(self, a, self.fam(left), items[0])
+            out = f"  refine (GFam.ev_wired ({one} {args}) σ).trans ?_\n"
+        out += f"  refine ({name} {args} σ).trans ?_\n"
+        if not items[1]:
+            return out + "  rfl"
+        two = wired_lemma(self, c, self.fam(right), items[1])
+        return out + f"  exact (GFam.ev_wired ({two} {args}) σ).symm"
 
     # -- opened links ----------------------------------------------------------------------------
 
