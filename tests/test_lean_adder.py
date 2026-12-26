@@ -142,15 +142,6 @@ def test_the_literal_refuses_what_it_cannot_state() -> None:
         bad, _ = _fca("dim d", FCA.replace(old, new, 1))
         with pytest.raises(ValueError):
             lean_adder.fam_literal(bad, "d")
-    swapped = parse_dsl(
-        "dim d"
-        + FCA_SPEC.replace("t = S(d^j, d)", "t = S(d, d^j)")
-        .replace("t.in0 -> t.out0", "t.in0 -> t.out1")
-        .replace("t.out0 -- e.in0", "t.out1 -- e.in0")
-        .replace("outputs t.out1", "outputs t.out0")
-    )
-    with pytest.raises(ValueError):
-        lean_adder.fam_literal(swapped, "d")
 
 
 @pytest.mark.parametrize("sizes", ["dim d = 11\ncount n = 2", "dim d\ncount n = 3", "dim d = 2"])

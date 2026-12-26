@@ -97,6 +97,7 @@ from archytaszx.rewrite.rule import assumed
 from archytaszx.semantics import (
     lean_adder,
     lean_bounded,
+    lean_family,
     lean_net,
     lean_refute,
     lean_sym,
@@ -3171,6 +3172,7 @@ def _lean(
         boxed = free_mult_symbols(theorem.lhs) & free_mult_symbols(theorem.rhs)
         family = (
             lean_adder.export_family(theorem.lhs, theorem.rhs, theorem.variables, name)
+            or lean_family.export_family(theorem.lhs, theorem.rhs, theorem.variables, name)
             if set(theorem.variables) <= boxed
             else None
         )

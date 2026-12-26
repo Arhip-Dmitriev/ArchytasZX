@@ -321,12 +321,21 @@ def _fam_ix(e: object, base: str) -> tuple[int, str | None]:
     return 0, f"fun n j => if {s} = 0 then n else {s} - 1"
 
 
+def _turns(turns: sympy.Expr, text: str) -> sympy.Expr:
+    """The expression ``text`` over the leg values ``x``, ``y`` and the symbols of ``turns``."""
+    names = {str(s): s for s in turns.free_symbols}
+    return sympy.sympify(text, locals=names | {"x": INDEX, "y": INDEX2})
+
+
 def _is_turns(turns: sympy.Expr, text: str) -> bool:
     """Whether ``turns`` is the expression ``text`` over the leg values ``x``, ``y``, the
     copies ``j``, ``m``, the count ``n`` and the base."""
-    names = {str(s): s for s in turns.free_symbols}
-    names |= {"x": INDEX, "y": INDEX2}
-    return bool(simplify(turns - sympy.sympify(text, locals=names)) == 0)
+    return bool(simplify(turns - _turns(turns, text)) == 0)
+
+
+def turn_ratio(turns: sympy.Expr, text: str) -> sympy.Expr:
+    """``turns`` over the expression ``text``, simplified."""
+    return simplify(turns / _turns(turns, text))
 
 
 def _fam_port(r: object) -> str:
@@ -334,10 +343,11 @@ def _fam_port(r: object) -> str:
     return f"⟨{int(r.node_id)}, {out}, {r.index}⟩"  # type: ignore[attr-defined]
 
 
-def fam_literal(dg: Diagram, base: str) -> str:
+def fam_literal(dg: Diagram, base: str, shift: int = 2) -> str:
     """The boxed diagram ``dg`` as a ``FamDiagram`` term: node boxes, chain links, pair boxes and
-    the phase, dimension and leg indices, dimensions read as powers of ``base``; ValueError for
-    a phase or a second binder dimension the term cannot state."""
+    the phase, dimension and leg indices, dimensions read as powers of ``base``, unary phases
+    those of ``shift``; ValueError for a phase or a second binder dimension the term cannot
+    state."""
     pair_nodes = {
         int(x): b for b in dg.bang_boxes.values() if b.pair_of is not None for x in b.node_scope
     }
@@ -363,7 +373,10 @@ def fam_literal(dg: Diagram, base: str) -> str:
             if f:
                 dms.append(f"({int(x)}, {f})")
             low = nd.inputs[1].dim if g == "B" else nd.outputs[1].dim
-            if _fam_ix(low, base) != (0, None):
+            at, f = _fam_ix(low, base)
+            if f:
+                phs.append(f"({int(x)}, {f})")
+            elif at:
                 raise ValueError(f"second dimension {low} of node {int(x)}")
         elif g == "Zp":
             turns = nd.phase.pair.to_sympy_turns()  # type: ignore[union-attr]
@@ -379,9 +392,9 @@ def fam_literal(dg: Diagram, base: str) -> str:
             rule = getattr(nd.phase, "rule", None) if nd.phase is not None else None
             if rule is not None:
                 turns = rule.to_sympy_turns()
-                if _is_turns(turns, f"2*{base}**(j-n)*x"):
+                if _is_turns(turns, f"{shift}*{base}**(j-n)*x"):
                     phs.append(f"({int(x)}, fun _ j => j + 1)")
-                elif _is_turns(turns, f"-2*{base}**(-n)*x"):
+                elif _is_turns(turns, f"-({shift})*{base}**(-n)*x"):
                     phs.append(f"({int(x)}, fun n _ => n + 1)")
                 else:
                     raise ValueError(f"phase {turns}")
@@ -588,7 +601,7 @@ FAMILIES = (
 """The families export_family tries, in order."""
 
 
-def _base(dg: Diagram) -> str | None:
+def base_dimension(dg: Diagram) -> str | None:
     """The dimension of the first boundary leg, a symbol or a number, or None."""
     for r in dg.boundary_inputs:
         nd = dg.nodes[r.node_id]
@@ -640,7 +653,7 @@ def _matches(lhs: Diagram, rhs: Diagram, symbol: str, fam: Family) -> str | None
     from archytaszx.diagram.bangbox import instantiate_symbol
     from archytaszx.semantics import lean_net
 
-    base = _base(lhs)
+    base = base_dimension(lhs)
     if base is None or not _same_family(lhs, rhs, symbol, fam, base):
         return None
     d: str | None = None
