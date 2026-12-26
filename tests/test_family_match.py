@@ -155,3 +155,34 @@ def test_a_phase_reads_its_own_index() -> None:
     ):
         found = general_proof(parse_dsl(a), parse_dsl(other), ("match",))
         assert (found is not None) is equal
+
+
+ROW = """count n
+v = Z(1 -> 1) phase{k: a*k/d}; w = X(1 -> 1) phase{k: b*k/d}
+repeat 3*n<=j<3*n+2 as V: v,w
+link v.out0[j] -> w.in0[j]
+link w.out0[j] -> v.in0[j+1] when j+1<3*n+2
+inputs v.in0[3*n]
+outputs w.out0[3*n+1]"""
+WRITTEN = """v = Z(1 -> 1) phase{k: a*k/d}; w = X(1 -> 1) phase{k: b*k/d}
+x = Z(1 -> 1) phase{k: a*k/d}; y = X(1 -> 1) phase{k: b*k/d}
+wire v.out0 -- w.in0, w.out0 -- x.in0, x.out0 -- y.in0
+inputs v.in0
+outputs y.out0"""
+
+
+def test_a_box_against_its_copies_written_out() -> None:
+    a, b = parse_dsl(ROW), parse_dsl(WRITTEN)
+    assert b.family is None
+    for x, y in ((a, b), (b, a)):
+        assert general_proof(x, y, ("match",)) is not None
+        assert general_proof(x, y) is None
+    for old, new in (("3*n+2", "3*n+3"), ("a*k/d", "2*a*k/d"), ("a*k/d", "(j-3*n)*k/d")):
+        other = parse_dsl(
+            ROW.replace(old, new).replace("[3*n+1]", "[3*n+2]" if "3*n+" in new else "[3*n+1]")
+        )
+        assert general_proof(other, b, ("match",)) is None
+    with pytest.raises(kernel.KernelError, match="one side with general boxes"):
+        kernel.as_families(b, b)
+    with pytest.raises(kernel.KernelError, match="one side with general boxes"):
+        kernel.as_families(a, a)

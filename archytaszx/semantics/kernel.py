@@ -179,8 +179,8 @@ class Inference:
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
     bounded_width, open_width, induction, induction_offset, induction_param,
     induction_offset_param, phase_instance, subst, shift, or for general boxes relabel, tidy,
-    removal, cut, parts, copies, join_items, wires, identities, renamed_copies, cases, no_values,
-    without_boxes and scaled."""
+    removal, cut, parts, copies, join_items, wires, as_family, identities, renamed_copies, cases,
+    no_values, without_boxes and scaled."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -978,6 +978,27 @@ def wires(
     _expects("wires", t, *wired(a, b, items_a, items_b))
     data: dict[str, object] = {"items": (tuple(items_a), tuple(items_b))}
     return Theorem(_TOKEN, a, b, Inference("wires", (t,), data=data))
+
+
+def as_families(a: Diagram, b: Diagram) -> Pair:
+    """Both sides, the one without general boxes as a family without boxes."""
+    with _moving("as_family"):
+        if (a.family is None) == (b.family is None):
+            raise KernelError("as_family: one side with general boxes and one without are needed")
+        _valid(a, b)
+        if a.family is None:
+            a = family_parts.as_family(a, b)
+        else:
+            b = family_parts.as_family(b, a)
+        _valid(a, b)
+        return a, family_moves.aligned(a, b)
+
+
+@_trace.traced("kernel.as_family")
+def as_family(t: Theorem, a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` when ``t`` joins the :func:`as_families`."""
+    _expects("as_family", t, *as_families(a, b))
+    return Theorem(_TOKEN, a, b, Inference("as_family", (t,)))
 
 
 def bare(a: Diagram, b: Diagram, nodes_a: Sequence[int], nodes_b: Sequence[int]) -> Pair:

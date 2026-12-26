@@ -45,7 +45,7 @@ from archytaszx.diagram.general import (
     node_read,
 )
 from archytaszx.diagram.generators import Z_SPIDER
-from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
 from archytaszx.diagram.ranges import (
     MARK,
@@ -235,6 +235,32 @@ def _joined(assumed: Cond, x: Wires[Key], i: int, y: Wires[Key], j: int) -> Wire
     return Wires(
         "link", Range((*x.range.vars, *values.values()), guard), ends, f"{x.text}; {y.text}"
     )
+
+
+def as_family(diagram: Diagram, like: Diagram) -> GeneralDiagram:
+    """The plain ``diagram``, without boxes, as a family with the counts and conditions of
+    ``like``."""
+    f = _family(like)
+    if diagram.family is not None or diagram.bang_boxes:
+        raise MoveError("the plain side has boxes")
+    if diagram.parameters or diagram.divisors:
+        raise MoveError("a parameter with a value, or a divisor")
+    place = {n: NodeId(i) for i, n in enumerate(diagram.nodes)}
+
+    def end(ref: PortRef) -> tuple[PortRef, tuple[Term, ...]]:
+        return replace(ref, node_id=place[ref.node_id]), ()
+
+    wires: list[Wires[PortRef]] = [
+        Wires(_kind(ref), Range(), (end(ref),), f"boundary slot {k}")
+        for refs in (diagram.boundary_inputs, diagram.boundary_outputs)
+        for k, ref in enumerate(refs)
+    ]
+    wires += [Wires("link", Range(), (end(w.a), end(w.b)), "wire") for w in diagram.sorted_wires()]
+    nodes = tuple((f"n{i}", replace(diagram.nodes[n], id=NodeId(i))) for n, i in place.items())
+    family = Family(
+        f.counts, f.dims, f.stated, nodes, (), (None,) * len(nodes), (), tuple(wires), ()
+    )
+    return GeneralDiagram(family, diagram.scalar, {})
 
 
 def with_condition(diagram: Diagram, cond: Cond) -> GeneralDiagram:
@@ -430,6 +456,7 @@ def plain_pair(left: Diagram, right: Diagram) -> tuple[Diagram, Diagram]:
 __all__ = [
     "Places",
     "_Draft",
+    "as_family",
     "cut_links",
     "join_items",
     "names_in",

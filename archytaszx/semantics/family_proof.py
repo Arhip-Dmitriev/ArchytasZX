@@ -98,7 +98,14 @@ class _Search:
             self.stopped = f"{GOALS} equations" if self.left < 0 else f"depth {DEPTH}"
             return None
         if a.family is None or b.family is None:
-            return self.plain(a, b)
+            if "match" not in self.ways or a.family is b.family:
+                return self.plain(a, b)
+            try:
+                found = self.solve(*kernel.as_families(a, b), depth + 1)
+                return None if found is None else kernel.as_family(found, a, b)
+            except kernel.KernelError as exc:
+                self.notes.append(str(exc))
+                return None
         for attempt in (kernel.relabel, kernel.no_values):
             try:
                 return attempt(a, b)
@@ -642,7 +649,7 @@ def general_proof(
         return kernel.relabel(left, right)
     except kernel.KernelError:
         pass
-    if not ways or left.family is None or right.family is None:
+    if not ways or (left.family is None and right.family is None):
         return None
     search = _Search(ways)
     try:
