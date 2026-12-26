@@ -12,9 +12,9 @@
 # limitations under the License.
 
 """Lean output for two sides whose copies are equal up to a diagram on the links
-(ArchytasZX/FamCellsMove.lean): powers of F, a phase. ``move_diagrams`` closes every count from
-three equations of the verified normaliser: the diagram passes through a copy, and it splits off
-the part outside on one side and joins it on the other."""
+(ArchytasZX/FamCellsMove.lean): powers of F, a phase, a Z on two links.
+``move_diagrams`` closes every count from three equations of the verified normaliser: the diagram
+passes through a copy, and it splits off the part outside on one side and joins it on the other."""
 
 from __future__ import annotations
 
@@ -31,12 +31,14 @@ from archytaszx.semantics.lean_cells import (
     Open,
     _Fam,
     _reads,
+    expansion,
     family,
     orders,
     sides_note,
+    uncut,
 )
 from archytaszx.semantics.lean_chainfam import LPort, _lnat
-from archytaszx.semantics.lean_meet import _BINDER, _diagram, _head, _Pieces, _PNet
+from archytaszx.semantics.lean_meet import _BINDER, _bent, _diagram, _faces, _head, _Pieces, _PNet
 
 FULL = 2
 """The most links that get different gates."""
@@ -48,8 +50,15 @@ Word = tuple[PhaseVector | None, ...]
 """Gates on a link from its input on: a phase of a Z node, or F at None."""
 
 
-def _gates(words: Sequence[Word]) -> Open:
-    """The gates on each link, a phaseless Z(1 -> 1) for no gate."""
+def _gates(words: Sequence[Word], merge: bool) -> Open:
+    """The gates on each link, a phaseless Z(1 -> 1) for no gate, after a Z on all for ``merge``."""
+    if merge:
+        n = len(words)
+        z = Open(
+            [(0, "Z", n, n)], {}, [], *([(0, out, i) for i in range(n)] for out in (True, False))
+        )
+        gated = _gates(words, False)
+        return _seq(1, z, gated)
     phases: dict[int, PhaseVector] = {}
     out = Open([], phases, [], [], [])
     for word in words:
@@ -97,8 +106,8 @@ def _seq(k: int, first: Open, second: Open) -> Open:
     )
 
 
-def _back(a: _Fam, words: Sequence[Word], start: int) -> Open:
-    """The part of ``a`` outside its boxes after the inverse gates on the link starts."""
+def _back(a: _Fam, words: Sequence[Word], merge: bool, start: int) -> Open:
+    """The part of ``a`` outside its boxes after the adjoint of ``_gates`` on the link starts."""
     starts, last = a.ends(False)
     rest = a.opened(False, starts, [*a.own(False), *last])
     nodes, wires, outs, phases = list(rest.nodes), list(rest.wires), [], dict(rest.phases)
@@ -111,23 +120,28 @@ def _back(a: _Fam, words: Sequence[Word], start: int) -> Open:
             at = (start, True, 0)
             start += 1
         outs.append(at)
+    if merge:
+        nodes.append((start, "Z", len(outs), len(outs)))
+        wires += [(at, (start, False, i)) for i, at in enumerate(outs)]
+        outs = [(start, True, i) for i in range(len(outs))]
     return Open(nodes, phases, wires, outs, rest.ins)
 
 
-def _choices(a: _Fam, b: _Fam) -> Iterator[tuple[Word, ...]]:
-    """The gates tried on the links: powers of F, on a single link also a phase of the diagrams or
-    its negative before or after them."""
+def _choices(a: _Fam, b: _Fam) -> Iterator[tuple[tuple[Word, ...], bool]]:
+    """The gates tried on the links and whether a Z joins the links before them: powers of F, on a
+    single link also a phase of the diagrams or its negative before or after them."""
     links = len(a.links)
     powers: list[Word] = [(None,) * t for t in range(4)]
     if links > FULL:
-        yield from ((powers[t],) * links for t in (1, 3, 2))
+        yield from (((powers[t],) * links, False) for t in (1, 3, 2))
         return
     ranked = sorted(
         itertools.product(powers, repeat=links),
         key=lambda t: (sum(map(bool, t)), [*map(len, t)]),
     )
-    yield from ranked[1:]
+    yield from ((t, False) for t in ranked[1:])
     if links > 1:
+        yield from ((t, True) for t in ranked)
         return
     seen: list[PhaseVector] = []
     for side in (a, b):
@@ -138,16 +152,17 @@ def _choices(a: _Fam, b: _Fam) -> Iterator[tuple[Word, ...]]:
                     if y not in seen:
                         seen.append(y)
     for q in seen[:PHASES]:
-        yield from (((*p, q),) for p in powers)
-        yield from (((q, *p),) for p in powers[1:])
+        yield from ((((*p, q),), False) for p in powers)
+        yield from ((((q, *p),), False) for p in powers[1:])
 
 
 def _agree(dim: Dim, a: _PNet, sa: sp.Expr, b: _PNet, sb: sp.Expr) -> bool:
     """Whether the two networks are decided equal."""
     from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
-    left, right = _diagram(a, dim, sa), _diagram(b, dim, sb)
-    return decide_equal(left, right).verdict is EqualityVerdict.EQUAL
+    if _faces(a) != _faces(b):
+        a, b = _bent(a), _bent(b)
+    return decide_equal(_diagram(a, dim, sa), _diagram(b, dim, sb)).verdict is EqualityVerdict.EQUAL
 
 
 def export_moved(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> str:
@@ -158,7 +173,7 @@ def export_moved(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> 
     if own != len(b.own(False)) or len(a.own(True)) != len(b.own(True)):
         raise PathSumUnsupported("the copies differ in boundary legs")
     k = 1 + 4 * len(a.links) + max(x for s in (a, b) for x, *_ in s.nodes)
-    for _ in orders(b):
+    for _ in orders(a, b):
         first, second = a.ends(True)
         cell_a = a.opened(True, [*first, *a.own(True)], second)
         starts, last = a.ends(False)
@@ -167,9 +182,9 @@ def export_moved(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> 
         cell_b = b.opened(True, first, [*b.own(True), *second])
         starts, last = b.ends(False)
         rest_b = b.opened(False, starts, [*b.own(False), *last])
-        for words in _choices(a, b):
-            x = _gates(words)
-            q = _back(a, words, k - 4 * len(a.links))
+        for words, merge in _choices(a, b):
+            x = _gates(words, merge)
+            q = _back(a, words, merge, k - 4 * len(a.links))
             turned = Open(q.nodes, q.phases, q.wires, [*q.outs, *q.ins[:own]], q.ins[own:])
             pairs = (
                 (_seq(k, x, cell_a).net(), _seq(k, cell_b, x).net()),
@@ -249,13 +264,20 @@ def _written(
     lines += [
         "/-- The two sides equal at every index. -/",
         f"theorem {name}{bind} ({nv} : ℕ) :",
-        f"    DEqual {env} ({join.left} * ({cell.left}) ^ {times}) (FA.famExpand {times})",
-        f"      ({join.right} * ({cell.right}) ^ {times}) (FB.famExpand {times}) :=",
-        f"  FamDiagram.move_diagrams (da := {ds}) (db := {ds})",
-        f"    {' '.join([dk] * 9)}",
-        f"    (fun _ _ => rfl) {' '.join([dk] * 3)}",
-        *["    (by unfold Diagram.portsOK; decide +kernel)"] * 6,
-        f"    (cell{hyp}) (split{hyp}) (join{hyp}) {times}",
+        f"    DEqual {env} ({join.left} * ({cell.left}) ^ {times}) {expansion('A', a, times)}",
+        f"      ({join.right} * ({cell.right}) ^ {times}) {expansion('B', b, times)} :=",
+        *uncut(
+            a,
+            b,
+            times,
+            [
+                f"  FamDiagram.move_diagrams (da := {ds}) (db := {ds})",
+                f"    {' '.join([dk] * 9)}",
+                f"    (fun _ _ => rfl) {' '.join([dk] * 3)}",
+                *["    (by unfold Diagram.portsOK; decide +kernel)"] * 6,
+                f"    (cell{hyp}) (split{hyp}) (join{hyp}) {times}",
+            ],
+        ),
         "",
         "end ArchytasZX.Export",
         "",

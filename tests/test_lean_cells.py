@@ -114,6 +114,26 @@ def _moved(gates: str, first: str, last: str) -> str:
     )
 
 
+def _hub(gates: str, kind: str = "X", scalar: str = "1") -> str:
+    """A spider outside the box with a leg into every copy, ``gates`` on it."""
+    rows = [f"g{i} = {g}" for i, g in enumerate(gates.split(";"))]
+    names = ["h.out1", *(x for i in range(len(rows)) for x in (f"g{i}.in0", f"g{i}.out0"))]
+    wires = ", ".join(f"{a} -- {b}" for a, b in zip(names[::2], names[1::2], strict=False))
+    return (
+        f"count n\nh = {kind}(0 -> 2, d)\nrepeat n as V: {', '.join(rows)}\n"
+        f"wire {wires}\noutputs {names[-1]}, h.out0\nscalar {scalar}"
+    )
+
+
+def _fan(gate: str, end: str) -> str:
+    """A chain of copies with ``gate`` on the leg of each, ``end`` on the last."""
+    return (
+        f"count n\na = Z(0 -> 1, d)\nb = {end}\nrepeat n as V: c = Z(1 -> 2, d), f = {gate}\n"
+        "wire a.out0 -- c.in0, c.out0 -- b.in0, c.out1 -- f.in0\n"
+        "chain V: c.out0 -> c.in0\noutputs f.out0, b.out0"
+    )
+
+
 COPY, QUBIT = "Z(1 -> 2, literal 2)", "F(literal 2)"
 PLUS, TURN, TURNED = (
     "Z(0 -> 1, literal 2)",
@@ -139,8 +159,14 @@ EQUAL = {
         _moved(f"{QUBIT};{COPY};{TURN}", TURNED, "Z(1 -> 1, literal 2)"),
         _moved(f"{TURN};{QUBIT};{COPY}", PLUS, TURN),
     ),
+    "hub": (_hub(WIRE), _hub(FOUR)),
+    "hub_chain": (_fan(WIRE, WIRE), _hub(WIRE, "Z")),
+    "hub_sum": (_fan("F(d)", "F(d)"), _hub(WIRE)),
 }
 """Chains equal copy by copy."""
+
+CUT = {"hub": "DA.expandK", "hub_chain": "FA.famExpand", "hub_sum": "FA.famExpand"}
+"""The left side of the claims whose chains come from a cut."""
 
 ALTERED = {
     "cluster": (_cluster(), _cluster(INVERSE)),
@@ -157,8 +183,13 @@ ALTERED = {
         _moved(f"{QUBIT};{COPY};{TURN}", TURNED, "Z(1 -> 1, literal 2)"),
         _moved(f"{TURN};{QUBIT};{COPY}", TURNED, TURN),
     ),
+    "hub": (_hub(WIRE), _hub(INVERSE)),
+    "hub_chain": (_fan(WIRE, WIRE), _hub(WIRE)),
+    "hub_sum": (_fan("F(d)", "F(d)"), _hub(INVERSE)),
+    "hub_scalar": (_fan("F(d)", "F(d)"), _hub(WIRE, scalar="d^n")),
 }
-"""A gate, an end, the closing gate, the scalar, a turn of the copies, the start changed."""
+"""A gate, an end, the closing gate, the scalar, a turn of the copies, the start, the
+spider changed."""
 
 
 def _export(name: str) -> str:
@@ -170,7 +201,8 @@ def _export(name: str) -> str:
 def test_the_export_is_over_the_diagrams_without_axioms(name: str) -> None:
     source = _export(name)
     assert "\naxiom " not in source and "sorry" not in source
-    assert K.diagram_level(source) and "(FA.famExpand" in source
+    assert K.diagram_level(source) and f"({CUT.get(name, 'FA.famExpand')}" in source
+    assert ("Diagram.cut_" in source) == (name in CUT)
     assert ("cells_indexed" in source) == (name == "turns")
 
 
@@ -215,8 +247,9 @@ def _altered(source: str, family: str, change: tuple[str, str]) -> str:
 
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
 def test_lean_rejects_an_altered_export(tmp_path: object) -> None:
-    """A phase of a copy, the wiring of the chain, the count of one side, the scalar per copy."""
-    turns, two, loops = map(_export, ("turns", "two", "loops"))
+    """A phase of a copy, the wiring of the chain, the count of one side, the scalar per copy,
+    the spider with a leg into every copy."""
+    turns, two, loops, hub = map(_export, ("turns", "two", "loops", "hub_sum"))
     links = re.search(r"links := \[⟨(.*?), (⟨.*?⟩), (.*?)⟩,\s+⟨(.*?), (⟨.*?⟩), ", two)
     assert links is not None
     altered = [
@@ -225,6 +258,8 @@ def test_lean_rejects_an_altered_export(tmp_path: object) -> None:
         two.replace(links[2], "L2").replace(links[5], links[2]).replace("L2", links[5]),
         _altered(loops, "FB", (r"\(FB\.famExpand n\)", "(FB.famExpand (n + 1))")),
         _altered(loops, "FB", (r"\^ n\) \(FB", "^ (2 * n)) (FB")),
+        _altered(hub, "DB", (r"\.X", ".Z")),
+        _altered(hub, "DB", (r"\(DB\.expandK fun _ => n\)", "(DB.expandK fun _ => n + 1)")),
     ]
     for i, bad in enumerate(altered):
         ok, _ = L.check(bad, f"{tmp_path}/altered{i}.lean")

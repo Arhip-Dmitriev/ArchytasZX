@@ -15,14 +15,15 @@
 (ArchytasZX/FamCells.lean). Each side is a ``FamDiagram``; one copy of the boxes with the link
 ports open and the part outside with the link ends open are proved equal to the other side's by
 the verified normaliser (lean_sym.export_symbolic), and ``cells_diagrams`` closes every count;
-``cells_indexed`` (ArchytasZX/FamCellsIndex.lean) when a phase reads the copy index."""
+``cells_indexed`` (ArchytasZX/FamCellsIndex.lean) when a phase reads the copy index. Wires from
+outside into every copy are first put on chains of spiders (ArchytasZX/FamHub.lean)."""
 
 from __future__ import annotations
 
 import itertools
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -107,6 +108,12 @@ class _Fam:
     held: bool
     a: sp.Expr
     r: sp.Expr
+    cut: int = 0
+    """The first id the cut of wires into the box adds, ``0`` for no cut."""
+    whole: _Fam | None = None
+    """The side before the cut."""
+    back: bool = False
+    """Whether the cut's chains run from the last copy to the first."""
 
     def part(self, inside: bool) -> _PNet:
         """Lean's ``cell`` or ``rest`` as a network, its slots first."""
@@ -201,7 +208,15 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
     p, r = count.coeff(index, 1), count.coeff(index, 0)
     if p != 1 and simplify(ratio - 1) != 0:
         raise PathSumUnsupported("a growing scalar with several copies per step")
-    return _Fam(
+    boxed = {int(x) for box in boxes for x in box.node_scope}
+    if not links and any((a[0] in boxed) != (b[0] in boxed) for a, b in wires):
+        if len(boxes) != 1 or boxes[0].index is not None:
+            raise PathSumUnsupported("wires into several boxes, or into one with an index")
+        wires = [(b, a) if a[0] in boxed and b[0] not in boxed else (a, b) for a, b in wires]
+        cut = nid
+    else:
+        cut = 0
+    side = _Fam(
         nodes,
         phases,
         wires,
@@ -212,18 +227,99 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
         len(nodes) > size,
         simplify(scalar.subs(index, 0) / ratio**r),
         simplify(ratio * per),
+        cut,
+    )
+    return _cut(side, False) if cut else side
+
+
+def _cut(d: _Fam, back: bool) -> _Fam:
+    """Lean's ``Diagram.cut``: each wire into the box on a chain of spiders."""
+    boxed = set(d.boxes[0])
+    rows = {n[0]: n for n in d.nodes}
+    knots: list[Row] = []
+    caps: list[Row] = []
+    wires, links, hubs = [], [], []
+    for j, (a, b) in enumerate(d.wires):
+        x = d.cut + 2 * j
+        if a[0] in boxed or b[0] not in boxed:
+            wires.append((a, b))
+            continue
+        kind = rows[a[0]][1]
+        if not a[1] or kind not in ("Z", "X"):
+            raise PathSumUnsupported("a wire into the box from no output of a spider")
+        knots.append((x, kind, 2, 1))
+        caps.append((x + 1, kind, 0, 1))
+        wires.append(((x, True, 1), b))
+        ends = [((x, True, 0), (x + 1, False, 0)), ((x, False, 0), a)]
+        (l1, e1), (l2, e2) = reversed(ends) if back else ends
+        links.append((l1, l2, e1, e2))
+        hubs.append(a[0])
+    if len(set(hubs)) != len(hubs):
+        raise PathSumUnsupported("a spider with two wires into the box")
+    return replace(
+        d,
+        nodes=[*d.nodes, *knots, *caps],
+        wires=wires,
+        boxes=[[*d.boxes[0], *(x for x, *_ in knots)]],
+        links=links,
+        whole=d,
+        back=back,
     )
 
 
-def orders(b: _Fam) -> Iterator[None]:
-    """Puts the links of a side in every order."""
-    for links in itertools.permutations(b.links):
-        b.links = list(links)
-        yield
+def orders(a: _Fam, b: _Fam) -> Iterator[None]:
+    """Puts the links of a side without a cut in every order and turns the chains of one with."""
+    side = b if b.whole is None else a
+    other = a if side is b else b
+    for back in (False, True) if other.whole is not None else (False,):
+        if other.whole is not None:
+            other.links, other.back = _cut(other.whole, back).links, back
+        if side.whole is not None:
+            yield
+            continue
+        for links in itertools.permutations(side.links):
+            side.links = list(links)
+            yield
+
+
+def expansion(tag: str, s: _Fam, times: str) -> str:
+    """A side at every count in the claim."""
+    return (
+        f"(F{tag}.famExpand {times})" if s.whole is None else f"(D{tag}.expandK fun _ => {times})"
+    )
+
+
+def _bool(s: _Fam) -> str:
+    """The direction of a cut in Lean."""
+    return str(s.back).lower()
+
+
+def uncut(a: _Fam, b: _Fam, times: str, proof: Sequence[str]) -> list[str]:
+    """The proof over the cuts as one over the sides."""
+    ds = f"(ds := {_lnat([0] * len(a.links))})"
+    out = list(proof)
+    for tag, s, side in (("A", a, "left"), ("B", b, "right")):
+        if s.whole is not None:
+            head = f"  Diagram.cut_{side} (D := D{tag}) (c := {s.cut}) (r := {_bool(s)}) {ds}"
+            out = [f"{head}", f"    (by decide +kernel) (fun _ => rfl) {times} (", *out]
+            out[-1] += ")"
+    return out
 
 
 def family(tag: str, s: _Fam, pieces: _Pieces, fixed: int) -> list[str]:
     """The Lean definition of a side; the phase rows from ``fixed`` on read the copy."""
+    if s.whole is not None:
+        text = family(tag, replace(s.whole, whole=None), pieces, fixed)
+        return [
+            text[0],
+            f"def D{tag} : Diagram :=",
+            text[2].replace("  base :=\n    ", "  "),
+            *text[3:5],
+            "",
+            "/-- The same with the wires into the box on chains of spiders. -/",
+            f"def F{tag} : FamDiagram := D{tag}.cut {s.cut} {_bool(s)}",
+            "",
+        ]
     step = len(pieces.table.bodies) - fixed
     rows = ((x, pieces.phase(s.phases.get(x))) for x, *_ in s.nodes)
     ph = ", ".join(f"({x}, fun _ j => {i} + {step} * j)" for x, i in rows if i >= fixed)
@@ -257,6 +353,16 @@ def _at(text: str, value: str) -> str:
 
 def sides_note(a: _Fam, b: _Fam) -> list[str]:
     """What the header says of the two sides."""
+    if a.whole is not None or b.whole is not None:
+        return [
+            "`DA` or `DB` is a side as written, `FA` and `FB` have the wires into a box on",
+            "chains of spiders (`Diagram.cut`)"
+            + (
+                " and a phaseless Z(1 -> 1) node on each chain end that is open."
+                if a.held or b.held
+                else "."
+            ),
+        ]
     if not (a.held or b.held):
         return ["`FA` and `FB` are the two sides with their boxes, as written."]
     return [
@@ -268,7 +374,7 @@ def sides_note(a: _Fam, b: _Fam) -> list[str]:
 def _plain(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> str:
     """The export when the cells are equal and the parts outside are."""
     reasons: list[str] = []
-    for _ in orders(b):
+    for _ in orders(a, b):
         cell_a, rest_a = a.part(True), a.part(False)
         cell_b, rest_b = b.part(True), b.part(False)
         if any(len(x.net[2]) != len(y.net[2]) for x, y in ((cell_a, cell_b), (rest_a, rest_b))):
@@ -351,9 +457,9 @@ def _plain(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> str:
     lines += [
         "/-- The two sides equal at every index. -/",
         f"theorem {name}{bind} ({nv} : ℕ) :",
-        f"    DEqual {whole} ({rest.left} * ({cell.left}) ^ {times}) (FA.famExpand {times})",
-        f"      ({rest.right} * ({cell.right}) ^ {times}) (FB.famExpand {times}) :=",
-        *proof,
+        f"    DEqual {whole} ({rest.left} * ({cell.left}) ^ {times}) {expansion('A', a, times)}",
+        f"      ({rest.right} * ({cell.right}) ^ {times}) {expansion('B', b, times)} :=",
+        *uncut(a, b, times, proof),
         "",
         "end ArchytasZX.Export",
         "",
@@ -390,4 +496,4 @@ def export_cells(left: Diagram, right: Diagram, index: sp.Symbol, name: str) -> 
             raise PathSumUnsupported(f"{exc}; {other}") from other
 
 
-__all__ = ["Open", "export_cells", "family", "orders", "sides_note"]
+__all__ = ["Open", "expansion", "export_cells", "family", "orders", "sides_note", "uncut"]

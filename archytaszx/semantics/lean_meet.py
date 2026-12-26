@@ -315,6 +315,35 @@ def _diagram(p: _PNet, dim: Dim, scalar: sp.Expr) -> Diagram:
     return d
 
 
+def _faces(p: _PNet) -> list[bool]:
+    """Whether each boundary slot is an output of its node."""
+    heads = {x for _, outs, _ in p.net[0] for x in outs}
+    return [x in heads for x in p.net[2]]
+
+
+def _as_diagrams(a: _PNet, sa: sp.Expr, b: _PNet, sb: sp.Expr, dim: Dim) -> tuple[Diagram, Diagram]:
+    """``_diagram`` of both, every slot a boundary output when the sides differ in direction."""
+    pair = _diagram(a, dim, sa), _diagram(b, dim, sb)
+    if _faces(a) != _faces(b):
+        for d, p in zip(pair, (a, b), strict=True):
+            outs, ins = iter(d.boundary_outputs), iter(d.boundary_inputs)
+            d.set_boundary_outputs([next(outs if face else ins) for face in _faces(p)])
+            d.set_boundary_inputs([])
+    return pair
+
+
+def _bent(p: _PNet) -> _PNet:
+    """``p`` with a phaseless Z(0 -> 2) on each slot that is an input of its node."""
+    rows, wires, slots = p.net
+    top = 1 + max([-1, *wires, *slots])
+    new = {x: top + i for i, x in enumerate(slots) if not _faces(p)[i]}
+    turned = [(k, outs, tuple(new.get(x, x) for x in ins)) for k, outs, ins in rows]
+    cups = [("Z", (x, y), ()) for x, y in new.items()]
+    return _PNet(
+        ([*turned, *cups], [*wires, *new.values()], slots), (*p.phases, *[None] * len(cups))
+    )
+
+
 _MAIN = re.compile(
     r"^theorem main ((?:\([^()]*\) ?)*) ?:\n\s*Equal (\(E[^()]*\)|E) (.*) N0 (.*) (N[01]) :=",
     re.MULTILINE,
@@ -481,7 +510,7 @@ class _Pieces:
         from archytaszx.semantics.lean_sym import export_symbolic
 
         try:
-            src = export_symbolic(_diagram(a, self.dim, sa), _diagram(b, self.dim, sb))
+            src = export_symbolic(*_as_diagrams(a, sa, b, sb, self.dim))
         except NetUnsupported as exc:
             raise PathSumUnsupported(f"the normaliser does not prove {tag}: {exc}") from exc
 
