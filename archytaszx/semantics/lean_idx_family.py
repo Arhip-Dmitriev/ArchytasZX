@@ -1,0 +1,256 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Lean export of boxed equations proved over every count by one theorem about ``IDiagram`` terms.
+
+:data:`EQUATIONS` holds the equations. :func:`export_index` writes both sides by
+:func:`~archytaszx.semantics.lean_idx.templates` and compares them, their phases and scalars with
+an equation's.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
+from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
+from archytaszx.diagram.graph import Diagram, GraphError
+from archytaszx.semantics.boundary import same_boundary
+from archytaszx.semantics.lean_idx import CHECKED, IdxUnsupported, Templates, templates
+
+
+@dataclass(frozen=True)
+class Equation:
+    """A theorem ``DEqual env s (L.expand n) t (R.expand n)`` for every ``n >= low``: its namespace,
+    proof term and environment, the texts of its sides over the count ``n`` and the dimension ``d``,
+    the scalars as expressions and as Lean terms, what it says, and the dimension when it holds at
+    one only."""
+
+    ns: str
+    proof: str
+    env: str
+    texts: tuple[str, str]
+    scalars: tuple[tuple[str, str], tuple[str, str]]
+    says: tuple[str, ...]
+    low: int = 0
+    base: int | None = None
+
+
+_WALK = """
+count n
+g0 = F(literal 2)
+g1 = Z(1 -> 2, literal 2)
+g2 = X(2 -> 1, literal 2)
+g3 = Z(2 -> 1, literal 2)
+g4 = Ti(literal 2)
+g5 = Z(1 -> 2, literal 2)
+g6 = T(literal 2)
+g7 = T(literal 2)
+g8 = X(2 -> 1, literal 2)
+g9 = Z(1 -> 2, literal 2)
+g10 = Z(2 -> 1, literal 2)
+g11 = Ti(literal 2)
+g12 = Z(1 -> 2, literal 2)
+g13 = X(1 -> 1, literal 2) phase{1: 1/2}
+g14 = T(literal 2)
+g15 = T(literal 2)
+wire g1.out0 -- g2.in0, g3.out0 -- g4.in0, g4.out0 -- g2.in1, g0.out0 -- g5.in0
+wire g5.out1 -- g6.in0, g6.out0 -- g3.in1, g1.out1 -- g7.in0, g7.out0 -- g3.in0
+wire g2.out0 -- g8.in0, g8.out0 -- g9.in0, g10.out0 -- g11.in0, g11.out0 -- g8.in1
+wire g5.out0 -- g12.in0, g12.out1 -- g13.in0, g13.out0 -- g14.in0, g14.out0 -- g10.in1
+wire g9.out1 -- g15.in0, g15.out0 -- g10.in0
+repeat n as C0 index j: g1, g2, g3, g4, g6, g8, g9, g10, g11, g13, g14
+pairs P0 of C0 index m: g7
+left P0: g1.out1
+right P0: g3.in0
+pairs P3 of C0 index m: g15
+left P3: g9.out1
+right P3: g10.in0
+inputs g0.in0, g1.in0
+outputs g12.out0, g9.out0
+"""
+
+_WALK_SHIFT = """
+count n
+h = Z(0 -> 1, literal 1)
+b = B(literal 2, literal 2^m)
+f = F(literal 2)
+dec = X(1 -> 1, literal 2^n) phase{k: k/2^n}
+z = Z(1 -> 3, literal 2)
+r = B(literal 2, literal 2^(m + 1))
+zr = X(0 -> 1, literal 2)
+s = B(literal 2, literal 2^(m + 1))
+zs = X(0 -> 1, literal 2)
+a1 = X(2 -> 1, literal 2^n)
+a2 = X(2 -> 1, literal 2^n)
+t = S(literal 2, literal 2^m)
+e = Z(1 -> 0, literal 1)
+wire h.out0 -- b.in1, b.out0 -- dec.in0, dec.out0 -- a1.in0, a1.out0 -- a2.in0
+wire a2.out0 -- t.in0, t.out1 -- e.in0, f.out0 -- z.in0, z.out1 -- r.in1
+wire zr.out0 -- r.in0, r.out0 -- a1.in1, z.out2 -- s.in1, zs.out0 -- s.in0
+wire s.out0 -- a2.in1
+repeat n as V index m: b
+chain V: b.out0 -> b.in1
+repeat n - 1 as R index m: r, zr
+chain R: r.out0 -> r.in1
+repeat n - 1 as Q index m: s, zs
+chain Q: s.out0 -> s.in1
+repeat n as U index m: t
+chain U: t.in0 -> t.out1
+inputs f.in0, b.in0
+outputs z.out0, t.out0
+"""
+
+EQUATIONS = (
+    Equation(
+        "FamWalk",
+        "FamWalk.famWalk n hn",
+        "powE 2 (FamWalk.φw n)",
+        (_WALK, _WALK_SHIFT),
+        (("2**n", "(2 ^ n)"), ("2", "2")),
+        (
+            "The Fourier gate on the coin c, then plus 1 on the register when c is 1 and minus 1",
+            "when c is 0, is the gate and the shift of the register by 2 c - 1 mod 2 ^ n.",
+            "Phase vector 1 is 1/2 turn at entry 1; phase vector 2 is k / 2 ^ n turns at entry k.",
+        ),
+        low=1,
+        base=2,
+    ),
+)
+"""The equations with a theorem about ``IDiagram`` terms."""
+
+
+def _plain(t: Templates) -> str:
+    """The Lean text without the names."""
+    return re.sub(r'⟨"[^"]*"', "⟨", t.text())
+
+
+def _dimension(sides: tuple[Diagram, Diagram]) -> sp.Expr | None:
+    """The one dimension symbol, or the least number above 1 when there is none."""
+    legs = [p.dim.to_sympy() for d in sides for n in d.nodes.values() for p in n.outputs + n.inputs]
+    names = {x for e in legs for x in e.free_symbols if not x.assumptions0.get("multiplicity")}
+    used = {str(b.index) for d in sides for b in d.bang_boxes.values()}
+    counts = {str(x) for d in sides for x in free_mult_symbols(d)}
+    names = {x for x in names if str(x) not in used | counts}
+    if len(names) > 1:
+        return None
+    numbers = [e for e in legs if e.is_Integer and e > 1]
+    return names.pop() if names else min(numbers, default=None)
+
+
+def _reference(eq: Equation, base: sp.Expr, symbol: str) -> tuple[Diagram, Diagram]:
+    """The sides of ``eq`` over the count ``symbol`` at the dimension ``base``."""
+    from archytaszx.repl.parser import parse_dsl
+
+    own = {"n": symbol, "d": str(base) if base.is_Symbol else "d"}
+    head = "" if eq.base is not None else f"dim {own['d']}"
+    out = []
+    for text in eq.texts:
+        ref = parse_dsl(head + re.sub(r"\b[nd]\b", lambda m: own[m[0]], text))
+        out.append(ref if head == "" or base.is_Symbol else ref.substitute({"d": int(base)}))
+    return out[0], out[1]
+
+
+def _scalar_is(side: Diagram, text: str, base: sp.Expr, symbol: str) -> bool:
+    """Whether the scalar of ``side`` is ``text`` and no box has a copy scalar."""
+    if any(b.copy_scalar is not None for b in side.bang_boxes.values()):
+        return False
+    own = side.scalar.to_sympy()
+    names = {x.name: x for x in own.free_symbols}
+    want = sp.sympify(text, {"n": names.get(symbol, sp.Symbol(symbol)), "d": base})
+    return bool(sp.simplify(own - want) == 0)
+
+
+@same_boundary(None)
+def export_index(
+    lhs: Diagram, rhs: Diagram, symbols: tuple[str, ...], name: str = "main", floor: int = 0
+) -> str | None:
+    """Lean source proving ``lhs = rhs`` at every count from ``floor`` on by an equation
+    of :data:`EQUATIONS`; None when none is the pair."""
+    if len(symbols) != 1 or lhs.parameters or rhs.parameters:
+        return None
+    symbol = symbols[0]
+    base = _dimension((lhs, rhs))
+    if base is None:
+        return None
+    for flipped in (False, True):
+        sides = (rhs, lhs) if flipped else (lhs, rhs)
+        for eq in EQUATIONS:
+            if eq.low > floor or (eq.base is not None and base != eq.base):
+                continue
+            if any(
+                len(d.nodes) != text.count(" = ") for d, text in zip(sides, eq.texts, strict=True)
+            ):
+                continue
+            if not all(
+                _scalar_is(d, s, base, symbol) for d, (s, _) in zip(sides, eq.scalars, strict=True)
+            ):
+                continue
+            try:
+                own, low = templates(sides, symbol, base)
+                ref, _ = templates(_reference(eq, base, symbol), symbol, base)
+            except (IdxUnsupported, BangBoxError, GraphError):
+                continue
+            if (
+                low == eq.low
+                and own[0].phases == ref[0].phases
+                and [_plain(t) for t in own] == [_plain(t) for t in ref]
+            ):
+                return _text(eq, own, flipped, name)
+    return None
+
+
+def _text(eq: Equation, sides: list[Templates], flipped: bool, name: str) -> str:
+    """The Lean file of ``eq`` for the terms ``sides``."""
+    order = (1, 0) if flipped else (0, 1)
+    terms = [f"{eq.scalars[i][1]} ({'idxR' if i else 'idxL'}.expand n)" for i in order]
+    dims = "(d : ℕ) (hd : 0 < d) " if eq.base is None else ""
+    proof = f"({eq.proof}).symm" if flipped else eq.proof
+    where = "every dimension d > 0" if eq.base is None else f"dimension {eq.base}"
+    lines = [
+        "/-",
+        "  ArchytasZX proof export. idxL and idxR list the nodes, wires and boundary slots of",
+        "  the two boxed diagrams by index words. The step from the boxed diagrams to idxL and",
+        "  idxR is made by the program and not proved in Lean: it compared their copies, not",
+        f"  their scalars, with its own expansion at n = {eq.low}, ..., {eq.low + CHECKED - 1}.",
+        *(f"  {line}" for line in eq.says),
+        f"  {eq.proof.split()[0]} proves the expansions of idxL and idxR, with the scalars of both",
+        f"  sides, the same tensor for every n >= {eq.low} and {where}.",
+        "-/",
+        "",
+        "import ArchytasZX",
+        "",
+        f"namespace ArchytasZX.Export.{eq.ns}",
+        "",
+        "open ArchytasZX ArchytasZX.IDiagram",
+        "",
+        "def idxL : IDiagram :=",
+        f"  {sides[0].text()}",
+        "",
+        "def idxR : IDiagram :=",
+        f"  {sides[1].text()}",
+        "",
+        f"theorem idxL_expand (n : ℕ) : idxL.expand n = {eq.ns}.L.expand n := rfl",
+        "",
+        f"theorem idxR_expand (n : ℕ) : idxR.expand n = {eq.ns}.R.expand n := rfl",
+        "",
+        f"theorem {name} {dims}(n : ℕ) (hn : {eq.low} ≤ n) :",
+        f"    DEqual ({eq.env}) {terms[0]} {terms[1]} := by",
+        f"  rw [idxL_expand, idxR_expand]; exact {proof}",
+        "",
+        f"end ArchytasZX.Export.{eq.ns}",
+        "",
+    ]
+    return "\n".join(lines)

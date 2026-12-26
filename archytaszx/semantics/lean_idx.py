@@ -38,6 +38,10 @@ KINDS = {"Z": ".Z", "X": ".X", "F": ".F", "T": ".T", "Ti": ".Ti", "W": ".W", "B"
 """The Lean generator of a node type."""
 
 
+CHECKED = 6
+"""How many counts :func:`templates` compares."""
+
+
 class IdxUnsupported(Exception):
     """A diagram that is not written as an ``IDiagram``."""
 
@@ -633,12 +637,12 @@ class _Reader:
 
 def templates(sides: Sequence[Diagram], symbol: str, base: sp.Expr) -> tuple[list[Templates], int]:
     """The templates of each side over one list of phases, and the least count; compared with the
-    engine's expansion at the least count and the five after it. :class:`IdxUnsupported` when a
+    engine's expansion at :data:`CHECKED` counts from the least on. :class:`IdxUnsupported` when a
     side has another form or the copies differ."""
     low, phases = least(sides, symbol), list[PhaseVector]()
     out = [_Reader(d, symbol, base, low, phases).read() for d in sides]
     for d, t in zip(sides, out, strict=True):
-        checked(d, t, symbol, base, range(low, low + 6))
+        checked(d, t, symbol, base, range(low, low + CHECKED))
     return out, low
 
 

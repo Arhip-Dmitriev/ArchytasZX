@@ -120,6 +120,7 @@ from archytaszx.semantics import (
     lean_adder,
     lean_bounded,
     lean_family,
+    lean_idx_family,
     lean_net,
     lean_open,
     lean_refute,
@@ -3774,6 +3775,7 @@ def _lean(
         if counts == tuple(theorem.variables):
             family = lean_adder.export_family(theorem.lhs, theorem.rhs, counts, name)
         family = family or lean_family.export_family(theorem.lhs, theorem.rhs, counts, name)
+        family = family or lean_idx_family.export_index(theorem.lhs, theorem.rhs, counts, name)
         if family is not None:
             return family
         values = (
@@ -4177,6 +4179,11 @@ def _lean_restricted(
     from archytaszx.semantics.lean_restrict import RestrictUnsupported, corollary, header
 
     guards = _guards(theorem)
+    if guards is not None and semantic and not theorem.assumptions and len(guards) == 1:
+        ((symbol, floor),) = guards.items()
+        found = lean_idx_family.export_index(theorem.lhs, theorem.rhs, (symbol,), name, floor)
+        if found is not None:
+            return found
     if guards is not None:
         bare = Theorem(
             _TOKEN, theorem.lhs, theorem.rhs, theorem.inference, theorem.assumptions, floors=False
