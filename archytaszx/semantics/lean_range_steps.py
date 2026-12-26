@@ -325,6 +325,8 @@ class RangeExport(FamWriter):
         right = self.fam(family_moves.aligned(t.lhs, t.rhs))
         if right.name != c.name:
             raise NetUnsupported("a side written over other index names")
+        if a.name == c.name:
+            return "  rfl"
         data = t.inference.data
         there: Sequence[Piece] = data["there"]  # type: ignore[assignment]
         back: Sequence[Piece] = data["back"]  # type: ignore[assignment]

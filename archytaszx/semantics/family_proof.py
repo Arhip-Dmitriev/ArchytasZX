@@ -42,6 +42,16 @@ from archytaszx.diagram.family_moves import (
     tidy,
 )
 from archytaszx.diagram.family_parts import Places, names_in, plain_pair, with_wires
+from archytaszx.diagram.family_split import (
+    find_linked,
+    hub_links,
+    renaming,
+    same_places,
+    split,
+    split_conditions,
+    split_places,
+    unit_pockets,
+)
 from archytaszx.diagram.family_steps import Pocket, Step, around, ends_of, pocket, shifts
 from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import Z_SPIDER
@@ -95,10 +105,14 @@ def plain_proof(a: Diagram, b: Diagram) -> kernel.Theorem | None:
     return None
 
 
+GATHER = ("gather",)
+"""The search that fuses into the spiders of the boundary (:meth:`_Search.gathered`)."""
+
+
 def default_ways() -> tuple[tuple[str, ...], ...]:
     """What the searches try on an equation with indices, one search after the other."""
     if MATCHING:
-        return (("copies", "induction"), ("match", "copies", "induction", "recursion"))
+        return (("copies", "induction"), ("match", "copies", "induction", "recursion"), GATHER)
     return (("copies", "induction"),)
 
 
@@ -161,6 +175,8 @@ class _Search:
         except kernel.KernelError:
             pass
         assert a.family is not None and b.family is not None
+        if "gather" in self.ways:
+            return self.gathered(a, b, depth)
         if "match" in self.ways:
             found = self.matched(a, b)
             if found is not None:
@@ -208,6 +224,143 @@ class _Search:
             return None
         rest = self.solve(*kernel.fused_sides(a, b, *steps), depth + 1)
         return None if rest is None else kernel.fused(rest, a, b, *steps)
+
+    def gathered(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """The equation with a Z spider on each boundary item, every Z spider linked to one
+        fused into it and every X spider with one leg on a Fourier box turned into a Z."""
+        assert a.family is not None and b.family is not None
+        items = [range(len(blocks_of(d))) for d in (a, b)]
+        if not items[0] or len(items[0]) != len(items[1]):
+            return None
+        x, y = kernel.wired(a, b, *items)
+        found = self.gather(x, y, depth)
+        return None if found is None else kernel.wires(found, a, b, *items)
+
+    def gather(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """:meth:`gathered` once the boundary items have their spiders: fusions, then turns of
+        whole spiders, then splits at the spiders of the boundary, then one split at a unit, then
+        all of them, until the two sides match."""
+        if depth > DEPTH:
+            return None
+        sides = self.in_order(a), self.in_order(b)
+        for ways in ((), ("turn",), ("turn", "hubs")):
+            done = []
+            for side in sides:
+                found, cond = self.gather_side(side, ways)
+                if cond is not None:
+                    return self.gather_cases(a, b, cond, depth)
+                done.append(found)
+            sides = done[0], done[1]
+            same = self.meet(*sides)
+            if same is not None:
+                return same
+        ways = ("turn", "hubs")
+        for k in (0, 1):
+            for node, cond in split_conditions(sides[k].rhs, True):
+                if node is None:
+                    return self.gather_cases(a, b, cond, depth)
+                step = kernel.trans(sides[k], self.split_at(sides[k].rhs, node, cond))
+                found, more = self.gather_side(step, ways)
+                if more is None:
+                    same = self.meet(*((found, sides[1]) if k == 0 else (sides[0], found)))
+                    if same is not None:
+                        return same
+        done = []
+        for side in sides:
+            found, cond = self.gather_side(side, (*ways, "units"))
+            if cond is not None:
+                return self.gather_cases(a, b, cond, depth)
+            done.append(found)
+        return self.meet(*done)
+
+    def meet(self, one: kernel.Theorem, two: kernel.Theorem) -> kernel.Theorem | None:
+        """The left sides of two theorems equal when their right sides match from the boundary on,
+        or node by node in order."""
+        x, y = one.rhs, two.rhs
+        for find in (find_linked, lambda u, _: renaming(u, same_places(u))):
+            try:
+                u, v = tidy(x), tidy(aligned(x, y))
+                maps = find(u, v)
+                if maps is None:
+                    continue
+                same = kernel.tidied(kernel.renamed_copies(u, v, *maps), x, y)
+            except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
+                self.notes.append(str(exc))
+                continue
+            return kernel.trans(kernel.trans(one, same), kernel.symm(two))
+        return None
+
+    def split_at(self, d: Diagram, node: int, cond: Cond) -> kernel.Theorem:
+        """The copies of ``node`` with ``cond`` and those without it as two nodes."""
+        maps = renaming(d, split_places(d, node, cond))
+        return kernel.renamed_copies(d, split(d, node, cond), *maps)
+
+    def in_order(self, d: Diagram) -> kernel.Theorem:
+        """``d`` with its boundary items last."""
+        return kernel.renamed_copies(d, aligned(d, d), *renaming(d, same_places(d)))
+
+    def gather_cases(self, a: Diagram, b: Diagram, cond: Cond, depth: int) -> kernel.Theorem | None:
+        """:meth:`gather` where ``cond`` holds, and where it does not."""
+        found = []
+        for x, y in kernel.two_cases(a, b, cond):
+            u = tidy(x)
+            part = self.gather(u, tidy(aligned(x, y)), depth + 1)
+            if part is None:
+                return None
+            found.append(kernel.tidied(part, x, y))
+        return kernel.cases(found[0], found[1], a, b, cond)
+
+    def gather_side(
+        self, done: kernel.Theorem, ways: Sequence[str]
+    ) -> tuple[kernel.Theorem, Cond | None]:
+        """One side gathered by ``ways``, or the condition on the counts that is open on the
+        way."""
+        while True:
+            done = self.gather_hubs(done)
+            step = self.gather_step(done.rhs, ways)
+            if step is None:
+                return done, None
+            if not isinstance(step, kernel.Theorem):
+                return done, step
+            done = kernel.trans(done, step)
+
+    def gather_hubs(self, done: kernel.Theorem) -> kernel.Theorem:
+        """Every Z spider linked to one with a boundary item fused into it where it can be."""
+        d = x = done.rhs
+        joints: list[Joint] = []
+        going = True
+        while going:
+            going = False
+            assert x.family is not None
+            for k, far in hub_links(x.family):
+                try:
+                    x = fuse(x, ((k, far),))
+                except (MoveError, RangeError, LinkError, BangBoxDomainError):
+                    continue
+                joints.append(((k, far),))
+                going = True
+                break
+        if not joints:
+            return done
+        x = aligned(x, x)
+        u, v = kernel.fused_sides(d, x, joints, ())
+        same = kernel.renamed_copies(u, v, *renaming(u, same_places(u)))
+        return kernel.trans(done, kernel.fused(same, d, x, joints, ()))
+
+    def gather_step(self, d: Diagram, ways: Sequence[str]) -> kernel.Theorem | Cond | None:
+        """One turn, or one split or condition on the counts."""
+        for inner in unit_pockets(d) if "turn" in ways else ():
+            search = _Search(("copies",))
+            small = search.solve(inner.inside, aligned(inner.inside, inner.simple))
+            if small is None:
+                continue
+            sides = [glue(inner.context, x) for x in (small.lhs, small.rhs)]
+            first = kernel.renamed_copies(d, sides[0], *renaming(d, inner.places))
+            return kernel.trans(first, kernel.within(small, inner.context, *sides))
+        for way in ("hubs", "units"):
+            for node, cond in split_conditions(d, way == "units") if way in ways else ():
+                return cond if node is None else self.split_at(d, node, cond)
+        return None
 
     def matched(self, a: Diagram, b: Diagram) -> kernel.Theorem | None:
         """The copies of one side as copies of the other, as they are or without the identity
@@ -949,6 +1102,7 @@ def general_proof(
 
 __all__ = [
     "DEPTH",
+    "GATHER",
     "GOALS",
     "MATCHING",
     "count_proof",

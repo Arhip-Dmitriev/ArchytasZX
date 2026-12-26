@@ -49,7 +49,6 @@ from archytaszx.semantics.lean_range import (
     _label,
     _pick,
     _proof,
-    _through,
     prop,
 )
 
@@ -90,12 +89,22 @@ class _Near(NamedTuple):
     terms: list[Term]
 
 
+def _reached(i: int, ways: int) -> str:
+    """The tactic that takes the value ``i`` of a choice of ``ways``."""
+    term, guards = "?_", i
+    if i < ways - 1:
+        term, guards = f"((ite_eq_left ?_).trans {term})", i + 1
+    for _ in range(i):
+        term = f"((ite_eq_right ?_).trans {term})"
+    return f"refine {term} <;> [{'gd; ' * guards}({LAB})]" if guards else LAB
+
+
 def _value(name: str, ways: int = 1) -> str:
     """The proof that a function on labels has a value, one of ``ways`` in its table there."""
     if ways < 2:
         return f"by {LAB}"
     cases = f"split_ifs <;> ({LAB} | (exfalso; gom))"
-    each = " | ".join(f"exact {_through(i, ways, LAB)}" for i in range(ways))
+    each = " | ".join(f"({_reached(i, ways)})" for i in range(ways))
     return f"by {LAB} | (simp only [{name}]; {cases}) | {each}"
 
 
