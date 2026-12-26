@@ -399,35 +399,60 @@ def _lows(domain: Sequence[Clause]) -> dict[str, int]:
     return out
 
 
-_PROBE = 4
 _MAX_FLOOR = 64
 
 
-def _mult_floor(expr: sp.Expr, lows: Mapping[str, int]) -> tuple[str, int] | None:
-    """None when the multiplicity ``expr`` is non-negative at every point of
-    ``low .. low + _PROBE - 1`` per symbol and its top-degree coefficients are; else ``(x, v)``,
-    ``expr`` of one symbol ``x`` non-negative on ``v .. v + _PROBE - 1``. KernelError when no
-    such floor exists."""
+def _nonnegative_from(expr: sp.Expr, lows: Mapping[sp.Symbol, int]) -> bool:
+    """Whether ``expr >= 0`` at every integer point with each symbol at least its value in
+    ``lows`` and no power of a negative exponent: every factor so; or a polynomial of one
+    symbol so at the lower end and at the integers on both sides of each real root; or no
+    negative coefficient once ``x`` is ``low + x'`` and ``b^e`` is ``1 + (b - 1) e + t`` with
+    ``t >= 0``."""
+    powers = [p for p in expr.atoms(sp.Pow) if p.base.is_Integer]
+    if not all(_nonnegative_from(p.exp, lows) for p in powers):
+        return False
+    if expr.is_Mul and all(_nonnegative_from(f, lows) for f in expr.args):
+        return True
     symbols = sorted(expr.free_symbols, key=lambda s: str(s.name))
+    if len(symbols) == 1 and expr.is_polynomial(*symbols):
+        poly, low = sp.Poly(expr, *symbols), lows[symbols[0]]
+        near = {int(sp.floor(r)) + i for r in sp.real_roots(poly) for i in (0, 1)}
+        return bool(poly.LC() > 0) and all(
+            poly.eval(v) >= 0 for v in {low, *(v for v in near if v > low)}
+        )
+    rest: dict[sp.Expr, sp.Expr] = {}
+    moved = sp.expand(expr.xreplace({s: s + lows[s] for s in symbols}))
+    for power in moved.atoms(sp.Pow):
+        if power.base.is_Integer:
+            if not _nonnegative_from(power.exp, dict.fromkeys(symbols, 0)):
+                return False
+            rest[power] = 1 + (power.base - 1) * power.exp + sp.Dummy(nonnegative=True)
+    while rest and moved.has(*rest):
+        moved = sp.expand(moved.xreplace(rest))
+    names = sorted(moved.free_symbols, key=str)
+    if not names:
+        return bool(moved >= 0)
+    return moved.is_polynomial(*names) and all(c >= 0 for c in sp.Poly(moved, *names).coeffs())
+
+
+def _mult_floor(expr: sp.Expr, lows: Mapping[str, int]) -> tuple[str, int] | None:
+    """None when the multiplicity ``expr`` is non-negative at every point from ``lows`` on
+    (:func:`_nonnegative_from`); else ``(x, v)``, ``expr`` of one symbol ``x`` non-negative
+    from ``v`` on. KernelError when no such floor is found."""
+    symbols = sorted(expr.free_symbols, key=lambda s: str(s.name))
+    starts = {s: lows.get(str(s.name), 0) for s in symbols}
+    if _nonnegative_from(expr, starts):
+        return None
     if expr.is_polynomial(*symbols):
         poly = sp.Poly(expr, *symbols)
         top = poly.total_degree()
         if any(c < 0 for m, c in poly.terms() if sum(m) == top and top > 0):
             raise KernelError(f"the box multiplicity {expr} is negative for large values")
-    starts = [lows.get(str(s.name), 0) for s in symbols]
-
-    def nonnegative(points: Sequence[Sequence[int]]) -> bool:
-        return all(
-            expr.xreplace(dict(zip(symbols, map(sp.Integer, p), strict=True))) >= 0 for p in points
-        )
-
-    grid = itertools.product(*(range(lo, lo + _PROBE) for lo in starts))
-    if nonnegative(list(grid)):
-        return None
     if len(symbols) == 1:
-        for v in range(starts[0] + 1, starts[0] + _MAX_FLOOR):
-            if nonnegative([(v + i,) for i in range(_PROBE)]):
-                return str(symbols[0].name), v
+        (x,) = symbols
+        for v in range(starts[x] + 1, starts[x] + _MAX_FLOOR):
+            if _nonnegative_from(expr, {x: v}):
+                return str(x.name), v
     raise KernelError(f"the box multiplicity {expr} is negative and no floor of one symbol helps")
 
 

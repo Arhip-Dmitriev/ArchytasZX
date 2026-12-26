@@ -350,6 +350,23 @@ repeat {count} as V index m: z
 """
 
 
+def test_the_floor_of_a_count_negative_past_small_values() -> None:
+    from archytaszx.diagram.bangbox import Mult
+    from archytaszx.repl.parser import parse_dsl
+
+    n, m = Mult.symbol("n").to_sympy(), Mult.symbol("m").to_sympy()
+    assert K._mult_floor((n - 9) * (n - 11), {}) == ("n", 11)
+    assert K._mult_floor(2 ** (n - 2), {}) == ("n", 2)
+    assert K._mult_floor(2**n - 5, {}) == ("n", 3)
+    for expr in (n, 2**n - 1, 2 ** (2**n - 1), n * m, 2**n * m + m):
+        assert K._mult_floor(expr, {}) is None
+    assert K._mult_floor(n * m - 1, {"n": 1, "m": 1}) is None
+    with pytest.raises(K.KernelError):
+        K._mult_floor(n * m - 1, {})
+    left = parse_dsl(_TWOS.replace("{count}", "(n - 9)*(n - 11)"))
+    assert [c.text() for c in K.contraction(left, left).domain] == ["n >= 11"]
+
+
 def test_a_box_negative_at_zero_holds_from_its_floor() -> None:
     """n - 1 copies of 2 = n copies of 2 halved: no side has a box at n = 0, so the theorem
     holds for n >= 1 and no induction over n takes it."""
