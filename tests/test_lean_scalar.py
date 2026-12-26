@@ -80,3 +80,18 @@ def test_a_root_of_large_prime_order_is_proved_by_ring_or_refused() -> None:
     root = Om(sp.Integer(order))
     with pytest.raises(ScalarUnsupported, match=f"prime factor above {MOST_PRIME}"):
         Scalars(str, lambda s: (str(s), "ℝ"), str).prove(root**2, root)
+
+
+@pytest.mark.parametrize(
+    ("phase", "body"),
+    [
+        ("k*d^n/d^(n+1)", "((k : ℝ) * ((d : ℝ) ^ 1)⁻¹)"),
+        ("k*d^(2*n)/d^(3*n)", "((k : ℝ) * ((d : ℝ) ^ n)⁻¹)"),
+    ],
+)
+def test_a_phase_with_one_base_above_and_below_is_written_with_one_power(
+    phase: str, body: str
+) -> None:
+    spider = f"dim d\ncount n\na = Z(1 -> 1, d^n) phase{{k: {phase}}}"
+    source = _export(f"{spider}\nb = Z(1 -> 1, d^n)\nwire a.out0 -- b.in0", spider)
+    assert f"  | 1 => fun k => (0) + (if k = 0 then 0 else {body})" in source

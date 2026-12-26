@@ -56,7 +56,7 @@ from archytaszx.algebra.algebraic import NotAlgebraicError
 from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import exact
-from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, PhaseVector
+from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, Phase, PhaseVector
 from archytaszx.algebra.scalar import ModDelta, Scalar
 from archytaszx.diagram.bangbox import _mult_symbol
 from archytaszx.diagram.compare import isomorphism
@@ -166,6 +166,30 @@ def batched(source: str, least: int | None = None) -> str:
 
 _PHASE_TABLES: dict[PhaseVector, tuple[list[int], int] | None] = {}
 _PHASE_TABLES_MAX = 4096
+
+
+def _turns(phase: Phase) -> sp.Expr:
+    """The turns of ``phase``, a positive base with powers above and below a fraction bar in one
+    power where its exponent then has one sign."""
+    turns = phase.to_sympy_turns()
+    return sp.Add(*(_one_power(term) for term in sp.Add.make_args(turns)))
+
+
+def _one_power(term: sp.Expr) -> sp.Expr:
+    powers: dict[sp.Expr, list[tuple[sp.Expr, sp.Expr]]] = {}
+    for factor in sp.Mul.make_args(term):
+        base, exponent = factor.as_base_exp()
+        powers.setdefault(base, []).append((factor, exponent))
+    out = []
+    for base, found in powers.items():
+        below = [e for _, e in found if e.could_extract_minus_sign()]
+        whole = sp.expand(sp.Add(*(e for _, e in found)))
+        signs = {a.could_extract_minus_sign() for a in sp.Add.make_args(whole) if a != 0}
+        if base.is_positive and 0 < len(below) < len(found) and len(signs) < 2:
+            out.append(base**whole)
+        else:
+            out += [factor for factor, _ in found]
+    return sp.Mul(*out)
 
 
 def _phase_table(pv: PhaseVector) -> tuple[list[int], int] | None:
@@ -985,13 +1009,13 @@ class _Export:
             return f"(((([{', '.join(map(str, nums))}] : List ℤ).getD k 0 : ℤ) : ℝ) / {den})"
         parts = []
         for index, ph in sorted(pv.entries().items()):
-            parts.append((index, self.sym.render(self.table_expr(ph.to_sympy_turns()), "ℝ", "ℝ")))
+            parts.append((index, self.sym.render(self.table_expr(_turns(ph)), "ℝ", "ℝ")))
         body = "0"
         for index, text in reversed(parts):
             body = f"if k = {index} then {text} else {body}"
         if pv.rule is not None:
             k = sp.Symbol("k_lean_index", integer=True, nonnegative=True)
-            turns = pv.rule.to_sympy_turns().xreplace({INDEX: k})
+            turns = _turns(pv.rule).xreplace({INDEX: k})
             self.sym.params.setdefault(str(k.name), ("k", "ℕ"))
             self.sc.nats.add(str(k.name))
             rule = self.sym.render(self.table_expr(turns), "ℝ", "ℝ")
@@ -1039,8 +1063,8 @@ class _Export:
                 self.phase_tables[len(self.phases) - 1] = tab
             self.phase_specs.append(
                 (
-                    {i: ph.to_sympy_turns() for i, ph in pv.entries().items()},
-                    None if pv.rule is None else pv.rule.to_sympy_turns(),
+                    {i: _turns(ph) for i, ph in pv.entries().items()},
+                    None if pv.rule is None else _turns(pv.rule),
                 )
             )
         return self.phase_key[key]
