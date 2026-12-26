@@ -100,6 +100,9 @@ ELIM_CHUNK_BIG = 200_000
 # `elimR_packs`: most fields of one theorem's packed numbers, and fewest per packed number.
 ELIM_PACK = 32_768
 ELIM_PACK_MIN = 16
+# `elimR_packs`: most table moves of one theorem, the summed values times the factors per packed
+# number.
+ELIM_MOVES = 4096
 # Entry sums above which an elimination of a fallback (shift step) plan is chunked, not a descent.
 XA_DESC_MAX = 10_000
 # Most entries of an `elimDC` chunk.
@@ -4029,7 +4032,8 @@ class _Refuter:
                     lv.append((x, d[x], width))
                     width *= d[x]
             levels.append("[" + ", ".join(map(str, reversed(lv))) + "]")
-        step = max(1, ELIM_PACK // size)
+        moves = self.labdim(l) * len(ins)
+        step = max(1, min(ELIM_PACK // size, ELIM_MOVES // moves))
         groups = ["[" + ", ".join(levels[i : i + step]) + "]" for i in range(0, len(levels), step)]
         args = f"{p} {w} {dim} {l} {fs} {new}"
         opt = "set_option maxHeartbeats 0 in\n"

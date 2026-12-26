@@ -27,7 +27,7 @@ from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_diagram, parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics import lean_subst
+from archytaszx.semantics import lean_refute, lean_subst
 from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_net import LNet, LNode
@@ -369,6 +369,15 @@ def test_large_eliminations_multiply_packed_tables(monkeypatch: pytest.MonkeyPat
     assert (
         "elimR_packs " in source and "(5, 0, 2), (4, 3, 42)" in source and "elimCD_ok" not in source
     )
+
+
+def test_packed_eliminations_are_split_by_their_table_moves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    whole = _packed(monkeypatch, 8)
+    monkeypatch.setattr(lean_refute, "ELIM_MOVES", 1)
+    split = _packed(monkeypatch, 8)
+    assert split.count("(elimP ") > whole.count("(elimP ")
 
 
 @pytest.mark.slow
