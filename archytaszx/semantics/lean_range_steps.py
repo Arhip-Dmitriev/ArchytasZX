@@ -62,6 +62,7 @@ from archytaszx.semantics.lean_range import (
     prop,
 )
 from archytaszx.semantics.lean_range_items import wired_lemma
+from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_remove import Data, removal_body
 from archytaszx.semantics.lean_range_unroll import unroll_lemma, unrolled
 
@@ -673,7 +674,15 @@ class RangeExport(FamWriter):
 
 def export_general(t: Theorem, name: str = "main") -> str:
     """The Lean source of ``t``; NetUnsupported when a rule or a generator has no export."""
-    return RangeExport().source(t, name)
+    out = RangeExport()
+    text = out.source(t, name)
+    params = out.fam(t.lhs).params
+    named = {lean: n for n, lean in (*params.items(), *out.reals.items())}
+    try:
+        read_back(text, name, (t.lhs, t.rhs), named)
+    except ReadBackError as exc:
+        raise NetUnsupported(f"the file read back is not the pair: {exc}") from exc
+    return text
 
 
 def _listed(labels: Sequence[int], at: Sequence[int], n: int) -> str:

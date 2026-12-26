@@ -8,6 +8,7 @@ import pytest
 
 from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.family_moves import Embedding
+from archytaszx.diagram.graph import Diagram
 from archytaszx.diagram.links import Range
 from archytaszx.diagram.ranges import at_most, both, num, var
 from archytaszx.repl.parser import parse_dsl
@@ -15,6 +16,9 @@ from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.decision_check import least_counts
 from archytaszx.semantics.family_proof import general_proof
+from archytaszx.semantics.lean_net import NetUnsupported
+from archytaszx.semantics.lean_range_read import ReadBackError, read_back
+from archytaszx.semantics.lean_range_steps import RangeExport, export_general
 
 from .test_family_moves import moved, port
 from .test_general_box import CHAIN, CLUSTER, DOUBLE, FFT, PAIRS, TREE, TRIPLE
@@ -448,3 +452,74 @@ def test_boundary_items_of_two_dimensions_are_not_aligned() -> None:
     text += "inputs v.in0[j]\noutputs v.out0[j]"
     with pytest.raises(kernel.KernelError, match="different dimensions"):
         kernel.opened(parse_dsl(text % "d"), parse_dsl(text % "e"), (), ())
+
+
+def _stated(name: str) -> tuple[str, str, tuple[Diagram, Diagram], dict[str, str]]:
+    """The export of an equation and what its read-back is given."""
+    left, right = map(parse_dsl, EQUATIONS[name][:2])
+    proof = general_proof(left, right)
+    assert proof is not None
+    out = RangeExport()
+    text = out.source(proof, "main")
+    params = out.fam(proof.lhs).params
+    return text, "main", (proof.lhs, proof.rhs), {lean: n for n, lean in params.items()}
+
+
+@pytest.mark.parametrize(
+    ("name", "field", "old", "new"),
+    [
+        ("ring", "S p", "(v0 + 1) ≤ p_n", "(v0 + 2) ≤ p_n"),
+        ("ring", "K k", "(1, [v0], [])", "(0, [v0], [])"),
+        ("ring", "K k", "(v0 + 1)]", "v0]"),
+        ("ring", "N n", "0 ≤ v0", "1 ≤ v0"),
+        ("ring", "dim p", "0 => p_d", "0 => 2"),
+        ("ring", "own p", "=> (0, [v0], [])", "=> (0, [0], [])"),
+        ("ring", "out p", "0 => false", "0 => true"),
+        ("ring", "kind n", "NK.Z", "NK.X"),
+        ("ring", "kind n", "(k : ℝ)", "(-(k : ℝ))"),
+        ("tree", "S p", "GBelow p_b y1", "GBelow p_d y1"),
+        ("tree", "S p", "y1.length = v0", "y1.length = p_n"),
+        ("tree", "K k", "(y1 ++ [v2])", "(v2 :: y1)"),
+        ("tree", "B b", "v0 = 0", "v0 = 1"),
+        ("tree", "slot b", "=> (0, [v0], [y1])", "=> (0, [v0], [y1.reverse])"),
+    ],
+)
+def test_a_changed_family_is_not_read_as_the_pair(
+    name: str, field: str, old: str, new: str
+) -> None:
+    text, main, pair, named = _stated(name)
+    read_back(text, main, pair, named)
+    start = text.index(f"  {field} := ")
+    end = text.index("\n", start)
+    assert old in text[start:end]
+    changed = text[:start] + text[start:end].replace(old, new, 1) + text[end:]
+    with pytest.raises(ReadBackError):
+        read_back(changed, main, pair, named)
+
+
+def test_the_statement_of_another_pair_is_refused() -> None:
+    text, main, (left, right), named = _stated("ring")
+    with pytest.raises(ReadBackError):
+        read_back(text, main, (left, left), named)
+    with pytest.raises(ReadBackError):
+        read_back(text, main, (right, left), named)
+    with pytest.raises(ReadBackError):
+        read_back(
+            text.replace("0 ≤ p_n ∧ 1 ≤ p_d)) (σ", "2 ≤ p_n ∧ 1 ≤ p_d)) (σ"),
+            main,
+            (left, right),
+            named,
+        )
+
+
+def test_a_writer_that_drops_a_phase_exports_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    left, right = map(parse_dsl, EQUATIONS["ring"][:2])
+    proof = general_proof(left, right)
+    assert proof is not None
+    assert "theorem main" in export_general(proof)
+    written = RangeExport.kind
+    monkeypatch.setattr(
+        RangeExport, "kind", lambda self, fam, i: written(self, fam, i).replace("2 : ℝ", "3 : ℝ")
+    )
+    with pytest.raises(NetUnsupported, match="another phase"):
+        export_general(proof)
