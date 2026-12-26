@@ -1852,9 +1852,9 @@ def canonS (M v : ℕ) (s : Data) : Data :=
   | none => s
   | some q =>
     let B := q.erase [v]
-    { path := s.path, phase := normP M (substP M v B s.phase),
-      cons := (s.cons.erase q).map fun r => normF (substF v B r),
-      rows := (s.rows.map fun r => normF (substF v B r)) ++ [normF q] }
+    { path := s.path, phase := substNP M v B s.phase,
+      cons := (s.cons.erase q).map fun r => substNF v B r,
+      rows := (s.rows.map fun r => substNF v B r) ++ [normF q] }
 
 theorem z2_eq_of_add : ∀ a b : ZMod 2, a + b = 0 → a = b := by decide
 
@@ -1882,11 +1882,11 @@ theorem canon_sound (M : ℕ) (hM : 2 ≤ M) (c : ℂ) (v : ℕ) (s : Data) (σ 
   by_cases h0 : fz τ q = 0
   · have hv : fz τ B = τ v := (z2_eq_of_add _ _ (by rw [← hqv]; exact h0)).symm
     have hτ : Function.update τ v (fz τ B) = τ := by rw [hv, Function.update_eq_self]
-    have hsub : ∀ r, fz τ (normF (substF v B r)) = fz τ r := by
+    have hsub : ∀ r, fz τ (substNF v B r) = fz τ r := by
       intro r
-      rw [fz_normF, fz_substF, hτ]
-    have hcond : (∀ r ∈ (s.cons.erase q).map (fun r => normF (substF v B r)) ++
-        ((s.rows.map fun r => normF (substF v B r)) ++ [normF q]), fz τ r = 0) ↔
+      rw [fz_substNF, hτ]
+    have hcond : (∀ r ∈ (s.cons.erase q).map (fun r => substNF v B r) ++
+        ((s.rows.map fun r => substNF v B r) ++ [normF q]), fz τ r = 0) ↔
         (∀ r ∈ s.cons ++ s.rows, fz τ r = 0) := by
       simp only [List.mem_append, List.mem_map, List.mem_singleton]
       constructor
@@ -1906,13 +1906,13 @@ theorem canon_sound (M : ℕ) (hM : 2 ≤ M) (c : ℂ) (v : ℕ) (s : Data) (σ 
     · congr 1
       symm
       apply ex_peq hM0
-      have := peq_trans (pn_normP τ M _) (pn_substP τ M v hM B s.phase)
+      have := pn_substNP τ M v hM B s.phase
       rwa [hτ] at this
     · rfl
   · have hl : ¬ (∀ r ∈ s.cons ++ s.rows, fz τ r = 0) :=
       fun H => h0 (H q (List.mem_append_left _ hiq))
-    have hr : ¬ (∀ r ∈ (s.cons.erase q).map (fun r => normF (substF v B r)) ++
-        ((s.rows.map fun r => normF (substF v B r)) ++ [normF q]), fz τ r = 0) := by
+    have hr : ¬ (∀ r ∈ (s.cons.erase q).map (fun r => substNF v B r) ++
+        ((s.rows.map fun r => substNF v B r) ++ [normF q]), fz τ r = 0) := by
       intro H
       apply h0
       have := H (normF q) (by simp)

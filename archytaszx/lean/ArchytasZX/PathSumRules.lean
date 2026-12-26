@@ -1935,7 +1935,7 @@ def bsubS (M v : ℕ) (s : Data) : Data :=
   match s.cons.find? (pivotable v) with
   | none => s
   | some q =>
-    { path := s.path, phase := normP M (substP M v (q.erase [v]) s.phase), cons := s.cons,
+    { path := s.path, phase := substNP M v (q.erase [v]) s.phase, cons := s.cons,
       rows := s.rows }
 
 theorem bsub_sound (M : ℕ) (hM : 2 ≤ M) (c : ℂ) (v : ℕ) (s : Data) (σ : ℕ → ZMod 2)
@@ -1964,7 +1964,7 @@ theorem bsub_sound (M : ℕ) (hM : 2 ≤ M) (c : ℂ) (v : ℕ) (s : Data) (σ :
     congr 1
     symm
     apply ex_peq hM0
-    have := peq_trans (pn_normP τ M _) (pn_substP τ M v hM B s.phase)
+    have := pn_substNP τ M v hM B s.phase
     rwa [hτ] at this
   · rfl
 
@@ -2211,6 +2211,78 @@ theorem indic_sound (M : ℕ) (c : ℂ) (s : Data) (σ : ℕ → ZMod 2) (h : in
     rw [hA, hB] at k1
     exact indic_pair _ _ _ _ c _ k1
 
+/-! ## Unused variables -/
+
+/-- A short number for a variable: twice `y` below `2^20`, else twice `y - 2^20` plus 1. -/
+def fold (y : ℕ) : ℕ := bif y.blt 1048576 then 2 * y else 2 * (y - 1048576) + 1
+
+/-- No variable of the phase, the constraints or the rows has its bit in `m`, and `n` path
+variables have. -/
+def elimsOK (m n : ℕ) (s : Data) : Bool :=
+  s.phase.all (fun t => t.1.all fun x => !m.testBit (fold x)) &&
+    s.cons.all (fun q => q.all fun t => t.all fun x => !m.testBit (fold x)) &&
+    s.rows.all (fun q => q.all fun t => t.all fun x => !m.testBit (fold x)) &&
+    (s.path.countP fun x => m.testBit (fold x)) == n
+
+/-- The path variables with their bit in `m` dropped. -/
+def elimsS (m : ℕ) (s : Data) : Data :=
+  { s with path := s.path.filter fun x => !m.testBit (fold x) }
+
+theorem bsum_free (f : (ℕ → ZMod 2) → ℂ) (y : ℕ) (b : ZMod 2)
+    (h : ∀ τ, f (Function.update τ y b) = f τ) :
+    ∀ (ys : List ℕ) (σ : ℕ → ZMod 2), bsum ys f (Function.update σ y b) = bsum ys f σ
+  | [], σ => h σ
+  | x :: xs, σ => by
+    simp only [bsum]
+    by_cases e : y = x
+    · subst e
+      simp only [Function.update_idem]
+    · rw [Function.update_comm e, Function.update_comm e, bsum_free f y b h xs,
+        bsum_free f y b h xs]
+
+theorem bsum_drop (f : (ℕ → ZMod 2) → ℂ) (p : ℕ → Bool)
+    (h : ∀ y, p y = true → ∀ τ b, f (Function.update τ y b) = f τ) :
+    ∀ (ys : List ℕ) (σ : ℕ → ZMod 2),
+      bsum ys f σ = 2 ^ ys.countP p * bsum (ys.filter fun x => !p x) f σ
+  | [], σ => by simp
+  | y :: ys, σ => by
+    by_cases e : p y = true
+    · have k := h y e
+      rw [List.countP_cons_of_pos e, List.filter_cons_of_neg (by simp [e])]
+      simp only [bsum]
+      rw [bsum_free f y 0 (fun τ => k τ 0), bsum_free f y 1 (fun τ => k τ 1),
+        bsum_drop f p h ys σ]
+      ring
+    · rw [List.countP_cons_of_neg e, List.filter_cons_of_pos (by simp [e])]
+      simp only [bsum]
+      rw [bsum_drop f p h ys, bsum_drop f p h ys]
+      ring
+
+theorem elims_sound (M : ℕ) (c : ℂ) (m n : ℕ) (s : Data) (σ : ℕ → ZMod 2)
+    (h : elimsOK m n s = true) : val M c s σ = val M (2 ^ n * c) (elimsS m s) σ := by
+  simp only [elimsOK, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨hp, hc⟩, hr⟩, hn⟩ := h
+  have hf : ∀ y, m.testBit (fold y) = true → ∀ τ b,
+      summand M c s (Function.update τ y b) = summand M c s τ := by
+    intro y hy τ b
+    apply summand_update_not
+    · intro hm
+      obtain ⟨t, ht, hyt⟩ := List.mem_flatMap.1 hm
+      rw [hp t ht y hyt] at hy
+      exact Bool.noConfusion hy
+    · intro hm
+      obtain ⟨q, hq, hyq⟩ := List.mem_flatMap.1 hm
+      obtain ⟨t, ht, hyt⟩ := List.mem_flatMap.1 hyq
+      rcases List.mem_append.1 hq with hq | hq
+      · rw [hc q hq t ht y hyt] at hy
+        exact Bool.noConfusion hy
+      · rw [hr q hq t ht y hyt] at hy
+        exact Bool.noConfusion hy
+  rw [val_smul]
+  unfold val
+  rw [bsum_drop _ (fun x => m.testBit (fold x)) hf s.path σ, hn]
+  rfl
+
 /-! ## Step lists -/
 
 /-- One step of a replayed reduction. -/
@@ -2236,6 +2308,7 @@ inductive Step where
   | canonH (v : ℕ)
   | columns (ds : List ℕ)
   | indic
+  | elims (m n : ℕ)
 
 /-- A step's side condition. -/
 def stepOK (M : ℕ) : Step → Data → Bool
@@ -2260,6 +2333,7 @@ def stepOK (M : ℕ) : Step → Data → Bool
   | .canonH v, s => canonOK v s
   | .columns ds, s => columnsOK M ds s
   | .indic, s => indicOK M s
+  | .elims m n, s => elimsOK m n s
 
 /-- A step applied. -/
 def stepS (M : ℕ) : Step → Data → Data
@@ -2284,6 +2358,7 @@ def stepS (M : ℕ) : Step → Data → Data
   | .canonH v, s => canonHS v s
   | .columns ds, s => columnsS M ds s
   | .indic, s => indicS M s
+  | .elims m _, s => elimsS m s
 
 /-- The factor a step multiplies the constant by. -/
 noncomputable def fac : Step → ℂ
@@ -2291,6 +2366,7 @@ noncomputable def fac : Step → ℂ
   | .omega => rt 2 * om 8
   | .omegaConj => rt 2 * om 8 ^ 7
   | .columns ds => 2 ^ ds.length
+  | .elims _ n => 2 ^ n
   | .perm _ | .canon _ | .gather | .bcanon _ | .hhGen | .rem | .pin _ | .norm
     | .pdrop | .dyadicB _ _ _ _ | .bsub _ | .front _ | .canonH _ | .indic => 1
 
@@ -2308,6 +2384,33 @@ def run (M : ℕ) : List Step → Data → Data
 noncomputable def facs : List Step → ℂ
   | [] => 1
   | st :: sts => fac st * facs sts
+
+/-- The exponents of `2`, `rt 2 * om 8` and `rt 2 * om 8 ^ 7` in the factors of a step list, added
+to `a`, `b` and `c`. -/
+def facN : List Step → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ
+  | [], a, b, c => (a, b, c)
+  | st :: sts, a, b, c =>
+    match st with
+    | .elim | .hhCons | .hhPivot | .hhNl => facN sts (a + 1) b c
+    | .omega => facN sts a (b + 1) c
+    | .omegaConj => facN sts a b (c + 1)
+    | .columns ds => facN sts (a + ds.length) b c
+    | .elims _ n => facN sts (a + n) b c
+    | _ => facN sts a b c
+
+theorem facN_sound : ∀ (sts : List Step) (a b c : ℕ),
+    2 ^ (facN sts a b c).1 * (rt 2 * om 8) ^ (facN sts a b c).2.1 *
+      (rt 2 * om 8 ^ 7) ^ (facN sts a b c).2.2 =
+    2 ^ a * (rt 2 * om 8) ^ b * (rt 2 * om 8 ^ 7) ^ c * facs sts
+  | [], a, b, c => by simp only [facN, facs, mul_one]
+  | st :: sts, a, b, c => by
+    cases st <;> simp only [facN, facs, fac, facN_sound sts] <;> ring
+
+theorem facs_eq (sts : List Step) (a b c : ℕ) (h : facN sts 0 0 0 = (a, b, c)) :
+    facs sts = 2 ^ a * (rt 2 * om 8) ^ b * (rt 2 * om 8 ^ 7) ^ c := by
+  have := facN_sound sts 0 0 0
+  rw [h] at this
+  simpa only [pow_zero, one_mul] using this.symm
 
 theorem step_sound (M : ℕ) (hM : 2 ≤ M) (st : Step) (s : Data) (c : ℂ) (σ : ℕ → ZMod 2)
     (h : stepOK M st s = true) : val M c s σ = val M (fac st * c) (stepS M st s) σ := by
@@ -2333,6 +2436,7 @@ theorem step_sound (M : ℕ) (hM : 2 ≤ M) (st : Step) (s : Data) (c : ℂ) (σ
   | canonH v => simpa [fac, stepS] using canonH_sound M c v s σ h
   | columns ds => simpa [fac, stepS] using columns_sound M c ds s σ h
   | indic => simpa [fac, stepS] using indic_sound M c s σ h
+  | elims m n => simpa [fac, stepS] using elims_sound M c m n s σ h
 
 theorem run_sound (M : ℕ) (hM : 2 ≤ M) :
     ∀ (sts : List Step) (s : Data) (c : ℂ) (σ : ℕ → ZMod 2), runOK M sts s = true →

@@ -139,7 +139,7 @@ def ownRows (T : List (ℕ × List ℕ)) : Own := T.flatMap fun e => ownRow e.1 
 /-- Whether `own` and `labs` are the owner table and the labels of the digit table `T`, no
 digit variable or label repeated. -/
 def ownT (own : Own) (labs : List ℕ) (T : List (ℕ × List ℕ)) : Bool :=
-  labs == T.map Prod.fst && own == ownRows T && nodupF (own.map Prod.fst) && nodupF labs
+  labs == T.map Prod.fst && own == ownRows T && nodupF ((own.map Prod.fst).map fold) && nodupF labs
 
 theorem ownRow_keys (l : ℕ) : ∀ (i : ℕ) (xs : List ℕ), (ownRow l i xs).map Prod.fst = xs
   | _, [] => rfl
@@ -203,7 +203,7 @@ theorem ownOK_tabF (own : Own) (labs : List ℕ) (T : List (ℕ × List ℕ)) (f
     (h : ownT own labs T = true) (hf : digAgree T f = true) : ownOK own labs f = true := by
   simp only [ownT, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨⟨hl, ho⟩, hk⟩, hL⟩ := h
-  have hk' := nodupF_nodup _ hk
+  have hk' := (nodupF_nodup _ hk).of_map _
   have hL' := nodupF_nodup _ hL
   subst hl ho
   have keys : (ownRows T).map Prod.fst = T.flatMap Prod.snd := by

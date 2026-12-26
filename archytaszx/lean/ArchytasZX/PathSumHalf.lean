@@ -192,9 +192,30 @@ def hhsF (U : RenT) (s : Data) : Data :=
     cons := runsOf U.keys (keyed U s) ++ s.cons
     rows := s.rows }
 
+/-- The key check of `hhsOK`. -/
+def hhsK (M : ℕ) (U : RenT) (s : Data) : Bool :=
+  decide (0 < M) && incB U.keys && decide (sortB Nat.ble (s.path.filter U.has) = U.keys)
+
+/-- The phase check of `hhsOK`. -/
+def hhsP (M : ℕ) (U : RenT) (s : Data) : Bool :=
+  (hhsE U s).all fun t => (2 * t.2).beq M && (t.1.filter U.has).length.beq 1
+
+/-- The constraint check of `hhsOK`. -/
+def hhsC (U : RenT) (s : Data) : Bool :=
+  (s.cons ++ s.rows).all fun q => q.all fun m => m.all fun v => !U.has v
+
 /-- `hhsOK`, and every term of `keyed` is in the run of a key. -/
 def hhsFOK (M : ℕ) (U : RenT) (s : Data) : Bool :=
   hhsOK M U s && (runsEnd U.keys (keyed U s)).isEmpty
+
+theorem hhsF_pins {M : ℕ} {U T : RenT} {s : Data} (h1 : hhsK M U s = true)
+    (h2 : hhsP M U s = true) (h3 : hhsC U s = true)
+    (h4 : (runsEnd U.keys (keyed U s)).isEmpty = true)
+    (h5 : (incB T.keys && decide (sortB Nat.ble ((hhsF U s).path.filter T.has) = T.keys)) = true)
+    (h6 : decide (squash (sortB Nat.ble ((hhsF U s).cons.flatMap (pinKey T))) = T.keys) = true) :
+    (hhsFOK M U s && pinsOK T (hhsF U s)) = true :=
+  Bool.and_eq_true_iff.2 ⟨Bool.and_eq_true_iff.2 ⟨Bool.and_eq_true_iff.2
+    ⟨Bool.and_eq_true_iff.2 ⟨h1, h2⟩, h3⟩, h4⟩, Bool.and_eq_true_iff.2 ⟨h5, h6⟩⟩
 
 theorem runsEnd_cons (y : ℕ) (ys : List ℕ) (P : List (ℕ × Mono)) :
     runsEnd (y :: ys) P = [] → runsEnd ys (P.dropWhile fun a => a.1.beq y) = [] := by

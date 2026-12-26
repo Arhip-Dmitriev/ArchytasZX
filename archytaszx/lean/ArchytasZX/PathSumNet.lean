@@ -208,6 +208,11 @@ theorem nodupF_nodup (xs : List ℕ) (h : nodupF xs = true) : xs.Nodup := by
   · exact (nodupB_sound xs 0 h).1
   · simpa using h
 
+theorem fold_inj {x y : ℕ} (h : fold x = fold y) : x = y := by
+  unfold fold at h
+  simp only [cond_eq_ite, Nat.blt_eq] at h
+  split_ifs at h <;> omega
+
 /-- `acc` with the bits of `xs` set. -/
 def maskOf : List ℕ → ℕ → ℕ
   | [], acc => acc

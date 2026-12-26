@@ -99,6 +99,57 @@ theorem fix_sound (M : ℕ) (c : ℂ) (s : Data)
 
 end fix
 
+/-- `fixM` by the bit masks of the two lists. -/
+def fixMB (b t : ℕ) : Mono → Option Mono
+  | [] => some []
+  | x :: m => bif b.testBit x then (bif t.testBit x then fixMB b t m else none)
+      else (fixMB b t m).map (x :: ·)
+
+/-- `fixP` by the bit masks of the two lists. -/
+def fixPB (b t : ℕ) : Poly → Poly
+  | [] => []
+  | u :: P => (fixMB b t u.1).elim (fixPB b t P) fun m => (m, u.2) :: fixPB b t P
+
+/-- `fixF` by the bit masks of the two lists. -/
+def fixFB (b t : ℕ) : F2 → F2
+  | [] => []
+  | m :: q => (fixMB b t m).elim (fixFB b t q) fun m' => m' :: fixFB b t q
+
+/-- `fixS` by the bit masks of the two lists. -/
+def fixSB (b t : ℕ) (s : Data) : Data :=
+  ⟨s.path, fixPB b t s.phase, s.cons.map (fixFB b t), s.rows.map (fixFB b t)⟩
+
+theorem fixMB_eq (bnd S : List ℕ) : ∀ m : Mono, fixMB (maskOf bnd 0) (maskOf S 0) m = fixM bnd S m
+  | [] => rfl
+  | x :: m => by
+    rw [fixMB, fixM, fixMB_eq bnd S m, testBit_maskOf, testBit_maskOf]
+    simp only [Nat.zero_testBit, Bool.false_or, Bool.cond_decide]
+
+theorem fixPB_eq (bnd S : List ℕ) : ∀ P : Poly, fixPB (maskOf bnd 0) (maskOf S 0) P = fixP bnd S P
+  | [] => rfl
+  | u :: P => by rw [fixPB, fixP, fixMB_eq, fixPB_eq bnd S P]
+
+theorem fixFB_eq (bnd S : List ℕ) : ∀ q : F2, fixFB (maskOf bnd 0) (maskOf S 0) q = fixF bnd S q
+  | [] => rfl
+  | m :: q => by rw [fixFB, fixF, fixMB_eq, fixFB_eq bnd S q]
+
+/-- `fix_sound` by the bit masks `b` and `t` of the two lists. -/
+theorem fixB_sound {bnd S : List ℕ} {τ : ℕ → ZMod 2} (M : ℕ) (c : ℂ) (s : Data) (b t : ℕ)
+    (hm : ((maskOf bnd 0).beq b && (maskOf S 0).beq t) = true)
+    (hp : s.path.all (fun y => !b.testBit y) = true) (hτ : ∀ x ∈ bnd, τ x = chi S x) :
+    val M c s τ = val M c (fixSB b t s) τ := by
+  rw [Bool.and_eq_true] at hm
+  obtain ⟨hb, ht⟩ := hm
+  have hb := Nat.eq_of_beq_eq_true hb
+  have ht := Nat.eq_of_beq_eq_true ht
+  subst hb ht
+  have e : fixSB (maskOf bnd 0) (maskOf S 0) s = fixS bnd S s := by
+    unfold fixSB fixS
+    rw [fixPB_eq, funext (fixFB_eq bnd S)]
+  rw [e]
+  refine fix_sound M c s ?_ hτ
+  simpa only [testBit_maskOf, Nat.zero_testBit, Bool.false_or] using hp
+
 /-- The counted terms of `s` with the boundary at `chi S`, as a formal sum. -/
 def tallyT (M : ℕ) (s : Data) (S : List ℕ) : Terms :=
   (tally M ⟨s, [], []⟩ S).map fun q => ((q.1 : ℤ), q.2.1, [])
@@ -135,6 +186,63 @@ theorem side_tally {E : Env} {N : Net} {M : ℕ} {own : Own} {labs : List ℕ} {
     eval E N σ = K * ArchytasZX.tv (om M) [] (tallyT M s []) := by
   rw [h.eval_eq σ hσ, hv _ (by simpa using hτ)]
   exact val_tallyT M hM K s _ hok
+
+/-- Whether the digits of `v` from `i` on are the bits of `t` at `xs`. -/
+def rowT (t v : ℕ) : ℕ → List ℕ → Bool
+  | _, [] => true
+  | i, x :: xs => (digit 2 i v).beq (bif t.testBit x then 1 else 0) && rowT t v (i + 1) xs
+
+theorem rowT_spec (t v : ℕ) : ∀ (xs : List ℕ) (i : ℕ), rowT t v i xs = true →
+    ∀ (j : ℕ) (hj : j < xs.length), digit 2 (i + j) v = bif t.testBit xs[j] then 1 else 0
+  | [], _, _, j, hj => absurd hj (Nat.not_lt_zero j)
+  | x :: xs, i, h, j, hj => by
+    simp only [rowT, Bool.and_eq_true] at h
+    cases j with
+    | zero => exact Nat.eq_of_beq_eq_true h.1
+    | succ j =>
+      have := rowT_spec t v xs (i + 1) h.2 j (Nat.lt_of_succ_lt_succ hj)
+      rw [show i + (j + 1) = i + 1 + j by omega]
+      exact this
+
+/-- Whether the values `P` of the labels `ls` give their digits `bnd` the bits of `S`, whose mask
+is `t`. -/
+def bndT (dig : ℕ → List ℕ) (ls bnd S : List ℕ) (P : List (ℕ × ℕ)) (t : ℕ) : Bool :=
+  ls == P.map Prod.fst && nodupF ls && bnd == P.flatMap (fun e => dig e.1) &&
+    (maskOf S 0).beq t &&
+    P.all fun e => e.2.blt (2 ^ (dig e.1).length) && rowT t e.2 0 (dig e.1)
+
+/-- The boundary facts of `side_tally` from one pass over the values `P` of `σ`. -/
+theorem bnd_tab {E : Env} {N : Net} {M : ℕ} {own : Own} {labs : List ℕ} {dig : ℕ → List ℕ}
+    {ps : List (Node × Frag)} (h : NetPSD E N M own labs dig ps) (σ : ℕ → ℕ) (bnd S : List ℕ)
+    (P : List (ℕ × ℕ)) (t : ℕ) (hP : ∀ l, σ l = (P.lookup l).getD 0)
+    (hc : bndT dig N.bnd bnd S P t = true) :
+    InRange E N.bnd σ ∧
+      bnd.all (fun x => decide (dbits own (clamp N.bnd σ) x = chi S x)) = true := by
+  simp only [bndT, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc
+  obtain ⟨⟨⟨⟨hl, hn⟩, hb⟩, ht⟩, hr⟩ := hc
+  have hn := nodupF_nodup _ hn
+  have ht := Nat.eq_of_beq_eq_true ht
+  have hv : ∀ e ∈ P, σ e.1 = e.2 := fun e he => by
+    rw [hP, lookup_of_mem P e.1 e.2 (hl ▸ hn) he]; rfl
+  have hm : ∀ e ∈ P, e.1 ∈ N.bnd := fun e he => hl ▸ List.mem_map.2 ⟨e, he, rfl⟩
+  have hs : ∀ e ∈ P, e.1 ∈ labs := fun e he => h.sub _ (List.mem_append_right _ (hm e he))
+  constructor
+  · intro l hx
+    rw [hl] at hx
+    obtain ⟨e, he, rfl⟩ := List.mem_map.1 hx
+    rw [hv e he, h.dims _ (hs e he)]
+    have := (hr e he).1
+    simpa [Nat.blt_eq] using this
+  · rw [List.all_eq_true]
+    intro x hx
+    rw [hb] at hx
+    obtain ⟨e, he, hx⟩ := List.mem_flatMap.1 hx
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+    have hd := rowT_spec t e.2 _ 0 (hr e he).2 i hi
+    rw [zero_add] at hd
+    rw [decide_eq_true_eq, dbits_get h.ownok _ (hs e he) hi, clamp, if_pos (hm e he), hv e he, hd,
+      ← ht, testBit_maskOf, chi]
+    by_cases hS : (dig e.1)[i] ∈ S <;> simp [hS]
 
 /-- `side_tally` with the formal sum written out and its residue `r` at `om M ↦ w` mod `p`. -/
 theorem side_res {E : Env} {N : Net} {M p w r : ℕ} {σ : ℕ → ℕ} {K : ℂ} {s : Data}

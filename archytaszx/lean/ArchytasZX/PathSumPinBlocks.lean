@@ -69,22 +69,6 @@ def consMask (T : RenT) : List F2 → ℕ
   | [] => 0
   | q :: l => pinBit T q ||| consMask T l
 
-theorem fold_inj {x y : ℕ} (h : fold x = fold y) : x = y := by
-  unfold fold at h
-  cases h1 : x.blt 1048576 with
-  | true =>
-    have a := of_blt h1
-    cases h2 : y.blt 1048576 with
-    | true => rw [h1, h2] at h; simp only [Bool.cond_true] at h; omega
-    | false => rw [h1, h2] at h; simp only [Bool.cond_true, Bool.cond_false] at h; omega
-  | false =>
-    have a : ¬ x < 1048576 := fun q => by rw [blt_of q] at h1; cases h1
-    cases h2 : y.blt 1048576 with
-    | true => rw [h1, h2] at h; simp only [Bool.cond_true, Bool.cond_false] at h; omega
-    | false =>
-      have b : ¬ y < 1048576 := fun q => by rw [blt_of q] at h2; cases h2
-      rw [h1, h2] at h; simp only [Bool.cond_false] at h; omega
-
 /-- Every bit of `m` is a folded entry of `l`. -/
 def Bits (m : ℕ) (l : List ℕ) : Prop := ∀ i, m.testBit i = true → ∃ x ∈ l, fold x = i
 
@@ -297,6 +281,90 @@ elab "pins_chain " T:ident s:ident k:num : command =>
     let te ← Term.elabTerm T none
     let se ← Term.elabTerm s none
     pinBlocks (te.constName!.appendAfter "_ok") te se k.getNat
+
+/-- The folded fragments of a list of nodes. -/
+noncomputable def foldFs (M : ℕ) (dig : ℕ → List ℕ) (ss : List NS) : List Frag :=
+  ((ss.map (NS.pair M dig)).map Prod.snd).map foldF
+
+/-- `A` with the bits of every fragment's variables. -/
+def maskV : List Frag → ℕ → ℕ
+  | [], A => A
+  | f :: fs, A => maskV fs (A ||| maskOf (fragVars f) 0)
+
+/-- `B` with the bits of every fragment's path. -/
+def maskP : List Frag → ℕ → ℕ
+  | [], B => B
+  | f :: fs, B => maskP fs (B ||| maskOf f.path 0)
+
+/-- `disjB` over a stretch of fragments, the masks after it being `C` and `D`. -/
+def disjTo : List Frag → ℕ → ℕ → ℕ → ℕ → Bool
+  | [], A, B, C, D => A.beq C && B.beq D
+  | f :: fs, A, B, C, D =>
+    maskOf f.path 0 &&& A == 0 && maskOf (fragVars f) 0 &&& B == 0 &&
+      disjTo fs (A ||| maskOf (fragVars f) 0) (B ||| maskOf f.path 0) C D
+
+theorem disjTo_append {b : List Frag} {C D : ℕ} (hb : disjB b C D = true) :
+    ∀ (a : List Frag) (A B : ℕ), disjTo a A B C D = true → disjB (a ++ b) A B = true
+  | [], A, B, h => by
+    simp only [disjTo, Bool.and_eq_true] at h
+    rw [List.nil_append, Nat.eq_of_beq_eq_true h.1, Nat.eq_of_beq_eq_true h.2]
+    exact hb
+  | f :: fs, A, B, h => by
+    simp only [disjTo, Bool.and_eq_true] at h
+    simp only [List.cons_append, disjB, Bool.and_eq_true]
+    exact ⟨h.1, disjTo_append hb fs _ _ h.2⟩
+
+theorem disj_nil (M : ℕ) (dig : ℕ → List ℕ) (A B : ℕ) : disjB (foldFs M dig []) A B = true := rfl
+
+theorem disj_append (M : ℕ) (dig : ℕ → List ℕ) (a b : List NS) (A B C D : ℕ)
+    (h1 : disjTo (foldFs M dig a) A B C D = true) (h2 : disjB (foldFs M dig b) C D = true) :
+    disjB (foldFs M dig (a ++ b)) A B = true := by
+  unfold foldFs at *
+  simp only [List.map_append]
+  exact disjTo_append h2 _ _ _ h1
+
+theorem disj_last (M : ℕ) (dig : ℕ → List ℕ) (a : List NS) (A B C D : ℕ)
+    (h : disjTo (foldFs M dig a) A B C D = true) : disjB (foldFs M dig a) A B = true := by
+  rw [← List.append_nil a]
+  exact disj_append M dig a [] A B C D h (disj_nil M dig C D)
+
+/-- The numeral the kernel reduces `e` to. -/
+def kernelNat (e : Expr) : MetaM Expr := do
+  match Kernel.whnf (← getEnv) {} e with
+  | .ok (.lit (.natVal n)) => return mkRawNatLit n
+  | _ => throwError "kernelNat: no numeral"
+
+/-- `n : disjB (foldFs M dig s) 0 0 = true` for `s` the concatenation of the lists `ns`, through
+one theorem for each of them. -/
+def disjBlocks (n : Name) (M dig s : Expr) (ns : Array Expr) : MetaM Unit := do
+  let bool := mkConst ``Bool.true
+  let mut A := mkRawNatLit 0
+  let mut B := A
+  let mut hs : Array (Expr × Expr × Expr × Expr × Expr × Expr) := #[]
+  for a in ns do
+    let fs := mkApp3 (mkConst ``foldFs) M dig a
+    let C ← kernelNat (mkApp2 (mkConst ``maskV) fs A)
+    let D ← kernelNat (mkApp2 (mkConst ``maskP) fs B)
+    let name := n.appendAfter s!"_{hs.size}"
+    addThm name (← mkEq (mkAppN (mkConst ``disjTo) #[fs, A, B, C, D]) bool) (← mkEqRefl bool)
+    hs := hs.push (a, A, B, C, D, mkConst name)
+    (A, B) := (C, D)
+  let (a0, v, w, v', w', h0) := hs.back!
+  let mut l := a0
+  let mut p := mkAppN (mkConst ``disj_last) #[M, dig, a0, v, w, v', w', h0]
+  for (a, v, w, v', w', h) in hs.pop.reverse do
+    p := mkAppN (mkConst ``disj_append) #[M, dig, a, l, v, w, v', w', h, p]
+    l ← mkAppM ``HAppend.hAppend #[a, l]
+  let zero := mkRawNatLit 0
+  addThm n (← mkEq (mkApp3 (mkConst ``disjB) (mkApp3 (mkConst ``foldFs) M dig s) zero zero) bool) p
+
+/-- `n : disjB (foldFs M dig s) 0 0 = true` over the lists `ns` that make up `s`. -/
+elab "disj_chain " n:ident M:num dig:ident s:ident ns:ident+ : command =>
+  liftTermElabM do
+    let M := mkRawNatLit M.getNat
+    let dig ← Term.elabTerm dig none
+    let s ← Term.elabTerm s none
+    disjBlocks ((← getCurrNamespace) ++ n.getId) M dig s (← ns.mapM (Term.elabTerm · none))
 
 end PSem
 end ArchytasZX

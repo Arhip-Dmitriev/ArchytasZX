@@ -14,9 +14,6 @@ open ArchytasZX
 def digP (w nb off T l : ℕ) : List ℕ :=
   [(T >>> (w * bif l.blt nb then l else l - off + nb)) % 2 ^ w]
 
-/-- A short number for a variable: twice `y` below `2^20`, else twice `y - 2^20` plus 1. -/
-def fold (y : ℕ) : ℕ := bif y.blt 1048576 then 2 * y else 2 * (y - 1048576) + 1
-
 /-- The path and the other variables of a fragment, folded. -/
 noncomputable def foldF (f : Frag) : Frag :=
   ⟨f.path.map fold, [((pvars f.phase ++ fvars f.cons).map fold, 0)], [], 1⟩
@@ -174,6 +171,20 @@ theorem NS.sound (E : Env) (σ : ℕ → ℕ) (own : Own) (labs : List ℕ) (dig
       (hlabs _ (by rw [h1]; simp)) (hlabs _ (by rw [h2]; simp)) (hlabs _ (by rw [h2]; simp))
       h3 h4 h5 M
   all_goals exact absurd h (by simp)
+
+theorem NS.allOK_append {M : ℕ} {own : Own} {labs : List ℕ} {dig : ℕ → List ℕ} {pt : ℕ → List ℕ}
+    {a b : List NS} (h1 : NS.allOK M own labs dig pt a = true)
+    (h2 : NS.allOK M own labs dig pt b = true) : NS.allOK M own labs dig pt (a ++ b) = true := by
+  unfold NS.allOK at *
+  rw [List.all_append, h1, h2]; rfl
+
+theorem NS.allOK_filter {M : ℕ} {own : Own} {labs : List ℕ} {dig : ℕ → List ℕ}
+    {pt : ℕ → List ℕ} {f : NS → Bool} {a b : List NS}
+    (h1 : NS.allOK M own labs dig pt (a.filter f) = true)
+    (h2 : NS.allOK M own labs dig pt (b.filter f) = true) :
+    NS.allOK M own labs dig pt ((a ++ b).filter f) = true := by
+  rw [List.filter_append]
+  exact NS.allOK_append h1 h2
 
 /-- The `node` field of a `NetPSD` whose fragments come from the list `ss`. -/
 theorem nodes_sound (E : Env) (own : Own) (labs : List ℕ) (dig : ℕ → List ℕ)
