@@ -25,10 +25,14 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+import sympy as sp  # type: ignore[import-untyped]
+
+from archytaszx.algebra.phase import INDEX, PhaseVector
 from archytaszx.diagram import family_parts
+from archytaszx.diagram.general import Family
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_net import NetUnsupported, _Export, _net_def
-from archytaszx.semantics.lean_range import LISTED, _cases, _label
+from archytaszx.semantics.lean_range import LISTED, WEIGHTS, _cases, _label, own_dim
 from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_steps import RangeExport, _same_slots, lean_text
 from archytaszx.semantics.lean_range_unroll import Unrolled, unroll_lemma, unrolled
@@ -56,6 +60,48 @@ def _kinds(call: str, u: Unrolled) -> list[str]:
     ]
 
 
+def _turns(whole: Family, u: Unrolled, put: Mapping[str, int]) -> dict[int, list[int]]:
+    """For each node of ``u`` whose phase is written over names: the whole turns, at each index,
+    of that phase at ``put`` above the phase of the copy. NetUnsupported where a difference is no
+    whole number, and for weights over names."""
+    at, out = whole.given(put), {}
+    for k, ((i, values), (_, copy)) in enumerate(zip(u.nodes, u.diagram.family.nodes, strict=True)):
+        node = whole.nodes[i][1]
+        old, new = node.phase, copy.phase
+        if old is None:
+            continue
+        if old.is_weighted:
+            if not own_dim(node).is_concrete or old.free_symbols or old.rule is not None:
+                raise NetUnsupported("the refutation of a weighted spider written over names")
+            continue
+        if own_dim(node).is_concrete and not old.free_symbols and old.rule is None:
+            continue
+        point = dict(zip(whole.range_of(whole.homes[i]).names, values, strict=True))
+        numbers = {**put, **at._numbers(old.free_symbols, point)}
+        width = own_dim(copy)
+        if not width.is_concrete or width.to_int() > WEIGHTS:
+            raise NetUnsupported(f"a refutation at a dimension above {WEIGHTS}")
+        rows = []
+        for index in range(width.to_int()):
+            above = _written(old, index, numbers) - (0 if new is None else _written(new, index, {}))
+            if not above.is_Integer:
+                raise NetUnsupported("a phase that is no rational number at the counterexample")
+            rows.append(int(above))
+        out[k] = rows
+    return out
+
+
+def _written(pv: PhaseVector, index: int, numbers: Mapping[str, int]) -> sp.Expr:
+    """The phase of ``pv`` at ``index`` in turns, not reduced; a value that is not rational is
+    returned as NaN."""
+    entry = pv.entries().get(index)
+    turns = sp.Integer(0) if entry is None else entry.to_sympy_turns()
+    if pv.rule is not None and index:
+        turns += pv.rule.to_sympy_turns().xreplace({INDEX: sp.Integer(index)})
+    turns = turns.subs({x: numbers[str(x)] for x in turns.free_symbols if str(x) in numbers})
+    return turns if turns.is_Rational else sp.nan
+
+
 def export_general_refutation(
     left: Diagram, right: Diagram, point: Mapping[str, object], name: str = "main"
 ) -> str:
@@ -73,6 +119,7 @@ def export_general_refutation(
     if a.params != c.params or out.reals:
         raise NetUnsupported("two sides with different parameters")
     made = [unrolled(d, put) for d in (left, right)]
+    turned = [_turns(f, u, put) for f, u in zip((left.family, right.family), made, strict=True)]
     pair = family_parts.plain_pair(made[0].diagram, made[1].diagram)
     source = kernel.lean(kernel.Refutation(*pair, {}))
     found = re.search(r"^theorem main :\n    ¬ Equal E 1 (N0) 1 (N1) := by\n", source, re.MULTILINE)
@@ -92,7 +139,10 @@ def export_general_refutation(
     lemmas.append(unroll_lemma(out, c, calls[1], y, made[1], beta))
     back = out.slots_back(made[0], x)
     env = f"{space}.E"
-    ends = [out.net_lemma(f, d, nets, space, env) for f, d in ((x, pair[0]), (y, pair[1]))]
+    ends = [
+        out.net_lemma(f, d, nets, space, env, turns)
+        for f, d, turns in zip((x, y), pair, turned, strict=True)
+    ]
     slots = _cases(x.slots) if x.slots else ""
     same = f"rintro b {slots} <;> rfl" if x.slots else "exact fun _ h => h.elim"
     here = f"first | rfl | glab | (simp [{beta}, {back}] <;> omega)"

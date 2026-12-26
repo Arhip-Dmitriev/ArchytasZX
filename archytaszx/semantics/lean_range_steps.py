@@ -28,7 +28,7 @@ from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.family_moves import _solved, _value_of, _without
 from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import W_NODE, X_SPIDER, Z_SPIDER
-from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.diagram.links import Range, Wires
 from archytaszx.diagram.ranges import (
     TRUE,
@@ -48,7 +48,6 @@ from archytaszx.diagram.ranges import (
 from archytaszx.semantics.lean_net import NetUnsupported, _Export
 from archytaszx.semantics.lean_range import (
     LISTED,
-    WEIGHTS,
     FamWriter,
     WordText,
     _Alt,
@@ -61,7 +60,6 @@ from archytaszx.semantics.lean_range import (
     _proof,
     _table,
     nat,
-    own_dim,
     prop,
 )
 from archytaszx.semantics.lean_range_items import wired_lemma
@@ -100,6 +98,14 @@ def _same_slots(a: _Fam, c: _Fam) -> str:
         "intro b\n    constructor\n"
         f"    · rintro {_cases(a.slots)}{rows}\n    · rintro {_cases(c.slots)}{rows}"
     )
+
+
+def _by_value(turns: Sequence[int] | None, table: str) -> str:
+    """One more way to compare phases: at each index, up to the whole turns of ``turns``."""
+    if turns is None:
+        return ""
+    rows = ", ".join(f"GFam.ex_turn ({z}) (by norm_num [{table}])" for z in turns)
+    return f" | (replace hk : k < {len(turns)} := hk; interval_cases k; exacts [{rows}])"
 
 
 class RangeExport(FamWriter):
@@ -562,8 +568,17 @@ class RangeExport(FamWriter):
         ]
         return self.named(x.params, x.family.assumed, "s", ways)
 
-    def net_lemma(self, a: _Fam, d: Diagram, out: _Export, space: str, env: str) -> str:
-        """``GFam.Net`` of ``a`` and the network of the plain diagram ``d``."""
+    def net_lemma(
+        self,
+        a: _Fam,
+        d: Diagram,
+        out: _Export,
+        space: str,
+        env: str,
+        turns: Mapping[int, Sequence[int]] | None = None,
+    ) -> str:
+        """``GFam.Net`` of ``a`` and the network of the plain diagram ``d``; ``turns`` gives, for a
+        node, how many whole turns its phase at each index is above that in ``d``."""
         net = out.labelled(d)
         labels = [net.port[ref] for ref in a.refs]
         order = [int(i) for i in net.order]
@@ -630,7 +645,7 @@ class RangeExport(FamWriter):
                 f"intro τ\n      exact GFam.val_{kind} (φ := {env}.phase {nodes[i].ph}) "
                 f"(os := {lists[0]}) (is := {lists[1]})\n"
                 f"        (fun k hk => by first | rfl | (simp [{table}]; done) | "
-                f"(simp [{table}]; ring_nf; done){self.small(node, table)})\n"
+                f"(simp [{table}]; ring_nf; done){_by_value((turns or {}).get(i), table)})\n"
                 f"        ({proofs[0]})\n        ({proofs[1]}){once} _"
             )
 
@@ -652,16 +667,6 @@ class RangeExport(FamWriter):
             + _rows(a.nodes, "n", weight)
         )
         return name
-
-    def small(self, node: Node, table: str) -> str:
-        """One more way to compare phases at a dimension that is a small number: value by value."""
-        d = own_dim(node)
-        if not d.is_concrete or d.to_int() > WEIGHTS:
-            return ""
-        return (
-            f" | (replace hk : k < {d.to_int()} := hk; interval_cases k <;> "
-            f"first | rfl | (simp [{table}]; done) | (simp [{table}]; norm_num; done))"
-        )
 
     def linked(self, a: _Fam, i: int, j: int) -> str:
         """A link between the ports ``i`` and ``j``."""

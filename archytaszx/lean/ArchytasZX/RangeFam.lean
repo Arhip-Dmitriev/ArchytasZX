@@ -4,6 +4,7 @@ Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.RangeLeaf
 import ArchytasZX.RangeWord
+import ArchytasZX.Rules
 import Mathlib.Data.Set.Finite.List
 import Mathlib.Tactic.Ring
 
@@ -518,6 +519,9 @@ theorem val_Z {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os
     (hc : ∀ k < d, c k = ex (φ k)) (hO : ∀ p, p ∈ O ↔ p ∈ os) (hI : ∀ p, p ∈ I ↔ p ∈ is)
     (ν : Lab → ℕ) : (NK.Z d c).val O I ν = tZ d φ (os.map ν ++ is.map ν) :=
   val_Zw (c' := fun k => ex (φ k)) hc hO hI ν
+
+/-- Phases that differ by whole turns are equal. -/
+theorem ex_turn {a b : ℝ} (z : ℤ) (h : a = b + z) : ex a = ex b := by rw [h, ex_int]
 
 /-- The entry of an X spider with the coefficients `c'`, the output ports `os` and the input ports
 `is`. -/
