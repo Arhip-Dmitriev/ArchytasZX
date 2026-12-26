@@ -196,6 +196,8 @@ def _side(
     """The side ``tag`` of ``diagram`` over the phase modulus ``m``."""
     batch, raw = lp._batch(_pure_sum(diagram))
     red, steps, path = _reduced(_fixed(raw, ones))
+    if large:
+        steps = lp._joined(steps)
     net, _ = lp._net_side(diagram, m, phases, LABELS[tag], coefs, share=large)
     net.batch = batch
     rounds = lp._batched(tag, net, m, large)
@@ -352,8 +354,11 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
         fixed = f"(fixS {bnd} {set_ones} {data})"
         start: list[str] = []
         used: list[str] = []
+        fixing = f"fix_sound {m} _ {data} {K} hτ"
         if large:
-            start, fixed, used = lp._stated(f"fixed{tag}", fixed)
+            masks = f"{sum(1 << x for x in bnd)} {sum(1 << x for x in set_ones)}"
+            start, fixed, used = lp._stated(f"fixed{tag}", f"(fixSB {masks} {data})")
+            fixing = f"fixB_sound {m} _ {data} {masks} {K} {K} hτ"
         scale_text = f"({sc.text(side.factor)}) * {const}"
         lines += [
             *(lp._listed_lines(tag, net, m, listed[1]) if listed else lp._net_lines(tag, net, m)),
@@ -383,7 +388,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             f"  rw [c{tag},",
             *(f"    {rw}," for rw in rewrites),
             *first,
-            f"    fix_sound {m} _ {data} {K} hτ,",
+            f"    {fixing},",
             *(f"    {rw}," for rw in used),
             (
                 f"    run_sound {m} (by norm_num) steps{tag} {fixed} _ _ run{tag}_ok, run{tag}_eq, "
@@ -391,15 +396,28 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
             ),
             "",
         ]
+        checked = K
+        if large:
+            pairs = ", ".join(f"({i}, {v})" for i, v in at.items())
+            args = f"{bnd} {set_ones} [{pairs}] {sum(1 << x for x in set_ones)}"
+            lines += [
+                f"theorem bnd{tag} : InRange E N{tag}.bnd σ0 ∧",
+                f"    ({bnd} : List ℕ).all (fun x => decide (",
+                f"      dbits own{tag} (PSem.clamp N{tag}.bnd σ0) x = chi {set_ones} x)) = true :=",
+                f"  bnd_tab net{tag} σ0 {args} (fun _ => rfl) {K}",
+                "",
+            ]
+            checked = f"bnd{tag}.2"
         proof += [
-            f"  have h{tag} : InRange E N{tag}.bnd σ0 := inRange_of _ _ _ {K}",
+            f"  have h{tag} : InRange E N{tag}.bnd σ0 := "
+            + (f"bnd{tag}.1" if large else f"inRange_of _ _ _ {K}"),
             *(
                 [
                     (
                         f"  have e{tag} := side_res (T := T{tag}) "
                         f"(side_tally net{tag} (by norm_num) σ0 h{tag}"
                     ),
-                    f"    _ run{tag} {bnd} {set_ones} sum{tag} {K} {K})",
+                    f"    _ run{tag} {bnd} {set_ones} sum{tag} {K} {checked})",
                     (
                         f"    {K} (by norm_num) hw1 (by norm_num) "
                         f"({K[1:-1]} : tmN {p} {w} {m} T{tag} = {r})"
@@ -408,7 +426,7 @@ def _export(left: Diagram, right: Diagram, name: str, index: Sequence[int] | Non
                 if side.terms is not None
                 else [
                     f"  have e{tag} := side_zero (p := {p}) (w := {w}) net{tag} σ0 h{tag}",
-                    f"    _ run{tag} {bnd} {set_ones} sum{tag} {K} {K}",
+                    f"    _ run{tag} {bnd} {set_ones} sum{tag} {K} {checked}",
                 ]
             ),
         ]
