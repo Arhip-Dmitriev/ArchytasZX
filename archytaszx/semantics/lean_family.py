@@ -21,16 +21,21 @@ the pair. Aligned boxes are first merged into one.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import permutations
+
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_adder import base_dimension, fam_literal, reference, turn_ratio
 
 SHIFTS = ("SHIFT", "TURN")
-"""The words of a family text that stand for fixed integers; ``SUM`` is their sum."""
+"""The words of a family text that stand for integers; ``SUM`` is their sum."""
+
+NAMES = ("s", "t", "u", "v")
+"""The Lean names of the integer symbols that the shifts read."""
 
 MARKS = (1, 2)
 """The integers a family text is written with to tell its phases apart."""
@@ -250,12 +255,19 @@ outputs t.out1
 """
 
 
+def _symbols(exprs: Iterable[sp.Expr]) -> list[sp.Symbol]:
+    """The free symbols of ``exprs``, in order of name."""
+    found = {s for e in exprs for s in e.free_symbols}
+    return sorted(found, key=lambda s: str(s.name))
+
+
 @dataclass(frozen=True)
 class Family:
     """A family theorem ``DEqual (env) 1 (D0.famExpand n) 1 (D1.famExpand n)`` for every ``n``
     and ``d > 0``: its Lean namespace, proof term and environment, the names and texts of its
     sides, what it says, the left text the Lean diagram is written from when not the left side's
-    own, and whether the integers must add up to zero; the words of SHIFTS stand for them."""
+    own, and whether the integers must add up to zero; the words of SHIFTS stand for the integers,
+    numbers or polynomials in integer symbols."""
 
     ns: str
     proof: str
@@ -268,23 +280,36 @@ class Family:
 
     @property
     def arity(self) -> int:
-        """The number of fixed integers in the theorem."""
+        """The number of integers in the theorem."""
         return sum(word in self.proof for word in SHIFTS)
 
-    def at(self, shifts: tuple[int, ...]) -> Family:
+    def at(self, shifts: Sequence[sp.Expr | int]) -> Family:
         """The family at the integers ``shifts``."""
+        exprs = [sp.sympify(value) for value in shifts]
+        total = sp.expand(sum(exprs))
+        symbols = _symbols(exprs)
+        lean = dict(zip(symbols, NAMES, strict=False))
 
-        def put(text: str) -> str:
-            for word, value in zip(SHIFTS, shifts, strict=False):
-                text = text.replace(word, f"({value})")
-            return text.replace("SUM", f"({sum(shifts)})")
+        def put(text: str, write: Callable[[sp.Expr], str]) -> str:
+            for word, value in zip(SHIFTS, exprs, strict=False):
+                text = text.replace(word, f"({write(value)})")
+            return text.replace("SUM", f"({write(total)})")
 
+        def term(value: sp.Expr) -> str:
+            names = {s: sp.Symbol(f"({name} : ℤ)") for s, name in lean.items()}
+            return str(value.xreplace(names)).replace("**", " ^ ")
+
+        def said(value: sp.Expr) -> str:
+            names = {s: sp.Symbol(name) for s, name in lean.items()}
+            return str(value.xreplace(names)).replace("**", " ^ ")
+
+        head = "".join(f"\n{'dim' if s.is_positive else 'count'} {s.name}" for s in symbols)
         return replace(
             self,
-            proof=put(self.proof),
-            env=put(self.env),
-            says=tuple(map(put, self.says)),
-            texts=(put(self.texts[0]), put(self.texts[1])),
+            proof=put(self.proof, term),
+            env=put(self.env, term),
+            says=tuple(put(line, said) for line in self.says),
+            texts=(head + put(self.texts[0], str), head + put(self.texts[1], str)),
         )
 
     def literals(self) -> tuple[str, str]:
@@ -356,7 +381,7 @@ FAMILIES = (
     ),
     Family(
         "FamQftMore",
-        "FamQftMore.famShiftWires hd SHIFT n (by decide)",
+        "FamQftMore.famShiftWires hd SHIFT n (by ring)",
         "FamDiagram.radE d n (FamQftInv.φs SHIFT d n)",
         ("FamQftInv.DC true", "FamQftInv.DW"),
         (
@@ -368,7 +393,7 @@ FAMILIES = (
     ),
     Family(
         "FamQftMore",
-        "FamQftMore.famShift2Wires hd SHIFT TURN n (by decide)",
+        "FamQftMore.famShift2Wires hd SHIFT TURN n (by ring)",
         "FamDiagram.radE d n (FamQftMore.φt SHIFT TURN d n)",
         ("FamQftMore.DC2", "FamQftInv.DW"),
         (
@@ -405,16 +430,31 @@ FAMILIES = (
 """The families export_family tries, in order."""
 
 
-def _shifts(side: Diagram, symbol: str, d: str) -> tuple[int, ...] | None:
-    """The nonzero integers ``s`` of the unary phase rules ``s d^(j - n) k`` turns of ``side``;
-    None when a rule has another form."""
+def _shifts(side: Diagram, symbol: str, d: str) -> tuple[sp.Expr, ...] | None:
+    """The nonzero integers ``s`` of the unary phase rules ``s d^(j - n) k`` turns of ``side``,
+    each a polynomial with integer coefficients in integer symbols other than ``d`` and
+    ``symbol``; None when a rule has another form."""
     phases = (node.phase for node in side.nodes.values())
     found = (getattr(p, "rule", None) for p in phases if p is not None)
     turns = [rule.to_sympy_turns() for rule in found if rule is not None]
-    ratios = [turn_ratio(t, f"{d}**(j - {symbol})*x") for t in turns]
-    if not all(r.is_Integer for r in ratios):
+    ratios = [sp.expand(turn_ratio(t, f"{d}**(j - {symbol})*x")) for t in turns]
+    symbols = _symbols(ratios)
+    own = {d, symbol, *(b.index for b in side.bang_boxes.values())}
+    if len(symbols) > len(NAMES) or any(
+        s.name in own or not s.is_nonnegative or not s.is_integer for s in symbols
+    ):
         return None
-    return tuple(int(r) for r in ratios if r != 0)
+    if not all(
+        r.is_Integer or (symbols and r.is_polynomial(*symbols) and _integral(r, symbols))
+        for r in ratios
+    ):
+        return None
+    return tuple(r for r in ratios if r != 0)
+
+
+def _integral(value: sp.Expr, symbols: list[sp.Symbol]) -> bool:
+    """Whether the polynomial ``value`` has integer coefficients."""
+    return all(c.is_Integer for c in sp.Poly(value, *symbols).coeffs())
 
 
 def _merged(d: Diagram) -> Diagram:
@@ -429,17 +469,19 @@ def _merged(d: Diagram) -> Diagram:
     return d
 
 
-def _families(shifts: tuple[int, ...]) -> Iterator[tuple[Family, tuple[int, ...]]]:
+def _families(shifts: tuple[sp.Expr, ...]) -> Iterator[tuple[Family, tuple[sp.Expr, ...]]]:
     """The families of :data:`FAMILIES` with ``shifts`` in every order, zeros added, their sum
     zero where the family asks for it."""
     for family in FAMILIES:
-        if len(shifts) <= family.arity and not (family.cancels and sum(shifts)):
-            padded = (*shifts, *(0,) * (family.arity - len(shifts)))
-            for order in sorted(set(permutations(padded))):
+        if len(shifts) <= family.arity and not (family.cancels and sp.expand(sum(shifts))):
+            padded = (*shifts, *(sp.Integer(0),) * (family.arity - len(shifts)))
+            for order in sorted(set(permutations(padded)), key=str):
                 yield family, order
 
 
-def _found(lhs: Diagram, rhs: Diagram, symbol: str) -> tuple[Family, tuple[int, ...], bool] | None:
+def _found(
+    lhs: Diagram, rhs: Diagram, symbol: str
+) -> tuple[Family, tuple[sp.Expr, ...], bool] | None:
     """The family whose diagrams are ``lhs`` and ``rhs``, aligned boxes merged and scalars ``1``,
     its shifts, and whether in the other order."""
     d = base_dimension(lhs)
@@ -474,6 +516,7 @@ def export_family(
     family, shifts, flipped = found
     fam, lits = family.at(shifts), family.literals()
     a, b = fam.sides[::-1] if flipped else fam.sides
+    names = "".join(f"{name} " for name in NAMES[: len(_symbols(shifts))])
     lines = [
         "/-",
         "  ArchytasZX proof export. The two sides, node ids renumbered, are the boxed diagrams",
@@ -500,9 +543,9 @@ def export_family(
         "",
         f"theorem famR_eq : famR = {b} := rfl",
         "",
-        f"theorem {name} : ∀ (d : ℕ), 0 < d → ∀ (n : ℕ),",
+        f"theorem {name} : ∀ (d : ℕ), 0 < d → ∀ ({names}n : ℕ),",
         f"    DEqual ({fam.env}) 1 (famL.famExpand n) 1 (famR.famExpand n) :=",
-        "  fun d hd n => by",
+        f"  fun d hd {names}n => by",
         f"    rw [famL_eq, famR_eq]; exact {f'({fam.proof}).symm' if flipped else fam.proof}",
         "",
         f"end ArchytasZX.Export.{fam.ns}",

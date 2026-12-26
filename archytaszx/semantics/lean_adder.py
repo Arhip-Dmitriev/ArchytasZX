@@ -396,8 +396,8 @@ def fam_literal(dg: Diagram, base: str, phases: tuple[tuple[str, str], ...] = SH
             rule = getattr(nd.phase, "rule", None) if nd.phase is not None else None
             if rule is not None:
                 turns = rule.to_sympy_turns()
-                at = (ix for text, ix in phases if _is_turns(turns, re.sub(r"\bd\b", base, text)))
-                index = next(at, None)
+                found = (f for text, f in phases if _is_turns(turns, re.sub(r"\bd\b", base, text)))
+                index = next(found, None)
                 if index is None:
                     raise ValueError(f"phase {turns}")
                 phs.append(f"({int(x)}, {index})")
