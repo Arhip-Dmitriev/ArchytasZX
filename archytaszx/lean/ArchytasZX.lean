@@ -245,6 +245,8 @@ import ArchytasZX.FamQramPhase
 import ArchytasZX.TreeW
 import ArchytasZX.TreeDiagram
 import ArchytasZX.TreePiece
+import ArchytasZX.IdxHub
+import ArchytasZX.IdxHubNum
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
 import ArchytasZX.RangeScalar
