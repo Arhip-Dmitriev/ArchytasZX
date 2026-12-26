@@ -113,6 +113,25 @@ inputs f.in0, b.in0
 outputs z.out0, t.out0
 """
 
+_GHZ = """
+count n
+g0 = X(0 -> 1, d)
+g1 = F(d)
+g2 = X(0 -> 1, d)
+g3 = Z(1 -> 2, d)
+g4 = X(2 -> 1, d)
+wire g0.out0 -- g1.in0, g1.out0 -- g3.in0, g2.out0 -- g4.in0, g3.out1 -- g4.in1
+repeat n as C0: g2, g3, g4
+tree C0: g3.in0 <- g3.out0, g4.out0
+outputs g3.out0, g4.out0
+"""
+
+_GHZ_SPIDER = """
+count n
+z = Z(0 -> 1, d)
+repeat 2^n: z.out0
+"""
+
 EQUATIONS = (
     Equation(
         "FamWalk",
@@ -127,6 +146,17 @@ EQUATIONS = (
         ),
         low=1,
         base=2,
+    ),
+    Equation(
+        "FamGhz",
+        "FamGhz.famGhz d hd n",
+        "powE d fun _ _ => 0",
+        (_GHZ, _GHZ_SPIDER),
+        (("1/sqrt(d)", "(rt d)⁻¹"), ("1/sqrt(d)", "(rt d)⁻¹")),
+        (
+            "The Fourier gate on one wire and a binary tree of depth n that adds each wire to a",
+            "new one is the Z spider with 2 ^ n legs. No node has a phase.",
+        ),
     ),
 )
 """The equations with a theorem about ``IDiagram`` terms."""
@@ -208,17 +238,23 @@ def export_index(
                 and own[0].phases == ref[0].phases
                 and [_plain(t) for t in own] == [_plain(t) for t in ref]
             ):
-                return _text(eq, own, flipped, name)
+                return _text(eq, own, base, flipped, name)
     return None
 
 
-def _text(eq: Equation, sides: list[Templates], flipped: bool, name: str) -> str:
-    """The Lean file of ``eq`` for the terms ``sides``."""
+def _text(eq: Equation, sides: list[Templates], base: sp.Expr, flipped: bool, name: str) -> str:
+    """The Lean file of ``eq`` for the terms ``sides`` at the dimension ``base``."""
     order = (1, 0) if flipped else (0, 1)
     terms = [f"{eq.scalars[i][1]} ({'idxR' if i else 'idxL'}.expand n)" for i in order]
-    dims = "(d : ℕ) (hd : 0 < d) " if eq.base is None else ""
+    free = eq.base is None and base.is_Symbol
+    dims = "(d : ℕ) (hd : 0 < d) " if free else ""
+    low = f" (hn : {eq.low} ≤ n)" if eq.low else ""
+    goal = f"DEqual ({eq.env}) {terms[0]} {terms[1]}"
     proof = f"({eq.proof}).symm" if flipped else eq.proof
-    where = "every dimension d > 0" if eq.base is None else f"dimension {eq.base}"
+    if eq.base is None and not free:
+        goal = re.sub(r"\bd\b", str(base), goal)
+        proof = re.sub(r"\bhd\b", "(by decide)", re.sub(r"\bd\b", str(base), proof))
+    where = "every dimension d > 0" if free else f"dimension {base}"
     lines = [
         "/-",
         "  ArchytasZX proof export. idxL and idxR list the nodes, wires and boundary slots of",
@@ -246,8 +282,8 @@ def _text(eq: Equation, sides: list[Templates], flipped: bool, name: str) -> str
         "",
         f"theorem idxR_expand (n : ℕ) : idxR.expand n = {eq.ns}.R.expand n := rfl",
         "",
-        f"theorem {name} {dims}(n : ℕ) (hn : {eq.low} ≤ n) :",
-        f"    DEqual ({eq.env}) {terms[0]} {terms[1]} := by",
+        f"theorem {name} {dims}(n : ℕ){low} :",
+        f"    {goal} := by",
         f"  rw [idxL_expand, idxR_expand]; exact {proof}",
         "",
         f"end ArchytasZX.Export.{eq.ns}",

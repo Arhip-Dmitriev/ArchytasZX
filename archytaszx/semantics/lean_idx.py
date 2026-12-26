@@ -241,12 +241,12 @@ class Templates:
             f"    outs :=\n    {block(self.outs)},\n    ins :=\n    {block(self.ins)} }}"
         )
 
-    def at(self, n: int, base: Dim) -> Diagram:
-        """The copies at the count ``n``, the dimensions powers of ``base``."""
+    def at(self, n: int, base: Dim, symbol: str = "n") -> Diagram:
+        """The copies at the count ``symbol = n``, the dimensions powers of ``base``."""
         out = Diagram()
         made: dict[tuple[int, tuple[int, ...]], NodeId] = {}
         for t, x in enumerate(self.nodes):
-            whole = _node_at(x.node, {"n": n})
+            whole = _node_at(x.node, {symbol: n})
             for word in x.copies.words(n):
                 at = _point(n, word)
                 ins, outs = (
@@ -652,5 +652,5 @@ def checked(d: Diagram, t: Templates, symbol: str, base: sp.Expr, counts: Sequen
     for n in counts:
         whole = instantiate_symbol(d, symbol, n)
         whole.set_scalar(Scalar.one())
-        if not isomorphic(whole, t.at(n, Dim.from_sympy(base)), symmetric_legs=True):
+        if not isomorphic(whole, t.at(n, Dim.from_sympy(base), symbol), symmetric_legs=True):
             raise IdxUnsupported(f"the copies at {symbol} = {n} are not the engine's expansion")
