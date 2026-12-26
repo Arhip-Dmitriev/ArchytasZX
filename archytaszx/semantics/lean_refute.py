@@ -97,6 +97,9 @@ ELIM_CHUNK = 2_000
 # Most `elimC` chunks at `ELIM_CHUNK`; past it chunks of at most `ELIM_CHUNK_BIG` entry sums.
 ELIM_MANY = 1_000
 ELIM_CHUNK_BIG = 200_000
+# `elimR_packs`: most fields of one theorem's packed numbers, and fewest per packed number.
+ELIM_PACK = 8_192
+ELIM_PACK_MIN = 16
 # Entry sums above which an elimination of a fallback (shift step) plan is chunked, not a descent.
 XA_DESC_MAX = 10_000
 # Most entries of an `elimDC` chunk.
@@ -3946,6 +3949,9 @@ class _Refuter:
                 if left and left[0] == x:
                     left.pop(0)
             desc = desc and not left
+        packed = self.pack_decls(name, l, fs, new, scope, dim, ins) if desc and ins else None
+        if packed is not None:
+            return packed
         out = []
         for i, vs in enumerate(vss):
             head_c = f"elimC {p} {dim} {l} {fs} {new} {pt} {rt} {_ints_nat(vs)} = true"
@@ -3966,6 +3972,63 @@ class _Refuter:
             f"  elimR_chunks {p} {dim} {l} {fs} {new} {pt} {rt} rfl (by decide +kernel) {lst} "
             f"(by decide +kernel)\n    (by simp only [List.all_cons, List.all_nil, Bool.and_true, "
             f"Bool.true_and, {chunks}])"
+        )
+        return out
+
+    def pack_decls(
+        self,
+        name: str,
+        l: int,
+        fs: str,
+        new: str,
+        scope: Sequence[int],
+        dim: str,
+        ins: Sequence[Any],
+    ) -> list[str] | None:
+        """The theorem ``name`` that `elimR` holds through `elimR_packs`: the labels of
+        ``scope`` in several factors are fixed, and leading ones until a packed number has at
+        most `ELIM_PACK` fields; None below `ELIM_PACK_MIN` fields."""
+        p, d = self.p, {x: self.labdim(x) for x in scope}
+        held = {x: sum(x in f[0] for f in ins) for x in scope}
+        fixed = {x for x in scope if held[x] > 1}
+        for x in scope:
+            if math.prod(d[y] for y in scope if y not in fixed) <= ELIM_PACK:
+                break
+            fixed.add(x)
+        size = math.prod(d[y] for y in scope if y not in fixed)
+        if size < ELIM_PACK_MIN:
+            return None
+        w = (p ** len(ins) * self.labdim(l)).bit_length()
+        fx = [x for x in scope if x in fixed]
+        vss: list[list[int]] = [[]]
+        for x in reversed(fx):
+            vss = [[j, *vs] for vs in vss for j in range(d[x])]
+        levels = []
+        for vs in vss:
+            at = dict(zip(fx, vs, strict=True))
+            width, lv = w, []
+            for x in reversed(scope):
+                if x in at:
+                    lv.append((x, 0, at[x]))
+                else:
+                    lv.append((x, d[x], width))
+                    width *= d[x]
+            levels.append("[" + ", ".join(map(str, reversed(lv))) + "]")
+        step = max(1, ELIM_PACK // size)
+        groups = ["[" + ", ".join(levels[i : i + step]) + "]" for i in range(0, len(levels), step)]
+        args = f"{p} {w} {dim} {l} {fs} {new}"
+        opt = "set_option maxHeartbeats 0 in\n"
+        out = [
+            f"{opt}theorem {name}c{i} : ({g} : List (List (ℕ × ℕ × ℕ))).all (elimP {args}) "
+            "= true := by decide +kernel"
+            for i, g in enumerate(groups)
+        ]
+        chunks = "".join(f"packs_cons {name}c{i} (" for i in range(len(groups)))
+        out.append(
+            f"{opt}theorem {name} : elimR {p} {dim} {l} {fs} {new} = true :=\n"
+            f"  elimR_packs {args} {_ints_nat(fx)} (by decide +kernel) (by decide +kernel)\n"
+            f"    [{', '.join(groups)}] (by decide +kernel)\n"
+            f"    ({chunks}rfl{')' * len(groups)})"
         )
         return out
 

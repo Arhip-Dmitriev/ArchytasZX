@@ -2824,4 +2824,566 @@ theorem refute_res {E : Env} {s₁ s₂ : ℂ} {N₁ N₂ : Net} (σ : ℕ → �
     (hne : tmN p w M (vterms f₁) * r₁ % p ≠ tmN p w M (vterms f₂) * r₂ % p) : False :=
   refute_resW σ hin M p w hM hw K₁ K₂ T₁ T₂ r₁ r₂ h₁ h₂ he L f₁ f₂ hf₁ hf₂ hne
 
+/-! ## Eliminations on packed numbers -/
+
+/-- `Σ_{v < n} f (T.child v) 2^(s v)`. -/
+def pkS (f : RT → ℕ) (s : ℕ) : ℕ → RT → ℕ
+  | 0, _ => 0
+  | n + 1, T => Nat.add (f (T.child 0)) (Nat.shiftLeft (pkS f s n T.rest) s)
+
+/-- A cursor's entries mod `p` at `l = j`, packed by the levels `(x, d, s)`: `x` read at `s`
+when `d = 0`, else its `d` subtables `s` bits apart. -/
+def pkH (p l j : ℕ) : List (ℕ × ℕ × ℕ) → List ℕ × RT → ℕ
+  | [], c => Nat.mod (RT.get (fun _ => 0) [] (adv1 l j c).2) p
+  | (x, d, s) :: L, c => if c.2.isZ then 0 else
+      match c.1 with
+      | [] => pkH p l j L c
+      | y :: ys => if y = x then
+            match d with
+            | 0 => pkH p l j L (ys, c.2.child s)
+            | d + 1 => pkS (fun T => pkH p l j L (ys, T)) s (d + 1) c.2
+          else pkH p l j L c
+
+/-- The product over the cursors `cs` of `f`. -/
+def pkP (f : List ℕ × RT → ℕ) : List (List ℕ × RT) → ℕ
+  | [] => 1
+  | c :: cs => Nat.mul (f c) (pkP f cs)
+
+/-- `Σ_{j < n} f j`. -/
+def pkJ (f : ℕ → ℕ) : ℕ → ℕ
+  | 0 => 0
+  | n + 1 => Nat.add (pkJ f n) (f n)
+
+/-- `f` holds of the first `n` subtables, each with its `s` bits of the number. -/
+def rdS (f : RT → ℕ → Bool) (s : ℕ) : ℕ → RT → ℕ → Bool
+  | 0, _, _ => true
+  | k + 1, T, n => f (T.child 0) (Nat.mod n (Nat.pow 2 s)) &&
+      rdS f s k T.rest (Nat.shiftRight n s)
+
+/-- A table's entries are the fields mod `p` of a number packed by the levels. -/
+def rdH (p : ℕ) : List (ℕ × ℕ × ℕ) → RT → ℕ → Bool
+  | [], T, n => Nat.beq (RT.get (fun _ => 0) [] T) (Nat.mod n p)
+  | (_, 0, s) :: L, T, n => rdH p L (T.child s) n
+  | (_, d + 1, s) :: L, T, n => (T.isZ && Nat.beq n 0) || rdS (rdH p L) s (d + 1) T n
+
+/-- The bits of a number packed by the levels with fields of `w` bits. -/
+def lvW (w : ℕ) : List (ℕ × ℕ × ℕ) → ℕ
+  | [] => w
+  | (_, 0, _) :: L => lvW w L
+  | (_, d + 1, _) :: L => lvW w L * (d + 1)
+
+/-- Every free level's shift is the width of the levels after it, and its label is next in
+exactly one scope. -/
+def lvOk (w : ℕ) : List (ℕ × ℕ × ℕ) → List (List ℕ) → Bool
+  | [], _ => true
+  | (x, 0, _) :: L, ss => lvOk w L (ss.map (advS x))
+  | (x, _ + 1, s) :: L, ss => s == lvW w L &&
+      (ss.filter fun t => t.head? == some x).length == 1 && lvOk w L (ss.map (advS x))
+
+/-- `elimV` at the assignments of the levels `L`, all entries in one number of `w`-bit
+fields: per value of `l` the product of the factors' packed tables. -/
+def elimP (p w : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac)
+    (L : List (ℕ × ℕ × ℕ)) : Bool :=
+  let ins := Fs.filter fun F => F.scope.contains l
+  let cs := ins.map fun F => (F.scope, F.table)
+  !new.scope.contains l && (advSAll (new.scope ++ [l]) (ins.map RFac.scope)).all (· == []) &&
+    L.map Prod.fst == new.scope && lvOk w L (ins.map RFac.scope) && Nat.ble 1 p &&
+    Nat.ble (p ^ ins.length * D l) (2 ^ w - 1) &&
+    rdH p L new.table (pkJ (fun j => pkP (pkH p l j L) cs) (D l))
+
+/-- `τ` is an assignment of the levels: read values at the fixed ones, below `d` at the free. -/
+def inLv (τ : ℕ → ℕ) : List (ℕ × ℕ × ℕ) → Prop
+  | [] => True
+  | (x, 0, s) :: L => τ x = s ∧ inLv τ L
+  | (x, d + 1, _) :: L => τ x < d + 1 ∧ inLv τ L
+
+open Finset in
+/-- The function `b` of the cursors, packed over the levels. -/
+def pkG (b : List (List ℕ × RT) → ℕ) : List (ℕ × ℕ × ℕ) → List (List ℕ × RT) → ℕ
+  | [], cs => b cs
+  | (x, 0, s) :: L, cs => pkG b L (cs.map (adv1 x s))
+  | (x, d + 1, s) :: L, cs => ∑ v ∈ range (d + 1), pkG b L (cs.map (adv1 x v)) * 2 ^ (s * v)
+
+open Finset in
+theorem pkS_eq (f : RT → ℕ) (s : ℕ) : ∀ (n : ℕ) (T : RT),
+    pkS f s n T = ∑ v ∈ range n, f (T.child v) * 2 ^ (s * v) := by
+  intro n
+  induction n with
+  | zero => intro T; rfl
+  | succ n ih =>
+    intro T
+    have h : pkS f s (n + 1) T = f (T.child 0) + (pkS f s n T.rest) <<< s := rfl
+    rw [h, ih, Nat.shiftLeft_eq, sum_range_succ', Finset.sum_mul, add_comm]
+    simp only [RT.child_rest, mul_zero, pow_zero, mul_one]
+    congr 1
+    refine sum_congr rfl fun v _ => ?_
+    rw [mul_assoc, ← pow_add]
+    congr 2
+
+open Finset in
+theorem pkJ_eq (f : ℕ → ℕ) : ∀ n, pkJ f n = ∑ j ∈ range n, f j := by
+  intro n
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [sum_range_succ, ← ih]; rfl
+
+theorem pkP_eq (f : List ℕ × RT → ℕ) : ∀ cs, pkP f cs = (cs.map f).prod := by
+  intro cs
+  induction cs with
+  | nil => rfl
+  | cons c cs ih => rw [List.map_cons, List.prod_cons, ← ih]; rfl
+
+theorem pkH_zero (p l j : ℕ) : ∀ (L : List (ℕ × ℕ × ℕ)) (s : List ℕ),
+    pkH p l j L (s, .leaf 0) = 0
+  | [], s => by
+    have h : pkH p l j [] (s, .leaf 0) = RT.get (fun _ => 0) [] (adv1 l j (s, .leaf 0)).2 % p := rfl
+    rw [h, adv1_leaf l j 0 _ rfl]
+    simp [RT.get]
+  | (x, d, t) :: L, s => by simp [pkH, RT.isZ]
+
+/-- A level whose label is not next leaves the cursor. -/
+theorem pkH_skip (p l j x d s : ℕ) (L : List (ℕ × ℕ × ℕ)) (c : List ℕ × RT)
+    (h : c.1.head? ≠ some x) : pkH p l j ((x, d, s) :: L) c = pkH p l j L c := by
+  obtain ⟨t, T⟩ := c
+  by_cases hz : T.isZ = true
+  · have := RT.isZ_eq _ hz
+    subst this
+    rw [pkH_zero, pkH_zero]
+  · cases t with
+    | nil => simp [pkH, hz]
+    | cons y ys =>
+      have hy : y ≠ x := fun e => h (by simp [e])
+      simp [pkH, hz, hy]
+
+theorem adv1_skip (x v : ℕ) (c : List ℕ × RT) (h : c.1.head? ≠ some x) : adv1 x v c = c := by
+  obtain ⟨t, T⟩ := c
+  cases t with
+  | nil => rfl
+  | cons y ys =>
+    have hy : y ≠ x := fun e => h (by simp [e])
+    simp [adv1, hy]
+
+theorem pkH_fix (p l j x s : ℕ) (L : List (ℕ × ℕ × ℕ)) (c : List ℕ × RT) :
+    pkH p l j ((x, 0, s) :: L) c = pkH p l j L (adv1 x s c) := by
+  by_cases h : c.1.head? = some x
+  · obtain ⟨t, T⟩ := c
+    cases t with
+    | nil => simp at h
+    | cons y ys =>
+      have hy : y = x := by simpa using h
+      subst hy
+      by_cases hz : T.isZ = true
+      · have := RT.isZ_eq _ hz
+        subst this
+        rw [pkH_zero]
+        simp [adv1, RT.child, pkH_zero]
+      · simp [pkH, hz, adv1]
+  · rw [pkH_skip _ _ _ _ _ _ _ _ h, adv1_skip _ _ _ h]
+
+open Finset in
+theorem pkH_free (p l j x d s : ℕ) (L : List (ℕ × ℕ × ℕ)) (c : List ℕ × RT)
+    (h : c.1.head? = some x) : pkH p l j ((x, d + 1, s) :: L) c =
+      ∑ v ∈ range (d + 1), pkH p l j L (adv1 x v c) * 2 ^ (s * v) := by
+  obtain ⟨t, T⟩ := c
+  cases t with
+  | nil => simp at h
+  | cons y ys =>
+    have hy : y = x := by simpa using h
+    subst hy
+    by_cases hz : T.isZ = true
+    · have := RT.isZ_eq _ hz
+      subst this
+      rw [pkH_zero]
+      simp [adv1, RT.child, pkH_zero]
+    · have e : pkH p l j ((y, d + 1, s) :: L) (y :: ys, T) =
+          pkS (fun T => pkH p l j L (ys, T)) s (d + 1) T := by simp [pkH, hz]
+      rw [e, pkS_eq]
+      simp [adv1]
+
+theorem prod_skip (x : ℕ) (A : List ℕ × RT → ℕ) (B : List ℕ × RT → ℕ) :
+    ∀ cs : List (List ℕ × RT), (∀ c, c.1.head? ≠ some x → A c = B c) →
+      ((cs.map Prod.fst).filter fun t => t.head? == some x).length = 0 →
+      (cs.map A).prod = (cs.map B).prod := by
+  intro cs hA
+  induction cs with
+  | nil => intro _; rfl
+  | cons c cs ih =>
+    intro h
+    by_cases hc : c.1.head? = some x
+    · simp [hc] at h
+    · have hc' : (c.1.head? == some x) = false := by simpa using hc
+      simp only [List.map_cons, List.filter_cons, hc', Bool.false_eq_true, ite_false] at h
+      rw [List.map_cons, List.map_cons, List.prod_cons, List.prod_cons, hA c hc, ih h]
+
+open Finset in
+theorem prod_one (x n s : ℕ) (A : List ℕ × RT → ℕ) (B : ℕ → List ℕ × RT → ℕ)
+    (h0 : ∀ v c, c.1.head? ≠ some x → A c = B v c)
+    (h1 : ∀ c, c.1.head? = some x → A c = ∑ v ∈ range n, B v c * 2 ^ (s * v)) :
+    ∀ cs : List (List ℕ × RT),
+      ((cs.map Prod.fst).filter fun t => t.head? == some x).length = 1 →
+      (cs.map A).prod = ∑ v ∈ range n, (cs.map (B v)).prod * 2 ^ (s * v) := by
+  intro cs
+  induction cs with
+  | nil => intro h; simp at h
+  | cons c cs ih =>
+    intro h
+    by_cases hc : c.1.head? = some x
+    · have hc' : (c.1.head? == some x) = true := by simpa using hc
+      simp only [List.map_cons, List.filter_cons, hc', ite_true, List.length_cons] at h
+      rw [List.map_cons, List.prod_cons, h1 c hc, Finset.sum_mul]
+      refine sum_congr rfl fun v _ => ?_
+      rw [List.map_cons, List.prod_cons,
+        prod_skip x A (B v) cs (h0 v) (by omega)]
+      ring
+    · have hc' : (c.1.head? == some x) = false := by simpa using hc
+      simp only [List.map_cons, List.filter_cons, hc', Bool.false_eq_true, ite_false] at h
+      rw [List.map_cons, List.prod_cons, ih h, Finset.mul_sum]
+      refine sum_congr rfl fun v _ => ?_
+      rw [List.map_cons, List.prod_cons, h0 v c hc]
+      ring
+
+theorem map_adv1_fst (x v : ℕ) (cs : List (List ℕ × RT)) :
+    (cs.map (adv1 x v)).map Prod.fst = (cs.map Prod.fst).map (advS x) := by
+  rw [List.map_map, List.map_map]
+  exact List.map_congr_left fun c _ => adv1_fst x v c
+
+/-- The product of packed cursors is the packed product. -/
+theorem prod_pkH (p w l j : ℕ) : ∀ (L : List (ℕ × ℕ × ℕ)) (cs : List (List ℕ × RT)),
+    lvOk w L (cs.map Prod.fst) = true →
+    (cs.map (pkH p l j L)).prod = pkG (fun cs => (cs.map (pkH p l j [])).prod) L cs := by
+  intro L
+  induction L with
+  | nil => intro cs _; rfl
+  | cons a L ih =>
+    intro cs h
+    obtain ⟨x, d, s⟩ := a
+    cases d with
+    | zero =>
+      simp only [lvOk] at h
+      simp only [pkG]
+      rw [← ih _ (by rw [map_adv1_fst]; exact h), List.map_map]
+      congr 1
+      exact List.map_congr_left fun c _ => pkH_fix p l j x s L c
+    | succ d =>
+      simp only [lvOk, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨_, h1⟩, h2⟩ := h
+      rw [prod_one x (d + 1) s _ (fun v c => pkH p l j L (adv1 x v c))
+        (fun v c hc => by rw [pkH_skip _ _ _ _ _ _ _ _ hc, adv1_skip _ _ _ hc])
+        (fun c hc => pkH_free p l j x d s L c hc) cs h1]
+      simp only [pkG]
+      refine Finset.sum_congr rfl fun v _ => ?_
+      rw [← ih _ (by rw [map_adv1_fst]; exact h2), List.map_map]
+      rfl
+
+open Finset in
+theorem pkG_sum (n : ℕ) (b : ℕ → List (List ℕ × RT) → ℕ) :
+    ∀ (L : List (ℕ × ℕ × ℕ)) (cs : List (List ℕ × RT)),
+      ∑ j ∈ range n, pkG (b j) L cs = pkG (fun cs => ∑ j ∈ range n, b j cs) L cs := by
+  intro L
+  induction L with
+  | nil => intro cs; rfl
+  | cons a L ih =>
+    intro cs
+    obtain ⟨x, d, s⟩ := a
+    cases d with
+    | zero => exact ih _
+    | succ d =>
+      simp only [pkG]
+      rw [sum_comm]
+      refine sum_congr rfl fun v _ => ?_
+      rw [← ih, Finset.sum_mul]
+
+open Finset in
+theorem fields_lt (s : ℕ) (a : ℕ → ℕ) : ∀ n, (∀ v < n, a v < 2 ^ s) →
+    ∑ v ∈ range n, a v * 2 ^ (s * v) < 2 ^ (s * n) := by
+  intro n
+  induction n with
+  | zero => intro _; simp
+  | succ n ih =>
+    intro h
+    have h1 := ih fun v hv => h v (by omega)
+    have h2 : (a n + 1) * 2 ^ (s * n) ≤ 2 ^ s * 2 ^ (s * n) :=
+      Nat.mul_le_mul_right _ (h n (by omega))
+    rw [sum_range_succ, Nat.mul_succ, pow_add, mul_comm (2 ^ (s * n))]
+    nlinarith
+
+theorem pkG_lt (w N : ℕ) (b : List (List ℕ × RT) → ℕ)
+    (hb : ∀ cs, cs.length = N → b cs < 2 ^ w) :
+    ∀ (L : List (ℕ × ℕ × ℕ)) (ss : List (List ℕ)) (cs : List (List ℕ × RT)), lvOk w L ss = true →
+      cs.length = N → pkG b L cs < 2 ^ lvW w L := by
+  intro L
+  induction L with
+  | nil => intro ss cs _ h; exact hb cs h
+  | cons a L ih =>
+    intro ss cs h hN
+    obtain ⟨x, d, s⟩ := a
+    cases d with
+    | zero => exact ih _ _ h (by simpa using hN)
+    | succ d =>
+      simp only [lvOk, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨h0, _⟩, h2⟩ := h
+      simp only [pkG, lvW]
+      rw [← h0]
+      exact fields_lt s _ (d + 1) fun v _ => by
+        rw [h0]; exact ih _ _ h2 (by simpa using hN)
+
+open Finset in
+theorem rdS_get (f : RT → ℕ → Bool) (s : ℕ) : ∀ (n : ℕ) (T : RT) (a : ℕ → ℕ),
+    (∀ v < n, a v < 2 ^ s) → rdS f s n T (∑ v ∈ range n, a v * 2 ^ (s * v)) = true →
+    ∀ v < n, f (T.child v) (a v) = true := by
+  intro n
+  induction n with
+  | zero => intro T a _ _ v hv; omega
+  | succ n ih =>
+    intro T a ha h v hv
+    have e : ∑ v ∈ range (n + 1), a v * 2 ^ (s * v) =
+        a 0 + 2 ^ s * ∑ v ∈ range n, a (v + 1) * 2 ^ (s * v) := by
+      rw [sum_range_succ', Finset.mul_sum, add_comm]
+      simp only [mul_zero, pow_zero, mul_one]
+      congr 1
+      refine sum_congr rfl fun v _ => ?_
+      rw [Nat.mul_succ, pow_add]
+      ring
+    have h0 := ha 0 (by omega)
+    have hm : (∑ v ∈ range (n + 1), a v * 2 ^ (s * v)) % 2 ^ s = a 0 := by
+      rw [e, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt h0]
+    have hs : (∑ v ∈ range (n + 1), a v * 2 ^ (s * v)) >>> s =
+        ∑ v ∈ range n, a (v + 1) * 2 ^ (s * v) := by
+      rw [e, Nat.shiftRight_eq_div_pow, Nat.add_mul_div_left _ _ (by positivity),
+        Nat.div_eq_of_lt h0, zero_add]
+    have hr : rdS f s (n + 1) T (∑ v ∈ range (n + 1), a v * 2 ^ (s * v)) =
+        (f (T.child 0) ((∑ v ∈ range (n + 1), a v * 2 ^ (s * v)) % 2 ^ s) &&
+          rdS f s n T.rest ((∑ v ∈ range (n + 1), a v * 2 ^ (s * v)) >>> s)) := rfl
+    rw [hr, hm, hs, Bool.and_eq_true] at h
+    cases v with
+    | zero => exact h.1
+    | succ v =>
+      have := ih T.rest (fun v => a (v + 1)) (fun v hv => ha _ (by omega)) h.2 v (by omega)
+      rwa [RT.child_rest] at this
+
+theorem pkG_zero (b : List (List ℕ × RT) → ℕ) (τ : ℕ → ℕ) :
+    ∀ (L : List (ℕ × ℕ × ℕ)) (cs : List (List ℕ × RT)), inLv τ L → pkG b L cs = 0 →
+      b (advAll τ (L.map Prod.fst) cs) = 0 := by
+  intro L
+  induction L with
+  | nil => intro cs _ h; exact h
+  | cons a L ih =>
+    intro cs hτ h
+    obtain ⟨x, d, s⟩ := a
+    cases d with
+    | zero =>
+      obtain ⟨h1, h2⟩ := hτ
+      subst h1
+      exact ih _ h2 h
+    | succ d =>
+      obtain ⟨h1, h2⟩ := hτ
+      simp only [pkG, Finset.sum_eq_zero_iff, Finset.mem_range] at h
+      have := h (τ x) h1
+      exact ih _ h2 ((Nat.mul_eq_zero.1 this).resolve_right (by positivity))
+
+/-- A table read against a packed function holds its values mod `p`. -/
+theorem rdH_get (p w N : ℕ) (b : List (List ℕ × RT) → ℕ)
+    (hb : ∀ cs, cs.length = N → b cs < 2 ^ w) (τ : ℕ → ℕ) :
+    ∀ (L : List (ℕ × ℕ × ℕ)) (ss : List (List ℕ)) (T : RT) (cs : List (List ℕ × RT)),
+      lvOk w L ss = true → cs.length = N → inLv τ L → rdH p L T (pkG b L cs) = true →
+      T.get τ (L.map Prod.fst) = b (advAll τ (L.map Prod.fst) cs) % p := by
+  intro L
+  induction L with
+  | nil =>
+    intro ss T cs _ _ _ h
+    have h : RT.get (fun _ => 0) [] T = b cs % p := Nat.eq_of_beq_eq_true h
+    simp only [List.map_nil, advAll]
+    rw [← h]
+    cases T <;> rfl
+  | cons a L ih =>
+    intro ss T cs hL hN hτ h
+    obtain ⟨x, d, s⟩ := a
+    cases d with
+    | zero =>
+      obtain ⟨h1, h2⟩ := hτ
+      subst h1
+      exact ih _ _ _ hL (by simpa using hN) h2 h
+    | succ d =>
+      have hG := pkG_zero b τ ((x, d + 1, s) :: L) cs hτ
+      obtain ⟨h1, h2⟩ := hτ
+      simp only [rdH, Bool.or_eq_true, Bool.and_eq_true] at h
+      rcases h with ⟨hz, hn⟩ | h
+      · rw [hG (Nat.eq_of_beq_eq_true hn), RT.isZ_eq _ hz, RT.get_leaf, Nat.zero_mod]
+      · simp only [lvOk, Bool.and_eq_true, beq_iff_eq] at hL
+        obtain ⟨⟨h0, _⟩, hL⟩ := hL
+        have := rdS_get (rdH p L) s (d + 1) T _ (fun v _ => by
+          rw [h0]; exact pkG_lt w N b hb L _ _ hL (by simpa using hN)) h (τ x) h1
+        exact ih _ _ _ hL (by simpa using hN) h2 this
+
+theorem prod_mod_lt (p : ℕ) (hp : 0 < p) (g : List ℕ × RT → ℕ) :
+    ∀ cs : List (List ℕ × RT), (cs.map fun c => g c % p).prod ≤ p ^ cs.length := by
+  intro cs
+  induction cs with
+  | nil => simp
+  | cons c cs ih =>
+    rw [List.map_cons, List.prod_cons, List.length_cons, pow_succ, mul_comm]
+    exact Nat.mul_le_mul ih (Nat.mod_lt _ hp).le
+
+theorem rfoldL_mod (p : ℕ) (cs : List (List ℕ × RT)) : rfoldL p cs % p =
+    (cs.map fun c => RT.get (fun _ => 0) [] c.2 % p).prod % p := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    simp only [rfoldL, List.foldr_cons, List.map_cons, List.prod_cons] at ih ⊢
+    rw [Nat.mod_mod, Nat.mul_mod, ih, ← Nat.mul_mod, Nat.mul_mod, ← Nat.mod_mod (RT.get _ _ _),
+      ← Nat.mul_mod, Nat.mod_mod]
+
+theorem sum_mod_congr (p : ℕ) (f g : ℕ → ℕ) : ∀ n, (∀ j < n, f j % p = g j % p) →
+    ((List.range n).map f).sum % p = (∑ j ∈ Finset.range n, g j) % p := by
+  intro n
+  induction n with
+  | zero => intro _; rfl
+  | succ n ih =>
+    intro h
+    rw [List.range_succ, List.map_append, List.sum_append, Finset.sum_range_succ, Nat.add_mod,
+      ih fun j hj => h j (by omega), Nat.add_mod (∑ j ∈ Finset.range n, g j)]
+    simp [h n (by omega)]
+
+/-- `elimV` from the descent's sum at `τ`. -/
+theorem elimV_botS (p : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac) (τ : ℕ → ℕ)
+    (hl : l ∉ new.scope)
+    (hE : ∀ x ∈ advSAll (new.scope ++ [l])
+      ((Fs.filter fun F => F.scope.contains l).map RFac.scope), x = [])
+    (hT : new.at τ = botS p l (D l) (advAll τ new.scope
+      ((Fs.filter fun F => F.scope.contains l).map fun F => (F.scope, F.table)))) :
+    elimV p D l Fs new τ = true := by
+  simp only [elimV, beq_iff_eq]
+  rw [hT, botS_eq]
+  congr 2
+  refine List.map_congr_left fun j _ => ?_
+  set ins := Fs.filter fun F => F.scope.contains l
+  set σ := Function.update τ l j
+  have hc : advAll τ new.scope (ins.map fun F => (F.scope, F.table)) =
+      advAll σ new.scope (ins.map fun F => (F.scope, F.table)) :=
+    advAll_congr τ σ _ _ fun x hx =>
+      (Function.update_of_ne (show x ≠ l from fun e => hl (by rw [← e]; exact hx)) _ _).symm
+  have hfin : (advAll σ new.scope (ins.map fun F => (F.scope, F.table))).map (adv1 l j) =
+      advAll σ (new.scope ++ [l]) (ins.map fun F => (F.scope, F.table)) := by
+    rw [advAll_append]
+    simp [advAll, σ]
+  rw [hc, hfin, rfold_eq_foldr]
+  have hnil : ∀ c ∈ advAll σ (new.scope ++ [l]) (ins.map fun F => (F.scope, F.table)),
+      c.1 = [] := by
+    intro c hc'
+    have hm : c.1 ∈ (advAll σ (new.scope ++ [l]) (ins.map fun F => (F.scope, F.table))).map
+        Prod.fst := List.mem_map_of_mem hc'
+    rw [advAll_fst, List.map_map] at hm
+    exact hE _ hm
+  rw [rfoldL_eq p σ _ hnil, advAll_get, List.map_map]
+  rfl
+
+theorem elimP_ok (p w : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac)
+    (L : List (ℕ × ℕ × ℕ)) (h : elimP p w D l Fs new L = true) (τ : ℕ → ℕ) (hτ : inLv τ L) :
+    elimV p D l Fs new τ = true := by
+  simp only [elimP, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨hl, hE⟩, hS⟩, hL⟩, hp⟩, hw⟩, hR⟩ := h
+  have hp : 0 < p := Nat.le_of_ble_eq_true hp
+  have hw := Nat.le_of_ble_eq_true hw
+  refine elimV_botS p D l Fs new τ (by simpa using hl) hE ?_
+  set ins := Fs.filter fun F => F.scope.contains l
+  set cs := ins.map fun F => (F.scope, F.table) with hcs
+  have hfst : cs.map Prod.fst = ins.map RFac.scope := by rw [hcs, List.map_map]; rfl
+  rw [← hfst] at hL
+  let b : ℕ → List (List ℕ × RT) → ℕ := fun j cs => (cs.map (pkH p l j [])).prod
+  have e : pkJ (fun j => pkP (pkH p l j L) cs) (D l) =
+      pkG (fun cs => ∑ j ∈ Finset.range (D l), b j cs) L cs := by
+    rw [pkJ_eq, ← pkG_sum]
+    exact Finset.sum_congr rfl fun j _ => by rw [pkP_eq, prod_pkH p w l j L cs hL]
+  rw [e] at hR
+  have hb : ∀ cs' : List (List ℕ × RT), cs'.length = ins.length →
+      ∑ j ∈ Finset.range (D l), b j cs' < 2 ^ w := by
+    intro cs' hc
+    have h1 : ∑ j ∈ Finset.range (D l), b j cs' ≤ ∑ _j ∈ Finset.range (D l), p ^ ins.length :=
+      Finset.sum_le_sum fun j _ => by
+        rw [← hc]
+        exact prod_mod_lt p hp (fun c => RT.get (fun _ => 0) [] (adv1 l j c).2) cs'
+    rw [Finset.sum_const, Finset.card_range, smul_eq_mul, mul_comm] at h1
+    have : 0 < 2 ^ w := by positivity
+    omega
+  have := rdH_get p w ins.length _ hb τ L _ new.table cs hL (by rw [hcs, List.length_map]) hτ hR
+  rw [hS] at this
+  rw [RFac.at, this, botS_eq]
+  refine (sum_mod_congr p _ _ (D l) fun j _ => ?_).symm
+  rw [rfoldL_mod, List.map_map]
+  rfl
+
+/-- The levels of the labels `xs`: `(x, 0, v)` at a pair `(x, v)` of `fx`, else `(x, D x, s)`
+with `s` the width of the levels after it. -/
+def mkLv (w : ℕ) (D : ℕ → ℕ) (fx : List (ℕ × ℕ)) : List ℕ → List (ℕ × ℕ × ℕ)
+  | [] => []
+  | x :: xs => match fx.lookup x with
+    | some v => (x, 0, v) :: mkLv w D fx xs
+    | none => (x, D x, lvW w (mkLv w D fx xs)) :: mkLv w D fx xs
+
+theorem inLv_mkLv (w : ℕ) (D : ℕ → ℕ) (fx : List (ℕ × ℕ)) (τ : ℕ → ℕ)
+    (hf : ∀ x v, fx.lookup x = some v → τ x = v) :
+    ∀ xs : List ℕ, (∀ x ∈ xs, τ x < D x) → inLv τ (mkLv w D fx xs) := by
+  intro xs
+  induction xs with
+  | nil => intro _; trivial
+  | cons x xs ih =>
+    intro h
+    have h2 := ih fun y hy => h y (List.mem_cons_of_mem _ hy)
+    have h1 := h x List.mem_cons_self
+    simp only [mkLv]
+    cases e : fx.lookup x with
+    | some v => exact ⟨hf x v e, h2⟩
+    | none =>
+      simp only
+      cases hD : D x with
+      | zero => omega
+      | succ d => rw [hD] at h1; exact ⟨h1, h2⟩
+
+theorem mem_combos (D : ℕ → ℕ) (τ : ℕ → ℕ) : ∀ ls : List ℕ, (∀ x ∈ ls, τ x < D x) →
+    ls.map τ ∈ combos D ls := by
+  intro ls
+  induction ls with
+  | nil => intro _; simp [combos]
+  | cons l ls ih =>
+    intro h
+    simp only [combos, List.map_cons, List.mem_flatMap, List.mem_map, List.mem_range]
+    exact ⟨_, ih fun x hx => h x (List.mem_cons_of_mem _ hx), τ l, h l List.mem_cons_self, rfl⟩
+
+theorem lookup_zip (τ : ℕ → ℕ) (x v : ℕ) : ∀ ls : List ℕ,
+    (ls.zip (ls.map τ)).lookup x = some v → τ x = v := by
+  intro ls
+  induction ls with
+  | nil => intro h; simp at h
+  | cons l ls ih =>
+    intro h
+    simp only [List.map_cons, List.zip_cons_cons, List.lookup_cons] at h
+    by_cases e : x = l
+    · subst e; simpa using h
+    · have e' : (x == l) = false := by simpa using e
+      rw [e'] at h
+      exact ih h
+
+theorem packs_cons {α : Type} {f : α → Bool} {K : List α} {Ks : List (List α)}
+    (h : K.all f = true) (t : Ks.all (fun K => K.all f) = true) :
+    (K :: Ks).all (fun K => K.all f) = true := by rw [List.all_cons, h, t]; rfl
+
+/-- `elimR` from packed checks covering every value list of the labels `fx`. -/
+theorem elimR_packs (p w : ℕ) (D : ℕ → ℕ) (l : ℕ) (Fs : List RFac) (new : RFac)
+    (fx : List ℕ) (h0 : elimS l Fs new = true) (hx : fx.all (new.scope.contains ·) = true)
+    (Ls : List (List (List (ℕ × ℕ × ℕ))))
+    (hc : (combos D fx).map (fun vs => mkLv w D (fx.zip vs) new.scope) = Ls.flatten)
+    (h : Ls.all (fun K => K.all (elimP p w D l Fs new)) = true) :
+    elimR p D l Fs new = true := by
+  rw [elimR_split, h0, Bool.true_and, List.all_eq_true]
+  intro τ hτ
+  have hd := assigns_lt D new.scope τ hτ
+  have hm := mem_combos D τ fx fun x hx' =>
+    hd x (by simpa using (List.all_eq_true.1 hx) x hx')
+  have hL : mkLv w D (fx.zip (fx.map τ)) new.scope ∈ Ls.flatten := by
+    rw [← hc]
+    exact List.mem_map.2 ⟨_, hm, rfl⟩
+  obtain ⟨K, hK, hLK⟩ := List.mem_flatten.1 hL
+  exact elimP_ok p w D l Fs new _ ((List.all_eq_true.1 ((List.all_eq_true.1 h) K hK)) _ hLK) τ
+    (inLv_mkLv w D _ τ (fun x v => lookup_zip τ x v fx) _ hd)
+
 end ArchytasZX
