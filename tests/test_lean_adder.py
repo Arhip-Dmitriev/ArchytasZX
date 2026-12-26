@@ -102,6 +102,57 @@ def test_tampered_draper_pairs_are_refused() -> None:
     assert lean_adder.export_family(fca_left, right, ("n",), "draper") is None
 
 
+LATE_N = "n*(n - 1)*(n - 2)*(n - 3)*(n - 4)*(n - 5)"
+LATE_J = "j*(j - 1)*(j - 2)*(j - 3)*(j - 4)"
+PAIR = "phase{x, y: d^(j - m - 1)*x*y}"
+ROTATION = "phase{k: 2*d^(j - n)*k}"
+
+
+@pytest.mark.parametrize("dim", ["dim d = 2", "dim d"])
+def test_sides_that_differ_only_from_six_copies_are_refused(dim: str) -> None:
+    left, right = _fca(dim)
+    for old, new in (
+        (PAIR, f"phase{{x, y: d^(j - m - 1 - {LATE_N})*x*y}}"),
+        (PAIR, f"phase{{x, y: d^(j - m - 1 - {LATE_J})*x*y}}"),
+        (PAIR, f"phase{{x, y: (1 + {LATE_N})*d^(j - m - 1)*x*y}}"),
+        (ROTATION, f"phase{{k: (2 + {LATE_N})*d^(j - n)*k}}"),
+        (ROTATION, f"phase{{k: 2*d^(j - n - {LATE_N})*k}}"),
+    ):
+        assert old in FCA
+        bad, _ = _fca(dim, FCA.replace(old, new, 1))
+        assert lean_adder.export_family(bad, right, ("n",), "fca") is None
+    text = FCA_SPEC.replace("-2*k/d^n", f"-(2 + {LATE_N})*k/d^n")
+    assert text != FCA_SPEC
+    assert lean_adder.export_family(left, parse_dsl(dim + text), ("n",), "fca") is None
+    left, right = _draper(dim)
+    late = DRAPER.replace(PAIR, f"phase{{x, y: d^(j - m - 1 - {LATE_N})*x*y}}", 1)
+    scalar = DRAPER.replace("d^(n/2)", f"d^(n/2 + {LATE_N})")
+    assert late != DRAPER and scalar != DRAPER
+    for text in (late, scalar):
+        bad, _ = _draper(dim, text)
+        assert lean_adder.export_family(bad, right, ("n",), "draper") is None
+
+
+def test_the_literal_refuses_what_it_cannot_state() -> None:
+    for old, new in (
+        (PAIR, "phase{x, y: d^(j - m)*x*y}"),
+        (PAIR, "phase{x, y: 3*d^(j - m - 1)*x*y}"),
+        (ROTATION, "phase{k: 3*d^(j - n)*k}"),
+    ):
+        bad, _ = _fca("dim d", FCA.replace(old, new, 1))
+        with pytest.raises(ValueError):
+            lean_adder.fam_literal(bad, "d")
+    swapped = parse_dsl(
+        "dim d"
+        + FCA_SPEC.replace("t = S(d^j, d)", "t = S(d, d^j)")
+        .replace("t.in0 -> t.out0", "t.in0 -> t.out1")
+        .replace("t.out0 -- e.in0", "t.out1 -- e.in0")
+        .replace("outputs t.out1", "outputs t.out0")
+    )
+    with pytest.raises(ValueError):
+        lean_adder.fam_literal(swapped, "d")
+
+
 def _decided(left: Diagram, right: Diagram) -> kernel.Theorem:
     decision = decide_equal(left, right, samples=[])
     assert decision.verdict.name == "EQUAL", decision.reason

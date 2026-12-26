@@ -12,6 +12,7 @@
 # limitations under the License.
 
 """Lean output for the Fourier constant adder and the Draper adder families. export_family
+compares both sides, as expressions in the multiplicity, with the family's diagrams, then
 instantiates both sides of a theorem in its one multiplicity at ``0 … CHECKED`` and compares each
 flat export (networks, dimension and phase tables, listed labels, scalars) with the networks
 ``engL k`` and ``engR k`` over ``engE d k`` of ArchytasZX/AdderFamFcaEng.lean (``FcaEng``) or
@@ -24,13 +25,15 @@ the diagram-level theorem by ``FamFca.famFca`` or ``FamDraper.famDraper``, and N
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import sympy  # type: ignore[import-untyped]
 
 from archytaszx.algebra.branch import simplify
-from archytaszx.diagram.graph import Diagram
+from archytaszx.algebra.phase import INDEX, INDEX2
+from archytaszx.diagram.graph import Diagram, Direction
 from archytaszx.semantics.boundary import same_boundary
 
 CHECKED = 5
@@ -318,16 +321,23 @@ def _fam_ix(e: object, base: str) -> tuple[int, str | None]:
     return 0, f"fun n j => if {s} = 0 then n else {s} - 1"
 
 
-def _fam_port(r: object) -> str:
-    from archytaszx.diagram.graph import Direction
+def _is_turns(turns: sympy.Expr, text: str) -> bool:
+    """Whether ``turns`` is the expression ``text`` over the leg values ``x``, ``y``, the
+    copies ``j``, ``m``, the count ``n`` and the base."""
+    names = {str(s): s for s in turns.free_symbols}
+    names |= {"x": INDEX, "y": INDEX2}
+    return bool(simplify(turns - sympy.sympify(text, locals=names)) == 0)
 
+
+def _fam_port(r: object) -> str:
     out = "true" if r.direction is Direction.OUTPUT else "false"  # type: ignore[attr-defined]
     return f"⟨{int(r.node_id)}, {out}, {r.index}⟩"  # type: ignore[attr-defined]
 
 
 def fam_literal(dg: Diagram, base: str) -> str:
     """The boxed diagram ``dg`` as a ``FamDiagram`` term: node boxes, chain links, pair boxes and
-    the phase, dimension and leg indices, dimensions read as powers of ``base``."""
+    the phase, dimension and leg indices, dimensions read as powers of ``base``; ValueError for
+    a phase or a second binder dimension the term cannot state."""
     pair_nodes = {
         int(x): b for b in dg.bang_boxes.values() if b.pair_of is not None for x in b.node_scope
     }
@@ -352,9 +362,14 @@ def fam_literal(dg: Diagram, base: str) -> str:
             dim, f = _fam_ix(nd.inputs[0].dim if g == "B" else nd.outputs[0].dim, base)
             if f:
                 dms.append(f"({int(x)}, {f})")
+            low = nd.inputs[1].dim if g == "B" else nd.outputs[1].dim
+            if _fam_ix(low, base) != (0, None):
+                raise ValueError(f"second dimension {low} of node {int(x)}")
         elif g == "Zp":
-            pair = nd.phase.pair  # type: ignore[union-attr]
-            sgn = "-1" if str(pair.to_sympy_turns()).startswith("-") else "1"
+            turns = nd.phase.pair.to_sympy_turns()  # type: ignore[union-attr]
+            sgn = next((c for c in (1, -1) if _is_turns(turns, f"{c}*{base}**(j-m-1)*x*y")), None)
+            if sgn is None:
+                raise ValueError(f"pair phase {turns}")
             kind = f"ZP 0 0 ({sgn})"
             dms.append(f"({int(x)}, fun _ c => c)")
         else:
@@ -363,10 +378,13 @@ def fam_literal(dg: Diagram, base: str) -> str:
                 dms.append(f"({int(x)}, {f})")
             rule = getattr(nd.phase, "rule", None) if nd.phase is not None else None
             if rule is not None:
-                t = str(rule.to_sympy_turns())
-                phs.append(
-                    f"({int(x)}, " + ("fun _ j => j + 1" if "j" in t else "fun n _ => n + 1") + ")"
-                )
+                turns = rule.to_sympy_turns()
+                if _is_turns(turns, f"2*{base}**(j-n)*x"):
+                    phs.append(f"({int(x)}, fun _ j => j + 1)")
+                elif _is_turns(turns, f"-2*{base}**(-n)*x"):
+                    phs.append(f"({int(x)}, fun n _ => n + 1)")
+                else:
+                    raise ValueError(f"phase {turns}")
         lit = (
             f"⟨{int(x)}, .{kind}, {dim}, 0, [{', '.join(map(str, outs))}], "
             f"[{', '.join(map(str, ins))}]⟩"
@@ -412,11 +430,122 @@ def fam_literal(dg: Diagram, base: str) -> str:
     )
 
 
+_FCA = """
+count n
+g0 = Z(2 -> 1, d)
+g1 = F(d)
+g2 = Z(1 -> 2, d)
+g3 = Zp(1 -> 1, d) phase{x, y: d^(j - m - 1)*x*y}
+g4 = Z(1 -> 1, d) phase{k: 2*d^(j - n)*k}
+g5 = Z(1 -> 2, d)
+g6 = F(d)
+g7 = F(d)
+g8 = F(d)
+g9 = Z(2 -> 1, d)
+g10 = Zp(1 -> 1, d) phase{x, y: -d^(j - m - 1)*x*y}
+wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g2.out1 -- g3.in0, g3.out0 -- g0.in1
+wire g2.out0 -- g4.in0, g4.out0 -- g5.in0, g5.out0 -- g6.in0, g6.out0 -- g7.in0
+wire g7.out0 -- g8.in0, g8.out0 -- g9.in0, g5.out1 -- g10.in0, g10.out0 -- g9.in1
+repeat n as C0 index j: g0, g1, g2, g4, g5, g6, g7, g8, g9
+pairs P0 of C0 index m: g3
+left P0: g2.out1
+right P0: g0.in1
+pairs P3 of C0 index m: g10
+left P3: g5.out1
+right P3: g9.in1
+inputs g0.in0
+outputs g9.out0
+"""
+"""The boxed Fourier constant adder, the diagram of FamFca.D0, in the engine's language."""
+
+_FCA_SPEC = """
+count n
+h = Z(0 -> 1, literal 1)
+b = B(d^j, d)
+s = X(1 -> 1, d^n) phase{k: -2*k/d^n}
+t = S(d^j, d)
+e = Z(1 -> 0, literal 1)
+wire h.out0 -- b.in0, b.out0 -- s.in0, s.out0 -- t.in0, t.out0 -- e.in0
+repeat n as V index j: b
+chain V: b.out0 -> b.in0
+repeat n as U index j: t
+chain U: t.in0 -> t.out0
+inputs b.in1
+outputs t.out1
+"""
+"""Its shift, the diagram of FamFca.D1, in the engine's language."""
+
+_DRAPER = """
+count n
+g0 = Z(2 -> 1, d)
+g1 = F(d)
+g2 = Z(1 -> 2, d)
+g3 = Zp(1 -> 1, d) phase{x, y: d^(j - m - 1)*x*y}
+g4 = Z(1 -> 2, d)
+g5 = Z(2 -> 1, d)
+g6 = F(d)
+g7 = Z(2 -> 1, d)
+g8 = Z(1 -> 2, d)
+g9 = Zp(1 -> 1, d) phase{x, y: d^(j - m - 1)*x*y}
+g10 = Z(1 -> 2, d)
+g11 = F(d)
+g12 = F(d)
+g13 = F(d)
+g14 = Z(2 -> 1, d)
+g15 = Zp(1 -> 1, d) phase{x, y: -d^(j - m - 1)*x*y}
+wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g2.out1 -- g3.in0, g3.out0 -- g0.in1
+wire g2.out0 -- g5.in0, g4.out1 -- g6.in0, g6.out0 -- g5.in1, g4.out0 -- g7.in0
+wire g5.out0 -- g8.in0, g8.out1 -- g9.in0, g9.out0 -- g7.in1, g8.out0 -- g10.in0
+wire g10.out0 -- g11.in0, g11.out0 -- g12.in0, g12.out0 -- g13.in0, g13.out0 -- g14.in0
+wire g10.out1 -- g15.in0, g15.out0 -- g14.in1
+repeat n as C0 index j: g0, g1, g2, g4, g5, g6, g7, g8, g10, g11, g12, g13, g14
+pairs P0 of C0 index m: g3
+left P0: g2.out1
+right P0: g0.in1
+pairs P3 of C0 index m: g9
+left P3: g8.out1
+right P3: g7.in1
+pairs P6 of C0 index m: g15
+left P6: g10.out1
+right P6: g14.in1
+inputs g4.in0, g0.in0
+outputs g7.out0, g14.out0
+scalar d^(n/2)
+"""
+"""The boxed Draper adder, the diagram of FamDraper.D0, in the engine's language."""
+
+_DRAPER_SPEC = """
+count n
+ha = Z(0 -> 1, literal 1)
+ba = B(d^j, d)
+ta = S(d^j, d)
+ea = Z(1 -> 0, literal 1)
+wire ha.out0 -- ba.in0, ta.out0 -- ea.in0
+hb = Z(0 -> 1, literal 1)
+bb = B(d^j, d)
+tb = S(d^j, d)
+eb = Z(1 -> 0, literal 1)
+wire hb.out0 -- bb.in0, tb.out0 -- eb.in0
+z = Z(1 -> 2, d^n)
+x = X(2 -> 1, d^n)
+wire ba.out0 -- z.in0, bb.out0 -- x.in0, z.out1 -- x.in1
+wire z.out0 -- ta.in0, x.out0 -- tb.in0
+repeat n as V index j: ba, bb
+chain V: ba.out0 -> ba.in0, bb.out0 -> bb.in0
+repeat n as U index j: ta, tb
+chain U: ta.in0 -> ta.out0, tb.in0 -> tb.out0
+inputs ba.in1, bb.in1
+outputs ta.out1, tb.out1
+scalar d^(n/2)
+"""
+"""Its register sum, the diagram of FamDraper.D1, in the engine's language."""
+
+
 @dataclass(frozen=True)
 class Family:
     """An adder family: its Lean namespace, export tag, mirrors of ``engL``, ``engR``,
-    ``engLabs`` and the phase table, whether its scalars are ``1`` (else equal), and the
-    namespace and theorem of its diagram-level family."""
+    ``engLabs`` and the phase table, whether its scalars are ``1`` (else equal), the
+    namespace and theorem of its diagram-level family, and the texts of its two sides."""
 
     ns: str
     tag: str
@@ -427,23 +556,92 @@ class Family:
     unit_scalar: bool
     fam_ns: str
     fam_thm: str
+    texts: tuple[str, str]
 
 
 FAMILIES = (
-    Family("FcaEng", "Fca", eng_l, eng_r, eng_labs, eng_phases, True, "FamFca", "famFca"),
     Family(
-        "DraperEng", "Draper", drp_l, drp_r, drp_labs, drp_phases, False, "FamDraper", "famDraper"
+        "FcaEng",
+        "Fca",
+        eng_l,
+        eng_r,
+        eng_labs,
+        eng_phases,
+        True,
+        "FamFca",
+        "famFca",
+        (_FCA, _FCA_SPEC),
+    ),
+    Family(
+        "DraperEng",
+        "Draper",
+        drp_l,
+        drp_r,
+        drp_labs,
+        drp_phases,
+        False,
+        "FamDraper",
+        "famDraper",
+        (_DRAPER, _DRAPER_SPEC),
     ),
 )
 """The families export_family tries, in order."""
 
 
+def _base(dg: Diagram) -> str | None:
+    """The dimension of the first boundary leg, a symbol or a number, or None."""
+    for r in dg.boundary_inputs:
+        nd = dg.nodes[r.node_id]
+        d = str(
+            nd.inputs[r.index].dim if r.direction is Direction.INPUT else nd.outputs[r.index].dim
+        )
+        return d if d.isidentifier() or d.isdigit() else None
+    return None
+
+
+def reference(side: Diagram, text: str, symbol: str, d: str) -> Diagram | None:
+    """The diagram of ``text`` with its count ``n`` and dimension ``d`` renamed to ``symbol``
+    and ``d`` and the scalar of ``side``, when ``side`` is that diagram up to a renaming of
+    nodes and boxes, every dimension and phase equal as an expression; None otherwise."""
+    from archytaszx.diagram.compare import isomorphic
+    from archytaszx.repl.parser import parse_dsl
+
+    if d == symbol or {d, symbol} & {"j", "k", "m", "x", "y"}:
+        return None
+    own = {"n": symbol, "d": "d" if d.isdigit() else d}
+    size = side.parameters.get(d)
+    body = re.sub(r"\b[nd]\b", lambda m: own[m[0]], text)
+    ref = parse_dsl(f"dim {own['d']}{'' if size is None else f' = {size}'}{body}")
+    if d.isdigit():
+        ref = ref.substitute({"d": int(d)})
+    ref.set_scalar(side.scalar)
+    return ref if isomorphic(side, ref) else None
+
+
+def _same_family(lhs: Diagram, rhs: Diagram, symbol: str, fam: Family, d: str) -> bool:
+    """Whether the sides are the family's diagrams (:func:`reference`) with the same literals,
+    their scalars both ``1`` or equal as the family states."""
+    scalars = [lhs.scalar.to_sympy(), rhs.scalar.to_sympy()]
+    if fam.unit_scalar and any(s != 1 for s in scalars):
+        return False
+    if not fam.unit_scalar and simplify(scalars[0] - scalars[1]) != 0:
+        return False
+    for side, text in zip((lhs, rhs), fam.texts, strict=True):
+        ref = reference(side, text, symbol, d)
+        if ref is None or fam_literal(side, d) != fam_literal(ref, d):
+            return False
+    return True
+
+
 def _matches(lhs: Diagram, rhs: Diagram, symbol: str, fam: Family) -> str | None:
-    """The dimension symbol when both sides' exports at ``0 … CHECKED`` are the family's
-    networks, None otherwise."""
+    """The dimension symbol when the sides are the family's diagrams (:func:`_same_family`)
+    and their exports at ``0 … CHECKED`` its networks, None otherwise."""
     from archytaszx.diagram.bangbox import instantiate_symbol
     from archytaszx.semantics import lean_net
 
+    base = _base(lhs)
+    if base is None or not _same_family(lhs, rhs, symbol, fam, base):
+        return None
     d: str | None = None
     for k in (1, *range(2, CHECKED + 1), 0):
         left, right = instantiate_symbol(lhs, symbol, k), instantiate_symbol(rhs, symbol, k)
@@ -458,6 +656,8 @@ def _matches(lhs: Diagram, rhs: Diagram, symbol: str, fam: Family) -> str | None
             return None
         if k > 0:
             d = d or ex.dims[0]
+            if d != base:
+                return None
             if ex.dims != eng_dims(k, d) or ex.phases != fam.phases(k, d):
                 return None
         elif ex.dims != ["1"] or ex.phases != fam.phases(0, ""):
@@ -475,8 +675,8 @@ def export_family(
     name: str = "main",
 ) -> str | None:
     """Lean source proving ``lhs = rhs`` at every value of the one multiplicity in ``symbols``
-    by the first family in FAMILIES whose ``engL`` and ``engR`` match the exports at
-    ``0 … CHECKED``; None unless one matches."""
+    by the first family in FAMILIES whose diagrams are the sides and whose ``engL`` and
+    ``engR`` match the exports at ``0 … CHECKED``; None unless one matches."""
     from archytaszx.diagram.bangbox import instantiate_symbol
     from archytaszx.semantics import lean_net
 
