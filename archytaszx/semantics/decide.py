@@ -1693,7 +1693,9 @@ def count_not_allowed(
 ) -> Decision | None:
     """UNKNOWN when putting in the clauses of ``restrict`` gives a box a negative or fractional
     count, else None."""
+    from archytaszx.semantics import kernel
     from archytaszx.semantics import restrict as R
+    from archytaszx.semantics.defined import counts_where
 
     if restrict is None:
         return None
@@ -1703,14 +1705,14 @@ def count_not_allowed(
         return None
     try:
         clauses = R.validate(clauses, left, right)
-        R.subst_pair(left, right, clauses)
+        counts_where(left, right, clauses)
     except DecideGrammarError:
         return None
-    except BangBoxError as exc:
+    except kernel.KernelError as exc:
         return Decision(
             EqualityVerdict.UNKNOWN,
             DecisionMethod.NONE,
-            f"a box count is not allowed at {clauses.text()}, so there is no diagram: {exc}",
+            f"{exc}, so there is no diagram",
             restriction=clauses,
         )
     return None

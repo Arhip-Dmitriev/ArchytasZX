@@ -348,22 +348,22 @@ def counts_where(left: Diagram, right: Diagram, restriction: Restriction | None 
     """``; for n >= 3, where no box has a negative count`` for a claim of the pair with the
     clauses of ``restriction`` put in, empty when none ever has; KernelError when a count is
     not allowed there or no such least count is found."""
-    from archytaszx.diagram.bangbox import BangBoxError
     from archytaszx.semantics.kernel import KernelError, box_floors
-    from archytaszx.semantics.restrict import EQ, FINITE, GE, Restriction, subst_pair
+    from archytaszx.semantics.restrict import EQ, FINITE, GE, Restriction
 
     clauses = () if restriction is None else tuple(restriction.clauses)
     if any(c.form == FINITE for c in clauses):
         return ""
-    if restriction is not None:
-        try:
-            fixed = Restriction(tuple(c for c in clauses if c.form == EQ))
-            left, right = subst_pair(left, right, fixed)
-        except BangBoxError as exc:
-            raise KernelError(f"a box count is not allowed at {fixed.text()}: {exc}") from exc
+    fixed = Restriction(tuple(c for c in clauses if c.form == EQ))
+    try:
+        floors = box_floors(left, right, clauses)
+    except KernelError as exc:
+        if fixed.empty:
+            raise
+        raise KernelError(f"a box count is not allowed at {fixed.text()}: {exc}") from exc
     shifts = {c.fresh: c for c in clauses if c.form == GE and c.fresh}
     names = []
-    for floor in box_floors(left, right, clauses):
+    for floor in floors:
         shift = shifts.get(floor.symbol)
         low = floor.domain.lo if floor.domain is not None else None
         names.append(

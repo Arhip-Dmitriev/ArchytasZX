@@ -446,7 +446,7 @@ def _mult_floor(
     starts = {s: lows.get(str(s.name), 0) for s in symbols}
     if _nonnegative_from(expr, starts):
         return None
-    if expr.is_polynomial(*symbols):
+    if symbols and expr.is_polynomial(*symbols):
         poly = sp.Poly(expr, *symbols)
         top = poly.total_degree()
         if any(c < 0 for m, c in poly.terms() if sum(m) == top and top > 0):
@@ -486,6 +486,99 @@ def _every_copy_floor(
     return _mult_floor(count, {**lows, **first}, first)
 
 
+def _index_ranges(
+    d: Diagram, box: BangBox, values: Mapping[str, sp.Expr]
+) -> dict[str, tuple[int, int | None]] | None:
+    """The least and the greatest value of each index of the boxes around ``box``, None for a
+    greatest value that is no number at ``values``; None when a box around has no copy there."""
+    out: dict[str, tuple[int, int | None]] = {}
+    at = box.parent
+    while at is not None:
+        outer = d.bang_boxes[at]
+        owner = outer if outer.pair_of is None else d.bang_boxes[outer.pair_of]
+        count = _count_at(owner, values)
+        if count.is_number and count < (1 if owner is outer else 2):
+            return None
+        plain = outer.level is None and outer.position is None
+        top = int(count) - 1 if count.is_Integer and plain else None
+        for name, low, high in (
+            (outer.index, 0, top),
+            (None if owner is outer else owner.index, 0, top),
+            (outer.pair_index, 1, top),
+            (outer.level, 1, None),
+            (outer.position, 0, None),
+        ):
+            if name is not None:
+                out.setdefault(name, (low, high))
+        at = outer.parent
+    return out
+
+
+def _count_at(box: BangBox, values: Mapping[str, sp.Expr]) -> sp.Expr:
+    """The multiplicity of ``box`` with each symbol of ``values`` read as its expression."""
+    count = box.multiplicity.to_sympy()
+    put = {x: values[str(x.name)] for x in count.free_symbols if str(x.name) in values}
+    return count.xreplace(put)
+
+
+def _at_range_ends(expr: sp.Expr, ranges: Mapping[str, tuple[int, int | None]]) -> list[sp.Expr]:
+    """Expressions that are all non-negative when ``expr`` is on ``ranges`` and only then: a
+    bounded index ``expr`` is affine in is read at both ends, the only symbol of a polynomial
+    also at the integers on both sides of each real root, any other index is kept."""
+    out = [expr]
+    for x in sorted(expr.free_symbols, key=lambda s: str(s.name)):
+        low, high = ranges.get(str(x.name), (0, None))
+        if high is None:
+            continue
+        ends: list[sp.Expr] = []
+        for e in out:
+            degree = sp.degree(e, x) if e.is_polynomial(x) else None
+            if degree is None or (degree > 1 and e.free_symbols != {x}):
+                ends.append(e)
+                continue
+            points = {low, high}
+            if degree > 1:
+                near = {int(sp.floor(r)) + i for r in sp.real_roots(sp.Poly(e, x)) for i in (0, 1)}
+                points |= {v for v in near if low < v < high}
+            ends += [e.xreplace({x: sp.Integer(v)}) for v in sorted(points)]
+        out = ends
+    return out
+
+
+def _whole(expr: sp.Expr, ranges: Mapping[str, tuple[int, int | None]]) -> bool:
+    """Whether ``expr``, of the indices ``ranges`` and with powers of exponents ``>= 0``, is an
+    integer in every copy: no fraction in it, or a polynomial of degree ``g`` in each index that
+    is one at ``g + 1`` values of the index in a row."""
+    if all(c.is_Integer for c in expr.atoms(sp.Rational)):
+        return True
+    names = sorted(expr.free_symbols, key=lambda s: str(s.name))
+    if not expr.is_polynomial(*names):
+        return False
+    out = [expr]
+    for x in names:
+        low = ranges[str(x.name)][0]
+        steps = range(low, low + int(sp.degree(expr, x)) + 1)
+        out = [e.xreplace({x: sp.Integer(v)}) for e in out for v in steps]
+    return all(sp.expand(e).is_Integer for e in out)
+
+
+def _floors_at(
+    d: Diagram, box: BangBox, values: Mapping[str, sp.Expr], lows: Mapping[str, int]
+) -> list[tuple[str, int]]:
+    """The floors :func:`_mult_floor` finds for the count of ``box`` at ``values`` in every copy
+    of the boxes around it; KernelError when it is negative or a fraction in some copy, or not
+    found to be a whole number."""
+    ranges = _index_ranges(d, box, values)
+    if ranges is None:
+        return []
+    count = _count_at(box, values)
+    known = {**lows, **{name: low for name, (low, _) in ranges.items()}}
+    if all(str(s.name) in ranges for s in count.free_symbols) and not _whole(count, ranges):
+        raise KernelError(f"the box multiplicity {box.multiplicity} is not a whole number")
+    found = [_mult_floor(e, known, ranges) for e in _at_range_ends(count, ranges)]
+    return [floor for floor in found if floor is not None]
+
+
 def _with_box_floors(
     lhs: Diagram,
     rhs: Diagram,
@@ -517,30 +610,33 @@ def _with_box_floors(
             known = {**lows, **needed}
             count = box.multiplicity.to_sympy()
             if values:
-                put = {x: values[x.name] for x in count.free_symbols if x.name in values}
-                count = count.xreplace(put)
-            if names & indices:
-                found = _every_copy_floor(d, box, count, known)
+                floors = _floors_at(d, box, values, known)
             else:
-                found = _mult_floor(count, known)
-            if found is not None:
-                needed[found[0]] = max(needed.get(found[0], 0), found[1])
+                found = (
+                    _every_copy_floor(d, box, count, known)
+                    if names & indices
+                    else _mult_floor(count, known)
+                )
+                floors = [] if found is None else [found]
+            for name, low in floors:
+                needed[name] = max(needed.get(name, 0), low)
     if not needed:
         return domain
     return (*domain, *(_floor_clause(x, v) for x, v in sorted(needed.items())))
 
 
 def box_floors(lhs: Diagram, rhs: Diagram, domain: tuple[Clause, ...]) -> tuple[Clause, ...]:
-    """The side clauses :func:`_with_box_floors` adds to ``domain``, a count its clauses
-    replace read as the replacing expression."""
+    """The side clauses :func:`_with_box_floors` adds to ``domain``, a symbol its clauses fix
+    or replace read as the value or the replacing expression."""
     from archytaszx.diagram.bangbox import Mult
-    from archytaszx.semantics.restrict import AFFINE, GE, MULTIPLICITY
+    from archytaszx.semantics.restrict import AFFINE, EQ, GE, MULTIPLICITY
 
     values = {
         c.symbol: c.a * Mult(c.fresh).to_sympy() + c.c
         for c in domain
         if c.kind == MULTIPLICITY and c.form in (AFFINE, GE) and c.fresh
     }
+    values |= {c.symbol: sp.Rational(c.c) for c in domain if c.form == EQ}
     return tuple(c for c in _with_box_floors(lhs, rhs, domain, values) if c not in domain)
 
 

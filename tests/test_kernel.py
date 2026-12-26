@@ -412,6 +412,7 @@ def test_decide_names_the_floor_of_a_count() -> None:
     [
         ("n - 9", "n = 4", False, "not allowed at n = 4"),
         ("n - 9", "n = 12", True, None),
+        ("n - 9", "n = 1000000", True, None),
         ("n - 9", "n = 2*m", True, "for m >= 5,"),
         ("n - 9", "n = 2*m + 9", True, None),
         ("n - 9", "n >= 5", True, "for n >= 9,"),
@@ -443,6 +444,66 @@ outputs a.out0
     assert note is None or note in decision.reason
     proof = prove_general(*pair, restrict=restrict, max_samples=0)
     assert proof.proved is equal, proof.reason
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner", "restrict", "fault"),
+    [
+        ("n", "n + j", "n = 1000000", None),
+        ("n", "(n - 2)*j", "n = 1", None),
+        ("n", "(n - 2)*j", "n = 1000000", None),
+        ("n + 1", "(n - 2)*j", "n = 1", "negative"),
+        ("n + 1000000", "(n - 2)*j", "n = 1", "negative"),
+        ("n", "j + n - 9", "n = 1000000", None),
+        ("n", "j + n - 9", "n = 8", "negative"),
+        ("n - 1", "j + n - 9", "n = 1", None),
+        ("n - 1", "j + n - 9", "n = 0", "negative"),
+        ("n", "j*(j + 1)/2", "n = 1000000", None),
+        ("n", "(j + n)/2", "n = 1000000", "not a whole number"),
+        ("n", "(j - 3)*(j - 4)", "n = 1000000", None),
+        ("n", "(j - 3)*(j - 5)", "n = 4", None),
+        ("n", "(j - 3)*(j - 5)", "n = 1000000", "negative"),
+        ("m", "j + n + m - 9", "n = 4", "for m >= 5,"),
+    ],
+)
+def test_counts_at_a_fixed_value_are_read_as_expressions(
+    outer: str, inner: str, restrict: str, fault: str | None
+) -> None:
+    import sympy as sp  # type: ignore[import-untyped]
+
+    from archytaszx.diagram.bangbox import Mult
+    from archytaszx.repl.parser import parse_dsl
+    from archytaszx.semantics import kernel
+    from archytaszx.semantics.decide import count_not_allowed
+    from archytaszx.semantics.defined import counts_where
+    from archytaszx.semantics.restrict import parse_restriction, validate
+
+    pair = parse_dsl("""dim d
+count n, m
+a = Z(1 -> 1, d)
+b = Z(0 -> 1, d)
+c = Z(1 -> 0, d)
+wire b.out0 -- c.in0
+repeat n as A index j: a, b, c
+repeat m as B in A: b, c
+inputs a.in0
+outputs a.out0
+""")
+    boxes = sorted(pair.bang_boxes.values(), key=lambda box: box.parent is not None)
+    names = {x: sp.Symbol(x, integer=True, nonnegative=True, multiplicity=True) for x in "nmj"}
+    for box, text in zip(boxes, (outer, inner), strict=True):
+        count = Mult.symbol("n")
+        object.__setattr__(count, "_expr", sp.sympify(text, names))
+        pair.set_bang_box_multiplicity(box.id, count)
+    clauses = validate(parse_restriction(restrict), pair, pair)
+    if fault is not None and not fault.startswith("for"):
+        with pytest.raises(kernel.KernelError, match=f"not allowed at {restrict}: .*{fault}"):
+            counts_where(pair, pair, clauses)
+        assert count_not_allowed(pair, pair, restrict) is not None
+        return
+    note = counts_where(pair, pair, clauses)
+    assert (fault or "") in note and bool(note) is (fault is not None)
+    assert count_not_allowed(pair, pair, restrict) is None
 
 
 def test_a_box_negative_at_zero_holds_from_its_floor() -> None:
