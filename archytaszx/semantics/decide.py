@@ -93,7 +93,7 @@ from archytaszx.diagram.bangbox import (
 )
 from archytaszx.diagram.graph import Diagram, Direction
 from archytaszx.diagram.mixed import double, is_pure
-from archytaszx.diagram.validate import validate_or_raise
+from archytaszx.diagram.validate import validate_or_raise, zero_copy_dimension
 from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationReport
 from archytaszx.rewrite.engine import DEFAULT_GUARD, TerminationGuard
 from archytaszx.rewrite.normal_form import (
@@ -1537,6 +1537,8 @@ def decide_general(
         raise DecideGrammarError(
             f"max_residual_paths must be a nonnegative int, got {max_residual_paths!r}"
         )
+    if zero := zero_copy_dimension(*(x for x in (left, right) if isinstance(x, Diagram))):
+        raise DecideGrammarError(zero)
     if any(isinstance(side, Diagram) and side.family is not None for side in (left, right)):
         return _decide_general_boxes(
             left,

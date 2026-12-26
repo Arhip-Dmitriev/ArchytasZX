@@ -132,6 +132,7 @@ class IssueKind(enum.Enum):
     DIMENSION_MISMATCH = "dimension_mismatch"
     DIMENSION_DEFERRED = "dimension_deferred"
     DIMENSION_BOUND = "dimension_bound"
+    COPY_DIMENSION_ZERO = "copy_dimension_zero"
     PORT_WIRED_TWICE = "port_wired_twice"
     PORT_WIRED_AND_BOUNDARY = "port_wired_and_boundary"
     PORT_UNUSED = "port_unused"
@@ -857,6 +858,39 @@ def _check_symbol_role_collisions(
                     ),
                 )
             )
+
+
+def _check_index_dimensions(diagram: Diagram, issues: list[ValidationIssue]) -> None:
+    """An issue per node with a leg dimension that has a copy index counted from 0 as a base."""
+    boxes = diagram.bang_boxes.values()
+    first = {x for box in boxes for x in (box.index, box.position) if x is not None}
+    if not first:
+        return
+    for node in diagram.nodes.values():
+        for port in (*node.inputs, *node.outputs):
+            symbols = port.dim.to_sympy().free_symbols
+            names = sorted(str(s.name) for s in symbols if s.is_positive and s.name in first)
+            if names:
+                issues.append(
+                    ValidationIssue(
+                        kind=IssueKind.COPY_DIMENSION_ZERO,
+                        message=(
+                            f"node {node.id!r} ({node.generator_type.name}): its dimension "
+                            f"{port.dim} is 0 in the copy {names[0]} = 0; a dimension is at least 1"
+                        ),
+                        node_id=node.id,
+                    )
+                )
+                break
+
+
+def zero_copy_dimension(*diagrams: Diagram) -> str:
+    """The first dimension of ``diagrams`` that is 0 in a copy of a box, in words, else empty."""
+    issues: list[ValidationIssue] = []
+    for diagram in diagrams:
+        if diagram.family is None and diagram.bang_boxes:
+            _check_index_dimensions(diagram, issues)
+    return issues[0].message if issues else ""
 
 
 def _check_generator_policy(node: Node, issues: list[ValidationIssue]) -> None:
@@ -1884,6 +1918,7 @@ def _validate(diagram: Diagram) -> ValidationReport:
     _check_bangbox_links(diagram, issues)
     _check_bangbox_alignment(diagram, issues)
     _check_bangbox_nesting(diagram, issues)
+    _check_index_dimensions(diagram, issues)
     roles = _symbol_roles(diagram)
     _check_symbol_role_collisions(diagram, issues, roles)
     _check_parameter_environment(diagram, issues, roles)

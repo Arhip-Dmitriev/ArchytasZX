@@ -756,6 +756,25 @@ def _negative_index(family: Family) -> str | None:
     return None
 
 
+def _zero_dimension(family: Family) -> str | None:
+    """The first leg dimension with an index that some counts allow below 1 as a base, or None."""
+    for port, held in family.ports.items():
+        name, node = family.nodes[int(port.node_id)]
+        dim = node.legs(port.direction)[port.index].dim.to_sympy()
+        bases = {str(s.name) for s in dim.free_symbols if s.is_positive}
+        for index, v in zip(held.names, held.vars, strict=True):
+            if (
+                index in bases
+                and isinstance(v, Lin)
+                and satisfiable(family.assumed, held.guard, below(var(index), num(1)))
+            ):
+                return (
+                    f"node {name}: its dimension {dim} is 0 in the copy {index} = 0; "
+                    "a dimension is at least 1"
+                )
+    return None
+
+
 def _sympy(term: Lin) -> sp.Expr | None:
     """``term`` over multiplicity symbols, None when it reads a word or a quotient."""
     out = sp.Integer(term.const)
@@ -799,6 +818,8 @@ def general_issues(diagram: GeneralDiagram) -> list[str]:
     try:
         if (name := _negative_index(family)) is not None:
             out.append(f"the index {name} can be negative")
+        elif (text := _zero_dimension(family)) is not None:
+            out.append(text)
         numbers = {n: v for n, v in diagram.parameters.items() if n in family.open}
         family.given(numbers)
     except (RangeError, BangBoxDomainError) as exc:

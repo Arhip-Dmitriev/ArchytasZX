@@ -105,6 +105,7 @@ from archytaszx.diagram.ranges import (
     show_cond,
     var,
 )
+from archytaszx.diagram.validate import zero_copy_dimension
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
@@ -3443,6 +3444,8 @@ def _lean(
     guards: Mapping[str, int] | None,
 ) -> str:
     """:func:`lean` inside one :func:`lean_sym.memo` scope."""
+    if zero := zero_copy_dimension(theorem.lhs, theorem.rhs):
+        raise KernelError(f"no export: {zero}")
     if theorem.lhs.family is not None or theorem.rhs.family is not None:
         if not isinstance(theorem, Theorem):
             raise KernelError(f"no Lean export: {NO_GENERAL_EXPORT}")

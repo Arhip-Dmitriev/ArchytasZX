@@ -686,6 +686,56 @@ outputs s.out0, w.out0
 """
         assert validate(parse_dsl(text)).is_valid
 
+    @pytest.mark.parametrize("dim", ["j", "j^2", "j*d"])
+    def test_a_copy_index_is_no_factor_of_a_dimension(self, dim: str) -> None:
+        from archytaszx.repl.parser import ParseError, parse_dsl
+
+        plain = f"s = Z(1 -> 1, {dim})\nrepeat n as B index j: s\ninputs s.in0\noutputs s.out0\n"
+        ranged = f"s = Z(1 -> 1, {dim})\nrepeat j<n as B: s\ninputs s.in0[j]\noutputs s.out0[j]\n"
+        for text in (plain, ranged):
+            with pytest.raises(
+                ParseError, match=r"is 0 in the copy j = 0; a dimension is at least"
+            ):
+                parse_dsl("dim d\ncount n\n" + text)
+
+    def test_a_built_diagram_with_a_copy_of_dimension_zero_is_refused(self) -> None:
+        from archytaszx.diagram.bangbox import Mult
+        from archytaszx.semantics import kernel
+        from archytaszx.semantics.decide import DecideGrammarError, decide_equal
+
+        diagram = self._node_over(Dim.symbol("j"))
+        diagram.add_bang_box(Mult.symbol("n"), index="j", node_scope=frozenset(diagram.nodes))
+        zero = "is 0 in the copy j = 0"
+        assert zero in validate(diagram).errors[0].message
+        with pytest.raises(DecideGrammarError, match=zero):
+            decide_equal(diagram, diagram)
+        with pytest.raises(kernel.KernelError, match=zero):
+            kernel.lean(kernel.refl(diagram))
+
+    @pytest.mark.parametrize("held", ["1<=j<n", "i<j<n"])
+    def test_an_index_from_one_on_may_be_a_dimension(self, held: str) -> None:
+        from archytaszx.repl.parser import parse_dsl
+
+        at = "[i,j]" if held.startswith("i") else "[j]"
+        ends = f"repeat {held} as B: s\ninputs s.in0{at}\noutputs s.out0{at}\n"
+        assert validate(parse_dsl(f"dim d\ncount n\ns = Z(1 -> 1, j*d)\n{ends}")).is_valid
+
+    def test_a_pair_index_may_be_a_dimension_and_its_box_index_not(self) -> None:
+        from archytaszx.repl.parser import ParseError, parse_dsl
+
+        text = """dim d
+count n
+s = Z(1 -> 1, d)
+g = Z(1 -> 1, m)
+repeat n as B index j: s
+pairs P of B index m: g
+inputs s.in0, g.in0
+outputs s.out0, g.out0
+"""
+        assert validate(parse_dsl(text)).is_valid
+        with pytest.raises(ParseError, match="its dimension j is 0 in the copy j = 0"):
+            parse_dsl(text.replace("1, m)", "1, j)"))
+
     def test_a_name_in_two_roles_is_reported_once_as_a_role_collision(self) -> None:
         diagram = self._node_over(Dim.symbol("d") ** Dim.symbol("d"))
         diagram.set_parameters({"d": 0})
