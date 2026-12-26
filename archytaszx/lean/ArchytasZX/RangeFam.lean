@@ -5,6 +5,7 @@ Licensed under the Apache License, Version 2.0.
 import ArchytasZX.RangeLeaf
 import ArchytasZX.RangeWord
 import Mathlib.Data.Set.Finite.List
+import Mathlib.Tactic.Ring
 
 /-!
 # Diagrams with general boxes by predicates on labels
@@ -22,6 +23,21 @@ open Finset
 
 /-- Closes a guard by linear arithmetic. -/
 macro "gd" : tactic => `(tactic| first | trivial | omega | gwd | (simp <;> omega))
+
+theorem cast_toNat {z : ℤ} (h : 0 ≤ z) : ((Int.toNat z : ℕ) : ℝ) = (z : ℝ) := by
+  have := congrArg (Int.cast : ℤ → ℝ) (Int.toNat_of_nonneg h)
+  exact_mod_cast this
+
+/-- Closes an equation of real polynomials over natural numbers and `Int.toNat` terms. -/
+macro "greal" : tactic =>
+  `(tactic| first
+    | rfl
+    | (simp; done)
+    | (push_cast; ring1)
+    | (simp (disch := omega) only [cast_toNat]; push_cast; ring1))
+
+/-- Two phases of one spider at equal indices. -/
+macro "gphase" : tactic => `(tactic| first | greal | (split_ifs <;> greal))
 
 /-- The kind of a node copy: a Z or X spider with its dimension and coefficients, an entry `g` of
 the sum of the outputs, the sum of the inputs and the number of outputs that are not 0, or an entry

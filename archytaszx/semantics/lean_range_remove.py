@@ -57,6 +57,7 @@ from archytaszx.semantics.lean_range import (
     _through,
     nat,
     prop,
+    same_phase,
 )
 
 if TYPE_CHECKING:
@@ -511,7 +512,8 @@ class _Side:
             return self.ways(x, ways)
 
         def node_o(i: int) -> str:
-            return f"exact ⟨{pick(i, n_nodes, self.image(i, nodes[i]))}, by {lab}⟩"
+            here = pick(i, n_nodes, self.image(i, nodes[i]))
+            return f"exact ⟨{here}, by {lab}{same_phase(small, i)}⟩"
 
         def node_r(z: int) -> str:
             kind, i = self.node_of[z]
@@ -519,7 +521,7 @@ class _Side:
             if kind == "hub":
                 back = self.terms(x, self.before(i, x.range.vars))
                 return f"exact absurd (by {lab}) (hn {_label(i, back)} {hub_pick(i, back)})"
-            return f"exact ⟨{pick(i, n_nodes, x.binders)}, by {lab}⟩"
+            return f"exact ⟨{pick(i, n_nodes, x.binders)}, by {lab}{same_phase(rest, z)}⟩"
 
         def node_onto(i: int) -> str:
             x, home = self.nodes[i], self.f.homes[i]

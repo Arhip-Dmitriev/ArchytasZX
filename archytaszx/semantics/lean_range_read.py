@@ -62,6 +62,7 @@ from archytaszx.diagram.ranges import (
     subst_cond,
     var,
 )
+from archytaszx.semantics.boundary import mismatch
 
 Tree = tuple[Any, ...]
 """A parsed Lean term: its head and its parts."""
@@ -128,7 +129,15 @@ class _Parser:
             self.take()
             names = []
             while self.now != ",":
-                names.append(self.take())
+                if self.now == "(":
+                    self.take()
+                    names.append(self.take())
+                    self.take(":")
+                    if self.take("ℕ", "List") == "List":
+                        self.take("ℕ")
+                    self.take(")")
+                else:
+                    names.append(self.take())
             self.take()
             return ("exists", tuple(names), self.prop())
         left = self.term(0)
@@ -493,7 +502,7 @@ class _Reader:
             leg = f.nodes[node][1].legs(ref.direction)[ref.index]
             if d != ("num", i) or o != ("num", i):
                 self.fail("table of ports")
-            self.equal(_Real(self, None).value(dim), leg.dim.to_sympy(), "dimension")
+            self.equal(_Real(self, None).value(dim, nat=True), leg.dim.to_sympy(), "dimension")
             if out != ("name", "true" if ref.direction is Direction.OUTPUT else "false"):
                 self.fail("direction")
         for i, ((at, to), w) in enumerate(self.pairs(get("slot", "b", nowhere), self.items)):
@@ -514,7 +523,7 @@ class _Reader:
         if made in (Z_SPIDER, X_SPIDER):
             if t[0] != ("NK.Z" if made == Z_SPIDER else "NK.X"):
                 self.fail("generator")
-            self.equal(real.value(t[1]), dim, "dimension")
+            self.equal(real.value(t[1], nat=True), dim, "dimension")
             if t[2][:2] != ("fun", ("k",)) or t[2][2][0] != "ex":
                 self.fail("form of a phase")
             self.phase(t[2][2][1], node, real)
@@ -532,7 +541,7 @@ class _Reader:
         if t[1] != forms[made](width):
             self.fail("generator")
         if made in (W_NODE, FOURIER_BOX):
-            self.equal(real.value(width), dim, "dimension")
+            self.equal(real.value(width, nat=True), dim, "dimension")
 
     def phase(self, t: Tree, node: Node, real: _Real) -> None:
         """The phase of ``node`` at each index the file names, at 0 and at any other index."""
@@ -575,8 +584,9 @@ class _Real:
     def __init__(self, reader: _Reader, at: tuple[_Terms, Cond] | None) -> None:
         self.reader, self.at = reader, at
 
-    def value(self, t: Tree, k: sp.Expr | None = None) -> sp.Expr:
-        """``t`` at the phase index ``k``; a symbol ``k`` is no number the file names."""
+    def value(self, t: Tree, k: sp.Expr | None = None, nat: bool = False) -> sp.Expr:
+        """``t`` at the phase index ``k``; a symbol ``k`` is no number the file names. ``nat``
+        marks a term over ℕ, which may hold no difference, quotient or inverse."""
         head, *rest = t
         if head == "num":
             return sp.Integer(rest[0])
@@ -587,12 +597,16 @@ class _Real:
                 return sp.Symbol(self.reader.named[rest[0]], positive=True)
             return self.reading(t)
         if head == "cast":
-            return self.value(rest[0], k) if rest[1] in ("ℕ", "ℝ") else self.reading(rest[0])
+            if rest[1] not in ("ℕ", "ℝ"):
+                return self.reading(rest[0])
+            return self.value(rest[0], k, rest[1] == "ℕ")
         if head == "if" and rest[0][:2] == ("=", ("name", "k")) and rest[0][2][0] == "num":
-            return self.value(rest[1] if k == rest[0][2][1] else rest[2], k)
+            return self.value(rest[1] if k == rest[0][2][1] else rest[2], k, nat)
         if head in ("rd", "rdz", "Int.toNat", "%", "if"):
             return self.reading(t)
-        parts = [self.value(x, k) for x in rest]
+        if nat and head in ("neg", "inv", "-", "/"):
+            raise ReadBackError(f"{head!r} between whole numbers in the Lean file")
+        parts = [self.value(x, k, nat or (head == "^" and i == 1)) for i, x in enumerate(rest)]
         if head == "neg":
             return -parts[0]
         if head == "inv":
@@ -726,6 +740,8 @@ def _compare(text: str, name: str, pair: tuple[Diagram, Diagram], named: Mapping
     left, right = (d.family for d in pair)
     assert left is not None and right is not None
     _same_boundary(left, right)
+    if (reason := mismatch(*pair)) is not None:
+        raise ReadBackError(reason)
 
 
 __all__ = ["ReadBackError", "read_back"]

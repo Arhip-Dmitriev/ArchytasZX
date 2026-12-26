@@ -24,6 +24,7 @@ from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
 from archytaszx.diagram.links import Range, Wires, copies, tuple_at
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_range import (
+    SAME,
     FamWriter,
     _Alt,
     _cases,
@@ -156,8 +157,7 @@ def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled) -> 
         return f"  · rintro {on} {_cases(alts)}\n{lines}"
 
     def node(k: int) -> str:
-        same = "congrArg (_) (funext fun k => congrArg ex (by push_cast; ring))"
-        kind = f"(first | rfl | exact {same} | (simp [{fn}, NK.map]; done))"
+        kind = f"(first | rfl | ({SAME}) | (simp [{fn}, NK.map]; done))"
         return f"exact ⟨{new(k, len(c.nodes))}, by {lab}, by {kind}⟩"
 
     ports, joins, slots, nodes = len(c.ports), len(c.joins), len(c.slots), len(c.nodes)

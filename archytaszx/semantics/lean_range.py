@@ -69,6 +69,17 @@ class WordText(str):
 # -- terms and conditions ------------------------------------------------------------------------
 
 
+SAME = "refine congrArg (_) (funext fun k => congrArg ex ?_); gphase"
+"""The proof that two copies of one spider have equal phases."""
+
+
+def same_phase(fam: _Fam, i: int) -> str:
+    """A further way to prove the kind of node ``i``, when its phase reads an index or a count."""
+    f, phase = fam.family, fam.family.nodes[i][1].phase
+    read = {*f.indices, *f.counts, *(n for n, _ in f.readings)}
+    return f" | ({SAME})" if phase is not None and phase.free_symbols & read else ""
+
+
 def _is_nat(term: Lin) -> bool:
     """Whether every part of ``term`` is a natural number as written."""
     return (
@@ -244,6 +255,9 @@ class _Alt:
         parts = [held(w, names) for w in self.words]
         guard = " ∧ ".join([*parts, prop(self.range.guard, names)])
         bound = f"∃ {' '.join(self.binders)}, " if self.names else ""
+        if any(f"({x} : ℤ)" in self.label for x in self.binders):
+            typed = [(x, "List ℕ" if isinstance(x, WordText) else "ℕ") for x in self.binders]
+            bound = f"∃ {' '.join(f'({x} : {kind})' for x, kind in typed)}, "
         return f"({bound}{on} = {self.label} ∧ {guard})"
 
     def pattern(self) -> str:
@@ -395,6 +409,11 @@ class FamWriter:
         assert f is not None
         if str(diagram.scalar.to_sympy()) != "1" or any(b.copy_scalar is not None for b in f.boxes):
             raise NetUnsupported("a scalar on a diagram with general boxes")
+        varying = {*f.indices, *(n for n, _ in f.readings)}
+        for _, node in f.nodes:
+            for leg in (*node.inputs, *node.outputs):
+                if varying & {str(x) for x in leg.dim.to_sympy().free_symbols}:
+                    raise NetUnsupported("a wire dimension that depends on the index of its copy")
         params = self.params(f)
         refs = list(f.ports)
         pid = {ref: i for i, ref in enumerate(refs)}
@@ -552,6 +571,37 @@ class FamWriter:
 
     # -- renamings -------------------------------------------------------------------------------
 
+    def moved(
+        self,
+        a: _Fam,
+        i: int,
+        c: _Fam,
+        to: tuple[int, list[str]],
+        back: Sequence[tuple[int, list[str]]],
+    ) -> list[str]:
+        """The proof that the phase of node ``i`` of ``a``, which reads its indices, is that of
+        the node ``to`` of ``c``: each index rewritten to the term over the indices there."""
+        phase, old, new = a.family.nodes[i][1].phase, a.nodes[i], c.nodes[to[0]]
+        numbers = {n: t for n, t in old.names.items() if not isinstance(t, WordText)}
+        if phase is None or not phase.free_symbols & numbers.keys():
+            return []
+        there = {n: f"({t})" for n, t in zip(new.binders, to[1], strict=True)}
+        moves = [
+            f"(show {x} = {over} by gd)"
+            for n, x, over in zip(
+                old.names,
+                old.binders,
+                [re.sub(r"\b[vy]\d+\b", lambda q: there[q.group()], x) for x in back[to[0]][1]],
+                strict=True,
+            )
+            if n in numbers and not re.search(rf"\b{x}\b", over)
+        ]
+        if not moves:
+            return [f"({SAME})"]
+        first, last = SAME.split("; ")
+        move = f"simp only [{', '.join(moves)}]"
+        return [f"({first}; {move} <;> {last})"]
+
     def named(self, params: Names, assumed: Cond, stem: str, cases: list[tuple[str, str]]) -> str:
         """A function on labels, applied to the parameters."""
         name = self.fresh(stem)
@@ -678,7 +728,12 @@ class FamWriter:
             t = m.nodes[i]
             if t is None:
                 return gone
-            kind = f"(first | rfl | (simp [{fn}, NK.map] <;> omega))"
+            ways = [
+                "rfl",
+                f"(simp [{fn}, NK.map] <;> omega)",
+                *self.moved(a, i, c, t, m.nodes_back),
+            ]
+            kind = f"(first | {' | '.join(ways)})"
             return f"exact ⟨{_pick(t[0], len(c.nodes), proof(t[1]))}, by {lab}, by {kind}⟩"
 
         def node_back(i: int) -> str:
