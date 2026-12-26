@@ -1313,9 +1313,9 @@ def _open(
     proved = _proof_sizes(source, ending)
     for i, text in enumerate(texts):
         _sizes_covered(text)
-        _powers_covered(text)
         for values in (dict(zip(free.names, free.numbers, strict=True)), free.least):
             _covered(text, values, free.positive)
+        _powers_covered(text)
         _sizes_proved(text, values, free, proved)
         if "weight" in text:
             raise TextUnread("weights in a text with open names")
