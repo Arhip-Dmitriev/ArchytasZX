@@ -21,14 +21,17 @@ the ``|u><v|`` with ``u, v`` among ``F^f |a>`` (:class:`Operator`), whose produc
 every ``d`` above :attr:`Line.exact_above`. A side is ``c0 P^n c1 Q^n c2`` (:class:`Side`); its
 ``c1``, ``P c1 Q``, ... lie in the span of a basis that ``y -> P y Q`` maps into itself, so by
 Cayley-Hamilton two sides that agree at as many counts as both bases have elements
-(:attr:`Line.steps`) agree at every count.
+(:attr:`Pair.steps`) agree at every count. At a smaller ``d`` (:meth:`Line.small`) the nodes are
+``d x d`` matrices with numbers for ``w`` and ``s`` (:class:`Matrix`) and the ``|x><y|`` the basis.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+import math
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from fractions import Fraction
+from typing import Any, Self
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -38,6 +41,7 @@ from archytaszx.algebra.laurent import (
     LaurentRing,
     Split,
     Terms,
+    _product,
     common_ring,
     scalar_terms,
     split_turns,
@@ -50,6 +54,9 @@ from archytaszx.semantics.periodic import PeriodicError, shift_ratio
 
 MAX_STEPS = 128
 """The most counts compared."""
+
+MAX_TERMS = 1 << 13
+"""The most terms in the symbols that the coefficients of the two sides may have at one count."""
 
 W = "~w"
 S = "~s"
@@ -75,7 +82,11 @@ class Operator:
     """A combination of ``F^k`` and ``|u><v|`` without zero coefficients."""
 
     ring: LaurentRing
-    terms: Mapping[Item, Laurent]
+    terms: Mapping[Any, Laurent]
+
+    def made(self, terms: Mapping[Any, Laurent]) -> Self:
+        """The combination ``terms`` of the same basis."""
+        return replace(self, terms={k: v for k, v in terms.items() if v.terms})
 
     def _inner(self, u: Vec, v: Vec) -> Laurent:
         """``<u|v>``."""
@@ -85,7 +96,7 @@ class Operator:
         power = Fraction(a * b if g else -a * b)
         return self.ring.root(Fraction(0), {W: power, S: Fraction(1)})
 
-    def __mul__(self, other: Operator) -> Operator:
+    def __mul__(self, other: Self) -> Self:
         out: dict[Item, Laurent] = {}
         for x, c in self.terms.items():
             for y, e in other.terms.items():
@@ -99,12 +110,61 @@ class Operator:
                     item = (x[0], y[1])
                     value = value * self._inner(x[1], y[0])
                 out[item] = out.get(item, self.ring.zero) + value
-        return Operator(self.ring, {k: v for k, v in out.items() if v.terms})
+        return self.made(out)
 
-    def scaled(self, factor: Laurent) -> Operator:
+    def scaled(self, factor: Laurent) -> Self:
         """``factor`` times this operator."""
-        out = {k: v * factor for k, v in self.terms.items()}
-        return Operator(self.ring, {k: v for k, v in out.items() if v.terms})
+        return self.made({k: v * factor for k, v in self.terms.items()})
+
+
+@dataclass(frozen=True)
+class Matrix(Operator):
+    """A matrix as a combination of the ``|x><y|``, keyed ``(x, y)``."""
+
+    def __mul__(self, other: Self) -> Self:
+        rows: dict[int, list[tuple[int, Laurent]]] = {}
+        for (x, y), c in other.terms.items():
+            rows.setdefault(x, []).append((y, c))
+        out: dict[tuple[int, int], Laurent] = {}
+        for (x, z), c in self.terms.items():
+            for y, e in rows.get(z, ()):
+                out[x, y] = out.get((x, y), self.ring.zero) + c * e
+        return self.made(out)
+
+
+def _fourier(d: int, k: int) -> dict[tuple[int, int], Terms]:
+    """The entries of ``F^k`` at dimension ``d``."""
+    k %= 4
+    if k % 2 == 0:
+        return {((-x if k else x) % d, x): ONE for x in range(d)}
+    s = scalar_terms(1 / sp.sqrt(d))
+    sign = 1 if k == 1 else -1
+    return {
+        (x, y): _product(s, [(Cyclo.root(Fraction(sign * x * y, d) % 1), {})])
+        for x in range(d)
+        for y in range(d)
+    }
+
+
+def _entries(d: int, raw: Raw) -> dict[tuple[int, int], Terms]:
+    """``raw`` as a matrix at dimension ``d``."""
+    out: dict[tuple[int, int], Terms] = {}
+
+    def add(key: tuple[int, int], value: Terms) -> None:
+        out[key] = out.get(key, []) + value
+
+    for item, c in raw.items():
+        if isinstance(item, int):
+            for key, value in _fourier(d, item).items():
+                add(key, _product(c, value))
+            continue
+        (a, f), (b, g) = item
+        ket, bra = _fourier(d, f), _fourier(d, -g)
+        for x in range(d):
+            for y in range(d):
+                if (x, a % d) in ket and (b % d, y) in bra:
+                    add((x, y), _product(c, _product(ket[x, a % d], bra[b % d, y])))
+    return out
 
 
 # -- reading --------------------------------------------------------------------------------
@@ -118,6 +178,10 @@ class _Word:
     parts: list[Raw | tuple[list[Raw], int, int]]
     start: Terms
     ratio: Terms
+
+    def nodes(self) -> list[Raw]:
+        """The node operators."""
+        return [r for x in self.parts for r in (x[0] if isinstance(x, tuple) else [x])]
 
 
 def _node(node: Node, dim: sp.Expr) -> Raw:
@@ -245,20 +309,55 @@ class Side:
 
 
 @dataclass(frozen=True)
+class Pair:
+    """Two sides over one basis, equal at every count when they are at the first ``steps``."""
+
+    left: Side
+    right: Side
+    steps: int
+
+
+@dataclass(frozen=True)
 class Line:
-    """A pair read over the count ``index`` and the dimension ``dim``."""
+    """A pair read over the count ``index`` and the dimension ``dim``: ``above`` holds at every
+    dimension above :attr:`exact_above`."""
 
     index: str
     dim: str
-    left: Side
-    right: Side
     labels: tuple[int, ...]
-    steps: int
+    floor: int
+    above: Pair
+    words: tuple[_Word, _Word]
 
     @property
     def exact_above(self) -> int:
         """The largest difference of two labels: above it no two of them agree mod ``d``."""
         return self.labels[-1] - self.labels[0] if self.labels else 0
+
+    @property
+    def open_from(self) -> int:
+        """The least dimension that ``above`` covers."""
+        return max(self.floor, self.exact_above + 1)
+
+    @property
+    def small(self) -> range:
+        """The dimensions from the least that the phases allow up to :attr:`exact_above`."""
+        return range(self.floor, self.exact_above + 1)
+
+    def at(self, d: int) -> Pair:
+        """The pair at dimension ``d``."""
+        if d < self.floor:
+            raise Outside(f"the phases need {self.dim} >= {self.floor}")
+        if 2 * d * d > MAX_STEPS:
+            raise OverLimit(f"matrices at {self.dim} = {d} (limit {MAX_STEPS} steps)")
+        words = [_word_at(w, d) for w in self.words]
+        order = math.lcm(d, *(c.n for c, _parts in scalar_terms(1 / sp.sqrt(d))))
+        ring = _ring_of(words, order=order)
+
+        def make(raw: Raw) -> Matrix:
+            return Matrix(ring, _elements(ring, _entries(d, raw)))
+
+        return _pair(ring, words, make)
 
 
 def line(left: Diagram, right: Diagram) -> Line:
@@ -286,41 +385,74 @@ def line(left: Diagram, right: Diagram) -> Line:
 
 
 def _line(index: str, dim: sp.Expr, words: list[_Word]) -> Line:
-    raws = [r for w in words for x in w.parts for r in (x[0] if isinstance(x, tuple) else [x])]
-    terms = [t for r in raws for group in r.values() for t in group]
+    raws = [r for w in words for r in w.nodes()]
+    ring = _ring_of(words, [{W: Fraction(1)}, {S: Fraction(1)}])
+    if {str(dim), index} & set(ring.names):
+        raise Outside("a phase reads the dimension or the count")
+    named = {x[0][0] for r in raws for x in r if isinstance(x, tuple)}
+    labels = named | {-a for a in named} if any(1 in r for r in raws) else named
+
+    def make(raw: Raw) -> Operator:
+        return Operator(ring, _elements(ring, raw))
+
+    above = _pair(ring, words, make)
+    floor = max(named, default=0) + 1
+    return Line(index, str(dim), tuple(sorted(labels)), floor, above, (words[0], words[1]))
+
+
+def _ring_of(
+    words: Sequence[_Word], more: Sequence[Mapping[str, Fraction]] = (), order: int = 1
+) -> LaurentRing:
+    """The ring that holds the coefficients of ``words``, the exponentials of ``more`` and the
+    roots of unity of ``order``."""
+    terms = [t for w in words for r in w.nodes() for group in r.values() for t in group]
     terms += [t for w in words for group in (w.start, w.ratio) for t in group]
     splits: list[Split] = [(Fraction(0), parts) for _c, parts in terms]
-    splits += [(Fraction(0), {W: Fraction(1)}), (Fraction(0), {S: Fraction(1)})]
-    ring = common_ring([c for c, _parts in terms], splits, 1)
-    if any(str(dim) in parts or index in parts for _c, parts in terms):
-        raise Outside("a phase reads the dimension or the count")
-    labels = {x[0][0] for r in raws for x in r if isinstance(x, tuple)}
-    if any(1 in r for r in raws):
-        labels |= {-a for a in labels}
-    sides, sizes = zip(*(_side(ring, w) for w in words), strict=True)
-    if sum(sizes) > MAX_STEPS:
-        raise OverLimit(f"the bases have {sum(sizes)} elements (limit {MAX_STEPS})")
-    return Line(index, str(dim), sides[0], sides[1], tuple(sorted(labels)), sum(sizes))
+    splits += [(Fraction(0), dict(parts)) for parts in more]
+    return common_ring([c for c, _parts in terms], splits, order)
 
 
-def _side(ring: LaurentRing, word: _Word) -> tuple[Side, int]:
+def _elements(ring: LaurentRing, raw: Mapping[Any, Terms]) -> dict[Any, Laurent]:
+    """The nonzero coefficients of ``raw`` in ``ring``."""
+    found = {k: element(ring, v) for k, v in raw.items()}
+    return {k: v for k, v in found.items() if v.terms}
+
+
+def _pair(ring: LaurentRing, words: Sequence[_Word], make: Callable[[Raw], Operator]) -> Pair:
+    (left, one), (right, two) = (_side(ring, w, make) for w in words)
+    if one + two > MAX_STEPS:
+        raise OverLimit(f"the bases have {one + two} elements (limit {MAX_STEPS})")
+    return Pair(left, right, one + two)
+
+
+def _word_at(word: _Word, d: int) -> _Word:
+    """``word`` with the powers of ``s`` as numbers at dimension ``d``."""
+
+    def fixed(terms: Terms) -> Terms:
+        out: Terms = []
+        for c, parts in terms:
+            number = scalar_terms(sp.Integer(d) ** (-sp.Rational(parts.get(S, Fraction(0))) / 2))
+            rest = {x: q for x, q in parts.items() if x != S}
+            out += _product([(c, rest)], number)
+        return out
+
+    return _Word(word.parts, fixed(word.start), fixed(word.ratio))
+
+
+def _side(ring: LaurentRing, word: _Word, make: Callable[[Raw], Operator]) -> tuple[Side, int]:
     """The side of ``word`` and the size of a basis that holds its middle at every count."""
 
-    def operator(raw: Raw) -> Operator:
-        found = {k: element(ring, v) for k, v in raw.items()}
-        return Operator(ring, {k: v for k, v in found.items() if v.terms})
-
     def product(raws: Iterable[Raw]) -> Operator:
-        out = Operator(ring, {0: ring.one})
+        out = make({0: ONE})
         for raw in raws:
-            out = out * operator(raw)
+            out = out * make(raw)
         return out
 
     outer = [product(())]
     chains: list[Operator] = []
     for part in word.parts:
         if not isinstance(part, tuple):
-            outer[-1] = outer[-1] * operator(part)
+            outer[-1] = outer[-1] * make(part)
             continue
         inside, a, b = part
         copy = product(inside)
@@ -341,37 +473,57 @@ def _side(ring: LaurentRing, word: _Word) -> tuple[Side, int]:
     return side, len(_closure(side))
 
 
-def _closure(side: Side) -> set[Item]:
+def _closure(side: Side) -> set[Any]:
     """The basis elements that ``c1`` reaches under ``y -> P y Q``."""
-    found = set(side.c1.terms)
+    found: set[Any] = set(side.c1.terms)
     fresh = set(found)
     while fresh:
-        step: set[Item] = set()
+        step: set[Any] = set()
         for item in fresh:
-            unit = Operator(side.p.ring, {item: side.p.ring.one})
+            unit = side.p.made({item: side.p.ring.one})
             step |= _support(side.p, unit, side.q)
         fresh = step - found
         found |= fresh
     return found
 
 
-def _support(p: Operator, y: Operator, q: Operator) -> set[Item]:
+def _support(p: Operator, y: Operator, q: Operator) -> set[Any]:
     """The basis elements that occur in some product of terms of ``p``, ``y`` and ``q``."""
-    out: set[Item] = set()
+    out: set[Any] = set()
     for a in p.terms:
         for c in q.terms:
             one = p.ring.one
-            out |= set((Operator(p.ring, {a: one}) * y * Operator(p.ring, {c: one})).terms)
+            out |= set((p.made({a: one}) * y * p.made({c: one})).terms)
     return out
 
 
-def first_difference(pair: Line) -> int | None:
-    """The least count at which the sides differ as formal combinations, None when they agree at
-    ``steps`` counts."""
+def holds(pair: Line) -> bool:
+    """Whether the sides are equal at every count and every dimension from the least that the
+    phases allow."""
+    return first_difference(pair.above) is None and all(
+        first_difference(pair.at(d)) is None for d in pair.small
+    )
+
+
+def least_dimension(pair: Line, further: int = 4) -> int | None:
+    """The least dimension at which the sides differ at some count, among :attr:`Line.small` and
+    the ``further`` next."""
+    last = pair.open_from + further
+    return next(
+        (d for d in range(pair.floor, last) if first_difference(pair.at(d)) is not None), None
+    )
+
+
+def first_difference(pair: Pair) -> int | None:
+    """The least count at which the sides differ as combinations of the basis, None when they
+    agree at ``steps`` counts; :class:`OverLimit` when the coefficients grow too large."""
     left, right = pair.left.c1, pair.right.c1
     for n in range(pair.steps):
         if pair.left.at(left).terms != pair.right.at(right).terms:
             return n
+        size = sum(len(c.terms) for side in (left, right) for c in side.terms.values())
+        if size > MAX_TERMS:
+            raise OverLimit(f"the coefficients have {size} terms at {n} copies (limit {MAX_TERMS})")
         left = pair.left.p * left * pair.left.q
         right = pair.right.p * right * pair.right.q
     return None

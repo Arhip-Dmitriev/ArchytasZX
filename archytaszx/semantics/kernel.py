@@ -43,7 +43,7 @@ and :func:`subst` refuse a premise restricted on a symbol they quantify or subst
   every ``s``, the hypothesis at ``s + 1`` (inference kind ``induction_offset``);
 * :func:`periodic` -- ``start = goal`` from theorems at ``index = 0 .. p - 1`` when both sides
   scale by one constant from ``index`` to ``index + p``;
-* :func:`bounded_width` -- ``start = goal`` over one count from an invariant span of cut states.
+* :func:`bounded_width`, :func:`open_width` -- ``start = goal`` over one count by a finite check.
 
 :func:`check` turns a step-sequence :class:`~archytaszx.semantics.certificate.Certificate`, a
 :class:`~archytaszx.semantics.prove.ProofCertificate` or an
@@ -175,9 +175,10 @@ class Inference:
     """The rule that built a theorem: ``kind`` is refl, rule, iso, algebraic, contraction,
     path_sum, peel, repeel, identity_slide, align_merge, power_split, box_split, chain_split,
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
-    bounded_width, induction, induction_offset, induction_param, induction_offset_param,
-    phase_instance, subst, shift, or for general boxes relabel, tidy, removal, cut, parts, copies,
-    join_items, wires, cases, no_values, without_boxes and scaled."""
+    bounded_width, open_width, induction, induction_offset, induction_param,
+    induction_offset_param, phase_instance, subst, shift, or for general boxes relabel, tidy,
+    removal, cut, parts, copies, join_items, wires, cases, no_values, without_boxes and
+    scaled."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -1801,6 +1802,26 @@ def bounded_width(start: Diagram, goal: Diagram, proof: Sequence[Sequence[Span]]
     data: dict[str, object] = {"index": fam.index, "width": fam.width, "period": fam.p}
     data["spans"] = proof
     return Theorem(_TOKEN, start, goal, Inference("bounded_width", data=data))
+
+
+@_trace.traced("kernel.open_width")
+def open_width(start: Diagram, goal: Diagram) -> Theorem:
+    """``start = goal`` for every value of their one count and one dimension, by
+    :func:`~archytaszx.semantics.open_width.holds` on the two sides: as operators over a symbolic
+    dimension, and as matrices at each dimension where two labels may agree."""
+    from archytaszx.semantics import open_width as ow
+    from archytaszx.semantics.bounded_width import Outside, OverLimit
+
+    try:
+        pair = ow.line(start, goal)
+        held = ow.holds(pair)
+    except (Outside, OverLimit) as exc:
+        raise KernelError(f"open width: {exc}") from exc
+    if not held:
+        raise KernelError("open width: the sides differ as operators")
+    data: dict[str, object] = {"index": pair.index, "dim": pair.dim, "small": pair.small}
+    data["steps"] = pair.above.steps
+    return Theorem(_TOKEN, start, goal, Inference("open_width", data=data))
 
 
 def _parameter_checked(start: Diagram, goal: Diagram, name: str, value: object) -> sp.Expr:
@@ -3500,6 +3521,8 @@ def _lean(
         raise KernelError(f"lean takes a Theorem, got {type(theorem).__name__}")
     if theorem.domain:
         return _lean_restricted(theorem, name, describe, semantic)
+    if "open_width" in theorem.leaves():
+        raise KernelError("no Lean export of a family of bounded width at a symbolic dimension")
     if "bounded_width" in theorem.leaves():
         try:
             return lean_bounded.export_bounded(theorem.lhs, theorem.rhs, name)

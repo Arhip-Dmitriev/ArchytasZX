@@ -137,7 +137,11 @@ CASES = {
     "two counts": (two_counts(), None, ("covers one count", "for every m")),
     "symbolic d": (spider("1/8", "d"), None, ("every d,", "for example d = 2, the pair is")),
     "symbolic d from 5": (spider("1/8", "d"), "d >= 5", ("for example d = 5",)),
-    "symbolic d and n": (copies("1/8", "d"), None, ("every d and n,", "method for every n")),
+    "symbolic d and n": (
+        copies("1/8", "d"),
+        None,
+        ("count n at every dimension d", "method for every n"),
+    ),
     "fixed size": (spider("1/8"), None, ("one fixed size:",)),
     "fixed size, every s": (spider("s"), None, ("one fixed size, for every value of s:",)),
     "d fixed": (spider("1/8", "d"), "d = 3", ("one fixed size:",)),

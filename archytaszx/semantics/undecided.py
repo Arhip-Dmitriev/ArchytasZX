@@ -56,6 +56,7 @@ SEARCH = (
     "about equality."
 )
 _TRIED = range(66)
+_WIRE_NOTE = re.compile(r"bounded width: one wire of (?:symbolic )?dimension[^:]*: (.*?)(?:; |$)")
 _WIDTH_NOTE = re.compile(r"bounded width: (cuts of .*?)(?:; |$)")
 
 
@@ -249,6 +250,8 @@ def _classified(pair: _Pair, ran: _Ran) -> str:
     if _is_grid(pair.left) or _is_grid(pair.right):
         return f"{GRID} {_advice(pair)}"
     if pair.dims:
+        if len(pair.dims) == len(pair.counts) == 1:
+            return _one_wire(pair, ran)
         over = _and((*pair.dims, *pair.counts))
         text = (
             f"The pair is about every {over}, and for symbolic dimensions the program has no "
@@ -325,6 +328,29 @@ def _finite(pair: _Pair, ran: _Ran) -> str:
             "methods did not settle the pair."
         )
     return f"{text} The program's exact methods did not settle the pair."
+
+
+def _one_wire(pair: _Pair, ran: _Ran) -> str:
+    from archytaszx.semantics import open_width as ow
+    from archytaszx.semantics.bounded_width import Outside, OverLimit
+
+    (dim,), (count,) = pair.dims, pair.counts
+    text = f"The pair is a family over the count {count} at every dimension {dim}"
+    try:
+        ow.line(pair.left, pair.right)
+    except Outside as exc:
+        return (
+            f"{text}, and for symbolic dimensions the program has a method only for one wire of "
+            f"dimension {dim} through Fourier boxes and spiders with phases at named labels: "
+            f"{exc}. {_advice(pair)}"
+        )
+    except OverLimit as exc:
+        return f"{text} on one wire; a limit stopped the program's method: {exc}. {_advice(pair)}"
+    text = f"{text} on one wire, and the program has a method for this class"
+    note = _WIRE_NOTE.search(ran.text)
+    if note is None:
+        return f"{text}{'.' if ran.search else '; it did not run in this comparison.'}"
+    return f"{text}, which did not settle it: {note[1]}. {_advice(pair)}"
 
 
 def _one_count(pair: _Pair, ran: _Ran) -> str:

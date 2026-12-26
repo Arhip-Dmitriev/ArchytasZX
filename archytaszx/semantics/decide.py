@@ -4526,18 +4526,18 @@ class _Unbounded(str):
 
 @_trace.traced("decide.bounded_width")
 def _decide_bounded_width(
-    left: Diagram, right: Diagram
+    left: Diagram, right: Diagram, at: Mapping[str, CheckAssignmentValue] = MappingProxyType({})
 ) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | _Unbounded:
     """EQUAL or UNEQUAL for a pair over one count at fixed dimensions whose copies are linked
     with bounded width (:mod:`~archytaszx.semantics.bounded_width`): an invariant span with its
     kernel theorem, or the least count that differs with an entry computed again on the diagrams
-    there; else why not."""
+    there, its point joined with ``at``; else why not."""
     from archytaszx.semantics import bounded_width as bw
     from archytaszx.semantics import kernel
 
     fam = bw.family(left, right)
     if isinstance(fam, bw.Outside):
-        return _Unbounded(str(fam), "outside")
+        return _decide_open_width(left, right) or _Unbounded(str(fam), "outside")
     size = f"cuts of dimension {fam.left.width} and {fam.right.width}"
     size += f", copies of period {fam.p}" if fam.p > 1 else ""
     try:
@@ -4566,6 +4566,7 @@ def _decide_bounded_width(
         return _Unbounded(f"{size}: the entry found does not differ", "recheck_failed")
     one, two = (e.to_complex() for e in entries)
     texts = (str(entries[0]), str(entries[1])) if one == two else ("", "")
+    point = MappingProxyType({**at, **point})
     witness = EntryWitness(point, found.index, one, two, *texts)
     before = f", equal at every smaller {fam.index}" if found.count else ""
     reason = (
@@ -4579,6 +4580,54 @@ def _decide_bounded_width(
         "witness": witness,
     }
     return EqualityVerdict.UNEQUAL, DecisionMethod.SYMBOLIC_WITNESS, reason, evidence
+
+
+@_trace.traced("decide.open_width")
+def _decide_open_width(
+    left: Diagram, right: Diagram
+) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | _Unbounded | None:
+    """EQUAL or UNEQUAL for a pair over one count on one wire of a symbolic dimension
+    (:mod:`~archytaszx.semantics.open_width`): its kernel theorem, or the least dimension tried
+    that differs, settled there by :func:`_decide_bounded_width`; else why not, None for a pair of
+    another shape."""
+    from archytaszx.semantics import kernel
+    from archytaszx.semantics import open_width as ow
+    from archytaszx.semantics.bounded_width import Outside, OverLimit
+    from archytaszx.semantics.restrict import parse_restriction, subst_pair, validate
+
+    try:
+        pair = ow.line(left, right)
+        least = ow.least_dimension(pair, 0)
+        if least is None and ow.first_difference(pair.above) is None:
+            theorem = kernel.open_width(left, right)
+            small = f", and as matrices at {pair.dim} = " if pair.small else ""
+            small += ", ".join(map(str, pair.small))
+            reason = (
+                f"open width: on one wire of dimension {pair.dim} the sides agree at the first "
+                f"{pair.above.steps} values of {pair.index} as combinations of as many operators "
+                f"at every {pair.dim} >= {pair.open_from}{small}; kernel proof built"
+            )
+            evidence: dict[str, object] = {"induction_proof": theorem}
+            return EqualityVerdict.EQUAL, DecisionMethod.INDUCTION, reason, evidence
+        least = ow.least_dimension(pair) if least is None else least
+    except Outside:
+        return None
+    except OverLimit as exc:
+        return _Unbounded(f"one wire of symbolic dimension: {exc}", "over_limit")
+    except kernel.KernelError as exc:
+        return _Unbounded(f"one wire of symbolic dimension: {exc}", "error")
+    size = f"one wire of dimension {pair.dim}"
+    if least is None:
+        return _Unbounded(f"{size}: the sides differ only as symbolic operators", "undecided")
+    if not _admissible({pair.dim: least}, _symbol_table(left, right)):
+        return _Unbounded(f"{size}: they differ at {pair.dim} = {least} only", "not_allowed")
+    clause = validate(parse_restriction({pair.dim: f"= {least}"}), left, right)
+    settled = _decide_bounded_width(*subst_pair(left, right, clause), {pair.dim: least})
+    if isinstance(settled, _Unbounded) or settled[0] is not EqualityVerdict.UNEQUAL:
+        said = settled if isinstance(settled, _Unbounded) else "found equal"
+        return _Unbounded(f"{size}: not confirmed at {pair.dim} = {least}: {said}", "undecided")
+    verdict, method, reason, evidence = settled
+    return verdict, method, f"at {pair.dim} = {least}: {reason}", evidence
 
 
 def _admissible_point(
