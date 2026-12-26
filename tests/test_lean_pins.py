@@ -141,3 +141,38 @@ def test_lean_checks_a_round_and_refuses_a_missing_variable(tmp_path: object) ->
     assert wrong != table
     ok, _ = L.check(f"{head}def half0L : RenT := {wrong}\n{rest}", f"{tmp_path}/wrong.lean")
     assert not ok
+
+
+_PINNED = """import ArchytasZX.PathSumPinBlocks
+
+namespace ArchytasZX.PSem
+
+def T : RenT := .node (.node .leaf 3 1 1 .leaf) 4 {root} {rank} .leaf
+
+def s : Data := ⟨[{path}], [], [[[3], [1]], [[4], [3]], [[0], [1]]], []⟩
+
+pins_chain T s 2
+
+theorem pinned : PinsB T s := T_ok
+
+end ArchytasZX.PSem
+"""
+
+
+@needs_lean
+@pytest.mark.parametrize(
+    ("root", "rank", "path", "accepted"),
+    [
+        (1, 2, "1, 3, 4", True),
+        (2, 2, "1, 3, 4", False),
+        (1, 1, "1, 3, 4", False),
+        (1, 2, "1, 3, 5", False),
+        (1, 2, "3, 4, 4", False),
+    ],
+)
+def test_lean_refuses_a_wrong_table_in_blocks(
+    root: int, rank: int, path: str, accepted: bool, tmp_path: object
+) -> None:
+    source = _PINNED.format(root=root, rank=rank, path=path)
+    ok, output = L.check(source, f"{tmp_path}/blocks.lean")
+    assert ok == accepted, output
