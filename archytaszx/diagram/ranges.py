@@ -122,6 +122,15 @@ def var(name: str) -> Lin:
     return Lin(0, ((name, 1),))
 
 
+MARK = "\u00b7"
+"""In every name the engine makes; the grammar has no name with it."""
+
+
+def hidden(stem: str, k: int) -> str:
+    """The ``k``-th made name of a kind, unlike any name of a program."""
+    return f"{stem}{MARK}{k}"
+
+
 StepKind: TypeAlias = Literal["put", "first", "last", "init", "tail", "rev"]
 
 
@@ -366,6 +375,25 @@ def names_of(item: Term | Cond) -> frozenset[str]:
     return frozenset(out)
 
 
+def words_of(item: Term | Cond) -> frozenset[Word]:
+    """Every word ``item`` reads, those inside its steps too, without steps."""
+    inside: list[Term | Cond] = []
+    own = set[Word]()
+    if isinstance(item, Cond):
+        inside = [*item.parts, item.term]
+    elif isinstance(item, Word):
+        inside = [item.size, item.base, *(t for s in item.steps for t in (s.digit, s.at))]
+        if item.name:
+            own.add(Word(item.name, item.size, item.base))
+    else:
+        for atom, _ in item.coeffs:
+            if isinstance(atom, Read):
+                inside += [atom.word, atom.at]
+            elif not isinstance(atom, str):
+                inside.append(atom.of)
+    return frozenset(own).union(*map(words_of, inside))
+
+
 # -- values at numbers -------------------------------------------------------------------------
 
 Point: TypeAlias = Mapping[str, "int | tuple[int, ...]"]
@@ -503,7 +531,7 @@ class _Search:
         self.left = STEP_LIMIT.get()
         self.side: list[Cond] = []
         self.known: dict[Atom, Lin] = {}
-        self.bases: dict[str, list[tuple[Lin, Lin]]] = {}
+        self.bases: dict[str, list[tuple[Lin, Lin, Lin]]] = {}
 
     def spend(self, steps: int) -> None:
         """Count ``steps`` against the limit."""
@@ -557,14 +585,17 @@ class _Search:
         return digit
 
     def base_read(self, word: Word, at: Lin, digit: Lin) -> None:
-        """The digit's range, and its equality with reads of the word at equal positions."""
-        inside = both(at_most(num(0), at), below(at, self.plain(word.size)))
+        """The digit's range, and its equality with reads of the word, of the same size, at equal
+        positions."""
+        size = self.plain(word.size)
+        inside = both(at_most(num(0), at), below(at, size))
         ranged = both(at_most(num(0), digit), below(digit, self.plain(word.base)))
         self.side += [either(negated(inside), ranged), either(inside, equal(digit, num(0)))]
         reads = self.bases.setdefault(word.name, [])
-        for other, seen in reads:
-            self.side.append(either(below(at, other), below(other, at), equal(digit, seen)))
-        reads.append((at, digit))
+        for other, long, seen in reads:
+            apart = (below(at, other), below(other, at), below(size, long), below(long, size))
+            self.side.append(either(*apart[: 2 if size == long else 4], equal(digit, seen)))
+        reads.append((at, size, digit))
 
     def flat(self, cond: Cond) -> Cond:
         if cond.kind in ("and", "or"):

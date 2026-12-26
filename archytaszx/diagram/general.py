@@ -52,6 +52,7 @@ from archytaszx.diagram.links import (
 )
 from archytaszx.diagram.ranges import (
     FALSE,
+    MARK,
     TRUE,
     Cond,
     Lin,
@@ -64,6 +65,7 @@ from archytaszx.diagram.ranges import (
     below,
     both,
     conjuncts,
+    hidden,
     names_of,
     num,
     satisfiable,
@@ -244,7 +246,16 @@ class Family:
     def normal(self) -> Family:
         """The family with its indices, and those of its wires, named by position."""
         taken = {*self.counts, *self.dims, *(n for n, _ in self.readings)}
-        names = (n for k in itertools.count() if (n := f"index_{k}") not in taken)
+        taken = taken.union(*map(names_of, self.stated))
+        for _, node in self.nodes:
+            taken |= set() if node.phase is None else node.phase.free_symbols
+        for box in self.boxes:
+            taken |= set() if box.copy_scalar is None else box.copy_scalar.free_symbols
+
+        def fresh(stem: str) -> Iterator[str]:
+            return (n for k in itertools.count() if (n := hidden(stem, k)) not in taken)
+
+        names = fresh("index")
         found: list[dict[str, Term]] = []
         boxes: list[Box] = []
         for box in self.boxes:
@@ -255,7 +266,7 @@ class Family:
         wires = []
         for w in self.wires:
             values = {}
-            rng = _range_named(w.range, values, (f"wire_{k}" for k in itertools.count()))
+            rng = _range_named(w.range, values, fresh("wire"))
             ends = tuple((p, tuple(subst_term(t, values) for t in terms)) for p, terms in w.ends)
             wires.append(Wires(w.kind, rng, ends, w.text))
         every = {n: t for values in found for n, t in values.items()}
@@ -649,7 +660,7 @@ def node_read(node: Node, values: Values) -> Node:
         return node
     held = Diagram()
     held.add_node(node.generator_type, *_dims(node), node.phase)
-    apart = {n: f"{n}_apart" for n in images}
+    apart = {n: n + MARK for n in images}
     steps = [(n, Mult.symbol(new).to_sympy()) for n, new in apart.items()]
     steps += [(apart[n], expr) for n, expr in images.items()]
     for name, expr in steps:
@@ -667,11 +678,9 @@ def _scalar_read(scalar: Scalar | None, values: Values) -> Scalar | None:
     if scalar is None:
         return None
     images = _expressions(scalar.free_symbols, values)
-    apart: dict[str | Scalar, Any] = {
-        n: Scalar(Mult.symbol(f"{n}_apart").to_sympy()) for n in images
-    }
+    apart: dict[str | Scalar, Any] = {n: Scalar(Mult.symbol(n + MARK).to_sympy()) for n in images}
     scalar = scalar.substitute(apart) if apart else scalar
-    back: dict[str | Scalar, Any] = {f"{n}_apart": Scalar(e) for n, e in images.items()}
+    back: dict[str | Scalar, Any] = {n + MARK: Scalar(e) for n, e in images.items()}
     return scalar.substitute(back) if back else scalar
 
 

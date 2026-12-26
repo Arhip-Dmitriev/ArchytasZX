@@ -58,6 +58,7 @@ from archytaszx.diagram.ranges import (
     conjuncts,
     either,
     equal,
+    hidden,
     names_of,
     negated,
     num,
@@ -67,6 +68,7 @@ from archytaszx.diagram.ranges import (
     subst_cond,
     subst_term,
     var,
+    words_of,
 )
 
 Key: TypeAlias = Hashable
@@ -372,7 +374,11 @@ def _with_values(
             if isinstance(now, Lin) and all(isinstance(a, str) for a, _ in now.coeffs):
                 out[name] = now
             elif now != readings[name]:
-                same = [n for n, r in readings.items() if r == now and n.startswith("reading_")]
+                same = [
+                    n
+                    for n, r in readings.items()
+                    if r == now and n.startswith(hidden("reading", 0)[:-1])
+                ]
                 new = same[0] if same else next(fresh)
                 readings[new] = now
                 out[name] = var(new)
@@ -430,6 +436,13 @@ def _with_values(
     return replace(d, pieces=pieces, wires=wires, readings=kept_readings, scalar=scalar)
 
 
+def reading_parts(reading: Reading) -> tuple[Term, ...]:
+    """The terms of a reading."""
+    if isinstance(reading, Lin):
+        return (reading,)
+    return (reading.word, reading.low, reading.high)
+
+
 def _reading(reading: Reading, values: Values) -> Reading:
     return subst(reading, values) if isinstance(reading, Lin) else reading.given(values)
 
@@ -440,7 +453,7 @@ def _fresh(d: _Draft, stem: str) -> Iterator[str]:
         taken |= set(b.range.names) | names_of(b.range.guard)
     for w in d.wires:
         taken |= set(w.range.names)
-    return (n for k in itertools.count() if (n := f"{stem}_{k}") not in taken)
+    return (n for k in itertools.count() if (n := hidden(stem, k)) not in taken)
 
 
 # -- removal -------------------------------------------------------------------------------------
@@ -504,12 +517,31 @@ class _Remover:
         self.count, self.step, self.least = count, step, least
         self.up: dict[str, Term] = {count: var(count) + step}
         self.assumed = assumed_at_step(f, count, step, least)
+        self._check_words()
         self.big = [box.range.given(self.up) for box in f.boxes]
         self.blocks = [(i, w) for w in f.wires if w.kind != "link" for i in range(len(w.ends))]
         self.legs = dict(f.legs)
         self.maps = embedding.maps
         self.slots = dict(embedding.slots)
         self._check_maps()
+
+    def _check_words(self) -> None:
+        """The size and base of every fixed word the same at both counts."""
+        f = self.f
+        inner = frozenset(f.indices)
+        found: list[tuple[Term | Cond, frozenset[str]]] = [(c, frozenset()) for c in f.stated]
+        found += [(b.range.guard, inner) for b in f.boxes]
+        for w in f.wires:
+            own = inner.union(w.range.names)
+            found += [(w.range.guard, own), *((t, own) for _, terms in w.ends for t in terms)]
+        for _, reading in f.readings:
+            found += [(part, inner) for part in reading_parts(reading)]
+        for item, bound in found:
+            for word in words_of(item):
+                if word.name not in bound and self.count in names_of(word.size) | names_of(
+                    word.base
+                ):
+                    raise MoveError(f"the fixed word {word.name} changes with {self.count}")
 
     def _check_maps(self) -> None:
         """Images inside the range, no two copies on one image, legs over the image of their
@@ -835,10 +867,25 @@ def aligned(left: Diagram, right: Diagram) -> GeneralDiagram:
         raise MoveError(f"{len(items)} against {len(mine)} boundary items")
     out: list[Wires[Key]] = [w for w in b.wires if w.kind == "link"]
     for x, y in zip(items, mine, strict=True):
-        out.append(_renamed_to(x, y, a.assumed))
+        new = _renamed_to(x, y, a.assumed)
+        if _slot_dim(a, x) != _slot_dim(b, new):
+            raise MoveError(f"{x.text!r} and {y.text!r} have different dimensions")
+        out.append(new)
     b.wires = out
     b.stated = a.stated
     return b.finish(False)
+
+
+def _slot_dim(d: _Draft, w: Wires[Key]) -> str:
+    """The dimension at the end of a boundary item, over the indices of the item."""
+    port, terms = w.ends[0]
+    assert isinstance(port, PortRef)
+    piece = d.pieces[int(port.node_id)]
+    own = next(p.box for p in piece.ports if p.key == port)
+    box = piece.home if own is None else own
+    names = () if box is None else d.boxes[box].range.names
+    node = node_read(piece.node, dict(zip(names, terms, strict=True)))
+    return repr(node.legs(port.direction)[port.index].dim)
 
 
 def _renamed_to(x: Wires[Key], y: Wires[Key], assumed: Cond) -> Wires[Key]:

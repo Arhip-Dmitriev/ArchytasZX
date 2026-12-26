@@ -33,6 +33,7 @@ from archytaszx.diagram.family_moves import (
     _Port,
     _with_values,
     _without,
+    reading_parts,
 )
 from archytaszx.diagram.general import (
     Box,
@@ -46,6 +47,7 @@ from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
 from archytaszx.diagram.ranges import (
+    MARK,
     TRUE,
     Cond,
     Lin,
@@ -56,6 +58,7 @@ from archytaszx.diagram.ranges import (
     both,
     conjuncts,
     equal,
+    hidden,
     names_of,
     negated,
     num,
@@ -182,6 +185,8 @@ def names_in(diagram: Diagram) -> frozenset[str]:
     """Every name the family, its phases or its scalars use."""
     f = _family(diagram)
     out = {*f.counts, *f.dims, *f.indices, *diagram.scalar.free_symbols}
+    for name, reading in f.readings:
+        out = out.union({name}, *map(names_of, reading_parts(reading)))
     for cond in (*f.stated, *(w.range.guard for w in f.wires), *(b.range.guard for b in f.boxes)):
         out |= names_of(cond)
     for w in f.wires:
@@ -190,6 +195,7 @@ def names_in(diagram: Diagram) -> frozenset[str]:
             out = out.union(*map(names_of, terms))
     for _, node in f.nodes:
         out |= set() if node.phase is None else node.phase.free_symbols
+        out = out.union(*(leg.dim.free_symbols for leg in (*node.inputs, *node.outputs)))
     for b in f.boxes:
         out |= set() if b.copy_scalar is None else b.copy_scalar.free_symbols
     return frozenset(out)
@@ -204,7 +210,10 @@ def one_copy(
     d = _draft(diagram)
     f = _family(diagram)
     assumed = d.assumed
-    if len(names) != len(index.vars) or set(names) & names_in(diagram):
+    if len(names) != len(index.vars) or len(set(names)) != len(names):
+        raise MoveError("one name for each index of a copy is needed")
+    made = hidden("copy", 0)[:-1]
+    if set(names) & names_in(diagram) or any(MARK in n and not n.startswith(made) for n in names):
         raise MoveError("the names of the copy are not fresh")
     tuple_: list[Term] = []
     values: dict[str, Term] = {}
@@ -300,6 +309,8 @@ def one_copy(
     d.scalar = Scalar.one()
     d.counts += tuple(n for n, v in zip(names, index.vars, strict=True) if isinstance(v, Lin))
     inside = subst_cond(index.at(tuple_), {})
+    if any(isinstance(t, Lin) and satisfiable(assumed, inside, below(t, num(0))) for t in tuple_):
+        raise MoveError("an index of the copies can be negative")
     d.stated += conjuncts(inside)
     d.stated = tuple(c for c in d.stated if c != TRUE)
     alive = [True] * len(d.boxes)
@@ -310,17 +321,13 @@ def plain_pair(left: Diagram, right: Diagram) -> tuple[Diagram, Diagram]:
     """Both diagrams without families once no index and no condition is left, a digit that a
     phase reads named by what it reads, alike on both sides."""
     known: list[Reading] = []
-    taken = names_in(left) | names_in(right)
 
     def symbol(reading: Reading, assumed: Cond) -> str:
         if isinstance(reading, Lin) and satisfiable(assumed, below(reading, num(0))):
             raise MoveError("a phase reads a number that can be negative")
         if reading not in known:
             known.append(reading)
-        stem = "digits"
-        while any(n.startswith(stem) for n in taken):
-            stem += "'"
-        return f"{stem}{known.index(reading)}"
+        return hidden("digits", known.index(reading))
 
     def plain(diagram: Diagram) -> Diagram:
         f = _family(diagram)

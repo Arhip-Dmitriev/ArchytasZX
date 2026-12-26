@@ -95,7 +95,16 @@ from archytaszx.diagram.general import GeneralDiagram, general_issues
 from archytaszx.diagram.generators import MIXED_ONLY
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
 from archytaszx.diagram.links import LinkError, Range
-from archytaszx.diagram.ranges import Cond, RangeError, equal, negated, num, show_cond, var
+from archytaszx.diagram.ranges import (
+    Cond,
+    RangeError,
+    equal,
+    names_of,
+    negated,
+    num,
+    show_cond,
+    var,
+)
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
@@ -928,6 +937,13 @@ def cases(first: Theorem, second: Theorem, a: Diagram, b: Diagram, cond: Cond) -
     with _moving("cases"):
         _valid(a, b)
         family_moves.aligned(a, b)
+        for d in (a, b):
+            f = d.family
+            assert f is not None
+            free = {*f.counts, *f.dims}.union(*map(names_of, f.stated))
+            bound = {*f.indices}.union(*(w.range.names for w in f.wires))
+            if not names_of(cond) <= free - bound:
+                raise KernelError("cases: the condition names no count, dimension or fixed copy")
         one, two = two_cases(a, b, cond)
     _expects("cases", first, *one)
     _expects("cases", second, *two)

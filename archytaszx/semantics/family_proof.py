@@ -45,6 +45,7 @@ from archytaszx.diagram.ranges import (
     RangeError,
     Term,
     Word,
+    hidden,
     names_of,
     negated,
     subst_term,
@@ -161,7 +162,7 @@ class _Search:
             return kernel.parts(first, second, a, b, *split)
         for index, places in _copy_places(a, aligned(a, b)):
             taken = names_in(a) | names_in(b)
-            fresh = [f"copy_{k}" for k in range(len(index.vars) + len(taken))]
+            fresh = [hidden("copy", k) for k in range(len(index.vars) + len(taken))]
             names = tuple([n for n in fresh if n not in taken][: len(index.vars)])
             try:
                 x, y = kernel.copy_pair(a, b, index, places, names)
