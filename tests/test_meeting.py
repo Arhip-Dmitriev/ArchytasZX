@@ -22,9 +22,11 @@ import re
 
 import pytest
 
+from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import Decision, EqualityVerdict, decide_equal
+from archytaszx.semantics.lean_meet import WIRE_NODES
 from archytaszx.semantics.lean_net import check, lean_project
 
 QUBIT = "literal 2"
@@ -209,7 +211,25 @@ def test_the_export_is_over_the_diagrams_without_axioms(name: str) -> None:
     source = _lean({**MEET, **REGROUP}[name])
     assert "\naxiom " not in source and "sorry" not in source
     assert kernel.diagram_level(source)
-    assert ("meet_diagrams" if name in MEET else "regroup_diagrams") in source
+    if name in REGROUP or name == "one_chain":
+        assert ("meet_diagrams" if name in MEET else "regroup_diagrams") in source
+        assert WIRE_NODES not in source
+    else:
+        assert "(FA.famExpand (" in source and "meet_split" in source
+        assert f"\n{WIRE_NODES};\n" in source[: source.index("-/")]
+
+
+def test_the_shell_names_the_nodes_on_the_joins() -> None:
+    session = Session()
+    session.names["l"], session.names["r"] = map(parse_dsl, MEET["fixed"])
+    for line in ("load @l", "decide against @r"):
+        assert run(session, line).ok
+    texts = [b.text for b in run(session, "certificate lean").blocks if isinstance(b, Text)]
+    assert (
+        "lean: tensor-network semantics, every step proved, over the diagrams with " + WIRE_NODES
+        in texts
+    )
+    assert any("not read by Lean" in x and WIRE_NODES in x for x in texts)
 
 
 @pytest.mark.parametrize("name", ["remainder", "blocks_by_copy", "meet_by_copy", "plain"])
@@ -236,17 +256,22 @@ def test_lean_proves_the_export(name: str, tmp_path: object) -> None:
 @pytest.mark.parametrize("name", ["symbolic", "blocks"])
 def test_lean_rejects_an_altered_export(name: str, tmp_path: object) -> None:
     source = _lean({**MEET, **REGROUP}[name])
-    at = source.index("def LA : Diagram")
+    at = source.index("def FA : FamDiagram" if name == "symbolic" else "def LA : Diagram")
     head, tail = source[:at], source[at:]
     phase = re.search(r"⟨\d+, \.Z, 0, ([1-9]), \[0\], \[0\]⟩", tail)
     assert phase is not None
     node = phase[0].replace(f", {phase[1]}, [", ", 0, [")
-    statement = re.search(r" \^ n\) \((?:LB\.expandOpen cB|LA\.expandOpen cA) \(([^)]*)\)", tail)
+    statement = re.search(r" \^ n\) \((?:LB\.expandOpen cB|FA\.famExpand) \(([^)]*)\)", tail)
     assert statement is not None
     more = statement[0].replace(statement[1], f"{statement[1]} + 1")
-    for i, bad in enumerate(
-        [head + tail.replace(phase[0], node), head + tail.replace(statement[0], more, 1)]
-    ):
-        assert bad != source
-        ok, _ = check(bad, f"{tmp_path}/{name}_{i}.lean")
+    altered = [tail.replace(phase[0], node), tail.replace(statement[0], more, 1)]
+    if name == "symbolic":
+        link = re.search(r"links := \[⟨(⟨[^⟩]*⟩), (⟨[^⟩]*⟩), (⟨[^⟩]*⟩), (⟨[^⟩]*⟩)⟩", tail)
+        assert link is not None
+        turned = f"links := [⟨{link[2]}, {link[1]}, {link[4]}, {link[3]}⟩"
+        altered.append(tail.replace(link[0], turned, 1))
+        altered.append(tail.replace("DA.split cA [", "DA.split cA [0, ").replace("WA [", "WA [0, "))
+    for i, bad in enumerate(altered):
+        assert bad != tail
+        ok, _ = check(head + bad, f"{tmp_path}/{name}_{i}.lean")
         assert not ok

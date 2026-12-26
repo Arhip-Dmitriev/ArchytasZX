@@ -449,6 +449,23 @@ theorem DEqual_symm {E : Env} {s t : ℂ} {A B : Diagram} (h : DEqual E s A t B)
   rw [h.1]
   exact hσ i (hl ▸ hi)
 
+/-- The network of `meet_diagrams` at `k * p + r` copies. -/
+theorem meet_chFam {D : Diagram} {c : DChain} {W : ℕ} (p r : ℕ) {E : Env}
+    (hD : ∀ x y, labDim E x = labDim E y)
+    (hf : famOK W (chU c W) (D.chTl c W) (D.chCp c W) (D.chHdN c W)
+      (List.range D.bnd.length) = true) {ra rb a b : ℂ} {G : Net}
+    (st : Equal E ra (blkNet W (chU c W) (D.chCp c W) (D.chHdN c W) p) rb
+      (headNet (chU c W) (D.chHdN c W)))
+    (b0 : Equal E a (D.chFam c W r) b G) (k : ℕ) :
+    Equal E (a * ra ^ k) (D.chFam c W (k * p + r)) (b * rb ^ k) G := by
+  induction k with
+  | zero => simpa using b0
+  | succ k ih =>
+    have hst : Equal E ra (D.chFam c W ((k + 1) * p + r)) rb (D.chFam c W (k * p + r)) := by
+      rw [show (k + 1) * p + r = k * p + r + p by ring]
+      exact fam_stepRS E hD hf p ra rb st (k * p + r)
+    exact (hst.mul_trans ih).congr_scalar (by ring) (by ring)
+
 /-- A chain box whose head takes back a block of `p` copies, and that equals the box-free `G` at
 `r` copies, equals `G` at `k * p + r` copies for every `k`, the scalars growing by `ra` and `rb`
 per block. -/
@@ -464,15 +481,7 @@ theorem meet_diagrams {D G : Diagram} {c : DChain} {W : ℕ} (p r : ℕ) (h : Ch
     (b0 : Equal E a (D.chFam c W r) b (G.toNet o)) (k : ℕ) :
     DEqual E (a * ra ^ k) ((D.expandChain c (k * p + r)).dropEnds es) (b * rb ^ k) G := by
   have hD : ∀ x y, labDim E x = labDim E y := fun x y => by rw [hE x 0, hE y 0]
-  have hk : ∀ k, Equal E (a * ra ^ k) (D.chFam c W (k * p + r)) (b * rb ^ k) (G.toNet o) := by
-    intro k
-    induction k with
-    | zero => simpa using b0
-    | succ k ih =>
-      have hst : Equal E ra (D.chFam c W ((k + 1) * p + r)) rb (D.chFam c W (k * p + r)) := by
-        rw [show (k + 1) * p + r = k * p + r + p by ring]
-        exact fam_stepRS E hD hf p ra rb st (k * p + r)
-      exact (hst.mul_trans ih).congr_scalar (by ring) (by ring)
+  have hk := meet_chFam p r hD hf st b0
   obtain ⟨pA, lA, nA⟩ := dropEnds_toNet h hs E (fun x => hE x 0) hφ (k * p + r) o ho
   have e := (expand_chFam h E hD o ho (k * p + r)).mul_trans (hk k)
   have e' := (nA.symm.mul_trans e).congr_scalar (by ring : _ = a * ra ^ k)

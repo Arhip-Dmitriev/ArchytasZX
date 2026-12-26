@@ -29,6 +29,7 @@ from dataclasses import dataclass
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.semantics.lean_meet import WIRE_NODES
 from archytaszx.semantics.lean_net import _KINDS, parameter_name
 from archytaszx.semantics.lean_read import unread
 
@@ -191,6 +192,8 @@ def _ending(source: str, values: Mapping[str, int]) -> _Ending:
     at, name = max((source.rfind(f"\ntheorem {n} "), n) for n in _ENDINGS)
     if at < 0 and "import ArchytasZX.BoundedWidth" in source:
         raise TextUnread("the theorem is over templates and their copies, at every count")
+    if at < 0 and "\ndef FA : FamDiagram" in source:
+        raise TextUnread(f"the theorem is over the boxed diagram at every count, with {WIRE_NODES}")
     if at < 0:
         raise TextUnread("the export does not end in a theorem over the diagrams")
     stated, proof = _at_values(

@@ -175,6 +175,7 @@ from archytaszx.semantics.interop import (
 )
 from archytaszx.semantics.lean_fraction import unproved_scalars
 from archytaszx.semantics.lean_imports import named_imports
+from archytaszx.semantics.lean_meet import WIRE_NODES
 from archytaszx.semantics.lean_net import (
     has_conditions,
     has_network,
@@ -2311,6 +2312,8 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
             note = "every step proved"
             if "scalars are not compared" in _head(source):
                 note += ", the diagrams' scalars not compared"
+            if WIRE_NODES in _head(source):
+                note += f", over the diagrams with {WIRE_NODES}"
             blocks.append(Text(f"lean: tensor-network semantics, {note}"))
         if not kernel.diagram_level(source):
             blocks.append(Text(kernel.ENCODING_ONLY_LINE))

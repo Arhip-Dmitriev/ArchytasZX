@@ -13,10 +13,10 @@
 
 """Lean output for chains that cancel where they meet, and for chains regrouped
 (ArchytasZX/ChainMeet.lean). export_meeting writes each side holding chain boxes as one Lean
-``Diagram`` with a ``DChain``; two chain boxes of one side become one box whose copy ``j`` holds
-copy ``j`` of the first and the ``j``-th copy of the second from the end where they meet, a
-phaseless Z(1 -> 1) on each wire between them. Against a side without boxes the block of copies
-of one step and the head, and the sides at the fewest copies, are proved by the verified
+``Diagram`` with a ``DChain``; several chain boxes of one side as a ``FamDiagram``, a phaseless
+Z(1 -> 1) on each join and open end, proved equal to one box whose copy ``j`` holds a copy of each,
+counted from where they meet (ArchytasZX/ChainSplit.lean). Against a side without boxes the block
+of copies of one step and the head, and the sides at the fewest copies, are proved by the verified
 normaliser (lean_sym.export_symbolic) and closed by ``meet_diagrams``; two single chain boxes of
 ``p n`` and ``q n`` copies are closed by ``regroup_diagrams`` from the equation of ``p`` copies
 with ``q``. The phases of the pieces are read in one table (``Equal.reph``)."""
@@ -54,6 +54,9 @@ from archytaszx.semantics.lean_chainfam import (
     _sh_net,
 )
 
+WIRE_NODES = "a phaseless Z(1 -> 1) node on each join of two chains and on each open chain end"
+"""What the diagram of several chain boxes has beside the engine's, as the header states it."""
+
 MAX_CHAINS = 3
 """The most chain boxes of one side joined into one box."""
 
@@ -75,12 +78,15 @@ class _PNet:
 
 @dataclass
 class _Side:
-    """One side as one chain box, its node phases, its count ``p n + r`` and its scalar."""
+    """One side as one chain box, its node phases, its count ``p n + r``, the nodes of each of its
+    boxes and those of the boxes whose copies count from the other end."""
 
     side: _ChainSide
     phases: dict[int, PhaseVector]
     p: int
     r: int
+    boxes: list[list[int]]
+    flipped: list[int]
 
 
 @dataclass
@@ -206,7 +212,9 @@ def _sides(d: Diagram, index: sp.Symbol) -> Iterator[_Side]:
         ]
         side = replace(base, links=links)
         if len(boxes) == 1 or not ends & _ChainLabels(side, 1).hd:
-            yield _Side(side, phases, p, r)
+            own = [sorted(int(x) for x in box.node_scope) for box in boxes]
+            flipped = [x for xs, turn in zip(own, turned, strict=True) if turn for x in xs]
+            yield _Side(side, phases, p, r, own, sorted(flipped))
 
 
 class _Parts:
@@ -619,6 +627,54 @@ def _side_lines(tag: str, s: _Side, w: int, pieces: _Pieces, what: str) -> list[
     ]
 
 
+def _split_lines(s: _Side, w: int, pieces: _Pieces) -> list[str]:
+    """The Lean definitions and checks of a side with several chain boxes."""
+    c = s.side
+    full, chain = _lean_diagram(s, pieces, True)
+    ports = {q for ab in c.links for q in ab}
+    ends = {q: b if a == q else a for a, b in c.wires for q in (a, b) if q in ports}
+    bare = replace(c, wires=[x for x in c.wires if not ports & set(x)])
+    base, _ = _lean_diagram(replace(s, side=bare), pieces, True)
+    boxes = ", ".join(f"⟨{i}, 0, none, {_lnat(xs)}, []⟩" for i, xs in enumerate(s.boxes))
+    one = f"boxes := [⟨0, 0, none, {_lnat(c.box)}, []⟩]"
+    links = ",\n      ".join(
+        "⟨"
+        + ", ".join(
+            map(_lp, (b, a, ends[b], ends[a]) if a[0] in s.flipped else (a, b, ends[a], ends[b]))
+        )
+        + "⟩"
+        for a, b in c.links
+    )
+    nets = "(DA.chTl cA WA) (DA.chCp cA WA) (DA.chHdN cA WA)"
+    return [
+        "/-- The side with its chain boxes: a link `⟨l1, l2, e1, e2⟩` wires `l1` of each copy to",
+        "`l2` of the next, `l1` of the last to `e1` and `e2` to `l2` of the first. -/",
+        "def FA : FamDiagram where",
+        "  base :=\n  " + base.replace(one, f"boxes := [{boxes}]").replace("\n", "\n  "),
+        f"  links := [{links}]",
+        "",
+        "/-- The chain boxes of `FA` as one box. -/",
+        f"def DA : Diagram :=\n  {full}",
+        "",
+        "/-- The links of `DA`. -/",
+        f"def cA : DChain := {chain}",
+        "",
+        f"def WA : ℕ := {w}",
+        "",
+        f"theorem splitA : DA.split cA {_lnat(s.flipped)} FA.base.boxes = FA :=",
+        "  split_eq (by decide +kernel) (by decide +kernel)",
+        "",
+        f"theorem okA : ChainFamOK DA cA WA :=\n  {_CHAIN_OK}",
+        "",
+        f"theorem okS : ChainSplitOK DA cA WA {_lnat(s.flipped)} FA.base.boxes :=",
+        f"  ⟨okA, {', '.join(['by decide +kernel'] * 6)}⟩",
+        "",
+        f"theorem fA : famOK WA (chU cA WA) {nets}",
+        "    (List.range DA.bnd.length) = true := by decide +kernel",
+        "",
+    ]
+
+
 def _power(k: str, p: int, r: int) -> str:
     """Lean's copy count at ``k`` steps."""
     return f"({k} * {p} + {r})"
@@ -641,13 +697,22 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
     step = pieces.add("PS", probe.block(s.p), ra, probe.head(), rb)
     base = pieces.add("PB", probe.family(s.r), a0, net, b0)
     notes = [
-        "`LA` is the side with chain boxes as one chain box `cA`; `main` gives its expansion at",
-        "the copy count equal to `G` at every index. `PS` proves the block of copies of one step",
-        "against the head equal to the head, `PB` the two sides at the fewest copies, both by the",
-        "normaliser; `meet_diagrams` closes the induction. When the side has several chain boxes,",
-        "a copy of `cA` holds one copy of each, counted from the end where they meet, and each",
-        "wire between two boxes carries a phaseless Z(1 -> 1).",
+        "`LA` is the side with its chain box `cA`; `main` gives its expansion at the copy count",
+        "equal to `G` at every index. `PS` proves the block of copies of one step against the head",
+        "equal to the head, `PB` the two sides at the fewest copies, both by the normaliser;",
+        "`meet_diagrams` closes the induction.",
     ]
+    several = len(s.boxes) > 1
+    if several:
+        notes = [
+            "`FA` is the side with its chain boxes, as written but for",
+            f"{WIRE_NODES};",
+            "`main` gives its expansion at the copy count equal to `G` at every index.",
+            "`DA` is `FA` with the boxes as one box `cA`, whose copies hold one copy of each,",
+            "counted from the end where they meet; `meet_split` proves the two equal at every",
+            "count (`split_chFam`). `PS` proves the block of copies of one step against the head",
+            "equal to the head, `PB` the two sides at the fewest copies, both by the normaliser.",
+        ]
     lines, bind, env, _ = _head("Chains that cancel where they meet", notes, pieces)
     rows = ", ".join(
         f"⟨{x}, .{k}, 0, {pieces.phase(q)}, {_lnat([0] * no)}, {_lnat([0] * ni)}⟩"
@@ -662,7 +727,9 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
     )
     fam = (f"DA.chFam cA WA {s.r}", f"G.toNet {probe.m}")
     hyp = " ".join(m[1] for m in _BINDER.finditer(bind))
-    left = f"({base.left} * ({step.left}) ^ {nv}) (LA.expandOpen cA {_power(nv, s.p, s.r)})"
+    count = _power(nv, s.p, s.r)
+    whole = f"(FA.famExpand {count})" if several else f"(LA.expandOpen cA {count})"
+    left = f"({base.left} * ({step.left}) ^ {nv}) {whole}"
     right = f"({base.right} * ({step.right}) ^ {nv}) G"
     ends = (right, left) if turned else (left, right)
     proof = (
@@ -672,8 +739,18 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
         f"(fun _ => rfl)\n    (o := {probe.m}) (by decide +kernel) fA (step {hyp})"
         f" (base {hyp}) {nv}"
     )
+    if several:
+        proof = (
+            f"meet_split {s.p} {s.r} okS (by decide +kernel) (by decide +kernel)\n"
+            "    (by unfold portsOK; decide +kernel) (by decide +kernel) (fun _ _ => rfl)\n"
+            f"    (o := {probe.m}) (by decide +kernel) fA (step {hyp}) (base {hyp}) {nv}"
+        )
     lines += [
-        *_side_lines("A", s, probe.w, pieces, "The side with chain boxes, as one chain box."),
+        *(
+            _split_lines(s, probe.w, pieces)
+            if several
+            else _side_lines("A", s, probe.w, pieces, "The side with its chain box.")
+        ),
         "/-- The side without boxes. -/",
         (
             f"def G : Diagram :=\n  {{ nodes := [{rows}],\n    wires := [{_wires(wires)}],\n"
@@ -695,8 +772,7 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
         f"theorem {name}{bind} ({nv} : ℕ) :",
         f"    DEqual {env} {ends[0]}\n      {ends[1]} := by",
         *(["  refine DEqual_symm ?_"] if turned else []),
-        "  unfold expandOpen",
-        "  rw [holdA]",
+        *(["  rw [← splitA]"] if several else ["  unfold expandOpen", "  rw [holdA]"]),
         f"  exact {proof}",
         "",
         "end ArchytasZX.Export",
@@ -743,7 +819,7 @@ def _regroup(a: _Side, b: _Side, index: sp.Symbol, name: str) -> str:
     cell = pieces.add("PC", ga, ra, gb, rb)
     notes = [
         "Each side is one chain box; `main` gives the two expansions equal at every index. `PC`",
-        f"proves {a.p} copies of the left box equal to {b.p} of the right by the normaliser;",
+        f"proves blocks of {a.p} and {b.p} of their copies equal by the normaliser;",
         "`regroup_diagrams` reads both boxes as blocks of these.",
     ]
     lines, bind, env, _ = _head("A chain box regrouped", notes, pieces)

@@ -160,6 +160,7 @@ import ArchytasZX.FamEval
 import ArchytasZX.FamDEqual
 import ArchytasZX.ChainOpen
 import ArchytasZX.ChainMeet
+import ArchytasZX.ChainSplit
 import ArchytasZX.FamFcaEq
 import ArchytasZX.FamFcaSpec
 import ArchytasZX.FamFcaSpecNet
