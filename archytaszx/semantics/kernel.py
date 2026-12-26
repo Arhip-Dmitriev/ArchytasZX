@@ -91,6 +91,7 @@ from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.bangbox import BangBoxDomainError, free_mult_symbols, index_symbols
 from archytaszx.diagram.compare import isomorphic, isomorphism
+from archytaszx.diagram.family_fuse import fuse
 from archytaszx.diagram.family_match import Piece, check_match
 from archytaszx.diagram.general import GeneralDiagram, general_issues
 from archytaszx.diagram.generators import MIXED_ONLY
@@ -179,8 +180,8 @@ class Inference:
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
     bounded_width, open_width, induction, induction_offset, induction_param,
     induction_offset_param, phase_instance, subst, shift, or for general boxes relabel, tidy,
-    removal, cut, parts, copies, join_items, wires, as_family, identities, renamed_copies, cases,
-    no_values, without_boxes and scaled."""
+    removal, cut, parts, copies, join_items, wires, as_family, identities, renamed_copies, fused,
+    cases, no_values, without_boxes, and and scaled."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -1031,6 +1032,34 @@ def renamed_copies(
         check_match(a, b, there, back)
     data: dict[str, object] = {"there": tuple(there), "back": tuple(back)}
     return Theorem(_TOKEN, a, b, Inference("renamed_copies", data=data))
+
+
+def fused_sides(
+    a: Diagram, b: Diagram, links_a: Sequence[tuple[int, int]], links_b: Sequence[tuple[int, int]]
+) -> Pair:
+    """Both sides with the Z spiders at these links and far ends fused, one link after the
+    other (:func:`~archytaszx.diagram.family_fuse.fuse`)."""
+    with _moving("fused"):
+        _valid(a, b)
+        for link, far in links_a:
+            a = fuse(a, link, far)
+        for link, far in links_b:
+            b = fuse(b, link, far)
+        return a, family_moves.aligned(a, b)
+
+
+@_trace.traced("kernel.fused")
+def fused(
+    t: Theorem,
+    a: Diagram,
+    b: Diagram,
+    links_a: Sequence[tuple[int, int]],
+    links_b: Sequence[tuple[int, int]],
+) -> Theorem:
+    """``a = b`` when ``t`` joins the :func:`fused_sides`."""
+    _expects("fused", t, *fused_sides(a, b, links_a, links_b))
+    data: dict[str, object] = {"links": (tuple(links_a), tuple(links_b))}
+    return Theorem(_TOKEN, a, b, Inference("fused", (t,), data=data))
 
 
 def two_cases(a: Diagram, b: Diagram, cond: Cond) -> tuple[Pair, Pair]:
