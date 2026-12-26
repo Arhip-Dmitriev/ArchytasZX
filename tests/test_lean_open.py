@@ -20,9 +20,11 @@ from itertools import pairwise
 
 import pytest
 
+from archytaszx.repl import commands
 from archytaszx.semantics import kernel
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics import open_width as ow
+from archytaszx.semantics.bounded_width import OverLimit
 from archytaszx.semantics.decide import EqualityVerdict, _decide_open_width
 from archytaszx.semantics.lean_open import _ring, export_open
 from archytaszx.semantics.lean_open_read import ReadBackError, read_back
@@ -150,6 +152,17 @@ def test_a_long_check_has_no_export(monkeypatch: pytest.MonkeyPatch) -> None:
         source("a Fourier box moved through a chain")
 
 
+def test_large_matrices_have_no_export(monkeypatch: pytest.MonkeyPatch) -> None:
+    def off(self: ow.Line, d: int) -> ow.Pair:
+        raise OverLimit("off")
+
+    monkeypatch.setattr(ow.Line, "near", off)
+    assert "  r := " in source("two chains that cancel")
+    left, right = (read(x.replace(", 2: ", ", 3: ")) for x in (MET, AROUND))
+    with pytest.raises(L.NetUnsupported, match=r"at d = 5 would need 256000 products in Lean"):
+        export_open(left, right)
+
+
 def test_chains_of_different_counts_have_a_proof_and_no_lean_export() -> None:
     source = """count n
 repeat n as A: u = Z(1 -> 1, literal 2) phase{1: 1/4}
@@ -166,6 +179,9 @@ outputs v.out0"""
     assert isinstance(theorem, kernel.Theorem)
     with pytest.raises(kernel.KernelError, match="no Lean export .* different counts"):
         kernel.lean(theorem)
+    assert "no Lean export" in commands._unexported(theorem)
+    other = kernel.open_width(*(read(x) for x in CASES["scalars"]))
+    assert commands._unexported(other) == ""
 
 
 def read_again(text: str, name: str) -> None:

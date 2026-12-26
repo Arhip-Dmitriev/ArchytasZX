@@ -49,6 +49,8 @@ _ROOTS = {2: 8, 3: 12, 5: 5}
 
 MAX_SIZE = 3000
 """The most integers in the middles of the counts that a check compares."""
+MAX_PRODUCTS = 120_000
+"""The most products of integers in the matrices of a check at one dimension."""
 
 _HEADER = """import ArchytasZX.OpenWidth
 
@@ -245,6 +247,18 @@ def _ring(line: ow.Line, d: int = 0) -> LaurentRing:
     return common_ring([c for c, _parts in terms], splits, order)
 
 
+def _dense(pair: tuple[Diagram, Diagram], line: ow.Line) -> int:
+    """The Fourier matrices in both sides, those of an X spider two, a chain's copies in the first
+    step and beside it counted."""
+    out = 0
+    for diagram, word in zip(pair, line.words, strict=True):
+        for part, names in zip(word.parts, word.names, strict=True):
+            copies = part[1] + part[2] if isinstance(part, tuple) else 1
+            kinds = [diagram.nodes[x].generator_type.name for x in names]
+            out += copies * (kinds.count("F") + 2 * kinds.count("X"))
+    return out
+
+
 def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
     """Lean source proving ``left = right`` at every dimension and count; :class:`NetUnsupported`
     when the pair is outside the Lean model."""
@@ -259,6 +273,12 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
                 raise NetUnsupported(f"the sides differ at {line.dim} = {d}")
             if isinstance(pair.left.p, ow.Matrix):
                 fine[d] = _ring(line, d)
+                work = _dense((left, right), line) * d**3 * fine[d].degree ** 2
+                if work > MAX_PRODUCTS:
+                    raise NetUnsupported(
+                        f"the matrices at {line.dim} = {d} would need {work} products in Lean "
+                        f"(limit {MAX_PRODUCTS})"
+                    )
             rules[d] = _rule(fine.get(d, ring), pair)
     except (bw.Outside, bw.OverLimit, LaurentError) as exc:
         raise NetUnsupported(str(exc)) from exc
