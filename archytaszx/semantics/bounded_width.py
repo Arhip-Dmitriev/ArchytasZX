@@ -1153,8 +1153,21 @@ class Span:
             inverse = vector[pivot].inverse()
             vector = {k: v * inverse for k, v in vector.items()}
             vector[pivot] = self.ring.one
+        else:
+            vector = _primitive(vector)
         self.rows.append((pivot, vector))
         return vector
+
+
+def _primitive(vector: Vector) -> Vector:
+    """``vector`` divided by the rational content of its coefficients."""
+    den = math.lcm(*(v.den for v in vector.values()))
+    parts = (x * (den // v.den) for v in vector.values() for w in v.terms.values() for x in w)
+    factor = Fraction(den, math.gcd(*parts))
+    if factor == 1:
+        return vector
+    unit = next(iter(vector.values())).ring.number(factor)
+    return {k: v * unit for k, v in vector.items()}
 
 
 def _minus(vector: Vector, c: Laurent, row: Vector) -> Vector:
@@ -1264,7 +1277,7 @@ def _grow(fam: Family, tabs: Tables, run: int) -> tuple[list[Span], Difference |
                     turns = _nonzero_at(values[y])
                     index = boundary_index(fam, x, word, y)
                     return spans, Difference(level, turns, index)
-            kept.append((added, x, word))
+            kept.append((vector, x, word))
         front = _advance(kept, tabs.step[run][level % p])
         level += 1
     return spans, None
