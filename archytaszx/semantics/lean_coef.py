@@ -30,7 +30,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.phase import INDEX, PhaseVector
-from archytaszx.semantics.lean_scalar import Om, Range, ScalarUnsupported
+from archytaszx.semantics.lean_scalar import Om, Range, Scalars, ScalarUnsupported
 
 if TYPE_CHECKING:
     from archytaszx.semantics.lean_net import LNode
@@ -165,13 +165,15 @@ class Coefs:
         """Tactics for ``ex p₀ = ∏ ex pᵢ``: ``p₀ = Σ pᵢ + z`` for an integer ``z``."""
         rest = range(1, len(self.pvs))
         left, right = self.phase(0, at), [self.phase(i, at) for i in rest]
-        z = _integer(left - sp.Add(*right), self.sc.nats)
+        z, whole = _integer(left - sp.Add(*right), self.sc)
         models = [self.sc._model(p) for p in right]
         proof = _tactic(self.sc.prove(self.sc._model(left), sp.Add(*models, z, evaluate=False)))
+        halves = "all_goals simp only [Nat.cast_choose_two]; " if "Nat.choose" in whole else ""
         add = "rw [← ex_add]; " if len(right) == 2 else ""
         return (
-            f"{add}refine ex_congr_int ⟨{self.sc.int_text(z)}, ?_⟩; {red}; "
-            f"all_goals apply Complex.ofReal_injective; all_goals push_cast; all_goals ({proof})"
+            f"{add}refine ex_congr_int ⟨{whole}, ?_⟩; {red}; "
+            f"all_goals apply Complex.ofReal_injective; all_goals push_cast; "
+            f"{halves}all_goals ({proof})"
         )
 
     def value(self, i: int, at: int | None, ifs: str, haves: list[str]) -> sp.Expr:
@@ -239,15 +241,23 @@ def linear_turns(pvs: Sequence[PhaseVector | None]) -> bool:
     return True
 
 
-def _integer(expr: sp.Expr, nats: set[str]) -> sp.Expr:
-    """``expr`` as a polynomial with integer coefficients in naturals."""
+def _integer(expr: sp.Expr, sc: Scalars) -> tuple[sp.Expr, str]:
+    """``expr`` and its Lean ℤ term, for a polynomial in naturals of degree at most 2 in each with
+    integer coefficients over 1, ``x`` and the binomial ``x (x - 1) / 2``, or integer ones."""
     z = sp.expand(simplify(expr))
     free = sorted(z.free_symbols, key=str)
-    if z.is_Integer:
-        return z
-    natural = bool(free) and all(str(x) in nats for x in free) and z.is_polynomial(*free)
-    if natural and all(c.is_Integer for c in sp.Poly(z, *free).coeffs()):
-        return z
+    if all(str(x) in sc.nats for x in free) and z.is_polynomial(*free):
+        if all(c.is_Integer for c in sp.Poly(z, *free, sp.Dummy()).coeffs()):
+            return z, sc.int_text(z)
+        pairs = {x: sp.Symbol(f"choose_{i}") for i, x in enumerate(free)}
+        poly = sp.Poly(z, *free)
+        over = sp.expand(z.replace(sp.Pow, lambda x, e: 2 * pairs[x] + x if e == 2 else x**e))
+        whole = all(c.is_Integer for c in sp.Poly(over, *free, *pairs.values()).coeffs())
+        if whole and max(poly.degree_list()) <= 2:
+            text = sc.int_text(over, {str(c) for c in pairs.values()})
+            for x, c in pairs.items():
+                text = text.replace(f"({c} : ℤ)", f"((Nat.choose {sc.nat(x)} 2 : ℕ) : ℤ)")
+            return z, text
     raise ScalarUnsupported(f"no proof that the phases differ by the whole number {z}")
 
 
