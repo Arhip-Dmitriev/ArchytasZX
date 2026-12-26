@@ -1752,6 +1752,7 @@ def _refuted_at_least_counts(
 ) -> tuple[Mapping[str, int], Decision] | None:
     """The point and the UNEQUAL decision of ``again`` at one of the :func:`_least_points` and
     every dimension 2 or 3, for sides of at most :data:`_FEW_NODES` nodes."""
+    from archytaszx.algebra.scalar import ScalarGrammarError
     from archytaszx.diagram.bangbox import BangBoxDomainError
     from archytaszx.semantics.restrict import Restriction
 
@@ -1762,7 +1763,7 @@ def _refuted_at_least_counts(
             continue
         try:
             pair = left.substitute(at), right.substitute(at)
-        except BangBoxDomainError:
+        except (BangBoxDomainError, ScalarGrammarError):
             continue
         if any(d.family is not None or len(d.nodes) > _FEW_NODES for d in pair):
             continue
