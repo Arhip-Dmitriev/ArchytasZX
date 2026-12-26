@@ -82,7 +82,12 @@ def plain(phase: str, more: str = "") -> str:
     )
 
 
+UNDONE = chain("u = T(d), v = Ti(d)", "u.out0 -- v.in0", "v.out0 -> u.in0", ("u.in0", "v.out0"))
+"""Copies of T and its inverse."""
+
 EQUAL = {
+    "patterns that cancel": (UNDONE, plain("0")),
+    "symbols named as Lean words": (meet("1: theorem + 2*hd"), before("1: FL + cal - open")),
     "W and Z meet": (meet("1: 1/8"), meet("1: 1/4")),
     "phase before the W": (meet("1: 1/8, 2: s"), before("1: t")),
     "two wires": (two("1/8", "1/5"), two("1/8", "1/10", "1/10")),

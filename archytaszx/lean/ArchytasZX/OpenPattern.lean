@@ -697,7 +697,7 @@ def growN (phi : List ℤ) (w : ℕ) (T : Tab) : ℕ → Tab → Tab
 /-- The patterns `b` hold no copy, and one copy more stays among them. -/
 def closed (phi : List ℤ) (lo : ℕ) (x : Tb) (b : List Pat) : Bool :=
   decide (diag x.w ∈ b) && b.all fun p => decide (Inv lo (x.w + x.w) p) &&
-    (grow phi x.w x.T [(cst 1, p)]).all fun r => decide (r.2 ∈ b)
+    (grow phi x.w x.T [(cst 1, p)]).all fun r => isZ phi r.1 || decide (r.2 ∈ b)
 
 /-- `T` times the number `a`. -/
 def scT (phi : List ℤ) (a : El) (T : Tab) : Tab := T.map fun r => (mul phi a r.1, r.2)
@@ -843,7 +843,8 @@ noncomputable def bas (w d : ℕ) (z : ℂ) (vs : List ℂ) (b : List Pat) : Lis
   b.map fun p => vt w d z vs [(cst 1, p)]
 
 omit [NeZero d] hx hd he hz in
-theorem vt_span {w : ℕ} {b : List Pat} {M : Tab} (h : ∀ r ∈ M, r.2 ∈ b) :
+theorem vt_span {w : ℕ} {b : List Pat} {M : Tab}
+    (h : ∀ r ∈ M, ev z vs r.1 = 0 ∨ r.2 ∈ b) :
     vt w d z vs M ∈ Submodule.span ℂ {x | x ∈ bas w d z vs b} := by
   induction M with
   | nil =>
@@ -857,9 +858,10 @@ theorem vt_span {w : ℕ} {b : List Pat} {M : Tab} (h : ∀ r ∈ M, r.2 ∈ b) 
       · rw [tv_cons, tv_cons, ev_cst]; simp [tv]
       · simp
     rw [this]
-    exact add_mem (Submodule.smul_mem _ _ (Submodule.subset_span
-      (List.mem_map.2 ⟨r.2, h r List.mem_cons_self, rfl⟩)))
-      (ih fun q hq => h q (List.mem_cons_of_mem _ hq))
+    refine add_mem ?_ (ih fun q hq => h q (List.mem_cons_of_mem _ hq))
+    rcases h r List.mem_cons_self with h0 | h0
+    · rw [h0, zero_smul]; exact Submodule.zero_mem _
+    · exact Submodule.smul_mem _ _ (Submodule.subset_span (List.mem_map.2 ⟨r.2, h0, rfl⟩))
 
 omit [NeZero d] in
 theorem closed_spec {x : Tb} {b : List Pat} (hT : TInv lo (x.w + x.w) x.T)
@@ -881,7 +883,8 @@ theorem closed_spec {x : Tb} {b : List Pat} (hT : TInv lo (x.w + x.w) x.T)
     change fm x.w d (vt x.w d z vs x.T) (vt x.w d z vs [(cst 1, p)]) ∈
       Submodule.span ℂ {y | y ∈ bas x.w d z vs b}
     rw [← (grow_spec hz hx hd he hT hi).2]
-    exact vt_span fun r hr => of_decide_eq_true (this.2 r hr)
+    exact vt_span fun r hr => (Bool.or_eq_true _ _ ▸ this.2 r hr).imp (ev_isZ hz)
+      of_decide_eq_true
   induction k with
   | zero => simpa using hu
   | succ k ih => rw [pow_succ', Module.End.mul_apply]; exact one _ ih
@@ -989,10 +992,10 @@ theorem agree_all {nb : ℕ} {l r : Tb} (lT : TInv lo (l.w + l.w) l.T)
         (closed_spec hz hx hd he rT hr _ (Submodule.subset_span hy)))
   · have hu' : u ∈ Submodule.span ℂ {y | y ∈ bas l.w d z vs bl} :=
       closed_spec hz hx hd he lT hl _ (vt_span fun r hr => by
-        rw [List.mem_singleton] at hr; rw [hr]; exact dl)
+        rw [List.mem_singleton] at hr; rw [hr]; exact .inr dl)
     have hv' : v ∈ Submodule.span ℂ {y | y ∈ bas r.w d z vs br} :=
       closed_spec hz hx hd he rT hr _ (vt_span fun r hr => by
-        rw [List.mem_singleton] at hr; rw [hr]; exact dr)
+        rw [List.mem_singleton] at hr; rw [hr]; exact .inr dr)
     have := add_mem (inl _ hu') (inr _ hv')
     rwa [Prod.mk_add_mk, add_zero, zero_add] at this
   · have : S.length = bl.length + br.length := by simp [hS, bas]
