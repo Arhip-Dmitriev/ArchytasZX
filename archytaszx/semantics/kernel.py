@@ -3946,6 +3946,12 @@ def _lean(
                 return export_meeting(theorem.lhs, theorem.rhs, name)
             except (PathSumUnsupported, lean_net.NetUnsupported, ScalarUnsupported):
                 pass
+            from archytaszx.semantics.lean_hub import export_hub
+
+            try:
+                return export_hub(theorem.lhs, theorem.rhs, name)
+            except lean_net.NetUnsupported:
+                pass
     out = _Lean(describe or _summary, semantic)
     out.guards = dict(guards or {})
     out.counts = _count_names(theorem)
