@@ -949,7 +949,7 @@ def _whole_dropped(rule: Phase) -> Phase:
 
 def _whole_valued(poly: sp.Poly) -> bool:
     """Whether ``poly`` is a whole number at all naturals: its differences at 0 are."""
-    values = {(): poly.as_expr()}
+    values: dict[tuple[int, ...], sp.Expr] = {(): poly.as_expr()}
     for x, degree in zip(poly.gens, poly.degree_list(), strict=True):
         step: dict[tuple[int, ...], sp.Expr] = {}
         for at, e in values.items():
