@@ -25,6 +25,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import sympy as sp  # type: ignore[import-untyped]
+
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import INDEX, PhaseVector
 from archytaszx.diagram.family_moves import _draft
@@ -80,6 +82,23 @@ SAME = "refine congrArg (_) (funext fun k => congrArg ex ?_); gphase"
 
 WEIGHTS = 64
 """The largest number whose weighted spiders are exported coefficient by coefficient."""
+
+COEFFICIENTS = (
+    "a weighted spider of a symbolic dimension with a phase, or with a weight that is no polynomial"
+)
+"""The weighted spiders whose coefficient identities have no Lean proof."""
+
+
+def _provable_weights(pv: PhaseVector) -> bool:
+    """No phase, and weights of sums, products, whole powers and inverses of single names."""
+    if pv.entries() or pv.rule is not None:
+        return False
+    return all(
+        isinstance(x, (sp.Add, sp.Mul, sp.Symbol, sp.Rational))
+        or (isinstance(x, sp.Pow) and x.exp.is_Integer and (x.exp > 0 or x.base.is_Symbol))
+        for w in pv.weights().values()
+        for x in sp.preorder_traversal(w.to_sympy())
+    )
 
 
 def weight_symbols(pv: PhaseVector) -> set[Any]:
@@ -501,6 +520,8 @@ class FamWriter:
                 raise NetUnsupported("a weighted X spider, or a weight for every index")
             if pv.dim.is_concrete and pv.dim.to_int() > WEIGHTS:
                 raise NetUnsupported(f"a weighted spider of a dimension above {WEIGHTS}")
+            if not own_dim(node).is_concrete and not _provable_weights(pv):
+                raise NetUnsupported(COEFFICIENTS)
             return f"NK.{letter} {width} (fun k => {out.weights(pv)})"
         body = "0" if pv is None or pv.is_zero else out.phase_body(pv)
         return f"NK.{letter} {width} (fun k => ex ({body}))"
