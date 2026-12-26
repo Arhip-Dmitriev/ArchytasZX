@@ -406,6 +406,35 @@ def _freed(nets: Sequence[_PNet]) -> tuple[list[_PNet], dict[str, str]]:
     return freed, {parameter_name(name): f"(({x.p} : ℝ) / {x.q})" for x, name in names.items()}
 
 
+def _row_values(body: str, d: int) -> list[sp.Expr]:
+    """The values of a phase table row of numbers at the indices below ``d``."""
+    text = re.sub(r"fun \w+ => | : [ℝℂℕℤ]", "", body)
+    return [_row_value(re.sub(r"\bk\b", str(k), text)) for k in range(d)]
+
+
+def _row_value(text: str) -> sp.Expr:
+    """The value of a row at one index, the innermost brackets read first."""
+    known: dict[str, sp.Expr] = {}
+
+    def number(part: str) -> sp.Expr:
+        try:
+            return sp.sympify(part, locals=known, rational=True)
+        except (sp.SympifyError, TypeError) as exc:
+            raise PathSumUnsupported("a phase table row is not read as a number") from exc
+
+    def value(part: str) -> sp.Expr:
+        while m := re.match(r"\s*if (\S+) ([=<]) (\S+) then (.*?) else (.*)", part):
+            x, y = number(m[1]), number(m[3])
+            part = m[4] if (x == y if m[2] == "=" else bool(x < y)) else m[5]
+        return number(part)
+
+    while m := re.search(r"\(([^()]*)\)", text):
+        name = f"v{len(known)}"
+        known[name] = value(m[1])
+        text = f"{text[: m.start()]}{name}{text[m.end() :]}"
+    return value(text)
+
+
 def _rows_equal(tag: str, d: int) -> str:
     """The proof that the table rows of piece ``tag`` agree with the shared ones at dimension
     ``d``."""
@@ -419,8 +448,9 @@ def _rows_equal(tag: str, d: int) -> str:
 class _Pieces:
     """The normaliser theorems of an export over one phase table."""
 
-    def __init__(self, dim: Dim) -> None:
+    def __init__(self, dim: Dim, free: bool = True) -> None:
         self.dim = dim
+        self.free = free
         self.table = _Table()
         self.all: list[_Piece] = []
         self.of: dict[PhaseVector, int] = {}
@@ -428,7 +458,7 @@ class _Pieces:
     def add(self, tag: str, a: _PNet, sa: sp.Expr, b: _PNet, sb: sp.Expr) -> _Piece:
         """The theorem ``sa a = sb b`` as the namespace ``tag``, its fixed phases read as free
         ones first."""
-        free, values = _freed((a, b))
+        free, values = _freed((a, b)) if self.free else ([a, b], {})
         try:
             return self._add(tag, free[0], sa, free[1], sb, (a, b), values)
         except PathSumUnsupported:
@@ -479,8 +509,14 @@ class _Pieces:
                     continue
                 if not phase.is_concrete or phase.free_symbols or not phase.dim.is_concrete:
                     raise PathSumUnsupported("one phase vector has two table rows")
+                d = int(phase.dim.to_sympy())
+                rows_of = [
+                    _row_values(self.table.bodies[i], d) for i in (read[row[4]], self.of[phase])
+                ]
+                if rows_of[0] != rows_of[1]:
+                    raise PathSumUnsupported("one phase vector has two table rows")
                 read[row[4]] = self.of[phase]
-                same = _rows_equal(tag, int(phase.dim.to_sympy()))
+                same = _rows_equal(tag, d)
         text = [_piece_source(src, tag, not self.all)]
         text.append(
             f"def g{tag} (i : ℕ) : ℕ := ({_lnat([read[i] for i in range(len(rows))])} : List ℕ)"
@@ -1108,7 +1144,8 @@ def export_meeting(left: Diagram, right: Diagram, name: str = "main") -> str:
     """Lean 4 source proving ``left = right`` over the diagrams at every value of their one copy
     count symbol: chain boxes that cancel against a side without boxes (``meet_diagrams``), or
     two single chain boxes of ``p n`` and ``q n`` copies (``regroup_diagrams``), or one chain box
-    whose block of some copies is a scalar on its head (``period_diagrams``);
+    whose block of some copies is a scalar on its head (``period_diagrams``), or boxes of the
+    same count on both sides, copy by copy (``export_cells``);
     :class:`PathSumUnsupported` outside that form."""
     boxed = [bool(d.bang_boxes) for d in (left, right)]
     symbols = {

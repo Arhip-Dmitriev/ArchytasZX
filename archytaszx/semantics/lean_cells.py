@@ -14,28 +14,82 @@
 """Lean output for two sides whose boxes have the same count, the copies holding boundary legs
 (ArchytasZX/FamCells.lean). Each side is a ``FamDiagram``; one copy of the boxes with the link
 ports open and the part outside with the link ends open are proved equal to the other side's by
-the verified normaliser (lean_sym.export_symbolic), and ``cells_diagrams`` closes every count."""
+the verified normaliser (lean_sym.export_symbolic), and ``cells_diagrams`` closes every count;
+``cells_indexed`` (ArchytasZX/FamCellsIndex.lean) when a phase reads the copy index."""
 
 from __future__ import annotations
 
 import itertools
-from collections.abc import Sequence
+import re
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.branch import simplify
+from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.graph import Diagram, PortRef
 from archytaszx.semantics.lean_chainfam import LPort, _lnat, _lp, _lport
 from archytaszx.semantics.lean_meet import _BINDER, _count, _flat, _head, _Pieces, _PNet, _wires
+from archytaszx.semantics.lean_net import parameter_name
 
 MAX_LINKS = 3
 """The most links whose orders are tried."""
 
+COPY = "copy"
+"""The copy index of every box in the export."""
+
+_COPY = parameter_name(COPY)
+"""Its Lean name."""
+
 Row = tuple[int, str, int, int]
 """A Lean node: id, kind, outputs, inputs."""
+
+
+@dataclass
+class Open:
+    """A box-free Lean diagram."""
+
+    nodes: list[Row]
+    phases: Mapping[int, PhaseVector]
+    wires: list[tuple[LPort, LPort]]
+    outs: list[LPort]
+    ins: list[LPort]
+
+    def net(self) -> _PNet:
+        """Lean's ``toNet`` at the offset of the boundary."""
+        slots = [*self.outs, *self.ins]
+        label = {q: i for i, q in enumerate(slots)}
+        for j, w in enumerate(self.wires):
+            label[w[0]] = label[w[1]] = len(slots) + j
+        try:
+            rows = [
+                (
+                    k,
+                    tuple(label[(x, True, i)] for i in range(no)),
+                    tuple(label[(x, False, i)] for i in range(ni)),
+                )
+                for x, k, no, ni in self.nodes
+            ]
+        except KeyError as exc:
+            raise PathSumUnsupported("a wire enters a box off its links") from exc
+        net = (rows, [len(slots) + j for j in range(len(self.wires))], list(range(len(slots))))
+        return _PNet(net, tuple(self.phases.get(x) for x, *_ in self.nodes))
+
+    def lean(self, pieces: _Pieces) -> str:
+        """The Lean literal."""
+        nodes = ", ".join(
+            f"⟨{x}, .{k}, 0, {pieces.phase(self.phases.get(x))}, {_lnat([0] * no)}, "
+            f"{_lnat([0] * ni)}⟩"
+            for x, k, no, ni in self.nodes
+        )
+        return (
+            f"{{ nodes := [{nodes}],\n    wires := [{_wires(self.wires)}],\n"
+            f"    outs := [{', '.join(map(_lp, self.outs))}],\n"
+            f"    ins := [{', '.join(map(_lp, self.ins))}] }}"
+        )
 
 
 @dataclass
@@ -56,43 +110,42 @@ class _Fam:
 
     def part(self, inside: bool) -> _PNet:
         """Lean's ``cell`` or ``rest`` as a network, its slots first."""
+        first, second = self.ends(inside)
+        return self.opened(inside, [*self.own(inside), *first, *second], []).net()
+
+    def own(self, inside: bool) -> list[LPort]:
+        """The slots inside the boxes, or those outside."""
         boxed = {x for xs in self.boxes for x in xs}
-        nodes = [n for n in self.nodes if (n[0] in boxed) == inside]
-        wires = [w for w in self.wires if (w[0][0] in boxed) == inside]
+        return [q for q in (*self.outs, *self.ins) if (q[0] in boxed) == inside]
+
+    def ends(self, inside: bool) -> tuple[list[LPort], list[LPort]]:
+        """The ports ``l1`` and ``l2`` of the links, or the ends ``e2`` and ``e1``."""
         first, second = (0, 1) if inside else (3, 2)
-        slots = [
-            *(q for q in (*self.outs, *self.ins) if (q[0] in boxed) == inside),
-            *(ln[first] for ln in self.links),
-            *(ln[second] for ln in self.links),
-        ]
-        label = {q: i for i, q in enumerate(slots)}
-        for j, w in enumerate(wires):
-            label[w[0]] = label[w[1]] = len(slots) + j
-        try:
-            rows = [
-                (
-                    k,
-                    tuple(label[(x, True, i)] for i in range(no)),
-                    tuple(label[(x, False, i)] for i in range(ni)),
-                )
-                for x, k, no, ni in nodes
-            ]
-        except KeyError as exc:
-            raise PathSumUnsupported("a wire enters a box off its links") from exc
-        net = (rows, [len(slots) + j for j in range(len(wires))], list(range(len(slots))))
-        return _PNet(net, tuple(self.phases.get(x) for x, *_ in nodes))
+        return [ln[first] for ln in self.links], [ln[second] for ln in self.links]
+
+    def opened(self, inside: bool, outs: Sequence[LPort], ins: Sequence[LPort]) -> Open:
+        """One copy of the boxes, or the part outside, with the boundary given."""
+        boxed = {x for xs in self.boxes for x in xs}
+        return Open(
+            [n for n in self.nodes if (n[0] in boxed) == inside],
+            self.phases,
+            [w for w in self.wires if (w[0][0] in boxed) == inside],
+            list(outs),
+            list(ins),
+        )
 
 
 def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
     """``d`` as a family; :class:`PathSumUnsupported` outside plain linked node boxes."""
     _, nodes, phases = _flat(d)
+    if any(COPY in map(str, q.free_symbols) for q in phases.values()):
+        raise PathSumUnsupported(f"a parameter is called {COPY}")
     boxes = [d.bang_boxes[b] for b in sorted(d.bang_boxes)]
     per = sp.Integer(1)
     for box in boxes:
         if (
             box.cyclic
             or box.port_scope
-            or box.index is not None
             or box.parent is not None
             or box.pair_of is not None
             or box.tree
@@ -102,6 +155,12 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
             raise PathSumUnsupported("a box is not a plain linked node box")
         if box.copy_scalar is not None:
             per *= sp.sympify(box.copy_scalar.to_sympy())
+        if box.index is not None:
+            if box.index in map(str, per.free_symbols):
+                raise PathSumUnsupported("a copy scalar reads the copy index")
+            for x in map(int, box.node_scope):
+                if x in phases:
+                    phases[x] = phases[x].substitute({box.index: sp.Symbol(COPY)})
     links = [(_lport(a), _lport(b)) for box in boxes for a, b in box.links]
     ports = {q for ab in links for q in ab}
     nid = 1 + max(x for x, *_ in nodes)
@@ -156,8 +215,18 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
     )
 
 
-def _family(tag: str, s: _Fam, pieces: _Pieces) -> list[str]:
-    """The Lean definition of a side."""
+def orders(b: _Fam) -> Iterator[None]:
+    """Puts the links of a side in every order."""
+    for links in itertools.permutations(b.links):
+        b.links = list(links)
+        yield
+
+
+def family(tag: str, s: _Fam, pieces: _Pieces, fixed: int) -> list[str]:
+    """The Lean definition of a side; the phase rows from ``fixed`` on read the copy."""
+    step = len(pieces.table.bodies) - fixed
+    rows = ((x, pieces.phase(s.phases.get(x))) for x, *_ in s.nodes)
+    ph = ", ".join(f"({x}, fun _ j => {i} + {step} * j)" for x, i in rows if i >= fixed)
     nodes = ", ".join(
         f"⟨{x}, .{k}, 0, {pieces.phase(s.phases.get(x))}, {_lnat([0] * no)}, {_lnat([0] * ni)}⟩"
         for x, k, no, ni in s.nodes
@@ -171,8 +240,125 @@ def _family(tag: str, s: _Fam, pieces: _Pieces) -> list[str]:
         f"      outs := [{', '.join(map(_lp, s.outs))}],",
         f"      ins := [{', '.join(map(_lp, s.ins))}],\n      boxes := [{boxes}] }}",
         f"  links := [{links}]",
+        *([f"  ph := [{ph}]"] if ph else []),
         "",
     ]
+
+
+def _reads(text: str) -> bool:
+    """Whether the Lean text reads the copy index."""
+    return _COPY in re.findall(r"\w+", text)
+
+
+def _at(text: str, value: str) -> str:
+    """The Lean text with the copy index read as ``value``."""
+    return re.sub(r"\w+", lambda m: value if m[0] == _COPY else m[0], text)
+
+
+def sides_note(a: _Fam, b: _Fam) -> list[str]:
+    """What the header says of the two sides."""
+    if not (a.held or b.held):
+        return ["`FA` and `FB` are the two sides with their boxes, as written."]
+    return [
+        "`FA` and `FB` are the two sides with their boxes, as written but for",
+        "a phaseless Z(1 -> 1) node on each chain end that is open or meets a chain end.",
+    ]
+
+
+def _plain(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> str:
+    """The export when the cells are equal and the parts outside are."""
+    reasons: list[str] = []
+    for _ in orders(b):
+        cell_a, rest_a = a.part(True), a.part(False)
+        cell_b, rest_b = b.part(True), b.part(False)
+        if any(len(x.net[2]) != len(y.net[2]) for x, y in ((cell_a, cell_b), (rest_a, rest_b))):
+            raise PathSumUnsupported("the copies differ in boundary legs")
+        pieces = _Pieces(dim)
+        try:
+            for _ in range(2):
+                cell = pieces.add("PC", cell_a, a.r, cell_b, b.r)
+                rest = pieces.add("PR", rest_a, a.a, rest_b, b.a)
+                bodies = pieces.table.bodies
+                order = sorted(bodies, key=_reads)
+                if bodies == order:
+                    break
+                pieces = _Pieces(dim)
+                pieces.table.bodies = order
+            break
+        except PathSumUnsupported as exc:
+            reasons.append(str(exc))
+    else:
+        raise PathSumUnsupported("; ".join(dict.fromkeys(reasons)))
+    notes = [
+        *sides_note(a, b),
+        "`main` gives their expansions equal at every index. `PC` proves one copy of the boxes",
+        "with the link ports open, `PR` the part outside the boxes with the link ends open, both",
+        "by the normaliser; `cells_diagrams` replaces the copies one by one.",
+    ]
+    fixed = sum(not _reads(x) for x in pieces.table.bodies)
+    step = len(pieces.table.bodies) - fixed
+    if step:
+        notes += [
+            f"A phase row `i` from {fixed} on is row `{fixed} + (i - {fixed}) % {step}` of `Ec` at",
+            f"the copy `j = (i - {fixed}) / {step}` (`joinEnv`).",
+        ]
+    lines, bind, env, _ = _head("Boxes equal copy by copy", notes, pieces)
+    hyp = "".join(f" {m[1]}" for m in _BINDER.finditer(bind))
+    dk = "(by decide +kernel)"
+    ks = [len(cell_a.net[2]), len(rest_a.net[2])]
+    plain = ".plain" if step else ""
+    goals = [
+        (f"(FA{plain}.{part} 0).toNet {k}", f"(FB{plain}.{part} 0).toNet {k}")
+        for part, k in zip(("cell 0", "rest"), ks, strict=True)
+    ]
+    lines += [*family("A", a, pieces, fixed), *family("B", b, pieces, fixed)]
+    for tag, piece, goal in (("cell", cell, goals[0]), ("rest", rest, goals[1])):
+        lines += [
+            (
+                f"theorem {tag}{bind} :\n    Equal {env} {piece.left} ({goal[0]})\n"
+                f"      {piece.right} ({goal[1]}) := by"
+            ),
+            piece.moved(goal, env),
+        ]
+    ports = ["    (by unfold Diagram.portsOK; decide +kernel)"] * 4
+    ds = f"(ds := {_lnat([0] * len(a.links))})"
+    if step:
+        row = next((m for m in _BINDER.finditer(bind) if m[1] == _COPY), None)
+        if row is None or _reads(f"{cell.left} {cell.right} {rest.left} {rest.right}"):
+            raise PathSumUnsupported("the copy index is not read as a variable of the phases only")
+        sort = row[0][:-1].split(" : ")[1]
+        bind = bind.replace(f" {row[0]}", "")
+        whole = f"(joinEnv {fixed} {step} fun j => {_at(env, f'(j : {sort})')})"
+        proof = [
+            f"  FamDiagram.cells_indexed {ds} (K := {fixed}) (R := {step})",
+            f"    {' '.join([dk] * 3)} (fun _ _ => rfl) (fun _ _ => rfl) {dk} {dk}",
+            "    (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)",
+            "    (fun _ i hi => by interval_cases i <;> rfl)",
+            *ports,
+            f"    (o := {ks[0]}) (o' := {ks[1]}) {' '.join([dk] * 4)}",
+            f"    (fun j => cell{_at(hyp, f'(j : {sort})')})",
+            f"    (rest{_at(hyp, f'((0 : ℕ) : {sort})')}) {times}",
+        ]
+    else:
+        whole = env
+        proof = [
+            f"  FamDiagram.cells_diagrams {ds}",
+            f"    {' '.join([dk] * 7)}",
+            "    (fun _ _ => rfl)",
+            *ports,
+            f"    (cell{hyp}) (rest{hyp}) {times}",
+        ]
+    lines += [
+        "/-- The two sides equal at every index. -/",
+        f"theorem {name}{bind} ({nv} : ℕ) :",
+        f"    DEqual {whole} ({rest.left} * ({cell.left}) ^ {times}) (FA.famExpand {times})",
+        f"      ({rest.right} * ({cell.right}) ^ {times}) (FB.famExpand {times}) :=",
+        *proof,
+        "",
+        "end ArchytasZX.Export",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def export_cells(left: Diagram, right: Diagram, index: sp.Symbol, name: str) -> str:
@@ -191,68 +377,17 @@ def export_cells(left: Diagram, right: Diagram, index: sp.Symbol, name: str) -> 
     a, b = _fam(left, index, count), _fam(right, index, count)
     if len(a.links) != len(b.links) or len(a.links) > MAX_LINKS:
         raise PathSumUnsupported("the boxes differ in links, or have too many")
-    cell_a, rest_a = a.part(True), a.part(False)
-    reasons: list[str] = []
-    for order in itertools.permutations(b.links):
-        b.links = list(order)
-        cell_b, rest_b = b.part(True), b.part(False)
-        if any(len(x.net[2]) != len(y.net[2]) for x, y in ((cell_a, cell_b), (rest_a, rest_b))):
-            raise PathSumUnsupported("the copies differ in boundary legs")
-        pieces = _Pieces(dim)
-        try:
-            cell = pieces.add("PC", cell_a, a.r, cell_b, b.r)
-            rest = pieces.add("PR", rest_a, a.a, rest_b, b.a)
-            break
-        except PathSumUnsupported as exc:
-            reasons.append(str(exc))
-    else:
-        raise PathSumUnsupported("; ".join(dict.fromkeys(reasons)))
-    notes = [
-        "`FA` and `FB` are the two sides with their boxes, as written"
-        + (" but for" if a.held or b.held else "."),
-        *(
-            ["a phaseless Z(1 -> 1) node on each chain end that is open or meets a chain end."]
-            if a.held or b.held
-            else []
-        ),
-        "`main` gives their expansions equal at every index. `PC` proves one copy of the boxes",
-        "with the link ports open, `PR` the part outside the boxes with the link ends open, both",
-        "by the normaliser; `cells_diagrams` replaces the copies one by one.",
-    ]
-    lines, bind, env, _ = _head("Boxes equal copy by copy", notes, pieces)
     nv = _var(str(index))
-    hyp = "".join(f" {m[1]}" for m in _BINDER.finditer(bind))
-    dk = "(by decide +kernel)"
-    ks = [len(cell_a.net[2]), len(rest_a.net[2])]
-    goals = [
-        (f"(FA.{part} 0).toNet {k}", f"(FB.{part} 0).toNet {k}")
-        for part, k in zip(("cell 0", "rest"), ks, strict=True)
-    ]
     times = nv if (p, r) == (1, 0) else f"({nv} + {r})" if p == 1 else f"({nv} * {p} + {r})"
-    lines += [*_family("A", a, pieces), *_family("B", b, pieces)]
-    for tag, piece, goal in (("cell", cell, goals[0]), ("rest", rest, goals[1])):
-        lines += [
-            (
-                f"theorem {tag}{bind} :\n    Equal {env} {piece.left} ({goal[0]})\n"
-                f"      {piece.right} ({goal[1]}) := by"
-            ),
-            piece.moved(goal, env),
-        ]
-    lines += [
-        "/-- The two sides equal at every index. -/",
-        f"theorem {name}{bind} ({nv} : ℕ) :",
-        f"    DEqual {env} ({rest.left} * ({cell.left}) ^ {times}) (FA.famExpand {times})",
-        f"      ({rest.right} * ({cell.right}) ^ {times}) (FB.famExpand {times}) :=",
-        f"  FamDiagram.cells_diagrams (ds := {_lnat([0] * len(a.links))})",
-        f"    {' '.join([dk] * 7)}",
-        "    (fun _ _ => rfl)",
-        *["    (by unfold Diagram.portsOK; decide +kernel)"] * 4,
-        f"    (cell{hyp}) (rest{hyp}) {times}",
-        "",
-        "end ArchytasZX.Export",
-        "",
-    ]
-    return "\n".join(lines)
+    try:
+        return _plain(a, b, dim, nv, times, name)
+    except PathSumUnsupported as exc:
+        from archytaszx.semantics.lean_cells_move import export_moved
+
+        try:
+            return export_moved(a, b, dim, nv, times, name)
+        except PathSumUnsupported as other:
+            raise PathSumUnsupported(f"{exc}; {other}") from other
 
 
-__all__ = ["export_cells"]
+__all__ = ["Open", "export_cells", "family", "orders", "sides_note"]

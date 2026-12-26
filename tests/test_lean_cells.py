@@ -1,0 +1,231 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The Lean export of boxes equal copy by copy: each copy of a chain with an open leg."""
+
+from __future__ import annotations
+
+import itertools
+import os
+import re
+
+import pytest
+
+from archytaszx.algebra.pathsum import PathSumUnsupported
+from archytaszx.repl.commands import Session, Text, run
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import kernel as K
+from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.lean_meet import export_meeting
+
+
+def _cluster(inner: str = "", count: str = "n", last: str = "") -> str:
+    """A linear cluster: per copy F, then ``inner`` on the wire, then a copy with an open leg."""
+    gates = [g for g in inner.split(";") if g]
+    names = ["f", *(f"g{i}" for i in range(len(gates))), "x"]
+    rows = "".join(f", {n} = {g}" for n, g in zip(names[1:-1], gates, strict=True))
+    wires = [f"{a}.out0 -- {b}.in0" for a, b in itertools.pairwise(names)]
+    return "\n".join(
+        [
+            "count n",
+            "a = Z(0 -> 1, d)",
+            f"repeat {count} as V: f = F(d){rows}, x = Z(1 -> 2, d)",
+            *([f"b = {last}"] if last else []),
+            f"wire a.out0 -- f.in0, {', '.join(wires)}",
+            *(["wire x.out0 -- b.in0"] if last else []),
+            "chain V: x.out0 -> f.in0",
+            f"outputs x.out1, {'b' if last else 'x'}.out0",
+        ]
+    )
+
+
+def _ring(close: str) -> str:
+    """A chain of F and a copy with an open leg, closed by ``close``."""
+    return (
+        f"count n\nc = {close}\nrepeat n as V: f = F(d), x = Z(1 -> 2, d)\n"
+        "wire c.out0 -- f.in0, f.out0 -- x.in0, x.out0 -- c.in0\n"
+        "chain V: x.out0 -> f.in0\noutputs x.out1"
+    )
+
+
+def _loops(loop: bool, scalar: str) -> str:
+    """A chain of copies with an open leg, a closed wire beside it in the box or not."""
+    nodes = ", u = Z(0 -> 1, d), v = Z(1 -> 0, d)" if loop else ""
+    return (
+        f"count n\na = Z(0 -> 1, d)\nrepeat n as V: x = Z(1 -> 2, d){nodes}\n"
+        "b = X(1 -> 0, d)\nwire a.out0 -- x.in0, x.out0 -- b.in0"
+        f"{', u.out0 -- v.in0' if loop else ''}\n"
+        f"chain V: x.out0 -> x.in0\noutputs x.out1\nscalar {scalar}"
+    )
+
+
+def _two(links: str, split: bool) -> str:
+    """Two wires through the box: a copy with an open leg, controlling a shift."""
+    nodes, wires = "", "x.out1 -- y.in0"
+    if split:
+        nodes, wires = "z = Z(1 -> 1, d), ", "x.out1 -- z.in0, z.out0 -- y.in0"
+    return (
+        "count n\na = Z(0 -> 1, d)\nc = X(0 -> 1, d)\n"
+        f"repeat n as V: x = Z(1 -> 3, d), {nodes}y = X(2 -> 1, d)\n"
+        f"wire a.out0 -- x.in0, c.out0 -- y.in1, {wires}\n"
+        f"chain V: {links}\noutputs x.out2, x.out0, y.out0"
+    )
+
+
+def _turns(phases: str) -> str:
+    """A chain of phases that read the copy index, with an open leg per copy."""
+    gates = phases.split(";")
+    names = [*(f"g{i}" for i in range(len(gates))), "x"]
+    rows = ", ".join(
+        f"{n} = Z(1 -> 1, literal 2) phase{{1: {p}}}" for n, p in zip(names, gates, strict=False)
+    )
+    wires = ", ".join(f"{a}.out0 -- {b}.in0" for a, b in itertools.pairwise(names))
+    return (
+        f"count n\na = Z(0 -> 1, literal 2)\nrepeat n as V index j: {rows}, "
+        "h = F(literal 2), x = Z(1 -> 2, literal 2)\n"
+        f"wire a.out0 -- h.in0, h.out0 -- g0.in0, {wires}\n"
+        "chain V: x.out0 -> h.in0\noutputs x.out1, x.out0"
+    )
+
+
+def _moved(gates: str, first: str, last: str) -> str:
+    """A chain of gates and a copy with an open leg between two chains of gates."""
+    parts = {"a": first.split(";"), "g": gates.split(";"), "b": last.split(";")}
+    rows = {k: [f"{k}{i} = {g}" for i, g in enumerate(gs)] for k, gs in parts.items()}
+    names = [f"{k}{i}" for k, gs in parts.items() for i in range(len(gs))]
+    wires = ", ".join(f"{a}.out0 -- {b}.in0" for a, b in itertools.pairwise(names))
+    cells = ", ".join(rows["g"])
+    end = f"g{len(parts['g']) - 1}"
+    return (
+        "\n".join(["count n", *rows["a"], *rows["b"]])
+        + f"\nrepeat n as V: {cells}\nwire {wires}\n"
+        + f"chain V: {end}.out0 -> g0.in0\noutputs g{parts['g'].index(COPY)}.out1, {names[-1]}.out0"
+    )
+
+
+COPY, QUBIT = "Z(1 -> 2, literal 2)", "F(literal 2)"
+PLUS, TURN, TURNED = (
+    "Z(0 -> 1, literal 2)",
+    "Z(1 -> 1, literal 2) phase{1: 1/8}",
+    "Z(0 -> 1, literal 2) phase{1: 1/8}",
+)
+WIRE, INVERSE = "Z(1 -> 1, d)", "F(d);F(d)"
+FOUR = "F(d);F(d);F(d);F(d)"
+TWO = ("x.out0 -> x.in0, y.out0 -> y.in1", "y.out0 -> y.in1, x.out0 -> x.in0")
+
+EQUAL = {
+    "cluster": (_cluster(), _cluster(FOUR)),
+    "count": (_cluster(count="n + 1"), _cluster(WIRE, "n + 1", last=WIRE)),
+    "ring": (_ring(WIRE), _ring("X(1 -> 1, d)")),
+    "loops": (_loops(True, "1"), _loops(False, "d^n")),
+    "two": (_two(TWO[0], False), _two(TWO[1], True)),
+    "turns": (_turns("j/8;j/8"), _turns("j/4")),
+    "moved": (
+        _moved(f"{QUBIT};{COPY}", PLUS, "Z(1 -> 1, literal 2)"),
+        _moved(f"{COPY};{QUBIT}", f"{PLUS};{QUBIT}", QUBIT),
+    ),
+    "phase": (
+        _moved(f"{QUBIT};{COPY};{TURN}", TURNED, "Z(1 -> 1, literal 2)"),
+        _moved(f"{TURN};{QUBIT};{COPY}", PLUS, TURN),
+    ),
+}
+"""Chains equal copy by copy."""
+
+ALTERED = {
+    "cluster": (_cluster(), _cluster(INVERSE)),
+    "count": (_cluster(count="n + 1"), _cluster(count="n + 1", last="F(d)")),
+    "ring": (_ring(WIRE), _ring("F(d)")),
+    "loops": (_loops(True, "1"), _loops(False, "d^(2*n)")),
+    "turns": (_turns("j/8;j/8"), _turns("j/4 + 1/8")),
+    "turns_once": (_turns("j/8;j/8"), _turns("j/8")),
+    "moved": (
+        _moved(f"{QUBIT};{COPY}", PLUS, "Z(1 -> 1, literal 2)"),
+        _moved(f"{COPY};{QUBIT}", f"{PLUS};{QUBIT}", "Z(1 -> 1, literal 2)"),
+    ),
+    "phase": (
+        _moved(f"{QUBIT};{COPY};{TURN}", TURNED, "Z(1 -> 1, literal 2)"),
+        _moved(f"{TURN};{QUBIT};{COPY}", TURNED, TURN),
+    ),
+}
+"""A gate, an end, the closing gate, the scalar, a turn of the copies, the start changed."""
+
+
+def _export(name: str) -> str:
+    left, right = map(parse_dsl, EQUAL[name])
+    return export_meeting(left, right)
+
+
+@pytest.mark.parametrize("name", EQUAL)
+def test_the_export_is_over_the_diagrams_without_axioms(name: str) -> None:
+    source = _export(name)
+    assert "\naxiom " not in source and "sorry" not in source
+    assert K.diagram_level(source) and "(FA.famExpand" in source
+    assert ("cells_indexed" in source) == (name == "turns")
+
+
+def test_the_certificate_of_a_decided_pair_is_this_export() -> None:
+    session = Session()
+    session.names["l"], session.names["r"] = map(parse_dsl, EQUAL["cluster"])
+    for line in ("load @l", "decide against @r"):
+        assert run(session, line).ok
+    texts = [b.text for b in run(session, "certificate lean").blocks if isinstance(b, Text)]
+    assert "lean: tensor-network semantics, every step proved" in texts
+    assert any("cells_diagrams" in x for x in texts)
+
+
+@pytest.mark.parametrize("name", ALTERED)
+def test_an_altered_pair_is_not_equal_and_not_exported(name: str) -> None:
+    left, right = map(parse_dsl, ALTERED[name])
+    assert decide_equal(left, right).verdict is not EqualityVerdict.EQUAL
+    with pytest.raises(PathSumUnsupported):
+        export_meeting(left, right)
+
+
+def _mathlib() -> bool:
+    return os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib"))
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize("name", EQUAL)
+def test_lean_proves_the_export(name: str, tmp_path: object) -> None:
+    source = _export(name) + "\n#print axioms ArchytasZX.Export.main\n"
+    ok, output = L.check(source, f"{tmp_path}/{name}.lean")
+    assert ok and "sorry" not in output, output
+    assert "[propext, Classical.choice, Quot.sound]" in output
+
+
+def _altered(source: str, family: str, change: tuple[str, str]) -> str:
+    """The source with the first match of ``change`` after the definition of ``family`` replaced."""
+    at = source.index(f"def {family} :")
+    bad = re.sub(change[0], change[1], source[at:], count=1)
+    assert bad != source[at:]
+    return source[:at] + bad
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_rejects_an_altered_export(tmp_path: object) -> None:
+    """A phase of a copy, the wiring of the chain, the count of one side, the scalar per copy."""
+    turns, two, loops = map(_export, ("turns", "two", "loops"))
+    links = re.search(r"links := \[⟨(.*?), (⟨.*?⟩), (.*?)⟩,\s+⟨(.*?), (⟨.*?⟩), ", two)
+    assert links is not None
+    altered = [
+        _altered(turns, "FA", (r"fun _ j => (\d+) \+ (\d+) \* j", r"fun _ j => \1 + \2 * j + \2")),
+        _altered(turns, "FB", (r"fun _ j => (\d+) \+ (\d+) \* j", r"fun _ j => 0")),
+        two.replace(links[2], "L2").replace(links[5], links[2]).replace("L2", links[5]),
+        _altered(loops, "FB", (r"\(FB\.famExpand n\)", "(FB.famExpand (n + 1))")),
+        _altered(loops, "FB", (r"\^ n\) \(FB", "^ (2 * n)) (FB")),
+    ]
+    for i, bad in enumerate(altered):
+        ok, _ = L.check(bad, f"{tmp_path}/altered{i}.lean")
+        assert not ok, i
