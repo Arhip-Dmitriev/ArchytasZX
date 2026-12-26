@@ -40,7 +40,18 @@ import sympy as sp  # type: ignore[import-untyped]
 from archytaszx import trace as _trace
 from archytaszx.diagram.bangbox import index_symbols
 from archytaszx.diagram.graph import Diagram
-from archytaszx.diagram.ranges import Cond, at_most, both, equal, num, satisfiable, var
+from archytaszx.diagram.ranges import (
+    Cond,
+    Word,
+    at_most,
+    both,
+    equal,
+    hidden,
+    num,
+    satisfiable,
+    subst_cond,
+    var,
+)
 from archytaszx.semantics.residue_check import WORK_LIMIT, ResidueCheck, residue_check
 
 if TYPE_CHECKING:
@@ -252,12 +263,31 @@ def _at_values(
 _MOST = 1 << 20
 
 
-def least_counts(left: Diagram, right: Diagram) -> dict[str, int] | None:
+def _with_copies(left: Diagram, right: Diagram) -> Cond:
+    """A copy of every general box of a pair, or of the first boxes that can have one together."""
+    out = both()
+    for i, d in enumerate((left, right)):
+        if d.family is None:
+            continue
+        for j, box in enumerate(d.family.boxes):
+            if any(isinstance(v, Word) for v in box.range.vars):
+                continue
+            names = {n: var(hidden(n, 2 * j + i)) for n in box.range.names}
+            here = subst_cond(box.range.at(box.range.vars), names)
+            if satisfiable(d.family.assumed, out, here):
+                out = both(out, here)
+    return out
+
+
+def least_counts(left: Diagram, right: Diagram, filled: bool = False) -> dict[str, int] | None:
     """The smallest counts of the general boxes of a pair that the conditions allow, below
-    :data:`_MOST`: the least largest one, then each in name order."""
+    :data:`_MOST`: the least largest one, then each in name order; ``filled`` asks for a copy of
+    every box."""
     families = [d.family for d in (left, right) if d.family is not None]
     names = sorted({n for f in families for n in f.counts})
     assumed = both(*(f.assumed for f in families))
+    if filled:
+        assumed = both(assumed, _with_copies(left, right))
 
     def least(within: Callable[[int], Cond]) -> int | None:
         high = 1

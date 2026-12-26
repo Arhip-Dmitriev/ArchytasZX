@@ -1655,30 +1655,79 @@ def numbers_put_in(
     return subst_pair(left, right, fixed), fixed, rest
 
 
-def _with_least_counts(
-    left: Diagram, right: Diagram, samples: tuple[Mapping[str, CheckAssignmentValue], ...]
-) -> tuple[Mapping[str, CheckAssignmentValue], ...]:
-    """``samples``, and their other values at the least counts the conditions allow, and at those
-    with one count larger by 1."""
+_FEW_NODES = 64
+
+
+def _least_points(left: Diagram, right: Diagram) -> list[dict[str, int]]:
+    """The least counts at which every general box has a copy, and the least ones allowed."""
     from archytaszx.semantics.decision_check import least_counts
 
-    least = least_counts(left, right)
-    if least is None:
-        return samples
-    points = [least, *({**least, n: least[n] + 1} for n in least)]
-    others = [{k: v for k, v in s.items() if k not in least} for s in samples]
-    out = list(samples)
-    for new in ({**other, **point} for point in points for other in others):
-        if new not in out:
-            out.append(MappingProxyType(new))
-    return tuple(out)
+    found = [least_counts(left, right, filled) for filled in (True, False)]
+    out: list[dict[str, int]] = []
+    for at in found:
+        if at is not None and at not in out:
+            out.append(at)
+    return out
+
+
+def _least_samples(
+    left: Diagram, right: Diagram, samples: tuple[Mapping[str, CheckAssignmentValue], ...]
+) -> tuple[Mapping[str, CheckAssignmentValue], ...]:
+    """The other values of ``samples`` at the :func:`_least_points`, and at those with one count
+    larger by 1."""
+    points = [
+        point
+        for least in _least_points(left, right)
+        for point in (least, *({**least, n: least[n] + 1} for n in least))
+    ]
+    names = {n for d in (left, right) if d.family is not None for n in d.family.counts}
+    out: list[Mapping[str, CheckAssignmentValue]] = []
+    for point in points:
+        for s in samples:
+            new = {**{k: v for k, v in s.items() if k not in names}, **point}
+            if new not in out:
+                out.append(new)
+    return tuple(MappingProxyType(dict(s)) for s in out)
+
+
+def _refuted_at_least_counts(
+    left: Diagram,
+    right: Diagram,
+    rest: Restriction,
+    again: Callable[[Diagram, Diagram, Restriction | None], Decision],
+) -> tuple[Mapping[str, int], Decision] | None:
+    """The point and the UNEQUAL decision of ``again`` at one of the :func:`_least_points` and
+    every dimension 2 or 3, for sides of at most :data:`_FEW_NODES` nodes."""
+    from archytaszx.diagram.bangbox import BangBoxDomainError
+    from archytaszx.semantics.restrict import Restriction
+
+    dims = {n for d in (left, right) if d.family is not None for n in d.family.dims}
+    for least, dim in itertools.product(_least_points(left, right), (2, 3)):
+        at = {**least, **dict.fromkeys(sorted(dims), dim)}
+        if not all(c.contains(at[c.symbol]) for c in rest.clauses if c.symbol in at):
+            continue
+        try:
+            pair = left.substitute(at), right.substitute(at)
+        except BangBoxDomainError:
+            continue
+        if any(d.family is not None or len(d.nodes) > _FEW_NODES for d in pair):
+            continue
+        clauses = tuple(c for c in rest.clauses if c.symbol not in at)
+        found = again(*pair, Restriction(clauses) if clauses else None)
+        if found.verdict is EqualityVerdict.UNEQUAL:
+            return at, found
+    return None
 
 
 def _decide_open_counts(
-    left: Diagram, right: Diagram, at: Restriction, rest: Restriction
+    left: Diagram,
+    right: Diagram,
+    at: Restriction,
+    rest: Restriction,
+    again: Callable[[Diagram, Diagram, Restriction | None], Decision],
 ) -> Decision:
-    """EQUAL with a kernel proof, else UNEQUAL at sampled counts, else UNKNOWN; ``at`` is what was
-    put in, ``rest`` the clauses the samples keep to."""
+    """EQUAL with a kernel proof, else UNEQUAL at sampled counts or by ``again`` at the least
+    ones, else UNKNOWN; ``at`` is what was put in, ``rest`` the clauses the samples keep to."""
     from archytaszx.semantics.restrict import Restriction
     from archytaszx.semantics.restrict import validate as validate_restriction
 
@@ -1700,21 +1749,37 @@ def _decide_open_counts(
     proof = general_proof(left, right, ())
     if proof is not None:
         return equal(proof)
-    samples = _with_least_counts(left, right, sample_grid(left, right))
+    grid = sample_grid(left, right)
     if not rest.empty:
         rest = validate_restriction(rest, left, right)
-        samples = tuple(
+    for samples in (_least_samples(left, right, grid), grid):
+        kept = [
             s
             for s in samples
             if all(c.symbol not in s or c.contains(s[c.symbol]) for c in rest.clauses)
+        ]
+        run = _run_oracle(
+            left, right, kept, 24, DEFAULT_TOLERANCE, DEFAULT_MAX_ELEMENTS, by_size=True
         )
-    run = _run_oracle(
-        left, right, samples, 24, DEFAULT_TOLERANCE, DEFAULT_MAX_ELEMENTS, by_size=True
-    )
+        if run.mismatch is not None:
+            break
     if run.mismatch is None:
         proof = general_proof(left, right)
         if proof is not None:
             return equal(proof)
+        refuted = _refuted_at_least_counts(left, right, rest, again)
+        if refuted is not None:
+            values, found = refuted
+            point = {**values, **(found.counterexample_original or found.counterexample or {})}
+            shown = ", ".join(f"{n} = {v}" for n, v in values.items())
+            both = Restriction((*at.clauses, *rest.clauses))
+            return replace(
+                found,
+                reason=f"{where}general boxes expanded at {shown}: {found.reason}",
+                counterexample=MappingProxyType(point),
+                counterexample_original=MappingProxyType({**fixed, **point}),
+                restriction=None if both.empty else both,
+            )
         return Decision(EqualityVerdict.UNKNOWN, DecisionMethod.NONE, general_reason(left, right))
     said = run.comparison.reason if run.comparison is not None else ""
     return Decision(
@@ -1741,7 +1806,7 @@ def _decide_general_boxes(
 
     pair, at, rest = numbers_put_in(left, right, restrict)
     if any(side.family is not None for side in pair):
-        return checked(_decide_open_counts(*pair, at, rest), *pair)
+        return checked(_decide_open_counts(*pair, at, rest, again), *pair)
     found = again(*pair, None if rest.empty else rest)
     point = found.counterexample_original or found.counterexample
     return replace(

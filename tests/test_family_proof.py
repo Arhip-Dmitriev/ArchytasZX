@@ -403,7 +403,20 @@ def test_the_value_check_runs_at_the_least_allowed_count(least: int) -> None:
     assert check.status == "pass"
     assert {point["n"] for point, _ in check.points} == {least}
     changed = decide_equal(parse_dsl(row % "1"), pair[1])
-    assert changed.verdict is not EqualityVerdict.EQUAL
+    if least == 100:
+        assert changed.verdict is not EqualityVerdict.EQUAL
+        return
+    assert changed.verdict is EqualityVerdict.UNEQUAL
+    assert changed.counterexample is not None and changed.counterexample["n"] == least
+
+
+def test_a_box_that_is_empty_at_small_counts_is_refuted() -> None:
+    row = "count n, m\nv = Z(1 -> 1) phase{k: %s*k/d}\nrepeat m+3<=j<n as V: v\n"
+    row += "inputs v.in0[j]\noutputs v.out0[j]"
+    changed = decide_equal(parse_dsl(row % "1"), parse_dsl(row % "0"))
+    assert changed.verdict is EqualityVerdict.UNEQUAL
+    assert changed.counterexample is not None
+    assert changed.counterexample["n"] > changed.counterexample["m"] + 3 - 1
 
 
 def test_the_value_check_says_when_no_count_can_be_expanded() -> None:
