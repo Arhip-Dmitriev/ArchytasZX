@@ -23,6 +23,7 @@ boundary assignment and :func:`sym_decls` writes its Lean declarations.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import itertools
 import math
@@ -50,6 +51,9 @@ X_WORK_MAX = 1 << 33
 RESIDUES_MAX = 1 << 24
 # Dimension squared above which a phase-free X node takes an X step.
 SQ_TABLE = 1 << 16
+# The same in the second plan of `sym_plan`, and the table work of a first plan that asks for it.
+SQ_LOW = 1 << 12
+TABLE_WORK_MIN = 1 << 18
 # Residue elimination entry sums above which a plan with shift steps on every shift X node is tried.
 XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
@@ -747,7 +751,51 @@ def _fside(n: int, l: int, a: Ex, b: Ex) -> Ex | None:
     return ("neg", b, n) if r else b
 
 
+def _table_work(refuter: Any, plan: Plan) -> int:
+    """The entries the kernel walks in ``plan``'s node leaves: a table over several labels times
+    its largest dimension, a leaf holding an X node times that node's dimension."""
+    d, total = refuter.labdim, 0
+    for group, (scope, _tab) in zip(plan.groups, plan.final[0], strict=False):
+        size = math.prod(d(x) for x in scope)
+        if len(scope) > 1:
+            total += size * max(d(x) for x in scope)
+        nodes = [plan.net.nodes[i] for i in group] if plan.net is not None else []
+        total += size * max((refuter.dimv(n.dim) for n in nodes if _head(n.kind) == "X"), default=0)
+    return total
+
+
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
+    """:func:`_capped_plan` with X steps from dimension squared `SQ_TABLE`; when it does not
+    build or its :func:`_table_work` exceeds `TABLE_WORK_MIN`, the one from `SQ_LOW` instead if
+    its work is smaller."""
+    before = dict(refuter.__dict__)
+    plan: Plan | None = None
+    failure: NetUnsupported | None = None
+    try:
+        plan = _capped_plan(refuter, net, sigma)
+    except NetUnsupported as exc:
+        failure = exc
+    work = math.inf if plan is None else _table_work(refuter, plan)
+    dims = {refuter.dimv(n.dim) for n in net.nodes if _head(n.kind) == "X"}
+    if work > TABLE_WORK_MIN and any(SQ_LOW < dn * dn <= SQ_TABLE for dn in dims):
+        after = dict(refuter.__dict__)
+        refuter.__dict__.clear()
+        refuter.__dict__.update(before)
+        refuter.__dict__["_sq_cap"] = SQ_LOW
+        with contextlib.suppress(NetUnsupported):
+            low = _capped_plan(refuter, net, sigma)
+            if _table_work(refuter, low) < work:
+                refuter.__dict__.pop("_sq_cap", None)
+                return low
+        refuter.__dict__.clear()
+        refuter.__dict__.update(after)
+    if plan is None:
+        assert failure is not None
+        raise failure
+    return plan
+
+
+def _capped_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """The substitution contraction of ``net`` at the boundary assignment ``sigma``, its residue
     entries counted from 0 under `FRESH_COUNTS`; when a residue table is too large, again with an
     X step for every phase-free X node whose dense table is above `MAX_TABLE`, else with an X
@@ -937,7 +985,8 @@ def _sym_plan(
         dn = dimv(n.dim)
         if _head(n.kind) != "X" or dn <= 0 or m % dn:
             continue
-        sq = dn * dn > min(refuter.MAX_TABLE, SQ_TABLE) or m * dn * dn > X_WORK_MAX
+        cap = refuter.__dict__.get("_sq_cap", SQ_TABLE)
+        sq = dn * dn > min(refuter.MAX_TABLE, cap) or m * dn * dn > X_WORK_MAX
         big = xwide or (xbig and dn ** len(_legs(net, i)) > refuter.MAX_TABLE) or sq
         a = _xshift(refuter, n, dn) if (sq or xa) and n.ph else 0
         if not (xa or sq or a) and n.ph and _xshift(refuter, n, dn):

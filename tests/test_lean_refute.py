@@ -27,6 +27,7 @@ from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_diagram, parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics import lean_subst
 from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_net import LNet, LNode
@@ -1051,6 +1052,33 @@ def test_a_pinned_node_in_a_wide_order_has_no_vector() -> None:
     r.p, r.w = next(iter(_primes(r.M)))
     assert r.v_tables(r.a.net, [((), [1])], [None]) == [".raw"]
     assert str(r.v_tables(r.a.net, [((0,), [1] * 300)], [None])[0]).startswith("(.z ")
+
+
+def test_phase_free_x_nodes_are_summed_by_steps() -> None:
+    text = "a = X(0 -> 1, literal 101)\nb = X(2 -> 1, literal 101)\nc = Z(0 -> 1, literal 101)"
+    wires = "\nwire a.out0 -- b.in0, c.out0 -- b.in1\noutputs b.out0"
+    left = parse_diagram(text + wires)
+    right = parse_diagram(text + " phase{k: k/101}" + wires)
+    source = decide_equal(left, right).refutation
+    assert source is not None
+    assert "RT.unpk" not in source
+
+
+def test_the_plan_with_less_table_work_is_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "a = X(0 -> 1, literal 101)\nb = X(2 -> 1, literal 101)\nc = Z(0 -> 1, literal 101)"
+    wires = "\nwire a.out0 -- b.in0, c.out0 -- b.in1\noutputs b.out0"
+    left = parse_diagram(text + wires)
+    right = parse_diagram(text + " phase{k: k/101}" + wires)
+    work: list[int] = []
+    real = lean_subst._table_work
+
+    def recorded(refuter: object, plan: lean_subst.Plan) -> int:
+        work.append(real(refuter, plan))
+        return work[-1]
+
+    monkeypatch.setattr(lean_subst, "_table_work", recorded)
+    assert decide_equal(left, right).refutation is not None
+    assert work[1] < lean_subst.TABLE_WORK_MIN < work[0]
 
 
 def test_a_zero_phase_is_scanned_once() -> None:
