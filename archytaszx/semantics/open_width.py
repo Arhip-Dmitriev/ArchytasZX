@@ -421,7 +421,10 @@ class Line:
             raise Outside(f"the phases need {self.dim} >= {self.floor}")
         if 2 * d * d > MAX_STEPS:
             raise OverLimit(f"matrices at {self.dim} = {d} (limit {MAX_STEPS} steps)")
-        words = [_word_at(w, d) for w in self.words]
+        return self.matrices(d, [_word_at(w, d) for w in self.words])
+
+    def matrices(self, d: int, words: Sequence[_Word]) -> Pair:
+        """``words`` as matrices at dimension ``d``, the powers of ``s`` in their scalars kept."""
         order = math.lcm(d, *(c.n for c, _parts in scalar_terms(1 / sp.sqrt(d))))
         ring = _ring_of(words, order=order)
 

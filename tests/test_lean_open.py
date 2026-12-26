@@ -78,8 +78,39 @@ outputs o0.out0""",
 )
 HALF = undone(("1: s/2", "1: 1/3"), ("1: -1/3", "1: -s/2"))
 
+ROUND = (
+    """count n
+repeat n as A: a = F(literal 2), b = Z(1 -> 1, literal 2) phase{1: 1/2}
+c = F(literal 2)
+e = F(literal 2)
+wire a.out0 -- b.in0, b.out0 -- c.in0, c.out0 -- e.in0
+chain A: b.out0 -> a.in0
+inputs a.in0
+outputs e.out0""",
+    """count n
+p = Z(1 -> 1, literal 2) phase{1: -1/2}
+repeat n as A: a = Z(1 -> 1, literal 2) phase{1: 1/2}, b = F(literal 2)
+q = Z(1 -> 1, literal 2) phase{1: 1/2}
+c = F(literal 2)
+e = F(literal 2)
+wire p.out0 -- a.in0, a.out0 -- b.in0, b.out0 -- q.in0, q.out0 -- c.in0, c.out0 -- e.in0
+chain A: b.out0 -> a.in0
+inputs p.in0
+outputs e.out0""",
+)
+
+
+def scaled(scalar: str) -> tuple[str, str]:
+    """:data:`ROUND` times ``scalar``."""
+    return f"{ROUND[0]}\nscalar {scalar}", f"{ROUND[1]}\nscalar {scalar}"
+
+
 CASES = {
     **EQUAL,
+    "a phase moved round": ROUND,
+    "a root of d per copy": scaled("sqrt(literal 2)^n"),
+    "d per copy": scaled("(literal 2)^n"),
+    "a sum of powers of d per copy": scaled("(1 + sqrt(literal 2))^n"),
     "Fourier boxes and two labels": (TWO, TWO),
     "one Fourier box and five": (ONCE, AGAIN),
     "two chains that cancel": (MET, AROUND),
@@ -190,7 +221,8 @@ def read_again(text: str, name: str) -> None:
     line = ow.line(left, right)
     bound = re.search(r"theorem main \(([\w ]+) : ℝ\)", text)
     symbols = bound[1].split() if bound else []
-    read_back(text, "main", (left, right), line.dim, line.index, {x: x for x in symbols})
+    named = {x: x for x in symbols}
+    read_back(text, "main", (left, right), line.dim, line.index, named, line.floor)
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -209,6 +241,7 @@ def test_the_export_reads_back_as_the_pair(name: str) -> None:
         ("one Fourier box and five", "links := [⟨⟨1", "links := [⟨⟨2", "not on the wire"),
         ("scalars", "], 3)", "], 2)", "another scalar"),
         ("2n + 1 against n and one", "(2 * n + 1)", "(2 * n)", "other copies"),
+        ("undone", "(hd : 2 ≤ d)", "(hd : 3 ≤ d)", "starts at d = 3, not at 2"),
     ],
 )
 def test_an_altered_text_does_not_read_back(name: str, old: str, new: str, why: str) -> None:
@@ -231,6 +264,7 @@ ALTERED = [
     ),
     ("symbols undone", "[-1, 0]", "[1, 0]"),
     ("scalars", "3)", "2)"),
+    ("a root of d per copy", "g1 := ([([0, -1], [1])], 1)", "g1 := ([([0, -2], [1])], 1)"),
     ("two copies in one", "a := 2", "a := 3"),
 ]
 

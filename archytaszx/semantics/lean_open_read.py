@@ -275,10 +275,14 @@ def read_back(
     dim: str,
     index: str,
     named: Mapping[str, str],
+    floor: int,
 ) -> None:
     """:class:`ReadBackError` unless ``text`` states ``pair``; ``named`` maps the real variables of
-    the theorem to the symbols, ``dim`` and ``index`` are the pair's dimension and count."""
+    the theorem to the symbols, ``dim`` and ``index`` are the pair's dimension and count, ``floor``
+    the least dimension."""
     lean = _Lean(text, name, named)
+    if lean.floor != floor:
+        raise ReadBackError(f"the theorem starts at d = {lean.floor}, not at {floor}")
     for side, diagram in zip("LR", pair, strict=True):
         dims = {
             str(p.dim.to_sympy()) for x in diagram.nodes.values() for p in (*x.outputs, *x.inputs)

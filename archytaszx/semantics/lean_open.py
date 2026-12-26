@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any
 
@@ -217,13 +217,78 @@ def _rule(ring: LaurentRing, pair: ow.Pair) -> tuple[int, str]:
     parts."""
     if pair.left == pair.right:
         return 1, "[]"
+    return _written(ring, _recurrence(ring, pair))
+
+
+def _recurrence(ring: LaurentRing, pair: ow.Pair) -> list[Laurent]:
+    """The recurrence of the middles of ``pair`` over ``ring``."""
     found = pair.recurrence()
     if found is None:
         raise NetUnsupported("no short recurrence of the copies was found")
     size = pair.size(len(found)) * ring.degree
     if size > MAX_SIZE:
         raise NetUnsupported(f"the check in Lean would hold {size} numbers (limit {MAX_SIZE})")
-    values = [bw.element(ring, _terms(c)) for c in found]
+    return [bw.element(ring, _terms(c)) for c in found]
+
+
+def _shared(line: ow.Line) -> tuple[Terms, list[Terms]]:
+    """The common factor of both sides' scalars per copy that holds their powers of ``s``, and
+    the rest of each."""
+    ratios = [w.ratio for w in line.words]
+    powers = {parts.get(ow.S, Fraction(0)) for terms in ratios for _c, parts in terms}
+    if len(powers) == 1:
+        rest = [
+            [(c, {x: q for x, q in parts.items() if x != ow.S}) for c, parts in terms]
+            for terms in ratios
+        ]
+        return [(Cyclo.rational(1), {ow.S: powers.pop()})], rest
+    if ratios[0] != ratios[1]:
+        raise NetUnsupported("the scalars per copy hold different sums of powers of the dimension")
+    return ratios[0], [ow.ONE, ow.ONE]
+
+
+def _matrix_rule(ring: LaurentRing, line: ow.Line, d: int) -> tuple[int, str]:
+    """:func:`_rule` at dimension ``d`` by matrices with the powers of ``s`` in the scalars kept,
+    checked in this form."""
+    pair = line.matrices(d, line.words)
+    if pair.left == pair.right:
+        return 1, "[]"
+    factor, rest = _shared(line)
+    bare = [replace(w, ratio=r) for w, r in zip(line.words, rest, strict=True)]
+    found = _recurrence(ring, line.matrices(d, bare))
+    shared = bw.element(ring, factor)
+    power = ring.one
+    for i in reversed(range(len(found))):
+        power = power * shared
+        found[i] = found[i] * power
+    if not _follows(pair, found):
+        raise NetUnsupported(f"the recurrence at {line.dim} = {d} does not hold as Lean reads it")
+    return _written(ring, found)
+
+
+def _follows(pair: ow.Pair, found: Sequence[Laurent]) -> bool:
+    """Whether the sides of ``pair`` agree at the first ``len(found)`` counts and the next middles
+    are the combination ``found`` of these."""
+    sides = (pair.left, pair.right)
+    ring = pair.left.p.ring
+    middles = [s.c1 for s in sides]
+    sums: list[dict[Any, Laurent]] = [{}, {}]
+    for c in found:
+        if pair.left.at(middles[0]) != pair.right.at(middles[1]):
+            return False
+        c = bw.element(ring, _terms(c))
+        for out, y in zip(sums, middles, strict=True):
+            for k, x in y.terms.items():
+                out[k] = out[k] + c * x if k in out else c * x
+        middles = [s.p * y * s.q for s, y in zip(sides, middles, strict=True)]
+    return all(
+        {k: x for k, x in out.items() if x} == dict(y.terms)
+        for out, y in zip(sums, middles, strict=True)
+    )
+
+
+def _written(ring: LaurentRing, values: Sequence[Laurent]) -> tuple[int, str]:
+    """The recurrence ``values`` as ``D`` and ``cs``."""
     den = math.lcm(1, *(c.den for c in values))
     cells = []
     for c in values:
@@ -279,7 +344,7 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
                         f"the matrices at {line.dim} = {d} would need {work} products in Lean "
                         f"(limit {MAX_PRODUCTS})"
                     )
-            rules[d] = _rule(fine.get(d, ring), pair)
+            rules[d] = _matrix_rule(fine[d], line, d) if d in fine else _rule(ring, pair)
     except (bw.Outside, bw.OverLimit, LaurentError) as exc:
         raise NetUnsupported(str(exc)) from exc
     phases = _Phases()
@@ -404,7 +469,13 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
     text = "\n".join(lines)
     try:
         read_back(
-            text, name, (left, right), line.dim, line.index, dict(zip(names, symbols, strict=True))
+            text,
+            name,
+            (left, right),
+            line.dim,
+            line.index,
+            dict(zip(names, symbols, strict=True)),
+            line.floor,
         )
     except ReadBackError as exc:
         raise NetUnsupported(f"the text does not read back as the pair: {exc}") from exc
