@@ -367,9 +367,16 @@ def _finish(diagram: Diagram) -> Diagram:
     ]
     if bad:
         raise ParseDomainError(
-            "input is not a valid diagram: " + "; ".join(issue.message for issue in bad)
+            "input is not a valid diagram: "
+            + "; ".join(issue.message + _dimension_count(issue.message) for issue in bad)
         )
     return diagram
+
+
+def _dimension_count(message: str) -> str:
+    """The range of a box with a dimension as its count, for a message that refuses it."""
+    match = re.fullmatch(r"symbol '(\w+)' .*\['dimension', 'multiplicity'\]", message)
+    return f"; the range 'repeat j<{match[1]}' reads a dimension as a count" if match else ""
 
 
 def _phase_dims(node: Node) -> tuple[Dim, ...]:
@@ -932,12 +939,38 @@ def _mult_of(node: _Expr) -> Mult:
         ) from exc
 
 
+@contextlib.contextmanager
+def _naming_range(text: str) -> Iterator[None]:
+    """A refusal of the box count ``text`` ends with the range that has as many copies."""
+    try:
+        yield
+    except ParseError as exc:
+        from archytaszx.repl.countrange import range_hint
+
+        hint = range_hint(text)
+        if not hint:
+            raise
+        raise ParseGrammarError(f"{exc}{hint}") from exc
+
+
+def _box_mult(text: str) -> Mult:
+    """The multiplicity ``text`` of a box."""
+    with _naming_range(text):
+        return _mult_of(_parse_expr(text, "multiplicity"))
+
+
 def _mult_names(node: _Expr) -> set[str]:
     """The names a multiplicity AST uses, or none when it is not one."""
     try:
         return set(_mult_of(node).free_symbols)
     except ParseError:
         return set()
+
+
+def _box_names(text: str) -> set[str]:
+    """The names the multiplicity ``text`` of a box uses."""
+    with _naming_range(text):
+        return _mult_names(_parse_expr(text, "multiplicity"))
 
 
 def _with_mults(dim: Dim, mults: Collection[str]) -> Dim:
@@ -2066,12 +2099,13 @@ class _Dsl:
 
     def multiplicity(self, text: str) -> Mult:
         """A box multiplicity: a bare int is abstracted, ``literal INT`` kept concrete."""
-        node = _parse_expr(text, "multiplicity")
+        with _naming_range(text):
+            node = _parse_expr(text, "multiplicity")
         if isinstance(node, _Num):
             return self.abstraction.count(node.value)
         if isinstance(node, _Lit):
             return Mult(node.value)
-        return _mult_of(node)
+        return _box_mult(text)
 
     def add_box(self, name: str, box: _DslBox) -> None:
         if name in self.boxes:
@@ -2389,9 +2423,9 @@ def _dsl_prepass(statements: Sequence[str]) -> _Prepass:
                 if match["value"] is not None:
                     reuse.setdefault(_signed(match["value"]), match["name"])
         elif keyword == "box" and (box := _DSL_BOX_RE.fullmatch(text)) is not None:
-            mults |= _mult_names(_parse_expr(box["mult"], "multiplicity"))
+            mults |= _box_names(box["mult"])
         elif keyword == "repeat" and (rep := _DSL_REPEAT_RE.fullmatch(text)) is not None:
-            mults |= _mult_names(_parse_expr(rep["mult"], "multiplicity"))
+            mults |= _box_names(rep["mult"])
     return _Prepass(reuse, frozenset(mults), dims[0] if dims else _DEFAULT_DIM, frozenset(names))
 
 

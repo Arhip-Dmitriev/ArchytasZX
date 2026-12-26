@@ -55,6 +55,7 @@ from archytaszx.diagram.ranges import (
     subst,
     var,
 )
+from archytaszx.repl.countrange import range_hint
 from archytaszx.repl.parser import (
     _DSL_BINDING_RE,
     _DSL_COPY_SCALAR_RE,
@@ -62,6 +63,7 @@ from archytaszx.repl.parser import (
     _IDENTIFIER,
     ParseDomainError,
     ParseGrammarError,
+    _box_mult,
     _carried,
     _check_bound_phases,
     _did_you_mean,
@@ -70,7 +72,6 @@ from archytaszx.repl.parser import (
     _dsl_prepass,
     _expand,
     _keyword,
-    _mult_of,
     _name,
     _parse_expr,
     _phases,
@@ -265,6 +266,10 @@ class GeneralDsl(_Dsl):
             try:
                 rng = read_range(ranges, above, known)
             except RangeError as exc:
+                if box.counted and (named := range_hint(box.ranges)):
+                    raise ParseGrammarError(
+                        f"'repeat {box.ranges}': no bound of one index{named}"
+                    ) from exc
                 lost = re.search(r"index '(\w+)' needs", str(exc))
                 hint = f"; a count is declared by 'count {lost[1]}'" if lost else ""
                 raise ParseGrammarError(f"{exc}{hint}") from exc
@@ -279,7 +284,7 @@ class GeneralDsl(_Dsl):
     @staticmethod
     def _counted(text: str) -> str:
         """An old multiplicity as an index term."""
-        expr = _mult_of(_parse_expr(text.removeprefix("literal"), "multiplicity")).to_sympy()
+        expr = _box_mult(text.removeprefix("literal")).to_sympy()
         return str(sp.expand(expr))
 
     # -- ports
