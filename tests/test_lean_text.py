@@ -668,7 +668,9 @@ def _spider_pair(head: str, dim: str, left: str, right: str) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize("head", ["dim d = 3", "dim d"])
-@pytest.mark.parametrize("phase", ["k: k*pi", "1: sqrt(4)", "k: k*4^(1/2)/3", "1: exp(0)/3"])
+@pytest.mark.parametrize(
+    "phase", ["k: k*pi", "1: sqrt(4)", "k: k*4^(1/2)/3", "k: k*4^((1/2))/3", "k: k*4^(((1/2)))/3"]
+)
 def test_a_phase_with_a_root_or_pi_is_refused(head: str, phase: str) -> None:
     source, lines = _export(_decided(*_spider_pair(head, "d", phase, phase)), CERT)
     assert "main_text" not in source

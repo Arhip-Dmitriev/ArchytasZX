@@ -1730,7 +1730,9 @@ def _covered(text: str, values: Mapping[str, int], positive: Sequence[str] | Non
         if positive is not None and "scalar " in row:
             _sums_of_roots(row)
         for m in re.finditer(r"\bphase\s*[{(\[]", row):
-            if re.search(r"\b(?:pi|sqrt|exp|I)\b|\^\s*\([^()]*/", _bracketed(row, m.end())):
+            phase = _bracketed(row, m.end())
+            powers = [_bracketed(phase, p.end()) for p in re.finditer(r"\^[\s+-]*\(", phase)]
+            if re.search(r"\b(?:pi|sqrt|exp|I)\b", phase) or any("/" in x for x in powers):
                 raise TextUnread("a phase has pi, a root or a fractional power")
     why = unread(text, values, positive)
     if why is not None:
