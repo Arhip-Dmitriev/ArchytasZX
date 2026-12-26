@@ -781,10 +781,11 @@ def export_fraction(
         *facts,
         f"  have h := {spot}.{final} {args}",
         "  refine ⟨h.1, fun σ hσ => ?_⟩",
-        "  have e := h.2 σ hσ",
-        "  simp only [one_mul] at e",
-        "  rw [e, hc]",
     ]
+    if d0 == d1:
+        lines.append("  rw [hc]")
+    else:
+        lines += ["  have e := h.2 σ hσ", "  simp only [one_mul] at e", "  rw [e, hc]"]
     note = "  The scalars are one fraction written in two ways: the pair with both scalars 1, then"
     head = source.split("-/\n", 1)[0].removeprefix("/-\n") if source.startswith("/-") else ""
     return (
