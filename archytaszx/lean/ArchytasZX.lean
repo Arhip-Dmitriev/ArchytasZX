@@ -237,5 +237,7 @@ import ArchytasZX.IdxCount
 import ArchytasZX.FamWalk
 import ArchytasZX.FamWalkEval
 import ArchytasZX.FamWalkShift
+import ArchytasZX.FamGhz
+import ArchytasZX.FamGhzEval
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
