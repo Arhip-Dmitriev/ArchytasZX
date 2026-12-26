@@ -582,7 +582,17 @@ def general_proof(
     if not ways or left.family is None or right.family is None:
         return None
     search = _Search(ways)
-    found = search.solve(left, right)
+    try:
+        pair = kernel.unscaled(left), kernel.unscaled(right)
+        apart = left.scalar == right.scalar and left.scalar != pair[0].scalar
+        if apart:
+            found = search.solve(*pair)
+            if found is not None:
+                return kernel.scaled(found, left, right)
+    except kernel.KernelError:
+        return None
+    if not apart:
+        found = search.solve(left, right)
     if found is None and search.stopped and stopped is not None:
         stopped.append(search.stopped)
     return found

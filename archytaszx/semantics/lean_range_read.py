@@ -74,11 +74,11 @@ class ReadBackError(Exception):
 
 # -- the parser ----------------------------------------------------------------------------------
 
-_TOKEN = re.compile(r"\s*(\d+|[A-Za-zσℕℝℤ_][\w']*|=>|::|\+\+|⁻¹|[∃∧∨≤=+\-*/%^()\[\],:.|])")
+_TOKEN = re.compile(r"\s*(\d+|[A-Za-zσℕℝℤℂ_][\w']*|=>|::|\+\+|⁻¹|[∃∧∨≤=+\-*/%^()\[\],:.|])")
 _LEVELS = (("::", "++"), ("+", "-"), ("*", "/", "%"))
 _FIELDS = {"set": 2, "dropLast": 0, "tail": 0, "reverse": 0, "length": 0}
 _CALLS = {"rd": 2, "rdz": 2, "GBelow": 2, "Int.toNat": 1, "ex": 1, "fou": 3, "tT": 2, "tTi": 2}
-_CALLS |= {"GFam.gW": 1, "NK.C": 1, "NK.Z": 2, "NK.X": 2}
+_CALLS |= {"Real.sqrt": 1, "Complex.exp": 1, "GFam.gW": 1, "NK.C": 1, "NK.Z": 2, "NK.X": 2}
 
 
 class _Parser:
@@ -204,7 +204,7 @@ class _Parser:
                 parts.append(self.prop())
             if self.now == ":" and len(parts) == 1:
                 self.take()
-                kind = self.take("ℕ", "ℤ", "ℝ", "List")
+                kind = self.take("ℕ", "ℤ", "ℝ", "ℂ", "List")
                 if kind == "List":
                     self.take("ℕ")
                 parts = [("cast", parts[0], kind)]
@@ -383,8 +383,9 @@ class _Reader:
         self.items = [
             Wires(w.kind, w.range, (end,)) for w in f.wires if w.kind != "link" for end in w.ends
         ]
-        if diagram.scalar.to_sympy() != 1 or any(b.copy_scalar is not None for b in f.boxes):
+        if any(b.copy_scalar is not None for b in f.boxes) or diagram.divisors:
             raise ReadBackError("a scalar that the Lean file does not state")
+        self.scalar = diagram.scalar.to_sympy()
 
     def fail(self, what: str) -> None:
         raise ReadBackError(f"the Lean file has another {what} than the diagram")
@@ -563,6 +564,11 @@ class _Reader:
         if sp.simplify(sp.expand(a - b.xreplace(plain))) != 0:
             self.fail(what)
 
+    def factor(self, text: str | None) -> None:
+        """``text`` is the scalar of the diagram, no text the scalar 1."""
+        found = sp.Integer(1) if text is None else _Real(self, None).value(_parsed(text))
+        self.equal(found, self.scalar, "scalar")
+
     def check(self) -> None:
         self.sets()
         self.tables()
@@ -576,6 +582,10 @@ def _numbers(t: Any) -> set[int]:
     if t[:2] == ("=", ("name", "k")) and t[2][0] == "num":
         return {t[2][1]}
     return set().union(*map(_numbers, t)) if t else set()
+
+
+CONSTANTS = {"Complex.I": sp.I, "Real.pi": sp.pi}
+"""Numbers with a name."""
 
 
 class _Real:
@@ -593,11 +603,13 @@ class _Real:
         if head == "name":
             if rest[0] == "k" and k is not None:
                 return k
+            if rest[0] in CONSTANTS:
+                return CONSTANTS[rest[0]]
             if rest[0] in self.reader.named:
                 return sp.Symbol(self.reader.named[rest[0]], positive=True)
             return self.reading(t)
         if head == "cast":
-            if rest[1] not in ("ℕ", "ℝ"):
+            if rest[1] not in ("ℕ", "ℝ", "ℂ"):
                 return self.reading(rest[0])
             return self.value(rest[0], k, rest[1] == "ℕ")
         if head == "if" and rest[0][:2] == ("=", ("name", "k")) and rest[0][2][0] == "num":
@@ -611,6 +623,8 @@ class _Real:
             return -parts[0]
         if head == "inv":
             return 1 / parts[0]
+        if head in ("Real.sqrt", "Complex.exp"):
+            return sp.sqrt(parts[0]) if head == "Real.sqrt" else sp.exp(parts[0])
         if head in ("+", "-", "*", "/", "^"):
             a, b = parts
             return {"+": a + b, "-": a - b, "*": a * b, "^": a**b}[head] if head != "/" else a / b
@@ -721,13 +735,13 @@ def _compare(text: str, name: str, pair: tuple[Diagram, Diagram], named: Mapping
     _meanings(pair, {named.get(n, "") for n in lists.group(2).split()}, False)
     args = " ".join(names)
     m = re.fullmatch(
-        rf"\((\w+) {re.escape(args)} \(by gd\)\)\.ev σ = \((\w+) {re.escape(args)} \(by gd\)\)"
-        r"\.ev σ",
+        rf"(?:(.+) \* )?\((\w+) {re.escape(args)} \(by gd\)\)\.ev σ = "
+        rf"(?:(.+) \* )?\((\w+) {re.escape(args)} \(by gd\)\)\.ev σ",
         claim,
     )
     if m is None:
         raise ReadBackError("the claim of the main theorem")
-    for family, diagram in zip(m.groups(), pair, strict=True):
+    for factor, family, diagram in zip(m.groups()[::2], m.groups()[1::2], pair, strict=True):
         fields = _Fields(text, family)
         if fields.head != head:
             raise ReadBackError("a family with other parameters than the main theorem")
@@ -736,6 +750,7 @@ def _compare(text: str, name: str, pair: tuple[Diagram, Diagram], named: Mapping
         for one, other in ((stated, reader.assumed), (reader.assumed, stated)):
             if one != other and satisfiable(one, negated(other)):
                 reader.fail("condition on the counts and dimensions")
+        reader.factor(factor)
         reader.check()
     left, right = (d.family for d in pair)
     assert left is not None and right is not None

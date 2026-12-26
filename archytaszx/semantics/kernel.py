@@ -177,7 +177,7 @@ class Inference:
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
     bounded_width, induction, induction_offset, induction_param, induction_offset_param,
     phase_instance, subst, shift, or for general boxes relabel, tidy, removal, cut, parts, copies,
-    join_items, wires, cases, no_values and without_boxes."""
+    join_items, wires, cases, no_values, without_boxes and scaled."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -683,6 +683,22 @@ def relabel(a: Diagram, b: Diagram) -> Theorem:
     if a.family is None or not _same(a, b):
         raise KernelError("relabel: the general boxes differ")
     return Theorem(_TOKEN, a, b, Inference("relabel"))
+
+
+def unscaled(d: Diagram) -> Diagram:
+    """A diagram with general boxes with the scalar 1."""
+    if d.family is None or d.divisors:
+        raise KernelError("scaled: no general boxes, or a scalar with a divisor")
+    return GeneralDiagram(d.family, Scalar.one(), d.parameters)
+
+
+@_trace.traced("kernel.scaled")
+def scaled(t: Theorem, a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` when both have one scalar and ``t`` joins them without it."""
+    if repr(a.scalar) != repr(b.scalar) or a.parameters or b.parameters:
+        raise KernelError("scaled: different scalars, or a parameter with a value")
+    _expects("scaled", t, unscaled(a), unscaled(b))
+    return Theorem(_TOKEN, a, b, Inference("scaled", (t,)))
 
 
 def _of_moves(t: Theorem, name: str) -> None:

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.family_moves import _solved, _value_of, _without
@@ -653,13 +653,22 @@ class RangeExport(FamWriter):
             for _, node in f.nodes:
                 for x in sorted(() if node.phase is None else node.phase.free_symbols - known):
                     self.reals.setdefault(x, "r_" + re.sub(r"\W", "_", x))
+        scalar, t = _without_scalar(t)
         last = self.theorem(t)
         a, c = self.fam(t.lhs), self.fam(t.rhs)
+        proof = f"{last} {self.args(a.params)} σ"
+        factor = ""
+        if scalar is not None:
+            free = {str(x.name) for x in scalar.free_symbols}
+            if not free <= {*a.params, *self.reals}:
+                raise NetUnsupported("a scalar with a parameter of its own")
+            factor = self.printer(a).sym.render(scalar, "ℂ", "ℕ") + " * "
+            proof = f"congrArg ({factor}·) ({proof})"
         self.decls.append(
             "/-- Both sides have the same entries at every value of the counts, dimensions and "
             "phase\nparameters the conditions allow. -/\n"
             f"theorem {name} {self.binders(a.params, a.family.assumed)} (σ : Lab → ℕ) :\n"
-            f"    {a.call}.ev σ = {c.call}.ev σ :=\n  {last} {self.args(a.params)} σ"
+            f"    {factor}{a.call}.ev σ = {factor}{c.call}.ev σ :=\n  {proof}"
         )
         return (
             "/-\n  Each diagram is a GFam: its ports, links, boundary slots and node copies as "
@@ -673,11 +682,25 @@ class RangeExport(FamWriter):
         )
 
 
+def _without_scalar(t: Theorem) -> tuple[Any, Theorem]:
+    """The scalar of both sides, None for 1, and the theorem without it."""
+    from archytaszx.semantics import kernel
+
+    scalar = t.lhs.scalar.to_sympy()
+    if scalar == 1 and t.rhs.scalar.to_sympy() == 1:
+        return None, t
+    if t.inference.kind == "scaled":
+        return scalar, t.inference.premises[0]
+    if t.inference.kind == "relabel":
+        return scalar, kernel.relabel(kernel.unscaled(t.lhs), kernel.unscaled(t.rhs))
+    raise NetUnsupported("a scalar on a diagram with general boxes")
+
+
 def export_general(t: Theorem, name: str = "main") -> str:
     """The Lean source of ``t``; NetUnsupported when a rule or a generator has no export."""
     out = RangeExport()
     text = out.source(t, name)
-    params = out.fam(t.lhs).params
+    params = out.fam(_without_scalar(t)[1].lhs).params
     named = {lean: n for n, lean in (*params.items(), *out.reals.items())}
     try:
         read_back(text, name, (t.lhs, t.rhs), named)

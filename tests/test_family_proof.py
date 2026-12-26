@@ -172,11 +172,11 @@ def test_proved_for_every_count_and_refuted_when_altered(name: str) -> None:
 
 @pytest.mark.parametrize(
     ("line", "missing"),
-    [("w = W(1 -> 2)", None), ("w = W(1 -> 2)\nscalar 2", "a scalar on a diagram")],
+    [("", None), ("\ncopy scalar V: 2", "a scalar on a diagram")],
 )
 def test_the_export_of_a_box_with_w_nodes(line: str, missing: str | None) -> None:
-    text = "count n\n" + line + "\nrepeat {0}<n: w\n"
-    text += "inputs w.in0[{0}]\noutputs w.out0[{0}], w.out1[{0}]"
+    text = "count n\nw = W(1 -> 2)\nrepeat {0}<n as V: w\n"
+    text += "inputs w.in0[{0}]\noutputs w.out0[{0}], w.out1[{0}]" + line
     found = decide_equal(parse_dsl(text.format("j")), parse_dsl(text.format("i")))
     assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
     if missing is None:
@@ -461,8 +461,6 @@ def test_boundary_items_of_two_dimensions_are_not_aligned() -> None:
 @pytest.mark.parametrize(
     ("line", "part"),
     [
-        ("scalar 2", "a scalar"),
-        ("scalar d^2", "a scalar"),
         ("copy scalar V: 2", "a scalar on a box"),
     ],
 )
@@ -472,6 +470,20 @@ def test_no_equal_without_a_lean_lemma(line: str, part: str) -> None:
     found = decide_equal(left, right)
     assert found.verdict is EqualityVerdict.UNKNOWN and f"({part}: " in found.reason
     assert general_proof(left, left) is not None
+
+
+@pytest.mark.parametrize("scalar", ["2", "1/d", "2^n", "1/sqrt(d)", "I/d^n"])
+def test_a_common_scalar_is_stated_in_the_export(scalar: str) -> None:
+    left, right = (parse_dsl(f"{text}\nscalar {scalar}") for text in EQUATIONS["ring"][:2])
+    found = decide_equal(left, right)
+    assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
+    text = kernel.lean(found.proof)
+    params = {"p_n": "n", "p_d": "d"}
+    read_back(text, "main", (left, right), params)
+    for other in (parse_dsl(EQUATIONS["ring"][0]), parse_dsl(EQUATIONS["ring"][0] + "\nscalar 3")):
+        with pytest.raises(ReadBackError):
+            read_back(text, "main", (other, right), params)
+        assert decide_equal(other, right).verdict is not EqualityVerdict.EQUAL
 
 
 def _stated(name: str) -> tuple[str, str, tuple[Diagram, Diagram], dict[str, str]]:
