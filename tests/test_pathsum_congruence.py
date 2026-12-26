@@ -202,7 +202,7 @@ def test_decide_proves_the_draper_pair_by_congruences() -> None:
     assert found.verdict is EqualityVerdict.EQUAL
     assert "the same congruences mod 2^9" in found.reason
     text = export_net(left, right)
-    assert "apply finalC_sound 512" in text
+    assert "apply finalCB_sound 512" in text
     assert "dyadicB" not in text
 
 

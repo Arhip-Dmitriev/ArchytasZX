@@ -744,3 +744,15 @@ def test_a_long_table_of_few_entries_is_written_by_them(dim: int, phase: str, ru
     text = export_net(d, d)
     assert (f"spv ([({phase[1:5]}, " in text) == ruled
     assert ("| 1 => fun v => (([0, " in text) != ruled
+
+
+def test_unused_variables_of_a_stretch_are_dropped_in_one_step() -> None:
+    n = lean_pathsum.ELIM_BATCH
+    drops = [t for y in range(n) for t in (f".front {y}", ".elim")]
+    pivot = [".front 40", ".front 41", ".hhPivot"]
+    steps = [".norm", *drops[:6], *pivot, *drops[6:], ".canon 50"]
+    joined = lean_pathsum._joined(steps)
+    mask = sum(1 << 2 * y for y in range(n))
+    assert joined == [".norm", *pivot, f".elims {hex(mask)} {n}", ".canon 50"]
+    assert lean_pathsum._fac_counts(joined) == lean_pathsum._fac_counts(steps) == (n + 1, 0, 0)
+    assert lean_pathsum._joined([*drops[2:], ".norm"]) == [*drops[2:], ".norm"]

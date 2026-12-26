@@ -331,13 +331,66 @@ def _fac_model(steps: Sequence[str], m: int) -> sp.Expr:
             out *= Rt(2) * Om(m) ** (7 * m // 8)
         elif st.startswith(".columns "):
             out *= 2 ** (st.count(",") + 1)
+        elif st.startswith(".elims "):
+            out *= 2 ** int(st.split()[2])
     return out
+
+
+ELIM_BATCH = 16
+"""The fewest unused path variables `.elims` drops in one step."""
+
+
+def _joined(steps: Sequence[str]) -> list[str]:
+    """``steps`` with the `.elim` steps of a stretch of head steps gathered into one `.elims`."""
+    out: list[str] = []
+    stretch: list[str] = []
+    gone: list[int] = []
+
+    def close() -> None:
+        if len(gone) < ELIM_BATCH:
+            for y in gone:
+                stretch.extend((f".front {y}", ".elim"))
+        else:
+            mask = sum(1 << (2 * y if y < 1 << 20 else 2 * (y - (1 << 20)) + 1) for y in gone)
+            stretch.append(f".elims {hex(mask)} {len(gone)}")
+        out.extend(stretch)
+        stretch.clear()
+        gone.clear()
+
+    for st in steps:
+        if st == ".elim" and stretch and stretch[-1].startswith(".front "):
+            gone.append(int(stretch.pop().split()[1]))
+        elif st.startswith(".front ") or st in (".hhPivot", ".hhCons"):
+            stretch.append(st)
+        else:
+            close()
+            out.append(st)
+    close()
+    return out
+
+
+FAC_COUNT = 200
+"""Steps from which a side's step factors are counted by `facN`."""
+
+
+def _fac_counts(steps: Sequence[str]) -> tuple[int, int, int]:
+    """The exponents of `facN` for ``steps``."""
+    two = sum(st in (".elim", ".hhCons", ".hhPivot", ".hhNl") for st in steps)
+    two += sum(st.count(",") + 1 for st in steps if st.startswith(".columns "))
+    two += sum(int(st.split()[2]) for st in steps if st.startswith(".elims "))
+    return two, steps.count(".omega"), steps.count(".omegaConj")
 
 
 def _fac_lines(side: str, steps: Sequence[str], m: int, text: str) -> list[str]:
     """The theorem that side ``side``'s step factors multiply to ``text``."""
     lines = [f"theorem fac{side} : facs steps{side} = {text} := by"]
-    if any(st.startswith(".columns ") for st in steps):
+    if len(steps) >= FAC_COUNT or any(st.startswith(".elims ") for st in steps):
+        two, w, wc = _fac_counts(steps)
+        lines.append(f"  rw [facs_eq steps{side} {two} {w} {wc} (by decide +kernel)]")
+        if not (w or wc):
+            lines[:0] = [f"set_option exponentiation.threshold {two + 1} in"]
+            return [*lines, "  norm_num", ""]
+    elif any(st.startswith(".columns ") for st in steps):
         lines.append(f"  simp only [steps{side}, facs, fac, List.length_cons, List.length_nil]")
     else:
         lines.append(f"  simp only [steps{side}, facs, fac]")
@@ -1794,6 +1847,32 @@ def _plain_round(side: _NetSide, ys: Sequence[int], m: int) -> bool:
     return bool(side.rows) and all(n == 2 for n in seen.values())
 
 
+def _half_checks(half: str, pin: str, run: str, m: int, large: bool) -> list[str]:
+    """The side conditions of a round of halved variables and its ties on the path sum ``run``."""
+    if not large:
+        check = f"hhsOK {m} {half} {run} && pinsOK {pin} (hhsS {half} {run})"
+        return [f"theorem {half}_ok : ({check}) = true := by decide +kernel"]
+    after = f"(hhsF {half} {run})"
+    goals = [
+        f"hhsK {m} {half} {run}",
+        f"hhsP {m} {half} {run}",
+        f"hhsC {half} {run}",
+        f"(runsEnd {half}.keys (keyed {half} {run})).isEmpty",
+        f"(incB {pin}.keys && decide (sortB Nat.ble ({after}.path.filter {pin}.has) = {pin}.keys))",
+        f"decide (squash (sortB Nat.ble ({after}.cons.flatMap (pinKey {pin}))) = {pin}.keys)",
+    ]
+    names = [f"{half}_{x}" for x in ("keys", "phase", "cons", "runs", "path", "ties")]
+    return [
+        *(
+            f"theorem {name} : {goal} = true := by decide +kernel"
+            for name, goal in zip(names, goals, strict=True)
+        ),
+        f"theorem {half}_ok : (hhsFOK {m} {half} {run} && pinsOK {pin} {after}) = true :=",
+        f"  hhsF_pins {' '.join(names)}",
+        "",
+    ]
+
+
 def _batched(
     tag: str, side: _NetSide, m: int, large: bool = False
 ) -> tuple[list[str], str, list[str]]:
@@ -1806,7 +1885,7 @@ def _batched(
         return lines, data, rewrites
     first, simps = _net_data(tag), []
     hhs = "hhsF" if large else "hhsS"
-    ok, sound = ("hhsFOK", "hhsF_sound") if large else ("hhsOK", "hhs_sound")
+    sound = "hhsF_sound" if large else "hhs_sound"
     for k, (ys, edges) in enumerate(side.batch):
         run, half, pin = f"run{k}{tag}", f"half{k}{tag}", f"tie{k}{tag}"
         steps = ", ".join(side.steps) if k == 0 else ".norm"
@@ -1828,10 +1907,7 @@ def _batched(
             f"def {half} : RenT := {_pin_table([(y, y) for y in ys], flat=True)}",
             f"def {pin} : RenT := {_pin_table(edges)}",
             "",
-            (
-                f"theorem {half}_ok : ({ok} {m} {half} {run} && "
-                f"pinsOK {pin} ({hhs} {half} {run})) = true := by decide +kernel"
-            ),
+            *_half_checks(half, pin, run, m, large),
             f"theorem {half}_len : {half}.keys.length = {len(ys)} := by decide +kernel",
             "",
         ]
@@ -2691,6 +2767,30 @@ def _listed_lines(tag: str, side: _NetSide, m: int, off: Sequence[int] = ()) -> 
             facts = f"List.forall_mem_cons.2 ⟨nd{tag}{i}, {facts}⟩"
         listed = ", ".join(f"r{tag}{i}" for i in ruled)
         sound, rest = "nodes_sound_off", f"{list(off)} PT_ok ns{tag} [{listed}] {DK} ({facts}) {DK}"
+    checks = [DK] * 5
+    split: list[str] = []
+    if len(chunks) > 1:
+        kept = f"(ns{{}}.filter fun s => decide (s.phi ∉ {list(off)}))"
+        for j in range(len(chunks)):
+            arg = kept.format(f"{tag}{j}") if off else f"ns{tag}{j}"
+            split += [
+                f"theorem ns{tag}{j}_ok : NS.allOK {m} {own} {labs} {dig} PT {arg} = true :=",
+                "  by decide +kernel",
+                "",
+            ]
+        whole = f"ns{tag}{len(chunks) - 1}_ok"
+        for j in reversed(range(len(chunks) - 1)):
+            whole = f"NS.allOK_{'filter' if off else 'append'} ns{tag}{j}_ok ({whole})"
+        names = " ".join(f"ns{tag}{j}" for j in range(len(chunks)))
+        split += [f"disj_chain disj{tag} {m} {dig} ns{tag} {names}", ""]
+        for name, claim in (
+            ("dims", f"dimsT E {labs} digT{tag}"),
+            ("cover", f"allIn (N{tag}.int ++ N{tag}.bnd) (labelsOf N{tag}.nodes)"),
+            ("sub", f"allIn {labs} (N{tag}.int ++ N{tag}.bnd)"),
+        ):
+            split += [f"theorem {name}{tag} : {claim} = true := by decide +kernel", ""]
+        checks = [f"({whole})", f"disj{tag}", f"dims{tag}", f"cover{tag}", f"sub{tag}"]
+        rest = rest.removesuffix(DK) + checks[0]
     return [
         *_own_lines(tag, side, True),
         *(f"def ns{tag}{j} : List NS := [{', '.join(ch)}]" for j, ch in enumerate(chunks)),
@@ -2701,6 +2801,7 @@ def _listed_lines(tag: str, side: _NetSide, m: int, off: Sequence[int] = ()) -> 
         f"noncomputable def ps{tag} : List (Node × Frag) := ns{tag}.map (NS.pair {m} {dig})",
         "",
         *own_facts,
+        *split,
         f"theorem net{tag} : NetPSD E N{tag} {m} {own} {labs} {dig} ps{tag} where",
         f"  ownok := {own}OK",
         f"  nodes := nodes_fst {m} {dig} ns{tag}",
@@ -2708,10 +2809,10 @@ def _listed_lines(tag: str, side: _NetSide, m: int, off: Sequence[int] = ()) -> 
             f"  node := {sound} E {own} {labs} {dig} {own}OK {m} (by norm_num) PT "
             f"(fun _ => rfl) {rest}"
         ),
-        f"  disj := disjF_pairwise _ {DK}",
-        f"  dims := dims_tabF E {labs} digT{tag} {dig} {DK} {dig}OK",
-        f"  cover := cover_of N{tag} {DK}",
-        f"  sub := sub_of N{tag} {labs} {DK}",
+        f"  disj := disjF_pairwise _ {checks[1]}",
+        f"  dims := dims_tabF E {labs} digT{tag} {dig} {checks[2]} {dig}OK",
+        f"  cover := cover_of N{tag} {checks[3]}",
+        f"  sub := sub_of N{tag} {labs} {checks[4]}",
         "",
         f"theorem c{tag} : (joinAll (ps{tag}.map Prod.snd)).c = (rt 2)⁻¹ ^ {side.sqrt2_inv} :=",
         f"  (nodes_c {m} {dig} ns{tag}).trans (congrArg _ {DK})",
@@ -2954,6 +3055,21 @@ class _CongPlan(NamedTuple):
     turn: int
 
 
+def _cong_checks(m: int, bnd: Sequence[int], k_l: int, k_r: int) -> list[str]:
+    """The side conditions of `finalCB_sound` on the sides' runs, one theorem each."""
+    done_l, done_r = f"(congsB {m} groupsL runL)", f"(congsB {m} groupsR runR)"
+    goals = {
+        "congL_ok": f"congsOKB {m} groupsL runL = true",
+        "congR_ok": f"congsOKB {m} groupsR runR = true",
+        "congs_eq": f"finalEB {bnd} {done_l} {done_r} = true",
+        "turnL": f"constK {done_l}.phase = {k_l}",
+        "turnR": f"constK {done_r}.phase = {k_r}",
+        "agreeLR": f"({bnd} : List ℕ).all"
+        " (fun x => decide (List.lookup x ownL = List.lookup x ownR)) = true",
+    }
+    return [f"theorem {name} : {goal} := by decide +kernel" for name, goal in goals.items()] + [""]
+
+
 def _group_lines(cong: _CongPlan | None) -> list[str]:
     """The two lists of groups of a :class:`_CongPlan`."""
     if cong is None:
@@ -3079,10 +3195,11 @@ def net_body(
     for side, raw, steps in ((side_l, raw_l, steps_l), (side_r, raw_r, steps_r)):
         if side.summed_at_once:
             side.steps = [".norm", *([f".perm {sorted(raw.path)}"] if raw.path else [])]
-        side.steps += steps
+        side.steps += _joined(steps) if large else steps
     b_l, b_r = (2**side.summed_at_once for side in (side_l, side_r))
     f_l, f_r = _fac_model(side_l.steps, m), _fac_model(side_r.steps, m)
     bnd = list(range(side_l.bnd_vars))
+    checks: list[str] = []
     agree = [
         f"    val_agree {m} _ runL {bnd} _ _ (by decide +kernel) (by decide +kernel)",
         f"      (dbits_agree ownL ownR _ {bnd} (by decide +kernel))]",
@@ -3096,6 +3213,13 @@ def net_body(
             "    (by decide +kernel) (by decide +kernel)",
             f"    (dbits_agree ownL ownR _ {bnd} (by decide +kernel))",
         ]
+        if large:
+            checks = _cong_checks(m, bnd, k_l, k_r)
+            final = [
+                f"  apply finalCB_sound {m} (by norm_num) _ _ groupsL groupsR runL runR {bnd} _ _",
+                f"    {k_l} {k_r} congL_ok congR_ok congs_eq turnL turnR",
+                f"    (dbits_agree ownL ownR _ {bnd} agreeLR)",
+            ]
     elif parity is None:
         k_l, k_r = (_const_turn(red, m, boolean, pivots) for red in (red_l, red_r))
         lemma = "finalS_sound" if pivots is None and _leftover(red_l) else "final_sound"
@@ -3151,6 +3275,7 @@ def net_body(
         "  linear_combination key",
         "",
         *_chain_lines("run", m, d_l, d_r),
+        *checks,
         "/-- The two networks are equal. -/",
         f"theorem {name} : Equal E ({s_l}) NL ({s_r}) NR := by",
         "  apply equal_psd2 _ _ netL netR rfl",
@@ -4388,7 +4513,7 @@ def export_net(
         return _export_quarter_net(left, right, name, diagrams)
     body = net_body(left, right, name, phases, coefs=coefs, batch=batch)
     support = any("finalS_sound" in ln for ln in body.lines)
-    congruences = any("finalC_sound" in ln for ln in body.lines)
+    congruences = any("finalC" in ln for ln in body.lines)
     ns = "ArchytasZX.PathSumNetProof"
     lines = [
         "import ArchytasZX.PathSumNetW",
