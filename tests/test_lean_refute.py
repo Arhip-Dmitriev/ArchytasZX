@@ -819,6 +819,13 @@ def test_a_long_run_is_cut_into_parts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "def N0run : List RSt := [.zz " in source
 
 
+def test_a_run_in_many_parts_is_elaborated_in_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    option = "set_option Elab.async false"
+    assert option not in _x_steps(monkeypatch, 10**6)
+    source = _x_steps(monkeypatch, 300)
+    assert source.count("sym_prunS ") >= L.IN_TURN_PARTS and option in source
+
+
 @pytest.mark.slow
 @needs_lean
 def test_lean_checks_a_run_in_parts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

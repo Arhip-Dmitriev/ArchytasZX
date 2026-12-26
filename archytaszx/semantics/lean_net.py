@@ -112,6 +112,8 @@ _RESERVED = frozenset(
 
 PHASE_TABLE_MIN = 64
 TABLE_CHUNK = 256
+IN_TURN_PARTS = 3
+"""Theorems carrying on a tree run from which the file is elaborated one theorem at a time."""
 LIST_SPLIT = 4096
 """List literals longer than this are definitions of `LIST_CHUNK` entries joined by `++`."""
 LIST_CHUNK = 2048
@@ -4074,6 +4076,10 @@ class _Export:
         assert isinstance(theorem, Theorem)
         return self.source(theorem.assumptions)
 
+    def parts(self) -> int:
+        """The number of theorems that carry on a tree run."""
+        return sum("sym_prunS " in d for d in self.decls)
+
     def source(
         self,
         assumptions: Sequence[object] = (),
@@ -4211,6 +4217,7 @@ class _Export:
             "set_option maxHeartbeats 2000000",
             "set_option linter.unusedTactic false",
             "set_option linter.unreachableTactic false",
+            *(["set_option Elab.async false"] if self.parts() >= IN_TURN_PARTS else []),
             "",
             *_macros(
                 self.unfold,
