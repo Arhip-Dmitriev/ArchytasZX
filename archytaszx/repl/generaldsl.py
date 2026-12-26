@@ -50,6 +50,7 @@ from archytaszx.diagram.ranges import (
     Term,
     Word,
     both,
+    names_of,
     num,
     show_cond,
     subst,
@@ -352,12 +353,21 @@ class GeneralDsl(_Dsl):
                     if _BARE_RE.fullmatch(item) and item not in scope and item not in known:
                         bound = True
                         if isinstance(v, Word):
+                            late = names_of(v) & set(rng.names) - {name} - values.keys()
+                            if late:
+                                raise ParseGrammarError(
+                                    f"{text!r}: the range of {item} needs {min(late)}, "
+                                    "whose term uses a name not bound before it"
+                                )
                             size, base = subst(v.size, values), subst(v.base, values)
                             scope[item] = Word(item, size, base)
                         else:
                             scope[item] = var(item)
                     if item in scope:
                         values[name] = scope[item]
+                    else:
+                        with contextlib.suppress(ParseGrammarError, RangeTextError):
+                            values[name] = read_term(item, scope, known)
                 terms = tuple(read_term(item, scope, known) for item in items)
                 if bound:
                     guard.append(rng.at(terms))

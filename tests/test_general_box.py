@@ -764,6 +764,25 @@ def test_the_drawing_shows_each_node_once_with_its_range() -> None:
     assert "link v.out0[l, w, x] -> v.in0[l+1, w++x]" in drawn
 
 
+def test_a_word_index_takes_its_length_from_the_term_before_it() -> None:
+    head = "count n, b >= 1\nv = Z(1 -> 1)\nrepeat l<n, w in b^l as V: v\nrepeat x<b in V: v.out0\n"
+    head += "link v.out0[l,w,x] -> v.in0[l+1,w++x] when l+1<n\n%s\n%s"
+    first, last = "inputs v.in0[l,w] when l=0", "outputs v.out0[l,w,x] when l=n-1"
+    whole = parse_dsl(head % (first, last))
+    for i in (first, "inputs v.in0[0,w]", 'inputs v.in0[0,""] when n>=1'):
+        d = parse_dsl(head % (i, "outputs v.out0[n-1,w,x]"))
+        for n, b in ((0, 2), (1, 2), (3, 2), (2, 1)):
+            at = {"n": n, "b": b}
+            assert diagram_key(d.substitute(at)) == diagram_key(whole.substitute(at))
+    for i, said in (
+        ("inputs v.in0[l+1,w] when l=0", "the range of w needs l"),
+        ('inputs v.in0[0,""]', "an end outside its range at b = 1, n = 0"),
+        ("inputs v.in0[w,w]", "the index w is a word"),
+    ):
+        with pytest.raises(ParseError, match=said):
+            parse_dsl(head % (i, "outputs v.out0[n-1,w,x]"))
+
+
 def test_plain_programs_stay_plain() -> None:
     old = "count n; v = Z(1 -> 1); repeat n as V: v; inputs v.in0; outputs v.out0"
     assert parse_dsl(old).family is None
