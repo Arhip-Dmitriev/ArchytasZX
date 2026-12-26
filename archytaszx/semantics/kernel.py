@@ -43,7 +43,7 @@ and :func:`subst` refuse a premise restricted on a symbol they quantify or subst
   every ``s``, the hypothesis at ``s + 1`` (inference kind ``induction_offset``);
 * :func:`periodic` -- ``start = goal`` from theorems at ``index = 0 .. p - 1`` when both sides
   scale by one constant from ``index`` to ``index + p``;
-* :func:`bounded_width`, :func:`open_width` -- ``start = goal`` over one count by a finite check.
+* ``bounded_width``, ``open_width``, ``pattern_width`` -- ``start = goal`` over one count, finitely.
 
 :func:`check` turns a step-sequence :class:`~archytaszx.semantics.certificate.Certificate`, a
 :class:`~archytaszx.semantics.prove.ProofCertificate` or an
@@ -124,6 +124,7 @@ from archytaszx.semantics import (
     lean_idx_family,
     lean_net,
     lean_open,
+    lean_pattern,
     lean_refute,
     lean_sym,
     lean_tree,
@@ -187,7 +188,7 @@ class Inference:
     """The rule that built a theorem: ``kind`` is refl, rule, iso, algebraic, contraction,
     path_sum, peel, repeel, identity_slide, align_merge, power_split, box_split, chain_split,
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
-    bounded_width, open_width, induction, induction_offset, induction_param,
+    bounded_width, open_width, pattern_width, induction, induction_offset, induction_param,
     induction_offset_param, phase_instance, subst, shift, or for general boxes relabel, tidy,
     removal, cut, parts, copies, join_items, wires, as_family, identities, renamed_copies, fused,
     within, recursion, cases, no_values, without_boxes and scaled."""
@@ -292,9 +293,10 @@ def statement(
 
 
 def _open_floors(theorem: Theorem) -> dict[str, int]:
-    """The least value of each dimension over which an ``open_width`` step of the proof holds."""
+    """The least value of each dimension over which the steps ``open_width`` and
+    ``pattern_width`` of the proof hold."""
     out: dict[str, int] = {}
-    if theorem.inference.kind == "open_width":
+    if theorem.inference.kind in ("open_width", "pattern_width"):
         out[str(theorem.inference.data["dim"])] = int(str(theorem.inference.data["floor"]))
     for premise in theorem.inference.premises:
         for d, low in _open_floors(premise).items():
@@ -2061,6 +2063,26 @@ def open_width(start: Diagram, goal: Diagram) -> Theorem:
     data: dict[str, object] = {"index": pair.index, "dim": pair.dim, "small": pair.small}
     data |= {"steps": pair.above.steps, "floor": pair.floor}
     return Theorem(_TOKEN, start, goal, Inference("open_width", data=data))
+
+
+@_trace.traced("kernel.pattern_width")
+def pattern_width(start: Diagram, goal: Diagram) -> Theorem:
+    """``start = goal`` for every value of their one count and one dimension, by
+    :func:`~archytaszx.semantics.pattern_width.first_difference`: the sides as combinations of
+    patterns of equal legs and named labels."""
+    from archytaszx.semantics import pattern_width as pw
+    from archytaszx.semantics.bounded_width import Outside, OverLimit
+
+    try:
+        pair = pw.patterns(start, goal)
+        found = pw.first_difference(pair)
+    except (Outside, OverLimit) as exc:
+        raise KernelError(f"patterns: {exc}") from exc
+    if found is not None:
+        raise KernelError(f"patterns: the sides differ at {found} copies as combinations")
+    data: dict[str, object] = {"index": pair.index, "dim": pair.dim, "floor": pair.floor}
+    data["steps"] = pair.steps
+    return Theorem(_TOKEN, start, goal, Inference("pattern_width", data=data))
 
 
 def _parameter_checked(start: Diagram, goal: Diagram, name: str, value: object) -> sp.Expr:
@@ -3863,9 +3885,10 @@ def _lean(
         raise KernelError(f"lean takes a Theorem, got {type(theorem).__name__}")
     if theorem.domain:
         return _lean_restricted(theorem, name, describe, semantic)
-    if "open_width" in theorem.leaves():
+    wide = {"open_width": lean_open.export_open, "pattern_width": lean_pattern.export_pattern}
+    for rule in sorted(wide.keys() & set(theorem.leaves())):
         try:
-            return lean_open.export_open(theorem.lhs, theorem.rhs, name)
+            return wide[rule](theorem.lhs, theorem.rhs, name)
         except lean_net.NetUnsupported as exc:
             raise KernelError(
                 f"no Lean export of a family of bounded width at a symbolic dimension: {exc}"

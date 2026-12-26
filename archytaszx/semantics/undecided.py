@@ -59,6 +59,7 @@ SEARCH = (
 )
 _TRIED = range(66)
 _WIRE_NOTE = re.compile(r"bounded width: one wire of (?:symbolic )?dimension[^:]*: (.*?)(?:; |$)")
+_PATTERN_NOTE = re.compile(r"bounded width: patterns of equal legs: (.*?)(?:; |$)")
 _WIDTH_NOTE = re.compile(r"bounded width: (cuts of .*?)(?:; |$)")
 
 
@@ -253,7 +254,7 @@ def _classified(pair: _Pair, ran: _Ran) -> str:
         return f"{GRID} {_advice(pair)}"
     if pair.dims:
         if len(pair.dims) == len(pair.counts) == 1:
-            return _one_wire(pair, ran)
+            return _open_dimension(pair, ran)
         over = _and((*pair.dims, *pair.counts))
         text = (
             f"The pair is about every {over}, and for symbolic dimensions the program has no "
@@ -332,24 +333,32 @@ def _finite(pair: _Pair, ran: _Ran) -> str:
     return f"{text} The program's exact methods did not settle the pair."
 
 
-def _one_wire(pair: _Pair, ran: _Ran) -> str:
+def _open_dimension(pair: _Pair, ran: _Ran) -> str:
     from archytaszx.semantics import open_width as ow
+    from archytaszx.semantics import pattern_width as pw
     from archytaszx.semantics.bounded_width import Outside, OverLimit
 
     (dim,), (count,) = pair.dims, pair.counts
     text = f"The pair is a family over the count {count} at every dimension {dim}"
     try:
         ow.line(pair.left, pair.right)
+        shape, note = " on one wire", _WIRE_NOTE.search(ran.text)
     except Outside as exc:
-        return (
-            f"{text}, and for symbolic dimensions the program has a method only for one wire of "
-            f"dimension {dim} through Fourier boxes and spiders with phases at named labels: "
-            f"{exc}. {_advice(pair)}"
-        )
+        try:
+            pw.patterns(pair.left, pair.right)
+        except Outside as other:
+            return (
+                f"{text}, and for symbolic dimensions the program has a method only for one wire "
+                f"of dimension {dim} through Fourier boxes and spiders with phases at named labels "
+                f"({exc}) and for chains of Z, W, T and Ti nodes alone ({other}). {_advice(pair)}"
+            )
+        except OverLimit as other:
+            return f"{text}; a limit stopped the program's method: {other}. {_advice(pair)}"
+        shape = " whose nodes treat all labels alike but the named ones"
+        note = _PATTERN_NOTE.search(ran.text)
     except OverLimit as exc:
         return f"{text} on one wire; a limit stopped the program's method: {exc}. {_advice(pair)}"
-    text = f"{text} on one wire, and the program has a method for this class"
-    note = _WIRE_NOTE.search(ran.text)
+    text = f"{text}{shape}, and the program has a method for this class"
     if note is None:
         return f"{text}{'.' if ran.search else '; it did not run in this comparison.'}"
     return f"{text}, which did not settle it: {note[1]}. {_advice(pair)}"

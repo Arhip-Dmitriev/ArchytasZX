@@ -1,0 +1,75 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The Lean export of a pair whose nodes treat all labels alike but named ones."""
+
+from __future__ import annotations
+
+import pytest
+
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.lean_pattern import export_pattern
+from tests.test_lean_bounded import _mathlib
+from tests.test_pattern_width import EQUAL, UNEQUAL
+
+
+def source(name: str) -> str:
+    """The export of the case ``name``."""
+    left, right = (parse_dsl(x) for x in EQUAL[name])
+    return export_pattern(left, right)
+
+
+def test_the_statement_names_the_dimension_the_count_and_the_symbols() -> None:
+    text = source("two wires with symbols")
+    assert "theorem main (s t : ℝ) (d : ℕ) (hd : 3 ≤ d) (n : ℕ) :" in text
+    assert "DEqual (env cal d [s / 2, t / 2]) 1 (FL.famExpand n)" in text
+    assert "(FR.famExpand (3 * n + 2))" in source("2n + 1 against 3n + 2")
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize("name", sorted(EQUAL))
+def test_lean_proves_the_export(name: str, tmp_path: object) -> None:
+    text = source(name) + "\n#print axioms ArchytasZX.Export.main\n"
+    ok, output = L.check(text, f"{tmp_path}/b.lean")
+    assert ok, output
+    assert "[propext, Classical.choice, Quot.sound]" in output
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize("name", sorted(UNEQUAL))
+def test_lean_refuses_an_altered_pair(name: str, tmp_path: object) -> None:
+    left, right = (parse_dsl(x) for x in UNEQUAL[name])
+    ok, _output = L.check(export_pattern(left, right), f"{tmp_path}/b.lean")
+    assert not ok
+
+
+ALTERED = [
+    ("two wires", "3 ≤ d", "2 ≤ d"),
+    ("two wires", "(8, [])", "(9, [])"),
+    ("two wires", ", [.c 2, .c 2, .c 2, .c 0]", ""),
+    ("loops give d", "g1 := ([([0, -2], [1])], 1)", "g1 := ([([0, -1], [1])], 1)"),
+    ("2n + 1 against 3n + 2", "a := 3, b := 2", "a := 3, b := 1"),
+]
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize(("name", "old", "new"), ALTERED)
+def test_lean_refuses_an_altered_copy(name: str, old: str, new: str, tmp_path: object) -> None:
+    ok, _output = L.check(source(name).replace(old, new, 1), f"{tmp_path}/b.lean")
+    assert not ok
+
+
+@pytest.mark.parametrize(("name", "old", "new"), ALTERED)
+def test_the_altered_text_is_in_the_export(name: str, old: str, new: str) -> None:
+    assert source(name).replace(old, new, 1) != source(name)

@@ -190,7 +190,7 @@ def _ending(source: str, values: Mapping[str, int]) -> _Ending:
     """The export's last theorem over its diagrams, its variables at ``values``; TextUnread for
     another form."""
     at, name = max((source.rfind(f"\ntheorem {n} "), n) for n in _ENDINGS)
-    if "import ArchytasZX.OpenWidth" in source:
+    if re.search(r"import ArchytasZX\.Open(Width|Pattern)\b", source):
         raise TextUnread("the theorem is over templates and their copies, at every dimension")
     if at < 0 and "import ArchytasZX.BoundedWidth" in source:
         raise TextUnread("the theorem is over templates and their copies, at every count")

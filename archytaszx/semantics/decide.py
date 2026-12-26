@@ -4598,7 +4598,8 @@ def _decide_bounded_width(
 
     fam = bw.family(left, right)
     if isinstance(fam, bw.Outside):
-        return _decide_open_width(left, right) or _Unbounded(str(fam), "outside")
+        opened = _decide_open_width(left, right) or _decide_patterns(left, right)
+        return opened or _Unbounded(str(fam), "outside")
     size = f"cuts of dimension {fam.left.width} and {fam.right.width}"
     size += f", copies of period {fam.p}" if fam.p > 1 else ""
     try:
@@ -4689,6 +4690,51 @@ def _decide_open_width(
         return _Unbounded(f"{size}: not confirmed at {pair.dim} = {least}: {said}", "undecided")
     verdict, method, reason, evidence = settled
     return verdict, method, f"at {pair.dim} = {least}: {reason}", evidence
+
+
+@_trace.traced("decide.patterns")
+def _decide_patterns(
+    left: Diagram, right: Diagram
+) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | _Unbounded | None:
+    """EQUAL or UNEQUAL for a pair over one count and one symbolic dimension whose nodes treat all
+    labels alike but named ones (:mod:`~archytaszx.semantics.pattern_width`): its kernel theorem,
+    or one of the least five dimensions settled as unequal by :func:`_decide_bounded_width`; else
+    why not, None for a pair of another shape."""
+    from archytaszx.semantics import kernel
+    from archytaszx.semantics import pattern_width as pw
+    from archytaszx.semantics.bounded_width import Outside, OverLimit
+    from archytaszx.semantics.restrict import parse_restriction, subst_pair, validate
+
+    size = "patterns of equal legs"
+    try:
+        pair = pw.patterns(left, right)
+        if pw.first_difference(pair) is None:
+            theorem = kernel.pattern_width(left, right)
+            reason = (
+                f"{size}: the sides agree at the first {pair.steps} values of {pair.index} as "
+                f"combinations of as many patterns at every {pair.dim} >= {pair.floor}; kernel "
+                "proof built"
+            )
+            evidence: dict[str, object] = {"induction_proof": theorem}
+            return EqualityVerdict.EQUAL, DecisionMethod.INDUCTION, reason, evidence
+    except Outside:
+        return None
+    except OverLimit as exc:
+        return _Unbounded(f"{size}: {exc}", "over_limit")
+    except kernel.KernelError as exc:
+        return _Unbounded(f"{size}: {exc}", "error")
+    table = _symbol_table(left, right)
+    for d in range(pair.floor, pair.floor + 5):
+        if not _admissible({pair.dim: d}, table):
+            continue
+        clause = validate(parse_restriction({pair.dim: f"= {d}"}), left, right)
+        settled = _decide_bounded_width(*subst_pair(left, right, clause), {pair.dim: d})
+        if isinstance(settled, _Unbounded):
+            return _Unbounded(f"{size}: not settled at {pair.dim} = {d}: {settled}", "undecided")
+        verdict, method, reason, evidence = settled
+        if verdict is EqualityVerdict.UNEQUAL:
+            return verdict, method, f"at {pair.dim} = {d}: {reason}", evidence
+    return _Unbounded(f"{size}: the sides differ only as combinations of patterns", "undecided")
 
 
 def _admissible_point(

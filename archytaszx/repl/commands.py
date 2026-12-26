@@ -1490,12 +1490,12 @@ export decide does not make."""
 
 
 def _unexported(proof: object) -> str:
-    """The ``; no Lean export: ...`` note of a proof of general boxes or of a family on one wire
-    whose Lean file cannot be written; else empty."""
+    """The ``; no Lean export: ...`` note of a proof of general boxes or of a family of bounded
+    width whose Lean file cannot be written; else empty."""
     if not isinstance(proof, kernel.Theorem):
         return ""
     general = proof.lhs.family is not None or proof.rhs.family is not None
-    if not general and "open_width" not in proof.leaves():
+    if not general and not {"open_width", "pattern_width"} & set(proof.leaves()):
         return ""
     try:
         kernel.lean(proof)
