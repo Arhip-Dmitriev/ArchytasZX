@@ -1474,9 +1474,13 @@ def _lean_note(session: Session) -> str:
         assumed = _axioms_how(proof.source)
         return f"; Lean: {assumed}" if assumed else ""
     if held.left.family is not None or held.right.family is not None:
-        if isinstance(proof, kernel.Theorem):
-            return LEAN_SAYS
-        return f"; no Lean export: {kernel.NO_GENERAL_EXPORT}"
+        if not isinstance(proof, kernel.Theorem):
+            return f"; no Lean export: {kernel.NO_GENERAL_EXPORT}"
+        try:
+            kernel.lean(proof)
+        except kernel.KernelError as exc:
+            return f"; {_one_line(exc)}"
+        return LEAN_SAYS
     if held.left.bang_boxes or held.right.bang_boxes:
         return LEAN_SAYS
     scalars = unproved_scalars(held.left, held.right)
