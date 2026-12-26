@@ -487,6 +487,8 @@ class RangeExport(FamWriter):
         self.heads |= set(re.findall(r"^import .*$", source, re.MULTILINE))
         body = re.sub(r"^import .*$", "", source, flags=re.MULTILINE)
         self.decls.append(f"namespace {space}\n{body}\nend {space}")
+        inside = re.search(r"^namespace (\S+)", body, re.MULTILINE)
+        space += "" if inside is None else f".{inside.group(1)}"
         given = {**a.params, **{v: v for v in self.reals.values()}}
         for symbol, reading in _plain_readings(a.family, c.family).items():
             given[symbol] = nat(reading, a.params)
@@ -633,7 +635,7 @@ class RangeExport(FamWriter):
         )
         return (
             "\n".join(sorted(self.heads))
-            + "\n\nset_option maxRecDepth 100000\nopen ArchytasZX\n\nnamespace General\n\n"
+            + "\n\nset_option maxRecDepth 100000\nset_option linter.all false\nopen ArchytasZX\n\nnamespace General\n\n"
             + "\n\n".join(self.decls)
             + "\n\nend General\n"
         )

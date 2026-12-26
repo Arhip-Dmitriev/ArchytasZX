@@ -371,7 +371,7 @@ theorem fuse_unfuse (u : Hubs U H a b c) : Unfuse (fuse U H a b c u) U H a b c :
     · obtain ⟨h, hh, e⟩ := e
       rw [fuse_own_hub u hh e]
       exact Or.inr ⟨hh, e⟩
-    · exact Or.inl (dite_eq_right e).symm
+    · exact Or.inl (fuse_own u fun h hh e' => e ⟨h, hh, e'⟩).symm
   · exact fun _ _ => rfl
 
 theorem ev_fuse (u : Hubs U H a b c) (σ : Lab → ℕ) : (fuse U H a b c u).ev σ = U.ev σ :=
