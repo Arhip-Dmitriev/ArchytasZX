@@ -28,7 +28,7 @@ from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.family_moves import _solved, _value_of, _without
 from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import W_NODE, X_SPIDER, Z_SPIDER
-from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
 from archytaszx.diagram.links import Range, Wires
 from archytaszx.diagram.ranges import (
     TRUE,
@@ -47,6 +47,8 @@ from archytaszx.diagram.ranges import (
 )
 from archytaszx.semantics.lean_net import NetUnsupported, _Export
 from archytaszx.semantics.lean_range import (
+    LISTED,
+    WEIGHTS,
     FamWriter,
     WordText,
     _Alt,
@@ -59,12 +61,13 @@ from archytaszx.semantics.lean_range import (
     _proof,
     _table,
     nat,
+    own_dim,
     prop,
 )
 from archytaszx.semantics.lean_range_items import wired_lemma
 from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_remove import Data, removal_body
-from archytaszx.semantics.lean_range_unroll import unroll_lemma, unrolled
+from archytaszx.semantics.lean_range_unroll import Unrolled, unroll_lemma, unrolled
 
 if TYPE_CHECKING:
     from archytaszx.semantics.kernel import Theorem
@@ -72,6 +75,8 @@ if TYPE_CHECKING:
 Spot = tuple[int, list[str]]
 """A family and Lean terms for its indices."""
 
+LISTED_RULES = ("relabel", "tidy", "parts", "copies", "without_boxes", "cases", "no_values")
+"""The rules exported for kinds that name their ports."""
 EMPTY_LIST = "absurd h (List.not_mem_nil)"
 
 
@@ -127,6 +132,10 @@ class RangeExport(FamWriter):
             rule = rules.get(t.inference.kind)
             if rule is None:
                 raise NetUnsupported(f"the {t.inference.kind} rule of general boxes has no export")
+            if t.inference.kind not in LISTED_RULES and any(
+                self.named_legs(q, i) for q in (a, c) for i in range(len(q.nodes))
+            ):
+                raise NetUnsupported(f"a binder or splitter in the {t.inference.kind} rule")
             body = rule(t, a, c)
             name = self.fresh("t")
             self.decls.append(
@@ -188,12 +197,17 @@ class RangeExport(FamWriter):
         ]
         if t.lhs.family is None or t.rhs.family is None:
             from archytaszx.semantics import kernel
+            from archytaszx.semantics.family_proof import plain_proof
 
             made = [unrolled(d, put) for d in (whole.lhs, whole.rhs)]
+            pair = made[0].diagram, made[1].diagram
             try:
-                t = kernel.without_boxes(t, made[0].diagram, made[1].diagram)
+                t = kernel.without_boxes(t, *pair)
             except kernel.KernelError as exc:
-                raise NetUnsupported(f"a base case with another order of copies: {exc}") from exc
+                again = plain_proof(*family_parts.plain_pair(*pair))
+                if again is None:
+                    raise NetUnsupported(f"a base case in another order: {exc}") from exc
+                t = kernel.without_boxes(again, *pair)
             name = self.theorem(t)
             x, y = self.fam(t.lhs), self.fam(t.rhs)
             lemmas = [
@@ -372,7 +386,7 @@ class RangeExport(FamWriter):
             "  constructor\n"
             + _rows(a.ports, "p", lambda _: lab)
             + _rows(a.joins, "k", lambda _: lab)
-            + _rows(a.nodes, "n", lambda _: "exact fun p hp => absurd hp (List.not_mem_nil)")
+            + _rows(a.nodes, "n", lambda i: "exact " + self.legs_proof(a, i, lab))
             + _rows(a.nodes, "n", node)
         )
         return name, pi, pn
@@ -492,17 +506,11 @@ class RangeExport(FamWriter):
         (inner,) = t.inference.premises
         plain, other = family_parts.plain_pair(t.lhs, t.rhs)
         out = _Export(lambda d: f"a diagram of {len(d.nodes)} nodes")
-        self.leaves += 1
-        space = f"Leaf{self.leaves}"
         source = out.finish(inner, "leaf")
         stated = re.search(r"^theorem leaf(.*?):\n", source, re.MULTILINE | re.DOTALL)
         if "sorry" in source or stated is None:
             raise NetUnsupported("no network export of a side without indices")
-        self.heads |= set(re.findall(r"^import .*$", source, re.MULTILINE))
-        body = re.sub(r"^import .*$", "", source, flags=re.MULTILINE)
-        self.decls.append(f"namespace {space}\n{body}\nend {space}")
-        inside = re.search(r"^namespace (\S+)", body, re.MULTILINE)
-        space += "" if inside is None else f".{inside.group(1)}"
+        space = self.leaf(source)
         given = {**a.params, **self.reals}
         for symbol, reading in _plain_readings(a.family, c.family).items():
             given[symbol] = nat(reading, a.params)
@@ -535,6 +543,24 @@ class RangeExport(FamWriter):
             f"  · {_same_slots(a, c)}\n  · {same}\n  · {once}\n"
             + _listed(net.net.bnd, labels, len(a.slots))
         )
+
+    def leaf(self, source: str) -> str:
+        """The file ``source`` in a namespace of its own: its name."""
+        self.leaves += 1
+        space = f"Leaf{self.leaves}"
+        self.heads |= set(re.findall(r"^import .*$", source, re.MULTILINE))
+        body = re.sub(r"^import .*$", "", source, flags=re.MULTILINE)
+        self.decls.append(f"namespace {space}\n{body}\nend {space}")
+        inside = re.search(r"^namespace (\S+)", body, re.MULTILINE)
+        return space if inside is None else f"{space}.{inside.group(1)}"
+
+    def slots_back(self, u: Unrolled, x: _Fam) -> str:
+        """The slot of ``x`` at each slot of the family it unrolls."""
+        ways = [
+            (_label(i, [str(v) for v in values]), _label(k, []))
+            for k, (i, values) in enumerate(u.items)
+        ]
+        return self.named(x.params, x.family.assumed, "s", ways)
 
     def net_lemma(self, a: _Fam, d: Diagram, out: _Export, space: str, env: str) -> str:
         """``GFam.Net`` of ``a`` and the network of the plain diagram ``d``."""
@@ -582,6 +608,8 @@ class RangeExport(FamWriter):
             ]
             lists = ["[" + ", ".join(_label(k, []) for k in own) + "]" for own in sides]
             proofs = [self.side(a, i, own) for own in sides]
+            if node.generator_type in LISTED:
+                return "intro τ\n      rfl"
             if node.generator_type not in (Z_SPIDER, X_SPIDER):
                 fork = node.generator_type == W_NODE
                 rule, once = ("val_W", " (by decide)") if fork else ("val_M", "")
@@ -591,11 +619,18 @@ class RangeExport(FamWriter):
             kind = "Z" if node.generator_type == Z_SPIDER else "X"
             once = " (by decide) (by decide)" if kind == "X" else ""
             table = f"{space}.E, {space}.Φ"
+            if node.phase is not None and node.phase.is_weighted:
+                return (
+                    f"intro τ\n      exact GFam.val_{kind}w (c' := {env}.coef {nodes[i].ph}) "
+                    f"(os := {lists[0]}) (is := {lists[1]})\n"
+                    f"        (fun k _ => by first | rfl | (simp [{table}, {space}.Ψ]; done))\n"
+                    f"        ({proofs[0]})\n        ({proofs[1]}){once} _"
+                )
             return (
                 f"intro τ\n      exact GFam.val_{kind} (φ := {env}.phase {nodes[i].ph}) "
                 f"(os := {lists[0]}) (is := {lists[1]})\n"
-                f"        (fun k _ => by first | rfl | (simp [{table}]; done) | "
-                f"(simp [{table}]; ring_nf))\n"
+                f"        (fun k hk => by first | rfl | (simp [{table}]; done) | "
+                f"(simp [{table}]; ring_nf; done){self.small(node, table)})\n"
                 f"        ({proofs[0]})\n        ({proofs[1]}){once} _"
             )
 
@@ -617,6 +652,16 @@ class RangeExport(FamWriter):
             + _rows(a.nodes, "n", weight)
         )
         return name
+
+    def small(self, node: Node, table: str) -> str:
+        """One more way to compare phases at a dimension that is a small number: value by value."""
+        d = own_dim(node)
+        if not d.is_concrete or d.to_int() > WEIGHTS:
+            return ""
+        return (
+            f" | (replace hk : k < {d.to_int()} := hk; interval_cases k <;> "
+            f"first | rfl | (simp [{table}]; done) | (simp [{table}]; norm_num; done))"
+        )
 
     def linked(self, a: _Fam, i: int, j: int) -> str:
         """A link between the ports ``i`` and ``j``."""
@@ -670,16 +715,19 @@ class RangeExport(FamWriter):
             f"theorem {name} {self.binders(a.params, a.family.assumed)} (σ : Lab → ℕ) :\n"
             f"    {factor}{a.call}.ev σ = {factor}{c.call}.ev σ :=\n  {proof}"
         )
-        return (
-            "/-\n  Each diagram is a GFam: its ports, links, boundary slots and node copies as "
-            "predicates on\n  labels (family, numbers, words), its value the sum GFam.ev.\n-/\n"
-            + "\n".join(sorted(self.heads))
-            + "\n\nset_option maxRecDepth 100000\nset_option linter.all false\n"
-            "set_option maxHeartbeats 4000000\n"
-            "open ArchytasZX\n\nnamespace General\n\n"
-            + "\n\n".join(self.decls)
-            + "\n\nend General\n"
-        )
+        return lean_text(self)
+
+
+def lean_text(out: RangeExport) -> str:
+    """The file of the declarations of ``out``."""
+    return (
+        "/-\n  Each diagram is a GFam: its ports, links, boundary slots and node copies as "
+        "predicates on\n  labels (family, numbers, words), its value the sum GFam.ev.\n-/\n"
+        + "\n".join(sorted(out.heads))
+        + "\n\nset_option maxRecDepth 100000\nset_option linter.all false\n"
+        "set_option maxHeartbeats 4000000\n"
+        "open ArchytasZX\n\nnamespace General\n\n" + "\n\n".join(out.decls) + "\n\nend General\n"
+    )
 
 
 def _without_scalar(t: Theorem) -> tuple[Any, Theorem]:

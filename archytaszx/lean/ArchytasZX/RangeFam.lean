@@ -497,10 +497,11 @@ theorem net_equal {A' C' : GFam} {E : Env} {M N : ArchytasZX.Net} {lab lab' : La
       RSet.ev_congr fun b hb => (back b ((hB b).2 (mem_B.1 hb))).symm]
   exact e1
 
-/-- The entry of a Z spider with the output ports `os` and the input ports `is`. -/
-theorem val_Z {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os is : List Lab}
-    (hc : ∀ k < d, c k = ex (φ k)) (hO : ∀ p, p ∈ O ↔ p ∈ os) (hI : ∀ p, p ∈ I ↔ p ∈ is)
-    (ν : Lab → ℕ) : (NK.Z d c).val O I ν = tZ d φ (os.map ν ++ is.map ν) := by
+/-- The entry of a Z spider with the coefficients `c'`, the output ports `os` and the input ports
+`is`. -/
+theorem val_Zw {d : ℕ} {c c' : ℕ → ℂ} {O I : Set Lab} {os is : List Lab}
+    (hc : ∀ k < d, c k = c' k) (hO : ∀ p, p ∈ O ↔ p ∈ os) (hI : ∀ p, p ∈ I ↔ p ∈ is)
+    (ν : Lab → ℕ) : (NK.Z d c).val O I ν = tZw d c' (os.map ν ++ is.map ν) := by
   classical
   refine Finset.sum_congr rfl fun k hk => ?_
   rw [hc k (Finset.mem_range.1 hk)]
@@ -512,11 +513,18 @@ theorem val_Z {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os
     · exact fun h p hp => h _ ⟨p, hp, rfl⟩
   simp only [this]
 
-/-- The entry of an X spider with the output ports `os` and the input ports `is`. -/
-theorem val_X {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os is : List Lab}
+/-- The entry of a Z spider with the output ports `os` and the input ports `is`. -/
+theorem val_Z {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os is : List Lab}
     (hc : ∀ k < d, c k = ex (φ k)) (hO : ∀ p, p ∈ O ↔ p ∈ os) (hI : ∀ p, p ∈ I ↔ p ∈ is)
+    (ν : Lab → ℕ) : (NK.Z d c).val O I ν = tZ d φ (os.map ν ++ is.map ν) :=
+  val_Zw (c' := fun k => ex (φ k)) hc hO hI ν
+
+/-- The entry of an X spider with the coefficients `c'`, the output ports `os` and the input ports
+`is`. -/
+theorem val_Xw {d : ℕ} {c c' : ℕ → ℂ} {O I : Set Lab} {os is : List Lab}
+    (hc : ∀ k < d, c k = c' k) (hO : ∀ p, p ∈ O ↔ p ∈ os) (hI : ∀ p, p ∈ I ↔ p ∈ is)
     (no : os.Nodup) (ni : is.Nodup) (ν : Lab → ℕ) :
-    (NK.X d c).val O I ν = tX d φ (os.map ν) (is.map ν) := by
+    (NK.X d c).val O I ν = tXw d c' (os.map ν) (is.map ν) := by
   classical
   have eO : O = (os.toFinset : Set Lab) := Set.ext fun p => by simp [hO]
   have eI : I = (is.toFinset : Set Lab) := Set.ext fun p => by simp [hI]
@@ -524,6 +532,13 @@ theorem val_X {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os
   rw [hc k (Finset.mem_range.1 hk), eO, eI, finprod_mem_coe_finset, finprod_mem_coe_finset,
     List.prod_toFinset _ no, List.prod_toFinset _ ni, List.map_map, List.map_map]
   rfl
+
+/-- The entry of an X spider with the output ports `os` and the input ports `is`. -/
+theorem val_X {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os is : List Lab}
+    (hc : ∀ k < d, c k = ex (φ k)) (hO : ∀ p, p ∈ O ↔ p ∈ os) (hI : ∀ p, p ∈ I ↔ p ∈ is)
+    (no : os.Nodup) (ni : is.Nodup) (ν : Lab → ℕ) :
+    (NK.X d c).val O I ν = tX d φ (os.map ν) (is.map ν) :=
+  val_Xw (c' := fun k => ex (φ k)) hc hO hI no ni ν
 
 theorem sum_filter_ne (l : List ℕ) : (l.filter (· ≠ 0)).sum = l.sum := by
   induction l with

@@ -101,8 +101,9 @@ def unrolled(diagram: Diagram, put: Mapping[str, int]) -> Unrolled:
     return Unrolled(made, [back[ref] for ref in family.ports], origin, links, items)
 
 
-def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled) -> str:
-    """``GFam.Map`` from ``source``, which is ``a`` at numbers, to ``c``: its name."""
+def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled, beta: str = "") -> str:
+    """``GFam.Map`` from ``source``, which is ``a`` at numbers, to ``c``, its slots by ``beta``
+    when given: its name."""
     params, assumed = c.params, c.family.assumed
     args = out.args(params)
 
@@ -117,7 +118,8 @@ def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled) -> 
 
     f, g = there("f", u.ports), back("g", u.ports)
     fn, gn = there("u", u.nodes), back("w", u.nodes)
-    beta = back("b", u.items)
+    beta = beta or back("b", u.items)
+    out.beta = beta
     lab = f"(first | rfl | glab | (simp [{f}, {g}, {fn}, {gn}, {beta}] <;> omega))"
     name = out.fresh("m")
 
@@ -157,7 +159,7 @@ def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled) -> 
         return f"  · rintro {on} {_cases(alts)}\n{lines}"
 
     def node(k: int) -> str:
-        kind = f"(first | rfl | ({SAME}) | (simp [{fn}, NK.map]; done))"
+        kind = f"(first | rfl | ({SAME}) | (simp [{fn}, {f}, NK.map]; done))"
         return f"exact ⟨{new(k, len(c.nodes))}, by {lab}, by {kind}⟩"
 
     ports, joins, slots, nodes = len(c.ports), len(c.joins), len(c.slots), len(c.nodes)

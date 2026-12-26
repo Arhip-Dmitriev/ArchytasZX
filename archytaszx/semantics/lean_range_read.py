@@ -27,9 +27,11 @@ from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]
 
-from archytaszx.algebra.phase import INDEX
+from archytaszx.algebra.phase import INDEX, PhaseVector
 from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import (
+    DIM_BINDER,
+    DIM_SPLITTER,
     FOURIER_BOX,
     TRIANGLE,
     TRIANGLE_INVERSE,
@@ -37,7 +39,7 @@ from archytaszx.diagram.generators import (
     X_SPIDER,
     Z_SPIDER,
 )
-from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
 from archytaszx.diagram.links import Range, Wires
 from archytaszx.diagram.ranges import (
     FALSE,
@@ -76,9 +78,20 @@ class ReadBackError(Exception):
 
 _TOKEN = re.compile(r"\s*(\d+|[A-Za-zσℕℝℤℂ_][\w']*|=>|::|\+\+|⁻¹|[∃∧∨≤=+\-*/%^()\[\],:.|])")
 _LEVELS = (("::", "++"), ("+", "-"), ("*", "/", "%"))
-_FIELDS = {"set": 2, "dropLast": 0, "tail": 0, "reverse": 0, "length": 0}
+_FIELDS = {"getD": 2, "set": 2, "dropLast": 0, "tail": 0, "reverse": 0, "length": 0}
 _CALLS = {"rd": 2, "rdz": 2, "GBelow": 2, "Int.toNat": 1, "ex": 1, "fou": 3, "tT": 2, "tTi": 2}
-_CALLS |= {"Real.sqrt": 1, "Complex.exp": 1, "GFam.gW": 1, "NK.C": 1, "NK.Z": 2, "NK.X": 2}
+_CALLS |= {
+    "Real.sqrt": 1,
+    "Complex.exp": 1,
+    "GFam.gW": 1,
+    "NK.C": 1,
+    "NK.Z": 2,
+    "NK.X": 2,
+    "NK.L": 2,
+    "tB": 5,
+    "rt": 1,
+    "om": 1,
+}
 
 
 class _Parser:
@@ -516,16 +529,49 @@ class _Reader:
         rows = self.fields.table("kind", "n", "NK.L [] (fun _ => 1)")
         for i, ((at, kind), (_, node)) in enumerate(self.pairs(rows, f.nodes)):
             rng = f.range_of(f.homes[i])
-            self.kind(kind, node, _Real(self, (self.pattern(at, i, rng), rng.guard)))
+            self.kind(kind, i, node, _Real(self, (self.pattern(at, i, rng), rng.guard)))
 
-    def kind(self, t: Tree, node: Node, real: _Real) -> None:
-        dim = (*node.inputs, *node.outputs)[0].dim.to_sympy()
+    def listed(self, t: Tree, i: int, node: Node, real: _Real) -> None:
+        """A binder or a splitter: its product leg, its factors and their dimensions."""
+        whole, parts = (Direction.OUTPUT, Direction.INPUT), node.inputs
+        if node.generator_type == DIM_SPLITTER:
+            whole, parts = (Direction.INPUT, Direction.OUTPUT), node.outputs
+        legs = [
+            PortRef(NodeId(i), way, k) for way, k in zip((*whole, whole[1]), (0, 0, 1), strict=True)
+        ]
+        entry = [("getD", ("name", "v"), ("num", k), ("num", 0)) for k in range(3)]
+        if t[0] != "NK.L" or t[1][0] != "list" or len(t[1]) != 4 or t[2][:2] != ("fun", ("v",)):
+            self.fail("generator")
+        body = t[2][2]
+        if body[0] != "tB" or [*body[3:]] != entry:
+            self.fail("generator")
+        assert real.at is not None
+        terms, given = real.at
+        for label, ref in zip(t[1][1:], legs, strict=True):
+            home = self.f.range_of(self.f.homes[i])
+            self.label(label, self.refs.index(ref), home.vars, given, terms)
+        for size, leg in zip(body[1:3], parts, strict=True):
+            self.equal(real.value(size, nat=True), leg.dim.to_sympy(), "dimension")
+
+    def kind(self, t: Tree, i: int, node: Node, real: _Real) -> None:
         made = node.generator_type
+        if made in (DIM_BINDER, DIM_SPLITTER):
+            self.listed(t, i, node, real)
+            return
+        legs = (*node.inputs, *node.outputs)
+        if not legs and node.phase is None:
+            self.fail("generator")
+        dim = (legs[0].dim if legs else node.phase.dim).to_sympy()  # type: ignore[union-attr]
         if made in (Z_SPIDER, X_SPIDER):
             if t[0] != ("NK.Z" if made == Z_SPIDER else "NK.X"):
                 self.fail("generator")
             self.equal(real.value(t[1], nat=True), dim, "dimension")
-            if t[2][:2] != ("fun", ("k",)) or t[2][2][0] != "ex":
+            if t[2][:2] != ("fun", ("k",)):
+                self.fail("form of a phase")
+            if node.phase is not None and node.phase.is_weighted:
+                self.weights(t[2][2], node.phase, real)
+                return
+            if t[2][2][0] != "ex":
                 self.fail("form of a phase")
             self.phase(t[2][2][1], node, real)
             return
@@ -548,8 +594,6 @@ class _Reader:
         """The phase of ``node`` at each index the file names, at 0 and at any other index."""
         pv = node.phase
         named = {0, *_numbers(t), *(() if pv is None else pv.entries())}
-        if pv is not None and pv.is_weighted:
-            self.fail("weight")
         for k in sorted(named):
             wanted = sp.Integer(0) if pv is None else pv.get(k).to_sympy_turns()
             self.equal(real.value(t, sp.Integer(k)), wanted, "phase")
@@ -558,6 +602,25 @@ class _Reader:
         if pv is not None and pv.rule is not None:
             wanted = pv.rule.to_sympy_turns().xreplace({INDEX: k})
         self.equal(real.value(t, k), wanted, "phase")
+
+    def weights(self, t: Tree, pv: PhaseVector, real: _Real) -> None:
+        """The coefficients: at each index of a fixed dimension; else at each index either side
+        names, at 0 and at any other index."""
+
+        def turned(x: sp.Expr) -> sp.Expr:
+            return sp.exp(2 * sp.pi * sp.I * x)
+
+        fixed = range(pv.dim.to_int()) if pv.dim.is_concrete else None
+        named = {0, *_numbers(t), *pv.entries(), *pv.weights()} if fixed is None else fixed
+        for i in sorted(named):
+            wanted = pv.weight(i).to_sympy() * turned(pv.get(i).to_sympy_turns())
+            self.equal(real.value(t, sp.Integer(i)), wanted, "weight")
+        if fixed is None:
+            k = sp.Symbol("k", positive=True)
+            weight = sp.Integer(1) if pv.weight_rule is None else pv.weight_rule.to_sympy()
+            phase = sp.Integer(0) if pv.rule is None else pv.rule.to_sympy_turns()
+            wanted = (weight * turned(phase)).xreplace({INDEX: k})
+            self.equal(real.value(t, k), wanted, "weight")
 
     def equal(self, a: sp.Expr, b: sp.Expr, what: str) -> None:
         plain = {s: sp.Symbol(str(s.name), positive=True) for s in b.free_symbols}
@@ -618,11 +681,18 @@ class _Real:
             return self.reading(t)
         if nat and head in ("neg", "inv", "-", "/"):
             raise ReadBackError(f"{head!r} between whole numbers in the Lean file")
-        parts = [self.value(x, k, nat or (head == "^" and i == 1)) for i, x in enumerate(rest)]
+        whole = nat or head in ("rt", "om")
+        parts = [self.value(x, k, whole or (head == "^" and i == 1)) for i, x in enumerate(rest)]
         if head == "neg":
             return -parts[0]
         if head == "inv":
             return 1 / parts[0]
+        if head == "ex":
+            return sp.exp(2 * sp.pi * sp.I * parts[0])
+        if head == "om":
+            return sp.exp(2 * sp.pi * sp.I / parts[0])
+        if head == "rt":
+            return sp.sqrt(parts[0])
         if head in ("Real.sqrt", "Complex.exp"):
             return sp.sqrt(parts[0]) if head == "Real.sqrt" else sp.exp(parts[0])
         if head in ("+", "-", "*", "/", "^"):
@@ -691,12 +761,16 @@ def _sized(v: Term) -> Cond:
 
 
 def read_back(
-    text: str, name: str, pair: tuple[Diagram, Diagram], named: Mapping[str, str]
+    text: str,
+    name: str,
+    pair: tuple[Diagram, Diagram],
+    named: Mapping[str, str],
+    refuted: bool = False,
 ) -> None:
     """Refuse with :class:`ReadBackError` unless the theorem ``name`` states that the values of
     ``pair`` are equal; ``named`` gives what each Lean parameter stands for."""
     try:
-        _compare(text, name, pair, named)
+        _compare(text, name, pair, named, refuted)
     except RangeError as exc:
         raise ReadBackError(f"the Lean file and the diagram are not compared: {exc}") from exc
 
@@ -718,10 +792,17 @@ def _meanings(pair: tuple[Diagram, Diagram], meant: set[str], real: bool) -> Non
             raise ReadBackError("a parameter of the Lean file with another meaning in the diagram")
 
 
-def _compare(text: str, name: str, pair: tuple[Diagram, Diagram], named: Mapping[str, str]) -> None:
-    found = re.findall(
-        rf"^theorem {name} (.*?) \(σ : Lab → ℕ\) :\n    (.*?) :=\n", text, re.MULTILINE
-    )
+def _compare(
+    text: str,
+    name: str,
+    pair: tuple[Diagram, Diagram],
+    named: Mapping[str, str],
+    refuted: bool,
+) -> None:
+    form = rf"^theorem {name} (.*?) \(σ : Lab → ℕ\) :\n    (.*?) :=\n"
+    if refuted:
+        form = rf"^theorem {name} :\n    ¬ ∀ (.*?) \(σ : Lab → ℕ\),\n      (.*?) := by\n"
+    found = re.findall(form, text, re.MULTILINE)
     if len(found) != 1:
         raise ReadBackError("no single main theorem in the Lean file")
     head, claim = found[0]

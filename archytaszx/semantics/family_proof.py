@@ -60,6 +60,16 @@ GOALS = 120
 """The most equations of one search."""
 
 
+def plain_proof(a: Diagram, b: Diagram) -> kernel.Theorem | None:
+    """The answer of ``decide_equal`` when it is a theorem for all values."""
+    from archytaszx.semantics.decide import decide_equal
+
+    proof = decide_equal(a, b).proof
+    if isinstance(proof, kernel.Theorem) and not proof.domain and not proof.assumptions:
+        return proof
+    return None
+
+
 @dataclass
 class _Search:
     """One search: ``ways`` lists what is tried on an equation with indices, in order."""
@@ -91,16 +101,13 @@ class _Search:
             return None
 
     def plain(self, a: Diagram, b: Diagram) -> kernel.Theorem | None:
-        """The answer of ``decide_equal`` when it is a theorem for all values."""
-        from archytaszx.semantics.decide import decide_equal
-
+        """:func:`plain_proof` of an equation without general boxes."""
         if a.family is not None or b.family is not None:
             return None
-        proof = decide_equal(a, b).proof
-        if isinstance(proof, kernel.Theorem) and not proof.domain and not proof.assumptions:
-            return proof
-        self.notes.append("an equation without general boxes is left without a proof")
-        return None
+        proof = plain_proof(a, b)
+        if proof is None:
+            self.notes.append("an equation without general boxes is left without a proof")
+        return proof
 
     def solve_tidy(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
         try:
@@ -598,4 +605,4 @@ def general_proof(
     return found
 
 
-__all__ = ["DEPTH", "GOALS", "general_proof"]
+__all__ = ["DEPTH", "GOALS", "general_proof", "plain_proof"]

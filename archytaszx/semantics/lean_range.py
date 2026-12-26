@@ -23,10 +23,15 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
+from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.phase import INDEX, PhaseVector
 from archytaszx.diagram.family_moves import _draft
 from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import (
+    DIM_BINDER,
+    DIM_SPLITTER,
     FOURIER_BOX,
     TRIANGLE,
     TRIANGLE_INVERSE,
@@ -34,7 +39,7 @@ from archytaszx.diagram.generators import (
     X_SPIDER,
     Z_SPIDER,
 )
-from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
 from archytaszx.diagram.links import Range, Wires
 from archytaszx.diagram.ranges import (
     Atom,
@@ -71,6 +76,17 @@ class WordText(str):
 
 SAME = "refine congrArg (_) (funext fun k => congrArg ex ?_); gphase"
 """The proof that two copies of one spider have equal phases."""
+
+
+WEIGHTS = 64
+"""The largest number whose weighted spiders are exported coefficient by coefficient."""
+
+
+def weight_symbols(pv: PhaseVector) -> set[Any]:
+    """The symbols of the weights of ``pv`` without its index."""
+    rule = () if pv.weight_rule is None else (pv.weight_rule,)
+    exprs = [w.to_sympy() for w in (*pv.weights().values(), *rule)]
+    return set().union(*(e.free_symbols for e in exprs)) - {INDEX}
 
 
 def same_phase(fam: _Fam, i: int) -> str:
@@ -226,7 +242,21 @@ ENTRIES = {
     TRIANGLE_INVERSE: "fun a b _ => tTi a b",
 }
 """The entry of a node by the sums of its legs, over its dimension."""
+LISTED = (DIM_BINDER, DIM_SPLITTER)
+"""Generators whose entry reads their legs one by one."""
+LISTED_ENTRY = "(v.getD 0 0) (v.getD 1 0) (v.getD 2 0)"
+"""The product leg and the two factors, by their places in the list of a kind."""
 NO_LEG = "absurd hp (List.not_mem_nil)"
+
+
+def own_dim(node: Node) -> Dim:
+    """The dimension of a node with legs of one dimension, or of a phase vector without legs."""
+    legs = (*node.inputs, *node.outputs)
+    if legs:
+        return legs[0].dim
+    if node.phase is None:
+        raise NetUnsupported("a spider without legs or phases in a general box")
+    return node.phase.dim
 
 
 # -- one side ------------------------------------------------------------------------------------
@@ -360,7 +390,8 @@ class FamWriter:
         numbers = [t for t in params.values() if not isinstance(t, WordText)]
         lists = "".join(f"({params[w.name]} : List ℕ) " for w in words)
         stated = " ∧ ".join([*(held(w, params) for w in words), prop(assumed, params)])
-        return f"{reals}({' '.join(numbers)} : ℕ) {lists}(hp : {stated})"
+        named = f"({' '.join(numbers)} : ℕ) " if numbers else ""
+        return f"{reals}{named}{lists}(hp : {stated})"
 
     def args(self, params: Names, proof: str = "hp") -> str:
         return " ".join([*self.reals.values(), *params.values(), proof])
@@ -402,8 +433,8 @@ class FamWriter:
             )
         return f"finite_labels {size} {long} {most} (by rintro p {_cases(xs)} <;> {tail})"
 
-    def fam(self, diagram: Diagram) -> _Fam:
-        """The declaration of ``diagram``."""
+    def fam(self, diagram: Diagram, kinds: Sequence[str] = ()) -> _Fam:
+        """The declaration of ``diagram``, its nodes of the given ``kinds`` when there are any."""
         d = _draft(diagram)
         f = diagram.family
         assert f is not None
@@ -441,25 +472,64 @@ class FamWriter:
             [_alt(w.range, own(i)) for i, w in enumerate(items)],
             [_alt(f.range_of(h), own(i)) for i, h in enumerate(f.homes)],
         )
-        self.declare(out, end)
+        self.declare(out, end, kinds)
         return out
 
     def kind(self, fam: _Fam, i: int) -> str:
         """The ``NK`` of node ``i`` over its indices."""
         f, alt = fam.family, fam.nodes[i]
         node = f.nodes[i][1]
-        legs = (*node.inputs, *node.outputs)
-        if node.generator_type not in (Z_SPIDER, X_SPIDER, *ENTRIES) or not legs:
+        if node.generator_type not in (Z_SPIDER, X_SPIDER, *ENTRIES, *LISTED):
             raise NetUnsupported(f"a general box around {node.generator_type.name}")
-        if node.phase is not None and node.phase.is_weighted:
-            raise NetUnsupported("a weighted spider in a general box")
         out = self.printer(fam, alt)
-        width = out.sym.render(legs[0].dim.to_sympy(), "ℕ", "ℕ")
+        if node.generator_type in LISTED:
+            sizes = node.inputs if node.generator_type == DIM_BINDER else node.outputs
+            s, t = (out.sym.render(leg.dim.to_sympy(), "ℕ", "ℕ") for leg in sizes)
+            named = ", ".join(self.named_legs(fam, i))
+            return f"NK.L [{named}] (fun v => tB {s} {t} {LISTED_ENTRY})"
+        width = out.sym.render(own_dim(node).to_sympy(), "ℕ", "ℕ")
         if node.generator_type in ENTRIES:
             return f"NK.C ({ENTRIES[node.generator_type].format(width)})"
         letter = "Z" if node.generator_type == Z_SPIDER else "X"
-        body = "0" if node.phase is None or node.phase.is_zero else out.phase_body(node.phase)
+        pv = node.phase
+        if pv is not None and pv.is_weighted:
+            if not {str(x) for x in weight_symbols(pv)} <= set(f.dims):
+                raise NetUnsupported("a weight with an index, a count or a parameter")
+            if pv.free_symbols & {*f.indices, *f.counts, *(n for n, _ in f.readings)}:
+                raise NetUnsupported("a weighted spider whose phase reads an index or a count")
+            if letter == "X" or pv.weight_rule is not None:
+                raise NetUnsupported("a weighted X spider, or a weight for every index")
+            if pv.dim.is_concrete and pv.dim.to_int() > WEIGHTS:
+                raise NetUnsupported(f"a weighted spider of a dimension above {WEIGHTS}")
+            return f"NK.{letter} {width} (fun k => {out.weights(pv)})"
+        body = "0" if pv is None or pv.is_zero else out.phase_body(pv)
         return f"NK.{letter} {width} (fun k => ex ({body}))"
+
+    def named_legs(self, fam: _Fam, i: int) -> list[str]:
+        """The ports that the kind of node ``i`` names: of a binder or a splitter the product leg,
+        then the two factors."""
+        node, alt = fam.family.nodes[i][1], fam.nodes[i]
+        if node.generator_type not in LISTED:
+            return []
+        own = {(r.direction, r.index): k for k, r in enumerate(fam.refs) if int(r.node_id) == i}
+        one, two = Direction.OUTPUT, Direction.INPUT
+        if node.generator_type != DIM_BINDER:
+            one, two = two, one
+        ports = [own[one, 0], own[two, 0], own[two, 1]]
+        if any(len(fam.ports[k].binders) != len(alt.binders) for k in ports):
+            raise NetUnsupported("a leg with a range of its own on a binder or splitter")
+        return [_label(k, list(alt.names.values())) for k in ports]
+
+    def legs_proof(self, fam: _Fam, i: int, tactic: str) -> str:
+        """``fun p hp`` over the ports that the kind of node ``i`` names, each by ``tactic``."""
+        named = self.named_legs(fam, i)
+        if not named:
+            return f"fun p hp => {NO_LEG}"
+        return (
+            f"fun p hp => by\n          change p ∈ [{', '.join(named)}] at hp\n"
+            "          simp only [List.mem_cons, List.not_mem_nil, or_false] at hp\n"
+            f"          rcases hp with rfl | rfl | rfl <;> ({tactic})"
+        )
 
     def printer(self, fam: _Fam, alt: _Alt | None = None) -> _Export:
         """A writer of dimensions and phases over the indices of ``alt``."""
@@ -478,8 +548,14 @@ class FamWriter:
                     out.sym.params[name] = (f"({text} : ℕ)", "ℕ")
         return out
 
-    def declare(self, fam: _Fam, end: Callable[[Wires[PortRef], int, dict[str, str]], str]) -> None:
+    def declare(
+        self,
+        fam: _Fam,
+        end: Callable[[Wires[PortRef], int, dict[str, str]], str],
+        kinds: Sequence[str] = (),
+    ) -> None:
         f, params = fam.family, fam.params
+        made = [self.kind(fam, i) for i in range(len(fam.nodes))]
         ports, nodes, slots = fam.ports, fam.nodes, fam.slots
         printer = self.printer(fam)
 
@@ -531,6 +607,11 @@ class FamWriter:
             node = owner[i]
             return _pick(node, len(nodes), _proof(a.binders[: len(nodes[node].names)]))
 
+        def named(i: int, a: _Alt) -> str:
+            own = [k for k, node in enumerate(owner) if node == i]
+            ways = [f"exact {_pick(k, len(ports), _proof(a.binders))}" for k in own]
+            return self.legs_proof(fam, i, f"first | {' | '.join(ways)}")
+
         body = [
             f"  S p := {alts(ports, 'p')}",
             f"  K k := {alts(fam.joins, 'k')}",
@@ -547,7 +628,14 @@ class FamWriter:
             ),
             "  kind n := "
             + _table(
-                [(a.label, self.kind(fam, i)) for i, a in enumerate(nodes)],
+                [
+                    (a.label, k)
+                    for a, k in zip(
+                        nodes,
+                        [x or y for x, y in zip(kinds or made, made, strict=True)],
+                        strict=True,
+                    )
+                ],
                 "NK.L [] (fun _ => 1)",
                 "n",
             ),
@@ -557,7 +645,7 @@ class FamWriter:
             f"  link := {each(fam.joins, link, 'k')}",
             f"  held := {each(slots, held, 'b')}",
             f"  home := {each(ports, home)}",
-            f"  legs := {each(nodes, lambda i, a: f'fun p hp => {NO_LEG}', 'n')}",
+            f"  legs := {each(nodes, named, 'n')}",
         ]
         head = self.binders(params, f.assumed)
         text = f"{head} : GFam where\n" + "\n".join(body)
@@ -730,7 +818,9 @@ class FamWriter:
                 return gone
             ways = [
                 "rfl",
-                f"(simp [{fn}, NK.map] <;> omega)",
+                f"(simp [{fn}, {f}, NK.map] <;> omega)"
+                if self.named_legs(a, i)
+                else f"(simp [{fn}, NK.map] <;> omega)",
                 *self.moved(a, i, c, t, m.nodes_back),
             ]
             kind = f"(first | {' | '.join(ways)})"

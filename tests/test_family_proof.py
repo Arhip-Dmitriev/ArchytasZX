@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -678,3 +679,78 @@ def test_the_answer_names_certificate_lean_only_with_an_export(
     for said in (line, verified):
         assert ("certificate lean" in said) == exported, said
         assert ("no Lean export" in said) != exported, said
+
+
+def _row(half: str, whole: str, legs: str = "1 -> 1", more: str = "") -> tuple[Diagram, Diagram]:
+    """A row of spiders against the row of their halves; ``more`` is a node next to each."""
+    box = ",z" if more else ""
+    tail = "inputs v.in0[j]\noutputs %s.out0[j]"
+    one = f"count n\nv = Z({legs}) {whole}{more}\nrepeat j<n as V: v{box}\n" + tail % "v"
+    two = f"count n\nv = Z({legs}) {half}; w = Z({legs}) {half}{more}\nrepeat j<n as V: v,w{box}\n"
+    two += "link v.out0[j] -> w.in0[j]\n" + tail % "w"
+    return parse_dsl(one), parse_dsl(two)
+
+
+_SPLIT = """dim d, e
+count n
+s = S(d, e); u = Z(1 -> 1, d) phase{k: P*k/d}; b = B(d, e)
+repeat j<n as V: s,u,b
+link s.out0[j] -> u.in0[j]
+link u.out0[j] -> b.in0[j]
+link s.out1[j] -> b.in1[j]
+inputs s.in0[j]
+outputs b.out0[j]"""
+_SPLIT_TWO = (
+    _SPLIT.replace("; b", "; w = Z(1 -> 1, d) phase{k: P*k/d}; b")
+    .replace("s,u,b", "s,u,w,b")
+    .replace("u.out0[j] -> b", "u.out0[j] -> w.in0[j]\nlink w.out0[j] -> b")
+)
+
+
+@pytest.mark.parametrize(
+    ("pair", "old", "new"),
+    [
+        (_row("weight{1: sqrt(2)}", "weight{1: 2}", "1 -> 1, 2"), "then (2 : ℂ)", "then (3 : ℂ)"),
+        (_row("weight{1: 1/2}", "weight{1: 1/4}"), "(1 : ℂ) / 4", "(1 : ℂ) / 5"),
+        (
+            _row("phase{k: k/d}", "phase{k: 2*k/d}", more="; z = Z(0 -> 0, 2) phase{1: 1/3}"),
+            "(1 : ℝ) / 3",
+            "(1 : ℝ) / 4",
+        ),
+        (
+            (parse_dsl(_SPLIT.replace("P", "2")), parse_dsl(_SPLIT_TWO.replace("P", "1"))),
+            "(v.getD 1 0) (v.getD 2 0)",
+            "(v.getD 2 0) (v.getD 1 0)",
+        ),
+    ],
+)
+def test_weights_binders_and_spiders_without_legs_are_exported(
+    pair: tuple[Diagram, Diagram], old: str, new: str
+) -> None:
+    proof = decide_equal(*pair).proof
+    assert isinstance(proof, kernel.Theorem)
+    pair = proof.lhs, proof.rhs
+    text = export_general(proof)
+    named = {"p_n": "n", "p_d": "d", "p_e": "e"}
+    names = re.findall(r"p_\w+", text.split("theorem main ", 1)[1].split(":", 1)[0])
+    given = {n: named[n] for n in names}
+    read_back(text, "main", pair, given)
+    assert old in text
+    with pytest.raises(ReadBackError):
+        read_back(text.replace(old, new), "main", pair, given)
+
+
+def test_a_base_case_in_another_order_is_proved_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    proof = general_proof(parse_dsl(RING_ONE), parse_dsl(RING_TWO), ("induction",))
+    assert proof is not None
+    made = kernel.without_boxes
+    refused: list[kernel.Theorem] = []
+
+    def once(t: kernel.Theorem, a: Diagram, b: Diagram) -> kernel.Theorem:
+        if not refused:
+            refused.append(t)
+            raise kernel.KernelError("another order")
+        return made(t, a, b)
+
+    monkeypatch.setattr(kernel, "without_boxes", once)
+    assert "theorem main" in export_general(proof) and len(refused) == 1
