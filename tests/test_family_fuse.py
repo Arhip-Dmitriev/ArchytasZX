@@ -23,6 +23,7 @@ from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.lean_range_steps import export_general
 
 LEGS = """count n
 h = Z(1 -> 1) phase{k: a*k/d}; v = Z(1 -> 1)
@@ -77,7 +78,12 @@ def test_a_fused_diagram_is_the_same(text: str) -> None:
     assert b.family is not None
     assert len(b.family.nodes) == 1
     assert _same_at(a, b, 1, 2, 3)
-    assert kernel.fused(kernel.refl(b), a, b, [[(0, 1)]], []).lhs is a
+    proof = kernel.fused(kernel.refl(b), a, b, [[(0, 1)]], [])
+    assert proof.lhs is a
+    exported = export_general(proof)
+    assert "GFam.Merge" in exported
+    guest = a.family.nodes[1][1].phase
+    assert ("GFam.Slide" in exported) == (guest is not None)
 
 
 @pytest.mark.parametrize(
@@ -93,6 +99,14 @@ def test_a_fused_diagram_is_the_same(text: str) -> None:
 def test_no_fusion(text: str, far: int) -> None:
     with pytest.raises(MoveError):
         fuse(parse_dsl(text), [(0, far)])
+
+
+def test_no_fusion_into_a_spider_without_legs() -> None:
+    pair = parse_dsl(
+        "count n; h = Z(0 -> 1); t = Z(1 -> 0); repeat j<n as V: h,t; link h.out0[j] -> t.in0[j]"
+    )
+    with pytest.raises(MoveError, match="without legs"):
+        fuse(pair, [(0, 1)])
 
 
 def test_the_kernel_makes_the_fused_sides_itself() -> None:

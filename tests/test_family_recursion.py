@@ -28,6 +28,7 @@ from archytaszx.diagram.ranges import Lin, num, var
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.family_proof import general_proof
+from archytaszx.semantics.lean_range_steps import export_general
 
 WAYS = ("match", "recursion")
 
@@ -108,8 +109,12 @@ EQUATIONS = {
 def test_proved_by_recursion_and_not_when_altered(name: str) -> None:
     left, right, old, new = EQUATIONS[name]
     a, b = parse_dsl(left), parse_dsl(right)
-    assert general_proof(a, b, WAYS) is not None
+    proof = general_proof(a, b, WAYS)
+    assert proof is not None
     assert general_proof(b, a, WAYS) is not None
+    text = export_general(proof)
+    assert "using Nat.strong_induction_on" in text
+    assert ("side has no general boxes" in text) == (right == WIRE)
     a, b = (parse_dsl(t.replace(old, new)) for t in (left, right))
     assert general_proof(a, b, WAYS) is None
 

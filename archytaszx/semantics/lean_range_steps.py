@@ -25,6 +25,9 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from archytaszx.diagram import family_moves, family_parts
+from archytaszx.diagram.family_fuse import Joint
+from archytaszx.diagram.family_glue import Context
+from archytaszx.diagram.family_match import Legs, Piece
 from archytaszx.diagram.family_moves import _solved, _value_of, _without
 from archytaszx.diagram.general import Family
 from archytaszx.diagram.generators import W_NODE, X_SPIDER, Z_SPIDER
@@ -62,13 +65,16 @@ from archytaszx.semantics.lean_range import (
     nat,
     prop,
 )
-from archytaszx.semantics.lean_range_items import wired_lemma
+from archytaszx.semantics.lean_range_fuse import fuse_lemmas
+from archytaszx.semantics.lean_range_items import labels_apart, wired_lemma
+from archytaszx.semantics.lean_range_match import bypass_lemma, match_lemma
 from archytaszx.semantics.lean_range_read import ReadBackError, read_back
+from archytaszx.semantics.lean_range_recur import recursion_body, within_lemma
 from archytaszx.semantics.lean_range_remove import Data, removal_body
 from archytaszx.semantics.lean_range_unroll import Unrolled, unroll_lemma, unrolled
 
 if TYPE_CHECKING:
-    from archytaszx.semantics.kernel import Theorem
+    from archytaszx.semantics.kernel import Cuts, Pair, Theorem
 
 Spot = tuple[int, list[str]]
 """A family and Lean terms for its indices."""
@@ -114,6 +120,7 @@ class RangeExport(FamWriter):
     def __init__(self) -> None:
         super().__init__()
         self.leaves = 0
+        self.plain: list[str] = []
         self.proved: dict[tuple[str, str], str] = {}
         self.heads = {"import ArchytasZX.RangeMore"}
 
@@ -123,6 +130,7 @@ class RangeExport(FamWriter):
         key = (a.name, c.name)
         if key not in self.proved:
             rules = {
+                "refl": self.relabel,
                 "relabel": self.relabel,
                 "tidy": self.tidied,
                 "cut": self.cut,
@@ -134,6 +142,13 @@ class RangeExport(FamWriter):
                 "no_values": self.no_values,
                 "join_items": self.join_items,
                 "wires": self.wires,
+                "renamed_copies": self.renamed_copies,
+                "identities": self.identities,
+                "fused": self.fused,
+                "within": self.within,
+                "recursion": self.recursion,
+                "trans": self.trans,
+                "symm": self.symm,
             }
             rule = rules.get(t.inference.kind)
             if rule is None:
@@ -274,24 +289,130 @@ class RangeExport(FamWriter):
         name = self.premise(t.inference.premises[0], left, right)
         args = self.args(a.params, "(by gd)")
         out = ""
-        if items[0]:
-            one = wired_lemma(self, a, self.fam(left), items[0])
-            out = f"  refine (GFam.ev_wired ({one} {args}) σ).trans ?_\n"
+        for one in self.wired(t.lhs, items[0], left):
+            out += f"  refine (GFam.ev_wired ({one} {args}) σ).trans ?_\n"
         out += f"  refine ({name} {args} σ).trans ?_\n"
-        if not items[1]:
+        *more, last = self.wired(t.rhs, items[1], right) or [""]
+        if not last:
             return out + "  rfl"
-        two = wired_lemma(self, c, self.fam(right), items[1])
-        return out + f"  exact (GFam.ev_wired ({two} {args}) σ).symm"
+        for two in more:
+            out += f"  refine Eq.trans ?_ (GFam.ev_wired ({two} {args}) σ).symm\n"
+        return out + f"  exact (GFam.ev_wired ({last} {args}) σ).symm"
+
+    def wired(self, d: Diagram, items: Sequence[int], end: Diagram) -> list[str]:
+        """The lemmas that put a spider on each of ``items``: one lemma, or one per item where two
+        spiders have a label in common."""
+        if not items:
+            return []
+        if labels_apart(self.fam(d), self.fam(end), items):
+            return [wired_lemma(self, self.fam(d), self.fam(end), items)]
+        lemmas = []
+        for k in items:
+            more = family_parts.with_wires(d, [k])
+            lemmas.append(wired_lemma(self, self.fam(d), self.fam(more), [k]))
+            d = more
+        if self.fam(d).name != self.fam(end).name:
+            raise NetUnsupported("spiders on items in another order")
+        return lemmas
+
+    # -- copies under other names ----------------------------------------------------------------
+
+    def renamed_copies(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        right = self.fam(family_moves.aligned(t.lhs, t.rhs))
+        if right.name != c.name:
+            raise NetUnsupported("a side written over other index names")
+        data = t.inference.data
+        there: Sequence[Piece] = data["there"]  # type: ignore[assignment]
+        back: Sequence[Piece] = data["back"]  # type: ignore[assignment]
+        legs: Legs = data.get("legs", ((), ()))  # type: ignore[assignment]
+        self.heads.add("import ArchytasZX.RangeMatch")
+        name, _ = match_lemma(self, a, right, there, back, legs)
+        return f"  exact GFam.ev_map ({name} {self.args(a.params, '(by gd)')}) σ"
+
+    def identities(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        from archytaszx.semantics.kernel import bare
+
+        nodes: tuple[Sequence[int], Sequence[int]] = t.inference.data["nodes"]  # type: ignore[assignment]
+        self.heads.add("import ArchytasZX.RangeMatch")
+        left, right = bare(t.lhs, t.rhs, *nodes)
+        name = self.premise(t.inference.premises[0], left, right)
+        args = self.args(a.params, "(by gd)")
+        out = ""
+        for lemma in self.without(t.lhs, nodes[0], left):
+            out += f"  refine (GFam.ev_bypass ({lemma} {args}) σ).trans ?_\n"
+        out += f"  refine ({name} {args} σ).trans ?_\n"
+        for lemma in self.without(t.rhs, nodes[1], right):
+            out += f"  refine Eq.trans ?_ (GFam.ev_bypass ({lemma} {args}) σ).symm\n"
+        return out + "  rfl"
+
+    def without(self, d: Diagram, nodes: Sequence[int], end: Diagram) -> list[str]:
+        """The lemmas that take ``nodes`` out of ``d`` one after the other."""
+        lemmas = []
+        left = list(nodes)
+        while left:
+            at = left.pop(0)
+            less = family_parts.without_identities(d, [at])
+            lemmas.append(bypass_lemma(self, self.fam(d), self.fam(less), at))
+            left = [i - (i > at) for i in left]
+            d = less
+        if self.fam(d).name != self.fam(end).name:
+            raise NetUnsupported("identity spiders taken out in another order")
+        return lemmas
+
+    def fused(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        from archytaszx.semantics.kernel import fused_sides
+
+        joints: tuple[Sequence[Joint], Sequence[Joint]] = t.inference.data["joints"]  # type: ignore[assignment]
+        self.heads.add("import ArchytasZX.RangeMerge")
+        left, right = fused_sides(t.lhs, t.rhs, *joints)
+        name = self.premise(t.inference.premises[0], left, right)
+        args = self.args(a.params, "(by gd)")
+        out = ""
+        for lemma in fuse_lemmas(self, t.lhs, joints[0], left):
+            out += f"  refine ({lemma} {args}) σ).trans ?_\n"
+        out += f"  refine ({name} {args} σ).trans ?_\n"
+        for lemma in fuse_lemmas(self, t.rhs, joints[1], right):
+            out += f"  refine Eq.trans ?_ ({lemma} {args}) σ).symm\n"
+        return out + "  rfl"
+
+    def trans(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        args = self.args(a.params, "(by gd)")
+        one, two = (self.theorem(p) for p in t.inference.premises)
+        return f"  exact ({one} {args} σ).trans ({two} {args} σ)"
+
+    def symm(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        name = self.theorem(t.inference.premises[0])
+        return f"  exact ({name} {self.args(a.params, '(by gd)')} σ).symm"
+
+    # -- recursion -------------------------------------------------------------------------------
+
+    def within(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        context: Context = t.inference.data["context"]  # type: ignore[assignment]
+        (inner,) = t.inference.premises
+        small = inner.lhs, family_moves.aligned(inner.lhs, inner.rhs)
+        name = self.premise(inner, *small)
+        args = self.args(a.params, "(by gd)")
+        lemma = within_lemma(self, (t.lhs, t.rhs), small, context)
+        return f"  exact {lemma} {args} (fun σ => {name} {args} σ) σ"
+
+    def recursion(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        return recursion_body(self, t, a, c)
 
     # -- opened links ----------------------------------------------------------------------------
 
     def cut(self, t: Theorem, a: _Fam, c: _Fam) -> str:
-        from archytaszx.semantics.kernel import Cuts, opened
+        from archytaszx.semantics.kernel import opened
 
         cuts: tuple[Cuts, Cuts] = t.inference.data["cuts"]  # type: ignore[assignment]
         left, right = opened(t.lhs, t.rhs, *cuts)
         name = self.premise(t.inference.premises[0], left, right)
-        x, y = self.fam(left), self.fam(right)
+        call = f"{name} {self.args(a.params)}"
+        return self.opened(a, c, self.fam(left), self.fam(right), cuts, call)
+
+    def opened(self, a: _Fam, c: _Fam, x: _Fam, y: _Fam, cuts: tuple[Cuts, Cuts], call: str) -> str:
+        """The proof from ``call``, the equation of the sides ``x`` and ``y`` with links open."""
+        if not any(cuts):
+            return f"  exact {call} σ"
         params, assumed = a.params, a.family.assumed
         args = self.args(params)
         rel = self.fresh("R")
@@ -312,7 +433,7 @@ class RangeExport(FamWriter):
         ]
         return (
             f"  refine GFam.cut_congr ({lemmas[0]} {args}) ({lemmas[1]} {args}) ?_ ?_ ?_ "
-            f"(fun τ => {name} {args} τ) σ\n"
+            f"(fun τ => {call} τ) σ\n"
             f"  · {_same_slots(a, c)}\n  · {_same_slots(x, y)}\n"
             f"  · rintro b {_cases(x.slots)} <;> rfl"
         )
@@ -426,7 +547,7 @@ class RangeExport(FamWriter):
         parts: Sequence[tuple[str, _Fam, _Fam, _Map, _Map]],
     ) -> str:
         """The product over the places ``alts``; ``parts`` gives per place the lemma of its
-        equation, the two sides there and their renamings."""
+        equation or its proof in brackets, the two sides there and their renamings."""
         args = self.args(a.params)
         xs, fin = self.place_set(a, alts)
         sa, sc = (self.split(q, xs, alts, at) for q, at in zip((a, c), ats, strict=True))
@@ -446,9 +567,10 @@ class RangeExport(FamWriter):
             ]
             given = {**a.params, **dict(zip(new, free, strict=True))}
             full = self.args({n: given[n] for n in x.params}, "(by gd)")
+            call = name if name.startswith("(") else f"({name} {full} _)"
             body += (
                 f"  · refine (GFam.ev_map ({lemmas[0]} {full}) τ).trans ?_\n"
-                f"    refine ({name} {full} _).trans ?_\n"
+                f"    refine {call}.trans ?_\n"
                 f"    exact (GFam.ev_map ({lemmas[1]} {full}) τ).symm\n"
             )
         return body
@@ -458,20 +580,34 @@ class RangeExport(FamWriter):
 
         nodes: tuple[frozenset[int], frozenset[int]] = t.inference.data["nodes"]  # type: ignore[assignment]
         pairs = split_parts(t.lhs, t.rhs, *nodes)
+        calls = [
+            self.premise(premise, *pair)
+            for pair, premise in zip(pairs, t.inference.premises, strict=True)
+        ]
+        return self.in_parts(a, c, nodes, pairs, calls)
+
+    def in_parts(
+        self,
+        a: _Fam,
+        c: _Fam,
+        nodes: tuple[frozenset[int], frozenset[int]],
+        pairs: tuple[Pair, Pair],
+        calls: Sequence[str],
+    ) -> str:
+        """The proof from ``calls``, the equations of the two parts ``pairs``."""
         alts = [_Alt(Range(), {}, _label(i, [])) for i in (0, 1)]
 
         def at(own: frozenset[int]) -> Callable[[int], Spot]:
             return lambda i: (0 if i in own else 1, [])
 
         parts = []
-        for k, (pair, premise) in enumerate(zip(pairs, t.inference.premises, strict=True)):
-            name = self.premise(premise, *pair)
+        for k, (pair, call) in enumerate(zip(pairs, calls, strict=True)):
             x, y = self.fam(pair[0]), self.fam(pair[1])
             maps = [
                 _part_map(old, new, [(i in own) == (k == 0) for i in range(len(old.nodes))])
                 for old, new, own in zip((a, c), (x, y), nodes, strict=True)
             ]
-            parts.append((name, x, y, maps[0], maps[1]))
+            parts.append((call, x, y, maps[0], maps[1]))
         return self.places(a, c, alts, [at(own) for own in nodes], parts)
 
     def copies(self, t: Theorem, a: _Fam, c: _Fam) -> str:
@@ -727,7 +863,11 @@ def lean_text(out: RangeExport) -> str:
     """The file of the declarations of ``out``."""
     return (
         "/-\n  Each diagram is a GFam: its ports, links, boundary slots and node copies as "
-        "predicates on\n  labels (family, numbers, words), its value the sum GFam.ev.\n-/\n"
+        "predicates on\n  labels (family, numbers, words), its value the sum GFam.ev.\n"
+        + "".join(
+            f"  The {w} side has no general boxes: each label has no index.\n" for w in out.plain
+        )
+        + "-/\n"
         + "\n".join(sorted(out.heads))
         + "\n\nset_option maxRecDepth 100000\nset_option linter.all false\n"
         "set_option maxHeartbeats 4000000\n"
@@ -750,8 +890,13 @@ def _without_scalar(t: Theorem) -> tuple[Any, Theorem]:
 
 
 def export_general(t: Theorem, name: str = "main") -> str:
-    """The Lean source of ``t``; NetUnsupported when a rule or a generator has no export."""
+    """The Lean source of ``t``; NetUnsupported when a rule or a generator has no export. A side
+    without general boxes is stated as a family without boxes."""
     out = RangeExport()
+    plain = [w for w, d in (("left", t.lhs), ("right", t.rhs)) if d.family is None]
+    if t.inference.kind == "as_family":
+        (t,) = t.inference.premises
+    out.plain = plain
     text = out.source(t, name)
     params = out.fam(_without_scalar(t)[1].lhs).params
     named = {lean: n for n, lean in (*params.items(), *out.reals.items())}

@@ -196,7 +196,10 @@ def nat(term: Term, names: Names) -> str:
     """``term`` as a Lean natural number or word."""
     if isinstance(term, Word):
         return _word(term, names)
-    return _sum(term, names, False) if _is_nat(term) else f"(Int.toNat {_sum(term, names, True)})"
+    if _is_nat(term):
+        return _sum(term, names, False)
+    text = _sum(term, names, True)
+    return f"(Int.toNat {text})" if len(term.coeffs) != 1 or term.const else f"(Int.toNat ({text}))"
 
 
 def prop(cond: Cond, names: Names) -> str:
@@ -204,6 +207,8 @@ def prop(cond: Cond, names: Names) -> str:
     if cond.kind in ("and", "or"):
         if not cond.parts:
             return "True" if cond.kind == "and" else "False"
+        if cond.kind == "or" and any(p.kind == "and" and not p.parts for p in cond.parts):
+            return "True"
         return (
             "("
             + {"and": " ∧ ", "or": " ∨ "}[cond.kind].join(prop(p, names) for p in cond.parts)
@@ -349,7 +354,7 @@ def _alt(rng: Range, label: Callable[[dict[str, str]], str]) -> _Alt:
 
 def _cases(alts: Sequence[_Alt], extra: str = "") -> str:
     """The ``rintro`` pattern of a label of one of the families."""
-    one = [a.pattern() for a in alts]
+    one = [a.pattern() for a in alts] or ["⟨⟩"]
     if extra:
         one = [f"⟨{p}, {extra}⟩" for p in one] if len(one) == 1 else one
     body = " | ".join(one)

@@ -34,13 +34,30 @@ def _second(alts: Sequence[_Alt]) -> str:
     return _cases(alts).replace("h", "h2").replace("v", "u").replace("y", "z").replace("rfl", "e")
 
 
+def _places(a: _Fam, c: _Fam, items: Sequence[int]) -> tuple[list[int], list[int]]:
+    """Per item the two ports of its spider in ``c``: at the old port, and at the slot."""
+    near = [c.refs.index(c.items[k].ends[0][0]) for k in items]
+    far = [c.refs.index(c.links[len(a.joins) + n].ends[0][0]) for n in range(len(items))]
+    return far, near
+
+
+def labels_apart(a: _Fam, c: _Fam, items: Sequence[int]) -> bool:
+    """Whether no port or node of one spider on ``items`` has the label of one of another."""
+    back: dict[str, str] = {}
+    for n, (k, *ports) in enumerate(zip(items, *_places(a, c, items), strict=True)):
+        x = a.slots[k]
+        for i in (*ports, len(a.nodes) + n):
+            if back.setdefault(_label(i, x.binders), x.label) != x.label:
+                return False
+    return True
+
+
 def wired_lemma(out: FamWriter, a: _Fam, c: _Fam, items: Sequence[int]) -> str:
     """``GFam.Wired`` of ``a`` and ``c``, which has a spider on each of ``items``: its name."""
     params, assumed = a.params, a.family.assumed
     ports, nodes, joins = len(a.ports), len(a.nodes), len(a.joins)
     held = [a.slots[k] for k in items]
-    near = [c.refs.index(c.items[k].ends[0][0]) for k in items]
-    far = [c.refs.index(c.links[joins + n].ends[0][0]) for n in range(len(items))]
+    far, near = _places(a, c, items)
     args = out.args(params)
 
     def named(stem: str, to: Sequence[int]) -> str:

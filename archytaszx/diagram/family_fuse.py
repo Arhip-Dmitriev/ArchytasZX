@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import TypeAlias
+from typing import NamedTuple, TypeAlias
 
 from archytaszx.algebra.phase import PhaseError
 from archytaszx.diagram.bangbox import BangBoxDomainError
@@ -59,9 +59,34 @@ Joint: TypeAlias = Sequence[tuple[int, int]]
 """Links by their positions among the wires, each with its far end."""
 
 
+class Fusion(NamedTuple):
+    """The diagram after a fusion, and per port of the spider that is left the port that it was."""
+
+    diagram: GeneralDiagram
+    ports: tuple[tuple[PortRef, PortRef], ...]
+
+
 def fuse(diagram: Diagram, joint: Joint) -> GeneralDiagram:
     """``diagram`` with the spider at the far ends of these links, all at one port of it, fused,
     copy by copy, into the one at their other ends."""
+    return fusion(diagram, joint).diagram
+
+
+def with_phase_moved(diagram: Diagram, joint: Joint) -> GeneralDiagram:
+    """``diagram`` with the phase of the spider at the far end of this link at the other one."""
+    f = _family(diagram)
+    d = _draft(diagram)
+    ((i, far),) = joint
+    w = f.wires[i]
+    hub, guest = (d.pieces[int(w.ends[e][0].node_id)] for e in (1 - far, far))
+    inside, outside = f.range_of(hub.home), f.range_of(guest.home)
+    hub.node = _with_phase(f, w, far, (hub.node, inside), (guest.node, outside))
+    guest.node = replace(guest.node, phase=None)
+    return d.finish()
+
+
+def fusion(diagram: Diagram, joint: Joint) -> Fusion:
+    """:func:`fuse` with the ports."""
     f = _family(diagram)
     d = _draft(diagram)
     if not joint or len({i for i, _ in joint}) != len(joint):
@@ -149,6 +174,8 @@ def fuse(diagram: Diagram, joint: Joint) -> GeneralDiagram:
             d.boxes.append(Box(name, Range((*inside.vars, *own), guard), hub.home))
             box = len(d.boxes) - 1
         ports.append(_Port(("guest", port.key), port.direction, dim, box))
+    if not ports:
+        raise MoveError(f"{text}: a spider without legs is left, its dimension is not known")
     hub.ports = ports
 
     def moved(end: tuple[Key, tuple[Term, ...]]) -> tuple[Key, tuple[Term, ...]]:
@@ -165,7 +192,12 @@ def fuse(diagram: Diagram, joint: Joint) -> GeneralDiagram:
         if x.kind != "link" or next(order) not in gone
     ]
     d.pieces = [x for x in d.pieces if x is not guest]
-    return d.finish()
+    refs = d.refs()
+    kept = []
+    for port in ports:
+        old = port.key if isinstance(port.key, PortRef) else port.key[1]  # type: ignore[index]
+        kept.append((old, refs[port.key]))
+    return Fusion(d.finish(), tuple(kept))
 
 
 def _with_phase(
@@ -210,4 +242,4 @@ def _with_phase(
     return replace(node, phase=None if phase.is_zero else phase)
 
 
-__all__ = ["Joint", "fuse"]
+__all__ = ["Fusion", "Joint", "fuse", "fusion", "with_phase_moved"]
