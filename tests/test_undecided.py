@@ -241,10 +241,19 @@ def test_the_rules_for_general_boxes_name_what_stopped_them(
     assert "at given values only" in prove(chain, closed).why
     pair = [parse_dsl(SITE.replace("2*k/d", f"{x}*k/d")) for x in ("j", "(n-1-j)")]
     assert "give no proof, which says nothing about equality" in decide_equal(*pair).why
-    scaled = [parse_dsl(f"{text}\nscalar 2") for text in EQUATIONS["ring"][:2]]
-    assert "do not cover a scalar next to" in decide_equal(*scaled).why
+    ring = [parse_dsl(f"{text}\nscalar 2") for text in EQUATIONS["ring"][:2]]
+    assert decide_equal(*ring).verdict is EqualityVerdict.EQUAL
+    texts = [SITE.replace("2*k/d", f"{x}*k/d") for x in ("j", "(n-1-j)")]
+    scaled = [parse_dsl(f"{text}\nscalar 2") for text in texts]
+    assert "give no proof, which says nothing about equality" in decide_equal(*scaled).why
+    apart = [parse_dsl(f"{text}\nscalar {x}") for text, x in zip(texts, ("2", "3"), strict=True)]
+    assert (
+        "do not cover a scalar next to"
+        in undecided.general_boxes((apart[0], apart[1]), searched=True).said
+    )
     monkeypatch.setattr(family_proof, "DEPTH", -1)
     assert "was cut off at depth -1." in decide_equal(*pair).why
+    assert "was cut off at depth -1." in decide_equal(*scaled).why
 
 
 def test_a_real_shift_is_named() -> None:

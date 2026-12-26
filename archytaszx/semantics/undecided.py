@@ -126,11 +126,16 @@ def general_boxes(
 ) -> Asked:
     """The asked pair of a comparison that a general box with open counts stops; ``searched``
     when its rules were tried, ``stopped`` the sizes at which that search was cut off."""
-    from archytaszx.semantics.kernel import uncovered
+    from archytaszx.semantics.kernel import uncovered, unscaled
 
     names = _and(sorted({n for d in pair if d.family is not None for n in d.family.open}))
     text = f"The pair holds a general box over {names};"
-    parts = tuple(dict.fromkeys(part for d in pair if (part := uncovered(d)) is not None))
+    bare = pair
+    if pair[0].scalar == pair[1].scalar and all(
+        d.family is not None and not d.divisors for d in pair
+    ):
+        bare = (unscaled(pair[0]), unscaled(pair[1]))
+    parts = tuple(dict.fromkeys(part for d in bare if (part := uncovered(d)) is not None))
     if not searched:
         text += " this command compares such pairs at given values only."
     elif any(d.family is None for d in pair):
