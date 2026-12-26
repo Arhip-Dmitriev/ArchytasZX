@@ -712,17 +712,18 @@ def _maps_fused(t: kernel.Theorem) -> kernel.Theorem:
 
 _FORMS: dict[str, Diagram] = {}
 """The register form of each diagram :func:`register_rewrite` last read, by its key."""
-_MAX_FORMS = 8
+_MAX_FORMS = 32
 
 
 def _held_form(d: Diagram) -> kernel.Theorem:
     """:func:`_register_form`, its right side kept in :data:`_FORMS`."""
     from archytaszx.rewrite.cache import diagram_key
 
-    t = _register_form(d)
+    t, key = _register_form(d), str(diagram_key(d))
+    _FORMS.pop(key, None)
     if len(_FORMS) >= _MAX_FORMS:
-        _FORMS.clear()
-    _FORMS[str(diagram_key(d))] = t.rhs
+        del _FORMS[next(iter(_FORMS))]
+    _FORMS[key] = t.rhs
     return t
 
 

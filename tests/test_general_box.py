@@ -419,6 +419,7 @@ SUPPORTED = {
     "certificate": {"compare_structure"},
     "compare": {"canonical_form", "canonical_key", "compare_structure"},
     "cuccaro_cell": {"cell_difference"},
+    "constructed": {"shift_sizes"},
     "decide": {"decide_equal", "decide_general", "interface_reason", "sample_grid"},
     "decision_check": {"least_counts"},
     "defined": {"counts_where", "holds_where"},
@@ -436,6 +437,7 @@ SUPPORTED = {
     "normal_form": {"view_form", "view_key"},
     "printer": {"render_graph"},
     "prove": {"prove", "prove_exhaustive", "prove_exhaustive_general", "prove_general"},
+    "radix_window": {"shift_of"},
     "residue_check": {"residue_check"},
     "validate": {"validate", "validate_or_raise"},
 }

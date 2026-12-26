@@ -23,7 +23,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import kernel, lemmas
+from archytaszx.semantics import kernel, lemmas, radix_window
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 QFT_NODES = """
@@ -340,6 +340,16 @@ def test_a_wrong_integer_shift_is_refuted_at_one_size(name: str) -> None:
         assert point.items() >= REFUTED[name].items() and "j" not in point
         assert decision.refutation is not None and "\naxiom " not in decision.refutation
         assert "the size read from the shifts " in decision.reason
+
+
+def test_a_full_store_of_register_forms_drops_the_oldest(monkeypatch: pytest.MonkeyPatch) -> None:
+    left, right = (parse_dsl("dim d\n" + text) for text in ALTERED["shift 0 and 1"])
+    for kept in (radix_window._MAX_FORMS - 1, radix_window._MAX_FORMS):
+        monkeypatch.setattr(radix_window, "_FORMS", {str(k): left for k in range(kept)})
+        for side in (left, right):
+            radix_window._held_form(side)
+        assert radix_window.shift_of(left) == (0, 1)
+        assert radix_window.shift_of(right) is not None
 
 
 def test_a_wrong_shift_at_a_fixed_dimension_is_refuted_at_a_size_that_shows_it() -> None:
