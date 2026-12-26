@@ -1325,7 +1325,11 @@ def _one_sided_index(left: Diagram, right: Diagram) -> tuple[int, ...] | None:
             return None
         extents = tuple(dim.to_int() for dim in tensor.dims())
         for point in support_points(tensor.entry, names, extents):
-            if (found := differ_at(left, right, point)) is not None:
+            try:
+                found = differ_at(left, right, point)
+            except DenoteError:
+                return None
+            if found is not None:
                 return found
         return None
     return None

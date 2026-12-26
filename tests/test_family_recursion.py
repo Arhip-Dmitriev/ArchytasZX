@@ -217,3 +217,8 @@ def test_boxes_in_boxes_are_decided_without_an_error() -> None:
     assert decide_equal(rows, wire).verdict is not EqualityVerdict.UNEQUAL
     assert decide_equal(rows, flat).verdict is EqualityVerdict.EQUAL
     assert decide_equal(wrong, wire).verdict is EqualityVerdict.UNEQUAL
+
+
+def test_a_base_case_with_a_spider_without_legs_is_no_error() -> None:
+    a, b = (parse_dsl(t.replace("n >= 1, b >= 1", "n, b")) for t in (LEVELS, LEAVES))
+    assert decide_equal(a, b).verdict is not EqualityVerdict.EQUAL
