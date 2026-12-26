@@ -103,6 +103,9 @@ ELIM_PACK_MIN = 16
 # `elimR_packs`: most table moves of one theorem, the summed values times the factors per packed
 # number.
 ELIM_MOVES = 4096
+# The characters a refutation is shorter by, per statement proved by `elimR_packs` in place of
+# chunks, for the choice between refutations.
+PACK_SHORTER: ContextVar[dict[str, int]] = ContextVar("PACK_SHORTER", default={})  # noqa: B039
 # Entry sums above which an elimination of a fallback (shift step) plan is chunked, not a descent.
 XA_DESC_MAX = 10_000
 # Most entries of an `elimDC` chunk.
@@ -225,6 +228,22 @@ Key = tuple[tuple[int, ...], int]
 Vec = dict[Key, int]
 
 
+def _plain_length(src: str) -> int:
+    """The length of ``src`` with chunks in place of its packed eliminations."""
+    return len(src) + sum(n for text, n in PACK_SHORTER.get().items() if text in src)
+
+
+@contextlib.contextmanager
+def _own_packs() -> Iterator[None]:
+    """An empty :data:`PACK_SHORTER` while open."""
+    token = PACK_SHORTER.set({})
+    try:
+        yield
+    finally:
+        PACK_SHORTER.reset(token)
+
+
+@_own_packs()
 def export_refutation(
     left: Diagram,
     right: Diagram,
@@ -303,7 +322,8 @@ def export_refutation(
             out = other.run(name)
         except (ScalarUnsupported, NetUnsupported, MemoryError):
             return src, refuter
-        return (out, other) if len(out) * SUMMED_RATIO <= len(src) else (src, refuter)
+        shorter = _plain_length(out) * SUMMED_RATIO <= _plain_length(src)
+        return (out, other) if shorter else (src, refuter)
 
     def residue(i: int) -> str | None:
         nonlocal first, failed, entries
@@ -360,11 +380,11 @@ def export_refutation(
     deferred = [i for i, c in enumerate(costs) if c > RESIDUE_BUDGET]
     for i in range(len(seen)):
         if i not in deferred and (src := residue(i)) is not None:
-            costly = entries > SUM_MIN and len(src) > OTHER_TEXT
-            if costly and (sums := through_sums()) is not None:
+            size = _plain_length(src)
+            if entries > SUM_MIN and size > OTHER_TEXT and (sums := through_sums()) is not None:
                 return sums
-            short = through_gates(False) if len(src) > _gated_min(right) else None
-            return short if short is not None and len(short) < len(src) else src
+            short = through_gates(False) if size > _gated_min(right) else None
+            return short if short is not None and len(short) < size else src
 
     def without_sums() -> str:
         nonlocal failed
@@ -421,7 +441,7 @@ def export_refutation(
         src = without_sums()
     except (NetUnsupported, ScalarUnsupported, MemoryError):
         return by_sums
-    return src if len(src) <= OTHER_TEXT else by_sums
+    return src if _plain_length(src) <= OTHER_TEXT else by_sums
 
 
 def differ_at(left: Diagram, right: Diagram, index: Sequence[int]) -> tuple[int, ...] | None:
@@ -3968,10 +3988,8 @@ class _Refuter:
                     left.pop(0)
             desc = desc and not left
         packed = self.pack_decls(name, l, fs, new, scope, dim, ins) if desc and ins else None
-        if packed is not None:
-            return packed
         out = []
-        for i, vs in enumerate(vss):
+        for i, vs in enumerate(vss if packed is None else vss[-1:]):
             head_c = f"elimC {p} {dim} {l} {fs} {new} {pt} {rt} {_ints_nat(vs)} = true"
             if desc:
                 out.append(
@@ -3983,6 +4001,12 @@ class _Refuter:
             out.append(
                 f"set_option maxHeartbeats 0 in\ntheorem {name}c{i} : {head_c} := by decide +kernel"
             )
+        if packed is not None:
+            plain = len(out[0]) * len(vss)
+            PACK_SHORTER.get()[f"theorem {name} : {head} :=\n  elimR_packs "] = max(
+                0, plain - sum(map(len, packed))
+            )
+            return packed
         lst = "[" + ", ".join(_ints_nat(vs) for vs in vss) + "]"
         chunks = ", ".join(f"{name}c{i}" for i in range(len(vss)))
         out.append(
