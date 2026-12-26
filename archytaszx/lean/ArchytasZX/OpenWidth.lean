@@ -1,0 +1,609 @@
+/-
+Copyright 2026 Arkhip A. Dmitriev
+Licensed under the Apache License, Version 2.0.
+-/
+import ArchytasZX.BoundedWidth
+import Mathlib.Analysis.Fourier.ZMod
+import Mathlib.LinearAlgebra.Charpoly.Basic
+
+/-!
+# Families of bounded width on one wire of any dimension
+
+-/
+
+namespace ArchytasZX
+
+open Finset FamDiagram Diagram
+
+namespace OW
+
+open BW
+
+/-! ## Matrices over `ZMod d` -/
+
+section mat
+
+variable {d : ℕ} [NeZero d]
+
+/-- Matrices of one wire of dimension `d`. -/
+abbrev Mt (d : ℕ) := Matrix (ZMod d) (ZMod d) ℂ
+
+/-- `1/√d`. -/
+noncomputable def sq (d : ℕ) : ℂ := (Real.sqrt d : ℂ)⁻¹
+
+/-- The Fourier matrix. -/
+noncomputable def Fm (d : ℕ) [NeZero d] : Mt d := fun x y => sq d * ZMod.stdAddChar (x * y)
+
+/-- The matrix of `x ↦ -x`. -/
+def Nm (d : ℕ) : Mt d := fun x y => if x = -y then 1 else 0
+
+theorem sq_ne : sq d ≠ 0 := by
+  have : (0 : ℝ) < d := by exact_mod_cast Nat.pos_of_ne_zero (NeZero.ne d)
+  simp [sq, Real.sqrt_ne_zero'.2 this]
+
+theorem sq_sq : sq d * sq d * d = 1 := by
+  have h : (0 : ℝ) < d := by exact_mod_cast Nat.pos_of_ne_zero (NeZero.ne d)
+  have h2 : ((Real.sqrt d : ℝ) : ℂ) * (Real.sqrt d : ℝ) = d := by
+    rw [← Complex.ofReal_mul, Real.mul_self_sqrt h.le]; simp
+  have h3 : (d : ℂ) ≠ 0 := by exact_mod_cast NeZero.ne d
+  rw [sq, ← mul_inv, h2, inv_mul_cancel₀ h3]
+
+theorem Fm_sq : Fm d * Fm d = Nm d := by
+  ext x y
+  have h : ∀ z : ZMod d, Fm d x z * Fm d z y =
+      sq d * sq d * ZMod.stdAddChar (z * (x + y)) := by
+    intro z
+    rw [Fm, Fm, show z * (x + y) = x * z + z * y by ring, AddChar.map_add_eq_mul]
+    ring
+  rw [Matrix.mul_apply, Finset.sum_congr rfl fun z _ => h z, ← Finset.mul_sum,
+    AddChar.sum_mulShift _ (ZMod.isPrimitive_stdAddChar d), Nm]
+  by_cases hx : x + y = 0
+  · rw [ite_eq_left hx, ite_eq_left (eq_neg_of_add_eq_zero_left hx), ZMod.card, sq_sq]
+  · rw [ite_eq_right hx, ite_eq_right fun h => hx (by rw [h]; ring), Nat.cast_zero, mul_zero]
+
+theorem Nm_mul (A : Mt d) (x y : ZMod d) : (Nm d * A) x y = A (-x) y := by
+  rw [Matrix.mul_apply, Finset.sum_eq_single (-x)]
+  · simp [Nm]
+  · intro b _ hb
+    rw [Nm, ite_eq_right fun h => hb (by rw [h, neg_neg]), zero_mul]
+  · simp
+
+theorem mul_Nm (A : Mt d) (x y : ZMod d) : (A * Nm d) x y = A x (-y) := by
+  rw [Matrix.mul_apply, Finset.sum_eq_single (-y)]
+  · simp [Nm]
+  · intro b _ hb
+    rw [Nm, ite_eq_right hb, mul_zero]
+  · simp
+
+theorem Fm_four : Fm d ^ 4 = 1 := by
+  rw [show 4 = 2 + 2 from rfl, pow_add, pow_two, Fm_sq]
+  ext x y
+  simp [Nm_mul, Nm, Matrix.one_apply]
+
+theorem Fm_mod (k : ℕ) : Fm d ^ (k % 4) = Fm d ^ k := by
+  conv_rhs => rw [← Nat.div_add_mod k 4, pow_add, pow_mul, Fm_four, one_pow, one_mul]
+
+theorem Fm_three (x y : ZMod d) : (Fm d ^ 3) x y = sq d * ZMod.stdAddChar (-(x * y)) := by
+  rw [pow_succ', pow_two, Fm_sq, mul_Nm, Fm, mul_neg]
+
+/-- `|a⟩⟨b|`. -/
+abbrev E1 (a b : ZMod d) : Mt d := Matrix.single a b 1
+
+theorem Nm_E1 (a b : ZMod d) : Nm d * E1 a b = E1 (-a) b := by
+  ext x y
+  rw [Nm_mul]
+  simp only [E1, Matrix.single, Matrix.of_apply, neg_eq_iff_eq_neg, eq_neg_iff_add_eq_zero]
+
+theorem E1_Nm (a b : ZMod d) : E1 a b * Nm d = E1 a (-b) := by
+  ext x y
+  rw [mul_Nm]
+  simp only [E1, Matrix.single, Matrix.of_apply, eq_neg_iff_add_eq_zero, neg_eq_iff_add_eq_zero]
+
+/-- The label of `F^m |a⟩`, `|a⟩` or `F|a⟩` times it. -/
+def turn (m : ℕ) (a : ℤ) : ℤ := if m / 2 % 2 = 1 then -a else a
+
+theorem Fm_E1 (m : ℕ) (a : ℤ) (b : ZMod d) :
+    Fm d ^ m * E1 (a : ZMod d) b = Fm d ^ (m % 2) * E1 ((turn m a : ℤ) : ZMod d) b := by
+  have h4 : m % 4 = m % 2 + 2 * (m / 2 % 2) := by omega
+  rw [← Fm_mod m, h4, pow_add, pow_mul, pow_two, Fm_sq, turn]
+  rcases Nat.mod_two_eq_zero_or_one (m / 2) with h | h
+  · simp [h]
+  · rw [h, pow_one, ite_eq_left rfl, mul_assoc, Nm_E1, Int.cast_neg]
+
+theorem E1_Fm (m : ℕ) (a : ZMod d) (b : ℤ) :
+    E1 a (b : ZMod d) * Fm d ^ (3 * m) =
+      E1 a ((turn m b : ℤ) : ZMod d) * Fm d ^ (3 * (m % 2)) := by
+  have h4 : 3 * m % 4 = (2 * (m / 2 % 2) + 3 * (m % 2)) % 4 := by omega
+  rw [← Fm_mod (3 * m), h4, Fm_mod, pow_add, pow_mul, pow_two, Fm_sq, turn]
+  rcases Nat.mod_two_eq_zero_or_one (m / 2) with h | h
+  · simp [h]
+  · rw [h, pow_one, ite_eq_left rfl, ← mul_assoc, E1_Nm, Int.cast_neg]
+
+/-! ## Operators -/
+
+/-- `F^k`, or `F^f |a⟩⟨b| F^-g`. -/
+inductive It
+  | f (k : ℕ)
+  | r (a : ℤ) (f : ℕ) (b : ℤ) (g : ℕ)
+  deriving DecidableEq, Repr
+
+/-- The matrix of a basis element. -/
+noncomputable def ri (d : ℕ) [NeZero d] : It → Mt d
+  | .f k => Fm d ^ k
+  | .r a f b g => Fm d ^ f * E1 (a : ZMod d) (b : ZMod d) * Fm d ^ (3 * g)
+
+/-- The product of two basis elements: a coefficient in `w`, `s` and the parameters, `[]` for
+zero, and an element. -/
+def imul : It → It → El × It
+  | .f j, .f k => (cst 1, .f ((j + k) % 4))
+  | .f j, .r a f b g => (cst 1, .r (turn (j + f) a) ((j + f) % 2) b g)
+  | .r a f b g, .f k => (cst 1, .r a f (turn (g + 3 * k) b) ((g + 3 * k) % 2))
+  | .r a f b g, .r a' f' b' g' =>
+    (if (3 * g + f') % 4 = 0 then if b = a' then cst 1 else []
+     else [([if (3 * g + f') % 4 = 1 then b * a' else -(b * a'), 1], [1])], .r a f b' g')
+
+/-- Labels that agree mod `d ≥ B` only when equal, where `imul` compares them. -/
+def iok (B : ℕ) : It → It → Bool
+  | .r _ _ b g, .r a' f' _ _ =>
+    decide ((3 * g + f') % 4 ≠ 2) && (decide ((3 * g + f') % 4 ≠ 0) || decide ((b - a').natAbs < B))
+  | _, _ => true
+
+/-- The values of `w`, `s` and the parameters. -/
+noncomputable def xs (d : ℕ) (ps : List ℂ) : List ℂ := om d :: sq d :: ps
+
+theorem om_char (k : ℤ) : om d ^ k = ZMod.stdAddChar ((k : ℤ) : ZMod d) := by
+  rw [ZMod.stdAddChar_coe, om, ← Complex.exp_int_mul]
+  congr 1
+  ring
+
+variable {z : ℂ} {phi : List ℤ} {ps : List ℂ}
+
+omit [NeZero d] in
+theorem label_eq {B : ℕ} (hB : B ≤ d) {b a : ℤ} (h : (b - a).natAbs < B)
+    (e : (b : ZMod d) = (a : ZMod d)) : b = a := by
+  have h1 : (d : ℤ) ∣ b - a := by
+    rw [← ZMod.intCast_zmod_eq_zero_iff_dvd, Int.cast_sub, e, sub_self]
+  have h2 := Int.eq_zero_of_abs_lt_dvd h1 (by rw [Int.abs_eq_natAbs]; omega)
+  omega
+
+theorem ri_mul {B : ℕ} (hB : B ≤ d) {i j : It} (h : iok B i j = true) :
+    ri d i * ri d j = ev z (xs d ps) (imul i j).1 • ri d (imul i j).2 := by
+  cases i with
+  | f j' =>
+    cases j with
+    | f k => simp only [imul, ri, ev_cst, Int.cast_one, one_smul, Fm_mod, pow_add]
+    | r a f b g =>
+      simp only [imul, ri, ev_cst, Int.cast_one, one_smul]
+      rw [← mul_assoc, ← mul_assoc, ← pow_add, Fm_E1]
+  | r a f b g =>
+    cases j with
+    | f k =>
+      simp only [imul, ri, ev_cst, Int.cast_one, one_smul]
+      rw [mul_assoc, ← pow_add, mul_assoc, mul_assoc, ← E1_Fm]
+      congr 2
+      rw [← Fm_mod (3 * g + k), ← Fm_mod (3 * (g + 3 * k))]
+      congr 1
+      omega
+    | r a' f' b' g' =>
+      have key : ri d (.r a f b g) * ri d (.r a' f' b' g') =
+          (Fm d ^ ((3 * g + f') % 4)) (b : ZMod d) (a' : ZMod d) • ri d (.r a f b' g') := by
+        simp only [ri]
+        rw [show Fm d ^ f * E1 (a : ZMod d) (b : ZMod d) * Fm d ^ (3 * g) *
+            (Fm d ^ f' * E1 (a' : ZMod d) (b' : ZMod d) * Fm d ^ (3 * g')) =
+            Fm d ^ f * (E1 (a : ZMod d) (b : ZMod d) * (Fm d ^ (3 * g) * Fm d ^ f') *
+              E1 (a' : ZMod d) (b' : ZMod d)) * Fm d ^ (3 * g') by simp only [mul_assoc],
+          ← pow_add, Matrix.single_mul_mul_single, Fm_mod, one_mul, mul_one]
+        rw [show ∀ c : ℂ, Matrix.single (a : ZMod d) (b' : ZMod d) c =
+          c • E1 (a : ZMod d) (b' : ZMod d) from fun c => by
+            rw [E1, Matrix.smul_single, smul_eq_mul, mul_one], Matrix.mul_smul, Matrix.smul_mul]
+      rw [key]
+      simp only [iok, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+      simp only [imul]
+      have h4 : (3 * g + f') % 4 < 4 := Nat.mod_lt _ (by norm_num)
+      congr 1
+      generalize (3 * g + f') % 4 = m at h h4
+      interval_cases m
+      · simp only [ne_eq, not_true_eq_false, false_or, ite_true] at h ⊢
+        rw [pow_zero, Matrix.one_apply]
+        by_cases e : b = a'
+        · rw [ite_eq_left e, ite_eq_left (by rw [e]), ev_cst]; simp
+        · rw [ite_eq_right e, ite_eq_right fun e' => e (label_eq hB h.2 e'), ev_nil]
+      · simp only [pow_one, Fm, one_ne_zero, ite_false, ite_true, ev_cons, ev_nil, xs, mono, om_char]
+        simp [cvz, mul_comm]
+      · simp at h
+      · simp only [Fm_three, show ¬ (3 = 0) by omega, show ¬ (3 = 1) by omega, ite_false, ev_cons,
+          ev_nil, xs, mono, om_char]
+        simp [cvz, mul_comm]
+
+/-- A combination of basis elements over the denominator `D`; `ok` false when a product compared
+labels that may agree mod `d`. -/
+structure Op where
+  ok : Bool := true
+  D : ℕ := 1
+  t : List (It × El)
+  deriving DecidableEq, Repr
+
+/-- `c i` added to a combination. -/
+def ins (i : It) (c : El) : List (It × El) → List (It × El)
+  | [] => [(i, c)]
+  | (j, e) :: r => if j = i then (j, add c e) :: r else (j, e) :: ins i c r
+
+/-- The product of two terms added to `a`. -/
+def insM (phi : List ℤ) (p q : It × El) (a : List (It × El)) : List (It × El) :=
+  if (imul p.1 q.1).1 = [] then a
+  else ins (imul p.1 q.1).2 (BW.mul phi (imul p.1 q.1).1 (BW.mul phi p.2 q.2)) a
+
+/-- The product of two operators. -/
+def Op.mul (B : ℕ) (phi : List ℤ) (x y : Op) : Op where
+  ok := x.ok && y.ok && x.t.all fun p => y.t.all fun q => iok B p.1 q.1
+  D := x.D * y.D
+  t := x.t.foldr (fun p a => y.t.foldr (fun q a => insM phi p q a) a) []
+
+/-- Whether two operators have the same coefficients. -/
+def Op.eqv (phi : List ℤ) (x y : Op) : Bool :=
+  x.ok && y.ok && decide (0 < x.D) && decide (0 < y.D) &&
+    (x.t.foldr (fun p a => ins p.1 (scl y.D p.2) a)
+      (y.t.foldr (fun p a => ins p.1 (scl (-x.D) p.2) a) [])).all fun p => isZ phi p.2
+
+/-- The sum of the terms as a matrix. -/
+noncomputable def sm (d : ℕ) [NeZero d] (z : ℂ) (vs : List ℂ) (l : List (It × El)) : Mt d :=
+  (l.map fun p => ev z vs p.2 • ri d p.1).sum
+
+/-- The matrix of an operator. -/
+noncomputable def Op.rep (d : ℕ) [NeZero d] (z : ℂ) (vs : List ℂ) (x : Op) : Mt d :=
+  (x.D : ℂ)⁻¹ • sm d z vs x.t
+
+theorem sm_cons {vs : List ℂ} (p : It × El) (l : List (It × El)) :
+    sm d z vs (p :: l) = ev z vs p.2 • ri d p.1 + sm d z vs l := by simp [sm]
+
+theorem sm_ins {vs : List ℂ} (i : It) (c : El) : ∀ l : List (It × El),
+    sm d z vs (ins i c l) = ev z vs c • ri d i + sm d z vs l
+  | [] => by simp [ins, sm]
+  | (j, e) :: r => by
+    rw [ins]
+    split
+    · next h => rw [sm_cons, sm_cons, ev_add, add_smul, h, add_assoc]
+    · rw [sm_cons, sm_cons, sm_ins i c r, add_left_comm]
+
+theorem xs_ne (hps : ∀ x ∈ ps, x ≠ 0) : ∀ x ∈ xs d ps, x ≠ 0 := by
+  intro x hx
+  rcases List.mem_cons.1 hx with rfl | hx
+  · exact Complex.exp_ne_zero _
+  rcases List.mem_cons.1 hx with rfl | hx
+  · exact sq_ne
+  · exact hps x hx
+
+section prods
+
+variable (hz : cvz z phi = 0) (hps : ∀ x ∈ ps, x ≠ 0) {B : ℕ} (hB : B ≤ d)
+
+include hz hps hB
+
+theorem sm_insM {p q : It × El} (h : iok B p.1 q.1 = true) (a : List (It × El)) :
+    sm d z (xs d ps) (insM phi p q a) = (ev z (xs d ps) p.2 • ri d p.1) *
+      (ev z (xs d ps) q.2 • ri d q.1) + sm d z (xs d ps) a := by
+  rw [Matrix.smul_mul, Matrix.mul_smul, ri_mul (z := z) (ps := ps) hB h, insM]
+  split
+  · next e => rw [e, ev_nil, zero_smul, smul_zero, smul_zero, zero_add]
+  · rw [sm_ins, ev_mul hz (xs_ne hps), ev_mul hz (xs_ne hps), smul_smul, smul_smul]
+    congr 2
+    ring
+
+theorem rep_mul {x y : Op} (h : (Op.mul B phi x y).ok = true) :
+    (Op.mul B phi x y).rep d z (xs d ps) = x.rep d z (xs d ps) * y.rep d z (xs d ps) := by
+  simp only [Op.mul, Bool.and_eq_true, List.all_eq_true] at h
+  have inner : ∀ (p : It × El) (l a : List (It × El)), (∀ q ∈ l, iok B p.1 q.1 = true) →
+      sm d z (xs d ps) (l.foldr (fun q a => insM phi p q a) a) =
+        (ev z (xs d ps) p.2 • ri d p.1) * sm d z (xs d ps) l + sm d z (xs d ps) a := by
+    intro p l a hl
+    induction l with
+    | nil => simp [sm]
+    | cons q l ih =>
+      rw [List.foldr_cons, sm_insM hz hps hB (hl q List.mem_cons_self),
+        ih fun q hq => hl q (List.mem_cons_of_mem _ hq), sm_cons, mul_add, add_assoc]
+  have outer : ∀ l : List (It × El), (∀ p ∈ l, ∀ q ∈ y.t, iok B p.1 q.1 = true) →
+      sm d z (xs d ps) (l.foldr (fun p a => y.t.foldr (fun q a => insM phi p q a) a) []) =
+        sm d z (xs d ps) l * sm d z (xs d ps) y.t := by
+    intro l hl
+    induction l with
+    | nil => simp [sm]
+    | cons p l ih =>
+      rw [List.foldr_cons, inner p _ _ (hl p List.mem_cons_self),
+        ih fun p hp => hl p (List.mem_cons_of_mem _ hp), sm_cons, add_mul]
+  rw [Op.rep, Op.rep, Op.rep, Op.mul, outer _ h.2, Matrix.smul_mul, Matrix.mul_smul, smul_smul,
+    Nat.cast_mul, mul_inv]
+
+omit hps hB in
+theorem rep_eqv {vs : List ℂ} {x y : Op} (h : Op.eqv phi x y = true) :
+    x.rep d z vs = y.rep d z vs := by
+  simp only [Op.eqv, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨-, hx⟩, hy⟩, h⟩ := h
+  have add : ∀ (c : ℤ) (l a : List (It × El)),
+      sm d z vs (l.foldr (fun p a => ins p.1 (scl c p.2) a) a) =
+        (c : ℂ) • sm d z vs l + sm d z vs a := by
+    intro c l a
+    induction l with
+    | nil => simp [sm]
+    | cons p l ih => rw [List.foldr_cons, sm_ins, ih, sm_cons, ev_scl, smul_add, smul_smul, add_assoc]
+  have zero : ∀ l : List (It × El), (l.all fun p => isZ phi p.2) = true → sm d z vs l = 0 := by
+    intro l hl
+    induction l with
+    | nil => simp [sm]
+    | cons p l ih =>
+      rw [List.all_cons, Bool.and_eq_true] at hl
+      rw [sm_cons, ev_isZ hz hl.1, zero_smul, zero_add, ih hl.2]
+  have e := zero _ h
+  rw [add, add] at e
+  have hx' : (x.D : ℂ) ≠ 0 := by exact_mod_cast hx.ne'
+  have hy' : (y.D : ℂ) ≠ 0 := by exact_mod_cast hy.ne'
+  have e2 : (y.D : ℂ) • sm d z vs x.t = (x.D : ℂ) • sm d z vs y.t := by
+    have : sm d z vs ([] : List (It × El)) = 0 := by simp [sm]
+    rw [this, add_zero] at e
+    push_cast at e
+    rw [neg_smul, ← sub_eq_add_neg, sub_eq_zero] at e
+    exact e
+  rw [Op.rep, Op.rep, inv_smul_eq_iff₀ hx', smul_comm, ← e2, inv_smul_smul₀ hy']
+
+end prods
+
+/-! ## Every count from finitely many -/
+
+theorem all_powers {V W : Type} [AddCommGroup V] [Module ℂ V] [AddCommGroup W] [Module ℂ W]
+    (f : V →ₗ[ℂ] V) (φ : V →ₗ[ℂ] W) (S : List V) (hf : ∀ s ∈ S, f s ∈ Submodule.span ℂ {x | x ∈ S})
+    {v : V} (hv : v ∈ Submodule.span ℂ {x | x ∈ S}) (h : ∀ n < S.length, φ ((f ^ n) v) = 0)
+    (n : ℕ) : φ ((f ^ n) v) = 0 := by
+  classical
+  set U := Submodule.span ℂ {x | x ∈ S} with hU
+  have hfin : {x | x ∈ S}.Finite := S.finite_toSet
+  have : FiniteDimensional ℂ U := FiniteDimensional.span_of_finite ℂ hfin
+  have hr : Module.finrank ℂ U ≤ S.length := by
+    have h1 := finrank_span_finset_le_card (R := ℂ) S.toFinset
+    have h2 : (S.toFinset : Set V) = {x | x ∈ S} := by ext; simp
+    rw [h2] at h1
+    exact h1.trans S.toFinset_card_le
+  have hfU : ∀ x ∈ U, f x ∈ U := by
+    intro x hx
+    have : U ≤ U.comap f := Submodule.span_le.2 fun s hs => hf s hs
+    exact this hx
+  let g : U →ₗ[ℂ] U := f.restrict hfU
+  have hg : ∀ m, ((g ^ m) ⟨v, hv⟩ : V) = (f ^ m) v := by
+    intro m
+    induction m with
+    | zero => rfl
+    | succ m ih =>
+      rw [pow_succ', pow_succ', Module.End.mul_apply, Module.End.mul_apply, ← ih]
+      rfl
+  rw [← hg, LinearMap.pow_eq_aeval_mod_charpoly]
+  set p := (Polynomial.X ^ n %ₘ g.charpoly) with hp
+  by_cases h0 : p = 0
+  · simp [h0]
+  have hdeg : p.natDegree < Module.finrank ℂ U := by
+    rw [← LinearMap.charpoly_natDegree g]
+    exact Polynomial.natDegree_lt_natDegree h0
+      (Polynomial.degree_modByMonic_lt _ (LinearMap.charpoly_monic g))
+  rw [Polynomial.aeval_eq_sum_range' hdeg, LinearMap.sum_apply, Submodule.coe_sum, map_sum]
+  refine Finset.sum_eq_zero fun m hm => ?_
+  rw [LinearMap.smul_apply, Submodule.coe_smul, map_smul, hg,
+    h m ((Finset.mem_range.1 hm).trans_le hr), smul_zero]
+
+/-! ## Two sides -/
+
+/-- The side `c0 P^n c1 Q^n c2`. -/
+structure Sd where
+  c0 : Op
+  p : Op
+  c1 : Op
+  q : Op
+  c2 : Op
+  deriving DecidableEq, Repr
+
+/-- The side at the count `n`. -/
+noncomputable def Sd.rep (d : ℕ) [NeZero d] (z : ℂ) (vs : List ℂ) (x : Sd) (n : ℕ) : Mt d :=
+  x.c0.rep d z vs * (x.p.rep d z vs ^ n * x.c1.rep d z vs * x.q.rep d z vs ^ n) * x.c2.rep d z vs
+
+/-- Whether every nonzero term of `l` is one of `b`. -/
+def within (phi : List ℤ) (b : List It) (l : List (It × El)) : Bool :=
+  l.all fun p => isZ phi p.2 || decide (p.1 ∈ b)
+
+/-- Whether `b` holds the terms of `c1` and those of `P y Q` for each of its elements `y`. -/
+def Sd.closed (B : ℕ) (phi : List ℤ) (x : Sd) (b : List It) : Bool :=
+  within phi b x.c1.t && b.all fun i => x.p.t.all fun p => isZ phi p.2 || (iok B p.1 i &&
+    x.q.t.all fun q => isZ phi q.2 || (decide ((imul p.1 i).1 = []) ||
+      (iok B (imul p.1 i).2 q.1 && (decide ((imul (imul p.1 i).2 q.1).1 = []) ||
+        decide ((imul (imul p.1 i).2 q.1).2 ∈ b)))))
+
+/-- Whether the sides with the middles `y` and `y'` are equal, now and after each of the next
+`k` copies. -/
+def run (B : ℕ) (phi : List ℤ) (l r : Sd) : ℕ → Op → Op → Bool
+  | 0, _, _ => true
+  | k + 1, y, y' => Op.eqv phi ((l.c0.mul B phi y).mul B phi l.c2) ((r.c0.mul B phi y').mul B phi r.c2) &&
+    run B phi l r k ((l.p.mul B phi y).mul B phi l.q) ((r.p.mul B phi y').mul B phi r.q)
+
+/-- The check of two sides over the bases `bl` and `br`. -/
+def check (B : ℕ) (phi : List ℤ) (l r : Sd) (bl br : List It) : Bool :=
+  l.closed B phi bl && r.closed B phi br && run B phi l r (bl.length + br.length) l.c1 r.c1
+
+section sides
+
+variable (hz : cvz z phi = 0) (hps : ∀ x ∈ ps, x ≠ 0) {B : ℕ} (hB : B ≤ d)
+
+include hz in
+theorem within_mem {vs : List ℂ} {b : List It} : ∀ {l : List (It × El)}, within phi b l = true →
+    sm d z vs l ∈ Submodule.span ℂ {x | x ∈ b.map (ri d)}
+  | [], _ => by simp [sm]
+  | p :: l, h => by
+    simp only [within, List.all_cons, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+    rw [sm_cons]
+    refine add_mem ?_ (within_mem h.2)
+    rcases h.1 with h | h
+    · rw [ev_isZ hz h, zero_smul]; exact zero_mem _
+    · exact Submodule.smul_mem _ _ (Submodule.subset_span (List.mem_map_of_mem h))
+
+include hz in
+theorem closed_mem {vs : List ℂ} {b : List It} (hvs : vs = xs d ps) {x : Sd}
+    (hB : B ≤ d) (h : x.closed B phi b = true) :
+    (∀ s ∈ b.map (ri d), x.p.rep d z vs * s * x.q.rep d z vs ∈
+      Submodule.span ℂ {x | x ∈ b.map (ri d)}) := by
+  subst hvs
+  simp only [Sd.closed, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
+  intro s hs
+  obtain ⟨i, hi, rfl⟩ := List.mem_map.1 hs
+  have h3 := h.2 i hi
+  rw [Op.rep, Op.rep, Matrix.smul_mul, Matrix.smul_mul, Matrix.mul_smul]
+  refine Submodule.smul_mem _ _ (Submodule.smul_mem _ _ ?_)
+  have part : ∀ p ∈ x.p.t, ∀ q ∈ x.q.t, (ev z (xs d ps) p.2 • ri d p.1) * ri d i *
+      (ev z (xs d ps) q.2 • ri d q.1) ∈
+      Submodule.span ℂ {x | x ∈ b.map (ri d)} := by
+    intro p hp q hq
+    rcases h3 p hp with h5 | h5
+    · rw [ev_isZ hz h5, zero_smul, zero_mul, zero_mul]; exact zero_mem _
+    rcases h5.2 q hq with h4 | h4
+    · rw [ev_isZ hz h4, zero_smul, mul_zero]; exact zero_mem _
+    rw [Matrix.smul_mul, Matrix.smul_mul, Matrix.mul_smul]
+    refine Submodule.smul_mem _ _ (Submodule.smul_mem _ _ ?_)
+    rw [ri_mul (z := z) (ps := ps) hB h5.1, Matrix.smul_mul]
+    by_cases e : (imul p.1 i).1 = []
+    · rw [e, ev_nil, zero_smul]; exact zero_mem _
+    simp only [decide_eq_true_eq, e, false_or] at h4
+    rw [ri_mul (z := z) (ps := ps) hB h4.1]
+    refine Submodule.smul_mem _ _ ?_
+    rcases h4.2 with h4 | h4
+    · rw [h4, ev_nil, zero_smul]; exact zero_mem _
+    · exact Submodule.smul_mem _ _ (Submodule.subset_span (List.mem_map_of_mem h4))
+  generalize x.p.t = l at part
+  clear h3
+  induction l with
+  | nil => simp [sm]
+  | cons p l ih =>
+    rw [sm_cons, add_mul, add_mul]
+    refine add_mem ?_ (ih fun p hp => part p (List.mem_cons_of_mem _ hp))
+    have := part p List.mem_cons_self
+    generalize x.q.t = l' at this
+    induction l' with
+    | nil => simp [sm]
+    | cons q l' ih' =>
+      rw [sm_cons, mul_add]
+      exact add_mem (this q List.mem_cons_self)
+        (ih' fun q hq => this q (List.mem_cons_of_mem _ hq))
+
+/-- One copy on both sides. -/
+noncomputable def stp (d : ℕ) [NeZero d] (z : ℂ) (vs : List ℂ) (l r : Sd) :
+    (Mt d × Mt d) →ₗ[ℂ] (Mt d × Mt d) :=
+  LinearMap.prodMap
+    (LinearMap.mulLeft ℂ (l.p.rep d z vs) ∘ₗ LinearMap.mulRight ℂ (l.q.rep d z vs))
+    (LinearMap.mulLeft ℂ (r.p.rep d z vs) ∘ₗ LinearMap.mulRight ℂ (r.q.rep d z vs))
+
+/-- The difference of the two sides with given middles. -/
+noncomputable def dif (d : ℕ) [NeZero d] (z : ℂ) (vs : List ℂ) (l r : Sd) :
+    (Mt d × Mt d) →ₗ[ℂ] Mt d :=
+  (LinearMap.mulLeft ℂ (l.c0.rep d z vs) ∘ₗ LinearMap.mulRight ℂ (l.c2.rep d z vs)) ∘ₗ
+      LinearMap.fst ℂ _ _ -
+    (LinearMap.mulLeft ℂ (r.c0.rep d z vs) ∘ₗ LinearMap.mulRight ℂ (r.c2.rep d z vs)) ∘ₗ
+      LinearMap.snd ℂ _ _
+
+theorem stp_apply {vs : List ℂ} (l r : Sd) (y : Mt d × Mt d) : stp d z vs l r y =
+    (l.p.rep d z vs * (y.1 * l.q.rep d z vs), r.p.rep d z vs * (y.2 * r.q.rep d z vs)) := rfl
+
+theorem dif_apply {vs : List ℂ} (l r : Sd) (y : Mt d × Mt d) : dif d z vs l r y =
+    l.c0.rep d z vs * (y.1 * l.c2.rep d z vs) - r.c0.rep d z vs * (y.2 * r.c2.rep d z vs) := rfl
+
+theorem stp_pow {vs : List ℂ} (l r : Sd) (y : Mt d × Mt d) (n : ℕ) : (stp d z vs l r ^ n) y =
+    (l.p.rep d z vs ^ n * y.1 * l.q.rep d z vs ^ n,
+      r.p.rep d z vs ^ n * y.2 * r.q.rep d z vs ^ n) := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [pow_succ', Module.End.mul_apply, ih, stp_apply]
+    simp only [pow_succ' (Op.rep d z vs l.p), pow_succ' (Op.rep d z vs r.p),
+      pow_succ (Op.rep d z vs l.q), pow_succ (Op.rep d z vs r.q), mul_assoc]
+
+include hz hps hB in
+theorem run_zero (l r : Sd) : ∀ (k : ℕ) (y y' : Op), run B phi l r k y y' = true → ∀ m < k,
+    dif d z (xs d ps) l r ((stp d z (xs d ps) l r ^ m)
+      (y.rep d z (xs d ps), y'.rep d z (xs d ps))) = 0
+  | 0, _, _, _, _, hm => absurd hm (Nat.not_lt_zero _)
+  | k + 1, y, y', h, m, hm => by
+    rw [run, Bool.and_eq_true] at h
+    have ok := h.1
+    simp only [Op.eqv, Bool.and_eq_true] at ok
+    have mulok : ∀ {a b : Op}, (Op.mul B phi a b).ok = true → a.ok = true ∧ b.ok = true := by
+      intro a b h
+      simp only [Op.mul, Bool.and_eq_true] at h
+      exact h.1
+    have o1 := ok.1.1.1.1
+    have o2 := ok.1.1.1.2
+    cases m with
+    | zero =>
+      have e := rep_eqv (d := d) hz (vs := xs d ps) h.1
+      rw [rep_mul hz hps hB o1, rep_mul hz hps hB (mulok o1).1, rep_mul hz hps hB o2,
+        rep_mul hz hps hB (mulok o2).1] at e
+      rw [pow_zero, Module.End.one_apply, dif_apply, ← mul_assoc, ← mul_assoc, e, sub_self]
+    | succ m =>
+      obtain ⟨k, rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+      have next := run_zero l r _ _ _ h.2 m (by omega)
+      have h2 := h.2
+      rw [run, Bool.and_eq_true] at h2
+      have ok2 := h2.1
+      simp only [Op.eqv, Bool.and_eq_true] at ok2
+      have p1 := (mulok (mulok ok2.1.1.1.1).1).2
+      have p2 := (mulok (mulok ok2.1.1.1.2).1).2
+      rw [rep_mul hz hps hB p1, rep_mul hz hps hB (mulok p1).1, rep_mul hz hps hB p2,
+        rep_mul hz hps hB (mulok p2).1, mul_assoc, mul_assoc] at next
+      rw [pow_succ, Module.End.mul_apply, stp_apply]
+      exact next
+
+include hz hps hB in
+/-- Two sides that pass `check` are equal at every count. -/
+theorem check_sound {l r : Sd} {bl br : List It} (h : check B phi l r bl br = true) (n : ℕ) :
+    l.rep d z (xs d ps) n = r.rep d z (xs d ps) n := by
+  simp only [check, Bool.and_eq_true] at h
+  obtain ⟨⟨hl, hr⟩, hrun⟩ := h
+  have wl : within phi bl l.c1.t = true := by
+    simp only [Sd.closed, Bool.and_eq_true] at hl; exact hl.1
+  have wr : within phi br r.c1.t = true := by
+    simp only [Sd.closed, Bool.and_eq_true] at hr; exact hr.1
+  set S : List (Mt d × Mt d) :=
+    (bl.map (ri d)).map (fun x => (x, 0)) ++ (br.map (ri d)).map (fun x => (0, x)) with hS
+  have inl : ∀ x ∈ Submodule.span ℂ {x | x ∈ bl.map (ri d)}, ((x, 0) : Mt d × Mt d) ∈
+      Submodule.span ℂ {x | x ∈ S} := by
+    intro x hx
+    have : Submodule.span ℂ {x | x ∈ bl.map (ri d)} ≤
+        (Submodule.span ℂ {x | x ∈ S}).comap (LinearMap.inl ℂ (Mt d) (Mt d)) :=
+      Submodule.span_le.2 fun s hs => Submodule.subset_span
+        (List.mem_append_left _ (List.mem_map_of_mem hs))
+    exact this hx
+  have inr : ∀ x ∈ Submodule.span ℂ {x | x ∈ br.map (ri d)}, ((0, x) : Mt d × Mt d) ∈
+      Submodule.span ℂ {x | x ∈ S} := by
+    intro x hx
+    have : Submodule.span ℂ {x | x ∈ br.map (ri d)} ≤
+        (Submodule.span ℂ {x | x ∈ S}).comap (LinearMap.inr ℂ (Mt d) (Mt d)) :=
+      Submodule.span_le.2 fun s hs => Submodule.subset_span
+        (List.mem_append_right _ (List.mem_map_of_mem hs))
+    exact this hx
+  have key := all_powers (stp d z (xs d ps) l r) (dif d z (xs d ps) l r) S
+    (v := (l.c1.rep d z (xs d ps), r.c1.rep d z (xs d ps))) ?_ ?_ ?_ n
+  · rw [stp_pow, dif_apply, sub_eq_zero] at key
+    simp only [Sd.rep, mul_assoc] at key ⊢
+    exact key
+  · intro s hs
+    rcases List.mem_append.1 hs with hs | hs
+    · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hs
+      rw [stp_apply, zero_mul, mul_zero, ← mul_assoc]
+      exact inl _ (closed_mem hz rfl hB hl x hx)
+    · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hs
+      rw [stp_apply, zero_mul, mul_zero, ← mul_assoc]
+      exact inr _ (closed_mem hz rfl hB hr x hx)
+  · have := add_mem (inl _ (Submodule.smul_mem _ (l.c1.D : ℂ)⁻¹ (within_mem (d := d) hz (vs := xs d ps) wl)))
+      (inr _ (Submodule.smul_mem _ (r.c1.D : ℂ)⁻¹ (within_mem (d := d) hz (vs := xs d ps) wr)))
+    rwa [Prod.mk_add_mk, add_zero, zero_add] at this
+  · have hlen : S.length = bl.length + br.length := by simp [hS]
+    rw [hlen]
+    exact run_zero hz hps hB l r _ _ _ hrun
+
+end sides
+
+end mat
+
+end OW
+
+end ArchytasZX
