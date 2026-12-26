@@ -322,7 +322,9 @@ boundary labels."""
 
 def _piece_net(source: str, tag: str) -> PieceNet:
     """The network ``tag`` of a normaliser export."""
-    line = next(m[2] for m in _PIECE_NET.finditer(source) if m[1] == tag)
+    line = next((m[2] for m in _PIECE_NET.finditer(source) if m[1] == tag), None)
+    if line is None:
+        raise PathSumUnsupported("a piece not proved over its two networks")
     nodes = [(m[1], _ints(m[2]), _ints(m[3]), int(m[4]), int(m[5])) for m in _LNODE.finditer(line)]
     tail = _LTAIL.search(line)
     if tail is None:
