@@ -615,25 +615,49 @@ def _phase_bits(node_id: NodeId, node: Node, base: int = 2) -> int:
 
 def _qudit_table(node_id: NodeId, node: Node, digits: list[int], p: int) -> ModPoly:
     """The F_p polynomial over base-p ``digits`` whose value is p times the phase table in
-    turns (tensor Lagrange interpolation); raises when an entry is not a multiple of 1/p."""
+    turns (:func:`_newton`); raises when an entry is not a multiple of 1/p."""
     k = len(digits)
-    table = _turns_table(node_id, node, p**k)
-    out = ModPoly(p)
-    for value, t in enumerate(table):
+    values = []
+    for t in _turns_table(node_id, node, p**k):
         a = t * p
         if a.denominator != 1:
             raise PathSumUnsupported(
                 f"node {node_id!r} has a phase {t} that is not a multiple of 1/{p}"
             )
-        if not int(a) % p:
-            continue
-        term = ModPoly.const(p, int(a))
-        for j, x in enumerate(digits):
-            c = value // p**j % p
-            shifted = ModPoly(p, {((x, 1),): 1, (): -c % p} if c else {((x, 1),): 1})
-            term = term * (ModPoly.const(p, 1) + shifted.power(p - 1).scale(-1))
-        out = out + term
+        values.append(int(a) % p)
+    out = ModPoly(p)
+    for exps, c in _newton(values, k, p):
+        mono = tuple(sorted((x, e) for x, e in zip(digits, exps, strict=True) if e))
+        out.add(mono, c)
     return out
+
+
+def _newton(values: list[int], k: int, p: int) -> list[tuple[tuple[int, ...], int]]:
+    """The monomials over k digits, exponents below p, of the F_p polynomial with ``values``
+    at 0 .. p^k-1, lowest digit first: the forward differences along each digit until all are
+    zero, the binomials expanded in powers."""
+    import numpy as np
+
+    table = np.array(values, dtype=np.int64).reshape((p,) * k)
+    for axis in range(k):
+        table = np.moveaxis(table, axis, 0)
+        powers = np.zeros_like(table)
+        basis = [1]
+        rest = table
+        for i in range(p):
+            if not rest.any():
+                break
+            for e, b in enumerate(basis):
+                if b:
+                    powers[e] = (powers[e] + b * rest[0]) % p
+            rest = (rest[1:] - rest[:-1]) % p
+            if i + 1 < p:
+                inv = pow(i + 1, -1, p)
+                low = [-i * b for b in basis] + [0]
+                basis = [(a + b) * inv % p for a, b in zip(low, [0, *basis], strict=True)]
+        table = np.moveaxis(powers, 0, axis)
+    found = [tuple(int(e) for e in reversed(at)) for at in np.argwhere(table)]
+    return [(exps, int(table[tuple(reversed(exps))])) for exps in sorted(found, reverse=True)]
 
 
 def _qudit_sum(

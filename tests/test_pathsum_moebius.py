@@ -108,3 +108,15 @@ def test_f2_indicator_is_the_nested_sum() -> None:
         else:
             digits = rng.sample(range(100), k)
         assert P._f2_indicator(digits, table) == _f2_indicator_nested(digits, table)
+
+
+def test_newton_reads_a_table_as_its_polynomial() -> None:
+    from archytaszx.semantics.pathsum_diagram import _newton
+
+    p = 7
+    values = [(3 * a * b * b + 2 * a + 5) % p for b in range(p) for a in range(p)]
+    assert _newton(values, 2, p) == [((1, 2), 3), ((1, 0), 2), ((0, 0), 5)]
+    values[10] = (values[10] + 1) % p
+    found = _newton(values, 2, p)
+    for v, want in enumerate(values):
+        assert sum(c * pow(v % p, e[0], p) * pow(v // p, e[1], p) for e, c in found) % p == want
