@@ -30,7 +30,17 @@ from typing import Any
 
 from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
 from archytaszx.semantics.lean_meet import WIRE_NODES
-from archytaszx.semantics.lean_net import _KINDS, OWN_NAME, parameter_name
+from archytaszx.semantics.lean_net import (
+    _KINDS,
+    OWN_NAME,
+    LNet,
+    LNode,
+    _bridge_decls,
+    _net_def,
+    _pkey,
+    _split_list,
+    parameter_name,
+)
 from archytaszx.semantics.lean_read import TOO_LARGE, unread, used_in
 from archytaszx.semantics.lean_text_form import form_tactic, weight_order
 from archytaszx.semantics.lean_text_open import (
@@ -1196,10 +1206,8 @@ def with_text(
         moved = [n[0] for n in raw.nodes] != sorted(n[0] for n in raw.nodes)
         phase = phase_of.replace("{}", str(_weights(text, read, source[ending.start :], raw, at)))
         if form == "" and f"theorem {name}_chk " not in "".join([source, *out]) and not moved:
-            slots = ", ".join(f"({k}, {v})" for k, v in enumerate(raw.slot_dims()))
-            ends = len(raw.outs) + len(raw.ins)
-            out.append(f"\ntheorem {name}_chk : {name}.check [{slots}] {ends} = true")
-            out.append(" :=\n  by decide +kernel\n")
+            out.append(_wire_check(name, i, raw))
+            modules.append("BridgeRuns")
         if form == "" and not raw.boxes and (read.bang_boxes or moved):
             if any(held):
                 raise TextUnread("a repeat or chain in a text with discards")
@@ -1503,6 +1511,53 @@ def _table_weights(source: str) -> dict[str, str]:
             said = f"if k = {k} then {value} else {said}"
         out[i] = said
     return out
+
+
+def _wire_check(name: str, i: int, raw: _Raw) -> str:
+    """``{name}_chk``: every leg of ``raw`` is on one wire or open and the ends of a wire have one
+    dimension, by the comparison of ``{name}`` with its network over packed wires."""
+    tag, ends, dims = f"t{i}", [*raw.outs, *raw.ins], raw.slot_dims()
+    off, wires = len(ends), len(raw.wires)
+    label = {p: k for k, p in enumerate(ends)}
+    label.update((p, off + j) for j, w in enumerate(raw.wires) for p in w)
+    net = LNet(
+        tuple(
+            LNode(
+                kind,
+                tuple(label[node, True, k] for k in range(len(outs))),
+                tuple(label[node, False, k] for k in range(len(ins))),
+                dim,
+                ph,
+            )
+            for node, kind, dim, ph, outs, ins in raw.nodes
+        ),
+        tuple(range(off, off + wires)),
+        tuple(range(off)),
+    )
+    width = max([1, *(max(len(n[4]), len(n[5])) for n in raw.nodes)])
+    bits = max([1, *(_pkey(width, p).bit_length() for p in label)])
+    packed = "".join(
+        f"{_pkey(width, w[1]) << bits | _pkey(width, w[0]):0{2 * bits}b}"
+        for w in reversed(raw.wires)
+    )
+    held = max([1, *(d.bit_length() for d in dims)])
+    table = "".join(f"{d:0{held}b}" for d in reversed(dims))
+    plan = (width, bits, int(packed or "0", 2), held, int(table or "0", 2))
+    args = f"{width} {bits} {held} {off} WB{tag} LT{tag} {name} N{tag} L{tag}"
+    parts, slots = _split_list(f"L{tag}", "(ℕ × ℕ)", [f"({k}, {d})" for k, d in enumerate(dims)])
+    decls = [
+        *parts,
+        *_net_def(f"The network of {name}.", f"N{tag}", net),
+        f"/-- The wires of {name}, packed. -/\ndef WB{tag} : ℕ := 0x{plan[2]:x}",
+        f"/-- The dimension index of each label, packed. -/\ndef LT{tag} : ℕ := 0x{plan[4]:x}",
+        f"/-- The dimension index of each label. -/\ndef L{tag} : List (ℕ × ℕ) := {slots}",
+        *_bridge_decls(tag, plan, name, off, f"L{tag}", len(raw.nodes), wires),
+        (
+            f"theorem {name}_chk : {name}.check L{tag} {off} = true :=\n"
+            f"  (DBridge.bridgeD_ok {args} D{tag}_bd).1"
+        ),
+    ]
+    return "\n" + "\n\n".join(decls) + "\n"
 
 
 def _kept_names(source: str) -> str:
