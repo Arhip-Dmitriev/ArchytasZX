@@ -724,6 +724,7 @@ _SPLIT_TWO = (
             "(1 : ℝ) / 3",
             "(1 : ℝ) / 4",
         ),
+        (_row("phase{1: 1/4}", "phase{1: 1/2}", "1 -> 1, 2"), "NK.Z p_d (", "NK.Z 2 ("),
         (
             (parse_dsl(_SPLIT.replace("P", "2")), parse_dsl(_SPLIT_TWO.replace("P", "1"))),
             "(v.getD 1 0) (v.getD 2 0)",
@@ -738,7 +739,7 @@ def test_weights_binders_and_spiders_without_legs_are_exported(
     assert isinstance(proof, kernel.Theorem)
     pair = proof.lhs, proof.rhs
     text = export_general(proof)
-    named = {"p_n": "n", "p_d": "d", "p_e": "e"}
+    named = {"p_n": "n", "p_d": "d", "p_e": "e", "p_d1": "d1"}
     names = re.findall(r"p_\w+", text.split("theorem main ", 1)[1].split(":", 1)[0])
     given = {n: named[n] for n in names}
     read_back(text, "main", pair, given)

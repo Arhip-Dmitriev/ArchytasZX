@@ -64,6 +64,7 @@ from archytaszx.semantics.lean_range import (
     _table,
     nat,
     prop,
+    sizes,
 )
 from archytaszx.semantics.lean_range_fuse import fuse_lemmas
 from archytaszx.semantics.lean_range_items import labels_apart, wired_lemma
@@ -832,10 +833,10 @@ class RangeExport(FamWriter):
 
     def source(self, t: Theorem, name: str) -> str:
         """The file with the theorem ``name``."""
-        for d in _diagrams(t):
-            f = d.family
-            assert f is not None
-            known = {*f.counts, *f.dims, *f.indices, *(n for n, _ in f.readings)}
+        families = [d.family for d in _diagrams(t) if d.family is not None]
+        self.sizes = tuple(sorted(set[str]().union(*map(sizes, families))))
+        for f in families:
+            known = {*f.counts, *f.dims, *f.indices, *(n for n, _ in f.readings), *self.sizes}
             for _, node in f.nodes:
                 for x in sorted(() if node.phase is None else node.phase.free_symbols - known):
                     self.reals.setdefault(x, "r_" + re.sub(r"\W", "_", x))

@@ -53,6 +53,7 @@ from archytaszx.diagram.ranges import (
     Word,
     at_most,
     below,
+    both,
     equal,
     holds,
     names_of,
@@ -283,6 +284,14 @@ def own_dim(node: Node) -> Dim:
     return node.phase.dim
 
 
+def sizes(f: Family) -> set[str]:
+    """The symbols of the dimensions of ``f`` that its ranges do not name."""
+    dims = [leg.dim for _, node in f.nodes for leg in (*node.inputs, *node.outputs)]
+    dims += [node.phase.dim for _, node in f.nodes if node.phase is not None]
+    known = {*f.counts, *f.dims, *f.indices}
+    return {str(x) for dim in dims for x in dim.free_symbols} - known
+
+
 # -- one side ------------------------------------------------------------------------------------
 
 
@@ -389,6 +398,7 @@ class FamWriter:
         self.fams: dict[str, _Fam] = {}
         self.made = 0
         self.reals: dict[str, str] = {}
+        self.sizes: tuple[str, ...] = ()
         self.beta = ""
         self.fixed: dict[str, Word] = {}
 
@@ -401,7 +411,8 @@ class FamWriter:
     def params(self, f: Family) -> dict[str, str]:
         """The Lean names of the counts, the dimensions and the fixed words."""
         out: dict[str, str] = {}
-        for n in (*(n for n in (*f.counts, *f.dims) if n not in self.fixed), *self.fixed):
+        numbers = (*f.counts, *f.dims, *self.sizes)
+        for n in (*(n for n in numbers if n not in self.fixed), *self.fixed):
             plain = "p_" + re.sub(r"\W", "_", n.replace("·", ""))
             while plain in out.values():
                 plain += "'"
@@ -413,6 +424,8 @@ class FamWriter:
         words = [w for n, w in self.fixed.items() if n in params]
         numbers = [t for t in params.values() if not isinstance(t, WordText)]
         lists = "".join(f"({params[w.name]} : List ℕ) " for w in words)
+        least = [at_most(num(1), var(n)) for n in self.sizes if n in params]
+        assumed = both(assumed, *least)
         stated = " ∧ ".join([*(held(w, params) for w in words), prop(assumed, params)])
         named = f"({' '.join(numbers)} : ℕ) " if numbers else ""
         return f"{reals}{named}{lists}(hp : {stated})"
@@ -517,7 +530,7 @@ class FamWriter:
         letter = "Z" if node.generator_type == Z_SPIDER else "X"
         pv = node.phase
         if pv is not None and pv.is_weighted:
-            if not {str(x) for x in weight_symbols(pv)} <= set(f.dims):
+            if not {str(x) for x in weight_symbols(pv)} <= {*f.dims, *self.sizes}:
                 raise NetUnsupported("a weight with an index, a count or a parameter")
             if pv.free_symbols & {*f.indices, *f.counts, *(n for n, _ in f.readings)}:
                 raise NetUnsupported("a weighted spider whose phase reads an index or a count")

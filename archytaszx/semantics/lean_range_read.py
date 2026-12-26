@@ -65,6 +65,7 @@ from archytaszx.diagram.ranges import (
     var,
 )
 from archytaszx.semantics.boundary import mismatch
+from archytaszx.semantics.lean_range import sizes
 
 Tree = tuple[Any, ...]
 """A parsed Lean term: its head and its parts."""
@@ -387,9 +388,12 @@ class _Reader:
         if f is None:
             raise ReadBackError("a diagram without general boxes")
         self.fields, self.f, self.named = fields, f, named
-        self.assumed = f.assumed
+        self.sizes = sizes(f) & set(named.values())
+        self.assumed = both(
+            f.assumed, *(at_most(num(1), var(n)) for n in named.values() if n in self.sizes)
+        )
         self.params: dict[str, Term] = {
-            lean: var(n) for lean, n in named.items() if n in (*f.counts, *f.dims)
+            lean: var(n) for lean, n in named.items() if n in (*f.counts, *f.dims, *self.sizes)
         }
         self.refs = list(f.ports)
         self.links = [w for w in f.wires if w.kind == "link"]
@@ -632,7 +636,7 @@ class _Reader:
         """A dimension is at least 1; a count, an index or a reading is whole and at least 0; any
         other parameter is real."""
         f = self.f
-        if name in f.dims:
+        if name in f.dims or name in self.sizes:
             return sp.Symbol(name, integer=True, positive=True)
         if name in f.counts or name in f.indices or name in dict(f.readings):
             return sp.Symbol(name, integer=True, nonnegative=True)
@@ -830,7 +834,7 @@ def _meanings(pair: tuple[Diagram, Diagram], meant: set[str], real: bool) -> Non
         f = d.family
         if f is None:
             raise ReadBackError("a diagram without general boxes")
-        free = {*f.counts, *f.dims}
+        free = {*f.counts, *f.dims, *sizes(f)}
         bound = {
             *f.indices,
             *(n for n, _ in f.readings),
