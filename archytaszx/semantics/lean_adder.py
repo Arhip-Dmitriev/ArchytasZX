@@ -338,16 +338,20 @@ def turn_ratio(turns: sympy.Expr, text: str) -> sympy.Expr:
     return simplify(turns / _turns(turns, text))
 
 
+SHIFT_PHASES = (("2*d**(j-n)*x", "fun _ j => j + 1"), ("-2*d**(-n)*x", "fun n _ => n + 1"))
+"""The unary phases of the adder families and their indices."""
+
+
 def _fam_port(r: object) -> str:
     out = "true" if r.direction is Direction.OUTPUT else "false"  # type: ignore[attr-defined]
     return f"⟨{int(r.node_id)}, {out}, {r.index}⟩"  # type: ignore[attr-defined]
 
 
-def fam_literal(dg: Diagram, base: str, shift: int = 2) -> str:
+def fam_literal(dg: Diagram, base: str, phases: tuple[tuple[str, str], ...] = SHIFT_PHASES) -> str:
     """The boxed diagram ``dg`` as a ``FamDiagram`` term: node boxes, chain links, pair boxes and
-    the phase, dimension and leg indices, dimensions read as powers of ``base``, unary phases
-    those of ``shift``; ValueError for a phase or a second binder dimension the term cannot
-    state."""
+    the phase, dimension and leg indices, dimensions read as powers of ``base``, unary phases by
+    ``phases`` (turns in ``d``, ``n``, ``j`` and ``x``, and the phase index); ValueError for a
+    phase or a second binder dimension the term cannot state."""
     pair_nodes = {
         int(x): b for b in dg.bang_boxes.values() if b.pair_of is not None for x in b.node_scope
     }
@@ -392,12 +396,11 @@ def fam_literal(dg: Diagram, base: str, shift: int = 2) -> str:
             rule = getattr(nd.phase, "rule", None) if nd.phase is not None else None
             if rule is not None:
                 turns = rule.to_sympy_turns()
-                if _is_turns(turns, f"{shift}*{base}**(j-n)*x"):
-                    phs.append(f"({int(x)}, fun _ j => j + 1)")
-                elif _is_turns(turns, f"-({shift})*{base}**(-n)*x"):
-                    phs.append(f"({int(x)}, fun n _ => n + 1)")
-                else:
+                at = (ix for text, ix in phases if _is_turns(turns, re.sub(r"\bd\b", base, text)))
+                index = next(at, None)
+                if index is None:
                     raise ValueError(f"phase {turns}")
+                phs.append(f"({int(x)}, {index})")
         lit = (
             f"⟨{int(x)}, .{kind}, {dim}, 0, [{', '.join(map(str, outs))}], "
             f"[{', '.join(map(str, ins))}]⟩"

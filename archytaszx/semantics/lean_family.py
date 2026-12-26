@@ -15,17 +15,31 @@
 n and every dimension d > 0. export_family compares both sides, as expressions in n and d, with
 the texts of each family (:func:`~archytaszx.semantics.lean_adder.reference`), in either order,
 and writes the family's diagrams as ``FamDiagram`` literals, their equality with the library's
-``D0`` and ``D1`` by ``rfl``, and the theorem over their expansions at every n; None when no
-family is the pair.
+two diagrams by ``rfl``, and the theorem over their expansions at every n; None when no family is
+the pair. Aligned boxes are first merged into one.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from itertools import permutations
 
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_adder import base_dimension, fam_literal, reference, turn_ratio
+
+SHIFTS = ("SHIFT", "TURN")
+"""The words of a family text that stand for fixed integers; ``SUM`` is their sum."""
+
+MARKS = (1, 2)
+"""The integers a family text is written with to tell its phases apart."""
+
+PHASES = (
+    ("d**(j-n)*x", "fun _ j => j + 1"),
+    ("2*d**(j-n)*x", "fun n j => n + 2 + j"),
+)
+"""The digit phases at MARKS and their indices."""
 
 _QFT = """
 count n
@@ -155,11 +169,93 @@ outputs t.out1
 """
 
 
+_ADDER2 = _ROUND.replace(
+    "MIDDLE",
+    "w = Z(1 -> 1, d) phase{k: SHIFT*d^(j - n)*k}\n"
+    "v = Z(1 -> 1, d) phase{k: TURN*d^(j - n)*k}\n"
+    "wire g2.out0 -- w.in0, w.out0 -- v.in0, v.out0 -- g4.in0",
+).replace("SCOPE", ", w, v")
+
+_SUM = _SHIFT.replace("SHIFT", "SUM")
+
+_INVERSE_QFT = """
+count n
+g0 = Z(1 -> 2, d)
+g1 = F(d)
+g2 = F(d)
+g3 = F(d)
+g4 = Z(2 -> 1, d)
+g5 = Zp(1 -> 1, d) phase{x, y: -d^(j - m - 1)*x*y}
+g6 = Z(2 -> 1, d)
+g7 = F(d)
+g8 = Z(1 -> 2, d)
+g9 = Zp(1 -> 1, d) phase{x, y: d^(j - m - 1)*x*y}
+wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g2.out0 -- g3.in0, g3.out0 -- g4.in0
+wire g0.out1 -- g5.in0, g5.out0 -- g4.in1, g4.out0 -- g6.in0
+wire g6.out0 -- g7.in0, g7.out0 -- g8.in0, g8.out1 -- g9.in0, g9.out0 -- g6.in1
+repeat n as C0 index j: g0, g1, g2, g3, g4, g6, g7, g8
+pairs P0 of C0 index m: g5
+left P0: g0.out1
+right P0: g4.in1
+pairs P1 of C0 index m: g9
+left P1: g8.out1
+right P1: g6.in1
+inputs g0.in0
+outputs g8.out0
+"""
+
+_SWAPPED = """
+count n
+g0 = Z(2 -> 1, d)
+g1 = F(d)
+g2 = Z(1 -> 2, d)
+g3 = Zp(1 -> 1, d) phase{x, y: d^(j - m - 1)*x*y}
+b = B(d, d^j)
+t = S(d^j, d)
+h = Z(0 -> 1, literal 1)
+e = Z(1 -> 0, literal 1)
+wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g2.out1 -- g3.in0, g3.out0 -- g0.in1
+wire g2.out0 -- b.in0, h.out0 -- b.in1, t.out0 -- e.in0
+MIDDLE
+repeat n as C0 index j: g0, g1, g2, b
+chain C0: b.out0 -> b.in1
+pairs P0 of C0 index m: g3
+left P0: g2.out1
+right P0: g0.in1
+repeat n as U index j: t
+chain U: t.in0 -> t.out0
+inputs g0.in0
+outputs t.out1
+"""
+
+_SWAPPED_WIRE = _SWAPPED.replace("MIDDLE", "wire b.out0 -- t.in0")
+_SWAPPED_NODE = _SWAPPED.replace(
+    "MIDDLE", "i = Z(1 -> 1, d^n)\nwire b.out0 -- i.in0, i.out0 -- t.in0"
+)
+
+_FOURIER_TOP = """
+count n
+h = Z(0 -> 1, literal 1)
+b = B(d^j, d)
+f = F(d^n)
+t = S(d^j, d)
+e = Z(1 -> 0, literal 1)
+wire h.out0 -- b.in0, b.out0 -- f.in0, f.out0 -- t.in0, t.out0 -- e.in0
+repeat n as V index j: b
+chain V: b.out0 -> b.in0
+repeat n as U index j: t
+chain U: t.in0 -> t.out0
+inputs b.in1
+outputs t.out1
+"""
+
+
 @dataclass(frozen=True)
 class Family:
     """A family theorem ``DEqual (env) 1 (D0.famExpand n) 1 (D1.famExpand n)`` for every ``n``
     and ``d > 0``: its Lean namespace, proof term and environment, the names and texts of its
-    sides, and what it says; ``SHIFT`` stands for a fixed integer."""
+    sides, what it says, the left text the Lean diagram is written from when not the left side's
+    own, and whether the integers must add up to zero; the words of SHIFTS stand for them."""
 
     ns: str
     proof: str
@@ -167,21 +263,40 @@ class Family:
     sides: tuple[str, str]
     says: tuple[str, ...]
     texts: tuple[str, str]
+    drawn: str | None = None
+    cancels: bool = False
 
-    def at(self, shift: int) -> Family:
-        """The family at the integer ``shift``."""
+    @property
+    def arity(self) -> int:
+        """The number of fixed integers in the theorem."""
+        return sum(word in self.proof for word in SHIFTS)
+
+    def at(self, shifts: tuple[int, ...]) -> Family:
+        """The family at the integers ``shifts``."""
 
         def put(text: str) -> str:
-            return text.replace("SHIFT", f"({shift})")
+            for word, value in zip(SHIFTS, shifts, strict=False):
+                text = text.replace(word, f"({value})")
+            return text.replace("SUM", f"({sum(shifts)})")
 
-        return Family(
-            self.ns,
-            put(self.proof),
-            put(self.env),
-            self.sides,
-            tuple(map(put, self.says)),
-            (put(self.texts[0]), put(self.texts[1])),
+        return replace(
+            self,
+            proof=put(self.proof),
+            env=put(self.env),
+            says=tuple(map(put, self.says)),
+            texts=(put(self.texts[0]), put(self.texts[1])),
         )
+
+    def literals(self) -> tuple[str, str]:
+        """The two sides as ``FamDiagram`` terms, every phase an index of the environment."""
+        from archytaszx.repl.parser import parse_dsl
+
+        marks = MARKS[: self.arity]
+        phases = (*PHASES, (f"-{sum(marks)}*d**(-n)*x", "fun n _ => n + 1"))
+        left, right = self.at(marks).texts
+        texts = (self.drawn or left, right)
+        first, second = (fam_literal(parse_dsl("dim d" + t), "d", phases) for t in texts)
+        return first, second
 
 
 FAMILIES = (
@@ -227,40 +342,121 @@ FAMILIES = (
         ),
         (_ADDER, _SHIFT),
     ),
+    Family(
+        "FamQftMore",
+        "FamQftMore.famShift2 hd SHIFT TURN n",
+        "FamDiagram.radE d n (FamQftMore.φt SHIFT TURN d n)",
+        ("FamQftMore.DC2", "FamReg.DR false false true"),
+        (
+            "The QFT circuit on n wires, the digit phases SHIFT k d ^ j / d ^ n and then",
+            "TURN k d ^ j / d ^ n turns, and the inverse circuit are the shift of the register",
+            "of size d ^ n by SHIFT + TURN, wire 0 its most significant digit.",
+        ),
+        (_ADDER2, _SUM),
+    ),
+    Family(
+        "FamQftMore",
+        "FamQftMore.famShiftWires hd SHIFT n (by decide)",
+        "FamDiagram.radE d n (FamQftInv.φs SHIFT d n)",
+        ("FamQftInv.DC true", "FamQftInv.DW"),
+        (
+            "The QFT circuit on n wires, the digit phases SHIFT k d ^ j / d ^ n turns and the",
+            "inverse circuit are n wires.",
+        ),
+        (_ADDER, _WIRES),
+        cancels=True,
+    ),
+    Family(
+        "FamQftMore",
+        "FamQftMore.famShift2Wires hd SHIFT TURN n (by decide)",
+        "FamDiagram.radE d n (FamQftMore.φt SHIFT TURN d n)",
+        ("FamQftMore.DC2", "FamQftInv.DW"),
+        (
+            "The QFT circuit on n wires, the digit phases SHIFT k d ^ j / d ^ n and then",
+            "TURN k d ^ j / d ^ n turns, and the inverse circuit are n wires.",
+        ),
+        (_ADDER2, _WIRES),
+        cancels=True,
+    ),
+    Family(
+        "FamQftMore",
+        "FamQftMore.famInverseQft hd n",
+        "FamDiagram.radE d n FamQft.φ0",
+        ("FamQftMore.DI", "FamQftInv.DW"),
+        ("The inverse QFT circuit on n wires followed by the QFT circuit is n wires.",),
+        (_INVERSE_QFT, _WIRES),
+    ),
+    Family(
+        "FamSwap",
+        "FamSwap.famSwap hd n",
+        "FamDiagram.radE d n FamQft.φ0",
+        ("FamSwap.DS", "FamReg.DR false false false"),
+        (
+            "The QFT circuit on n wires, its output digits bound to a register of size d ^ n,",
+            "digit 0 least significant, and split with digit 0 most significant (the final swaps)",
+            "are the Fourier matrix of size d ^ n, wire 0 most significant on both sides. The wire",
+            "between the two digit chains is written as a Z spider with one input, one output and",
+            "no phase, which is the identity.",
+        ),
+        (_SWAPPED_WIRE, _FOURIER_TOP),
+        _SWAPPED_NODE,
+    ),
 )
 """The families export_family tries, in order."""
 
 
-def _shift(side: Diagram, symbol: str, d: str) -> int | None:
-    """The nonzero integer ``s`` when the one unary phase rule of ``side`` is ``s d^(j - n) k``
-    turns, None otherwise."""
+def _shifts(side: Diagram, symbol: str, d: str) -> tuple[int, ...] | None:
+    """The nonzero integers ``s`` of the unary phase rules ``s d^(j - n) k`` turns of ``side``;
+    None when a rule has another form."""
     phases = (node.phase for node in side.nodes.values())
     found = (getattr(p, "rule", None) for p in phases if p is not None)
-    rules = [rule.to_sympy_turns() for rule in found if rule is not None]
-    if len(rules) != 1:
+    turns = [rule.to_sympy_turns() for rule in found if rule is not None]
+    ratios = [turn_ratio(t, f"{d}**(j - {symbol})*x") for t in turns]
+    if not all(r.is_Integer for r in ratios):
         return None
-    ratio = turn_ratio(rules[0], f"{d}**(j - {symbol})*x")
-    return int(ratio) if ratio.is_Integer and ratio != 0 else None
+    return tuple(int(r) for r in ratios if r != 0)
 
 
-def _found(lhs: Diagram, rhs: Diagram, symbol: str) -> tuple[Family, int, bool] | None:
-    """The family whose diagrams are ``lhs`` and ``rhs``, scalars ``1``, at its shift (``2`` for
-    a family without), and whether in the other order."""
+def _merged(d: Diagram) -> Diagram:
+    """``d`` with each group of aligned boxes as one box over the same copies."""
+    from archytaszx.diagram.bangbox import BangBoxError, chain_merged
+
+    for root in sorted({b.align for b in d.bang_boxes.values() if b.align is not None}):
+        try:
+            d = chain_merged(d, root)
+        except (BangBoxError, KeyError):
+            continue
+    return d
+
+
+def _families(shifts: tuple[int, ...]) -> Iterator[tuple[Family, tuple[int, ...]]]:
+    """The families of :data:`FAMILIES` with ``shifts`` in every order, zeros added, their sum
+    zero where the family asks for it."""
+    for family in FAMILIES:
+        if len(shifts) <= family.arity and not (family.cancels and sum(shifts)):
+            padded = (*shifts, *(0,) * (family.arity - len(shifts)))
+            for order in sorted(set(permutations(padded))):
+                yield family, order
+
+
+def _found(lhs: Diagram, rhs: Diagram, symbol: str) -> tuple[Family, tuple[int, ...], bool] | None:
+    """The family whose diagrams are ``lhs`` and ``rhs``, aligned boxes merged and scalars ``1``,
+    its shifts, and whether in the other order."""
     d = base_dimension(lhs)
     if d is None or any(s.scalar.to_sympy() != 1 for s in (lhs, rhs)):
         return None
+    lhs, rhs = _merged(lhs), _merged(rhs)
     for flipped in (False, True):
         sides = (rhs, lhs) if flipped else (lhs, rhs)
-        shift = _shift(sides[0], symbol, d)
-        for family in FAMILIES:
-            if ("SHIFT" in family.proof) != (shift is not None):
-                continue
-            fam = family.at(shift or 2)
+        shifts = _shifts(sides[0], symbol, d)
+        if shifts is None:
+            continue
+        for family, order in _families(shifts):
             if all(
                 reference(side, text, symbol, d) is not None
-                for side, text in zip(sides, fam.texts, strict=True)
+                for side, text in zip(sides, family.at(order).texts, strict=True)
             ):
-                return fam, shift or 2, flipped
+                return family, order, flipped
     return None
 
 
@@ -270,20 +466,19 @@ def export_family(
 ) -> str | None:
     """Lean source proving ``lhs = rhs`` at every value of the one multiplicity in ``symbols``
     and every dimension by a family of :data:`FAMILIES`; None when none is the pair."""
-    from archytaszx.repl.parser import parse_dsl
-
     if len(symbols) != 1:
         return None
     found = _found(lhs, rhs, symbols[0])
     if found is None:
         return None
-    fam, shift, flipped = found
-    lits = [fam_literal(parse_dsl("dim d" + text), "d", shift) for text in fam.texts]
+    family, shifts, flipped = found
+    fam, lits = family.at(shifts), family.literals()
     a, b = fam.sides[::-1] if flipped else fam.sides
     lines = [
         "/-",
         "  ArchytasZX proof export. The two sides, node ids renumbered, are the boxed diagrams",
-        "  famL and famR, their dimensions powers of d and n the number of copies.",
+        "  famL and famR, their dimensions powers of d and n the number of copies; boxes aligned",
+        "  copy by copy are written as one box.",
         *(f"  {line}" for line in fam.says),
         f"  {fam.proof.split()[0]} proves their expansions the same tensor for every n and every",
         f"  d > 0; famL and famR are {a} and {b} by rfl.",
