@@ -297,6 +297,8 @@ class _Pocket(_Around):
         self.seed = seed
         if self.f.legs or any(b.copy_scalar is not None for b in self.f.boxes):
             raise MoveError("a range of legs, or a scalar per copy")
+        if any(b.parent is not None for b in self.f.boxes):
+            raise MoveError("a box in a box")
 
     def sides(self, port: PortRef, terms: Sequence[Term]) -> tuple[Cond, Cond]:
         """When the copy ``terms`` of ``port`` is in the pocket, and when outside."""
@@ -331,11 +333,10 @@ class _Pocket(_Around):
         as boundary items; outside, the boundary first."""
         f, assumed = self.f, self.f.assumed
         d = _draft(self.big)
-        for b, box in enumerate(self.g.boxes):
+        for b in range(len(self.g.boxes)):
             cond, _ = self.old(b, f.boxes[b].range.vars)
             guard = both(f.boxes[b].range.guard, negated(cond) if inside else cond)
             d.boxes[b] = replace(f.boxes[b], range=Range(f.boxes[b].range.vars, guard))
-            assert box.parent is None
         d.pieces = [d.pieces[i] for i in self.nodes(inside)]
         wires = [] if inside else [w for w in d.wires if w.kind != "link"]
         for w, x, y in self.links():

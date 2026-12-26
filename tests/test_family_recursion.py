@@ -27,6 +27,7 @@ from archytaszx.diagram.graph import Diagram
 from archytaszx.diagram.ranges import Lin, num, var
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.family_proof import general_proof
 from archytaszx.semantics.lean_range_steps import export_general
 
@@ -191,3 +192,28 @@ def test_a_premise_put_into_a_context() -> None:
     values: Mapping[str, Lin] = {"d": num(2)}
     with pytest.raises(MoveError):
         at_terms(a, values, stated)
+
+
+ROWS = """count n, m
+h = Z(1 -> 1); t = Z(1 -> 1); v = Z(1 -> 2); e = Z(1 -> 0); g = Z(1 -> 1)
+repeat r<n as R: v, e
+repeat c<m as C in R: g
+link h.out0 -> v.in0[0] when n>=1
+link v.out0[r] -> v.in0[r+1] when r+1<n
+link v.out1[r] -> g.in0[r,0] when m>=1
+link g.out0[r,c] -> g.in0[r,c+1] when c+1<m
+link g.out0[r,m-1] -> e.in0[r] when m>=1
+link v.out1[r] -> e.in0[r] when m=0
+link v.out0[n-1] -> t.in0 when n>=1
+link h.out0 -> t.in0 when n=0
+inputs h.in0
+outputs t.out0"""
+
+
+def test_boxes_in_boxes_are_decided_without_an_error() -> None:
+    rows, wire = parse_dsl(ROWS), parse_dsl(WIRE)
+    flat = parse_dsl(ROWS.replace("repeat c<m as C in R", "repeat r<n, c<m as C"))
+    wrong = parse_dsl(ROWS.replace("g = Z(1 -> 1)", "g = Z(1 -> 1) phase{k: a*k/d}"))
+    assert decide_equal(rows, wire).verdict is not EqualityVerdict.UNEQUAL
+    assert decide_equal(rows, flat).verdict is EqualityVerdict.EQUAL
+    assert decide_equal(wrong, wire).verdict is EqualityVerdict.UNEQUAL
