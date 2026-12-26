@@ -945,7 +945,7 @@ def test_sides_equal_modulo_the_first_prime_stay_equal_modulo_the_next() -> None
         _Refuter(left, right, {}, None).run("main")
     with pytest.raises(L.NetUnsupported):
         export_refutation(left, right, {})
-    assert not differ_at(left, right, ())
+    assert differ_at(left, right, ()) is None
 
 
 def test_the_recheck_keeps_its_own_sums() -> None:
@@ -960,3 +960,10 @@ def test_the_recheck_keeps_its_own_sums() -> None:
     fresh.share_node_res(found)
     assert fresh.__dict__["_node_res"] is found.__dict__["_node_res"]
     assert not fresh.__dict__.get("_rsum")
+
+
+def test_a_difference_is_named_at_the_index_where_it_is() -> None:
+    left = parse_diagram("a = Z(1 -> 1, literal 3)")
+    right = parse_diagram("a = Z(1 -> 1, literal 3) phase {2: 1/2}")
+    assert differ_at(left, right, (2, 2)) == (2, 2)
+    assert differ_at(left, right, (1, 1)) == (2, 2)

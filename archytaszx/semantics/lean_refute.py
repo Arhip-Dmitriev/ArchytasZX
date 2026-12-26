@@ -413,9 +413,9 @@ def export_refutation(
     return src if len(src) <= OTHER_TEXT else by_sums
 
 
-def differ_at(left: Diagram, right: Diagram, index: Sequence[int]) -> bool:
-    """Whether the entries of two concrete diagrams at the boundary values ``index`` have
-    different residues by :func:`sum_plan`, rechecked by a fresh refuter."""
+def differ_at(left: Diagram, right: Diagram, index: Sequence[int]) -> tuple[int, ...] | None:
+    """The boundary values, ``index`` tried first, at which the entries of two concrete diagrams
+    have different residues by :func:`sum_plan`, rechecked by a fresh refuter; else None."""
     from archytaszx.semantics.refute_check import recheck_residue
 
     try:
@@ -423,8 +423,10 @@ def differ_at(left: Diagram, right: Diagram, index: Sequence[int]) -> bool:
         refuter.hint, refuter.summed_at = tuple(index), {}
         refuter.run("main")
     except (NetUnsupported, ScalarUnsupported, MemoryError):
-        return False
-    return refuter.sigma is not None and recheck_residue(left, right, {}, None, refuter) is None
+        return None
+    if refuter.sigma is None or recheck_residue(left, right, {}, None, refuter) is not None:
+        return None
+    return refuter.slot_values(refuter.sigma)
 
 
 class RootFirst(NetUnsupported):
@@ -2704,6 +2706,17 @@ class _Refuter:
         for slot, i in enumerate(order):
             out[i] = hint[slot]
         return [tuple(out)]
+
+    def slot_values(self, sigma: Mapping[int, int]) -> tuple[int, ...]:
+        """The boundary values ``sigma`` one per slot, a bundled label as the digits of its
+        copies: :meth:`hinted` inverted."""
+        out, vals = self.out, []
+        for x in sorted(self.a.net.bnd):
+            idx = out.labs.get(x, 0)
+            c = out.chain(idx) if out.family else ()
+            d = self.dimv(out.root(idx)) if c else 0
+            vals += self.digs_c(d, c, int(sigma[x]))
+        return tuple(vals)
 
     def bundled_hint(self, labels: Sequence[int], hint: Sequence[int]) -> list[int] | None:
         """One value per label of ``labels`` from ``hint``, a bundled label taking as many

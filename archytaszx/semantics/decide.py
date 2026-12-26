@@ -1289,8 +1289,8 @@ def _symbolic_witness(
 
 def _one_sided_index(left: Diagram, right: Diagram) -> tuple[int, ...] | None:
     """A boundary index at which two concrete diagrams differ
-    (:func:`~archytaszx.semantics.lean_refute.differ_at`), among the support points of the
-    first side with a symbolic contraction; None when there is none."""
+    (:func:`~archytaszx.semantics.lean_refute.differ_at`), the support points of the first side
+    with a symbolic contraction tried first; None when there is none."""
     from archytaszx.semantics.check import support_points
     from archytaszx.semantics.lean_refute import differ_at
 
@@ -1306,8 +1306,8 @@ def _one_sided_index(left: Diagram, right: Diagram) -> tuple[int, ...] | None:
             return None
         extents = tuple(dim.to_int() for dim in tensor.dims())
         for point in support_points(tensor.entry, names, extents):
-            if differ_at(left, right, point):
-                return point
+            if (found := differ_at(left, right, point)) is not None:
+                return found
         return None
     return None
 
