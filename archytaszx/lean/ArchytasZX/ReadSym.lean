@@ -366,7 +366,15 @@ theorem back_zero (D : ℕ) : (D - 0) % D = 0 := by simp
 macro "turns" : tactic => `(tactic| (
   first
     | rfl
-    | (refine congrArg ex ?_; first | (push_cast; ring) | (field_simp; done) | (field_simp; ring))
+    | (refine congrArg ex ?_; first
+        | (push_cast; ring1)
+        | (push_cast; field_simp; done)
+        | (push_cast; field_simp; ring1)
+        | (push_cast; simp only [pow_add, pow_mul, pow_one, one_mul]; field_simp; done)
+        | (push_cast; simp only [pow_add, pow_mul, pow_one, one_mul]; field_simp; ring1)
+        | (push_cast; ring_nf; done)
+        | (push_cast; ring_nf; field_simp; done)
+        | (push_cast; ring_nf; field_simp; ring1))
     | (refine ex_int 1 ?_; push_cast; field_simp; try ring_nf; done)
     | (refine ex_int (-1) ?_; push_cast; field_simp; try ring_nf; done)))
 
