@@ -114,6 +114,7 @@ from archytaszx.semantics import (
     lean_bounded,
     lean_family,
     lean_net,
+    lean_open,
     lean_refute,
     lean_sym,
     lean_values,
@@ -3522,7 +3523,12 @@ def _lean(
     if theorem.domain:
         return _lean_restricted(theorem, name, describe, semantic)
     if "open_width" in theorem.leaves():
-        raise KernelError("no Lean export of a family of bounded width at a symbolic dimension")
+        try:
+            return lean_open.export_open(theorem.lhs, theorem.rhs, name)
+        except lean_net.NetUnsupported as exc:
+            raise KernelError(
+                f"no Lean export of a family of bounded width at a symbolic dimension: {exc}"
+            ) from exc
     if "bounded_width" in theorem.leaves():
         try:
             return lean_bounded.export_bounded(theorem.lhs, theorem.rhs, name)

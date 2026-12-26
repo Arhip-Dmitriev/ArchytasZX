@@ -124,8 +124,8 @@ def test_the_rung_and_the_kernel_agree(name: str) -> None:
         assert verdict is EqualityVerdict.EQUAL and point is None
         theorem = kernel.open_width(left, right)
         assert theorem.inference.data["small"] == ow.line(left, right).small
-        with pytest.raises(kernel.KernelError, match="no Lean export"):
-            kernel.lean(theorem)
+        source = kernel.lean(theorem)
+        assert "import ArchytasZX.OpenWidth" in source and "(d : ℕ) (hd : " in source
         return
     assert verdict is EqualityVerdict.UNEQUAL
     assert isinstance(point, Mapping) and point["n"] == 1 and point["d"] in (2, 3)

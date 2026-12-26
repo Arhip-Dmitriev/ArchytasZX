@@ -170,14 +170,15 @@ def _entries(d: int, raw: Raw) -> dict[tuple[int, int], Terms]:
 # -- reading --------------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Word:
     """A side before its ring is known: ``parts`` its node operators in order from the output to
-    the input, a chain's as one list with its box's ``b`` extra copies."""
+    the input, a chain's as one list with its box's copies ``a n + b``, and ``names`` its nodes."""
 
     parts: list[Raw | tuple[list[Raw], int, int]]
     start: Terms
     ratio: Terms
+    names: list[list[NodeId]]
 
     def nodes(self) -> list[Raw]:
         """The node operators."""
@@ -258,21 +259,26 @@ def _word(diagram: Diagram, index: str, dim: sp.Expr) -> _Word:
         return _node(node, dim), PortRef(ref.node_id, Direction.OUTPUT, 0)
 
     parts: list[Raw | tuple[list[Raw], int, int]] = []
+    trail: list[list[NodeId]] = []
     at, end = diagram.boundary_inputs[0], diagram.boundary_outputs[0]
     while True:
         found = owner.get(at.node_id)
         if found is None:
             operator, out = through(at)
             parts.append(operator)
+            trail.append([at.node_id])
         else:
             box = diagram.bang_boxes[found]
             ((p, q),) = box.links
             if at != q:
                 raise Outside("a chain is entered beside its link")
             inside: list[Raw] = []
+            trail.append([])
             out = at
             while out != p:
-                operator, out = through(at if not inside else partner[out])
+                into = at if not inside else partner[out]
+                trail[-1].insert(0, into.node_id)
+                operator, out = through(into)
                 inside.append(operator)
                 if out != p and owner.get(partner.get(out, end).node_id) != found:
                     raise Outside("a chain is left beside its link")
@@ -287,7 +293,8 @@ def _word(diagram: Diagram, index: str, dim: sp.Expr) -> _Word:
     scalar = diagram.scalar.to_sympy()
     zero = {x: sp.Integer(0) for x in scalar.free_symbols if str(x) == index}
     ratio = shift_ratio(diagram, index, 1)
-    return _Word(parts[::-1], _powers_of(scalar.xreplace(zero), dim), _powers_of(ratio, dim))
+    start = _powers_of(scalar.xreplace(zero), dim)
+    return _Word(parts[::-1], start, _powers_of(ratio, dim), trail[::-1])
 
 
 # -- the pair -------------------------------------------------------------------------------
@@ -314,7 +321,12 @@ class Pair:
 
     left: Side
     right: Side
-    steps: int
+    bases: tuple[tuple[Any, ...], tuple[Any, ...]]
+
+    @property
+    def steps(self) -> int:
+        """The elements of both bases."""
+        return sum(map(len, self.bases))
 
 
 @dataclass(frozen=True)
@@ -419,10 +431,11 @@ def _elements(ring: LaurentRing, raw: Mapping[Any, Terms]) -> dict[Any, Laurent]
 
 
 def _pair(ring: LaurentRing, words: Sequence[_Word], make: Callable[[Raw], Operator]) -> Pair:
-    (left, one), (right, two) = (_side(ring, w, make) for w in words)
-    if one + two > MAX_STEPS:
-        raise OverLimit(f"the bases have {one + two} elements (limit {MAX_STEPS})")
-    return Pair(left, right, one + two)
+    left, right = (_side(ring, w, make) for w in words)
+    pair = Pair(left, right, (_closure(left), _closure(right)))
+    if pair.steps > MAX_STEPS:
+        raise OverLimit(f"the bases have {pair.steps} elements (limit {MAX_STEPS})")
+    return pair
 
 
 def _word_at(word: _Word, d: int) -> _Word:
@@ -436,11 +449,11 @@ def _word_at(word: _Word, d: int) -> _Word:
             out += _product([(c, rest)], number)
         return out
 
-    return _Word(word.parts, fixed(word.start), fixed(word.ratio))
+    return replace(word, start=fixed(word.start), ratio=fixed(word.ratio))
 
 
-def _side(ring: LaurentRing, word: _Word, make: Callable[[Raw], Operator]) -> tuple[Side, int]:
-    """The side of ``word`` and the size of a basis that holds its middle at every count."""
+def _side(ring: LaurentRing, word: _Word, make: Callable[[Raw], Operator]) -> Side:
+    """The side of ``word``."""
 
     def product(raws: Iterable[Raw]) -> Operator:
         out = make({0: ONE})
@@ -456,12 +469,16 @@ def _side(ring: LaurentRing, word: _Word, make: Callable[[Raw], Operator]) -> tu
             continue
         inside, a, b = part
         copy = product(inside)
-        chains.append(product(()))
+        extra, many = product(()), product(())
         for _ in range(a):
-            chains[-1] = chains[-1] * copy
-        outer.append(product(()))
+            many = many * copy
         for _ in range(b):
-            outer[-1] = outer[-1] * copy
+            extra = extra * copy
+        if chains:
+            outer[-1] = outer[-1] * extra
+            extra = product(())
+        chains.append(many)
+        outer.append(extra)
     if len(chains) > 2:
         raise Outside("a side holds more than two chains")
     while len(chains) < 2:
@@ -469,11 +486,10 @@ def _side(ring: LaurentRing, word: _Word, make: Callable[[Raw], Operator]) -> tu
         outer.append(product(()))
     c0 = outer[0].scaled(element(ring, word.start))
     p = chains[0].scaled(element(ring, word.ratio))
-    side = Side(c0, p, outer[1], chains[1], outer[2])
-    return side, len(_closure(side))
+    return Side(c0, p, outer[1], chains[1], outer[2])
 
 
-def _closure(side: Side) -> set[Any]:
+def _closure(side: Side) -> tuple[Any, ...]:
     """The basis elements that ``c1`` reaches under ``y -> P y Q``."""
     found: set[Any] = set(side.c1.terms)
     fresh = set(found)
@@ -484,7 +500,7 @@ def _closure(side: Side) -> set[Any]:
             step |= _support(side.p, unit, side.q)
         fresh = step - found
         found |= fresh
-    return found
+    return tuple(sorted(found, key=repr))
 
 
 def _support(p: Operator, y: Operator, q: Operator) -> set[Any]:
