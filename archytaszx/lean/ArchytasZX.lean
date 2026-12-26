@@ -230,5 +230,7 @@ import ArchytasZX.FamInverse
 import ArchytasZX.FamQftMore
 import ArchytasZX.FamSwap
 import ArchytasZX.FamInc
+import ArchytasZX.RangeMatch
+import ArchytasZX.RangeMerge
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
