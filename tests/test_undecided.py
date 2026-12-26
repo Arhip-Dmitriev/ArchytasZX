@@ -21,7 +21,8 @@ from archytaszx.diagram.bangbox import instantiate_symbol
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Session, format_outcome, run
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import undecided
+from archytaszx.rewrite.egraph import SaturationLimits
+from archytaszx.semantics import family_proof, undecided
 from archytaszx.semantics.decide import (
     Decision,
     DecisionMethod,
@@ -32,6 +33,7 @@ from archytaszx.semantics.prove import ProofStatus, prove
 from archytaszx.semantics.restrict import parse_restriction
 from archytaszx.semantics.undecided import Asked
 from tests.test_bounded_width import EQUAL
+from tests.test_family_proof import EQUATIONS, SITE
 from tests.test_general_box import CHAIN, CLOSED
 from tests.test_qft_fourier import ALTERED
 
@@ -200,6 +202,49 @@ def test_a_general_box_is_named_with_its_count() -> None:
         assert "a general box over n;" in prove(chain, closed, restrict=restrict).why
     assert decide_equal(chain, closed, restrict="n = 1").why == ""
     assert "a general box over n;" in why(chain)
+
+
+def limits(name: str, **options: object) -> dict[str, str]:
+    """What stopped each method on an altered Fourier pair at open d and n."""
+    left, right = (parse_dsl("dim d\n" + text) for text in ALTERED[name])
+    found = decide_equal(left, right, max_samples=0, **options)  # type: ignore[arg-type]
+    assert found.verdict is EqualityVerdict.UNKNOWN
+    assert all(f"{x.method.capitalize()}: {x.cause}." in found.why for x in found.limits)
+    return {x.method: x.cause for x in found.limits}
+
+
+def test_each_method_names_what_stopped_it() -> None:
+    real = limits("shift s, s real")
+    assert list(real) == ["rewriting", "closed form", "path sums", "induction", "bounded width"]
+    assert "left side: a pair box meets output 1 of node 2" in real["closed form"]
+    assert "node 0 has a symbolic dimension d" in real["path sums"]
+    assert "from n to n + 1" in real["induction"] and "neither side" in real["induction"]
+    sign = limits("no pair gates")
+    assert "right side: chain box 0: a copy does not hand" in sign["closed form"]
+    assert "claim for one copy less put in" in sign["induction"]
+    assert "the dimension d, no number" in sign["bounded width"]
+
+
+def test_a_limit_of_the_search_is_named() -> None:
+    few = limits("twiddle sign", saturation_limits=SaturationLimits(max_iterations=0))
+    assert "max_iterations = 0" in few["rewriting"]
+    assert "max_depth is used up" in limits("twiddle sign", max_depth=0)["induction"]
+    off = limits("twiddle sign", use_symbolic=False, use_saturation=False, use_induction=False)
+    assert all("switched off" in off[name] for name in ("rewriting", "closed form", "induction"))
+
+
+def test_the_rules_for_general_boxes_name_what_stopped_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chain, closed = parse_dsl(CHAIN), parse_dsl(CLOSED)
+    assert "one side has none." in decide_equal(chain, closed).why
+    assert "at given values only" in prove(chain, closed).why
+    pair = [parse_dsl(SITE.replace("2*k/d", f"{x}*k/d")) for x in ("j", "(n-1-j)")]
+    assert "give no proof, which says nothing about equality" in decide_equal(*pair).why
+    scaled = [parse_dsl(f"{text}\nscalar 2") for text in EQUATIONS["ring"][:2]]
+    assert "do not cover a scalar next to" in decide_equal(*scaled).why
+    monkeypatch.setattr(family_proof, "DEPTH", -1)
+    assert "was cut off at depth -1." in decide_equal(*pair).why
 
 
 def test_a_real_shift_is_named() -> None:

@@ -1403,7 +1403,8 @@ def _hidden_pins(
                 break
         else:
             raise SymbolicContractionUnsupportedError(
-                f"the spider at {ref} that a pair box meets is not pinned by the boundary"
+                f"a pair box meets {ref.direction.value} {ref.index} of node {ref.node_id}, whose "
+                "value the boundary does not fix"
             )
     return entry, values
 
@@ -1544,7 +1545,7 @@ def _resolve_chains(diagram: Diagram, max_steps: int) -> Diagram:
                 entry, axis_of[p_ref], axis_of[q_ref], _port_dim(working, p_ref), max_steps
             ):
                 raise SymbolicContractionUnsupportedError(
-                    f"chain box {box_id}: the transfer tensor is neither carry-copy nor neighbour"
+                    f"chain box {box_id}: a copy does not hand the value of its link on unchanged"
                 )
         working = _spider_links(working, box_id)
     return working

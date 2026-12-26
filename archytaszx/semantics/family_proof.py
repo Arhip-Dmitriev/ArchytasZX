@@ -66,12 +66,14 @@ class _Search:
 
     ways: Sequence[str] = ("copies", "induction")
     left: int = GOALS
+    stopped: str = ""
     notes: list[str] = field(default_factory=list)
 
     def solve(self, a: Diagram, b: Diagram, depth: int = 0) -> kernel.Theorem | None:
         """A theorem ``a = b``, or None."""
         self.left -= 1
         if depth > DEPTH or self.left < 0:
+            self.stopped = f"{GOALS} equations" if self.left < 0 else f"depth {DEPTH}"
             return None
         if a.family is None or b.family is None:
             return self.plain(a, b)
@@ -144,7 +146,10 @@ class _Search:
             if found is not None:
                 return kernel.cut(found, a, b, cuts_a, cuts_b)
         items = _wire_items(a, b)
-        if not any(items) or depth >= DEPTH:
+        if not any(items):
+            return None
+        if depth >= DEPTH:
+            self.stopped = f"depth {DEPTH}"
             return None
         x, y = kernel.wired(a, b, *items)
         found = self.copies(x, y, depth + 1)
@@ -202,7 +207,10 @@ class _Search:
             if pair is None:
                 return None
             x, y = kernel.opened(a, b, *pair)
-            opened = self.induct(x, y, count, step, depth + 1) if depth < DEPTH else None
+            if depth >= DEPTH:
+                self.stopped = f"depth {DEPTH}"
+                return None
+            opened = self.induct(x, y, count, step, depth + 1)
             return None if opened is None else kernel.cut(opened, a, b, *pair)
         pair_of = maps[0], maps[1]
         try:
@@ -543,16 +551,24 @@ def _slot(f: Family, node: int) -> PortRef | None:
 
 
 def general_proof(
-    left: Diagram, right: Diagram, ways: Sequence[str] = ("copies", "induction")
+    left: Diagram,
+    right: Diagram,
+    ways: Sequence[str] = ("copies", "induction"),
+    stopped: list[str] | None = None,
 ) -> kernel.Theorem | None:
-    """A theorem ``left = right``, or None; without ``ways`` only for identical diagrams."""
+    """A theorem ``left = right``, or None; without ``ways`` only for identical diagrams.
+    ``stopped`` takes the size at which the search was cut off."""
     try:
         return kernel.relabel(left, right)
     except kernel.KernelError:
         pass
     if not ways or left.family is None or right.family is None:
         return None
-    return _Search(ways).solve(left, right)
+    search = _Search(ways)
+    found = search.solve(left, right)
+    if found is None and search.stopped and stopped is not None:
+        stopped.append(search.stopped)
+    return found
 
 
 __all__ = ["DEPTH", "GOALS", "general_proof"]

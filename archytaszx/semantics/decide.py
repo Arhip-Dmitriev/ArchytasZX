@@ -94,7 +94,7 @@ from archytaszx.diagram.bangbox import (
 from archytaszx.diagram.graph import Diagram, Direction
 from archytaszx.diagram.mixed import double, is_pure
 from archytaszx.diagram.validate import validate_or_raise, zero_copy_dimension
-from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationReport
+from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationReport, SaturationStop
 from archytaszx.rewrite.engine import DEFAULT_GUARD, TerminationGuard
 from archytaszx.rewrite.normal_form import (
     NormalForm,
@@ -136,6 +136,7 @@ from archytaszx.semantics.induction import (
     settles_step,
 )
 from archytaszx.semantics.pathsum_diagram import PathSumComparison
+from archytaszx.semantics.undecided import Limit
 
 if TYPE_CHECKING:
     from archytaszx.semantics.as_written import Written
@@ -246,6 +247,8 @@ class Decision:
     proof."""
     asked: Asked | None = field(default=None, repr=False, compare=False)
     """The pair and restriction an UNKNOWN is about."""
+    limits: tuple[Limit, ...] = field(default=(), repr=False, compare=False)
+    """What stopped each method of an UNKNOWN, one per method in ladder order."""
 
     @property
     def why(self) -> str:
@@ -1069,6 +1072,7 @@ class _SymbolicRun:
     tensors: tuple[SymbolicTensor, SymbolicTensor] | None = None
     floors_used: Mapping[str, int] | None = None
     difference: Scalar | None = None
+    cause: str = ""
 
 
 def _merged_floors(
@@ -1089,10 +1093,17 @@ def _symbolic_match(
     with ``floors``, compared again under them when they disagree without."""
     interface = symbolic_mismatch(left, right)
     if interface is not None:
-        return _SymbolicRun(False, f"symbolic contraction skipped: {interface}")
+        return _SymbolicRun(
+            False,
+            f"symbolic contraction skipped: {interface}",
+            cause=f"the boundaries of the sides are not read as the same: {interface}",
+        )
+    side = "left"
     try:
         tensor_l = contract_symbolic(left)
+        side = "right"
         tensor_r = contract_symbolic(right)
+        side = ""
         result = compare_symbolic(
             tensor_l, tensor_r, dimension_floors=dimension_floors(left, right)
         )
@@ -1104,9 +1115,17 @@ def _symbolic_match(
                 used = MappingProxyType(dict(floors))
                 return _SymbolicRun(True, floored.reason, (tensor_l, tensor_r), used)
     except _SYMBOLIC_ERRORS as exc:
-        return _SymbolicRun(False, f"symbolic contraction declined: {type(exc).__name__}: {exc}")
+        return _SymbolicRun(
+            False,
+            f"symbolic contraction declined: {type(exc).__name__}: {exc}",
+            cause=f"no closed form of the {side} side: {exc}" if side else f"not compared: {exc}",
+        )
     return _SymbolicRun(
-        result.matched, result.reason, (tensor_l, tensor_r), difference=result.difference
+        result.matched,
+        result.reason,
+        (tensor_l, tensor_r),
+        difference=result.difference,
+        cause=f"both sides have one, and whether they are equal is open: {result.reason}",
     )
 
 
@@ -1354,6 +1373,29 @@ class _SaturationRun:
     certificates: tuple[Certificate, ...] | None
     assumptions: tuple[DimensionConstraint, ...]
     reason: str
+    cause: str = ""
+
+
+def _saturation_limit(report: SaturationReport, limits: SaturationLimits) -> str:
+    """What ended a rewriting search that reached no common diagram."""
+    stop = report.stop_reason
+    if stop is SaturationStop.ITERATION_LIMIT:
+        return f"stopped after max_iterations = {limits.max_iterations} rounds (saturation_limits)"
+    if stop is SaturationStop.APPLICATION_LIMIT:
+        most = limits.max_applications
+        return f"stopped after max_applications = {most} rule uses (saturation_limits)"
+    if stop is SaturationStop.ENODE_LIMIT:
+        return (
+            f"stopped at the limit of stored diagrams (max_enodes = {limits.max_enodes} in "
+            "saturation_limits, or their total size)"
+        )
+    text = "the rewrite rules lead to no diagram that both sides reach"
+    if report.pruned:
+        text += (
+            f" ({report.pruned} result(s) more than node_margin = {limits.node_margin} nodes "
+            "above the larger side were left out)"
+        )
+    return text
 
 
 @_trace.traced("decide.saturation")
@@ -1376,6 +1418,7 @@ def _run_saturation(
                 (),
                 f"no merge after {report.iterations} round(s) and {len(graph)} e-node(s), "
                 f"stopped by {report.stop_reason.value}",
+                _saturation_limit(report, limits),
             )
         certificates: list[Certificate] = []
         for position, edge in enumerate(edges):
@@ -1771,7 +1814,8 @@ def _decide_open_counts(
         if run.mismatch is not None:
             break
     if run.mismatch is None:
-        proof = general_proof(left, right)
+        stopped: list[str] = []
+        proof = general_proof(left, right, stopped=stopped)
         if proof is not None:
             return equal(proof)
         refuted = _refuted_at_least_counts(left, right, rest, again)
@@ -1793,7 +1837,7 @@ def _decide_open_counts(
             EqualityVerdict.UNKNOWN,
             DecisionMethod.NONE,
             general_reason(left, right),
-            asked=general_boxes((left, right)),
+            asked=general_boxes((left, right), searched=True, stopped=stopped),
         )
     said = run.comparison.reason if run.comparison is not None else ""
     return Decision(
@@ -3140,10 +3184,12 @@ def _decide(
             parameters_agree=parameters_agree,
             saturation=saturation,
             stops=tuple(stops),
+            limits=tuple(limits.values()) if verdict is EqualityVerdict.UNKNOWN else (),
             **evidence,  # type: ignore[arg-type]
         )
 
     stops: list[tuple[str, str]] = [("normal_form", "agree" if nf_equal else "differ")]
+    limits: dict[str, Limit] = {}
 
     candidates = tuple(samples) if samples is not None else sample_grid(family_l, family_r, floors)
     oracle = _run_oracle(
@@ -3243,8 +3289,10 @@ def _decide(
                 samples_checked=checked,
             )
         notes.append(f"saturation: {run.reason}")
+        limits["rewriting"] = Limit("rewriting", run.cause or run.reason)
     else:
         notes.append("saturation disabled")
+        limits["rewriting"] = Limit("rewriting", "switched off (use_saturation)")
     if use_symbolic:
         found_point = _point_witness(left, right, tolerance)
         if found_point is not None:
@@ -3335,8 +3383,10 @@ def _decide(
                 witness=witness,
             )
         notes.append(f"symbolic: {symbolic.reason}")
+        limits["closed form"] = Limit("closed form", symbolic.cause)
     else:
         notes.append("symbolic contraction disabled")
+        limits["closed form"] = Limit("closed form", "switched off (use_symbolic)")
     pending_point: tuple[dict[str, int], str, int, int] | None = None
 
     def settle_path_sum(
@@ -3360,6 +3410,7 @@ def _decide(
         else:
             stops[at[0]] = stop
         if isinstance(settled_ps, str) or settled_ps.status not in ("equal", "unequal"):
+            limits["path sums"] = Limit("path sums", note.removeprefix("path_sum: "))
             if at is None:
                 notes.append(note)
             else:
@@ -3434,6 +3485,7 @@ def _decide(
             )
         stops.append(("bounded_width", rung.code))
         notes.append(f"bounded width: {rung}")
+        limits["bounded width"] = Limit("bounded width", str(rung))
         return None
 
     live = free_mult_symbols(family_l) | free_mult_symbols(family_r)
@@ -3456,6 +3508,8 @@ def _decide(
         decided_ps = settle_path_sum(settled_ps)
         if decided_ps is not None:
             return decided_ps
+    else:
+        limits["path sums"] = Limit("path sums", "switched off (use_path_sum)")
 
     if use_symbolic and symbolic.tensors is None and not live and not left.parameters:
         found_index = _one_sided_index(family_l, family_r)
@@ -3524,6 +3578,7 @@ def _decide(
         if isinstance(settled, str):
             notes.append(f"induction: {settled}")
             induction_base = getattr(settled, "base", None)
+            limits["induction"] = Limit("induction", getattr(settled, "cause", "") or settled)
         else:
             verdict, method, reason, evidence = settled
             unproved = verdict is EqualityVerdict.EQUAL and evidence.get("induction_proof") is None
@@ -3539,6 +3594,7 @@ def _decide(
                 late_decision = point_check() or deferred_check()
                 if late_decision is not None:
                     return late_decision
+                limits["induction"] = Limit("induction", reason)
                 reason = "; ".join([*notes, f"induction: {reason}"])
             own = cast("tuple[DimensionConstraint, ...]", evidence.pop("assumptions", ()))
             return finish(
@@ -3551,10 +3607,14 @@ def _decide(
             )
     elif not use_induction:
         notes.append("induction disabled")
+        limits["induction"] = Limit("induction", "switched off (use_induction)")
     elif not live:
         notes.append("no multiplicity symbol to induct on")
     else:
         notes.append("induction depth exhausted")
+        limits["induction"] = Limit(
+            "induction", f"no level left for {_named(live)}: max_depth is used up"
+        )
 
     if use_induction and max_depth > 0 and live and not _INDUCING.get():
         bounded = bounded_width()
@@ -3574,14 +3634,36 @@ def _decide(
 
 
 class _Unsettled(str):
-    """An induction rung's reason for not settling, with the base-case Decision it reached."""
+    """An induction rung's reason for not settling, with the base-case Decision it reached and
+    the step that stopped it."""
 
     base: Decision | None
+    cause: str
 
-    def __new__(cls, text: str, base: Decision | None = None) -> Self:
+    def __new__(cls, text: str, base: Decision | None = None, cause: str = "") -> Self:
         out = super().__new__(cls, text)
         out.base = base
+        out.cause = cause
         return out
+
+
+def _named(names: Iterable[str]) -> str:
+    return ", ".join(sorted(names))
+
+
+def _base_limit(index: str, base: int, decision: Decision) -> str:
+    """What stopped the base case ``decision`` of an induction."""
+    inner = "; ".join(f"{x.method}: {x.cause}" for x in decision.limits)
+    return (
+        f"the case {index} = {base} is not proved{f' ({inner})' if inner else ''}; compare it "
+        f"alone with {index} = {base} given"
+    )
+
+
+def _step_limit(index: str, result: InductionResult) -> str:
+    """What stopped the step case ``result`` of an induction."""
+    causes = [t.limit for t in result.tiers if t.limit]
+    return f"the step from {index} to {index} + 1 is not proved: {'; '.join(causes)}"
 
 
 @_trace.traced("decide.induction")
@@ -3878,7 +3960,10 @@ def _induction_rung(
         base = candidate
         break
     if base is None or pair is None:
-        return f"neither {index}=0 nor {index}=1 instantiates both sides"
+        return _Unsettled(
+            f"neither {index}=0 nor {index}=1 instantiates both sides",
+            cause=f"no case to start from: the sides exist at neither {index} = 0 nor {index} = 1",
+        )
     shift_reason = ""
     if shift and base != 0 and _least_offset(left, right, index) < 0:
         shifted = _decide_shifted(
@@ -3944,11 +4029,14 @@ def _induction_rung(
             )
     if base_decision.verdict is not EqualityVerdict.EQUAL:
         return _Unsettled(
-            f"base case {index}={base} not proved: {base_decision.reason}", base_decision
+            f"base case {index}={base} not proved: {base_decision.reason}",
+            base_decision,
+            _base_limit(index, base, base_decision),
         )
 
     witness = _base_witness(left, right, index, base, evaluated, tolerance, max_elements)
     reasons: list[str] = []
+    causes: list[str] = []
     from archytaszx.semantics.induction import _phase_symbols
 
     attempts = [(False, witness), (True, witness)]
@@ -3973,6 +4061,7 @@ def _induction_rung(
                 )
         except _INDUCTION_ERRORS as exc:
             reasons.append(f"step case declined: {type(exc).__name__}: {exc}")
+            causes.append(f"the step from {index} to {index} + 1 is not set up: {exc}")
             continue
         if result.verdict is Verdict.REFUTED and result.counterexample is not None:
             lifted = MappingProxyType({**witness, index: result.counterexample})
@@ -3993,6 +4082,7 @@ def _induction_rung(
                 )
         if not result.proved:
             reasons.append(f"step case over {index} not proved: {result.reason}")
+            causes.append(_step_limit(index, result))
             continue
         proof = (
             f"base case {index}={base} proved by {base_decision.method.value}; step case "
@@ -4084,6 +4174,7 @@ def _induction_rung(
         + f"; carry open: {opened}; periodic: {periodic}{shift_reason}; value count: {counted}"
         + f"; columns: {columns}",
         base_decision,
+        "; ".join(dict.fromkeys(causes)),
     )
 
 

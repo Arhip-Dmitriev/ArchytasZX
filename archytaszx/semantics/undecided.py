@@ -23,7 +23,7 @@ the pairs with symbolic dimensions.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -70,12 +70,21 @@ class Asked:
 
 
 @dataclass(frozen=True, slots=True)
+class Limit:
+    """What stopped one method of a comparison, as the method states it."""
+
+    method: str
+    cause: str
+
+
+@dataclass(frozen=True, slots=True)
 class _Ran:
-    """The rungs' stop codes of a comparison, and its reason text."""
+    """The rungs' stop codes of a comparison, its reason text and what stopped each method."""
 
     stops: Mapping[str, str]
     text: str
     search: bool = False
+    limits: tuple[Limit, ...] = ()
 
 
 def of_decision(decision: Decision) -> str:
@@ -89,7 +98,8 @@ def of_decision(decision: Decision) -> str:
     stops = dict(decision.stops)
     if "value_check" in stops or stops.get("bounded_width") == "recheck_failed":
         return FAULT
-    return _sentences(decision.asked, decision.written, _Ran(stops, decision.reason))
+    ran = _Ran(stops, decision.reason, limits=decision.limits)
+    return _sentences(decision.asked, decision.written, ran)
 
 
 def of_proof(outcome: ProofOutcome) -> str:
@@ -111,13 +121,30 @@ def of_proof(outcome: ProofOutcome) -> str:
     return f"{SEARCH} {said}"
 
 
-def general_boxes(pair: tuple[Diagram, Diagram]) -> Asked:
-    """The asked pair of a comparison that a general box with open counts stops."""
+def general_boxes(
+    pair: tuple[Diagram, Diagram], *, searched: bool = False, stopped: Sequence[str] = ()
+) -> Asked:
+    """The asked pair of a comparison that a general box with open counts stops; ``searched``
+    when its rules were tried, ``stopped`` the sizes at which that search was cut off."""
+    from archytaszx.semantics.kernel import uncovered
+
     names = _and(sorted({n for d in pair if d.family is not None for n in d.family.open}))
-    said = (
-        f"The pair holds a general box over {names}; the program compares such pairs at given "
-        f"values only. With {names} fixed, the boxes are expanded and that size is compared."
-    )
+    text = f"The pair holds a general box over {names};"
+    parts = tuple(dict.fromkeys(part for d in pair if (part := uncovered(d)) is not None))
+    if not searched:
+        text += " this command compares such pairs at given values only."
+    elif any(d.family is None for d in pair):
+        text += " the rules for every value need such a box on both sides, and one side has none."
+    elif parts:
+        text += f" the rules for every value do not cover {_and(parts)} next to such a box."
+    elif stopped:
+        text += f" the search for a proof for every value was cut off at {_and(stopped)}."
+    else:
+        text += (
+            " the rules for every value (each copy alone, induction over a count) give no proof, "
+            "which says nothing about equality."
+        )
+    said = f"{text} With {names} fixed, the boxes are expanded and that size is compared."
     return Asked(*pair, said=said)
 
 
@@ -134,7 +161,8 @@ def _sentences(asked: Asked, written: Written | None, ran: _Ran) -> str:
             asked = Asked(left, right, _kept(asked.restriction, left, right))
         if asked.left.family is not None or asked.right.family is not None:
             return general_boxes((asked.left, asked.right)).said
-        return _classified(_Pair.of(asked), ran)
+        pair = _Pair.of(asked)
+        return f"{_classified(pair, ran)}{_stopped(pair, ran, written is not None)}"
     except DOMAIN_ERRORS as exc:
         return f"The class of the pair could not be read: {type(exc).__name__}: {exc}."
 
@@ -230,6 +258,26 @@ def _classified(pair: _Pair, ran: _Ran) -> str:
             f"method covers one count. {_advice(pair)}"
         )
     return _one_count(pair, ran)
+
+
+def _stopped(pair: _Pair, ran: _Ran, written: bool) -> str:
+    """One sentence per method that a pair with boxes stopped; else empty."""
+    if not (pair.left.bang_boxes or pair.right.bang_boxes) or not ran.limits:
+        return ""
+    alone = len(pair.counts) == 1 and not pair.dims
+    said = [x for x in ran.limits if not (alone and x.method == "bounded width")]
+    changes = [
+        text
+        for text, made in (
+            ("each discard doubled", "doubled" in ran.stops),
+            ("phase tables rewritten", "rewrite" in ran.stops),
+            ("the written sizes put in", written),
+        )
+        if made
+    ]
+    where = f", with node and box numbers after {_and(changes)}" if changes else ""
+    causes = "".join(f" {x.method.capitalize()}: {x.cause}." for x in said)
+    return f" What stopped each method{where}:{causes}" if said else ""
 
 
 def _real_shift(pair: _Pair) -> str:

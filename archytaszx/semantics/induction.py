@@ -183,6 +183,7 @@ class TierOutcome:
     left_copy: frozenset[NodeId] | None = None
     right_peeled: Diagram | None = None
     right_copy: frozenset[NodeId] | None = None
+    limit: str = ""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -2440,13 +2441,14 @@ def discharge_chain_window(
     wires, replace it by the other side's hypothesis diagram, and compare the result with the
     other successor (peeled or not) structurally or by symbolic contraction. A chain that peels
     its first copy and reads an index is tried again on :func:`offset_obligation`."""
-    settled, why = _chain_window(obligation, max_steps)
+    used: list[str] = []
+    settled, why = _chain_window(obligation, max_steps, used)
     if settled:
         return TierOutcome(StepDischarge.CHAIN_WINDOW, True, why)
     offset = offset_obligation(obligation)
     if offset is not None:
         shifted, symbol = offset
-        settled, inner = _chain_window(shifted, max_steps)
+        settled, inner = _chain_window(shifted, max_steps, used)
         if settled:
             return TierOutcome(
                 StepDischarge.CHAIN_WINDOW,
@@ -2459,7 +2461,7 @@ def discharge_chain_window(
         moved = parameter_obligation(obligation, name, value)
         if moved is None:
             continue
-        settled, inner = _chain_window(moved, max_steps)
+        settled, inner = _chain_window(moved, max_steps, used)
         if settled:
             return TierOutcome(
                 StepDischarge.CHAIN_WINDOW,
@@ -2467,7 +2469,10 @@ def discharge_chain_window(
                 f"claim for every {name}, hypotheses at {name} = {value}: {inner}",
             )
         why = f"{why}; {name} = {value}: {inner}"
-    return TierOutcome(StepDischarge.CHAIN_WINDOW, False, why)
+    limit = (
+        used[0] if used else "taking one copy off leaves neither side as it is for one copy less"
+    )
+    return TierOutcome(StepDischarge.CHAIN_WINDOW, False, why, limit=limit)
 
 
 def offset_obligation(obligation: InductionObligation) -> tuple[InductionObligation, str] | None:
@@ -2710,9 +2715,14 @@ def parameter_obligation(
         return None
 
 
-def _chain_window(obligation: InductionObligation, max_steps: int) -> tuple[bool, str]:
+def _chain_window(
+    obligation: InductionObligation, max_steps: int, used: list[str]
+) -> tuple[bool, str]:
     """Whether :func:`discharge_chain_window`'s peel-and-replace settles ``obligation``; and
-    how, or why not."""
+    how, or why not. ``used`` takes a line when a side was replaced by the hypothesis."""
+    unmatched = (
+        "with the claim for one copy less put in, the rest of the two sides is not proved equal"
+    )
     index = obligation.step_symbol
     reasons: list[str] = []
     paired = _compare_chain_copies(obligation, max_steps)
@@ -2749,6 +2759,7 @@ def _chain_window(obligation: InductionObligation, max_steps: int) -> tuple[bool
         if isinstance(replaced, str):
             reasons.append(f"last copy: {replaced}" if last else replaced)
             continue
+        used.append(unmatched)
         targets = [other_successor]
         try:
             firsts = first_peelers(other_successor, index) if last else frozenset()
@@ -2795,6 +2806,7 @@ def _chain_window(obligation: InductionObligation, max_steps: int) -> tuple[bool
         if isinstance(replaced, str):
             reasons.append(f"plain box: {replaced}")
             continue
+        used.append(unmatched)
         targets = [other_successor]
         try:
             targets.insert(0, peel_owners(other_successor, index).diagram)
