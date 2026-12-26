@@ -385,6 +385,8 @@ def _label_map(piece: PieceNet, target: _PNet, phases: Mapping[int, int]) -> dic
 def _freed(nets: Sequence[_PNet]) -> tuple[list[_PNet], dict[str, str]]:
     """``nets`` with every fixed phase but a half turn a free symbol or minus one, and the
     symbols' values in Lean."""
+    from archytaszx.semantics.lean_net import parameter_name
+
     names: dict[sp.Rational, str] = {}
 
     def free(phase: PhaseVector | None) -> PhaseVector | None:
@@ -401,7 +403,7 @@ def _freed(nets: Sequence[_PNet]) -> tuple[list[_PNet], dict[str, str]]:
         return PhaseVector(phase.dim, out)
 
     freed = [_PNet(net.net, tuple(map(free, net.phases))) for net in nets]
-    return freed, {name: f"(({x.p} : ℝ) / {x.q})" for x, name in names.items()}
+    return freed, {parameter_name(name): f"(({x.p} : ℝ) / {x.q})" for x, name in names.items()}
 
 
 def _rows_equal(tag: str, d: int) -> str:
