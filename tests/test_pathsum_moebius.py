@@ -15,11 +15,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 from fractions import Fraction
 from itertools import combinations
 
+import sympy as sp  # type: ignore[import-untyped]
+
+from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import PhasePoly
+from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
+from archytaszx.algebra.scalar import Scalar
+from archytaszx.diagram.mixed import conj_phase_vector
 from archytaszx.semantics import pathsum_diagram as P
 
 
@@ -93,7 +100,7 @@ def test_moebius_inverts_the_subset_sum() -> None:
         table = _table(rng, k)
         coeffs, den = P._moebius(table)
         for s in range(1 << k):
-            got = sum(Fraction(coeffs[t], den) for t in range(1 << k) if t & s == t)
+            got = sum(Fraction(int(coeffs[t]), den) for t in range(1 << k) if t & s == t)
             assert got == table[s]
 
 
@@ -120,3 +127,23 @@ def test_newton_reads_a_table_as_its_polynomial() -> None:
     found = _newton(values, 2, p)
     for v, want in enumerate(values):
         assert sum(c * pow(v % p, e[0], p) * pow(v // p, e[1], p) for e, c in found) % p == want
+
+
+def test_equal_phases_of_a_conjugate_share_one_object() -> None:
+    quarter, half = Phase.turns(sp.Rational(1, 4)), Phase.turns(sp.Rational(1, 2))
+    vec = PhaseVector(Dim(5), {1: quarter, 2: quarter, 4: half})
+    for reflected in (False, True):
+        got = conj_phase_vector(vec, reflected=reflected).entries()
+        want = {(5 - k) % 5 if reflected else k: -p for k, p in vec.entries().items()}
+        assert dict(got) == want
+        assert len({id(p) for p in got.values()}) == 2
+
+
+def test_a_digest_is_the_hash_of_the_text() -> None:
+    rule = Phase(INDEX * sp.Rational(1, 7))
+    for vec in (
+        PhaseVector(Dim(4)),
+        PhaseVector(Dim(4), {1: Phase.turns(sp.Rational(1, 4)), 3: Phase.turns(sp.Rational(1, 3))}),
+        PhaseVector(Dim(7), rule=rule, expand=False, weights={2: Scalar.rational(1, 2)}),
+    ):
+        assert vec.digest() == hashlib.blake2b(repr(vec).encode(), digest_size=16).hexdigest()

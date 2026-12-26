@@ -134,6 +134,17 @@ def _reflect(expr: sp.Expr, dim: Dim) -> sp.Expr:
     return sp.expand((1 - ModDelta(INDEX, dim.to_sympy())) * reflected)
 
 
+def _negated(entries: Mapping[int, Phase]) -> dict[int, Phase]:
+    """``entries`` negated, equal phase objects to one object."""
+    read: dict[int, Phase] = {}
+    out = {}
+    for k, p in entries.items():
+        if id(p) not in read:
+            read[id(p)] = -p
+        out[k] = read[id(p)]
+    return out
+
+
 def conj_phase_vector(phase: PhaseVector, *, reflected: bool) -> PhaseVector:
     """The phase vector of the conjugate node: negated phases and conjugated weights, at
     index ``-k mod d`` when ``reflected`` (the X spider)."""
@@ -141,7 +152,7 @@ def conj_phase_vector(phase: PhaseVector, *, reflected: bool) -> PhaseVector:
     if not reflected:
         return PhaseVector(
             dim,
-            entries={k: -p for k, p in phase.entries().items()},
+            entries=_negated(phase.entries()),
             rule=None if phase.rule is None else -phase.rule,
             expand=False,
             weights={k: w.conjugate() for k, w in phase.weights().items()},
@@ -149,7 +160,7 @@ def conj_phase_vector(phase: PhaseVector, *, reflected: bool) -> PhaseVector:
         )
     if dim.is_concrete:
         d = dim.to_int()
-        entries = {(d - k) % d: -p for k, p in phase.entries().items()}
+        entries = {(d - k) % d: p for k, p in _negated(phase.entries()).items()}
         weights = {(d - k) % d: w.conjugate() for k, w in phase.weights().items()}
         rule = None if phase.rule is None else Phase(-_reflect(phase.rule.to_sympy_turns(), dim))
         weight_rule = (

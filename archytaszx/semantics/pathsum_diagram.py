@@ -28,6 +28,9 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import combinations, islice, product
 from math import lcm
+from typing import Any
+
+import numpy as np
 
 from archytaszx.algebra.pathsum import (
     SQRT2,
@@ -170,12 +173,22 @@ def _turns_table(node_id: NodeId, node: Node, d: int) -> list[Fraction]:
         return [Fraction(0)] * d
     if phase.is_weighted:
         raise PathSumUnsupported(f"node {node_id!r} carries weights")
-    out = [Fraction(0)]
+    zero = Fraction(0)
+    out = [zero]
+    stored = phase._entries if phase.stored_rule is None else None
+    read: dict[int, Fraction] = {}
     for v in range(1, d):
-        t = phase.get(v).to_sympy_turns()
-        if not t.is_Rational:
-            raise PathSumUnsupported(f"node {node_id!r} has a phase {t} that is not rational")
-        out.append(Fraction(int(t.p), int(t.q)))
+        p = phase.get(v) if stored is None else stored.get(v)
+        if p is None:
+            out.append(zero)
+            continue
+        value = None if stored is None else read.get(id(p))
+        if value is None:
+            t = p.to_sympy_turns()
+            if not t.is_Rational:
+                raise PathSumUnsupported(f"node {node_id!r} has a phase {t} that is not rational")
+            value = read[id(p)] = Fraction(int(t.p), int(t.q))
+        out.append(value)
     return out
 
 
@@ -206,8 +219,9 @@ def _interpolate(
         return
     extra = () if times is None else (times,)
     coeffs, den = _moebius(table[: 1 << k])
-    for mask, subset in _subsets_in_order([m for m, c in enumerate(coeffs) if c % den], k):
-        phase.add((*(digits[j] for j in subset), *extra), Fraction(coeffs[mask], den))
+    masks = [int(m) for m in np.flatnonzero(coeffs % den)]
+    for mask, subset in _subsets_in_order(masks, k):
+        phase.add((*(digits[j] for j in subset), *extra), Fraction(int(coeffs[mask]), den))
 
 
 def _subsets_in_order(masks: list[int], k: int) -> list[tuple[int, list[int]]]:
@@ -218,17 +232,19 @@ def _subsets_in_order(masks: list[int], k: int) -> list[tuple[int, list[int]]]:
     return pairs
 
 
-def _moebius(table: list[Fraction]) -> tuple[list[int], int]:
-    """The subset Moebius transform of ``table`` (length 2^k) as integers over one common
+def _moebius(table: list[Fraction]) -> tuple[Any, int]:
+    """The subset Moebius transform of ``table`` (length 2^k) as an integer array over one common
     denominator: entry ``S`` is ``den * Sum_{T <= S} (-1)^|S - T| table[T]``."""
-    fracs = [Fraction(t) for t in table]
-    den = lcm(*(f.denominator for f in fracs))
-    c = [f.numerator * (den // f.denominator) for f in fracs]
-    n, h = len(c), 1
+    n, h = len(table), 1
+    den = lcm(*{t.denominator for t in table})
+    top = max(abs(t.numerator) // t.denominator for t in table) + 1
+    small = top * den * n < 1 << 62
+    c = np.fromiter(
+        (t.numerator * (den // t.denominator) for t in table), np.int64 if small else object, n
+    )
     while h < n:
-        for base in range(0, n, h << 1):
-            lo, hi = base + h, base + (h << 1)
-            c[lo:hi] = [a - b for a, b in zip(c[lo:hi], c[base:lo], strict=True)]
+        view = c.reshape(-1, 2, h)
+        view[:, 1] -= view[:, 0]
         h <<= 1
     return c, den
 
@@ -251,10 +267,10 @@ def _phase_terms(phase: PhasePoly, digits: list[int], node_id: NodeId, node: Nod
     if vec.stored_rule is not None:
         _interpolate(phase, digits, _turns_table(node_id, node, 1 << k))
         return
-    entries = {v: p for v, p in vec.entries().items() if v and not p.is_zero}
-    if sum(1 << (k - v.bit_count()) for v in entries) >= 1 << k:
+    if sum(1 << (k - v.bit_count()) for v in vec._entries) >= 1 << k:
         _interpolate(phase, digits, _turns_table(node_id, node, 1 << k))
         return
+    entries = vec.entries()
     coeff: dict[tuple[int, ...], Fraction] = {}
     for v, p in sorted(entries.items()):
         t = p.to_sympy_turns()
@@ -636,8 +652,6 @@ def _newton(values: list[int], k: int, p: int) -> list[tuple[tuple[int, ...], in
     """The monomials over k digits, exponents below p, of the F_p polynomial with ``values``
     at 0 .. p^k-1, lowest digit first: the forward differences along each digit until all are
     zero, the binomials expanded in powers."""
-    import numpy as np
-
     table = np.array(values, dtype=np.int64).reshape((p,) * k)
     for axis in range(k):
         table = np.moveaxis(table, axis, 0)

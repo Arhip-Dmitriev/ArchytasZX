@@ -46,7 +46,7 @@ from __future__ import annotations
 import functools
 import itertools
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING, Union, cast
 
@@ -894,20 +894,27 @@ class PhaseVector:
         if self._digest is None:
             import hashlib
 
-            self._digest = hashlib.blake2b(repr(self).encode(), digest_size=16).hexdigest()
+            digest = hashlib.blake2b(digest_size=16)
+            for piece in self._pieces():
+                digest.update(piece.encode())
+            self._digest = digest.hexdigest()
         return self._digest
 
     def __repr__(self) -> str:
-        entries, rule_, weights_, weight_rule = self._public()
-        entries_repr = ", ".join(f"{i}: {p!r}" for i, p in sorted(entries.items()))
-        rule = "" if rule_ is None else f", rule={rule_!r}"
-        weights = ""
-        if weights_ or weight_rule is not None:
-            weights_repr = ", ".join(f"{i}: {w!r}" for i, w in sorted(weights_.items()))
-            weights = f", weights={{{weights_repr}}}"
+        return "".join(self._pieces())
+
+    def _pieces(self) -> Iterator[str]:
+        """The text of :meth:`__repr__` in order, one piece per entry."""
+        entries, rule, weights, weight_rule = self._public()
+        yield f"PhaseVector(dim={self._dim!r}, entries={{"
+        for n, i in enumerate(sorted(entries)):
+            yield f"{', ' if n else ''}{i}: {entries[i]!r}"
+        yield "}" if rule is None else f"}}, rule={rule!r}"
+        if weights or weight_rule is not None:
+            yield f", weights={{{', '.join(f'{i}: {w!r}' for i, w in sorted(weights.items()))}}}"
             if weight_rule is not None:
-                weights += f", weight_rule={weight_rule!r}"
-        return f"PhaseVector(dim={self._dim!r}, entries={{{entries_repr}}}{rule}{weights})"
+                yield f", weight_rule={weight_rule!r}"
+        yield ")"
 
     def __str__(self) -> str:
         entries, rule, weights_, weight_rule = self._public()

@@ -1548,7 +1548,13 @@ def _pair_seed(nets: Sequence[_Net]) -> int:
             return ""
         if hasattr(phase, "pair"):
             return str(sp.srepr(phase.pair.to_sympy_turns()))
-        parts = [f"{k}:{sp.srepr(v.to_sympy_turns())}" for k, v in sorted(phase._entries.items())]
+        read: dict[int, str] = {}
+        parts = []
+        for k in sorted(phase._entries):
+            v = phase._entries[k]
+            if id(v) not in read:
+                read[id(v)] = sp.srepr(v.to_sympy_turns())
+            parts.append(f"{k}:{read[id(v)]}")
         parts += [f"{k}*{sp.srepr(v.to_sympy())}" for k, v in sorted(phase._weights.items())]
         rule, weight = phase.stored_rule, phase._weight_rule
         parts.append("-" if rule is None else sp.srepr(rule.to_sympy_turns()))
