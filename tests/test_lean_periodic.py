@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -23,7 +24,8 @@ from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.lean_meet import export_meeting
 from archytaszx.semantics.lean_periodic import export_periodic
 
 S_CHAIN = """count n
@@ -57,6 +59,89 @@ scalar (1 + (-1)^n)/2"""
 """<0|0> times the parity of n."""
 
 
+def _walk(first: int, flip: str) -> str:
+    """The gates ``g{first}`` on of one step (R U) of the walk of (X + Z)/2 on two wires, wired in
+    a row but for its entries and ends."""
+    a = first
+    gates = f"g{a} = {_F}, g{a + 1} = {_NOT}, g{a + 2} = {_COPY}, g{a + 3} = {_SUM}, "
+    gates += f"g{a + 4} = {_NOT}, g{a + 5} = {_COPY}, g{a + 6} = {_MATCH}, g{a + 7} = {_F}, "
+    return gates + f"g{a + 8} = {_F}, g{a + 9} = Z(1 -> 1, literal 2) phase{{1: {flip}}}"
+
+
+def _wired(first: int) -> str:
+    a = first
+    rows = [(0, 0, 1, 0), (1, 0, 2, 0), (2, 1, 3, 1), (2, 0, 4, 0), (4, 0, 5, 0), (3, 0, 6, 0)]
+    rows += [(5, 1, 7, 0), (7, 0, 6, 1), (5, 0, 8, 0), (8, 0, 9, 0)]
+    return ", ".join(f"g{a + x}.out{i} -- g{a + y}.in{j}" for x, i, y, j in rows)
+
+
+def _join(first: int) -> str:
+    return f"g{first + 9}.out0 -- g{first + 10}.in0, g{first + 6}.out0 -- g{first + 13}.in0"
+
+
+_F, _NOT = "F(literal 2)", "X(1 -> 1, literal 2) phase{1: 1/2}"
+_COPY, _SUM, _MATCH = "Z(1 -> 2, literal 2)", "X(2 -> 1, literal 2)", "Z(2 -> 1, literal 2)"
+
+
+def _chebyshev(flip: str = "1/2") -> str:
+    """The Chebyshev block encoding: ``2 n + 1`` steps of the walk, the ancilla prepared and
+    selected at zero."""
+    return "\n".join(
+        [
+            "count n",
+            "a = X(0 -> 1, literal 2)",
+            f"repeat n as V: {_walk(0, flip)}, {_walk(10, flip)}",
+            _walk(20, flip).replace(", g", "\ng"),
+            "b = X(1 -> 0, literal 2)",
+            f"wire {', '.join(map(_wired, (0, 10, 20)))}, {_join(0)}, {_join(10)}",
+            "wire a.out0 -- g0.in0, g29.out0 -- b.in0",
+            "chain V: g19.out0 -> g0.in0, g16.out0 -> g3.in0",
+            "inputs g3.in0",
+            "outputs g26.out0",
+            "scalar 4^n",
+        ]
+    )
+
+
+def _cosine(eighths: int) -> str:
+    """The Hadamard gate times ``cos(2 pi (n/4 + eighths/8))``."""
+    turn = f"(n/4 + {eighths}/8)"
+    return (
+        "count n\nf = F(literal 2)\ninputs f.in0\noutputs f.out0\n"
+        f"scalar (exp(2*pi*I*{turn}) + exp(-2*pi*I*{turn}))/2"
+    )
+
+
+def _shifts(phase: str, scalar: str) -> tuple[str, str]:
+    """``<0| X^n |0>`` over three levels, and ``scalar`` times ``<0|0>``."""
+    ends = "count n\na = X(0 -> 1, literal 3)\nb = X(1 -> 0, literal 3)\n"
+    wires = "wire a.out0 -- x.in0, x.out0 -- b.in0\nchain V: x.out0 -> x.in0"
+    return (
+        f"{ends}repeat n as V: x = X(1 -> 1, literal 3) phase{{{phase}}}\n{wires}",
+        f"{ends}wire a.out0 -- b.in0\nscalar {scalar}",
+    )
+
+
+THIRDS = "(1 + exp(2*pi*I*n/3) + exp(4*pi*I*n/3))/3"
+
+PERIODIC = {
+    "s_chain": (S_CHAIN, PHASED),
+    "flips": (PARITY, FLIPS),
+    "chebyshev": (_chebyshev(), _cosine(1)),
+    "shifts": _shifts("1: 1/3, 2: 2/3", THIRDS),
+}
+"""Chains equal to a side without boxes only through a period above one."""
+
+ALTERED = {
+    "s_chain": (S_CHAIN, PHASED.replace("I^n", "(-I)^n")),
+    "flips": (PARITY.replace("1 + ", "1 - "), FLIPS),
+    "chebyshev": (_chebyshev(), _cosine(3)),
+    "chebyshev_walk": (_chebyshev("1/4"), _cosine(1)),
+    "shifts": _shifts("1: 1/3, 2: 1/3", THIRDS),
+    "shifts_scalar": _shifts("1: 1/3, 2: 2/3", "(1 + 2*exp(2*pi*I*n/3))/3"),
+}
+
+
 def _theorem(left: str, right: str) -> K.Theorem:
     decision = decide_equal(parse_dsl(left), parse_dsl(right), max_samples=0)
     proof = decision.induction_proof
@@ -87,6 +172,26 @@ def test_a_theorem_of_another_kind_is_refused() -> None:
         export_periodic(K.refl(wire))
 
 
+def _export(name: str) -> str:
+    return K.lean(_theorem(*PERIODIC[name]))
+
+
+@pytest.mark.parametrize("name", PERIODIC)
+def test_the_kernel_export_is_over_the_diagrams_without_axioms(name: str) -> None:
+    source = _export(name)
+    assert "\naxiom " not in source and "sorry" not in source
+    assert "period_diagrams" in source and K.diagram_level(source)
+    assert "(sA n) (LA.expandOpen cA n)" in source
+
+
+@pytest.mark.parametrize("name", ALTERED)
+def test_an_altered_pair_is_not_equal_and_not_exported(name: str) -> None:
+    left, right = map(parse_dsl, ALTERED[name])
+    assert decide_equal(left, right, max_samples=0).verdict is not EqualityVerdict.EQUAL
+    with pytest.raises(PathSumUnsupported):
+        export_meeting(left, right)
+
+
 def _mathlib() -> bool:
     return os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib"))
 
@@ -103,3 +208,31 @@ def test_lean_proves_the_flips_family(tmp_path: object) -> None:
     source = export_periodic(_theorem(FLIPS, PARITY), name="flips", checks=(2, 3))
     ok, output = L.check(source, f"{tmp_path}/flips.lean")
     assert ok, output
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize("name", PERIODIC)
+def test_lean_proves_the_kernel_export(name: str, tmp_path: object) -> None:
+    source = _export(name) + "\n#print axioms ArchytasZX.Export.main\n"
+    ok, output = L.check(source, f"{tmp_path}/{name}.lean")
+    assert ok and "sorry" not in output, output
+    assert "[propext, Classical.choice, Quot.sound]" in output
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_rejects_an_altered_kernel_export(tmp_path: object) -> None:
+    """The count of the chain, a phase of its box, the sign of the scalar."""
+    source = _export("shifts")
+    at = source.index("def LA : Diagram")
+    head, tail = source[:at], source[at:]
+    phase = re.search(r"⟨\d+, \.X, 0, ([1-9]), \[0\], \[0\]⟩", tail)
+    assert phase is not None
+    altered = [
+        tail.replace("LA.expandOpen cA n", "LA.expandOpen cA (n + 1)"),
+        tail.replace(phase[0], phase[0].replace(f", {phase[1]}, [", ", 0, [")),
+        tail.replace("def sG (n : ℕ) : ℂ := ", "def sG (n : ℕ) : ℂ := -"),
+    ]
+    for i, bad in enumerate(altered):
+        assert bad != tail
+        ok, _ = L.check(head + bad, f"{tmp_path}/altered{i}.lean")
+        assert not ok
