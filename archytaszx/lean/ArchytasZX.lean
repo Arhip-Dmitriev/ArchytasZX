@@ -212,3 +212,7 @@ import ArchytasZX.FamFlatEval
 import ArchytasZX.FamFlatSum
 import ArchytasZX.FamFlatNode
 import ArchytasZX.FamQft
+import ArchytasZX.FamOneBox
+import ArchytasZX.FamReg
+import ArchytasZX.FamWord
+import ArchytasZX.FamQftInv

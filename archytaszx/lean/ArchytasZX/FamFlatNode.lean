@@ -222,4 +222,11 @@ theorem digVal_lt' {d : ℕ} {x : ℕ → ℕ} : ∀ {n : ℕ}, (∀ j < n, x j 
 
 end FamDiagram
 
+/-- `DEqual` read from right to left. -/
+theorem DEqual.symm {E : Env} {s t : ℂ} {A B : Diagram} (h : DEqual E s A t B) : DEqual E t B s A := by
+  refine ⟨h.1.symm, fun σ hσ => (h.2 σ fun i hi => ?_).symm⟩
+  have hl : A.bnd.length = B.bnd.length := by simpa [Diagram.bdims] using congrArg List.length h.1
+  rw [h.1]
+  exact hσ i (hl ▸ hi)
+
 end ArchytasZX
