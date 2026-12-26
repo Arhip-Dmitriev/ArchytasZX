@@ -46,6 +46,36 @@ def test_long_literal_and_its_users() -> None:
     assert "\ntheorem t : H0 = H0 := rfl\n" in out
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        "def f : ℕ → ℕ\n  | 0 => H0.length\n  | _ => 0",
+        "def f (k : ℕ)\n    (j : ℕ) : ℕ :=\n  H0.length + k + j",
+        "def f : ℕ :=\n  H0.length",
+        "abbrev f : ℕ → ℕ\n  | _ => H0.length",
+        "instance f : Inhabited ℕ :=\n  ⟨H0.length⟩",
+        "instance : Inhabited ℕ := ⟨H0.length⟩",
+        "@[simp] def f : ℕ := H0.length",
+        "private def f : ℕ := H0.length",
+    ],
+)
+def test_every_form_of_user(block: str) -> None:
+    out = literal_defs(_export(f"def H0 : List ℕ := {LONG}", block))
+    at = max(block.find(word) for word in ("def ", "abbrev ", "instance "))
+    assert f"\n\n{block[:at]}noncomputable {block[at:]}\n\n" in out
+
+
+def test_attribute_line_and_by_cases_chain() -> None:
+    src = _export(
+        f"def H0 : List ℕ := {LONG}",
+        "def Pt : ℕ → ℕ\n  | k => H0.getD k 0",
+        "@[simp]\ndef g : ℕ := Pt 0",
+    )
+    out = literal_defs(src)
+    assert "\nnoncomputable def Pt : ℕ → ℕ\n" in out
+    assert "\n@[simp]\nnoncomputable def g : ℕ := Pt 0\n" in out
+
+
 def test_diagram_names_its_boxes() -> None:
     fields = f"nodes := [],\n    wires := [],\n    outs := {LONG},\n    ins := []"
     out = literal_defs(_export(f"def D0 : Diagram :=\n  {{ {fields} }}"))
@@ -84,6 +114,19 @@ def test_proofs_unfold_a_literal(tmp_path: object) -> None:
         "theorem e : H0.sum = 12 := by norm_num [H0]",
     )
     ok, output = L.check(source, f"{tmp_path}/literal.lean")
+    assert ok, output
+
+
+@needs_lean
+@pytest.mark.slow
+def test_definitions_by_cases_over_a_literal(tmp_path: object) -> None:
+    source = _export(
+        f"lit_def H0 : List ℕ := {LONG}",
+        "noncomputable def P0 : List (List ℕ) := [H0]",
+        "noncomputable def Pt : ℕ → ℕ\n  | k => (P0.getD 0 []).getD k 0",
+        "theorem t : Pt 3 = 3 := by decide +kernel",
+    )
+    ok, output = L.check(source, f"{tmp_path}/cases.lean")
     assert ok, output
 
 
