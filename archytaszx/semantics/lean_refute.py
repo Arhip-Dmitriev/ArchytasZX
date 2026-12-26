@@ -3013,7 +3013,7 @@ class _Refuter:
 
         state = [fac(f"{tag}a{i}", f, gen.get(i)) for i, f in enumerate(leaves)]
         if indexed:
-            self.res_idx(tag, steps, dim, full, state, scopes, fac, out, frozenset(gen))
+            self.res_idx(tag, steps, dim, full, state, scopes, fac, out, frozenset(gen), lits)
             return _share_rows(tag, out, shared, counts)
         first = state
         marks = [state]
@@ -3123,14 +3123,17 @@ class _Refuter:
         fac: Callable[..., str],
         out: list[str],
         gen: frozenset[int] = frozenset(),
+        lits: Mapping[str, str] | None = None,
     ) -> None:
         """The indexed chain of ``tag`` onto ``out``: factor `i` leaf `i` below the leaf
         count, else step `i - nL`'s new factor trimmed; `{tag}LC{j}`/`{tag}SC{j}` the leaves
         and steps (label, new factor, indices summed) in chunks of `IDX_CHUNK`, `{tag}G`
         their `gI`, each step's `elimR` a theorem `{tag}E{k}`, `{tag}A{j}` a chunk's checks (by
-        `elimR_renL` from the templates of `elim_templates` when it lists the chunk),
+        `elimR_renL` from the templates of `elim_templates` when it lists the chunk; a step
+        summing leaves of ``lits`` is checked on their literals `{tag}I{k}P`),
         `{tag}AA` all of them, `FN{tag}` the final factors and `{tag}LB` the step labels."""
         p, B = self.p, IDX_CHUNK
+        lits = lits or {}
         nl = len(leaves)
         iscope = {i: scopes[x] for i, x in enumerate(leaves)}
         live = list(range(nl))
@@ -3180,8 +3183,19 @@ class _Refuter:
         for k, (l, new, idx, ins_f) in enumerate(rows):
             if k // B in ren and k not in kept:
                 continue
-            out += self.elim_decls(
-                f"{tag}E{k}", l, f"({_ints_nat(idx)}.map {g})", new, scopes[new], dim, ins_f
+            fs = f"({_ints_nat(idx)}.map {g})"
+            lit = [leaves[i] for i in idx if i < nl and leaves[i] in lits]
+            if not lit:
+                out += self.elim_decls(f"{tag}E{k}", l, fs, new, scopes[new], dim, ins_f)
+                continue
+            facs = [lits[leaves[i]] if i < nl and leaves[i] in lits else f"{g} {i}" for i in idx]
+            out.append(f"{nd} {tag}I{k}P : List RFac := {lst(facs, 'List RFac')}")
+            out += self.elim_decls(f"{tag}E{k}P", l, f"{tag}I{k}P", new, scopes[new], dim, ins_f)
+            eqs = ", ".join(f"← {x}E" for x in dict.fromkeys(lit))
+            out.append(
+                f"theorem {tag}E{k} : elimR {p} {dim} {l} {fs} {new} = true := by\n"
+                f"  rw [show {fs} = {tag}I{k}P by\n    show _ = {lst(facs, 'List RFac')}\n"
+                f"    rw [{eqs}]; rfl]\n  exact {tag}E{k}P"
             )
         if temps:
             items = [f"({rows[k][0]}, {rows[k][1]}, {_ints_nat(rows[k][2])})" for k in temps]
