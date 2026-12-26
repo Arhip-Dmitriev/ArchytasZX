@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.family_moves import _solved, _value_of, _without
 from archytaszx.diagram.general import Family
-from archytaszx.diagram.generators import Z_SPIDER
+from archytaszx.diagram.generators import W_NODE, X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.diagram.links import Range, Wires
 from archytaszx.diagram.ranges import (
@@ -579,6 +579,11 @@ class RangeExport(FamWriter):
             ]
             lists = ["[" + ", ".join(_label(k, []) for k in own) + "]" for own in sides]
             proofs = [self.side(a, i, own) for own in sides]
+            if node.generator_type not in (Z_SPIDER, X_SPIDER):
+                fork = node.generator_type == W_NODE
+                rule, once = ("val_W", " (by decide)") if fork else ("val_M", "")
+                own = f"({proofs[0]})\n        ({proofs[1]})"
+                return f"intro τ\n      exact GFam.{rule} {own}{once} _"
             kind = "Z" if node.generator_type == Z_SPIDER else "X"
             once = " (by decide) (by decide)" if kind == "X" else ""
             table = f"{space}.E, {space}.Φ"

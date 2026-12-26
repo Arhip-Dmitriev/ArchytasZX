@@ -23,11 +23,13 @@ open Finset
 /-- Closes a guard by linear arithmetic. -/
 macro "gd" : tactic => `(tactic| first | trivial | omega | gwd | (simp <;> omega))
 
-/-- The kind of a node copy: a Z or X spider with its dimension and coefficients, or an entry `g`
-at the ports `ls`. -/
+/-- The kind of a node copy: a Z or X spider with its dimension and coefficients, an entry `g` of
+the sum of the outputs, the sum of the inputs and the number of outputs that are not 0, or an entry
+`g` at the ports `ls`. -/
 inductive NK
   | Z (d : ℕ) (c : ℕ → ℂ)
   | X (d : ℕ) (c : ℕ → ℂ)
+  | C (g : ℕ → ℕ → ℕ → ℂ)
   | L (ls : List Lab) (g : List ℕ → ℂ)
 
 /-- The entry of a node copy with output ports `O` and input ports `I`. -/
@@ -36,6 +38,7 @@ noncomputable def NK.val : NK → Set Lab → Set Lab → (Lab → ℕ) → ℂ
     classical exact ∑ k ∈ range d, if ∀ p, p ∈ O ∨ p ∈ I → ν p = k then c k else 0
   | .X d c, O, I, ν => ∑ k ∈ range d, c k * (∏ᶠ p ∈ O, fou d (ν p) k) *
       ∏ᶠ p ∈ I, (starRingEnd ℂ) (fou d (ν p) k)
+  | .C g, O, I, ν => g (∑ᶠ p ∈ O, ν p) (∑ᶠ p ∈ I, ν p) (∑ᶠ p ∈ O, if ν p = 0 then 0 else 1)
   | .L ls g, _, _, ν => g (ls.map ν)
 
 /-- The ports named in the kind. -/
@@ -64,6 +67,13 @@ theorem NK.val_congr {k : NK} {O I : Set Lab} {ν ν' : Lab → ℕ}
       fun p hp => by rw [h p (Or.inr (Or.inl hp))]
     change c j * _ * _ = c j * _ * _
     rw [finprod_mem_congr rfl e1, finprod_mem_congr rfl e2]
+  | C g =>
+    have e1 : ∀ p ∈ O, ν p = ν' p := fun p hp => h p (Or.inl hp)
+    have e2 : ∀ p ∈ I, ν p = ν' p := fun p hp => h p (Or.inr (Or.inl hp))
+    have e3 : ∀ p ∈ O, (if ν p = 0 then 0 else 1) = if ν' p = 0 then 0 else 1 :=
+      fun p hp => by rw [e1 p hp]
+    change g _ _ _ = g _ _ _
+    rw [finsum_mem_congr rfl e1, finsum_mem_congr rfl e2, finsum_mem_congr rfl e3]
   | L ls g =>
     exact congrArg g (List.map_congr_left fun p hp => h p (Or.inr (Or.inr hp)))
 
@@ -85,6 +95,9 @@ theorem NK.val_map (k : NK) {O I : Set Lab} {f : Lab → Lab} (hO : Set.InjOn f 
   | X d c =>
     refine Finset.sum_congr rfl fun j _ => ?_
     rw [finprod_mem_image hO, finprod_mem_image hI]
+  | C g =>
+    change g _ _ _ = g _ _ _
+    rw [finsum_mem_image hO, finsum_mem_image hI, finsum_mem_image hO]
   | L ls g => exact congrArg g (by simp [List.map_map, Function.comp_def])
 
 theorem lab_congr {i j : ℕ} {l m : List ℕ} {w v : List (List ℕ)} (h : i = j) (e : l = m)
@@ -93,11 +106,14 @@ theorem lab_congr {i j : ℕ} {l m : List ℕ} {w v : List (List ℕ)} (h : i = 
 
 /-- Two labels of the same family with equal indices. -/
 macro "glab" : tactic =>
-  `(tactic| (refine lab_congr (by gom) ?_ ?_ <;>
-    repeat (first
-      | rfl
-      | refine congrArg₂ List.cons (by gom) ?_
-      | refine congrArg₂ List.cons (by gwext) ?_)))
+  `(tactic| (refine lab_congr ?_ ?_ ?_ <;>
+    [gom;
+     ((repeat (first
+        | rfl
+        | (refine congrArg₂ List.cons ?_ ?_ <;> [gom; skip]))); done);
+     ((repeat (first
+        | rfl
+        | (refine congrArg₂ List.cons ?_ ?_ <;> [gwext; skip]))); done)]))
 
 theorem NK.kind_one (d : ℕ) : NK.Z d (fun _ => ex 0) = NK.Z d (fun _ => 1) := by
   simp [ex]
@@ -473,6 +489,75 @@ theorem val_X {d : ℕ} {c : ℕ → ℂ} {φ : ℕ → ℝ} {O I : Set Lab} {os
   rw [hc k (Finset.mem_range.1 hk), eO, eI, finprod_mem_coe_finset, finprod_mem_coe_finset,
     List.prod_toFinset _ no, List.prod_toFinset _ ni, List.map_map, List.map_map]
   rfl
+
+theorem sum_filter_ne (l : List ℕ) : (l.filter (· ≠ 0)).sum = l.sum := by
+  induction l with
+  | nil => rfl
+  | cons x l ih =>
+    by_cases h : x = 0
+    · subst h
+      simpa using ih
+    · rw [List.filter_cons_of_pos (by simpa using h), List.sum_cons, List.sum_cons, ih]
+
+theorem sum_ite_ne (l : List ℕ) :
+    (l.map fun x => if x = 0 then 0 else 1).sum = (l.filter (· ≠ 0)).length := by
+  induction l with
+  | nil => rfl
+  | cons x l ih =>
+    by_cases h : x = 0
+    · subst h
+      simpa using ih
+    · rw [List.filter_cons_of_pos (by simpa using h), List.map_cons, List.sum_cons, ih, if_neg h,
+        List.length_cons, Nat.add_comm]
+
+/-- The entry of a node by sums, with the output ports `os` and the input ports `is`. -/
+theorem val_C {g : ℕ → ℕ → ℕ → ℂ} {O I : Set Lab} {os is : List Lab}
+    (hO : ∀ p, p ∈ O ↔ p ∈ os) (hI : ∀ p, p ∈ I ↔ p ∈ is) (no : os.Nodup) (ni : is.Nodup)
+    (ν : Lab → ℕ) : (NK.C g).val O I ν =
+      g (os.map ν).sum (is.map ν).sum ((os.map ν).filter (· ≠ 0)).length := by
+  classical
+  have eO : O = (os.toFinset : Set Lab) := Set.ext fun p => by simp [hO]
+  have eI : I = (is.toFinset : Set Lab) := Set.ext fun p => by simp [hI]
+  change g _ _ _ = _
+  rw [eO, eI, finsum_mem_coe_finset, finsum_mem_coe_finset, finsum_mem_coe_finset,
+    List.sum_toFinset _ no, List.sum_toFinset _ ni, List.sum_toFinset _ no, ← sum_ite_ne,
+    List.map_map]
+  rfl
+
+/-- The entry of a W node by the sums of its legs and the number of outputs that are not 0. -/
+noncomputable def gW (d s i c : ℕ) : ℂ :=
+  if i = 0 then (if c = 0 then 1 else 0) else if i < d ∧ s = i ∧ c = 1 then 1 else 0
+
+theorem tW_eq (d : ℕ) (l : List ℕ) (i : ℕ) :
+    gW d l.sum i (l.filter (· ≠ 0)).length = tW d l i := by
+  unfold gW tW
+  have h0 : (l.filter (· ≠ 0)).length = 0 ↔ ∀ o ∈ l, o = 0 := by
+    rw [List.length_eq_zero_iff, List.filter_eq_nil_iff]
+    simp
+  have h1 : (l.sum = i ∧ (l.filter (· ≠ 0)).length = 1) ↔ l.filter (· ≠ 0) = [i] := by
+    rw [← sum_filter_ne]
+    constructor
+    · rintro ⟨h, e⟩
+      obtain ⟨a, ha⟩ := List.length_eq_one_iff.1 e
+      rw [ha] at h ⊢
+      simpa using h
+    · intro h
+      rw [h]
+      simp
+  simp only [h0, h1]
+
+theorem val_W {d : ℕ} {O I : Set Lab} {os : List Lab} {i : Lab} (hO : ∀ p, p ∈ O ↔ p ∈ os)
+    (hI : ∀ p, p ∈ I ↔ p ∈ [i]) (no : os.Nodup) (ν : Lab → ℕ) :
+    (NK.C (gW d)).val O I ν = tW d (os.map ν) (ν i) := by
+  rw [val_C hO hI no (List.nodup_singleton i), ← tW_eq]
+  simp
+
+/-- The entry of a node with one input port and one output port. -/
+theorem val_M {g : ℕ → ℕ → ℂ} {O I : Set Lab} {o i : Lab} (hO : ∀ p, p ∈ O ↔ p ∈ [o])
+    (hI : ∀ p, p ∈ I ↔ p ∈ [i]) (ν : Lab → ℕ) :
+    (NK.C fun a b _ => g a b).val O I ν = g (ν o) (ν i) := by
+  rw [val_C hO hI (List.nodup_singleton o) (List.nodup_singleton i)]
+  simp
 
 end GFam
 

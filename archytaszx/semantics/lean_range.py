@@ -26,7 +26,14 @@ from dataclasses import dataclass, field
 
 from archytaszx.diagram.family_moves import _draft
 from archytaszx.diagram.general import Family
-from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
+from archytaszx.diagram.generators import (
+    FOURIER_BOX,
+    TRIANGLE,
+    TRIANGLE_INVERSE,
+    W_NODE,
+    X_SPIDER,
+    Z_SPIDER,
+)
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.diagram.links import Range, Wires
 from archytaszx.diagram.ranges import (
@@ -172,6 +179,13 @@ def _through(i: int, n: int, lab: str) -> str:
 
 
 NOWHERE = "(0, [], [])"
+ENTRIES = {
+    W_NODE: "GFam.gW {}",
+    FOURIER_BOX: "fun a b _ => fou {} a b",
+    TRIANGLE: "fun a b _ => tT a b",
+    TRIANGLE_INVERSE: "fun a b _ => tTi a b",
+}
+"""The entry of a node by the sums of its legs, over its dimension."""
 NO_LEG = "absurd hp (List.not_mem_nil)"
 
 
@@ -337,7 +351,7 @@ class FamWriter:
         if any(x.words for x in xs):
             tail = (
                 "refine ⟨by simp, ⟨by simp <;> omega, ?_⟩, by simp <;> omega, ?_⟩ <;> "
-                "first | gwithin | (simp <;> omega)"
+                "first | (simp <;> omega) | gwithin"
             )
             return (
                 f"finite_labels {size} ({long} + {most}) {most} (by\n"
@@ -386,15 +400,17 @@ class FamWriter:
         """The ``NK`` of node ``i`` over its indices."""
         f, alt = fam.family, fam.nodes[i]
         node = f.nodes[i][1]
-        if node.generator_type not in (Z_SPIDER, X_SPIDER) or not (node.inputs or node.outputs):
+        legs = (*node.inputs, *node.outputs)
+        if node.generator_type not in (Z_SPIDER, X_SPIDER, *ENTRIES) or not legs:
             raise NetUnsupported(f"a general box around {node.generator_type.name}")
         if node.phase is not None and node.phase.is_weighted:
             raise NetUnsupported("a weighted spider in a general box")
-        dim = (*node.inputs, *node.outputs)[0].dim
         out = self.printer(fam, alt)
+        width = out.sym.render(legs[0].dim.to_sympy(), "ℕ", "ℕ")
+        if node.generator_type in ENTRIES:
+            return f"NK.C ({ENTRIES[node.generator_type].format(width)})"
         letter = "Z" if node.generator_type == Z_SPIDER else "X"
         body = "0" if node.phase is None or node.phase.is_zero else out.phase_body(node.phase)
-        width = out.sym.render(dim.to_sympy(), "ℕ", "ℕ")
         return f"NK.{letter} {width} (fun k => ex ({body}))"
 
     def printer(self, fam: _Fam, alt: _Alt | None = None) -> _Export:

@@ -111,6 +111,7 @@ theorem NK.map_two (f g : Lab → Lab) (k : NK) : (k.map g).map f = k.map fun p 
   cases k with
   | Z d c => rfl
   | X d c => rfl
+  | C g => rfl
   | L ls g' => simp [NK.map, List.map_map, Function.comp_def]
 
 namespace Remove

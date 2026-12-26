@@ -88,11 +88,25 @@ def _none(first: bool, mid: str) -> str:
     return f"  · exact fun {before} => h.elim\n"
 
 
-def _pairs(xs: Sequence[_Alt], ys: Sequence[_Alt], mid: str, last: str, close: str) -> str:
-    """One bullet for two labels: each pair of families closed by ``close``."""
+def _pairs(
+    xs: Sequence[_Alt],
+    ys: Sequence[_Alt],
+    mid: str,
+    last: str,
+    one: Callable[[int, int], str],
+) -> str:
+    """One bullet for two labels: a line ``one(i, j)`` per pair of families."""
     if not xs or not ys:
         return _none(not xs, mid)
-    return f"  · rintro _ {_cases(xs)}{mid} _ {_second(ys)}{last} <;>\n      {close}\n"
+    lines = "".join(f"    · {one(i, j)}\n" for i in range(len(xs)) for j in range(len(ys)))
+    return f"  · rintro _ {_cases(xs)}{mid} _ {_second(ys)}{last}\n{lines}"
+
+
+def _known(x: int | None, y: int | None) -> str | None:
+    """The proof when the images of two families are in the families ``x`` and ``y``."""
+    if x is None or y is None or x == y:
+        return None
+    return f"exact absurd (show ({x} : ℕ) = {y} from congrArg Prod.fst e) (by decide)"
 
 
 class _Side:
@@ -289,7 +303,9 @@ class _Side:
         def port_o(i: int) -> str:
             x, p = ports[i], small.refs[i]
             if r.slots.get(int(p.node_id)) == p:
-                return f"exact absurd rfl (hn {x.label} {hub_pick(int(p.node_id), x.binders)})"
+                hub = int(p.node_id)
+                there = _label(hub, x.binders)
+                return f"exact absurd (by {lab}) (hn {there} {hub_pick(hub, x.binders)})"
             to = self.terms(x, r.moved(p, small.family.ports[p].vars))
             return f"exact ⟨{pick(i, n_ports, to)}, by {lab}, by {lab}, rfl⟩"
 
@@ -480,8 +496,12 @@ class _Side:
                     if to != k:
                         continue
                     here = pick(n, len(slots), u)
-                    not_j = f"by rintro _ {_second(rest.slots)} hj e <;> "
-                    not_j += f"first | (refine absurd hj ?_; simp [{j}]; done) | ({close})"
+                    not_j = "fun _ h => h.elim"
+                    if rest.slots:
+                        not_j = (
+                            f"by rintro _ {_second(rest.slots)} hj e <;> "
+                            f"first | (refine absurd hj ?_; simp [{j}]; done) | ({close})"
+                        )
                     ways.append(
                         (
                             both(stay, inside),
@@ -545,20 +565,97 @@ class _Side:
                 return close
             return f"exact ⟨{is_join(z)}, by {close}⟩"
 
-        def shut(*open_: str) -> str:
-            """``close``, a slot that is joined refuted by the hypotheses ``open_``."""
-            out = []
-            for n, hyp in enumerate(open_):
-                for z in range(joined):
-                    x = slots[self.tags[z]]
-                    here = pick(z, len(rest.items), x.binders)
-                    text = f"{_label(z, x.binders)} {here}"
-                    if n:
-                        text = re.sub(r"\bv(\d+)", r"u\1", text)
-                    out.append(f"(exact absurd rfl ({hyp} {text} {is_join(z)}))")
-            first, last = close.rsplit(" | ", 1)
-            return " | ".join([first, *out, last])
+        def refuted(hyp: str, label: str, i: int, n: int, terms: Sequence[str], more: str) -> str:
+            """The label is one that ``hyp`` excludes."""
+            here = _pick(i, n, "⟨" + ", ".join([*terms, "?_", "?_"]) + "⟩")
+            return (
+                f"(refine absurd ?_ ({hyp} {label} {here}{more}) <;> "
+                f"first | rfl | glab | gd | (simp [{defs}] <;> omega))"
+            )
 
+        def by_port(hyp: str, i: int) -> list[str]:
+            node = int(small.refs[i].node_id)
+            if r.slots.get(node) != small.refs[i]:
+                return []
+            terms = ports[i].binders
+            at = self.hubs.index(node)
+            return [refuted(hyp, _label(node, terms), at, len(hubs), terms, "")]
+
+        def by_hub(hyp: str, key: tuple[str, Any], what: str, x: _Alt) -> list[str]:
+            if key[0] != what:
+                return []
+            back = self.terms(x, self.before(key[1], x.range.vars))
+            at = self.hubs.index(key[1])
+            return [refuted(hyp, _label(key[1], back), at, len(hubs), back, "")]
+
+        def by_rest_port(hyp: str, z: int) -> list[str]:
+            return by_hub(hyp, self.key_of[z], "join", rest.ports[z])
+
+        def by_rest_node(hyp: str, z: int) -> list[str]:
+            return by_hub(hyp, self.node_of[z], "hub", rest.nodes[z])
+
+        def by_slot(hyp: str, k: int) -> list[str]:
+            terms, n = slots[k].binders, len(rest.items)
+            return [
+                refuted(hyp, _label(z, terms), z, n, terms, f" {is_join(z)}")
+                for z in range(joined)
+                if self.tags[z] == k
+            ]
+
+        def neither(hyp: str, i: int) -> list[str]:
+            return []
+
+        def shut(
+            x: Callable[[int], int | None],
+            y: Callable[[int], int | None],
+            left: Callable[[str, int], list[str]] = neither,
+            right: Callable[[str, int], list[str]] = neither,
+        ) -> Callable[[int, int], str]:
+            """``close`` for two families with their images and what refutes each."""
+
+            def one(i: int, j: int) -> str:
+                known = _known(x(i), y(j))
+                if known is not None:
+                    return known
+                others = [re.sub(r"\bv(\d+)", r"u\1", t) for t in right("n2", j)]
+                return " | ".join(["first", *left("n1", i), *others, close[len("first | ") :]])
+
+            return one
+
+        def same(i: int) -> int | None:
+            return i
+
+        def of_hub(k: int) -> int | None:
+            return self.node_at["hub", self.hubs[k]]
+
+        def of_rest_port(z: int) -> int | None:
+            kind, what = self.key_of[z]
+            return 1000 + z if kind == "join" else self.index(what)
+
+        def of_rest_node(z: int) -> int | None:
+            return self.node_of[z][1]
+
+        def of_slot(k: int) -> int | None:
+            stay = self.kept.get(k, [])
+            return stay[0][0] if len(stay) == 1 else None
+
+        def of_rest_slot(z: int) -> int | None:
+            return self.tags[z]
+
+        def rest_slot(first: Callable[[int, int], str], both_: bool) -> Callable[[int, int], str]:
+            def line(i: int, j: int) -> str:
+                if both_ and tag[i]:
+                    return f"exact absurd {is_join(i)} n1"
+                return f"exact absurd {is_join(j)} n2" if tag[j] else first(i, j)
+
+            return line
+
+        rest_ports = shut(of_rest_port, of_rest_port, by_rest_port, by_rest_port)
+        all_ports = shut(same, of_rest_port, by_port, by_rest_port)
+        rest_nodes = shut(of_rest_node, of_rest_node, by_rest_node, by_rest_node)
+        all_nodes = shut(same, of_rest_node, neither, by_rest_node)
+        rest_slots = rest_slot(shut(of_rest_slot, of_rest_slot), True)
+        all_slots = rest_slot(shut(of_slot, of_rest_slot, by_slot), False)
         legs = "exact fun p hp => absurd hp (List.not_mem_nil)"
         body = (
             _rows(
@@ -572,7 +669,7 @@ class _Side:
                 " hj",
             )
             + hub_row(hubs_ok)
-            + _pairs(hubs, hubs, "", " e", close)
+            + _pairs(hubs, hubs, "", " e", shut(of_hub, of_hub))
             + hub_row(lambda i: "exact ⟨_, _, rfl, NK.kind_one _, rfl, rfl⟩")
             + hub_row(hub_join)
             + slot_hub(slots, "", free_o)
@@ -585,9 +682,9 @@ class _Side:
             + _rows("_", ports, port_o, " hn")
             + _rows("_", rest.ports, port_r, " hn")
             + _rows("_", self.ports, port_onto)
-            + _pairs(ports, ports, "", " e", close)
-            + _pairs(rest.ports, rest.ports, " n1", " n2 e", close)
-            + _pairs(ports, rest.ports, " n1", " n2 e", close)
+            + _pairs(ports, ports, "", " e", shut(same, same))
+            + _pairs(rest.ports, rest.ports, " n1", " n2 e", rest_ports)
+            + _pairs(ports, rest.ports, " n1", " n2 e", all_ports)
             + _rows("_", links, link_o)
             + _rows("_", rest.joins, link_r)
             + _rows("_", rest.slots, link_j, " hj")
@@ -595,15 +692,15 @@ class _Side:
             + _rows("_", slots, slot_o, " hn")
             + _rows("_", rest.slots, slot_r, " hj")
             + _rows("_", self.slots, slot_onto)
-            + _pairs(slots, slots, " n1", " n2 e", shut("n1", "n2"))
-            + _pairs(rest.slots, rest.slots, " n1", " n2 e", close)
-            + _pairs(slots, rest.slots, " n1", " n2 e", shut("n1"))
+            + _pairs(slots, slots, " n1", " n2 e", shut(of_slot, of_slot, by_slot, by_slot))
+            + _pairs(rest.slots, rest.slots, " n1", " n2 e", rest_slots)
+            + _pairs(slots, rest.slots, " n1", " n2 e", all_slots)
             + _rows("_", nodes, node_o)
             + _rows("_", rest.nodes, node_r, " hn")
             + _rows("_", self.nodes, node_onto)
-            + _pairs(nodes, nodes, "", " e", close)
-            + _pairs(rest.nodes, rest.nodes, " n1", " n2 e", close)
-            + _pairs(nodes, rest.nodes, "", " n2 e", close)
+            + _pairs(nodes, nodes, "", " e", shut(same, same))
+            + _pairs(rest.nodes, rest.nodes, " n1", " n2 e", rest_nodes)
+            + _pairs(nodes, rest.nodes, "", " n2 e", all_nodes)
         )
         out.decls.append(
             f"theorem {name} {out.binders(params, assumed)} :\n"

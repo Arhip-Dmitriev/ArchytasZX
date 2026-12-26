@@ -162,13 +162,20 @@ def test_proved_for_every_count_and_refuted_when_altered(name: str) -> None:
     assert (left + right).count(old) and altered.verdict is EqualityVerdict.UNEQUAL
 
 
-def test_a_box_without_a_lean_form_has_no_export() -> None:
-    text = "count n\nw = W(1 -> 2)\nrepeat {0}<n: w\n"
+@pytest.mark.parametrize(
+    ("line", "missing"),
+    [("w = W(1 -> 2)", None), ("w = W(1 -> 2)\nscalar 2", "a scalar on a diagram")],
+)
+def test_the_export_of_a_box_with_w_nodes(line: str, missing: str | None) -> None:
+    text = "count n\n" + line + "\nrepeat {0}<n: w\n"
     text += "inputs w.in0[{0}]\noutputs w.out0[{0}], w.out1[{0}]"
     found = decide_equal(parse_dsl(text.format("j")), parse_dsl(text.format("i")))
     assert found.verdict is EqualityVerdict.EQUAL and isinstance(found.proof, kernel.Theorem)
-    with pytest.raises(kernel.KernelError, match="no Lean export: a general box around W"):
-        kernel.lean(found.proof)
+    if missing is None:
+        assert "GFam.gW" in kernel.lean(found.proof)
+    else:
+        with pytest.raises(kernel.KernelError, match=f"no Lean export: {missing}"):
+            kernel.lean(found.proof)
 
 
 def steps(t: kernel.Theorem) -> Iterator[kernel.Theorem]:

@@ -57,6 +57,7 @@ theorem NK.map_back {f g : Lab → Lab} (h : ∀ p, g (f p) = p) (k : NK) : (k.m
   cases k with
   | Z d c => rfl
   | X d c => rfl
+  | C g => rfl
   | L ls g' => simp [NK.map, List.map_map, Function.comp_def, h]
 
 namespace GFam
