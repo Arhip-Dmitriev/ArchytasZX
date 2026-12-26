@@ -50,7 +50,7 @@ OUTSIDE_LIGHT: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Cyclo", ("om_sub", "I_sub", "ex_of")),
     ("GaussSign", ("gauss_rt",)),
     ("Collapse", ("equal_collapse",)),
-    ("IdxHubClose", ("hub_equal",)),
+    ("IdxHubClose", ("symR_by", "half_conj")),
 )
 """The modules ArchytasZX.Light leaves out that exports use, each with names that show its use."""
 
