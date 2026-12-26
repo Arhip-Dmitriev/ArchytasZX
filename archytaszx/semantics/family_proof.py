@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 from archytaszx.diagram.bangbox import BangBoxDomainError
 from archytaszx.diagram.family_fuse import Joint, fuse
-from archytaszx.diagram.family_glue import Branch, at_terms, glue
+from archytaszx.diagram.family_glue import Context, at_terms, glue
 from archytaszx.diagram.family_match import find_match, find_spiders
 from archytaszx.diagram.family_moves import (
     Embedding,
@@ -109,6 +109,7 @@ class _Search:
     stopped: str = ""
     notes: list[str] = field(default_factory=list)
     nested: int = NESTED
+    first: str | None = None
 
     def solve(self, a: Diagram, b: Diagram, depth: int = 0) -> kernel.Theorem | None:
         """A theorem ``a = b``, or None."""
@@ -285,6 +286,8 @@ class _Search:
         f = a.family
         assert f is not None and b.family is not None
         b = aligned(a, b)
+        if self.first is not None:
+            return None
         for count, step in itertools.product((n for n in f.counts if n in f.open), (1, 2)):
             found = self.induct(a, b, count, step, depth)
             if found is not None:
@@ -356,45 +359,44 @@ class _Search:
         f = a.family
         assert f is not None
         b = aligned(a, b)
-        most = self.nested
+        most, first = self.nested, self.first
         for self.nested in range(most):
-            for counts in _together([n for n in f.counts if n in f.open]):
+            for steps in _steps([n for n in f.counts if n in f.open]):
+                if first is not None and first not in steps:
+                    continue
+                self.first = None
                 for x, y in ((a, b), (b, a)):
-                    found = self.recurse(x, y, counts, depth)
+                    found = self.recurse(x, y, steps, depth)
                     if found is not None:
                         self.nested = most
                         return found if x is a else kernel.symm(found)
+                self.first = first
         self.nested = most
         return None
 
     def recurse(
-        self, a: Diagram, b: Diagram, counts: Sequence[str], depth: int
+        self, a: Diagram, b: Diagram, steps: Mapping[str, int], depth: int
     ) -> kernel.Theorem | None:
-        """:meth:`recursion` with ``counts`` one larger, the context from ``a``."""
-        f = a.family
-        assert f is not None
-        put: dict[str, Term] = {n: var(n) + 1 for n in counts}
-        for step in _outer_steps(a, put, f.assumed):
+        """:meth:`recursion` with the counts ``steps`` larger, the context from ``a``."""
+        for step in _outer_steps(a, steps):
             self.left -= 1
             if self.left < 0:
                 return None
-            branch = Branch(put, f.assumed, ({},), step.context)
             try:
-                one, two = kernel.branch_sides(a, b, branch)
+                one, two = kernel.step_sides(a, b, steps, step.context)
                 proof = _in_context(*one, step)
             except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
                 self.notes.append(str(exc))
                 continue
             rest = self.solve(*two, depth + 1)
             if rest is not None:
-                return self.based(a, b, counts, (branch, proof, rest), depth)
-        for inner in _pockets(a, put, f.assumed):
+                return self.based(a, b, steps, (step.context, proof, rest), depth)
+        for inner in _pockets(a, steps):
             self.left -= 1
             if self.left < 0:
                 return None
-            branch = Branch(put, f.assumed, ({},), inner.outer)
             try:
-                one, two = kernel.branch_sides(a, b, branch)
+                one, two = kernel.step_sides(a, b, steps, inner.outer)
                 x, y = kernel.wired(*two, (), range(len(blocks_of(a))))
                 rest = self.solve(x, y, depth + 1)
                 if rest is None:
@@ -407,23 +409,23 @@ class _Search:
             except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
                 self.notes.append(str(exc))
                 continue
-            return self.based(a, b, counts, (branch, proof, rest), depth)
+            return self.based(a, b, steps, (inner.outer, proof, rest), depth)
         return None
 
     def based(
         self,
         a: Diagram,
         b: Diagram,
-        counts: Sequence[str],
-        branch: tuple[Branch, kernel.Theorem, kernel.Theorem],
+        steps: Mapping[str, int],
+        found: tuple[Context, kernel.Theorem, kernel.Theorem],
         depth: int,
     ) -> kernel.Theorem | None:
-        """The recursion with this branch, once the values outside it are proved."""
+        """The recursion with this step, once the values outside it are proved."""
         f = a.family
         assert f is not None
-        before = subst_cond(f.assumed, {n: var(n) - 1 for n in counts})
+        before = subst_cond(f.assumed, {n: var(n) - by for n, by in steps.items()})
         outside = negated(before)
-        for count in counts:
+        for count in steps:
             if not f.may(outside, at_most(num(BASES), var(count))):
                 break
         else:
@@ -437,22 +439,24 @@ class _Search:
             if base is None:
                 return None
             bases.append((at, base))
-        return kernel.recursion(a, b, var(count), bases, [branch])
+        context, first, second = found
+        return kernel.recursion(a, b, steps, context, bases, first, second)
 
 
-def _together(counts: Sequence[str]) -> Iterator[tuple[str, ...]]:
-    """The counts that get larger in one step: each alone, then two."""
-    for size in (1, 2):
-        yield from itertools.combinations(counts, size)
+def _steps(counts: Sequence[str]) -> Iterator[dict[str, int]]:
+    """The counts that get larger in one step: one by 1, two by 1, one by 2."""
+    for size, by in ((1, 1), (2, 1), (1, 2)):
+        for some in itertools.combinations(counts, size):
+            yield dict.fromkeys(some, by)
 
 
-def _pockets(a: Diagram, put: Mapping[str, Term], when: Cond) -> Iterator[Pocket]:
-    """What ``a`` at the values ``put`` has inside ``a`` in the place of one node, when that is a
-    diagram without indices."""
+def _pockets(a: Diagram, steps: Mapping[str, int]) -> Iterator[Pocket]:
+    """What ``a`` with the counts ``steps`` larger has inside ``a`` in the place of one node,
+    when that is a diagram without indices."""
     f = a.family
     assert f is not None
-    big, small = _at_both(a, put, when)
-    for maps in shifts(f, 1):
+    big, small = _at_both(a, steps)
+    for maps in shifts(f, max(steps.values())):
         for seed in (i for i, home in enumerate(f.homes) if home is None):
             try:
                 found = pocket(big, small, maps, seed)
@@ -463,11 +467,12 @@ def _pockets(a: Diagram, put: Mapping[str, Term], when: Cond) -> Iterator[Pocket
                 yield found
 
 
-def _at_both(a: Diagram, put: Mapping[str, Term], when: Cond) -> tuple[Diagram, Diagram]:
-    """``a`` at the values ``put``, with an identity spider on every boundary item, and ``a``,
-    both where ``when`` holds."""
+def _at_both(a: Diagram, steps: Mapping[str, int]) -> tuple[Diagram, Diagram]:
+    """``a`` with the counts ``steps`` larger, an identity spider on every boundary item, and
+    ``a``, where the conditions hold at both."""
     assert a.family is not None
-    stated = conjuncts(both(subst_cond(a.family.assumed, put), when))
+    put: dict[str, Term] = {n: var(n) + by for n, by in steps.items()}
+    stated = conjuncts(both(subst_cond(a.family.assumed, put), a.family.assumed))
     big = at_terms(a, put, stated)
     return with_wires(big, range(len(blocks_of(big)))), at_terms(a, {}, stated)
 
@@ -476,20 +481,20 @@ def _with_pocket(a: Diagram, b: Diagram, inner: Pocket, small: kernel.Theorem) -
     """``a`` at the larger count is ``b``, ``a`` at the smaller one between identity spiders."""
     items = range(len(blocks_of(a)))
     x, y = kernel.wired(a, b, items, ())
-    sides = [glue(inner.context, [d]) for d in (small.lhs, small.rhs)]
+    sides = [glue(inner.context, d) for d in (small.lhs, small.rhs)]
     first = kernel.renamed_copies(x, sides[0], *inner.first)
     middle = kernel.within(small, inner.context, *sides)
     last = kernel.renamed_copies(sides[1], y, *inner.second)
     return kernel.wires(kernel.trans(kernel.trans(first, middle), last), a, b, items, ())
 
 
-def _outer_steps(a: Diagram, put: Mapping[str, Term], when: Cond) -> Iterator[Step]:
-    """What ``a`` at the values ``put`` has around ``a``, where ``when`` holds."""
+def _outer_steps(a: Diagram, steps: Mapping[str, int]) -> Iterator[Step]:
+    """What ``a`` with the counts ``steps`` larger has around ``a``."""
     f = a.family
     assert f is not None
-    big, small = _at_both(a, put, when)
+    big, small = _at_both(a, steps)
     spiders = ends_of(a)
-    for maps in shifts(f, 1):
+    for maps in shifts(f, max(steps.values())):
         for ends in dict.fromkeys((spiders, ())):
             try:
                 yield around(big, small, maps, ends)
@@ -862,6 +867,13 @@ def _slot(f: Family, node: int) -> PortRef | None:
     return None
 
 
+def count_proof(left: Diagram, right: Diagram, count: str) -> kernel.Theorem | None:
+    """A theorem ``left = right`` from smaller values of ``count``, and of one more count where
+    needed, with every rule of the kernel, or None."""
+    search = _Search(("match", "copies", "induction", "recursion"), first=count)
+    return search.solve(left, right)
+
+
 def general_proof(
     left: Diagram,
     right: Diagram,
@@ -896,4 +908,12 @@ def general_proof(
     return found
 
 
-__all__ = ["DEPTH", "GOALS", "MATCHING", "default_ways", "general_proof", "plain_proof"]
+__all__ = [
+    "DEPTH",
+    "GOALS",
+    "MATCHING",
+    "count_proof",
+    "default_ways",
+    "general_proof",
+    "plain_proof",
+]

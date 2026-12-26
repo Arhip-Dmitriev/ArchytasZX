@@ -92,7 +92,7 @@ from archytaszx.diagram import family_moves, family_parts
 from archytaszx.diagram.bangbox import BangBoxDomainError, free_mult_symbols, index_symbols
 from archytaszx.diagram.compare import isomorphic, isomorphism
 from archytaszx.diagram.family_fuse import Joint, fuse
-from archytaszx.diagram.family_glue import Branch, Context, at_terms, glue
+from archytaszx.diagram.family_glue import Context, at_terms, glue
 from archytaszx.diagram.family_match import Legs, Piece, check_match
 from archytaszx.diagram.general import Family, GeneralDiagram, general_issues
 from archytaszx.diagram.generators import MIXED_ONLY
@@ -100,24 +100,18 @@ from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId
 from archytaszx.diagram.links import LinkError, Range
 from archytaszx.diagram.ranges import (
     Cond,
-    Lin,
     RangeError,
     Term,
-    at_most,
-    below,
     both,
     conjuncts,
     equal,
     names_of,
     negated,
     num,
-    quotient,
-    satisfiable,
     show_cond,
     subst_cond,
     var,
 )
-from archytaszx.diagram.ranges import subst as term_at
 from archytaszx.diagram.validate import zero_copy_dimension
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
@@ -1086,104 +1080,80 @@ def within(t: Theorem, context: Context, a: Diagram, b: Diagram) -> Theorem:
     with _moving("within"):
         _valid(a, b)
         other = family_moves.aligned(t.lhs, t.rhs)
-        if not (_same(a, glue(context, [t.lhs])) and _same(b, glue(context, [other]))):
+        if not (_same(a, glue(context, t.lhs)) and _same(b, glue(context, other))):
             raise KernelError("within: the sides are not those of the premise in the context")
     return Theorem(_TOKEN, a, b, Inference("within", (t,), data={"context": context}))
 
 
-def branch_sides(a: Diagram, b: Diagram, branch: Branch) -> tuple[Pair, Pair]:
-    """``a`` at the values of ``branch`` against ``a`` at its points in the context, and ``b`` at
-    these points in the context against ``b`` at the values."""
+def _raised(f: Family, steps: Mapping[str, int]) -> dict[str, Term]:
+    """The counts ``steps`` names, each its step larger; KernelError on another name, or without
+    a step above 0."""
+    if not steps.keys() <= set(f.counts) or not steps or min(steps.values()) < 1:
+        raise KernelError("recursion: steps above 0 of counts are needed")
+    return {n: var(n) + by for n, by in steps.items()}
+
+
+def step_sides(
+    a: Diagram, b: Diagram, steps: Mapping[str, int], context: Context
+) -> tuple[Pair, Pair]:
+    """``a`` with the counts ``steps`` larger against ``a`` in the context, and ``b`` in the
+    context against ``b`` with the counts larger, where the conditions hold at both."""
     with _moving("recursion"):
         b = family_moves.aligned(a, b)
-        f = a.family
-        assert f is not None
-        if not names_of(branch.when) <= {*f.counts, *f.dims}:
-            raise KernelError("recursion: a condition that reads another name than a count")
-        when = conjuncts(both(subst_cond(f.assumed, branch.put), branch.when))
-        whole = [at_terms(d, branch.put, when) for d in (a, b)]
-        around = branch.context.around
-        if around.family is None:
-            raise KernelError("recursion: a context without general boxes")
+        f, around = a.family, context.around
+        if f is None or around.family is None:
+            raise KernelError("recursion: a side or a context without general boxes")
+        put = _raised(f, steps)
+        when = conjuncts(both(subst_cond(f.assumed, put), f.assumed))
         around = GeneralDiagram(replace(around.family, stated=when), around.scalar, {})
-        context = Context(around, branch.context.inner)
-        inside = [glue(context, [at_terms(d, p, when) for p in branch.points]) for d in (a, b)]
+        context = Context(around, context.inner)
+        whole = [at_terms(d, put, when) for d in (a, b)]
+        inside = [glue(context, at_terms(d, {}, when)) for d in (a, b)]
         return (
             (whole[0], family_moves.aligned(whole[0], inside[0])),
             (inside[1], family_moves.aligned(inside[1], whole[1])),
         )
 
 
-def _check_descent(f: Family, measure: Lin, branch: Branch) -> None:
-    """Every point of ``branch`` is allowed and has a smaller measure than its values."""
-    here = both(family_moves.plain_least(f), subst_cond(f.assumed, branch.put), branch.when)
-    for point in branch.points:
-        if not point.keys() | frozenset[str]().union(*map(names_of, point.values())) <= set(
-            f.counts
-        ):
-            raise KernelError("recursion: a point that reads another name than a count")
-        if satisfiable(here, negated(subst_cond(f.assumed, point))):
-            raise KernelError("recursion: a point outside the allowed values")
-        if satisfiable(here, at_most(term_at(measure, branch.put), term_at(measure, point))):
-            raise KernelError("recursion: the measure does not get smaller")
-
-
-def _met(f: Family, branch: Branch) -> Cond:
-    """The counts are values of ``branch``: each one is ``a * count + c``."""
-    parts, values = [], dict[str, Term]()
-    for name, term in branch.put.items():
-        slope = dict(term.coeffs).get(name, 0) if isinstance(term, Lin) else 0
-        if name not in f.counts or slope < 1 or not isinstance(term, Lin) or len(term.coeffs) > 1:
-            raise KernelError("recursion: a value that is not a * count + c")
-        over = var(name) - term.const
-        values[name] = quotient(over, slope, False)
-        parts += [equal(quotient(over, slope, True), num(0)), at_most(num(0), over)]
-    return both(*parts, subst_cond(branch.when, values))
-
-
 @_trace.traced("kernel.recursion")
 def recursion(
     a: Diagram,
     b: Diagram,
-    measure: Lin,
+    steps: Mapping[str, int],
+    context: Context,
     bases: Sequence[tuple[Mapping[str, int], Theorem]],
-    branches: Sequence[tuple[Branch, Theorem, Theorem]],
+    first: Theorem,
+    second: Theorem,
 ) -> Theorem:
-    """``a = b`` for all counts: ``bases`` prove it at numbers for some counts, each branch at
-    its values from its points with the :func:`branch_sides`. Every allowed value is a base or a
-    value of a branch, and ``measure``, never negative, is smaller at the points."""
+    """``a = b`` for all counts: ``bases`` prove it at numbers for some counts, ``first`` and
+    ``second`` the :func:`step_sides`. Every allowed value is a base, or allowed with the counts
+    ``steps`` smaller."""
     f = a.family
     if f is None or b.family is None:
         raise KernelError("recursion: a side without general boxes")
     with _moving("recursion"):
         _alike("recursion", a, b)
-        if not names_of(measure) <= set(f.counts):
-            raise KernelError("recursion: a measure that reads another name than a count")
-        if f.may(below(measure, num(0))):
-            raise KernelError("recursion: a negative measure")
-        met = [_met(f, branch) for branch, _, _ in branches]
-        for at, _ in bases:
-            if not at or not at.keys() <= set(f.counts):
-                raise KernelError("recursion: a base at a name that is no count")
-            met.append(both(*(equal(var(n), num(k)) for n, k in at.items())))
-        if f.may(*map(negated, met)):
-            raise KernelError("recursion: a value that is no base and in no branch")
-        for branch, _, _ in branches:
-            _check_descent(f, measure, branch)
+        _raised(f, steps)
+        before = subst_cond(f.assumed, {n: var(n) - by for n, by in steps.items()})
+        met = [before]
         for at, t in bases:
             _of_moves(t, "recursion")
+            if not at or not at.keys() <= set(f.counts):
+                raise KernelError("recursion: a base at a name that is no count")
             if not (_same(t.lhs, a.substitute(at)) and _same(t.rhs, b.substitute(at))):
                 raise KernelError("recursion: a base is another equation")
-    for branch, first, second in branches:
-        one, two = branch_sides(a, b, branch)
-        _expects("recursion", first, *one)
-        _expects("recursion", second, *two)
+            met.append(both(*(equal(var(n), num(k)) for n, k in at.items())))
+        if f.may(*map(negated, met)):
+            raise KernelError("recursion: a value that is no base and has no smaller one")
+    one, two = step_sides(a, b, steps, context)
+    _expects("recursion", first, *one)
+    _expects("recursion", second, *two)
     data: dict[str, object] = {
-        "measure": measure,
+        "steps": dict(steps),
+        "context": context,
         "bases": tuple(dict(at) for at, _ in bases),
-        "branches": tuple(branch for branch, _, _ in branches),
     }
-    premises = (*(t for _, t in bases), *(t for _, x, y in branches for t in (x, y)))
+    premises = (*(t for _, t in bases), first, second)
     return Theorem(_TOKEN, a, b, Inference("recursion", premises, data=data))
 
 

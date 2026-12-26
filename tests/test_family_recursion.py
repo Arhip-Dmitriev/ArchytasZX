@@ -15,16 +15,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from archytaszx.diagram.family_glue import Branch, Context, at_terms, glue
+from archytaszx.diagram.family_glue import Context, at_terms, glue
 from archytaszx.diagram.family_moves import MoveError
 from archytaszx.diagram.graph import Diagram
-from archytaszx.diagram.ranges import TRUE, Lin, RangeError, at_most, num, var
+from archytaszx.diagram.ranges import Lin, num, var
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.family_proof import general_proof
@@ -79,10 +79,28 @@ inputs s.in0
 outputs t.out0"""
 WIRE = "s = Z(1 -> 1)\ninputs s.in0\noutputs s.out0"
 
+MORE = UNDONE.replace("count n", "count m, n >= m", 1).replace("repeat j<n as W", "repeat j<m as W")
+MORE = MORE.replace("-> x.in0[j+1] when j+1<n", "-> x.in0[j+1] when j+1<m")
+MORE = MORE.replace("q.out0 -> x.in0[0] when n>=1", "q.out0 -> x.in0[0] when m>=1")
+MORE = MORE.replace("y.out0[n-1] -> t.in0 when n>=1", "y.out0[m-1] -> t.in0 when m>=1")
+MORE = MORE.replace("q.out0 -> t.in0 when n=0", "q.out0 -> t.in0 when m=0")
+LESS = """count m, n >= m
+s = Z(1 -> 1); t = Z(1 -> 1)
+v = Z(1 -> 1) phase{k: a*k/d}; w = X(1 -> 1) phase{k: b*k/d}
+repeat j<n-m as V: v,w
+link v.out0[j] -> w.in0[j]
+link w.out0[j] -> v.in0[j+1] when j+1<n-m
+link s.out0 -> v.in0[0] when n-m>=1
+link w.out0[n-m-1] -> t.in0 when n-m>=1
+link s.out0 -> t.in0 when n-m=0
+inputs s.in0
+outputs t.out0"""
+
 EQUATIONS = {
     "a tree of spiders": (TREE, SPIDER, "(n-1)", "n"),
     "a tree over words": (LEVELS, LEAVES, "v = Z(1 -> 1)", "v = Z(1 -> 1) phase{k: k/d}"),
     "gates and their inverses": (UNDONE, WIRE, "-a*k", "-2*a*k"),
+    "fewer gates": (MORE, LESS, "-a*k", "-2*a*k"),
 }
 
 
@@ -105,12 +123,12 @@ def _step() -> tuple[Diagram, Diagram, dict[str, Any]]:
     assert proof is not None
     data, premises = proof.inference.data, proof.inference.premises
     assert data is not None
-    branches: Any = data["branches"]
-    (branch,) = branches
     parts: dict[str, Any] = {
-        "measure": data["measure"],
+        "steps": data["steps"],
+        "context": data["context"],
         "bases": [({"n": 2}, premises[0])],
-        "branches": [(branch, premises[1], premises[2])],
+        "first": premises[1],
+        "second": premises[2],
     }
     kernel.recursion(proof.lhs, proof.rhs, **parts)
     return proof.lhs, proof.rhs, parts
@@ -119,67 +137,52 @@ def _step() -> tuple[Diagram, Diagram, dict[str, Any]]:
 def test_the_kernel_refuses_an_altered_recursion() -> None:
     a, b, parts = _step()
     ((_, base),) = parts["bases"]
-    ((branch, first, second),) = parts["branches"]
-    assert isinstance(branch, Branch)
-    n = var("n")
+    context: Context = parts["context"]
 
     def refused(match: str, a: Diagram = a, b: Diagram = b, **new: object) -> None:
         with pytest.raises(kernel.KernelError, match=match):
             kernel.recursion(a, b, **{**parts, **new})
 
-    def changed(**new: object) -> Sequence[object]:
-        return [(replace(branch, **new), first, second)]  # type: ignore[arg-type]
-
     refused("no base", bases=[])
-    refused("no base", bases=[({"n": 3}, base)])
+    refused("another equation", bases=[({"n": 3}, base)])
     refused("another equation", bases=[({"n": 3}, base), ({"n": 2}, base)])
-    refused("no base", branches=changed(put={"n": n * 2}))
-    refused("no base", branches=changed(when=at_most(num(3), n)))
-    refused("get smaller", branches=changed(points=({"n": n + 1},)))
-    refused("get smaller", measure=num(1))
-    refused("negative", measure=n * -1)
-    refused("outside", branches=changed(points=({"n": num(0)},)))
-    refused("outside", branches=changed(when=TRUE))
-    refused("", branches=changed(points=({"n": num(2)},)))
-    refused("not a", branches=changed(put={"n": num(3)}))
-    refused("other diagrams", branches=[(branch, second, first)])
-    refused("other diagrams", branches=[(branch, first, first)])
-    wrong = parse_dsl(SPIDER.replace("(n-1)", "(2*n-3)"))
-    refused("other diagrams", b=wrong)
-    context = branch.context
+    refused("no count", bases=[({"d": 2}, base)])
+    refused("no base", steps={"n": 2})
+    for steps in ({}, {"n": 0}, {"n": -1}, {"d": 1}, {"n": 1, "m": 1}):
+        refused("steps above 0", steps=steps)
+    refused("other diagrams", first=parts["second"], second=parts["first"])
+    refused("other diagrams", second=parts["first"])
+    refused("other diagrams", b=parse_dsl(SPIDER.replace("(n-1)", "(n-1)*(n-1)")))
     for inner in (context.inner[1:], (*context.inner[1:], context.inner[0]), context.inner * 2):
-        refused("", branches=changed(context=Context(context.around, inner)))
+        refused("", context=Context(context.around, inner))
 
 
 def test_every_slot_is_joined_once_inside_its_item() -> None:
     a, _, parts = _step()
-    ((branch, first, _),) = parts["branches"]
-    context: Context = branch.context
-    small = at_terms(a, {}, first.lhs.family.stated)
-    glue(context, [small])
+    context: Context = parts["context"]
+    small = at_terms(a, {}, parts["first"].lhs.family.stated)
+    glue(context, small)
     slot = context.inner[-1]
     for new in (
-        replace(slot, part=1),
         replace(slot, item=0),
         replace(slot, item=9),
         replace(slot, terms=tuple(t + 1 for t in slot.terms if isinstance(t, Lin))),
         replace(slot, terms=(var("z"),)),
+        replace(slot, terms=()),
     ):
-        with pytest.raises((MoveError, RangeError)):
-            glue(Context(context.around, (*context.inner[:-1], new)), [small])
+        with pytest.raises(MoveError):
+            glue(Context(context.around, (*context.inner[:-1], new)), small)
 
 
 def test_a_premise_put_into_a_context() -> None:
     a, b, parts = _step()
-    ((branch, first, _),) = parts["branches"]
-    context: Context = branch.context
-    stated = first.lhs.family.stated
+    context: Context = parts["context"]
+    stated = parts["first"].lhs.family.stated
     small, other = (at_terms(d, {}, stated) for d in (a, b))
-    same = kernel.refl(small)
-    whole = glue(context, [small])
-    assert kernel.within(same, context, whole, whole).lhs is whole
+    whole = glue(context, small)
+    assert kernel.within(kernel.refl(small), context, whole, whole).lhs is whole
     with pytest.raises(kernel.KernelError):
-        kernel.within(same, context, whole, glue(context, [other]))
+        kernel.within(kernel.refl(small), context, whole, glue(context, other))
     values: Mapping[str, Lin] = {"d": num(2)}
     with pytest.raises(MoveError):
         at_terms(a, values, stated)

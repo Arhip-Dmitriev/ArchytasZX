@@ -14,7 +14,7 @@
 """Diagrams with general boxes put into a context, and at other values of their counts.
 
 A :class:`Context` is a diagram whose last boundary items are inner: each joins its slots to
-boundary slots of one of the diagrams put in, named by the item and the index terms there.
+boundary slots of the diagram put in, named by the item and the index terms there.
 :func:`glue` builds the whole as one family.
 """
 
@@ -57,9 +57,8 @@ from archytaszx.diagram.ranges import (
 
 @dataclass(frozen=True)
 class Slots:
-    """The boundary slots ``terms`` of item ``item`` of the diagram put in at place ``part``."""
+    """The boundary slots ``terms`` of item ``item`` of the diagram put in."""
 
-    part: int
     item: int
     terms: tuple[Term, ...] = ()
 
@@ -72,44 +71,38 @@ class Context:
     inner: tuple[Slots, ...]
 
 
-def glue(context: Context, parts: Sequence[Diagram]) -> GeneralDiagram:
-    """``context`` with ``parts`` in it; MoveError unless every boundary slot of every part is
+def glue(context: Context, inside: Diagram) -> GeneralDiagram:
+    """``context`` with ``inside`` in it; MoveError unless every boundary slot of ``inside`` is
     joined exactly once."""
-    k = _draft(context.around)
-    if any(d.parameters or d.divisors for d in (context.around, *parts)):
+    k, d = _draft(context.around), _draft(inside)
+    if any(x.parameters or x.divisors for x in (context.around, inside)):
         raise MoveError("a parameter with a value, or a divisor")
     items = [i for i, w in enumerate(k.wires) if w.kind != "link"]
     if len(context.inner) > len(items):
         raise MoveError("more inner items than boundary items")
     inner = items[len(items) - len(context.inner) :]
-    drafts = [_draft(d) for d in parts]
+    if (d.counts, d.dims) != (k.counts, k.dims) or satisfiable(k.assumed, negated(d.assumed)):
+        raise MoveError("the inside has other counts, or conditions the context lacks")
     readings = dict(k.readings)
-    slots: list[list[Wires[Key]]] = []
-    pieces, boxes = list(k.pieces), list(k.boxes)
-    links: list[Wires[Key]] = []
-    scalar = k.scalar
-    for n, d in enumerate(drafts):
-        if (d.counts, d.dims) != (k.counts, k.dims) or satisfiable(k.assumed, negated(d.assumed)):
-            raise MoveError("a part with other counts, or with conditions the context lacks")
-        for name, reading in d.readings:
-            if readings.setdefault(name, reading) != reading:
-                raise MoveError(f"two meanings of {name}")
-        wires = [_keyed(w, n) for w in d.wires]
-        slots.append([w for w in wires if w.kind != "link"])
-        links += [w for w in wires if w.kind == "link"]
-        pieces += [_shifted(p, n, len(boxes)) for p in d.pieces]
-        up = len(boxes)
-        boxes += [replace(b, parent=None if b.parent is None else b.parent + up) for b in d.boxes]
-        scalar = scalar * d.scalar
+    for name, reading in d.readings:
+        if readings.setdefault(name, reading) != reading:
+            raise MoveError(f"two meanings of {name}")
+    wires = [_keyed(w) for w in d.wires]
+    slots = [w for w in wires if w.kind != "link"]
+    links = [w for w in wires if w.kind == "link"]
+    up = len(k.boxes)
+    boxes = [replace(b, parent=None if b.parent is None else b.parent + up) for b in d.boxes]
     for i, to in zip(inner, context.inner, strict=True):
         w = k.wires[i]
-        if not (0 <= to.part < len(parts) and 0 <= to.item < len(slots[to.part])):
+        if not 0 <= to.item < len(slots):
             raise MoveError("no boundary item at this position")
-        x = slots[to.part][to.item]
+        x = slots[to.item]
         known = {*k.counts, *k.dims, *w.range.names}
         if not frozenset[str]().union(*map(names_of, to.terms)) <= known:
             raise MoveError(f"{w.text}: a name that is no index of it")
-        if satisfiable(k.assumed, _own(w.range), negated(x.range.at(to.terms))):
+        if len(to.terms) != len(x.range.vars) or satisfiable(
+            k.assumed, _own(w.range), negated(x.range.at(to.terms))
+        ):
             raise MoveError(f"{w.text}: a slot outside the range of {x.text!r}")
         if w.kind == x.kind:
             raise MoveError(f"{w.text}: two ends on one side")
@@ -117,27 +110,28 @@ def glue(context: Context, parts: Sequence[Diagram]) -> GeneralDiagram:
         key, terms = x.ends[0]
         end = key, tuple(subst_term(t, values) for t in terms)
         links.append(Wires("link", w.range, (w.ends[0], end), f"slot {w.text}"))
-    names = {n for n, _ in readings.items()} | set(k.counts) | set(k.dims)
-    if names & {n for b in boxes for n in b.range.names}:
+    k.pieces += [_shifted(p, up) for p in d.pieces]
+    k.boxes += boxes
+    if {*readings, *k.counts, *k.dims} & {n for b in k.boxes for n in b.range.names}:
         raise MoveError("an index with the name of a reading or a count")
     k.wires = [w for i, w in enumerate(k.wires) if i not in inner] + links
-    k.pieces, k.boxes, k.scalar = pieces, boxes, scalar
+    k.scalar = k.scalar * d.scalar
     k.readings = tuple(readings.items())
     return k.finish()
 
 
-_Keys: TypeAlias = tuple[str, int, Key]
+_Inside: TypeAlias = tuple[str, Key]
 
 
-def _keyed(w: Wires[Key], n: int) -> Wires[Key]:
-    ends: tuple[tuple[_Keys, tuple[Term, ...]], ...] = tuple((("part", n, k), t) for k, t in w.ends)
+def _keyed(w: Wires[Key]) -> Wires[Key]:
+    ends: tuple[tuple[_Inside, tuple[Term, ...]], ...] = tuple((("in", k), t) for k, t in w.ends)
     return Wires(w.kind, w.range, ends, w.text)
 
 
-def _shifted(piece: _Piece, n: int, up: int) -> _Piece:
-    """``piece`` of part ``n``, its boxes ``up`` places later."""
+def _shifted(piece: _Piece, up: int) -> _Piece:
+    """``piece`` of the inside, its boxes ``up`` places later."""
     ports = [
-        replace(p, key=("part", n, p.key), box=None if p.box is None else p.box + up)
+        replace(p, key=("in", p.key), box=None if p.box is None else p.box + up)
         for p in piece.ports
     ]
     return replace(piece, home=None if piece.home is None else piece.home + up, ports=ports)
@@ -197,15 +191,4 @@ def at_terms(diagram: Diagram, values: Values, stated: Sequence[Cond]) -> Genera
     return out
 
 
-@dataclass(frozen=True)
-class Branch:
-    """The values ``put`` of the counts under the conditions ``when``, proved from the values
-    ``points``, terms over the same counts, each put into ``context`` at its place."""
-
-    put: Values
-    when: Cond
-    points: tuple[Values, ...]
-    context: Context
-
-
-__all__ = ["Branch", "Context", "Slots", "at_terms", "glue"]
+__all__ = ["Context", "Slots", "at_terms", "glue"]

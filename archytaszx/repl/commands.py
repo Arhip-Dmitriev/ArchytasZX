@@ -1767,6 +1767,60 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
     return _as_written(session, pair, restriction, general, at, supplied)
 
 
+def _induct_general(
+    session: Session,
+    left: Diagram,
+    right: Diagram,
+    index: str | None,
+    supplied: Mapping[str, CheckAssignmentValue],
+    restriction: Restriction | None,
+) -> Outcome:
+    """The induction on the count ``index`` for general boxes: from smaller values of it, and of
+    one more count where needed; what is not proved goes to decide."""
+    from archytaszx.semantics.family_proof import count_proof
+
+    if restriction is not None:
+        raise CommandDomainError(
+            "induct with general boxes takes no for clause; the count statement states conditions"
+        )
+    if not (is_pure(left) and is_pure(right)):
+        raise CommandDomainError("induct with general boxes takes no discard")
+    _check_supplied(supplied, (left, right))
+    given = left, right
+    if supplied:
+        left, right = left.substitute(supplied), right.substitute(supplied)
+    families = [d.family for d in (left, right) if d.family is not None]
+    counts = sorted({n for f in families for n in f.counts if n in f.open})
+    if not counts:
+        raise CommandDomainError("no count of a general box is left without a value")
+    if index is not None and index not in counts:
+        raise CommandDomainError(f"{index} is no count of a general box ({', '.join(counts)})")
+    chosen = index if index is not None else counts[0]
+    proof = count_proof(left, right, chosen)
+    if proof is None:
+        text = f"induct: no induction over {chosen} found; decide:"
+        settled = _decide(session, left, right, None, False, None, "induct")
+        return replace(settled, blocks=(Text(text), *settled.blocks))
+    decision = Decision(
+        EqualityVerdict.EQUAL,
+        DecisionMethod.INDUCTION,
+        f"the general boxes agree for every allowed {', '.join(proof.variables)}",
+        proof=proof,
+    )
+    session.hold(proof, given if not supplied else (left, right))
+    session.no_proof = None
+    session.certificate, session.certificate_witness = None, None
+    session.channels = False
+    blocks: list[Block] = [
+        Text(f"induct: proved over {chosen}: {decision.reason}"),
+        *_dirac_outcome(left, right, "="),
+        Text(
+            f"{_count(proof.size(), 'kernel inference')}; certificate emits it{_lean_note(session)}"
+        ),
+    ]
+    return _ok("induct", blocks, _Pair("induct", left, right, decision))
+
+
 def _induct(
     session: Session,
     left: Diagram,
@@ -1779,7 +1833,8 @@ def _induct(
 ) -> Outcome:
     """The induction on ``index`` for ``left = right``, the symbols ``supplied`` held at their
     values."""
-    _no_general("induct", left, right)
+    if left.family is not None or right.family is not None:
+        return _induct_general(session, left, right, index, supplied, restriction)
     given = left, right
     mixed = not (is_pure(left) and is_pure(right))
     if mixed:

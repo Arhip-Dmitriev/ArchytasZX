@@ -683,7 +683,6 @@ REFUSED = [
     "certificate",
     "certificate kernel",
     "certificate lean",
-    "induct on n against @closed",
 ]
 
 
@@ -704,6 +703,30 @@ def test_certificate_of_an_unknown_decision_is_refused() -> None:
     for line in ("certificate", "certificate kernel", "certificate lean"):
         said = _said(session, line)
         assert said.startswith("error") and "general boxes" in said
+
+
+def test_induct_over_a_count_of_general_boxes() -> None:
+    session = Session()
+    phase, turned = "phase{k: a*k/d}", "phase{k: -a*k/d}"
+    _said(session, f"define @closed = {CLOSED}")
+    _said(session, "load " + CHAIN.replace("\n", "; "))
+    assert "z is no count of a general box (n)" in _said(session, "induct on z against @closed")
+    assert "takes no for clause" in _said(session, "induct on n against @closed for n = 2")
+    assert _said(session, "induct on n against @closed").startswith("induct: proved over n")
+    pair = "count n; s = Z(1 -> 1); t = Z(1 -> 1); q = Z(1 -> 1); v = Z(1 -> 1) " + phase
+    pair += "; w = Z(1 -> 1) " + turned + "; repeat j<n as V: v; repeat j<n as W: w"
+    for x, ends in (("v", ("s", "q")), ("w", ("q", "t"))):
+        pair += f"; link {x}.out0[j] -> {x}.in0[j+1] when j+1<n"
+        pair += f"; link {ends[0]}.out0 -> {x}.in0[0] when n>=1"
+        pair += f"; link {x}.out0[n-1] -> {ends[1]}.in0 when n>=1"
+        pair += f"; link {ends[0]}.out0 -> {ends[1]}.in0 when n=0"
+    pair += "; inputs s.in0; outputs t.out0"
+    wire = "s = Z(1 -> 1); inputs s.in0; outputs s.out0"
+    _said(session, "load " + pair)
+    assert _said(session, f"induct on n against {wire}").startswith("induct: proved over n")
+    assert "no Lean export" in _said(session, "certificate lean")
+    _said(session, "load " + pair.replace("-a*k", "-2*a*k"))
+    assert "unequal" in _said(session, f"induct on n against {wire}")
 
 
 def test_commands_at_a_written_and_at_a_given_count() -> None:

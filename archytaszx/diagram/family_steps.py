@@ -168,7 +168,7 @@ class _Around:
         for k, w in enumerate(self.items):
             if w.ends[0][0] == port:
                 cond, found = member(w, 0, at)
-                yield cond, Slots(0, k, tuple(subst_term(v, found) for v in w.range.vars))
+                yield cond, Slots(k, tuple(subst_term(v, found) for v in w.range.vars))
         for w in self.g.wires:
             if w.kind != "link":
                 continue
@@ -178,7 +178,7 @@ class _Around:
                     k = next(
                         k for k, x in enumerate(self.items) if int(x.ends[0][0].node_id) == far
                     )
-                    yield member(w, e, at)[0], Slots(0, k)
+                    yield member(w, e, at)[0], Slots(k)
 
     def run(self) -> Step:
         """The context and the match."""
@@ -381,7 +381,7 @@ class _Pocket(_Around):
             raise MoveError("the scalar changes with the count")
         inside, outside = self.drawn(True), self.drawn(False)
         crossing = list(self.crossing())
-        inner = tuple(Slots(0, m, rng.vars) for m, (_, _, rng) in enumerate(crossing))
+        inner = tuple(Slots(m, rng.vars) for m, (_, _, rng) in enumerate(crossing))
         seed = f.nodes[self.seed]
         ends = [self.seat(*w.ends[1 - e], rng) for w, e, rng in crossing]
         items = [
@@ -440,7 +440,7 @@ def _spiders(d: GeneralDiagram, own: int) -> Context:
             inner.append(Wires(_side(port), w.range, ((port, terms),), w.text))
     draft.wires = [*outer, *inner]
     draft.scalar = Scalar.one()
-    slots = tuple(Slots(0, k, w.range.vars) for k, w in enumerate(inner))
+    slots = tuple(Slots(k, w.range.vars) for k, w in enumerate(inner))
     return Context(draft.finish(False), slots)
 
 
