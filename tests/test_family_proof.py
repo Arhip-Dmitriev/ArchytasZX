@@ -663,10 +663,10 @@ def test_decide_names_the_lean_export_where_there_is_one(dim: str, said: str) ->
 
 _COPIES = """count n
 w = W(1 -> 2)
-scalar 2
-repeat {0}<n: w
+repeat {0}<n as V: w
 inputs w.in0[{0}]
-outputs w.out0[{0}], w.out1[{0}]"""
+outputs w.out0[{0}], w.out1[{0}]
+copy scalar V: 2"""
 
 
 @pytest.mark.parametrize(

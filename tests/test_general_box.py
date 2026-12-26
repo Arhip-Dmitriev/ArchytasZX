@@ -426,7 +426,7 @@ SUPPORTED = {
     "discard_sizes": {"discard_free", "size_restrictions"},
     "family_moves": {"blocks_of", "tidy"},
     "family_parts": {"names_in"},
-    "family_proof": {"general_proof"},
+    "family_proof": {"general_proof", "plain_proof"},
     "induction": {"choose_index", "lemma_decision"},
     "kernel": {"refl", "uncovered", "unscaled"},
     "lean_fraction": {"same_fraction", "unproved_scalars"},
