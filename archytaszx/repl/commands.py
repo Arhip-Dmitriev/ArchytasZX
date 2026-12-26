@@ -1151,7 +1151,8 @@ def _as_written(
         why = failed or ("" if holds or one is None else _claim(one)[2])
         tail = Text(said_at + (f" ({_one_line(why)})" if why else ""))
         if equal is None:
-            return replace(general, blocks=(*general.blocks, tail))
+            own = () if one is None or holds else (b for b in one.blocks if _is_why(b))
+            return replace(general, blocks=(*general.blocks, tail, *own))
         detail = one.detail if one is not None and not holds else general.detail
         head = Text(f"{general.command}: {line.text.removeprefix('general form: ')}")
         return _fail(general.command, [head, *general.blocks[1:], tail], detail)
@@ -1216,6 +1217,15 @@ def _decide_at(
     said: _Said,
 ) -> Outcome:
     return _decide(session, left, right, restriction, False, said, command)
+
+
+def _why(said: str) -> list[Block]:
+    """The line of what an undecided comparison is about, none for no text."""
+    return [Text(f"why: {said}")] if said else []
+
+
+def _is_why(block: Block) -> bool:
+    return isinstance(block, Text) and block.text.startswith("why: ")
 
 
 def _family_line(
@@ -1355,6 +1365,7 @@ def _decide(
         blocks.append(_disproof(None, decision.method.value))
     else:
         session.no_proof = f"the decide built no certificate: {_one_line(decision.reason)}"
+        blocks += _why(decision.why)
     if point is not None:
         reason = decision.comparison.reason if decision.comparison is not None else None
         cex = _counterexample_line(point, reason)
@@ -1650,6 +1661,7 @@ def _prove(
     elif outcome.status is ProofStatus.CHECK_FAILED and outcome.check is not None:
         blocks.append(Text(f"check failed: {outcome.check.reason}"))
     elif outcome.status is not ProofStatus.REFUTED:
+        blocks += _why(outcome.why)
         blocks += _simplified(*(outcome.restricted_pair or (left, right)))
         limits = DEFAULT_SEARCH_LIMITS
         status = outcome.search.status.value if outcome.search is not None else "none"
@@ -3218,6 +3230,7 @@ def _decision_lines(decision: Decision, u: bool) -> list[str]:
     lines = [
         f"decision: {decision.verdict.value} by {decision.method.value}",
         f"{_INDENT}reason: {decision.reason}",
+        *([f"{_INDENT}why: {decision.why}"] if decision.why else []),
         f"{_INDENT}samples checked: {decision.samples_checked}",
         f"{_INDENT}parameters agree: {decision.parameters_agree}",
         *_indent(_assumption_lines(decision)),
@@ -3305,6 +3318,7 @@ def _outcome_lines(outcome: ProofOutcome, u: bool) -> list[str]:
     lines = [
         f"proof outcome: {outcome.status.value}",
         f"{_INDENT}reason: {outcome.reason}",
+        *([f"{_INDENT}why: {outcome.why}"] if outcome.why else []),
         *_indent(_assumption_lines(outcome)),
     ]
     if outcome.search is not None:
