@@ -18,7 +18,7 @@ from archytaszx.diagram.mixed import double
 from archytaszx.diagram.ranges import at_most, both, num, var
 from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import kernel, lean_range_unroll
+from archytaszx.semantics import kernel, lean_range_refute
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.decision_check import least_counts
 from archytaszx.semantics.family_proof import general_proof
@@ -883,7 +883,12 @@ def test_a_refutation_without_a_general_export_is_one_at_its_counts(
     session, text = compared(left.replace(old, new), right.replace(old, new))
     said = commands.format_outcome(commands.run(session, "certificate lean"))
     assert "GFam.net_equal" in said and "[0, ()]" not in said
-    monkeypatch.setattr(lean_range_unroll, "WORDS", 0)
+
+    def refused(*_: object) -> str:
+        raise NetUnsupported("no general export")
+
+    monkeypatch.setattr(lean_range_refute, "export_general_refutation", refused)
+    session, text = compared(left.replace(old, new), right.replace(old, new))
     assert "disproof: re-checkable; certificate lean" in text
     said = commands.format_outcome(commands.run(session, "certificate lean"))
     assert "Equal (E d) 1 N0 1 N1" in said and "GFam" not in said

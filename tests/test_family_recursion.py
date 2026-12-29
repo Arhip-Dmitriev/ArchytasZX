@@ -33,6 +33,7 @@ from archytaszx.semantics.family_proof import general_proof
 from archytaszx.semantics.lean_range_steps import export_general
 
 WAYS = ("match", "recursion")
+ALL = ("match", "copies", "induction", "recursion")
 
 TREE = """count n >= 2
 v = Z(1 -> 2) phase{k: k/d}
@@ -132,7 +133,14 @@ link v.out0[w] -> t.in0[w++0]
 link v.out1[w] -> t.in0[w++1]
 inputs s.in0[r]
 outputs t.out0[u]"""
-STEPPED = ONE.replace("2^n", "2^(n+1)")
+STEPPED = """count n
+s = Z(1 -> 1); t = Z(1 -> 1)
+repeat r<1 as S: s
+repeat u in 2^(n+1) in S: s.out0
+repeat u in 2^(n+1) as T: t
+link s.out0[0,u] -> t.in0[u]
+inputs s.in0[r]
+outputs t.out0[u]"""
 
 
 def _with_w(text: str) -> str:
@@ -158,30 +166,31 @@ EQUATIONS = {
 @pytest.mark.parametrize("name", EQUATIONS)
 def test_proved_by_recursion_and_not_when_altered(name: str) -> None:
     left, right, old, new = EQUATIONS[name]
+    ways = ALL if "W(" in left else WAYS
     a, b = parse_dsl(left), parse_dsl(right)
-    proof = general_proof(a, b, WAYS)
+    proof = general_proof(a, b, ways)
     assert proof is not None
-    assert general_proof(b, a, WAYS) is not None
+    assert general_proof(b, a, ways) is not None
     text = export_general(proof)
     assert "using Nat.strong_induction_on" in text
     assert ("side has no general boxes" in text) == (right == WIRE)
     a, b = (parse_dsl(t.replace(old, new)) for t in (left, right))
-    assert general_proof(a, b, WAYS) is None
+    assert general_proof(a, b, ways) is None
 
 
 @pytest.mark.parametrize("given", [str, _with_w])
 def test_a_spider_with_twice_the_legs(given: Callable[[str], str]) -> None:
     text, b = given(STEP), parse_dsl(given(STEPPED))
-    proof = general_proof(parse_dsl(text), b, WAYS)
+    proof = general_proof(parse_dsl(text), b, ALL)
     assert proof is not None
     export_general(proof)
     for old, new in (("t = Z(1 -> 1)", "t = Z(1 -> 1) phase{k: k/d}"), ("t = Z", "t = X")):
-        assert general_proof(parse_dsl(text.replace(old, new)), b, WAYS) is None
+        assert general_proof(parse_dsl(text.replace(old, new)), b, ALL) is None
 
 
 def test_a_spider_of_z_with_legs_of_w() -> None:
     for left, right in ((STEP.replace("v = Z", "v = W"), STEPPED), (STEP, _with_w(STEPPED))):
-        assert general_proof(parse_dsl(left), parse_dsl(right), WAYS) is None
+        assert general_proof(parse_dsl(left), parse_dsl(right), ALL) is None
 
 
 def _step() -> tuple[Diagram, Diagram, dict[str, Any]]:

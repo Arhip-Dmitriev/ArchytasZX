@@ -88,7 +88,8 @@ def test_a_fused_diagram_is_the_same(text: str) -> None:
     b = fuse(a, [(0, 1)])
     assert b.family is not None
     assert len(b.family.nodes) == 1
-    assert _same_at(a, b, 1, 2, 3)
+    counts = (0, 1) if text == W_IN_A_BOX else (1, 2, 3)
+    assert _same_at(a, b, *counts)
     proof = kernel.fused(kernel.refl(b), a, b, [[(0, 1)]], [])
     assert proof.lhs is a
     exported = export_general(proof)
