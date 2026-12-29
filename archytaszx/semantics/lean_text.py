@@ -49,7 +49,6 @@ from archytaszx.semantics.lean_text_copy import (
     copied,
     indices,
     joined,
-    uncopied,
     with_index,
 )
 from archytaszx.semantics.lean_text_form import form_tactic, weight_order
@@ -1471,8 +1470,6 @@ def _open(
                 chained,
             )
         )
-        if by_copy is not None:
-            out.append(uncopied(i, free))
     _marked(out, origins)
     if by_copy is None:
         out.append(closing(whole_free, ending.proof))

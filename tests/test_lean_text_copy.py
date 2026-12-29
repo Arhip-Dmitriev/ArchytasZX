@@ -49,7 +49,21 @@ WEIGHTED = (
     "count n\nrepeat n as A index j: u = Z(1 -> 1, literal 2) weight{1: j + 2}\n"
     "chain A: u.out0 -> u.in0\ninputs u.in0\noutputs u.out0"
 )
-PAIRS = {"step": (STEPS, STEP), "legs": (TWICE, ONCE)}
+UNDONE = (
+    "count n\nrepeat n as A index j: u = Z(1 -> 1, literal 2) phase{1: j/8}, "
+    "v = Z(1 -> 1, literal 2) phase{1: -j/8}\nwire u.out0 -- v.in0\n"
+    "chain A: v.out0 -> u.in0\ninputs u.in0\noutputs v.out0"
+)
+PLAIN = (
+    "count n\nrepeat n as A: u = Z(1 -> 1, literal 2)\nchain A: u.out0 -> u.in0\n"
+    "inputs u.in0\noutputs u.out0"
+)
+PAIRS = {
+    "step": (STEPS, STEP),
+    "legs": (TWICE, ONCE),
+    "index on the left": (UNDONE, PLAIN),
+    "index on the right": (PLAIN, UNDONE),
+}
 
 
 @cache
@@ -67,7 +81,8 @@ def _export(name: str) -> str:
 def test_the_texts_with_a_copy_index_are_stated(name: str) -> None:
     source = _export(name)
     assert 'theorem main_text (u_n : ℕ) : SameBy [("n", u_n)] T0 T1' in source
-    assert "index j" in source[source.index("def T0 : String") :].split("\n", 1)[0]
+    texts = [source[source.index(f"def T{i} : String") :].split("\n", 1)[0] for i in (0, 1)]
+    assert ["index j" in text for text in texts] == ["index j" in text for text in PAIRS[name]]
 
 
 def test_a_weight_that_reads_the_index_is_not_stated() -> None:

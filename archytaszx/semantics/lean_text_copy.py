@@ -150,15 +150,6 @@ theorem {t}_by {names.binder} :
 {facts[stop:]}"""
 
 
-def uncopied(i: int, free: Open) -> str:
-    """The side ``i`` of a text that names no index, as a side of texts with copy phases."""
-    vs = " ".join(free.bound)
-    return (
-        f"\ntheorem T{i}_by {free.binder} :=\n"
-        f"  sideBy_plain T{i}_chars krfl ⟨krfl, krfl, krfl⟩ (T{i}_side {vs})\n"
-    )
-
-
 def closing_by(free: Open, proof: str, marked: tuple[bool, bool]) -> str:
     """The Lean text of ``main_text``; ``marked``: the sides made by :func:`copied`."""
     vs, at = " ".join(free.bound), " ".join(free.shifted())
@@ -172,11 +163,18 @@ def closing_by(free: Open, proof: str, marked: tuple[bool, bool]) -> str:
         f"(T{i}b_total {at} 0{pos})" if by else f"(T{i}_total {at}{pos})"
         for i, by in enumerate(marked)
     )
+    sides = "\n    ".join(
+        f"(T{i}_by {vs})"
+        if by
+        else f"(sideBy_plain T{i}_chars krfl ⟨krfl, krfl, krfl⟩ (T{i}_side {vs}))"
+        for i, by in enumerate(marked)
+    )
     return f"""
 /-- For these values of the open names the two texts are read and are the same tensor. -/
 theorem main_text {free.binder}{hyps} : SameBy {free.values} T0 T1 := by
 {shift}  exact sameBy_of (c := 1) {used_names(free.names)}
-    ({proof}) (T0_by {vs}) (T1_by {vs})
+    ({proof})
+    {sides}
     {totals}
 """
 
@@ -189,6 +187,5 @@ __all__ = [
     "copied",
     "indices",
     "joined",
-    "uncopied",
     "with_index",
 ]
