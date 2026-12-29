@@ -298,6 +298,38 @@ def joined(left: Diagram, right: Diagram) -> tuple[Diagram, Diagram]:
     return a, b
 
 
+def _set_text(symbol: sp.Symbol) -> tuple[str, str]:
+    """What ``symbol`` stands for, and the numbers it ranges over."""
+    kind = {"dimension": "a dimension", "multiplicity": "a count", "exponent": "an exponent"}
+    role = _symbol_role(symbol)
+    if role in kind:
+        return kind[role], f"a whole number, {int(bool(symbol.is_positive))} or more"
+    if symbol.is_integer:
+        return "a whole number", "a whole number"
+    return ("a real number", "a real number") if symbol.is_real else ("a number", "any number")
+
+
+def readings(left: Diagram, right: Diagram) -> tuple[str, ...]:
+    """One sentence per name that :func:`joined` reads as fewer numbers on one side than the
+    text of that side alone says."""
+    sides = ("left", "right")
+    before = [_uses(side) for side in (left, right)]
+    after = [_uses(side) for side in joined(left, right)]
+    out = []
+    for name in sorted(before[0].keys() & before[1].keys()):
+        whole = [one[name] for one in after]
+        if len(whole[0] | whole[1]) != 1:
+            continue
+        (symbol,) = whole[0]
+        kind, numbers = _set_text(symbol)
+        wider = [k for k in (0, 1) if all(_set_text(s)[1] != numbers for s in before[k][name])]
+        if len(wider) == 1:
+            (k,) = wider
+            so = "" if kind == numbers else f"{numbers}, "
+            out.append(f"{name} is {kind} on the {sides[1 - k]}, so {so}on both sides")
+    return tuple(out)
+
+
 def kept_apart(
     left: Diagram, right: Diagram, restriction: Restriction | None, names: bool = True
 ) -> tuple[Diagram, Diagram, Restriction | None]:

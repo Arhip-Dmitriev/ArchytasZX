@@ -820,3 +820,28 @@ def test_an_exponent_in_a_dimension_is_the_other_side_s_count(left: str, right: 
 def test_a_dimension_that_is_an_exponent_of_a_general_box_is_refused() -> None:
     with pytest.raises(ParseError, match="more than one role"):
         parse_dsl(_RING.replace("2^m", "m*2^m") % "")
+
+
+def _lines(left: str, right: str, command: str, tail: str = "") -> list[str]:
+    session = Session()
+    for line in (left, "name lhs", right, "name rhs", "load @lhs"):
+        assert run(session, line).ok
+    text = format_outcome(run(session, f"{command} @rhs {tail}"))
+    return [line for line in text.splitlines() if line.startswith("reading: ")]
+
+
+@pytest.mark.parametrize("command", ["decide", "prove", "check against"])
+def test_the_answer_says_which_side_made_a_name_a_count(command: str) -> None:
+    left = f"count n; {_PLAIN.format('1')}"
+    right = _PHASED.format("n", "1")
+    said = "reading: n is a count on the {}, so a whole number, 0 or more, on both sides"
+    assert _lines(left, right, command) == [said.format("left")]
+    assert _lines(right, left, command) == [said.format("right")]
+    assert _lines(f"count n; {right}", left, command) == []
+
+
+def test_the_answer_says_that_a_name_is_real() -> None:
+    left, right = _PHASED.format("s", "1"), _PLAIN.format("s")
+    assert _lines(left, right, "decide") == [
+        "reading: s is a real number on the left, so on both sides"
+    ]

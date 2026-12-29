@@ -129,6 +129,7 @@ from archytaszx.semantics.as_written import (
     kept_apart,
     own_number,
     proof_claim,
+    readings,
     searchable,
     written,
 )
@@ -886,7 +887,8 @@ def _cmd_apply(session: Session, args: str) -> Outcome:
 def _cmd_check(session: Session, args: str) -> Outcome:
     head, target = _split_against(args)
     _on, supplied = _options(head, allow_on=False)
-    *sides, valued = kept_apart(*_pair(session, target), None)
+    given = _pair(session, target)
+    *sides, valued = kept_apart(*given, None)
     pair = (sides[0], sides[1])
     _check_supplied(supplied, pair)
     declared = {c.symbol: c.c for c in valued.clauses if c.symbol not in supplied} if valued else {}
@@ -900,7 +902,8 @@ def _cmd_check(session: Session, args: str) -> Outcome:
         fixed = {c.symbol: c.c for c in at.clauses} if at is not None else {}
         return _check(session, target, {**supplied, **fixed}, left, right, said)
 
-    return _as_written(session, pair, None, general, again, supplied, counts_open=False)
+    outcome = _as_written(session, pair, None, general, again, supplied, counts_open=False)
+    return _read_as(outcome, given)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1288,14 +1291,28 @@ def _at_value(outcome: Outcome) -> Outcome:
     return replace(outcome, blocks=tuple(lines))
 
 
+def _read_as(
+    outcome: Outcome,
+    given: tuple[Diagram, Diagram],
+) -> Outcome:
+    """``outcome`` with a line for each name that one side reads as fewer numbers because of the
+    other."""
+    lines = [f"reading: {text}" for text in readings(*given)]
+    return replace(outcome, blocks=(*outcome.blocks, *(Text(line) for line in lines)))
+
+
 def _cmd_decide(session: Session, args: str) -> Outcome:
     text, restriction, family_first = _split_for(args)
-    left, right, restriction = kept_apart(*_pair_args(session, text), asked := restriction)
+    given = _pair_args(session, text)
+    left, right, restriction = kept_apart(*given, asked := restriction)
     pair = (left, right)
     general = _decide(session, *pair, restriction, family_first)
     if restriction is not asked:
         general = _at_value(general)
-    return _as_written(session, pair, restriction, general, partial(_decide_at, session, "decide"))
+    again = partial(_decide_at, session, "decide")
+    return _read_as(
+        _as_written(session, pair, restriction, general, again), given, restriction, pair
+    )
 
 
 def _decide_at(
@@ -1704,7 +1721,8 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
         if algebraic:
             args = more[1] if len(more) > 1 else ""
     args, restriction, family_first = _split_for(args)
-    left, right, restriction = kept_apart(*_pair_args(session, args), asked := restriction)
+    given = _pair_args(session, args)
+    left, right, restriction = kept_apart(*given, asked := restriction)
     pair = (left, right)
     general = _prove(session, exhaustive, algebraic, *pair, restriction, None, family_first)
     if restriction is not asked:
@@ -1726,7 +1744,9 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
             setattr(session, name, value)
         return settled
 
-    return _as_written(session, pair, restriction, general, again)
+    return _read_as(
+        _as_written(session, pair, restriction, general, again), given, restriction, pair
+    )
 
 
 def _prove(
@@ -1866,10 +1886,12 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
     args, restriction, family_first = _split_for(args)
     head, target = _split_against(args)
     index, supplied = _options(head, allow_on=True)
-    pair = kept_apart(*_pair(session, target), restriction, names=False)[:2]
+    given = _pair(session, target)
+    pair = kept_apart(*given, restriction, names=False)[:2]
     general = _induct(session, *pair, target, index, supplied, restriction, family_first)
     at = partial(_decide_at, session, "induct")
-    return _as_written(session, pair, restriction, general, at, supplied)
+    outcome = _as_written(session, pair, restriction, general, at, supplied)
+    return _read_as(outcome, given)
 
 
 def _induct_general(
