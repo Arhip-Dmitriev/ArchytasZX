@@ -169,6 +169,8 @@ def _check_scalar_domain(expr: sp.Expr) -> None:
     products, powers and ``exp``/``conjugate`` applications of these. A transcendental
     function (``log``, ``sin``) or any other head is rejected.
     """
+    if expr is sp.nan or expr is sp.oo or expr is -sp.oo:
+        raise ScalarGrammarError(f"expression {expr} is outside the scalar grammar (no number)")
     if expr.is_Number or expr is sp.I or expr.is_NumberSymbol or isinstance(expr, sp.CRootOf):
         return
     if expr.is_Symbol:

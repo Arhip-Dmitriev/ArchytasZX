@@ -161,7 +161,12 @@ from archytaszx.semantics.decision_check import (
     rests_on,
     theorem_checks,
 )
-from archytaszx.semantics.defined import counts_where, defined_text, holds_where
+from archytaszx.semantics.defined import (
+    counts_where,
+    defined_conditions,
+    defined_text,
+    holds_where,
+)
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.discard_sizes import size_restrictions
 from archytaszx.semantics.induction import (
@@ -896,12 +901,17 @@ def _check(
         body = [*_dirac_outcome(left, right, "!=", said), _disproof(refuted, "the boundaries")]
         return _fail("check", [Text(head), *body], _Pair("check", left, right, _Checked(head, {})))
     samples = _samples(left, right, supplied)
+    conditions = defined_conditions(left, right)
     refusals: list[str] = []
     evaluated = 0
     for sample in samples:
         missing = _uncovered(sample, (left, right))
         if missing:
             refusals.append(f"{_assignment_text(sample)} (no sample value for {missing})")
+            continue
+        failed = next((c for c in conditions if c.holds(sample) is not True), None)
+        if failed is not None:
+            refusals.append(f"{_assignment_text(sample)} ({failed.refusal(sample)})")
             continue
         try:
             result = compare(left, right, sample)

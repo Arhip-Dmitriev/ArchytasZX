@@ -19,7 +19,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.scalar import Scalar, ScalarGrammarError
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import ParseError, parse_diagram
 from archytaszx.semantics import kernel as K
@@ -425,3 +427,46 @@ def test_an_interface_refutation_of_a_family_has_one_count(scalar: str, value: s
     source = export_refutation(left, parse_diagram(f"{HEAD}scalar {scalar}"), {"d": 1, "n": 3})
     claim = source.split("theorem main_diagrams", 1)[1].split(":=", 1)[0]
     assert claim.count(value) == 2 and "(n : ℕ)" not in claim
+
+
+SPIDER = "{}; a = Z(1 -> 1, literal 3){}; scalar {}"
+
+
+@pytest.mark.parametrize(
+    ("counts", "other", "scalar", "why"),
+    [
+        ("count n, m", "", "n/(n+m)", "m = 0, n = 0 (a scalar is undefined (m + n != 0 fails))"),
+        (
+            "count n = 0; count m",
+            " phase{1: 1/3}",
+            "n/(n+m)",
+            "m = 0, n = 0 (a scalar is undefined (m + n != 0 fails))",
+        ),
+        ("dim t", "", "exp(2*pi*I/(t-2))", "t = 2 (a scalar is undefined (t != 2 fails))"),
+    ],
+)
+def test_check_refuses_a_sample_with_an_undefined_scalar(
+    counts: str, other: str, scalar: str, why: str
+) -> None:
+    from archytaszx.repl.commands import Session, format_outcome, run
+
+    session = Session()
+    assert run(session, f"define @r = {SPIDER.format(counts, other, scalar)}").ok
+    assert run(session, f"load {SPIDER.format(counts, '', scalar)}").ok
+    said = format_outcome(run(session, "check against @r"))
+    assert said.startswith("check: no mismatch") and f"refused, first at {why}" in said, said
+
+
+def test_check_still_finds_a_mismatch_where_the_scalar_is_defined() -> None:
+    from archytaszx.repl.commands import Session, format_outcome, run
+
+    session = Session()
+    left, right = (SPIDER.format("count n, m", p, "n/(n+m)") for p in ("", " phase{1: 1/3}"))
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
+    assert format_outcome(run(session, "check against @r")).startswith("check: mismatch")
+
+
+@pytest.mark.parametrize("value", [sp.nan, sp.oo, -sp.oo])
+def test_a_scalar_is_a_number(value: sp.Expr) -> None:
+    with pytest.raises(ScalarGrammarError, match="no number"):
+        Scalar(value)
