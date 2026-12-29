@@ -883,3 +883,77 @@ def test_a_cyclic_chain_of_no_copies_is_one(tmp_path: Path) -> None:
     for left, right in ((one, ring), (CYCLIC_TWO, closed("n", "1/8"))):
         found = decide_equal(parse_dsl(left), parse_dsl(right), restrict="n >= 1")
         assert not found.claims_unequal, found.reason
+
+
+LEFT_OVER = [
+    (
+        (
+            "dim d; count n, l; a = Z(0 -> 3, d); f = F(d); wire a.out1 -- f.in0, a.out2 -- "
+            "f.out0; outputs a.out0; repeat l as L: a, f; repeat n + 1 as B index j in L: a; "
+            "pairs Q of B index m in L: f; copy scalar B: 3^j; copy scalar Q: 2^(j + m); left Q: "
+            "a.out1; right Q: a.out2"
+        ),
+        (
+            "dim d; count n, l; a = Z(0 -> 3, d); f = F(d); wire a.out1 -- f.in0, a.out2 -- "
+            "f.out0; outputs a.out0; repeat l as L: a, f; repeat n + 1 as B index j in L: a; "
+            "pairs Q of B index mm in L: f; copy scalar B: 3^j; copy scalar Q: 2^(j + mm); left "
+            "Q: a.out1; right Q: a.out2"
+        ),
+        "",
+    ),
+    (
+        (
+            "dim d; dim e; count n; v0 = Z(0 -> 3, e) phase{1: 1/3}; v1 = Zp(1 -> 1, e) phase{x, "
+            "y: x*y/(j+1)}; v2 = Z(2 -> 1, e) phase{1: j/n}; wire v0.out1 -- v1.in0, v1.out0 -- "
+            "v2.in0; repeat d as V index j: v0, v2; pairs P of V index m: v1; left P: v0.out1; "
+            "right P: v2.in0; inputs v2.in1; outputs v0.out0, v0.out2, v2.out0"
+        ),
+        (
+            "dim d; v0 = Z(1 -> 2, literal 3); v1 = Z(1 -> 1, literal 3) weight{k: 1/(j+1)}; "
+            "repeat 0 as V index j: v0, v1; repeat 1 as U index i in V: v1; chain V: v0.out0 -> "
+            "v0.in0; inputs v0.in0, v1.in0; outputs v0.out0, v0.out1, v1.out0; scalar sqrt(d-2)"
+        ),
+        " for n = 2",
+    ),
+    (
+        (
+            "count n; h = Z(1 -> 1); v = Z(1 -> 1); repeat w in 2^n as H: h; repeat w in 2^n, x "
+            "in 2^n as V: v; repeat x in 2^n in H: h.out0; link h.out0[w,x] -> v.in0[w,x]; inputs"
+            " h.in0[w]; outputs v.out0[w,x]"
+        ),
+        (
+            "count n; h = Z(1 -> 1); v = Z(1 -> 1) phase{}; repeat w in 2^n as H: h; repeat w in "
+            "2^n, x in 2^n as V: v; repeat x in 2^n in H: h.out0; link h.out0[w,x] -> v.in0[w,x];"
+            " inputs h.in0[w]; outputs v.out0[w,x]"
+        ),
+        "",
+    ),
+    (
+        (
+            "dim d; count m; v0 = B(literal 4, literal 4); v1 = X(1 -> 3, literal 4); wire "
+            "v1.out1 -- v0.in1; wire v1.out2 -- v0.in0; repeat m as V index j: v0, v1; inputs "
+            "v1.in0; outputs v0.out0, v1.out0; copy scalar V: exp(2*pi*I*j/d)"
+        ),
+        (
+            "dim d; count m; qv1 = X(1 -> 3, literal 4); qv0 = B(literal 4, literal 4); wire "
+            "qv1.out1 -- qv0.in1; wire qv1.out2 -- qv0.in0; repeat m as V index jj: qv0, qv1; "
+            "inputs qv1.in0; outputs qv0.out0, qv1.out0; copy scalar V: exp(2*pi*I*jj/d)"
+        ),
+        "",
+    ),
+    (
+        "count n = 1; a = Z(0 -> 2, d); box p x n ports a.out0",
+        "count n = 1; a = Z(0 -> 2, d); box p x n ports a.out0; scalar sqrt(n)",
+        "",
+    ),
+]
+"""A pair box over two indices, a number of copies that removes a box with a written number, a part
+over fewer indices than its box, a delta of a residue, the root of 0."""
+
+
+@pytest.mark.parametrize(("left", "right", "clause"), LEFT_OVER)
+def test_the_left_over_pairs_are_answered(
+    left: str, right: str, clause: str, tmp_path: Path
+) -> None:
+    text = answered(left, right, clause, tmp_path)[0]
+    assert re.match(r"decide: (equal|unequal|unknown|not equal)", text), text

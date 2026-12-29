@@ -4835,6 +4835,8 @@ def _int(e: object) -> int:
 
 def _square_split(x: int) -> tuple[int, int]:
     """``(k, s)`` with ``x = k² s`` and ``s`` squarefree."""
+    if x == 0:
+        return 0, 1
     k, s = 1, 1
     for p, e in sp.factorint(x).items():
         k *= p ** (e // 2)

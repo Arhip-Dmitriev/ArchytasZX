@@ -565,6 +565,8 @@ class RangeExport(FamWriter):
             new = [n for n in x.params if n not in a.params]
             spot = _label(i, [x.params[n] for n in new])
             free = sorted(alts[i].binders, key=lambda q: isinstance(q, WordText))
+            if len(free) != len(new):
+                raise NetUnsupported(f"a part over {len(new)} of {len(free)} indices of its box")
             lemmas = [
                 self.map_lemma(
                     old, to, m, self.at_place(old, s, spot), f"{old.name}, {s[1]}, {s[2]}"

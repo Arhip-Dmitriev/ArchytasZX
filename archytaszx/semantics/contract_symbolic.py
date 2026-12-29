@@ -1042,7 +1042,7 @@ def _pins(term: sp.Expr, shared: sp.Symbol, modulus: sp.Expr) -> list[sp.Expr]:
         if not isinstance(factor, ModDelta) or factor.args[1] != modulus:
             continue
         argument = sp.expand(factor.args[0])
-        if sp.degree(argument, shared) != 1:
+        if not argument.is_polynomial(shared) or sp.degree(argument, shared) != 1:
             continue
         coefficient = argument.coeff(shared)
         rest = sp.expand(argument - coefficient * shared)

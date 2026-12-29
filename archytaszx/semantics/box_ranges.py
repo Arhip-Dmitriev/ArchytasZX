@@ -135,7 +135,10 @@ class _Reader:
         base = self.d.bang_boxes[of]
         if of not in self.of or box.port_scope or not box.pair_index:
             raise PathSumUnsupported("a pair box over no plain box is not read as a range")
-        (j,), count = self.boxes[self.of[of]].range.names, _linear(base.multiplicity)
+        names, count = self.boxes[self.of[of]].range.names, _linear(base.multiplicity)
+        if len(names) != 1:
+            raise PathSumUnsupported("a pair box over a range with several indices")
+        j = names[0]
         k, i = box.pair_index, next(self.fresh)
         first, upper = _within(j, num(0), count), _within(k, var(j) + 1, count)
         self.of[bid] = self.put(Range((var(j), var(k)), both(at_most(num(0), var(j)), upper)))

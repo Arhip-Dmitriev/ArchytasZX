@@ -197,7 +197,7 @@ def kept_apart(
     bound_names = [(i, s) for i, side in enumerate((left, right)) for s in sorted(side.parameters)]
     for k, name in bound_names:
         other = sides[1 - k]
-        if name in other.parameters:
+        if name in other.parameters or name not in sides[k].parameters:
             continue
         value = sides[k].parameters[name]
         if name not in _all_symbols(other):
