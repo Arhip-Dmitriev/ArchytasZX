@@ -317,7 +317,7 @@ def test_quanto_rules() -> list[str]:
                     ok = bool(np.allclose(a, 0, atol=TOL))
                 else:
                     lam = a[k] / b[k]
-                    ok = abs(lam) > TOL and bool(np.allclose(a, lam * b, atol=1e-7))
+                    ok = bool(abs(lam) > TOL and np.allclose(a, lam * b, atol=1e-7))
                 if not ok:
                     fails.append(
                         f"quantomatic rule {name} (boxes {'kept' if keep else 'dropped'}): "
