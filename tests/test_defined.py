@@ -16,6 +16,7 @@ the Lean export."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.scalar import Scalar, ScalarGrammarError
 from archytaszx.diagram.graph import Diagram
-from archytaszx.diagram.mixed import purify
+from archytaszx.diagram.mixed import compose, purify, tensor
 from archytaszx.repl.parser import ParseError, parse_diagram
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
@@ -481,3 +482,18 @@ def test_the_purified_diagram_keeps_the_cancelled_divisors(ends: str) -> None:
     whole, plain = parse_diagram(text + "n/n"), parse_diagram(text + "1")
     assert defined_text(whole) == defined_text(purify(whole).diagram) == "n != 0"
     assert defined_text(purify(plain).diagram) == ""
+
+
+def test_composed_and_parallel_diagrams_keep_the_cancelled_divisors() -> None:
+    one, two = (parse_diagram(f"{HEAD}scalar {x}") for x in ("n/n", "(n-2)/(n-2)"))
+    plain = parse_diagram(f"{HEAD}scalar 1")
+    for join in (compose, tensor):
+        assert defined_text(join(plain, plain)) == ""
+        assert defined_text(join(one, plain)) == defined_text(join(plain, one)) == "n != 0"
+        assert "n != 2" in defined_text(join(one, two)) and "n != 0" in defined_text(join(one, two))
+        said = decide_equal(join(one, plain), join(plain, plain))
+        assert said.verdict is EqualityVerdict.EQUAL
+        proof = said.proof
+        assert isinstance(proof, K.Theorem)
+        source = K.lean(proof)
+        assert re.search(r"h_n : 0 < n|n ≠ 0|Defined", source.rsplit("theorem main", 1)[1])

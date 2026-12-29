@@ -700,6 +700,7 @@ def compose(first: Diagram, second: Diagram) -> Diagram:
     out.set_boundary_outputs([_moved(r, ids2) for r in second.boundary_outputs])
     out.set_scalar(first.scalar * second.scalar)
     out.set_parameters({**first.parameters, **second.parameters})
+    out.set_divisors((*first.divisors, *second.divisors))
     _copy_boxes(first, out, (ids1,), {})
     _copy_boxes(second, out, (ids2,), {})
     return out
@@ -723,6 +724,7 @@ def tensor(*parts: Diagram) -> Diagram:
     b.diagram.set_boundary_outputs(outputs)
     b.diagram.set_scalar(scalar)
     b.diagram.set_parameters(params)
+    b.diagram.set_divisors([x for part in parts for x in part.divisors])
     return b.diagram
 
 
