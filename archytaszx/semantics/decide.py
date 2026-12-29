@@ -95,7 +95,7 @@ from archytaszx.diagram.bangbox import (
 )
 from archytaszx.diagram.graph import Diagram, Direction
 from archytaszx.diagram.mixed import MixedDomainError, MixedError, double, is_pure
-from archytaszx.diagram.validate import validate_or_raise, zero_copy_dimension
+from archytaszx.diagram.validate import require_one_role, validate_or_raise, zero_copy_dimension
 from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationReport, SaturationStop
 from archytaszx.rewrite.engine import DEFAULT_GUARD, TerminationGuard
 from archytaszx.rewrite.normal_form import (
@@ -2000,6 +2000,8 @@ def decide_equal(
     from archytaszx.semantics.restrict import parse_restriction
 
     clauses = None if restrict is None else parse_restriction(restrict)
+    if isinstance(left, Diagram) and isinstance(right, Diagram):
+        require_one_role(left, right)
     left, right, clauses = as_written.kept_apart(left, right, clauses, names=False)
     general = decide_general(left, right, restrict=clauses, **options)
     options.pop("family_first", None)

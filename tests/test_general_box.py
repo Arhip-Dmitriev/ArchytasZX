@@ -444,7 +444,7 @@ SUPPORTED = {
     "prove": {"prove", "prove_exhaustive", "prove_exhaustive_general", "prove_general"},
     "radix_window": {"shift_of"},
     "residue_check": {"residue_check"},
-    "validate": {"validate", "validate_or_raise"},
+    "validate": {"require_one_role", "validate", "validate_or_raise"},
 }
 """Per module the functions of one or two diagrams that answer for a general box."""
 

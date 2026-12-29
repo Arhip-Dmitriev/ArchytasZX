@@ -75,7 +75,7 @@ from archytaszx.diagram.graph import (
     Numeral,
     PortRef,
 )
-from archytaszx.diagram.validate import IssueKind, validate
+from archytaszx.diagram.validate import IssueKind, _symbol_role, validate
 from archytaszx.rewrite.engine import RewriteResult, apply
 from archytaszx.rewrite.match_template import TemplateMatch, TemplatePattern
 from archytaszx.rewrite.rule import Match, Rule
@@ -540,6 +540,26 @@ _DIVISORS: contextvars.ContextVar[dict[_Divisor, None] | None] = contextvars.Con
 )
 """Each power with a symbol read so far whose exponent is not known to be nonnegative, as its
 place (scalar, phase or weight), the power and the sizes of its index symbols."""
+
+
+_READ: contextvars.ContextVar[set[sp.Symbol] | None] = contextvars.ContextVar("_READ", default=None)
+"""The symbols of the text's names read in values so far."""
+
+
+@contextlib.contextmanager
+def _noting_names() -> Iterator[set[sp.Symbol]]:
+    """Notes the symbols read in values inside."""
+    found: set[sp.Symbol] = set()
+    token = _READ.set(found)
+    try:
+        yield found
+    finally:
+        _READ.reset(token)
+
+
+def _roles_of(symbols: Iterable[sp.Symbol]) -> set[tuple[str, str]]:
+    """Name and role of each symbol."""
+    return {(str(s.name), role) for s in symbols if (role := _symbol_role(s)) is not None}
 
 
 @contextlib.contextmanager
@@ -1022,6 +1042,8 @@ def _one_role(name: str, symbol: sp.Symbol) -> sp.Symbol:
             f"symbol {name!r} is used as more than one role in this diagram: "
             "a dimension and a count or exponent"
         )
+    if (found := _READ.get()) is not None:
+        found.add(symbol)
     return symbol
 
 
@@ -2521,6 +2543,14 @@ class _Dsl:
                 if name is not None
             ),
         ]
+        counted = {n for m in mults for n in m.free_symbols}
+        powers = [s for d in dims for s in d.to_sympy().free_symbols if not s.is_positive]
+        counted |= {str(s.name) for s in powers}
+        if clash := sorted(self.declared_dims & counted):
+            raise ParseDomainError(
+                f"symbol {clash[0]!r} is used as more than one role in this diagram: declared a "
+                f"dimension and used as a count or exponent; declare it with 'count {clash[0]}'"
+            )
         exprs = [*(d.to_sympy() for d in dims), *(m.to_sympy() for m in mults)]
         held = {str(s.name) for expr in exprs for s in expr.free_symbols}
         if self.default_dim.isidentifier() and self.default_dim not in held:
@@ -2623,18 +2653,23 @@ def parse_dsl(source: str) -> Diagram:
                 dsl.statement(text)
         return dsl
 
-    with _noting(divisors):
+    with _noting(divisors), _noting_names() as names:
         dsl = read("")
         if dsl.used_default:
             divisors.clear()
+            names.clear()
             dsl = read(pre.default_dim)
         with _trace.span("input.build"):
             built = dsl.build()
     built.set_source(source)
+    names |= {Dim.symbol(n).to_sympy() for n in dsl.declared_dims}
+    names |= {Mult.symbol(n).to_sympy() for n in dsl.declared_counts}
+    built.set_written_roles(_roles_of(names))
     done = _finish(_with_divisors(_check_phase_range(built), divisors))
     if isinstance(done, GeneralDiagram) and not done.family.open:
         done = done.at({})
         done.set_source(source)
+        done.set_written_roles(built.written_roles)
         return _finish(done)
     return done
 
@@ -3597,12 +3632,13 @@ def parse_dirac(source: str) -> Diagram:
             "expression such as '1*x'"
         )
     divisors: dict[_Divisor, None] = {}
-    with _noting(divisors):
+    with _noting(divisors), _noting_names() as names:
         if scalar is not None:
             diagram = Diagram()
             diagram.set_scalar(_scalar_of(scalar, {}))
         else:
             diagram = _check_phase_range(_Dirac(formula, _Abstraction(text)).read())
+    diagram.set_written_roles(_roles_of(names))
     return _finish(_with_divisors(diagram, divisors))
 
 

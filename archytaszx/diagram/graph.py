@@ -60,7 +60,7 @@ hashable, being looked up and de-duplicated by value throughout.
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NewType, cast
@@ -355,6 +355,7 @@ class Diagram:
         "_next_id",
         "_nodes",
         "_parameters",
+        "_roles",
         "_scalar",
         "_source",
         "_wires",
@@ -377,6 +378,7 @@ class Diagram:
         self._bang_boxes: dict[BangBoxId, BangBox] = {}
         self._next_bang_box_id: int = 0
         self._source: str | None = None
+        self._roles: frozenset[tuple[str, str]] = frozenset()
         self._divisors: tuple[tuple[str, sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]], ...] = ()
 
     # -- read-only views -----------------------------------------------------------
@@ -410,6 +412,7 @@ class Diagram:
             for name in Diagram.__slots__
             if name not in ("_wires_order", "_source") and hasattr(self, name)
             if name != "_divisors" or self.divisors
+            if name != "_roles" or self.written_roles
         }
 
     @property
@@ -475,6 +478,20 @@ class Diagram:
     ) -> None:
         """Record the cancelled divisors of the text this diagram was read from."""
         self._divisors = tuple(found)
+
+    @property
+    def written_roles(self) -> frozenset[tuple[str, str]]:
+        """The names of the text this diagram was read from that it declares or reads in a value,
+        each with its role; a substitution drops those of the names it replaces."""
+        return getattr(self, "_roles", frozenset())
+
+    def roles_without(self, names: Collection[str]) -> frozenset[tuple[str, str]]:
+        """:attr:`written_roles` without those of ``names``."""
+        return frozenset(r for r in self.written_roles if r[0] not in names)
+
+    def set_written_roles(self, roles: Iterable[tuple[str, str]]) -> None:
+        """Record the names of the text this diagram was read from."""
+        self._roles = frozenset(roles)
 
     def is_pure(self) -> bool:
         """True iff no node is of a generator without pure denotation (the discard G)."""
@@ -902,6 +919,7 @@ class Diagram:
             for box_id, box in self._bang_boxes.items()
         }
         clone._next_bang_box_id = self._next_bang_box_id
+        clone._roles = self.roles_without(mapping)
         return clone
 
     # -- copying --------------------------------------------------------------------------
@@ -927,6 +945,7 @@ class Diagram:
         clone._bang_boxes = dict(self._bang_boxes)
         clone._next_bang_box_id = self._next_bang_box_id
         clone._source = self.source
+        clone._roles = self.written_roles
         clone._divisors = self.divisors
         return clone
 

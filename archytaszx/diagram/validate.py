@@ -111,6 +111,10 @@ class ValidateError(Exception):
     """Base class for all errors raised by this module."""
 
 
+class RoleClashError(ValidateError):
+    """A name with different roles on the two sides of a comparison."""
+
+
 class ValidationFailedError(ValidateError):
     """Raised by :func:`validate_or_raise` when a diagram's report contains an error-level issue.
 
@@ -777,6 +781,42 @@ def _symbol_role(symbol: sp.Symbol) -> str | None:
         _ROLES.clear()
     role = _ROLES[symbol] = _classify_symbol_role(symbol)
     return role
+
+
+_COUNTS = frozenset({"multiplicity", "exponent"})
+
+
+def _written_roles(diagram: Diagram) -> dict[str, set[str]]:
+    """The roles of every name ``diagram`` was written with or holds, without the names of copy
+    indices and the unwritten names of parameters."""
+    held = diagram.carrier
+    bound = {
+        x
+        for box in held.bang_boxes.values()
+        for x in (box.index, box.pair_index, box.level, box.position)
+        if x is not None
+    }
+    out: dict[str, set[str]] = {}
+    for name, role in diagram.written_roles:
+        out.setdefault(name, set()).add(role)
+    for name, by_role in _symbol_roles(held).items():
+        if name not in diagram.parameters:
+            out.setdefault(name, set()).update(by_role)
+    return {name: roles for name, roles in out.items() if name not in bound}
+
+
+def require_one_role(left: Diagram, right: Diagram) -> None:
+    """Raise :exc:`RoleClashError` on a name that is a dimension on one side and a count or an
+    exponent on the other."""
+    a, b = _written_roles(left), _written_roles(right)
+    for name in sorted(a.keys() & b.keys()):
+        for one, other, side in ((a, b, "left"), (b, a, "right")):
+            if "dimension" in one[name] and other[name] & _COUNTS:
+                away = "right" if side == "left" else "left"
+                raise RoleClashError(
+                    f"symbol {name!r} is used as more than one role in this pair: a dimension on "
+                    f"the {side}, a count or exponent on the {away}; rename one of them"
+                )
 
 
 _ROLE_MINIMUM: Mapping[str, int | None] = MappingProxyType(

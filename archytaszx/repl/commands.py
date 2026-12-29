@@ -74,7 +74,7 @@ from archytaszx.diagram.scalable import (
     from_scalable,
     to_scalable,
 )
-from archytaszx.diagram.validate import ValidateError
+from archytaszx.diagram.validate import ValidateError, require_one_role
 from archytaszx.repl import zxdraw
 from archytaszx.repl.blocktext import BlockTextError, source_text
 from archytaszx.repl.parser import (
@@ -659,7 +659,9 @@ def _pair(session: Session, target: str | None) -> tuple[Diagram, Diagram]:
     current = _require_current(session)
     if target is None:
         return _start(session), current
-    return current, _resolve(session, target)[0]
+    other = _resolve(session, target)[0]
+    require_one_role(current, other)
+    return current, other
 
 
 def _pair_args(session: Session, args: str) -> tuple[Diagram, Diagram]:

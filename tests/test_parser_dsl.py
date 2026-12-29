@@ -16,6 +16,8 @@ rule steps, dispatch, and the error contract."""
 
 from __future__ import annotations
 
+import pickle
+
 import pytest
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -25,12 +27,13 @@ from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import Mult
 from archytaszx.diagram.compare import compare_structure
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
-from archytaszx.diagram.validate import validate
+from archytaszx.diagram.validate import RoleClashError, require_one_role, validate
 from archytaszx.repl import parser as PR
 from archytaszx.repl.printer import render_graph
 from archytaszx.rewrite.engine import RewriteResult, apply
 from archytaszx.rewrite.rules_library import RULES, SPIDER_FUSION
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.prove import prove, prove_exhaustive
 
 from .helpers import bounded, build_ghz_with_copy
 
@@ -1393,3 +1396,58 @@ def test_zero_copies_refute_a_scalar_that_differs_only_there() -> None:
     assert result.verdict is EqualityVerdict.UNEQUAL and dict(result.counterexample or {}) == {
         "d": 0
     }
+
+
+@pytest.mark.parametrize("leg", ["literal 2", "2^d"])
+def test_a_declared_dimension_used_as_a_count_or_exponent_is_refused(leg: str) -> None:
+    boxed = "" if "d" in leg else "repeat d: a; "
+    with pytest.raises(PR.ParseError, match="declared a dimension and used as a count"):
+        PR.parse_dsl(_BOX.format("dim d; ", f", {leg}", boxed, ""))
+
+
+SIDES = [
+    ("count d; scalar 1", "scalar 0^d+1"),
+    ("count d; scalar 1", "dim d; scalar 1"),
+    (COUNT_D[0], _BOX.format("", ", d", "", "")),
+    (_BOX.format("", ", 2^d", "", ""), _BOX.format("", ", d", "", "")),
+    ("count n; scalar 1", "dim n; scalar 0^n+1"),
+]
+
+
+@pytest.mark.parametrize(("left", "right"), SIDES)
+def test_a_pair_with_a_name_of_two_roles_is_refused(left: str, right: str) -> None:
+    sides = PR.parse_dsl(left), PR.parse_dsl(right)
+    for one, other in (sides, sides[::-1]):
+        for run in (decide_equal, prove, prove_exhaustive):
+            with pytest.raises(RoleClashError, match="more than one role in this pair"):
+                run(one, other)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("count d; scalar 1", "scalar 1"),
+        (_BOX.format("", ", 3", "", ""), COUNT_D[0]),
+        (COUNT_D[3], _BOX.format("", ", d", "", "")),
+    ],
+)
+def test_an_unwritten_name_or_a_copy_index_clashes_with_nothing(left: str, right: str) -> None:
+    require_one_role(PR.parse_dsl(left), PR.parse_dsl(right))
+    require_one_role(PR.parse_dsl(right), PR.parse_dsl(left))
+
+
+def test_copies_keep_the_written_roles_and_substitutions_those_of_other_names() -> None:
+    diagram = PR.parse_dsl("scalar 0^d+1")
+    assert diagram.copy().written_roles == {("d", "dimension")}
+    assert pickle.loads(pickle.dumps(diagram)).written_roles == diagram.written_roles
+    assert not diagram.substitute({"d": Dim.concrete(2)}).written_roles
+
+
+@pytest.mark.parametrize("scope", ["repeat n: v", "repeat 0 <= i < n, 0 <= j < i: v"])
+def test_a_substitution_of_another_name_leaves_the_clash(scope: str) -> None:
+    text = "{0} d; count n; v = Z(0 -> 1, literal 2) phase{{1: 1/5}}; {1}; scalar {2}"
+    left = PR.parse_dsl(text.format("dim", scope, "d/d"))
+    right = PR.parse_dsl(text.format("count", scope, "0^d+1"))
+    assert pickle.loads(pickle.dumps(left)).written_roles == left.written_roles
+    with pytest.raises(RoleClashError):
+        decide_equal(left.substitute({"n": 2}), right.substitute({"n": 2}))

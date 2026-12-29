@@ -502,6 +502,7 @@ class GeneralDiagram(Diagram):
         self._scalar = scalar
         self._parameters = {}
         self._source = None
+        self._roles = frozenset()
         self._divisors = ()
         self.set_parameters(parameters)
 
@@ -511,12 +512,19 @@ class GeneralDiagram(Diagram):
         return self._family
 
     def __reduce__(self) -> tuple[object, ...]:
-        return _remade, (self._family, self._scalar, dict(self._parameters), self.divisors)
+        return _remade, (
+            self._family,
+            self._scalar,
+            dict(self._parameters),
+            self.divisors,
+            self.written_roles,
+        )
 
     def _with(self, family: Family, scalar: Scalar, drop: Mapping[str, object]) -> GeneralDiagram:
         left = {n: v for n, v in self._parameters.items() if n not in drop}
         out = GeneralDiagram(family, scalar, left)
         out._divisors = self.divisors
+        out._roles = self.roles_without(drop)
         return out
 
     def copy(self) -> GeneralDiagram:
@@ -559,6 +567,7 @@ class GeneralDiagram(Diagram):
         left = {*out.scalar.free_symbols}.union(*(_node_names(n) for n in out.nodes.values()))
         out.set_parameters({n: v for n, v in self._parameters.items() if n in left - {*numbers}})
         out._divisors = self.divisors
+        out._roles = self.roles_without(numbers)
         return out
 
     def substitute(self, mapping: Mapping[str, object]) -> Diagram:
@@ -594,9 +603,11 @@ def _remade(
     scalar: Scalar,
     parameters: Mapping[str, int],
     divisors: tuple[tuple[str, sp.Expr, tuple[tuple[sp.Symbol, sp.Expr], ...]], ...],
+    roles: frozenset[tuple[str, str]] = frozenset(),
 ) -> GeneralDiagram:
     out = GeneralDiagram(family, scalar, parameters)
     out.set_divisors(divisors)
+    out.set_written_roles(roles)
     return out
 
 

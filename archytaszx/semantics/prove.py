@@ -89,7 +89,7 @@ from archytaszx.diagram.compare import isomorphic
 from archytaszx.diagram.generators import GeneratorError
 from archytaszx.diagram.graph import Diagram, GraphError, NodeId
 from archytaszx.diagram.mixed import Origin, double_with_origin, is_pure
-from archytaszx.diagram.validate import ValidateError, validate
+from archytaszx.diagram.validate import ValidateError, require_one_role, validate
 from archytaszx.rewrite.cache import RewriteCache
 from archytaszx.rewrite.exhaustive import (
     ExhaustedError,
@@ -1991,6 +1991,8 @@ def prove(
     from archytaszx.semantics.restrict import parse_restriction
 
     clauses = None if restrict is None else parse_restriction(restrict)
+    if isinstance(start, Diagram) and isinstance(goal, Diagram):
+        require_one_role(start, goal)
     start, goal, clauses = as_written.kept_apart(start, goal, clauses, names=False)
     general = prove_general(start, goal, restrict=clauses, **options)
     options.pop("family_first", None)
@@ -2023,6 +2025,8 @@ def prove_exhaustive(
     from archytaszx.semantics.restrict import parse_restriction
 
     clauses = None if restrict is None else parse_restriction(restrict)
+    if isinstance(start, Diagram) and isinstance(goal, Diagram):
+        require_one_role(start, goal)
     start, goal, clauses = as_written.kept_apart(start, goal, clauses, names=False)
     general = prove_exhaustive_general(start, goal, restrict=clauses, **options)
     if options.get("channels", False):
