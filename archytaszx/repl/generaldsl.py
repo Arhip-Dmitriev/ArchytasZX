@@ -487,6 +487,7 @@ class GeneralDsl(_Dsl):
                         wires.append(
                             Wires("inputs" if kind == "inputs" else "outputs", own, side, shown)
                         )
+        wires.sort(key=lambda w: ("link", "inputs", "outputs").index(w.kind))
         return self._diagram(boxes, homes, legs, wires)
 
     def _shown(self, port: PortRef) -> str:

@@ -887,6 +887,17 @@ outputs v.out0[j]"""
     assert "p_d" not in second.split(":=")[0]
 
 
+def test_the_order_of_the_boundary_lines_does_not_matter() -> None:
+    row = "dim d\ncount n\nv = Z(1 -> 1, d) phase{k: %s}\nrepeat j<n as V: v\n"
+    ends = ("inputs v.in0[j]", "outputs v.out0[j]")
+    first = parse_dsl(row % "2*k/d" + "\n".join(ends))
+    second = parse_dsl(row % "2*k/d" + "\n".join(reversed(ends)))
+    assert decide_equal(first, second).verdict is EqualityVerdict.EQUAL
+    assert decide_equal(first, parse_dsl(row % "2*k/d" + ends[1])).verdict is EqualityVerdict.EQUAL
+    other = parse_dsl(row % "k/d" + "\n".join(reversed(ends)))
+    assert decide_equal(first, other).verdict is EqualityVerdict.UNEQUAL
+
+
 def test_listed_phases_that_add_up_to_a_turn_are_exported() -> None:
     row = """count n
 v = Z(1 -> 1, 3) phase{1: %s}; w = Z(1 -> 1, 3) phase{1: %s}
