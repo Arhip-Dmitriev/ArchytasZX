@@ -699,3 +699,144 @@ def test_sibling_copies_of_an_indexed_box_share_its_index_name() -> None:
     stray_line = "out: [d]  phase[d]: {1: j/8} turns  boxes: !0\n"
     with pytest.raises(ParseDomainError, match="outside its scope"):
         parse_listing(NESTED_INDEX.replace("out: [d]  boxes: !0\n", stray_line))
+
+
+NESTED_AT_ZERO = "dim d; count m, p; v = Z(1 -> 1, d); "
+"""The first lines of a box with a chained or tree box in it."""
+
+ZERO_CHAIN = NESTED_AT_ZERO + (
+    "w = Z(1 -> 1, d); repeat m as V: v, w; repeat p as U in V: w; "
+    "chain U: w.out0 -> w.in0; inputs v.in0, w.in0; outputs v.out0, w.out0"
+)
+ZERO_TREE = NESTED_AT_ZERO + (
+    "w = Z(1 -> 2, d); repeat m as V: v, w; repeat p as U in V: w; "
+    "tree U: w.in0 <- w.out0, w.out1; inputs v.in0, w.in0; outputs v.out0, w.out0, w.out1"
+)
+ONE_WIRE = "dim d; v = Z(1 -> 1, d); inputs v.in0; outputs v.out0"
+EMPTY = "dim d; a = Z(0 -> 1, d); b = Z(1 -> 0, d); wire a.out0 -- b.in0; scalar 1/d"
+UNCHAINED = "dim d; count m; v = Z(1 -> 1, d); repeat m as V: v; inputs v.in0; outputs v.out0"
+
+
+@pytest.mark.parametrize("nested", [ZERO_CHAIN, ZERO_TREE])
+@pytest.mark.parametrize("copies", [0, 1, 2])
+def test_no_copies_of_a_box_leave_nothing_of_its_chain_or_tree(nested: str, copies: int) -> None:
+    from archytaszx.diagram.bangbox import free_mult_symbols
+
+    values = {"m": 0, "p": copies}
+    for order in [("m", "p"), ("p", "m")]:
+        got = parse_dsl(nested)
+        for name in order:
+            if name in free_mult_symbols(got):
+                got = instantiate_symbol(got, name, values[name])
+        assert not (got.nodes or got.wires or got.bang_boxes)
+        assert not (got.boundary_inputs or got.boundary_outputs)
+
+
+@pytest.mark.parametrize("nested", [ZERO_CHAIN, ZERO_TREE])
+@pytest.mark.parametrize("copies", [1, 2, 3])
+def test_a_chain_or_tree_at_no_copies_leaves_a_wire_per_copy_of_the_box_around_it(
+    nested: str, copies: int
+) -> None:
+    from archytaszx.diagram.compare import isomorphic
+    from archytaszx.diagram.validate import validate
+
+    d = parse_dsl(nested)
+    first = instantiate_symbol(instantiate_symbol(d, "m", copies), "p", 0)
+    inner = instantiate_symbol(d, "p", 0)
+    assert not validate(inner).errors
+    last = instantiate_symbol(inner, "m", copies)
+    assert len(last.boundary_inputs) == len(last.boundary_outputs) == 2 * copies
+    assert isomorphic(first, last)
+
+
+THROUGH = (
+    "dim d; count m, p; x = Z(0 -> 1, d); y = {}; w = Z(1 -> 1, d); a = Z(0 -> 1, d); "
+    "b = X(1 -> 0, d); wire x.out0 -- w.in0, w.out0 -- y.in0, a.out0 -- b.in0; "
+    "repeat m as V: w, a, b; repeat p as U in V: w; chain U: w.out0 -> w.in0"
+)
+"""A nested chain between two spiders outside both boxes."""
+
+
+@pytest.mark.parametrize("end", ["Z(1 -> 0, d)", "X(1 -> 0, d)"])
+@pytest.mark.parametrize("m", [0, 1, 2, 3])
+@pytest.mark.parametrize("p", [0, 1, 2])
+def test_a_nested_chain_between_outside_spiders_agrees_in_either_order(
+    end: str, m: int, p: int
+) -> None:
+    d = parse_dsl(THROUGH.format(end))
+    got = []
+    for order in [{"m": m, "p": p}, {"p": p, "m": m}]:
+        at = d
+        for name, value in order.items():
+            if any(name in b.multiplicity.free_symbols for b in at.bang_boxes.values()):
+                at = instantiate_symbol(at, name, value)
+        got.append(at)
+    assert compare(got[0], got[1], {"d": 3}).matched
+
+
+def test_no_copies_of_a_box_leave_nothing_of_a_fed_box_in_it() -> None:
+    from archytaszx.diagram.graph import BangBoxId
+    from archytaszx.repl.parser import parse_listing
+
+    top = parse_listing(FED_TOP.replace("x l + 1", "x l").replace("n + 1", "n"))
+    d = top.copy()
+    for box_id in sorted(d.bang_boxes, reverse=True):
+        d.remove_bang_box(box_id)
+    live, tree, fed = (top.bang_boxes[BangBoxId(i)] for i in range(3))
+    parent = d.add_bang_box(live.multiplicity, node_scope=frozenset(top.nodes))
+    tree_id = d.add_bang_box(
+        tree.multiplicity,
+        node_scope=tree.node_scope,
+        parent=parent,
+        tree=tree.tree,
+        tree_parent=tree.tree_parent,
+        level=tree.level,
+        position=tree.position,
+        copy_scalar=tree.copy_scalar,
+    )
+    d.add_bang_box(
+        fed.multiplicity,
+        node_scope=fed.node_scope,
+        parent=parent,
+        index=fed.index,
+        copy_scalar=fed.copy_scalar,
+        feed=tree_id,
+        feed_port=fed.feed_port,
+    )
+    first = instantiate_symbol(d, "l", 0)
+    last = instantiate_symbol(instantiate_symbol(d, "n", 1), "l", 0)
+    for got in (first, last):
+        assert not (got.nodes or got.wires or got.bang_boxes or got.boundary_outputs)
+        assert str(got.scalar) == "1"
+
+
+@pytest.mark.parametrize("nested", [ZERO_CHAIN, ZERO_TREE])
+@pytest.mark.parametrize(
+    ("other", "answer"), [(ONE_WIRE, "unequal"), (EMPTY, "equal"), (UNCHAINED, "equal")]
+)
+def test_the_answer_at_no_copies_of_a_box_around_a_chain(
+    nested: str, other: str, answer: str
+) -> None:
+    from archytaszx.repl.commands import Session, format_outcome, run
+
+    session = Session()
+    assert run(session, f"define @r = {other}").ok and run(session, f"load {nested}").ok
+    said = format_outcome(run(session, "decide against @r for m = 0"))
+    assert said.startswith(f"decide: {answer} for m = 0")
+
+
+@pytest.mark.parametrize(
+    ("other", "answer"),
+    [
+        ("repeat m as V: v, w; inputs v.in0, w.in0; outputs v.out0, w.out0", "equal"),
+        ("repeat m as V: v; inputs v.in0, w.in0; outputs v.out0, w.out0", "unequal"),
+    ],
+)
+def test_the_answer_at_no_copies_of_a_chain_in_a_box(other: str, answer: str) -> None:
+    from archytaszx.repl.commands import Session, format_outcome, run
+
+    session = Session()
+    right = f"dim d; count m; v = Z(1 -> 1, d); w = Z(1 -> 1, d); {other}"
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {ZERO_CHAIN}").ok
+    said = format_outcome(run(session, "decide against @r for p = 0"))
+    assert said.startswith(f"decide: {answer} ")

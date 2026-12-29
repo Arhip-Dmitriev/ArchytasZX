@@ -1205,6 +1205,8 @@ def _instantiate_node_scope(diagram: Diagram, box: BangBox, k: int) -> list[dict
                 for name in child.multiplicity.free_symbols
             }
         )
+        for child in _descendants_of(diagram, box.id):
+            _unlink(diagram, child)
         for child in children:
             if child.id not in diagram.bang_boxes:
                 continue
@@ -1386,6 +1388,8 @@ def _instantiate_tree(diagram: Diagram, box: BangBox, k: int) -> None:
     )
     plain = diagram.bang_boxes[box.id]
     known = set(diagram.bang_boxes)
+    if k == 0:
+        _adopt(diagram, box, temps)
     id_maps = _instantiate_node_scope(diagram, plain, len(coords))
     new_boxes = sorted(set(diagram.bang_boxes) - known)
     if k == 0:
@@ -1414,7 +1418,7 @@ def _instantiate_tree(diagram: Diagram, box: BangBox, k: int) -> None:
             if name is not None
         }
         _tree_copy(diagram, box, id_maps[i], values, new_boxes)
-    _drop_identities(diagram, temps)
+    _drop_identities(diagram, temps, box if k == 0 else None)
 
 
 def _feed_leaves(diagram: Diagram, fed: BangBox, leaves: list[PortRef]) -> None:
@@ -1580,6 +1584,22 @@ def _unalign_outside(diagram: Diagram, box_id: BangBoxId, ancestor: BangBoxId) -
             diagram.set_bang_box_extension(other_id, align=None)
 
 
+def _unlink(diagram: Diagram, box: BangBox) -> None:
+    """Drop the chain links, tree ports and feed of ``box``."""
+    if box.links or box.is_tree or box.is_fed:
+        diagram.set_bang_box_extension(
+            box.id,
+            links=(),
+            cyclic=False,
+            tree=(),
+            tree_parent=None,
+            level=None,
+            position=None,
+            feed=None,
+            feed_port=None,
+        )
+
+
 def _kill_one(diagram: Diagram, box: BangBox) -> None:
     if box.is_node_scope and len(aligned_members(diagram, box.id)) > 1:
         members = aligned_members(diagram, box.id)
@@ -1667,14 +1687,50 @@ def _detach(diagram: Diagram, ref: PortRef, temps: list[NodeId]) -> PortRef:
     return near
 
 
-def _drop_identities(diagram: Diagram, temps: list[NodeId]) -> None:
+def _node_ancestors(diagram: Diagram, box: BangBox) -> list[BangBox]:
+    """The live node-scope boxes around ``box``, innermost first."""
+    found = []
+    outer = None if box.parent is None else diagram.bang_boxes.get(box.parent)
+    while outer is not None:
+        if outer.is_node_scope:
+            found.append(outer)
+        outer = None if outer.parent is None else diagram.bang_boxes.get(outer.parent)
+    return found
+
+
+def _adopt(diagram: Diagram, box: BangBox, temps: list[NodeId]) -> None:
+    """Put ``temps`` in the scope and groups of ``box`` in every box around it."""
+    added = frozenset(temps)
+    for outer in _node_ancestors(diagram, box):
+        diagram.set_bang_box_node_scope(outer.id, outer.node_scope | added)
+        if outer.groups:
+            groups = tuple(g | added if g & box.node_scope else g for g in outer.groups)
+            diagram.set_bang_box_extension(outer.id, groups=groups)
+
+
+def _disown(diagram: Diagram, box: BangBox, node_id: NodeId) -> None:
+    """Take ``node_id`` out of the scope and groups of every box around ``box``."""
+    for outer in _node_ancestors(diagram, box):
+        diagram.set_bang_box_node_scope(outer.id, outer.node_scope - {node_id})
+        if outer.groups:
+            groups = tuple(g for g in (h - {node_id} for h in outer.groups) if g)
+            diagram.set_bang_box_extension(outer.id, groups=groups)
+
+
+def _drop_identities(diagram: Diagram, temps: list[NodeId], box: BangBox | None = None) -> None:
     """Remove each identity node of ``temps`` that is not wired boundary to boundary, joining
-    what its two legs met."""
+    what its two legs met; with ``box`` one stays when both ends lie outside the box around
+    ``box``."""
     for node_id in temps:
         legs = [PortRef(node_id, Direction.INPUT, 0), PortRef(node_id, Direction.OUTPUT, 0)]
         ends = [_partner(diagram, leg) for leg in legs]
         if ends[0] is None and ends[1] is None:
             continue
+        around = [] if box is None else _node_ancestors(diagram, box)
+        if around and not any(e and e.node_id in around[0].node_scope for e in ends):
+            continue
+        if box is not None:
+            _disown(diagram, box, node_id)
         for leg, end in zip(legs, ends, strict=True):
             if end is not None:
                 diagram.remove_wire(leg, end)
@@ -2156,6 +2212,8 @@ def _instantiate_extended(diagram: Diagram, box: BangBox, k: int) -> list[dict[N
     ends = _detach_links(diagram, box, temps)
     pairs = [_detach_pair(diagram, pair) for pair in _pairs_of(diagram, box.id)]
     before = set(diagram.bang_boxes)
+    if k == 0:
+        _adopt(diagram, box, temps)
     id_maps = _instantiate_node_scope(diagram, _plain(diagram, box), k)
     new_boxes = sorted(set(diagram.bang_boxes) - before)
     grown = _grow_pair_ports(diagram, pairs, id_maps)
@@ -2182,7 +2240,7 @@ def _instantiate_extended(diagram: Diagram, box: BangBox, k: int) -> list[dict[N
         diagram.add_wire(_moved(p_ref, id_maps[-1]), tail)
     for m, id_map in enumerate(id_maps):
         _index_copy(diagram, box, id_map, m, new_boxes)
-    _drop_identities(diagram, temps)
+    _drop_identities(diagram, temps, box if k == 0 else None)
     if child is not None:
         heads = [b for ref, _, b in zipped if any(ref == q for _, q in box.links)]
         tails = [b for ref, _, b in zipped if any(ref == p for p, _ in box.links)]
