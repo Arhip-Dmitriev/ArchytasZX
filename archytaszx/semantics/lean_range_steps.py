@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram import family_moves, family_parts
@@ -656,6 +658,7 @@ class RangeExport(FamWriter):
         (inner,) = t.inference.premises
         plain, other = family_parts.plain_pair(t.lhs, t.rhs)
         out = _Export(lambda d: f"a diagram of {len(d.nodes)} nodes")
+        out.naturals = _in_powers(t) & a.params.keys()
         source = out.finish(inner, "leaf")
         stated = re.search(r"^theorem leaf(.*?):\n", source, re.MULTILINE | re.DOTALL)
         if "sorry" in source or stated is None:
@@ -1090,6 +1093,20 @@ def diagrams_of(t: Theorem) -> list[Diagram]:
         if p.lhs.family is not None:
             out += diagrams_of(p)
     return out
+
+
+def _in_powers(t: Theorem) -> set[str]:
+    """The symbols in the exponents of the phases of both sides."""
+    phases = [
+        x.to_sympy_turns()
+        for d in (t.lhs, t.rhs)
+        for _, node in (() if d.family is None else d.family.nodes)
+        if node.phase is not None
+        for x in (*node.phase.entries().values(), node.phase.rule)
+        if x is not None
+    ]
+    powers = set[Any]().union(*(e.atoms(sp.Pow) for e in phases))
+    return {str(x) for e in powers for x in e.exp.free_symbols}
 
 
 def _plain_readings(a: Family, c: Family) -> dict[str, Lin]:

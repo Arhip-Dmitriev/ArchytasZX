@@ -882,6 +882,7 @@ class _Export:
         self.alg_everything = False
         self.contracted: tuple[Labelled, Labelled, str, sp.Expr, sp.Expr] | None = None
         self.box_syms: set[str] = set()
+        self.naturals: set[str] = set()
         self.linked: set[str] = set()
         self.linked_pending: list[tuple[str, object, Labelled, Labelled]] = []
         self.fpos_lemmas = ""
@@ -2738,7 +2739,7 @@ class _Export:
         self.env = "E"
         self.binders = self.args = self.hyps = self.hyp_args = ""
         self.split_nested = True
-        self.sym.counts = scalar_counts(theorem.lhs, theorem.rhs)
+        self.sym.counts = scalar_counts(theorem.lhs, theorem.rhs) | self.naturals
         if theorem.inference.kind == "induction":
             return self.finish_induction(theorem, name)
         if theorem.inference.kind == "shift":
