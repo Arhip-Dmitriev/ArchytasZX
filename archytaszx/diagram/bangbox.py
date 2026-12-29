@@ -1597,7 +1597,7 @@ def _expand_aligned(diagram: Diagram, members: list[BangBoxId], k: int) -> None:
     for member in members:
         diagram.set_bang_box_extension(member, align=None)
         box = diagram.bang_boxes[member]
-        if box.is_extended:
+        if _by_copy(diagram, box):
             maps[member] = _instantiate_extended(diagram, box, k, held)
         else:
             maps[member] = _instantiate_node_scope(diagram, box, k)
@@ -1646,7 +1646,7 @@ def _kill_one(diagram: Diagram, box: BangBox) -> None:
         raise BangBoxGrammarError(f"fed box {box.id!r} is instantiated with its tree box only")
     if box.is_tree:
         _instantiate_tree(diagram, box, 0)
-    elif box.is_extended:
+    elif _by_copy(diagram, box):
         _instantiate_extended(diagram, box, 0)
     elif box.is_node_scope:
         _instantiate_node_scope(diagram, box, 0)
@@ -1672,7 +1672,7 @@ def _instantiate_one(diagram: Diagram, box_id: BangBoxId, k: int) -> None:
         _expand_zipped(diagram, chain, k)
     elif box.is_tree:
         _instantiate_tree(diagram, box, k)
-    elif box.is_extended:
+    elif _by_copy(diagram, box):
         _instantiate_extended(diagram, box, k)
     elif box.is_node_scope:
         _instantiate_node_scope(diagram, box, k)
@@ -1902,6 +1902,11 @@ class _PairTemplate:
 def _pairs_of(diagram: Diagram, box_id: BangBoxId) -> list[BangBox]:
     """The pair boxes over ``box_id``, by id."""
     return [b for _, b in sorted(diagram.bang_boxes.items()) if b.pair_of == box_id]
+
+
+def _by_copy(diagram: Diagram, box: BangBox) -> bool:
+    """Whether ``box`` is expanded copy by copy: an extended box or one under a pair box."""
+    return box.is_extended or bool(_pairs_of(diagram, box.id))
 
 
 def _detach_pair(diagram: Diagram, pair: BangBox) -> _PairTemplate:
@@ -2385,7 +2390,7 @@ def _expand_zipped(diagram: Diagram, chain: BangBox, k: int) -> None:
     for member in members:
         diagram.set_bang_box_extension(member, align=None)
         box = diagram.bang_boxes[member]
-        if box.is_extended:
+        if _by_copy(diagram, box):
             maps[member] = _instantiate_extended(diagram, box, k, held)
         else:
             maps[member] = _instantiate_node_scope(diagram, box, k)
@@ -3099,9 +3104,9 @@ def peel_one(
     if box is None:
         raise BangBoxGrammarError(f"no such bang box: {box_id!r}")
     zipped = box.is_node_scope and bool(box.links) and zip_child(working, box) is not None
-    if last and (zipped or box.is_tree or not box.is_extended):
+    if last and (zipped or box.is_tree or not _by_copy(working, box)):
         raise BangBoxGrammarError(f"box {box_id!r} has no last-copy peel")
-    if first and (last or zipped or box.is_tree or not box.is_extended):
+    if first and (last or zipped or box.is_tree or not _by_copy(working, box)):
         raise BangBoxGrammarError(f"box {box_id!r} has no first-copy peel")
     if box.is_node_scope and (
         _zip_chain(working, box_id) is not None
@@ -3120,7 +3125,7 @@ def peel_one(
         made = frozenset(_peel_tree(working, box, predecessor).values())
     elif zipped:
         made = frozenset(_peel_zipped(working, box, predecessor.to_sympy()).values())
-    elif box.is_extended:
+    elif _by_copy(working, box):
         made = frozenset(_peel_extended(working, box, predecessor.to_sympy(), last, first).values())
     elif box.is_node_scope:
         made = frozenset(_peel_node_scope(working, box).values())
@@ -3396,7 +3401,7 @@ def copy_box(diagram: Diagram, box_id: BangBoxId) -> tuple[Diagram, BangBoxId]:
         raise BangBoxGrammarError(f"no such bang box: {box_id!r}")
     if not box.is_node_scope:
         raise BangBoxGrammarError("copy_box only supports a node-scope bang box")
-    if box.is_extended:
+    if _by_copy(working, box):
         raise BangBoxGrammarError(f"copy_box does not support chain or indexed box {box_id!r}")
     if len(aligned_members(working, box_id)) > 1:
         raise BangBoxGrammarError(f"copy_box does not support aligned box {box_id!r}")
@@ -3467,7 +3472,7 @@ def merge(
         raise BangBoxGrammarError(f"no such bang box(es): {box_id_1!r}, {box_id_2!r}")
     if not box_1.is_node_scope or not box_2.is_node_scope:
         raise BangBoxGrammarError("merge only supports node-scope bang boxes")
-    if box_1.is_extended or box_2.is_extended:
+    if _by_copy(working, box_1) or _by_copy(working, box_2):
         raise BangBoxGrammarError(
             f"merge does not support chain or indexed boxes ({box_id_1!r}, {box_id_2!r})"
         )

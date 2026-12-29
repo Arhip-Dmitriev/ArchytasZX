@@ -1578,6 +1578,9 @@ def _check_bangbox_links(diagram: Diagram, issues: list[ValidationIssue]) -> Non
         if box.pair_of is not None:
             paired = diagram.bang_boxes.get(box.pair_of)
             scope = frozenset() if paired is None else paired.node_scope
+            if paired is not None and (paired.tree or paired.feed is not None):
+                what = "a tree box" if paired.tree else "a box fed by a tree"
+                refuse(f"pair box {box_id!r} is over box {box.pair_of!r}, {what}")
             for side, refs in (("left", box.left_ports), ("right", box.right_ports)):
                 for ref in sorted(refs, key=PortRef.sort_key):
                     if ref.node_id not in scope:

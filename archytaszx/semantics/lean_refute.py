@@ -279,7 +279,11 @@ def export_refutation(
 
     if pinned and point:
         return _pinned_refutation(left, right, point, name, describe, index)
-    if any(box.is_extended for d in (left, right) for box in d.bang_boxes.values()):
+    if any(
+        box.is_extended or box.align is not None
+        for d in (left, right)
+        for box in d.bang_boxes.values()
+    ):
         return _instantiated_refutation(left, right, point, name, describe, index)
     if _mult_phases(left) or _mult_phases(right):
         return _instantiated_refutation(left, right, point, name, describe, index)

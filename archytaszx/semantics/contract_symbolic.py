@@ -1304,7 +1304,7 @@ def _detach_pairs(diagram: Diagram, max_steps: int) -> tuple[Diagram, dict[BangB
         if box.pair_of is None:
             continue
         parent = diagram.bang_boxes[box.pair_of]
-        if parent.parent is not None or parent.index is None or box.pair_index is None:
+        if parent.parent is not None or box.pair_index is None:
             raise SymbolicContractionUnsupportedError(f"pair box {box_id}: a nested parent")
         if any(b.parent == box_id for b in diagram.bang_boxes.values()):
             raise SymbolicContractionUnsupportedError(f"pair box {box_id} holds a child box")
@@ -1350,7 +1350,7 @@ class _Pair:
 
     entry: sp.Expr
     legs: tuple[tuple[sp.Symbol, PortRef, str], ...]
-    index: str
+    index: str | None
     pair_index: str
 
 
@@ -1374,10 +1374,10 @@ def _pair_factor(pairs: Sequence[_Pair], pinned: Mapping[PortRef, sp.Expr], g: i
                 )
             values[symbol] = value
         entry = pair.entry.xreplace(values)
-        out = out * _rename(
-            entry,
-            {pair.index: _engine_index(f"_j{g}"), pair.pair_index: _engine_index(f"_k{g}")},
-        )
+        names: dict[str, sp.Expr] = {pair.pair_index: _engine_index(f"_k{g}")}
+        if pair.index is not None:
+            names[pair.index] = _engine_index(f"_j{g}")
+        out = out * _rename(entry, names)
     return out
 
 
@@ -2369,7 +2369,7 @@ def contract_symbolic(
         summed = sp.Sum(closed.to_sympy(), (symbol, 0, index.dim.to_sympy() - 1))
         closed = Scalar(summed).simplify(max_steps=max_steps)
         kept.remove(index)
-    indexed = any(diagram.bang_boxes[b].index is not None for b in group_boxes)
+    indexed = bool(pair_of) or any(diagram.bang_boxes[b].index is not None for b in group_boxes)
     if kept and all(m is None for m in marked) and not indexed:
         split = _split_pinned_terms(
             closed,
@@ -2406,7 +2406,7 @@ def contract_symbolic(
     for g, (box_id, factor) in enumerate(zip(group_boxes, factors, strict=True)):
         box = diagram.bang_boxes[box_id]
         mark = marked[g]
-        copy_index: str | None = None
+        copy_index: str | None = f"_j{g}" if g in pair_of else None
         if box.index is not None:
             if g in inner_of:
                 raise SymbolicContractionUnsupportedError(
