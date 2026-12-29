@@ -22,7 +22,7 @@ import pytest
 
 from archytaszx.algebra import pathsum as P
 from archytaszx.algebra.pathsum import Cyclo
-from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.decide import EqualityVerdict, _refuted_at, decide_equal
 from tests.test_aligned_peel import DOWN, UP, _chain
 
 ONE, ZERO = Cyclo.rational(1), Cyclo.rational(0)
@@ -95,3 +95,15 @@ def test_a_false_pair_too_large_for_the_value_check_is_refuted() -> None:
     sides = [1 + (cmath.exp(2j * cmath.pi * k / 8) - 1) / 1031 for k in (1, 2)]
     assert abs(found.witness.left - sides[0]) < 1e-12
     assert abs(found.witness.right - sides[1]) < 1e-12
+
+
+def test_exact_entries_refute_only_where_the_value_check_is_refused_for_size() -> None:
+    left, right = _chain("chain", UP, 17, False), _chain("one", DOWN, 17, False)
+    refused = _refuted_at(left, right, "n", 2, 1e-9, 1)
+    assert refused is not None
+    assert refused[0] is EqualityVerdict.UNEQUAL
+    assert "witness" in refused[3]
+    checked = _refuted_at(left, right, "n", 2, 1e-9, 10_000_000)
+    assert checked is not None
+    assert "witness" not in checked[3]
+    assert _refuted_at(left, right, "n", 2, 10.0, 10_000_000) is None

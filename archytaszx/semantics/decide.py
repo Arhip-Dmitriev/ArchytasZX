@@ -387,6 +387,8 @@ _SYMBOLIC_ERRORS: tuple[type[Exception], ...] = (
     SymbolicContractionError,
 )
 _SAMPLE_ERRORS: tuple[type[Exception], ...] = (*_ORACLE_ERRORS, MemoryError)
+_SIZE_REFUSALS = ("ContractSizeError:", "MemoryError:")
+"""How a refusal of :func:`_oracle_compare` for size begins."""
 _INDUCTION_ERRORS: tuple[type[Exception], ...] = (
     *_ORACLE_ERRORS,
     InductionError,
@@ -3847,8 +3849,11 @@ def _refuted_at(
     if point is None:
         return None
     lifted = MappingProxyType({**dict(point), index: size})
-    confirmed = _confirm_mismatch(left, right, lifted, tolerance, max_elements)
+    table = _symbol_table(left, right)
+    refusal, confirmed = _oracle_compare(left, right, lifted, table, tolerance, max_elements)
     if confirmed is None:
+        if refusal is None or not refusal.startswith(_SIZE_REFUSALS):
+            return None
         if isinstance(compared, str) or not _entries_differ(compared) or not _concrete_pure(*pair):
             return None
         exact = _entry_decision(compared, True)
