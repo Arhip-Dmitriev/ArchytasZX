@@ -25,6 +25,7 @@ from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import ParseError, parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.restrict import DIMENSION, EQ, GE, Clause
 from tests import test_align_merge as merge
 from tests import test_chain_split as split
 from tests import test_meeting as meeting
@@ -90,6 +91,17 @@ def test_a_step_with_no_value_is_named() -> None:
     with Steps() as steps:
         kernel.refl(huge)
     assert dict(steps.open) == {"refl": 1} and not steps.held
+
+
+def test_a_step_under_a_condition_is_evaluated_where_it_holds() -> None:
+    turned = parse_dsl("dim d\nz = Z(1 -> 1, d) phase{k: 3*k/d}\ninputs z.in0\noutputs z.out0\n")
+    plain = parse_dsl("dim d\nz = Z(1 -> 1, d)\ninputs z.in0\noutputs z.out0\n")
+    at_3 = Clause("d", DIMENSION, EQ, c=3)
+    with Steps() as steps:
+        for domain in ((at_3,), (Clause("d", DIMENSION, GE, c=3),)):
+            kernel.Theorem(kernel._TOKEN, turned, plain, kernel.Inference("subst"), (), domain)
+    assert steps.held["subst, under a condition"] == 1 and not steps.open
+    assert [(kind, at) for kind, at, *_ in steps.false] == [("subst", {"d": 4})]
 
 
 def test_a_wrong_step_is_found() -> None:
