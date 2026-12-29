@@ -429,7 +429,7 @@ SUPPORTED = {
         "sample_grid",
     },
     "decision_check": {"least_counts"},
-    "defined": {"counts_where", "holds_where"},
+    "defined": {"counts_where", "holds_where", "needed_conditions", "open_conditions"},
     "discard_sizes": {"discard_free", "size_restrictions"},
     "family_double": {"doubled"},
     "family_match": {"mirrors"},

@@ -170,24 +170,24 @@ def path_sum_proof(left: Diagram, right: Diagram) -> tuple[kernel.Symbolic | Non
     try:
         with _trace.span("decide.proof.path_sum"):
             return kernel.Symbolic(left, right, export_net(left, right, diagrams=True)), ""
-    except (PathSumError, ScalarUnsupported) as exc:
+    except (PathSumError, ScalarUnsupported, kernel.KernelError) as exc:
         why_net = f"path_sum network export: {exc}"
     try:
         with _trace.span("decide.proof.path_sum_qudit"):
             return kernel.Symbolic(left, right, export_qudit_net(left, right, diagrams=True)), ""
-    except (PathSumError, ScalarUnsupported) as exc:
+    except (PathSumError, ScalarUnsupported, kernel.KernelError) as exc:
         why_qudit = f"qudit network export: {exc}"
     try:
         with _trace.span("decide.proof.path_sum_qudit_digits"):
             return kernel.Symbolic(
                 left, right, export_qudit_digits_net(left, right, diagrams=True)
             ), ""
-    except (PathSumError, ScalarUnsupported) as exc:
+    except (PathSumError, ScalarUnsupported, kernel.KernelError) as exc:
         why_digits = f"qudit digit network export: {exc}"
     try:
         with _trace.span("decide.proof.path_sum_mixed"):
             return kernel.Symbolic(left, right, export_mixed_net(left, right, diagrams=True)), ""
-    except (PathSumError, ScalarUnsupported) as exc:
+    except (PathSumError, ScalarUnsupported, kernel.KernelError) as exc:
         return None, f"{why_net}; {why_qudit}; {why_digits}; mixed network export: {exc}"
 
 
@@ -224,7 +224,7 @@ def restricted_proof(
                     floors=floors_of(pair, decision.restriction),
                 ),
             )
-        except (lean_net.NetUnsupported, ScalarUnsupported) as exc:
+        except (lean_net.NetUnsupported, ScalarUnsupported, kernel.KernelError) as exc:
             evidence, why = None, f"normaliser under floors: {exc}; "
     if evidence is None and family and source.doubled is not None:
         try:

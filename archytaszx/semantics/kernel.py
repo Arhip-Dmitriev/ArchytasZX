@@ -140,7 +140,7 @@ from archytaszx.semantics.certificate import (
     _replay_one,
     compare_structure,
 )
-from archytaszx.semantics.defined import Defined, can_vanish, defined_conditions, holds_where
+from archytaszx.semantics.defined import can_vanish, holds_where, needed_conditions, unstated
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.induction import (
     CutRegion,
@@ -2818,8 +2818,10 @@ class Symbolic:
     assumptions: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        """Compares the boundaries of the sides."""
+        """Compares the boundaries of the sides and looks for the conditions in ``source``."""
         _same_boundary(self.lhs, self.rhs, bool(self.domain or self.assumptions))
+        if self.source and (missing := _unstated(self.source, "main", self)):
+            raise KernelError(f"no Lean export: {UNSTATED} {missing}")
 
     @property
     def variables(self) -> tuple[str, ...]:
@@ -3079,16 +3081,6 @@ def _floors_of(domain: Sequence[Clause], variables: Sequence[str]) -> dict[str, 
     return out
 
 
-def _needed(conditions: Sequence[Defined]) -> list[Defined]:
-    """``conditions`` without those that another of them implies."""
-
-    def form(c: Defined) -> object:
-        return frozenset({sp.expand(c.base), sp.expand(-c.base)}), c.ranges
-
-    always = {form(c) for c in conditions if c.exponent is None}
-    return [c for c in conditions if c.exponent is None or form(c) not in always]
-
-
 class _Lean:
     """Accumulates declarations while proof terms are built."""
 
@@ -3113,7 +3105,7 @@ class _Lean:
         groups: dict[tuple[str, ...], list[str]] = {}
         if not holds_where(t.lhs, t.rhs):
             return
-        for c in _needed(defined_conditions(t.lhs, t.rhs)):
+        for c in needed_conditions(t.lhs, t.rhs):
             groups.setdefault(tuple(sorted(c.free_symbols & self.counts)), []).append(c.text())
         for read, texts in sorted(groups.items()):
             end = "".join(f"_{_var(v)}" for v in read)
@@ -3948,9 +3940,24 @@ def _stated(
     """:func:`lean` of the sides as they are given."""
     with lean_sym.memo():
         source = _lean(theorem, name, describe, semantic, guards)
-    if not isinstance(theorem, Theorem) or theorem.domain or theorem.assumptions or guards:
+    if isinstance(theorem, Refutation):
         return source
-    return lean_values.lighter(source, theorem.lhs, theorem.rhs, name, describe)
+    if isinstance(theorem, Theorem) and not (theorem.domain or theorem.assumptions or guards):
+        lighter = lean_values.lighter(source, theorem.lhs, theorem.rhs, name, describe)
+        source = source if _unstated(lighter, name, theorem) else lighter
+    if missing := _unstated(source, name, theorem):
+        raise KernelError(f"no Lean export: {UNSTATED} {missing}")
+    return source
+
+
+UNSTATED = "no route states in its theorem that the scalars are defined only where"
+
+
+def _unstated(source: str, name: str, claim: Theorem | Symbolic) -> str:
+    """:func:`~archytaszx.semantics.defined.unstated` for the claim's sides and clauses."""
+    general = claim.lhs.family is not None or claim.rhs.family is not None
+    var = (lambda v: "p_" + re.sub(r"\W", "_", v.replace("·", ""))) if general else _var
+    return unstated(source, name, (claim.lhs, claim.rhs), claim.domain, var)
 
 
 _EXPORTING: ContextVar[bool] = ContextVar("exporting", default=False)
@@ -3983,6 +3990,83 @@ _NO_ROUTE: tuple[type[Exception], ...] = (
     *DOMAIN_ERRORS,
 )
 """What an export route raises on a pair outside its domain."""
+
+
+def _semantic_sources(
+    theorem: Theorem, name: str, describe: Callable[[Diagram], str] | None
+) -> Iterator[str]:
+    """The Lean files of the routes over the networks or the diagrams, in the order tried."""
+    if _long_chain(theorem):
+        try:
+            yield lean_sym.export_forced(theorem.lhs, theorem.rhs, name)
+        except (*_NO_ROUTE, ValueError):  # type: ignore[misc]
+            pass
+    source: str | None = None
+    try:
+        source = lean_net.export(theorem, name, describe)
+    except _NO_ROUTE:
+        pass
+    if source is not None and ("\naxiom unproved_" not in source or "CuccInst.inst_lin" in source):
+        yield source
+    cucc = _cucc_net(theorem.lhs, theorem.rhs, name)
+    if cucc is not None:
+        yield cucc
+    try:
+        yield export_fraction(theorem.lhs, theorem.rhs, name, describe)
+    except _NO_ROUTE:
+        pass
+    late = False
+    try:
+        yield lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe, brief=True)
+    except lean_sym.Expansion:
+        late = True
+    except _NO_ROUTE:
+        pass
+    try:
+        yield lean_sym.export_joined(theorem, name, describe)
+    except _NO_ROUTE:
+        pass
+    path = _path_sum_export(theorem, name) if source is None else None
+    if path is not None:
+        yield path
+    if late:
+        try:
+            yield lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
+        except _NO_ROUTE:
+            pass
+    boxed = free_mult_symbols(theorem.lhs) & free_mult_symbols(theorem.rhs)
+    counts = tuple(v for v in theorem.variables if v in boxed)
+    family = None
+    if counts == tuple(theorem.variables):
+        family = lean_adder.export_family(theorem.lhs, theorem.rhs, counts, name)
+    family = family or lean_family.export_family(theorem.lhs, theorem.rhs, counts, name)
+    family = family or lean_idx_family.export_index(theorem.lhs, theorem.rhs, counts, name)
+    family = family or lean_tree.export_tree(theorem.lhs, theorem.rhs, counts, name)
+    if family is not None:
+        yield family
+    values = (
+        None if theorem.assumptions else _values_export(theorem.lhs, theorem.rhs, name, describe)
+    )
+    if values is not None:
+        yield values
+    expanded = _expanded_export(theorem, name, describe)
+    if expanded is not None:
+        yield expanded
+    if source is not None:
+        yield source
+    if theorem.variables and not theorem.assumptions:
+        from archytaszx.semantics.lean_meet import export_meeting
+
+        try:
+            yield export_meeting(theorem.lhs, theorem.rhs, name)
+        except _NO_ROUTE:
+            pass
+        from archytaszx.semantics.lean_hub import export_hub
+
+        try:
+            yield export_hub(theorem.lhs, theorem.rhs, name)
+        except _NO_ROUTE:
+            pass
 
 
 def _lean(
@@ -4054,81 +4138,9 @@ def _lean(
         except _NO_ROUTE as exc:
             raise KernelError(f"no Lean export of a family of bounded width: {exc}") from exc
     if semantic and not guards:
-        if _long_chain(theorem):
-            try:
-                return lean_sym.export_forced(theorem.lhs, theorem.rhs, name)
-            except (*_NO_ROUTE, ValueError):  # type: ignore[misc]
-                pass
-        source: str | None = None
-        try:
-            source = lean_net.export(theorem, name, describe)
-        except _NO_ROUTE:
-            pass
-        if source is not None and (
-            "\naxiom unproved_" not in source or "CuccInst.inst_lin" in source
-        ):
-            return source
-        cucc = _cucc_net(theorem.lhs, theorem.rhs, name)
-        if cucc is not None:
-            return cucc
-        try:
-            return export_fraction(theorem.lhs, theorem.rhs, name, describe)
-        except _NO_ROUTE:
-            pass
-        late = False
-        try:
-            return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe, brief=True)
-        except lean_sym.Expansion:
-            late = True
-        except _NO_ROUTE:
-            pass
-        try:
-            return lean_sym.export_joined(theorem, name, describe)
-        except _NO_ROUTE:
-            pass
-        path = _path_sum_export(theorem, name) if source is None else None
-        if path is not None:
-            return path
-        if late:
-            try:
-                return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
-            except _NO_ROUTE:
-                pass
-        boxed = free_mult_symbols(theorem.lhs) & free_mult_symbols(theorem.rhs)
-        counts = tuple(v for v in theorem.variables if v in boxed)
-        family = None
-        if counts == tuple(theorem.variables):
-            family = lean_adder.export_family(theorem.lhs, theorem.rhs, counts, name)
-        family = family or lean_family.export_family(theorem.lhs, theorem.rhs, counts, name)
-        family = family or lean_idx_family.export_index(theorem.lhs, theorem.rhs, counts, name)
-        family = family or lean_tree.export_tree(theorem.lhs, theorem.rhs, counts, name)
-        if family is not None:
-            return family
-        values = (
-            None
-            if theorem.assumptions
-            else _values_export(theorem.lhs, theorem.rhs, name, describe)
-        )
-        if values is not None:
-            return values
-        expanded = _expanded_export(theorem, name, describe)
-        if expanded is not None:
-            return expanded
-        if source is not None:
-            return source
-        if theorem.variables and not theorem.assumptions:
-            from archytaszx.semantics.lean_meet import export_meeting
-
-            try:
-                return export_meeting(theorem.lhs, theorem.rhs, name)
-            except _NO_ROUTE:
-                pass
-            from archytaszx.semantics.lean_hub import export_hub
-
-            try:
-                return export_hub(theorem.lhs, theorem.rhs, name)
-            except _NO_ROUTE:
-                pass
+        for source in _semantic_sources(theorem, name, describe):
+            if not _unstated(source, name, theorem):
+                return source
     out = _Lean(describe or _summary, semantic)
     out.guards = dict(guards or {})
     out.counts = _count_names(theorem)

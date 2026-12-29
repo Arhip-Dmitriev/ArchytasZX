@@ -29,7 +29,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.generators import FOURIER_BOX, X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
-from archytaszx.semantics.defined import defined_conditions
+from archytaszx.semantics.defined import defined_text, excluded_counts
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_scalar import _lift
 
@@ -503,17 +503,6 @@ def _flag(x: bool) -> str:
 
 def _end(p: End) -> str:
     return f"⟨{p[0]}, {_flag(p[1])}, {p[2]}⟩"
-
-
-def _excluded(left: Diagram, right: Diagram, count: sp.Symbol) -> list[int]:
-    """The values of ``count`` at which a scalar, weight or phase of the sides is undefined."""
-    out = set()
-    for c in defined_conditions(left, right):
-        point = c.excluded
-        if point is None or point[0].name != count.name:
-            raise NetUnsupported(f"a scalar is defined only where {c.text()}")
-        out.add(int(point[1]))
-    return sorted(x for x in out if x >= 0)
 
 
 class _Export:
@@ -1095,7 +1084,9 @@ def export_hub(left: Diagram, right: Diagram, name: str = "main") -> str:
     }
     _need(len(symbols) == 1, "the box multiplicities have no single symbol")
     count = symbols.pop()
-    out = _excluded(left, right, count)
+    out = excluded_counts(left, right, count.name)
+    if out is None:
+        raise NetUnsupported(f"a scalar is defined only where {defined_text(left, right)}")
     return _Export(Hub(left, count), Hub(right, count), _var(str(count)), out).source(name)
 
 

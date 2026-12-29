@@ -21,6 +21,7 @@ an equation's.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
@@ -28,6 +29,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
 from archytaszx.diagram.graph import Diagram, GraphError
 from archytaszx.semantics.boundary import same_boundary
+from archytaszx.semantics.defined import excluded_counts
 from archytaszx.semantics.lean_idx import CHECKED, IdxUnsupported, Templates, templates
 
 
@@ -292,9 +294,12 @@ def export_index(
     from archytaszx.repl.parser import ParseError
 
     symbol = symbols[0]
-    base = _dimension((lhs, rhs))
-    if base is None:
+    base, out = _dimension((lhs, rhs)), excluded_counts(lhs, rhs, symbol)
+    if base is None or out is None:
         return None
+    lhs, rhs = lhs.copy(), rhs.copy()
+    for side in (lhs, rhs):
+        side.set_divisors(())
     for flipped in (False, True):
         sides = (rhs, lhs) if flipped else (lhs, rhs)
         for eq in EQUATIONS:
@@ -320,17 +325,27 @@ def export_index(
                 and own[0].phases == ref[0].phases
                 and [_plain(t) for t in own] == [_plain(t) for t in ref]
             ):
-                return _text(eq, own, base, flipped, name)
+                return _text(eq, own, base, flipped, name, [x for x in out if x >= eq.low])
     return None
 
 
-def _text(eq: Equation, sides: list[Templates], base: sp.Expr, flipped: bool, name: str) -> str:
-    """The Lean file of ``eq`` for the terms ``sides`` at the dimension ``base``."""
+def _text(
+    eq: Equation,
+    sides: list[Templates],
+    base: sp.Expr,
+    flipped: bool,
+    name: str,
+    out: Sequence[int] = (),
+) -> str:
+    """The Lean file of ``eq`` for the terms ``sides`` at the dimension ``base``, without the
+    counts ``out``."""
+    held = [f"n ≠ {x}" for x in out]
     order = (1, 0) if flipped else (0, 1)
     terms = [f"{eq.scalars[i][1]} ({'idxR' if i else 'idxL'}.expand n)" for i in order]
     free = eq.base is None and base.is_Symbol
     dims = "(d : ℕ) (hd : 0 < d) " if free else ""
     low = f" (hn : {eq.low} ≤ n)" if eq.low else ""
+    low += "".join(f" (h_def{i} : {x})" for i, x in enumerate(held))
     goal = f"DEqual ({eq.env}) {terms[0]} {terms[1]}"
     proof = f"({eq.proof}).symm" if flipped else eq.proof
     if eq.base is None and not free:
@@ -346,6 +361,7 @@ def _text(eq: Equation, sides: list[Templates], base: sp.Expr, flipped: bool, na
         *(f"  {line}" for line in eq.says),
         f"  {eq.proof.split()[0]} proves the expansions of idxL and idxR, with the scalars of both",
         f"  sides, the same tensor for every n >= {eq.low} and {where}.",
+        *([f"  The scalars are defined where {', '.join(held)}."] if held else []),
         "-/",
         "",
         "import ArchytasZX",
