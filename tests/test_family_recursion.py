@@ -15,7 +15,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -98,11 +99,59 @@ link s.out0 -> t.in0 when n-m=0
 inputs s.in0
 outputs t.out0"""
 
+DOUBLED = """count n
+a = Z(1 -> 1); z = Z(1 -> 2); x = Z(1 -> 1); t = Z(1 -> 1)
+repeat l<n, w in 2^l as V: z, x
+repeat u in 2^n as T: t
+repeat r<1 as R: a
+link z.out1[l,w] -> x.in0[l,w]
+link a.out0[0] -> z.in0[0,""] when n>=1
+link z.out0[l,w] -> z.in0[l+1, w++0] when l+1<n
+link x.out0[l,w] -> z.in0[l+1, w++1] when l+1<n
+link z.out0[l,w] -> t.in0[w++0] when l+1=n
+link x.out0[l,w] -> t.in0[w++1] when l+1=n
+link a.out0[0] -> t.in0[""] when n=0
+outputs t.out0[u]
+inputs a.in0[r]"""
+ONE = """count n
+s = Z(1 -> 1); t = Z(1 -> 1)
+repeat r<1 as S: s
+repeat u in 2^n in S: s.out0
+repeat u in 2^n as T: t
+link s.out0[0,u] -> t.in0[u]
+outputs t.out0[u]
+inputs s.in0[r]"""
+STEP = """count n
+s = Z(1 -> 1); v = Z(1 -> 2); t = Z(1 -> 1)
+repeat w in 2^n as V: v
+repeat r<1 as S: s
+repeat w in 2^n in S: s.out0
+repeat u in 2^(n+1) as T: t
+link s.out0[0,w] -> v.in0[w]
+link v.out0[w] -> t.in0[w++0]
+link v.out1[w] -> t.in0[w++1]
+inputs s.in0[r]
+outputs t.out0[u]"""
+STEPPED = ONE.replace("2^n", "2^(n+1)")
+
+
+def _with_w(text: str) -> str:
+    """``text`` with W nodes in place of the spiders ``a``, ``s``, ``v`` and ``z``."""
+    return re.sub(r"\b([asvz]) = Z", r"\1 = W", text)
+
+
 EQUATIONS = {
     "a tree of spiders": (TREE, SPIDER, "(n-1)", "n"),
     "a tree over words": (LEVELS, LEAVES, "v = Z(1 -> 1)", "v = Z(1 -> 1) phase{k: k/d}"),
     "gates and their inverses": (UNDONE, WIRE, "-a*k", "-2*a*k"),
     "fewer gates": (MORE, LESS, "-a*k", "-2*a*k"),
+    "a tree of doublings": (DOUBLED, ONE, "x = Z(1 -> 1)", "x = Z(1 -> 1) phase{k: k/d}"),
+    "a tree of doublings with W": (
+        _with_w(DOUBLED),
+        _with_w(ONE),
+        "x = Z(1 -> 1)",
+        "x = Z(1 -> 1) phase{k: k/d}",
+    ),
 }
 
 
@@ -118,6 +167,21 @@ def test_proved_by_recursion_and_not_when_altered(name: str) -> None:
     assert ("side has no general boxes" in text) == (right == WIRE)
     a, b = (parse_dsl(t.replace(old, new)) for t in (left, right))
     assert general_proof(a, b, WAYS) is None
+
+
+@pytest.mark.parametrize("given", [str, _with_w])
+def test_a_spider_with_twice_the_legs(given: Callable[[str], str]) -> None:
+    text, b = given(STEP), parse_dsl(given(STEPPED))
+    proof = general_proof(parse_dsl(text), b, WAYS)
+    assert proof is not None
+    export_general(proof)
+    for old, new in (("t = Z(1 -> 1)", "t = Z(1 -> 1) phase{k: k/d}"), ("t = Z", "t = X")):
+        assert general_proof(parse_dsl(text.replace(old, new)), b, WAYS) is None
+
+
+def test_a_spider_of_z_with_legs_of_w() -> None:
+    for left, right in ((STEP.replace("v = Z", "v = W"), STEPPED), (STEP, _with_w(STEPPED))):
+        assert general_proof(parse_dsl(left), parse_dsl(right), WAYS) is None
 
 
 def _step() -> tuple[Diagram, Diagram, dict[str, Any]]:

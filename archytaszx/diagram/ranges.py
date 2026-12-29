@@ -309,6 +309,20 @@ def subst(term: Lin, values: Values) -> Lin:
     return out
 
 
+def shortened(term: Term) -> Term:
+    """``term``, for a word without each digit that is added and dropped again."""
+    if not isinstance(term, Word):
+        return term
+    steps: list[Step] = []
+    for step in term.steps:
+        undone = {"init": "last", "tail": "first"}.get(step.kind)
+        if steps and undone == steps[-1].kind:
+            steps.pop()
+        else:
+            steps.append(step)
+    return Word(term.name, term.size, term.base, tuple(steps))
+
+
 def subst_word(word: Word, values: Values) -> Word:
     """``word`` with each name of ``values`` replaced, its own name included."""
     new = values.get(word.name) if word.name else None

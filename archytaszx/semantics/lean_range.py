@@ -44,6 +44,8 @@ from archytaszx.diagram.generators import (
 from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
 from archytaszx.diagram.links import Range, Wires
 from archytaszx.diagram.ranges import (
+    FALSE,
+    TRUE,
     Atom,
     Cond,
     Lin,
@@ -54,9 +56,11 @@ from archytaszx.diagram.ranges import (
     at_most,
     below,
     both,
+    either,
     equal,
     holds,
     names_of,
+    negated,
     num,
     satisfiable,
     var,
@@ -203,8 +207,51 @@ def nat(term: Term, names: Names) -> str:
     return f"(Int.toNat {text})" if len(term.coeffs) != 1 or term.const else f"(Int.toNat ({text}))"
 
 
+def _signs(term: Lin) -> tuple[Lin, Lin]:
+    """``term`` as the difference of two terms without minus signs."""
+    plus = Lin(max(term.const, 0), tuple((a, c) for a, c in term.coeffs if c > 0))
+    minus = Lin(max(-term.const, 0), tuple((a, -c) for a, c in term.coeffs if c < 0))
+    return plus, minus
+
+
+def _pruned(cond: Cond) -> Cond:
+    """A conjunction, the cases of its disjunctions that another part excludes left out."""
+    if cond.kind != "and":
+        return cond
+    parts = [
+        either(*(q for q in p.parts if negated(q) not in cond.parts)) if p.kind == "or" else p
+        for p in cond.parts
+    ]
+    return FALSE if FALSE in parts else both(*parts)
+
+
+def _folded(cond: Cond) -> Cond:
+    """``cond`` without the parts that numbers settle or that no natural numbers meet."""
+    if cond.kind in ("and", "or"):
+        parts = [_folded(p) for p in cond.parts]
+        if cond.kind == "and":
+            return _pruned(both(*parts))
+        return TRUE if TRUE in parts else either(*parts)
+    plus, minus = _signs(cond.term)
+    if not (_is_nat(plus) and _is_nat(minus)):
+        return cond
+    if (minus == Lin() and plus.const) or (cond.kind == "eq" and plus == Lin() and minus.const):
+        return FALSE
+    if plus == Lin() and not minus.coeffs and (cond.kind == "le" or minus == Lin()):
+        return TRUE
+    return cond
+
+
 def prop(cond: Cond, names: Names) -> str:
-    """``cond`` as a Lean proposition."""
+    """``cond`` as a Lean proposition, shortened by :func:`_folded`."""
+    short = _folded(cond)
+    if short in (TRUE, FALSE) and cond not in (TRUE, FALSE):
+        return "0 = 0" if short == TRUE else "1 ≤ 0"
+    return _prop(short, names)
+
+
+def _prop(cond: Cond, names: Names) -> str:
+    """``cond`` as a Lean proposition, as it is."""
     if cond.kind in ("and", "or"):
         if not cond.parts:
             return "True" if cond.kind == "and" else "False"
@@ -212,12 +259,10 @@ def prop(cond: Cond, names: Names) -> str:
             return "True"
         return (
             "("
-            + {"and": " ∧ ", "or": " ∨ "}[cond.kind].join(prop(p, names) for p in cond.parts)
+            + {"and": " ∧ ", "or": " ∨ "}[cond.kind].join(_prop(p, names) for p in cond.parts)
             + ")"
         )
-    t = cond.term
-    plus = Lin(max(t.const, 0), tuple((a, c) for a, c in t.coeffs if c > 0))
-    minus = Lin(max(-t.const, 0), tuple((a, -c) for a, c in t.coeffs if c < 0))
+    plus, minus = _signs(cond.term)
     ints = not (_is_nat(plus) and _is_nat(minus))
     sign = "≤" if cond.kind == "le" else "="
     return f"{_sum(plus, names, ints)} {sign} {_sum(minus, names, ints)}"
@@ -401,6 +446,7 @@ class FamWriter:
         self.sizes: tuple[str, ...] = ()
         self.beta = ""
         self.fixed: dict[str, Word] = {}
+        self.heads: set[str] = set()
 
     def fresh(self, stem: str) -> str:
         self.made += 1
@@ -426,7 +472,7 @@ class FamWriter:
         lists = "".join(f"({params[w.name]} : List ℕ) " for w in words)
         least = [at_most(num(1), var(n)) for n in self.sizes if n in params]
         assumed = both(assumed, *least)
-        stated = " ∧ ".join([*(held(w, params) for w in words), prop(assumed, params)])
+        stated = " ∧ ".join([*(held(w, params) for w in words), _prop(_pruned(assumed), params)])
         named = f"({' '.join(numbers)} : ℕ) " if numbers else ""
         return f"{reals}{named}{lists}(hp : {stated})"
 

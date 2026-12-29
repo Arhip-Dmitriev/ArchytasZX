@@ -16,16 +16,19 @@ the one with a node per copy."""
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from archytaszx.diagram.general import Family, GeneralDiagram, _node_at
 from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
-from archytaszx.diagram.links import Range, Wires, copies, tuple_at
+from archytaszx.diagram.links import Range, Tuple, Wires, copies, tuple_at
+from archytaszx.diagram.ranges import Word, value
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_range import (
     SAME,
     FamWriter,
+    WordText,
     _Alt,
     _cases,
     _Fam,
@@ -34,8 +37,14 @@ from archytaszx.semantics.lean_range import (
     _proof,
 )
 
-Copy = tuple[int, tuple[int, ...]]
+Copy = tuple[int, Tuple]
 """A family and the values of its indices."""
+
+NONE = "exfalso; first | gom | (simp [rd] at h; done) | (simp [rd] at h; omega)"
+"""The proof that a condition fails at numbers."""
+
+WORDS = 16
+"""The most values of one word index in a base case."""
 
 
 @dataclass
@@ -47,13 +56,14 @@ class Unrolled:
     nodes: list[Copy]
     links: list[Copy]
     items: list[Copy]
+    put: Mapping[str, int]
 
 
-def _numbers(found: tuple[object, ...]) -> tuple[int, ...]:
-    out = tuple(v for v in found if isinstance(v, int))
-    if len(out) != len(found):
-        raise NetUnsupported("a word index in the Lean export of a general box")
-    return out
+def _texts(values: Tuple) -> list[str]:
+    """The Lean text of each index value."""
+    return [
+        str(v) if isinstance(v, int) else WordText(f"[{', '.join(map(str, v))}]") for v in values
+    ]
 
 
 def unrolled(diagram: Diagram, put: Mapping[str, int]) -> Unrolled:
@@ -63,7 +73,7 @@ def unrolled(diagram: Diagram, put: Mapping[str, int]) -> Unrolled:
     assert whole is not None
     f = whole.given(put).map(lambda node: _node_at(node, put), lambda s: s)
     refs = {ref: i for i, ref in enumerate(whole.ports)}
-    at: dict[tuple[PortRef, tuple[int, ...]], PortRef] = {}
+    at: dict[tuple[PortRef, Tuple], PortRef] = {}
     nodes: list[tuple[str, Node]] = []
     origin: list[Copy] = []
     for i, (name, node) in enumerate(f.nodes):
@@ -74,8 +84,8 @@ def unrolled(diagram: Diagram, put: Mapping[str, int]) -> Unrolled:
                 for values in found:
                     new = PortRef(NodeId(len(nodes)), port.direction, index[port.direction])
                     index[port.direction] += 1
-                    at[port, _numbers(tuple(values))] = new
-            origin.append((i, _numbers(tuple(tuple_at(f.range_of(f.homes[i]).vars, point)))))
+                    at[port, tuple(values)] = new
+            origin.append((i, tuple(tuple_at(f.range_of(f.homes[i]).vars, point))))
             nodes.append((f"{name}{len(nodes)}", copy))
     wires: list[Wires[PortRef]] = []
     links: list[Copy] = []
@@ -83,8 +93,8 @@ def unrolled(diagram: Diagram, put: Mapping[str, int]) -> Unrolled:
     first = 0
     for w in f.wires:
         for point in copies(w.range, {}):
-            values = _numbers(tuple(tuple_at(w.range.vars, point)))
-            ends = [(at[p, _numbers(tuple(tuple_at(terms, point)))], ()) for p, terms in w.ends]
+            values = tuple(tuple_at(w.range.vars, point))
+            ends = [(at[p, tuple(tuple_at(terms, point))], ()) for p, terms in w.ends]
             if w.kind == "link":
                 wires.append(Wires("link", Range(), tuple(ends), w.text))
                 links.append((sum(x.kind == "link" for x in f.wires[: f.wires.index(w)]), values))
@@ -98,7 +108,64 @@ def unrolled(diagram: Diagram, put: Mapping[str, int]) -> Unrolled:
     )
     back = {new: (refs[old], values) for (old, values), new in at.items()}
     made = GeneralDiagram(family, diagram.scalar, diagram.parameters)
-    return Unrolled(made, [back[ref] for ref in family.ports], origin, links, items)
+    return Unrolled(made, [back[ref] for ref in family.ports], origin, links, items, put)
+
+
+def _by_words(x: _Alt, lines: Mapping[Tuple, str], put: Mapping[str, int]) -> str:
+    """The lines of the copies of ``x``, split by the numbers, then by each word."""
+    names = [str(v.name) for v in x.range.vars]
+    numbers = [i for i, v in enumerate(x.range.vars) if not isinstance(v, Word)]
+    words = [i for i, v in enumerate(x.range.vars) if isinstance(v, Word)]
+    found = dict.fromkeys(tuple(values[i] for i in numbers) for values in lines)
+    where = " ∨ ".join(
+        "(" + " ∧ ".join(f"{x.binders[i]} = {v}" for i, v in zip(numbers, at, strict=True)) + ")"
+        for at in found
+    )
+    ways = " | ".join("⟨" + ", ".join(["rfl"] * len(numbers)) + "⟩" for _ in found)
+    text, pad = "", "    · "
+    if numbers:
+        text, pad = f"    · rcases (by gom : {where}) with {ways}\n", "      · "
+    for at in found:
+        here = {**put, **{names[i]: v for i, v in zip(numbers, at, strict=True)}}
+        lists = []
+        lead = pad
+        for i in words:
+            v = x.range.vars[i]
+            assert isinstance(v, Word)
+            size, base = value(v.size, here), value(v.base, here)
+            if size < 0 or base**size > WORDS:
+                raise NetUnsupported("a base case with many values of a word index")
+            every = list(itertools.product(range(base), repeat=size))
+            lists.append(every)
+            y, shown = x.binders[i], _texts(tuple(every))
+            text += (
+                f"{lead}have e{i} := mem_wordsOf (b := {base}) (k := {size}) (w := {y}) "
+                "(by gd) (by gd)\n"
+            )
+            lead = " " * len(pad)
+            text += (
+                f"{lead}rw [show wordsOf {base} {size} = [{', '.join(shown)}] from rfl] at e{i}\n"
+            )
+            text += f"{lead}simp only [List.mem_cons, List.not_mem_nil, or_false] at e{i}\n"
+            text += f"{lead}{'exact e' + str(i) + '.elim' if not every else ''}".rstrip() + "\n"
+        if not all(lists):
+            continue
+        rows = list(itertools.product(*lists))
+        text = text.rstrip() + "\n"
+        split = " | ".join("rfl" for _ in lists[0])
+        text += f"{lead}rcases e{words[0]} with {split}"
+        for i, every in zip(words[1:], lists[1:], strict=True):
+            text += f" <;> rcases e{i} with {' | '.join('rfl' for _ in every)}"
+        text += "\n"
+        for row in rows:
+            values: list[int | tuple[int, ...]] = [0] * len(names)
+            for i, n in zip(numbers, at, strict=True):
+                values[i] = n
+            for i, w in zip(words, row, strict=True):
+                values[i] = w
+            line = lines.get(tuple(values), NONE)
+            text += f"{lead}· {line}\n"
+    return text
 
 
 def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled, beta: str = "") -> str:
@@ -108,7 +175,7 @@ def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled, bet
     args = out.args(params)
 
     def old(x: Copy) -> str:
-        return _label(x[0], [str(v) for v in x[1]])
+        return _label(x[0], _texts(x[1]))
 
     def there(stem: str, xs: Sequence[Copy]) -> str:
         return out.named(params, assumed, stem, [(old(x), _label(i, [])) for i, x in enumerate(xs)])
@@ -127,7 +194,7 @@ def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled, bet
         return _pick(i, n, _proof([], lab))
 
     def was(x: Copy, alts: Sequence[_Alt]) -> str:
-        return _pick(x[0], len(alts), _proof([str(v) for v in x[1]], lab))
+        return _pick(x[0], len(alts), _proof(_texts(x[1]), lab))
 
     def split(on: str, alts: Sequence[_Alt], xs: Sequence[Copy], one: Callable[[int], str]) -> str:
         """A bullet with a line per copy of the families ``alts``."""
@@ -140,6 +207,9 @@ def unroll_lemma(out: FamWriter, a: _Fam, source: str, c: _Fam, u: Unrolled, bet
                 text += "    · exfalso; omega\n"
             elif not x.names:
                 text += f"    · {one(mine[0])}\n"
+            elif x.words:
+                out.heads.add("import ArchytasZX.RangeWords")
+                text += _by_words(x, {xs[k][1]: one(k) for k in mine}, u.put)
             else:
                 where = " ∨ ".join(
                     "("

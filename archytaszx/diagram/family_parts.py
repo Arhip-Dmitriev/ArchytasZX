@@ -54,6 +54,7 @@ from archytaszx.diagram.ranges import (
     Lin,
     RangeError,
     Term,
+    Undecided,
     Word,
     below,
     both,
@@ -64,6 +65,7 @@ from archytaszx.diagram.ranges import (
     negated,
     num,
     satisfiable,
+    shortened,
     subst,
     subst_cond,
     subst_term,
@@ -216,8 +218,46 @@ def without_identities(diagram: Diagram, nodes: Sequence[int]) -> GeneralDiagram
     return d.finish()
 
 
+def without_ends(diagram: Diagram, nodes: Sequence[int]) -> GeneralDiagram:
+    """``diagram`` without the nodes at these positions, each an identity spider without indices
+    between one boundary item and one link, which gives the item its other end."""
+    d = _draft(diagram)
+    for i in nodes:
+        piece = d.pieces[i]
+        keys = {p.key for p in piece.ports}
+        met = [w for w in d.wires if any(k in keys for k, _ in w.ends)]
+        if (
+            piece.node.generator_type is not Z_SPIDER
+            or piece.node.phase is not None
+            or piece.home is not None
+            or [p.direction for p in piece.ports] != [Direction.INPUT, Direction.OUTPUT]
+            or any(p.box is not None for p in piece.ports)
+            or repr(piece.node.inputs[0].dim) != repr(piece.node.outputs[0].dim)
+            or sorted(len(w.ends) for w in met) != [1, 2]
+            or any(w.range != Range() for w in met)
+        ):
+            raise MoveError(f"{piece.name} is no identity spider at one boundary item")
+        item, link = sorted(met, key=lambda w: len(w.ends))
+        end = next(e for e in link.ends if e[0] not in keys)
+        d.wires = [replace(w, ends=(end,)) if w is item else w for w in d.wires if w is not link]
+    d.pieces = [p for i, p in enumerate(d.pieces) if i not in set(nodes)]
+    return d.finish()
+
+
 def _joined(assumed: Cond, x: Wires[Key], i: int, y: Wires[Key], j: int) -> Wires[Key]:
-    """The links ``x`` and ``y`` as one where their ends ``i`` and ``j`` are the same copy."""
+    """The links ``x`` and ``y`` as one where their ends ``i`` and ``j`` are the same copy: over
+    the indices of both, of ``y`` alone when two words are not compared, or none when one of the
+    two has none and the other is indexed by the copy."""
+    for (one, a), (all_, b) in (((x, i), (y, j)), ((y, j), (x, i))):
+        words = any(isinstance(v, Word) for v in all_.range.vars)
+        if not words or one.range.vars or all_.ends[b][1] != all_.range.vars:
+            continue
+        at = all_.range.bind(one.ends[a][1])
+        other, terms = all_.ends[1 - b]
+        ends = one.ends[1 - a], (other, tuple(subst_term(t, at) for t in terms))
+        guard = both(one.range.guard, all_.range.at(one.ends[a][1]))
+        text = f"{x.text}; {y.text}"
+        return Wires("link", Range((), guard), ends if one is x else ends[::-1], text)
     taken = {*x.range.names, *y.range.names, *names_of(x.range.guard), *names_of(y.range.guard)}
     fresh = (n for k in itertools.count() if (n := hidden("joined", k)) not in taken)
     values: dict[str, Term] = {}
@@ -228,13 +268,19 @@ def _joined(assumed: Cond, x: Wires[Key], i: int, y: Wires[Key], j: int) -> Wire
         else:
             values[str(v.name)] = var(new)
     far = [subst_term(t, values) for t in y.ends[j][1]]
-    same = both(*(equal(a, b) for a, b in zip(x.ends[i][1], far, strict=True)))
-    guard = both(x.range.guard, subst_cond(y.range.guard, values), same)
     other, terms = y.ends[1 - j]
-    ends = (x.ends[1 - i], (other, tuple(subst_term(t, values) for t in terms)))
-    return Wires(
-        "link", Range((*x.range.vars, *values.values()), guard), ends, f"{x.text}; {y.text}"
-    )
+    last = (other, tuple(subst_term(t, values) for t in terms))
+    text, own = f"{x.text}; {y.text}", subst_cond(y.range.guard, values)
+    try:
+        same = both(*(equal(a, b) for a, b in zip(x.ends[i][1], far, strict=True)))
+    except Undecided:
+        same, at = member(x, i, far)
+        at = {n: shortened(t) for n, t in at.items()}
+        first = (x.ends[1 - i][0], tuple(subst_term(t, at) for t in x.ends[1 - i][1]))
+        return Wires("link", Range(tuple(values.values()), both(own, same)), (first, last), text)
+    guard = both(x.range.guard, own, same)
+    ends = (x.ends[1 - i], last)
+    return Wires("link", Range((*x.range.vars, *values.values()), guard), ends, text)
 
 
 def as_family(diagram: Diagram, like: Diagram) -> GeneralDiagram:

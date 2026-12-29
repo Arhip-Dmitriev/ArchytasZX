@@ -26,6 +26,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.family_fuse import Joint, fusion, with_phase_moved
+from archytaszx.diagram.generators import W_NODE
 from archytaszx.diagram.graph import Diagram, NodeId, PortRef
 from archytaszx.diagram.links import member
 from archytaszx.diagram.ranges import (
@@ -286,6 +287,9 @@ def merge_lemma(
         if i != j.guest:
             return f"exact fun e => absurd e {s.off(i, j.guest)}"
         texts, bodies = [], []
+        halves = "Or.inl ⟨_, rfl, rfl, NK.kind_one _⟩"
+        if a.family.nodes[j.guest][1].generator_type is W_NODE:
+            halves = f"Or.inr ⟨by gd, rfl, rfl, rfl, rfl, rfl, by\n{only()}⟩"
         for w in j.near:
             if not satisfiable(s.assumed, _own(j.home), w.cond):
                 continue
@@ -297,9 +301,22 @@ def merge_lemma(
                 f"have e2 : {f} {s.args} {label} = {gone} := {value(f, ways(w.to))}\n"
                 f"have e3 : {s.hub} {s.args} {x.label} = {host} := {at_hub}\n"
                 f"rw [e1, e2, e3]\nexact ⟨⟨{s.off(j.hub, j.guest)}, {back}⟩, {s.met(w)},\n"
-                f"  ⟨rfl, rfl⟩, _, _, rfl, NK.kind_one _, rfl, rfl⟩"
+                f"  ⟨rfl, rfl⟩, _, {halves}, rfl, rfl⟩"
             )
         return f"intro _\n{PAD}" + _split(texts, bodies)
+
+    def only() -> str:
+        """The input of a W node is its only one."""
+        rows = []
+        for i, ref in enumerate(a.refs):
+            node = int(ref.node_id)
+            row = "exact fun _ e => absurd e (show ¬(true = false) by decide)"
+            if node != j.guest:
+                row = f"exact fun e => absurd (congrArg Prod.fst e) {s.off(node, j.guest)}"
+            elif i == j.q:
+                row = "intro e _; cases e; rfl"
+            rows.append(f"{PAD}      · {row}")
+        return f"{PAD}      rintro p {_cases(a.ports)}\n" + "\n".join(rows)
 
     def into(i: int) -> str:
         y, node = a.ports[i], int(a.refs[i].node_id)

@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Fusion of two Z spiders of general boxes, copy by copy."""
+"""Fusion of two Z spiders or two W nodes of general boxes, copy by copy."""
 
 from __future__ import annotations
 
@@ -65,12 +65,23 @@ inputs v.in0[j]
 outputs w.out0[j]"""
 
 
+W_LEGS = """count n
+h = W(1 -> 1); v = W(1 -> 2)
+repeat i<n as V: v
+repeat i<n: h.out0
+link h.out0[i] -> v.in0[i]
+inputs h.in0
+outputs v.out0[i]
+outputs v.out1[i]"""
+W_IN_A_BOX = IN_A_BOX.replace("Z(", "W(").replace(" phase{k: a*k/d}", "")
+
+
 def _same_at(a: Diagram, b: Diagram, *counts: int) -> bool:
     pairs = ([d.substitute({"n": n}) for d in (a, b)] for n in counts)
     return all(decide_equal(x, y).verdict is EqualityVerdict.EQUAL for x, y in pairs)
 
 
-@pytest.mark.parametrize("text", [LEGS, ONE_LEG, IN_A_BOX, SOME, TWICE])
+@pytest.mark.parametrize("text", [LEGS, ONE_LEG, IN_A_BOX, SOME, TWICE, W_LEGS, W_IN_A_BOX])
 def test_a_fused_diagram_is_the_same(text: str) -> None:
     a = parse_dsl(text)
     assert a.family is not None
@@ -90,6 +101,10 @@ def test_a_fused_diagram_is_the_same(text: str) -> None:
     ("text", "far"),
     [
         (LEGS, 0),
+        (W_LEGS, 0),
+        (W_LEGS.replace("v = W(1 -> 2)", "v = Z(1 -> 2)"), 1),
+        (W_LEGS.replace("h = W(1 -> 1)", "h = Z(1 -> 1)"), 1),
+        (SOME.replace("Z(", "W(").replace(" phase{k: a*k/d}", ""), 0),
         (LEGS.replace("v = Z(1 -> 1)", "v = X(1 -> 1)"), 1),
         (LEGS.replace("v = Z(1 -> 1)", "v = Z(1 -> 1) phase{k: k/d}"), 1),
         (SOME, 0),

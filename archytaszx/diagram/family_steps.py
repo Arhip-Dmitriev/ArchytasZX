@@ -71,21 +71,35 @@ class Step:
     legs: Legs
 
 
-def ends_of(d: Diagram) -> tuple[int, ...]:
+def ends_of(d: Diagram, ranged: bool = False) -> tuple[int, ...]:
     """The phaseless Z spiders of one input and one output, without indices, that one boundary
-    item and links meet."""
+    item and links meet; with ``ranged`` also those alone in a box that one item meets at every
+    copy."""
     f = _family(d)
     legs = {int(p.node_id) for p, _ in f.legs}
-    bound = [int(w.ends[0][0].node_id) for w in blocks_of(d)]
+    items = blocks_of(d)
+    bound = [int(w.ends[0][0].node_id) for w in items]
+
+    def seated(i: int) -> bool:
+        home = f.homes[i]
+        if home is None:
+            return f.range_of(home) == Range()
+        shared = f.homes.count(home) > 1 or home in dict(f.legs).values()
+        if not ranged or shared or any(b.parent == home for b in f.boxes):
+            return False
+        rng = f.boxes[home].range
+        cond, _ = member(items[bound.index(i)], 0, rng.vars)
+        return not satisfiable(f.assumed, _own(rng), negated(cond))
+
     return tuple(
         i
         for i, (_, n) in enumerate(f.nodes)
         if n.generator_type is Z_SPIDER
         and n.phase is None
         and (len(n.inputs), len(n.outputs)) == (1, 1)
-        and f.range_of(f.homes[i]) == Range()
         and bound.count(i) == 1
         and i not in legs
+        and seated(i)
     )
 
 
@@ -175,10 +189,16 @@ class _Around:
             for e in (0, 1):
                 far = int(w.ends[1 - e][0].node_id)
                 if w.ends[e][0] == port and far in self.ends:
-                    k = next(
-                        k for k, x in enumerate(self.items) if int(x.ends[0][0].node_id) == far
+                    k, x = next(
+                        q for q in enumerate(self.items) if int(q[1].ends[0][0].node_id) == far
                     )
-                    yield member(w, e, at)[0], Slots(k)
+                    cond, found = member(w, e, at)
+                    there = tuple(subst_term(t, found) for t in w.ends[1 - e][1])
+                    meets, item = member(x, 0, there)
+                    yield (
+                        both(cond, meets),
+                        Slots(k, tuple(subst_term(v, item) for v in x.range.vars)),
+                    )
 
     def run(self) -> Step:
         """The context and the match."""

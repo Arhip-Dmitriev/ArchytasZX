@@ -12,7 +12,7 @@
 # limitations under the License.
 
 """Fusion in a diagram with general boxes: every copy of one Z spider goes into the copy of
-another that a link joins it to.
+another that a link joins it to, and a W node by its only input into another W node.
 
 :func:`fuse` takes the links at one port of the spider. Each of its copies meets one of them, and
 one copy of the other spider there. Its other legs become legs of that copy, over the indices of
@@ -38,8 +38,8 @@ from archytaszx.diagram.family_moves import (
     _Port,
 )
 from archytaszx.diagram.general import Box, Family, GeneralDiagram, node_read
-from archytaszx.diagram.generators import Z_SPIDER
-from archytaszx.diagram.graph import Diagram, Node, PortRef
+from archytaszx.diagram.generators import W_NODE, Z_SPIDER
+from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
 from archytaszx.diagram.links import Range, Wires, member
 from archytaszx.diagram.ranges import (
     TRUE,
@@ -101,8 +101,11 @@ def fusion(diagram: Diagram, joint: Joint) -> Fusion:
     if any(w.ends[far][0] != q for w, far in links) or len({p.node_id for p in near}) != 1:
         raise MoveError(f"{text}: the links do not join one port to one node")
     hub, guest = d.pieces[int(near[0].node_id)], d.pieces[int(q.node_id)]
-    if hub is guest or any(x.node.generator_type is not Z_SPIDER for x in (hub, guest)):
-        raise MoveError(f"{text}: no link between two Z spiders")
+    kind = hub.node.generator_type
+    if hub is guest or guest.node.generator_type is not kind or kind not in (Z_SPIDER, W_NODE):
+        raise MoveError(f"{text}: no link between two Z spiders or two W nodes")
+    if kind is W_NODE and [p.key for p in guest.ports if p.direction is Direction.INPUT] != [q]:
+        raise MoveError(f"{text}: a W node goes into another one by its input only")
     if any(p.direction is q.direction for p in near) or q in dict(f.legs):
         raise MoveError(f"{text}: both ends on one side, or a range of legs at the far end")
     inside, outside = f.range_of(hub.home), f.range_of(guest.home)

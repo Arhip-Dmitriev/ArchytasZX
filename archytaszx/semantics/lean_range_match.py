@@ -53,6 +53,10 @@ from archytaszx.semantics.lean_range import (
 )
 
 LAB = "first | rfl | glab"
+PLAIN = (
+    "true_and, and_true, false_and, and_false, true_or, or_true, false_or, or_false, if_true, "
+    "if_false"
+)
 PAIR = f"(congrArg₂ Prod.mk (by {LAB}) (by {LAB}))"
 PAD = "      "
 
@@ -105,7 +109,7 @@ def _value(name: str, ways: int = 1) -> str:
         return f"by {LAB}"
     cases = f"split_ifs <;> ({LAB} | (exfalso; gom))"
     each = " | ".join(f"({_reached(i, ways)})" for i in range(ways))
-    return f"by {LAB} | (simp only [{name}]; {cases}) | {each}"
+    return f"by first | (simp only [{name}, {PLAIN}]; {cases}) | {each} | rfl | glab"
 
 
 def _own(rng: Range) -> Cond:
@@ -491,6 +495,11 @@ def bypass_lemma(out: FamWriter, a: _Fam, c: _Fam, spider: int) -> str:
         here = f"⟨{', '.join([*a.terms(alt, x.at), PAIR, 'by gd'])}⟩"
         return f"Or.{'inr' if x.end else 'inl'} {_pick(x.link, len(a.joins), here)}"
 
+    def alone(k: int) -> bool:
+        """Whether a joined link has the indices of its second link only."""
+        first, second = (len(a.links[i].range.vars) for i in made[k])
+        return first > 0 and len(c.links[k].range.vars) == second
+
     def gone(i: int) -> str:
         if i != spider:
             return f"exact fun e => absurd e {other(i)}"
@@ -498,7 +507,9 @@ def bypass_lemma(out: FamWriter, a: _Fam, c: _Fam, spider: int) -> str:
         for one, two in itertools.product(*ways):
             if not satisfiable(assumed, _own(around.home), one.cond, two.cond):
                 continue
-            joined = f"⟨{', '.join([*a.terms(alt, [*one.at, *two.at]), PAIR, 'by gd'])}⟩"
+            k = made.index((one.link, two.link))
+            own = two.at if alone(k) else [*one.at, *two.at]
+            joined = f"⟨{', '.join([*a.terms(alt, own), PAIR, 'by gd'])}⟩"
             ends = [f"⟨{held(x.port, a.terms(alt, x.terms))}, {off(x.port)}⟩" for x in (one, two)]
             texts.append(prop(both(one.cond, two.cond), names))
             bodies.append(
@@ -510,7 +521,7 @@ def bypass_lemma(out: FamWriter, a: _Fam, c: _Fam, spider: int) -> str:
                 + f"exact ⟨⟨{held(pa, alt.binders)}, {held(pb, alt.binders)}, rfl, rfl⟩,\n"
                 + f"  ⟨NK.kind_one _, rfl, rfl⟩, {ends[0]}, {ends[1]},\n"
                 + f"  {met(one)}, {met(two)},\n"
-                + f"  Or.inl {_pick(made.index((one.link, two.link)), len(made), joined)}⟩"
+                + f"  Or.inl {_pick(k, len(made), joined)}⟩"
             )
         return f"intro _\n{PAD}" + _split(texts, bodies)
 
@@ -538,10 +549,12 @@ def bypass_lemma(out: FamWriter, a: _Fam, c: _Fam, spider: int) -> str:
         x, i = c.joins[k], made[k][0]
         if len(made[k]) == 1:
             return f"exact Or.inl (Or.inl {_pick(i, len(a.joins), _proof(x.binders))})"
+        side = int(alone(k))
+        i = made[k][side]
         w = a.links[i]
         size = len(w.range.vars)
         own = _Alt(w.range, dict(zip(w.range.names, x.binders[:size], strict=True)), "")
-        terms = a.terms(own, w.ends[around.met[0][i]][1])
+        terms = a.terms(own, w.ends[around.met[side][i]][1])
         here = _pick(spider, len(a.nodes), _proof(terms))
         ends = ", ".join(
             f"Eq.symm ({_value(h, len(xs))})" for h, xs in zip((p, q), ways, strict=True)

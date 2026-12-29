@@ -41,7 +41,14 @@ from archytaszx.diagram.family_moves import (
     blocks_of,
     tidy,
 )
-from archytaszx.diagram.family_parts import Places, names_in, plain_pair, with_wires
+from archytaszx.diagram.family_parts import (
+    Places,
+    names_in,
+    plain_pair,
+    with_wires,
+    without_ends,
+    without_identities,
+)
 from archytaszx.diagram.family_split import (
     find_linked,
     hub_links,
@@ -54,7 +61,7 @@ from archytaszx.diagram.family_split import (
 )
 from archytaszx.diagram.family_steps import Pocket, Step, around, ends_of, pocket, shifts
 from archytaszx.diagram.general import Family
-from archytaszx.diagram.generators import Z_SPIDER
+from archytaszx.diagram.generators import W_NODE, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, NodeId, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
 from archytaszx.diagram.mixed import is_pure
@@ -203,7 +210,7 @@ class _Search:
             found = self.plain(*plain_pair(a, b))
             return None if found is None else kernel.without_boxes(found, a, b)
         if "match" in self.ways:
-            found = self.fused(a, b, depth)
+            found = self.shorter(a, b, depth) or self.fused(a, b, depth)
             if found is not None:
                 return found
         tries = {"copies": self.copies, "induction": self.induction, "recursion": self.recursion}
@@ -213,8 +220,34 @@ class _Search:
                 return found
         return None
 
+    def shorter(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """The equation without the identity spiders that W nodes meet."""
+        nodes = _between(a), _between(b)
+        if not any(nodes):
+            return self.ended(a, b, depth)
+        rest = self.solve(*kernel.bare(a, b, *nodes), depth)
+        return None if rest is None else kernel.identities(rest, a, b, *nodes)
+
+    def ended(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
+        """The equation without the identity spiders between a boundary item and a W node."""
+        ends = _at_ends(a), _at_ends(b)
+        if not any(ends):
+            return None
+        short = [
+            without_ends(d, [i for i, _ in found]) for d, found in zip((a, b), ends, strict=True)
+        ]
+        rest = self.solve(short[0], aligned(*short), depth)
+        if rest is None:
+            return None
+        sides = []
+        for d, less, found in zip((a, b), (rest.lhs, rest.rhs), ends, strict=True):
+            items = tuple(k for _, k in found)
+            same = kernel.relabel(*kernel.wired(d, less, (), items)) if items else kernel.refl(d)
+            sides.append(kernel.wires(same, d, less, (), items) if items else same)
+        return kernel.trans(kernel.trans(sides[0], rest), kernel.symm(sides[1]))
+
     def fused(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
-        """The equation with every link between two Z spiders fused that can be."""
+        """The equation with every link between two Z spiders or two W nodes fused that can be."""
         steps: tuple[list[Joint], list[Joint]] = ([], [])
         for d, done in zip((a, b), steps, strict=True):
             while (found := _fusion(d)) is not None:
@@ -376,7 +409,7 @@ class _Search:
             try:
                 x, y = kernel.bare(a, b, *nodes) if any(nodes) else (a, b)
                 u, v = (tidy(x), tidy(aligned(x, y))) if any(nodes) else (a, b)
-                pieces = find_match(u, v)
+                pieces = find_match(u, v) or (find_spiders(u, v) if any(nodes) else None)
                 if pieces is None:
                     continue
                 found = kernel.renamed_copies(u, v, *pieces)
@@ -649,9 +682,9 @@ def _outer_steps(a: Diagram, steps: Mapping[str, int]) -> Iterator[Step]:
     f = a.family
     assert f is not None
     big, small = _at_both(a, steps)
-    spiders = ends_of(a)
+    spiders, more = ends_of(a), ends_of(a, ranged=True)
     for maps in shifts(f, max(steps.values())):
-        for ends in dict.fromkeys((spiders, ())):
+        for ends in dict.fromkeys((spiders, (), more)):
             try:
                 yield around(big, small, maps, ends)
             except (MoveError, RangeError, LinkError, BangBoxDomainError):
@@ -703,6 +736,43 @@ def _joinable(a: Diagram, b: Diagram) -> list[tuple[int, ...]]:
             continue
         good.append(group)
     return good
+
+
+def _at_ends(d: Diagram) -> list[tuple[int, int]]:
+    """The identity spiders without indices between a boundary item and a W node, with the
+    item."""
+    f = d.family
+    assert f is not None
+    out: list[tuple[int, int]] = []
+    for k, item in enumerate(blocks_of(d)):
+        i = int(item.ends[0][0].node_id)
+        ends = [[int(p.node_id) for p, _ in w.ends] for w in f.wires if w.kind == "link"]
+        far = {j for pair in ends if i in pair for j in pair if j != i}
+        if len(far) != 1 or f.nodes[far.pop()][1].generator_type is not W_NODE:
+            continue
+        try:
+            without_ends(d, [*(n for n, _ in out), i])
+        except (MoveError, RangeError, LinkError, BangBoxDomainError):
+            continue
+        out.append((i, k))
+    return out
+
+
+def _between(d: Diagram) -> tuple[int, ...]:
+    """The spiders of :func:`_identities` that links join to W nodes only."""
+    f = d.family
+    assert f is not None
+    out: list[int] = []
+    for i in _identities(d):
+        ends = [[int(p.node_id) for p, _ in w.ends] for w in f.wires if w.kind == "link"]
+        far = {j for pair in ends if i in pair for j in pair if j != i}
+        if far and all(f.nodes[j][1].generator_type is W_NODE for j in far):
+            try:
+                without_identities(d, (*out, i))
+            except (MoveError, RangeError, LinkError, BangBoxDomainError):
+                continue
+            out.append(i)
+    return tuple(out)
 
 
 def _identities(d: Diagram) -> tuple[int, ...]:

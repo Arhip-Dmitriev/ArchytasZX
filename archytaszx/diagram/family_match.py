@@ -40,7 +40,7 @@ from archytaszx.diagram.family_moves import (
     blocks_of,
 )
 from archytaszx.diagram.general import Family, node_read
-from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
+from archytaszx.diagram.generators import W_NODE, X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
 from archytaszx.diagram.links import Wires, member
 from archytaszx.diagram.ranges import (
@@ -136,7 +136,7 @@ def _named_spiders(f: Family, legs: Sequence[LegPiece]) -> frozenset[int]:
         raise MoveError("no port at this position")
     if any(int(port.node_id) not in named for port, _ in f.legs):
         raise MoveError("a range of legs without an image")
-    if any(f.nodes[i][1].generator_type not in (Z_SPIDER, X_SPIDER) for i in named):
+    if any(f.nodes[i][1].generator_type not in (Z_SPIDER, X_SPIDER, W_NODE) for i in named):
         raise MoveError("the legs of a node that is no spider")
     return named
 
@@ -527,7 +527,7 @@ def _piece(f: Family, g: Family, i: int, k: int, here: Lin, there: Lin) -> Piece
 
 def find_spiders(left: Diagram, right: Diagram) -> tuple[list[Piece], list[Piece], Legs] | None:
     """Pieces for :func:`check_match` between nodes that all have boundary slots: a leg goes to
-    the leg at its slot. None when a node has none."""
+    the leg at its slot, or to the one at the image of its link. None when a node has none."""
     right = aligned(left, right)
     pairs = list(zip(blocks_of(left), blocks_of(right), strict=True))
     f, g = _family(left), _family(right)
@@ -559,7 +559,44 @@ def _from_slots(
         nodes.setdefault((i, k, top), []).append(TRUE if inner else cond)
     if {i for i, _, _ in nodes} != set(range(len(f.nodes))):
         return None
-    return [Piece(i, k, either(*conds), top) for (i, k, top), conds in nodes.items()], legs
+    pieces = [Piece(i, k, either(*conds), top) for (i, k, top), conds in nodes.items()]
+    return pieces, [*legs, *_from_links(f, g, pieces, {leg.source for leg in legs})]
+
+
+def _from_links(
+    f: Family, g: Family, pieces: Sequence[Piece], done: set[PortRef]
+) -> Iterator[LegPiece]:
+    """The legs that no slot gives an image: a single one at its place on the image of its node,
+    one that is of a range there or here by its link to such a leg."""
+    single = {p for p in g.ports if p not in dict(g.legs)}
+    ranged = set(dict(f.legs))
+    for port in f.ports:
+        images = [q for q in pieces if q.source == int(port.node_id)]
+        if any(replace(port, node_id=NodeId(q.target)) not in single for q in images):
+            ranged.add(port)
+        if port in ranged or port in done:
+            continue
+        for q in images:
+            yield LegPiece(port, replace(port, node_id=NodeId(q.target)), q.cond, q.terms)
+    links = [w for w in g.wires if w.kind == "link"]
+    for w, e in itertools.product((w for w in f.wires if w.kind == "link"), (0, 1)):
+        (port, _), (far, there) = w.ends[e], w.ends[1 - e]
+        if port not in ranged or port in done or far in ranged:
+            continue
+        rng = f.ports[port]
+        cond, found = member(w, e, rng.vars)
+        values = f.ports[far].bind([subst_term(t, found) for t in there])
+        for q in (q for q in pieces if q.source == int(far.node_id)):
+            at = [subst_term(t, values) for t in q.terms]
+            image = replace(far, node_id=NodeId(q.target))
+            for x, d in itertools.product(links, (0, 1)):
+                if x.ends[d][0] != image:
+                    continue
+                met, names = member(x, d, at)
+                here = both(cond, subst_cond(q.cond, values), met)
+                if satisfiable(f.assumed, _own(rng), here):
+                    target, terms = x.ends[1 - d]
+                    yield LegPiece(port, target, here, tuple(subst_term(t, names) for t in terms))
 
 
 __all__ = ["LegPiece", "Legs", "Piece", "check_match", "find_match", "find_spiders"]
