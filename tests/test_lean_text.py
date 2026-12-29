@@ -725,3 +725,9 @@ def test_a_theorem_over_index_words_or_trees_says_that_it_is_over_templates(name
     assert "main_text" not in source
     said = "the theorem is over templates and their copies, at every count"
     assert f"lean: {lean_text.UNREAD}: {said}" in lines
+
+
+def test_a_theorem_over_ranges_of_indices_says_so() -> None:
+    source = "import ArchytasZX\n\nnamespace General\n\ntheorem main : True := trivial\n"
+    with pytest.raises(lean_text.TextUnread, match="over ranges of indices that the program made"):
+        lean_text._ending(source, {}, {})

@@ -505,6 +505,10 @@ def _ending(
         raise TextUnread("the theorem is over templates and their copies, at every count")
     if at < 0 and "import ArchytasZX.BoundedWidth" in source:
         raise TextUnread("the theorem is over templates and their copies, at every count")
+    if at < 0 and "\nnamespace General\n" in source:
+        raise TextUnread(
+            "the theorem is over ranges of indices that the program made from the boxes"
+        )
     if at < 0 and re.search(r"\ndef (FA : FamDiagram|LA : Diagram)", source):
         raise TextUnread("the theorem is over the boxed diagram at every count")
     if at < 0:
