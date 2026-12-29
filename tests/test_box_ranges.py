@@ -241,7 +241,7 @@ def test_lean_proves_the_export_and_refuses_altered_ones(tmp_path: object) -> No
         assert not ok
 
 
-TI = "dim d; {0} = Ti(literal 4); repeat d as V index j: {0}; inputs {0}.in0; outputs {0}.out0"
+TI = "count d; {0} = Ti(literal 4); repeat d as V index j: {0}; inputs {0}.in0; outputs {0}.out0"
 
 
 def test_one_scalar_on_both_sides_is_closed_by_the_rewrite() -> None:
