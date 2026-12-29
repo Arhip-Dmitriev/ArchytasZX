@@ -164,7 +164,7 @@ from archytaszx.semantics.prove import (
     induction_hypothesis,
     induction_successor,
 )
-from archytaszx.semantics.restrict import Clause, Restriction
+from archytaszx.semantics.restrict import DIMENSION, EQ, Clause, Restriction, _all_symbols
 
 if TYPE_CHECKING:
     from archytaszx.diagram.bangbox import BangBox
@@ -3876,15 +3876,35 @@ def lean(
     inner = _EXPORTING.get()
     token = _EXPORTING.set(True)
     try:
-        with lean_sym.memo():
-            source = _lean(theorem, name, describe, semantic, guards)
-        if isinstance(theorem, Theorem) and not (theorem.domain or theorem.assumptions or guards):
-            source = lean_values.lighter(source, theorem.lhs, theorem.rhs, name, describe)
+        source = _stated(theorem, name, describe, semantic, guards)
+        if (
+            isinstance(theorem, Theorem)
+            and semantic
+            and not guards
+            and (not theorem.domain or _guards(theorem) is not None)
+            and _OPAQUE_AXIOM.search(source)
+        ):
+            source = _bound_export(theorem, name, describe) or source
     finally:
         _EXPORTING.reset(token)
     if inner or isinstance(theorem, Refutation):
         return source
     return values_noted(source, theorem, name)
+
+
+def _stated(
+    theorem: Theorem | Refutation | Symbolic,
+    name: str,
+    describe: Callable[[Diagram], str] | None,
+    semantic: bool,
+    guards: Mapping[str, int] | None = None,
+) -> str:
+    """:func:`lean` of the sides as they are given."""
+    with lean_sym.memo():
+        source = _lean(theorem, name, describe, semantic, guards)
+    if not isinstance(theorem, Theorem) or theorem.domain or theorem.assumptions or guards:
+        return source
+    return lean_values.lighter(source, theorem.lhs, theorem.rhs, name, describe)
 
 
 _EXPORTING: ContextVar[bool] = ContextVar("exporting", default=False)
@@ -4504,6 +4524,10 @@ def _lean_restricted(
         held = ", ".join(c.text() for c in own if c.text())
         source = _lean_restricted(unpaired, name, describe, semantic, ranges=False)
         if semantic and _OPAQUE_AXIOM.search(source):
+            bound = _bound_export(unpaired, name, describe, own)
+            if bound is not None:
+                return _shorter(theorem, bound, held)
+        if semantic and _OPAQUE_AXIOM.search(source):
             concrete = _point_export(theorem, held)
             if concrete is not None and (
                 len(concrete) <= RANGED_BYTES
@@ -4523,7 +4547,11 @@ def _lean_restricted(
     text = ", ".join(c.text() for c in theorem.domain if c.text())
     family = origin is not None and base.lhs is origin[0] and base.rhs is origin[1]
     try:
-        source = lean(plain, name, describe, semantic=semantic)
+        source = (_stated if family else lean)(plain, name, describe, semantic=semantic)
+        if family and semantic and _OPAQUE_AXIOM.search(source):
+            bound = _bound_export(plain, name, describe, theorem.domain)
+            if bound is not None:
+                return _shorter(theorem, bound, text)
     except KernelError:
         concrete = None
         if family and semantic:
@@ -4551,6 +4579,69 @@ def _lean_restricted(
     if shifted is not None:
         return header(shifted, _pair_note(restriction) + f"; {_lifted_note(restriction)}")
     return header(source, _pair_note(restriction) + _substituted(restriction))
+
+
+def _unbound_export(
+    theorem: Theorem, name: str, describe: Callable[[Diagram], str] | None
+) -> str | None:
+    """The export of ``theorem`` over every value of the symbols its sides bind to a number; None
+    without such symbols, when the sides bind one to two numbers or one side leaves it open, or
+    when that export has an axiom."""
+    left, right = theorem.lhs.copy(), theorem.rhs.copy()
+    if not (left.parameters or right.parameters):
+        return None
+    for one, other in ((left, right), (right, left)):
+        for symbol in one.parameters.keys() & (other.parameters.keys() | _all_symbols(other)):
+            if other.parameters.get(symbol) != one.parameters[symbol]:
+                return None
+    left.set_parameters({})
+    right.set_parameters({})
+    held = theorem.domain
+    free = Theorem(
+        _TOKEN, left, right, theorem.inference, theorem.assumptions, held, floors=bool(held)
+    )
+    try:
+        source = lean(free, name, describe)
+    except KernelError:
+        return None
+    return None if _OPAQUE_AXIOM.search(source) else source
+
+
+def _shorter(theorem: Theorem, source: str, text: str) -> str:
+    """``source``, or the proof at the point of the clauses of ``theorem``, named ``text`` in its
+    header, when that is shorter and has no axiom either."""
+    point = _point_export(theorem, text)
+    if point is None or len(point) >= len(source) or _OPAQUE_AXIOM.search(point):
+        return source
+    return point
+
+
+def _bound_export(
+    theorem: Theorem,
+    name: str,
+    describe: Callable[[Diagram], str] | None,
+    given: Sequence[Clause] = (),
+) -> str | None:
+    """:func:`_unbound_export` followed by its corollary at the clauses ``given`` and at ``s = v``
+    for each symbol the sides bind to a number and ``given`` leaves out; None when they bind one
+    to no natural number or the corollary cannot be stated."""
+    from archytaszx.semantics.lean_restrict import RestrictUnsupported, corollary, header
+
+    clauses = list(given)
+    for symbol, v in sorted({**theorem.lhs.parameters, **theorem.rhs.parameters}.items()):
+        if not isinstance(v, int) or v < 0:
+            return None
+        if symbol not in {c.symbol for c in given}:
+            clauses.append(Clause(symbol, DIMENSION, EQ, c=v))
+    source = _unbound_export(theorem, name, describe)
+    if source is None:
+        return None
+    text = ", ".join(c.text() for c in clauses if c.text())
+    source = header(source, f"restricted to {text}: the family theorem, then {_RESTRICTED}")
+    try:
+        return corollary(source, clauses, name, _var)
+    except RestrictUnsupported:
+        return None
 
 
 INSTANCE_NODES = 1 << 8
