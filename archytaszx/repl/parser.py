@@ -1670,8 +1670,9 @@ def _read_listing(source: str) -> Diagram:
             raise ParseGrammarError(f"listing: node n{node_id} appears twice")
         drafts[node_id] = draft
     _check_marks(boxes, depth, port_marks, node_chains)
-    used = _words([scalar_text, *parameters, *seeds])
-    for old, new in _part_indices(boxes, drafts, lambda box: box.node_scope, used).items():
+    used = _words([*parameters, *seeds])
+    renamed = _part_indices(boxes, drafts, lambda box: box.node_scope, used, scalar_text)
+    for old, new in renamed.items():
         if old in seeds:
             seeds[new] = sp.Symbol(new, **seeds[old].assumptions0)
 
@@ -1967,9 +1968,10 @@ def _part_indices(
     nodes: dict[Any, _NodeDraft],
     scope: Callable[[_AnyBox], Iterable[Any]],
     used: set[str],
+    scalar: str | None,
 ) -> dict[str, str]:
     """Rename each index that has the name of a count in the multiplicity of its own box or of a
-    box outside, to a name outside ``used``; the new name of each."""
+    box outside, or of a symbol of ``scalar``, to a name outside ``used``; the new name of each."""
     texts: list[str | None] = []
     for node in nodes.values():
         texts += [node.phase_entries, node.weight_entries]
@@ -1977,9 +1979,11 @@ def _part_indices(
     for box in boxes.values():
         texts += [*_index_names(box), str(box.multiplicity), box.copy_scalar]
     used = used | _words(texts)
+    free = _words([scalar])
+    used |= free
     renamed: dict[str, str] = {}
     for name in sorted({n for b in boxes.values() for n in _index_names(b)}):
-        if any(
+        if name in free or any(
             name in b.multiplicity.free_symbols and not _under(boxes, b, name)
             for b in boxes.values()
         ):
@@ -2399,9 +2403,13 @@ class _Dsl:
 
     def part_indices(self) -> None:
         """Rename each index that :func:`_part_indices` renames."""
-        texts = [self.scalar, *self.nodes, *self.declared_dims, *self.declared_counts]
+        used = _words([*self.nodes, *self.declared_dims, *self.declared_counts])
         _part_indices(
-            self.boxes, self.nodes, lambda box: _expand(_split_top(box.scope)), _words(texts)
+            self.boxes,
+            self.nodes,
+            lambda box: _expand(_split_top(box.scope)),
+            used,
+            self.scalar,
         )
 
     def build(self) -> Diagram:

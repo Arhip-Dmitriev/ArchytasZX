@@ -687,3 +687,23 @@ def test_a_level_position_or_listed_index_with_the_name_of_a_count_is_another_na
             at = {"n": n, "m": m, "d": 2}
             left, right = (np.asarray(contract(instantiate(x, at)).tensor) for x in (clash, plain))
             assert left.shape == right.shape and np.allclose(left, right)
+
+
+SCALED = (
+    "dim d; count n; v = Z(0 -> 3, d); p = Zp(2 -> 0, d) phase{{x, y: x*y*{0}/d}}; "
+    "wire v.out1 -- p.in0, v.out2 -- p.in1; repeat 1 as V index j: v; pairs P of V index {0}: p; "
+    "left P: v.out1; right P: v.out2; outputs v.out0; scalar n/(n+{1})"
+)
+
+
+def test_an_index_with_the_name_of_a_symbol_of_the_scalar_is_another_name(tmp_path: Path) -> None:
+    decided, verified, _ = said(SCALED.format("m", "m"), SCALED.format("mm", "mm"), "", tmp_path)
+    assert decided.startswith("decide: unequal")
+    assert "verify: verified: the diagrams differ at" in verified, verified
+    clash, plain = (parse_dsl(SCALED.format(i, "m").replace("; ", "\n")) for i in ("m", "i"))
+    for listed in (clash, parse_listing(re.sub(r"\bi\b", "m", render_graph(plain)))):
+        values = [
+            np.asarray(contract(instantiate(x, {"n": 1, "m": 2, "d": 2})).tensor)
+            for x in (listed, plain)
+        ]
+        assert np.allclose(values[0], values[1])
