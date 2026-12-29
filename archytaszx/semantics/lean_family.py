@@ -37,6 +37,7 @@ from archytaszx.semantics.lean_adder import (
     reference,
     turn_ratio,
 )
+from archytaszx.semantics.lean_stated import restated
 
 SHIFTS = ("SHIFT", "TURN")
 """The words of a family text that stand for integers; ``SUM`` is their sum."""
@@ -627,4 +628,6 @@ def export_family(
         f"end ArchytasZX.Export.{fam.ns}",
         "",
     ]
-    return "\n".join(lines)
+    named = {str(x.name): t for x, t in zip(_symbols(shifts), NAMES, strict=False)}
+    named |= {symbols[0]: "n"} | ({} if (d := base_dimension(lhs)) is None else {str(d): "d"})
+    return restated("\n".join(lines), name, (lhs, rhs), named)

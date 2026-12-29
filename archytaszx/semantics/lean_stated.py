@@ -238,13 +238,18 @@ def top_binders(text: str) -> list[tuple[str, str]]:
 
 
 _BOUND = re.compile(r"(?: \((?:[^()]|\([^()]*\))*\))*(?=\s*:)")
-_FORALL = re.compile(r" : [^\n]*∀ \([^()]* : ℕ\),(?=\n)")
+_FORALL = re.compile(r" : (?:∀ \([^()]* : ℕ\), 0 < \w+ → )?∀(?: \([^()]* : [ℕℂ]\))+,")
 
 
-def restated(source: str, name: str, pair: tuple[Diagram, Diagram]) -> str:
+def restated(
+    source: str,
+    name: str,
+    pair: tuple[Diagram, Diagram],
+    named: Mapping[str, str] | None = None,
+) -> str:
     """``source`` with the conditions of ``pair`` as hypotheses of its final theorems, which bind
-    the symbols of ``pair``; unchanged when a symbol has no binder or another theorem reads
-    them."""
+    the symbols of ``pair`` as ``named`` says, without it under their own names; unchanged when a
+    symbol has no binder or another theorem reads them."""
     if held(source) or not (conditions := needed_conditions(*pair)):
         return source
     given: list[Hypothesis] = []
@@ -255,8 +260,8 @@ def restated(source: str, name: str, pair: tuple[Diagram, Diagram]) -> str:
         if head is None:
             return source
         end, bound = head.end(), top_binders(head[0])
-        names = _bound_names(bound, pair)
-        if names is None or (every and any(kind != "ℕ" for _, kind in names.values())):
+        names = _bound_names(bound, pair, named)
+        if names is None:
             return source
         more = own_symbols(pair, names, {x for xs, _ in bound for x in xs.split()})
         given = hypotheses(conditions, {**names, **more})
@@ -266,11 +271,13 @@ def restated(source: str, name: str, pair: tuple[Diagram, Diagram]) -> str:
         rest = text[at:]
         if every:
             said = f" ∀{said},"
-            opened = re.search(r":=\n  fun ([\w ']+) =>", rest)
-            if opened is None:
-                return source
-            took = " _" * (len(more) + len(given))
-            rest = rest[: opened.end(1)] + took + rest[opened.end(1) :]
+            goal, proof = m[3][3:].rstrip(), rest[rest.index(":=") + 2 : rest.index("\n\n")]
+            took = re.sub(r"0 < \w+ →", "(h_low : _)", re.sub(r"[∀,]", "", head[0][3:]))
+            took = " ".join(xs for xs, _ in top_binders(took))
+            rest = (
+                f"{rest[: rest.index(':=')]}:=\n  fun {took}{passed} =>\n"
+                f"    (show {goal} from{proof}) {took}{rest[rest.index(chr(10) * 2) :]}"
+            )
         if m[0].startswith(f"theorem {name}_diagrams"):
             rest = re.sub(rf"\({name}((?: [\w']+)+)\)", rf"({name}\1{passed})", rest)
         text = text[:at] + said + rest
@@ -281,10 +288,12 @@ def restated(source: str, name: str, pair: tuple[Diagram, Diagram]) -> str:
 
 
 def _bound_names(
-    bound: Sequence[tuple[str, str]], pair: tuple[Diagram, Diagram]
+    bound: Sequence[tuple[str, str]],
+    pair: tuple[Diagram, Diagram],
+    named: Mapping[str, str] | None,
 ) -> dict[str, tuple[str, str]] | None:
-    """The binders of the symbols that the conditions and the sides of ``pair`` read, None when one
-    has none; a lone count may be bound as ``n``."""
+    """The binders, called as ``named`` says or like the symbol, of the symbols that the conditions
+    and the sides of ``pair`` read; None when one has none."""
     from archytaszx.diagram.bangbox import free_mult_symbols
     from archytaszx.semantics.check import _diagram_free_symbols
     from archytaszx.semantics.kernel import _var
@@ -299,9 +308,8 @@ def _bound_names(
     dims = frozenset[str]().union(*(p.dim.free_symbols for p in ports))
 
     def way(raw: str, kind: str) -> str:
-        ways = {t for t in (parameter_name(raw), _var(raw)) if kinds.get(t) == kind}
-        if not ways and counts & seen == {raw} and "n" not in seen and kinds.get("n") == "ℕ":
-            return "n"
+        own = (parameter_name(raw), _var(raw)) if named is None else (named.get(raw, ""),)
+        ways = {t for t in own if kinds.get(t) == kind}
         return ways.pop() if len(ways) == 1 else ""
 
     if not all(way(raw, "ℕ") for raw in (counts | dims) & seen):

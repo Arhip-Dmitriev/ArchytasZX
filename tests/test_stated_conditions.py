@@ -30,6 +30,7 @@ from archytaszx.semantics import (
     kernel,
     lean_affine,
     lean_bounded,
+    lean_family,
     lean_idx_family,
     lean_open,
     lean_pattern,
@@ -80,6 +81,8 @@ UNITS: dict[str, tuple[str, str]] = {
 
 STATED = {
     "ripple_increment": {"n/n": "(h_def0 : n ≠ 0)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
+    "fca": {"n/n": "(h_def0 : n ≠ 0)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
+    "draper": {"n/n": "(h_def0 : n ≠ 0)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
     "coined_quantum_walk": {"n/n": "(hn : 1 ≤ n)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
     "ghz_log_depth": {"n/n": "(h_def0 : n ≠ 0)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
     "qram": {"n/n": "(h_def0 : n ≠ 0)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
@@ -276,6 +279,9 @@ def test_lean_proves_a_phase_per_copy_with_the_condition(place: str, tmp_path: P
 
 OTHERS = {
     "ripple increment": UNITS["ripple_increment"],
+    "fca": UNITS["fca"],
+    "draper": UNITS["draper"],
+    "draper at d": (f"dim d{boxed.DRAPER}", f"dim d{boxed.DRAPER_SPEC}"),
     "family of shifts": shifts.EQUAL["shifts s and t"],
     "two boxes": shifts.EQUAL["inverse then qft, two boxes"],
     "legs of a spider": sizes.CASES["dim d, scalar d^(-n/2)"],
@@ -294,6 +300,26 @@ def _other(name: str, factor: str) -> tuple[str, tuple[Diagram, Diagram]]:
     theorem = decide_equal(*pair).proof
     assert isinstance(theorem, kernel.Theorem)
     return kernel.lean(theorem), pair
+
+
+@pytest.mark.parametrize(
+    ("factor", "stated"),
+    [
+        ("(t - 1)/(t - 1)", "(h_def0 : s ≠ 1)"),
+        ("(u - 1)/(u - 1)", "(h_def0 : t ≠ 1)"),
+        ("(r - 2)/(r - 2)", "(h_def0 : n ≠ 2)"),
+    ],
+)
+def test_the_hypothesis_is_about_the_binder_of_the_symbol(factor: str, stated: str) -> None:
+    left, right = shifts.EQUAL["shifts s and t"][:2]
+    for old, new in (("t", "u"), ("s", "t"), ("n", "r")):
+        left, right = (re.sub(rf"\b{old}\b", new, x) for x in (left, right))
+    pair = parse_dsl(_with_factor(left, factor)), parse_dsl(right)
+    source = lean_family.export_family(*pair, ("r",))
+    assert source is not None and "∀ (s t n : ℕ)" in source
+    [goal] = re.findall(r"^theorem main\b(.*?):=", source, re.MULTILINE | re.DOTALL)
+    assert stated in goal
+    assert unstated(source, "main", pair) == ""
 
 
 @pytest.mark.slow

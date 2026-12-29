@@ -35,6 +35,7 @@ from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.phase import INDEX, INDEX2
 from archytaszx.diagram.graph import Diagram, Direction
 from archytaszx.semantics.boundary import same_boundary
+from archytaszx.semantics.lean_stated import restated
 
 CHECKED = 5
 """The largest multiplicity at which export_family compares the exports."""
@@ -811,4 +812,4 @@ def export_family(
         f"end ArchytasZX.Export.{fam.tag}",
         "",
     ]
-    return "\n".join(lines)
+    return restated("\n".join(lines), name, (lhs, rhs), {symbols[0]: "n", d: d})
