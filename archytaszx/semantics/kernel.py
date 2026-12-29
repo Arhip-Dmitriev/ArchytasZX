@@ -4440,10 +4440,15 @@ def _renamed(source: str, name: str) -> str:
 
 
 def _lean_restricted(
-    theorem: Theorem, name: str, describe: Callable[[Diagram], str] | None, semantic: bool
+    theorem: Theorem,
+    name: str,
+    describe: Callable[[Diagram], str] | None,
+    semantic: bool,
+    ranges: bool = True,
 ) -> str:
     """A restricted theorem's export: the family theorem with its corollary at the clauses, or
-    the theorem about the restricted pair with the restriction in its header."""
+    the theorem about the restricted pair with the restriction in its header; boxes are read as
+    index ranges only with ``ranges``."""
     from archytaszx.semantics.lean_restrict import RestrictUnsupported, corollary, header
 
     guards = _guards(theorem)
@@ -4466,7 +4471,7 @@ def _lean_restricted(
                 "lemmas and steps that hold only from them"
             )
         source = lean(bare, name, describe, semantic=semantic, guards=guards)
-        if semantic and not theorem.assumptions and _OPAQUE_AXIOM.search(source):
+        if ranges and semantic and not theorem.assumptions and _OPAQUE_AXIOM.search(source):
             from archytaszx.algebra.pathsum import PathSumUnsupported
             from archytaszx.semantics.box_ranges import export_ranges
 
@@ -4497,7 +4502,7 @@ def _lean_restricted(
     on_origin = origin is not None and family_base.lhs is origin[0] and family_base.rhs is origin[1]
     if on_origin and ranged and own and _guards(unpaired):
         held = ", ".join(c.text() for c in own if c.text())
-        source = lean(unpaired, name, describe, semantic=semantic)
+        source = _lean_restricted(unpaired, name, describe, semantic, ranges=False)
         if semantic and _OPAQUE_AXIOM.search(source):
             concrete = _point_export(theorem, held)
             if concrete is not None and (
