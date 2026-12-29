@@ -477,6 +477,10 @@ def _rows_equal(tag: str, d: int) -> str:
     )
 
 
+_STANDS = re.compile(r"^  (opaque_\d+) stands for the scalar (.*)$", re.MULTILINE)
+"""A header line of an export that names a scalar."""
+
+
 class _Pieces:
     """The normaliser theorems of an export over one phase table."""
 
@@ -486,6 +490,7 @@ class _Pieces:
         self.table = _Table()
         self.all: list[_Piece] = []
         self.of: dict[PhaseVector, int] = {}
+        self.scalars: dict[str, str] = {}
 
     def add(self, tag: str, a: _PNet, sa: sp.Expr, b: _PNet, sb: sp.Expr) -> _Piece:
         """The theorem ``sa a = sb b`` as the namespace ``tag``, its fixed phases read as free
@@ -516,6 +521,7 @@ class _Pieces:
             src = export_symbolic(*_as_diagrams(a, sa, b, sb, self.dim))
         except NetUnsupported as exc:
             raise PathSumUnsupported(f"the normaliser does not prove {tag}: {exc}") from exc
+        src = self.named(src)
 
         def at(text: str) -> str:
             return re.sub(r"\w+", lambda m: values.get(m[0], m[0]), text)
@@ -566,6 +572,14 @@ class _Pieces:
             raise PathSumUnsupported("the pieces differ in dimension")
         self.all.append(out)
         return out
+
+    def named(self, source: str) -> str:
+        """``source`` with one name per named scalar in all pieces."""
+        names = {
+            old: self.scalars.setdefault(expr, f"opaque_{len(self.scalars) + 1}")
+            for old, expr in _STANDS.findall(source)
+        }
+        return re.sub(r"\bopaque_\d+\b", lambda m: names.get(m[0], m[0]), source)
 
     def binders(self) -> tuple[list[str], list[str]]:
         """The values the pieces take and the largest floor of each dimension."""
@@ -657,6 +671,7 @@ def _head(title: str, notes: Sequence[str], pieces: _Pieces) -> tuple[list[str],
     hypotheses' names."""
     values, hyps = pieces.binders()
     names = " ".join(m[1] for m in map(_BINDER.match, values) if m)
+    shown = names.split()
     floors = [(h, _FLOOR.fullmatch(h)) for h in hyps]
     env = f"(Ec {names})" if names else "Ec"
     bind = "".join(f" {b}" for b in values)
@@ -669,6 +684,7 @@ def _head(title: str, notes: Sequence[str], pieces: _Pieces) -> tuple[list[str],
         "",
         *notes,
         *(f"`{m[1]}`: the theorem is for {h[1:-1].split(' : ')[1]}." for h, m in floors if m),
+        *(f"`{k}` stands for the scalar {e}." for e, k in pieces.scalars.items() if k in shown),
         "-/",
         "",
         "namespace ArchytasZX.Export",

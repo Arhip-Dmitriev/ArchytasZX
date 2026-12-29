@@ -293,3 +293,18 @@ def test_lean_rejects_an_altered_export(tmp_path: object) -> None:
     for i, bad in enumerate(altered):
         ok, _ = L.check(bad, f"{tmp_path}/altered{i}.lean")
         assert not ok, i
+
+
+def test_the_header_names_each_scalar_of_the_copies_once() -> None:
+    text = (
+        "dim d\ncount n\nscalar 6^s*7^(s*n)\nrepeat n as A: {}\n"
+        "chain A: {} -> a.in0\ninputs a.in0\noutputs {}"
+    )
+    split = "a = Z(1 -> 1, d) phase{1: s}, b = Z(1 -> 1, d) phase{1: s}"
+    left = parse_dsl(text.format(split, "b.out0", "b.out0\nwire a.out0 -- b.in0"))
+    right = parse_dsl(text.format("a = Z(1 -> 1, d) phase{1: 2*s}", "a.out0", "a.out0"))
+    source = export_meeting(left, right)
+    head = source[: source.index("-/")]
+    named = dict(re.findall(r"`(opaque_\d)` stands for the scalar (\d)\*\*s\.", head))
+    (fixed,), (ratio,) = ([k for k, v in named.items() if v == x] for x in "67")
+    assert f"DEqual (Ec d s opaque_1 opaque_2) ({fixed} * ({ratio}) ^ n)" in source
