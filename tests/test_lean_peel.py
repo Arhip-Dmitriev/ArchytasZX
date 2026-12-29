@@ -744,7 +744,7 @@ def _plain_repeel() -> kernel.Theorem:
 def test_a_repeel_exports_through_two_peel_proofs() -> None:
     source = kernel.lean(_plain_repeel(), "main", semantic=True)
     assert "\naxiom repeel" not in source and "\naxiom peel" not in source
-    assert "((net1 @ArchytasZX.Export.P1.main s)).symm.trans" in source
+    assert "((net1 @ArchytasZX.Export.P1.main m s)).symm.trans" in source
 
 
 @pytest.mark.skipif(
