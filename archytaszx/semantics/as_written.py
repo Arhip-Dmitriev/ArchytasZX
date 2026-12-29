@@ -31,8 +31,14 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Generic, TypeVar
 
-from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
+from archytaszx.algebra.dimension import Dim, DimensionError
+from archytaszx.algebra.phase import Phase, PhaseError
+from archytaszx.algebra.scalar import Scalar, ScalarError
+from archytaszx.diagram.bangbox import BangBoxError, Mult, free_mult_symbols
 from archytaszx.diagram.graph import Diagram, Numeral
+from archytaszx.diagram.validate import _symbol_role
 from archytaszx.semantics.restrict import (
     AFFINE,
     EQ,
@@ -185,6 +191,92 @@ def _outside(
     return any(c.symbol == name and excluded(side, c) for c in plan.clauses)
 
 
+def _with_symbols(diagram: Diagram, symbols: Mapping[str, sp.Symbol]) -> Diagram:
+    """``diagram`` with each name of ``symbols`` read as that symbol in its phases, scalar, copy
+    scalars, plain leg dimensions and cancelled divisors."""
+    if not symbols:
+        return diagram
+
+    def read(expr: sp.Expr) -> sp.Expr:
+        return expr.xreplace({s: symbols[s.name] for s in expr.free_symbols if s.name in symbols})
+
+    out = diagram.substitute({name: Phase(s) for name, s in symbols.items()})
+    out = out.substitute({name: Scalar(s) for name, s in symbols.items()})
+    if out.family is None:
+        for node_id, node in sorted(out.nodes.items()):
+            legs = [[p.dim for p in ports] for ports in (node.inputs, node.outputs)]
+            fixed = frozenset() if node.phase is None else node.phase.dim.free_symbols
+            names = {n for side in legs for d in side for n in d.free_symbols} & symbols.keys()
+            if names - fixed:
+                ins, outs = ([Dim.from_sympy(read(d.to_sympy())) for d in side] for side in legs)
+                out.set_port_dims(node_id, ins, outs)
+    out.set_parameters(diagram.parameters)
+    out.set_source(diagram.source)
+    out.set_written_roles(diagram.written_roles)
+
+    out.set_divisors(
+        (place, read(power), tuple((x, read(size)) for x, size in sizes))
+        for place, power, sizes in diagram.divisors
+    )
+    return out
+
+
+def _index_names(diagram: Diagram) -> set[str]:
+    """The names of the copy indices of ``diagram``."""
+    return {
+        name
+        for box in diagram.carrier.bang_boxes.values()
+        for name in (box.index, box.pair_index, box.level, box.position)
+        if name is not None
+    }
+
+
+def _uses(diagram: Diagram) -> dict[str, set[sp.Symbol]]:
+    """The symbols of each name that ``diagram`` holds, and those of the dimensions and counts its
+    text declares or reads."""
+    from archytaszx.semantics.decide import _symbol_table
+
+    makers: dict[str, Callable[[str], Dim | Mult]] = {
+        "dimension": Dim.symbol,
+        "multiplicity": Mult.symbol,
+    }
+    out = {name: set(symbols) for name, symbols in _symbol_table(diagram).items()}
+    for name, role in diagram.written_roles:
+        if role in makers:
+            out.setdefault(name, set()).add(makers[role](name).to_sympy())
+    return out
+
+
+def joined(left: Diagram, right: Diagram) -> tuple[Diagram, Diagram]:
+    """The pair with one symbol per name, which has the assumptions of every use on both sides.
+    Names of copy indices stay, and so does a pair with a value that has no form under these
+    assumptions."""
+    uses = [_uses(side) for side in (left, right)]
+    bound = _index_names(left) | _index_names(right)
+    found: dict[str, sp.Symbol] = {}
+    for name in sorted((uses[0].keys() | uses[1].keys()) - bound):
+        both = uses[0].get(name, set()) | uses[1].get(name, set())
+        if len(both) < 2:
+            continue
+        roles = {_symbol_role(s): s for s in both}
+        for role in ("dimension", "multiplicity", "exponent"):
+            if role in roles:
+                found[name] = roles[role]
+                break
+        else:
+            facts = {k: v for s in both for k, v in s.assumptions0.items()}
+            if all(facts[k] == v for s in both for k, v in s.assumptions0.items()):
+                found[name] = sp.Symbol(name, **facts)
+    try:
+        a, b = (
+            _with_symbols(side, {n: s for n, s in found.items() if own.get(n, {s}) != {s}})
+            for side, own in zip((left, right), uses, strict=True)
+        )
+    except (DimensionError, PhaseError, ScalarError):
+        return left, right
+    return a, b
+
+
 def kept_apart(
     left: Diagram, right: Diagram, restriction: Restriction | None, names: bool = True
 ) -> tuple[Diagram, Diagram, Restriction | None]:
@@ -192,7 +284,7 @@ def kept_apart(
     written as a number is put into its own side, and with ``names`` the value of a declared name
     is a clause on both, refused when the clauses exclude it. A clause that excludes a number whose
     symbol the other side does not have goes with it, and a large number stays under a name that a
-    clause sets to it."""
+    clause sets to it. The names left are :func:`joined`."""
     if not (isinstance(left, Diagram) and isinstance(right, Diagram)):
         return left, right, restriction
     sides = [left, right]
@@ -221,7 +313,7 @@ def kept_apart(
     found = restriction
     if changed:
         found = Restriction(tuple(clauses)) if clauses else None
-    return sides[0], sides[1], found
+    return *joined(sides[0], sides[1]), found
 
 
 def at_differing(left: Diagram, right: Diagram, sizes: Written) -> tuple[Diagram, Diagram]:

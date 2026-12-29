@@ -25,15 +25,16 @@ import pytest
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Outcome, Session, format_outcome, run
 from archytaszx.repl.embed import Program
-from archytaszx.repl.parser import parse_diagram
+from archytaszx.repl.parser import parse_diagram, parse_dsl
 from archytaszx.repl.printer import NotationMode
 from archytaszx.semantics import decide as decide_module
 from archytaszx.semantics import kernel
-from archytaszx.semantics.as_written import LEG_LIMIT, NODE_LIMIT
+from archytaszx.semantics.as_written import LEG_LIMIT, NODE_LIMIT, joined
 from archytaszx.semantics.decide import (
     Decision,
     DecisionMethod,
     EqualityVerdict,
+    _symbol_table,
     decide_equal,
     decide_general,
 )
@@ -726,3 +727,61 @@ def test_a_large_written_number_is_that_number(size: int, swap: bool) -> None:
             assert "differ at n1 = 0" not in said, said
             if clause == f"n = {size}" and right == fixed:
                 assert "not equal" not in said, said
+
+
+_PHASED = (
+    "a = Z(1 -> 1, literal 2) phase[literal 2] {{1: {0}}}; "
+    "b = Z(1 -> 1, literal 2) phase[literal 2] {{1: -{0}}}; wire a.out0 -- b.in0; "
+    "inputs a.in0; outputs b.out0; scalar {1}"
+)
+_PLAIN = "a = Z(1 -> 1, literal 2); inputs a.in0; outputs a.out0; scalar {0}"
+_LOOP = "a = Z(0 -> 1, literal 2) phase[literal 2] {1: n}; b = Z(1 -> 0, literal 2); a -> b"
+_LEG = "a = Z(1 -> 1, 2^m); inputs a.in0; outputs a.out0; scalar 2^m"
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (_PHASED.format("s", "6^s"), _PLAIN.format("6^s")),
+        (_PHASED.format("s", "6^s"), _PLAIN.format("2^s*3^s")),
+        (_PHASED.format("s", "s"), _PLAIN.format("s")),
+        ("count n; scalar 2^n*3^n", "scalar 6^n"),
+        ("dim e; scalar e", "scalar sqrt(e)*sqrt(e)"),
+        ("count n; scalar 1", _LOOP + "; scalar 1/2"),
+        ("dim n; scalar 1", _LOOP + "; scalar 1/2"),
+        (_LEG, _LEG + "; count m"),
+    ],
+)
+def test_one_name_is_one_symbol_on_both_sides(left: str, right: str) -> None:
+    sides = parse_dsl(left), parse_dsl(right)
+    for pair in (sides, sides[::-1]):
+        table = _symbol_table(*joined(*pair))
+        assert all(len(symbols) == 1 for symbols in table.values())
+        assert decide_equal(*pair).verdict is EqualityVerdict.EQUAL
+        assert prove(*pair).status is ProofStatus.PROVED
+
+
+def test_a_name_made_for_a_number_is_no_use_of_that_name() -> None:
+    ones = [f"a{k} = Z(0 -> 1, literal 2) {{}}; " for k in range(3)]
+    phased = ones[0].format("phase[literal 2] {1: n}") + "".join(o.format("") for o in ones[1:])
+    left = parse_dsl("a = Z(0 -> 1, literal 2); repeat 3: a; outputs a.out0")
+    right = parse_dsl(phased + "outputs a0.out0, a1.out0, a2.out0")
+    for pair in ((left, right), (right, left)):
+        assert decide_equal(*pair).claims_unequal
+
+
+def test_joined_leaves_a_pair_of_one_reading_and_the_names_of_indices() -> None:
+    box = (
+        "count n; a = Z(1 -> 1, literal 2); repeat n as b index s: a; inputs a.in0; outputs a.out0"
+    )
+    left, right = parse_dsl(box + "; copy scalar b: 1/(s+1)"), parse_dsl("scalar s")
+    a, b = joined(left, right)
+    assert a is left and b is right
+    a, b = joined(left, left.copy())
+    assert a is left
+
+
+def test_a_value_without_a_form_leaves_the_pair_as_it_is() -> None:
+    left, right = parse_dsl(_PLAIN.format("sqrt(s^2)")), parse_dsl(_PHASED.format("s", "s"))
+    a, b = joined(left, right)
+    assert a is left and b is right

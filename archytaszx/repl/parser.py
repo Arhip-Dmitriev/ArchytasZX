@@ -75,7 +75,7 @@ from archytaszx.diagram.graph import (
     Numeral,
     PortRef,
 )
-from archytaszx.diagram.validate import IssueKind, _symbol_role, validate
+from archytaszx.diagram.validate import IssueKind, _symbol_role, _symbol_roles, validate
 from archytaszx.rewrite.engine import RewriteResult, apply
 from archytaszx.rewrite.match_template import TemplateMatch, TemplatePattern
 from archytaszx.rewrite.rule import Match, Rule
@@ -3742,6 +3742,15 @@ def apply_step(diagram: Diagram, step: RuleStep) -> RewriteResult:
     return apply(diagram, rule, _with_values(diagram, rule, matches[index], step.values))
 
 
+def _held_symbols(diagram: Diagram) -> dict[str, sp.Symbol]:
+    """The symbol of each name that ``diagram`` holds or its text declares."""
+    names = _symbol_roles(diagram.carrier)
+    out = {name: symbol for name, by_role in names.items() for symbol in by_role.values()}
+    for name, role in sorted(diagram.written_roles):
+        out.setdefault(name, _ROLES[role](name))
+    return out
+
+
 def _with_values(diagram: Diagram, rule: Rule, match: Match, text: str | None) -> Match:
     """``match`` with the free values ``NAME = VALUE, ...`` of ``text`` set."""
     if text is None:
@@ -3750,6 +3759,7 @@ def _with_values(diagram: Diagram, rule: Rule, match: Match, text: str | None) -
     if not isinstance(pattern, TemplatePattern) or not isinstance(match, TemplateMatch):
         raise ParseDomainError(f"{rule.name} takes no 'with' values")
     dim = match.template_dim
+    table = _held_symbols(diagram)
     values: dict[str, object] = {}
     for item in _split_top(text):
         name, eq, value = item.partition("=")
@@ -3758,11 +3768,11 @@ def _with_values(diagram: Diagram, rule: Rule, match: Match, text: str | None) -
             raise ParseGrammarError(f"{item!r} is not 'NAME = VALUE'")
         suffix = _DSL_PHASE_RE.fullmatch(value) if value else None
         if suffix is not None and (suffix["entries"] is not None or suffix["wentries"] is not None):
-            values[name] = _phase_vector_of(dim, suffix["entries"] or "", suffix["wentries"], {})
+            values[name] = _phase_vector_of(dim, suffix["entries"] or "", suffix["wentries"], table)
         elif re.fullmatch(r"-?[0-9]+", value):
             values[name] = sp.Integer(int(value))
         else:
-            values[name] = _scalar_of(_parse_expr(value, "value"), {})
+            values[name] = _scalar_of(_parse_expr(value, "value"), table)
     return pattern.with_values(diagram, match, values)
 
 
