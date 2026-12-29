@@ -216,7 +216,7 @@ def test_the_export_is_over_the_diagrams_without_axioms(name: str) -> None:
         assert WIRE_NODES not in source
     else:
         assert "(FA.famExpand (" in source and "meet_split" in source
-        assert f"\n{WIRE_NODES};\n" in source[: source.index("-/")]
+        assert f"\n{WIRE_NODES};\n" in source[: source.index("namespace ")]
         assert re.search(r"theorem main .*\n.* \(\(FA\.famExpand \(.*\)\)\.thinAll \[\d", source)
 
 
