@@ -3015,9 +3015,29 @@ def _sum_out(
         for other in touched - {symbol}:
             widths[other] = width(other)
             heapq.heappush(heap, (widths[other], *rank[other], other))
-    return Scalar(head * sp.Mul(*(expr for expr, _symbols in live.values()))).simplify(
-        max_steps=max_steps, ranges=boundary
-    )
+    value = head * sp.Mul(*(expr for expr, _symbols in live.values()))
+    terms = _expanded_terms(value)
+    if terms > MAX_VALUE_TERMS:
+        raise SymbolicContractionUnsupportedError(
+            f"the closed form is a sum of up to {terms} terms, above the bound {MAX_VALUE_TERMS}"
+        )
+    return Scalar(value).simplify(max_steps=max_steps, ranges=boundary)
+
+
+MAX_VALUE_TERMS = 1 << 20
+"""The most terms the value of a contraction is multiplied out to."""
+
+
+def _expanded_terms(expr: sp.Expr) -> int:
+    """At most how many terms ``expr`` has once multiplied out."""
+    if expr.is_Add:
+        return sum(_expanded_terms(a) for a in expr.args)
+    if expr.is_Mul:
+        return math.prod(_expanded_terms(a) for a in expr.args)
+    if expr.is_Pow and expr.exp.is_Integer and expr.exp > 1:
+        inner = _expanded_terms(expr.base)
+        return math.comb(inner + int(expr.exp) - 1, int(expr.exp))
+    return 1
 
 
 def _context_geometric(

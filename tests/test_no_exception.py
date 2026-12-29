@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import sympy as sp
 
 from archytaszx.diagram.bangbox import instantiate_symbol
 from archytaszx.diagram.validate import validate
@@ -29,7 +30,7 @@ from archytaszx.repl.parser import ParseDomainError, parse_dsl, parse_listing
 from archytaszx.repl.printer import render_graph
 from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.contract_numeric import contract
-from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.decide import EqualityVerdict, _integer_roots, decide_equal
 
 RING = (
     "count n; v = X(1 -> 2, {0}); repeat j<n as V: v; link v.out0[j] -> v.in0[j+1] when j+1<n; "
@@ -1024,3 +1025,25 @@ def test_a_written_count_without_a_diagram_is_unknown(swap: bool, tmp_path: Path
     said_ = answered(*((one, free) if swap else (free, one)), "", tmp_path)[0]
     assert said_.startswith("decide: unknown"), said_
     assert "the phase k/j is undefined at j = 0" in said_, said_
+
+
+def test_a_closed_form_of_too_many_terms_is_left_with_the_reason() -> None:
+    text = (
+        "count n; v = Z(0 -> 1, literal 2) phase{k: SIGNk*val(w)/d}; repeat w in 3^n as V: v; "
+        "outputs v.out0[w]"
+    )
+    session = Session()
+    run(session, f"define @r = {text.replace('SIGN', '-')}")
+    run(session, f"load {text.replace('SIGN', '')}")
+    decided = format_outcome(run(session, "decide against @r for n = 3"))
+    assert decided.startswith("decide: unknown for n = 3")
+    assert "the closed form is a sum of up to 2541865828329 terms, above the bound" in decided
+
+
+def test_the_integer_roots_of_a_long_expression_in_many_atoms_are_not_sought() -> None:
+    d = sp.Symbol("d", integer=True, positive=True)
+    xs = sp.symbols("x0:60")
+    short = sp.expand((d - 3) * sum(xs[:5]))
+    assert _integer_roots(short, d) == [3]
+    assert _integer_roots(sp.expand((d - 3) * sum(xs)), d) == []
+    assert _integer_roots(sp.expand((d - 3) * (d + xs[0]) ** 30), d) == [3]

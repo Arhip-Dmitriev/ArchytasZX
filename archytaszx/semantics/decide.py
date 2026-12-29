@@ -1253,10 +1253,31 @@ def _dimension_names(*diagrams: Diagram) -> frozenset[str]:
     return frozenset(names)
 
 
+MAX_FACTOR_TERMS = 48
+"""The most terms of an expression in many atoms that :func:`_integer_roots` factors."""
+MAX_FACTOR_ATOMS = 8
+"""The most atoms of a long expression that :func:`_integer_roots` factors."""
+
+
+def _atom_count(expr: sp.Expr) -> int:
+    """The number of different non-numeric bases of the factors of the terms of ``expr``."""
+    return len(
+        {
+            factor.as_base_exp()[0] if isinstance(factor, sp.Pow) else factor
+            for term in sp.Add.make_args(expr)
+            for factor in sp.Mul.make_args(term)
+            if not factor.is_number
+        }
+    )
+
+
 def _integer_roots(expr: sp.Expr, symbol: sp.Symbol) -> list[int]:
     """The integer roots in ``symbol`` of the factors of ``expr`` that are polynomials in
-    ``symbol`` alone."""
+    ``symbol`` alone; none when ``expr`` is above :data:`MAX_FACTOR_TERMS` in more than
+    :data:`MAX_FACTOR_ATOMS` atoms."""
     roots: list[int] = []
+    if len(sp.Add.make_args(expr)) > MAX_FACTOR_TERMS and _atom_count(expr) > MAX_FACTOR_ATOMS:
+        return roots
     for factor in sp.Mul.make_args(sp.factor(expr)):
         base = factor.base if isinstance(factor, sp.Pow) and factor.exp.is_positive else factor
         if base.free_symbols != {symbol}:
