@@ -1747,13 +1747,13 @@ def _disown(diagram: Diagram, box: BangBox, node_id: NodeId) -> None:
 
 
 def _drop_identities(diagram: Diagram, temps: list[NodeId], box: BangBox | None = None) -> None:
-    """Remove each identity node of ``temps`` that is not wired boundary to boundary, joining
-    what its two legs met; with ``box`` one stays when both ends lie outside the box around
-    ``box``."""
+    """Remove each identity node of ``temps`` that is not wired boundary to boundary or to
+    itself, joining what its two legs met; with ``box`` one stays when both ends lie outside the
+    box around ``box``."""
     for node_id in temps:
         legs = [PortRef(node_id, Direction.INPUT, 0), PortRef(node_id, Direction.OUTPUT, 0)]
         ends = [_partner(diagram, leg) for leg in legs]
-        if ends[0] is None and ends[1] is None:
+        if ends[0] == legs[1] or (ends[0] is None and ends[1] is None):
             continue
         around = [] if box is None else _node_ancestors(diagram, box)
         if around and not any(e and e.node_id in around[0].node_scope for e in ends):

@@ -798,3 +798,88 @@ def test_an_index_with_the_name_of_a_symbol_of_the_scalar_is_another_name(tmp_pa
             for x in (listed, plain)
         ]
         assert np.allclose(values[0], values[1])
+
+
+def closed(count: str, phase: str) -> str:
+    """Two chains that close each other."""
+    return (
+        f"count n, m; u = Z(1 -> 1, literal 2) phase{{1: 1/8}}; w = Z(1 -> 1, literal 2) "
+        f"phase{{1: {phase}}}; repeat n as A: u; repeat {count} as B: w; wire u.out0 -- w.in0, "
+        "w.out0 -- u.in0; chain A: u.out0 -> u.in0; chain B: w.out0 -> w.in0"
+    )
+
+
+IN_A_BOX = (
+    "count n, m; u = Z(1 -> 1, literal 2) phase{1: 1/8}; w = Z(1 -> 1, literal 2) phase{1: 1/5}; "
+    "wire u.out0 -- w.in0, w.out0 -- u.in0; repeat m as O: u, w; repeat n as A in O: u; "
+    "repeat n as B in O: w; chain A: u.out0 -> u.in0; chain B: w.out0 -> w.in0"
+)
+
+
+def closed_value(text: str, order: str, at: dict[str, int]) -> complex:
+    """The number of a closed diagram with its counts put in by ``order``."""
+    diagram = parse_dsl(text)
+    for name in order:
+        if any(name in b.multiplicity.free_symbols for b in diagram.bang_boxes.values()):
+            diagram = instantiate_symbol(diagram, name, at[name])
+    assert not [issue for issue in validate(diagram).issues if not issue.deferred]
+    return complex(np.asarray(contract(diagram).tensor).reshape(-1)[0])
+
+
+@pytest.mark.parametrize("order", ["nm", "mn"])
+@pytest.mark.parametrize("n", [0, 1, 2])
+@pytest.mark.parametrize("m", [0, 1, 2])
+def test_chains_that_close_each_other(order: str, n: int, m: int) -> None:
+    """A closed wire of dimension d counts d."""
+    at = {"n": n, "m": m}
+    turns = np.exp(2j * np.pi * (n / 8 + m / 5))
+    assert np.isclose(closed_value(closed("m", "1/5"), order, at), 1 + turns)
+    ring = 1 + np.exp(2j * np.pi * n * (1 / 8 + 1 / 5))
+    assert np.isclose(closed_value(IN_A_BOX, order, at), ring**m)
+
+
+def test_a_closed_wire_in_the_answers(tmp_path: Path) -> None:
+    two = closed("n", "1/5")
+    for right, clause, head in (
+        (two, "", "equal"),
+        (two, " for n = 0", "equal for n = 0"),
+        ("scalar 2", " for n = 0", "equal for n = 0"),
+        ("scalar 3", " for n = 0", "unequal for n = 0"),
+        (closed("n", "1/6"), "", "unequal by"),
+    ):
+        assert said(two, right, clause, tmp_path)[0].startswith(f"decide: {head}")
+
+
+CYCLIC = (
+    "count n; u = Z(1 -> 1, literal 2) phase{{1: {}}}; repeat n as A: u; "
+    "wire u.out0 -- u.in0; chain A: u.out0 -> u.in0 cyclic"
+)
+CYCLIC_TWO = (
+    "count n; u = Z(1 -> 1, literal 2) phase{1: 1/8}; w = Z(1 -> 1, literal 2) phase{1: 1/8}; "
+    "wire u.out0 -- w.in0, w.out0 -- u.in0; repeat n as A: u, w; chain A: w.out0 -> u.in0 cyclic"
+)
+"""A chain closed by its own statement, with one node a copy and with two."""
+
+
+def test_a_cyclic_chain_of_no_copies_is_one(tmp_path: Path) -> None:
+    """The number 1 in the expansion and the answers; two chains that close each other give 2."""
+    ring = closed("n", "0")
+    for n in range(4):
+        turned = 1 + np.exp(2j * np.pi * n / 8)
+        assert np.isclose(closed_value(CYCLIC.format("1/8"), "n", {"n": n}), turned if n else 1)
+        assert np.isclose(closed_value(ring, "n", {"n": n}), turned)
+    one = CYCLIC.format("1/8")
+    for left, right, clause, head in (
+        (one, "scalar 1", " for n = 0", "equal for n = 0"),
+        (one, "scalar 2", " for n = 0", "unequal for n = 0"),
+        (one, ring, " for n = 0", "unequal for n = 0"),
+        (one, ring, "", "unequal by"),
+        (ring, one, "", "unequal by"),
+        (CYCLIC_TWO, CYCLIC.format("1/4"), "", "equal by"),
+        (CYCLIC_TWO, closed("n", "1/8"), "", "unequal by"),
+    ):
+        text = answered(left, right, clause, tmp_path)[0]
+        assert text.startswith(f"decide: {head}"), (left, right, clause, text)
+    for left, right in ((one, ring), (CYCLIC_TWO, closed("n", "1/8"))):
+        found = decide_equal(parse_dsl(left), parse_dsl(right), restrict="n >= 1")
+        assert not found.claims_unequal, found.reason
