@@ -138,7 +138,7 @@ CHAIN = CHANNEL.replace(
 
 _MAIN = re.compile(
     r"^theorem main_text(?P<given>(?: \([^()]*\))*) : "
-    r"(?P<kind>Same|Differ)(?:(?:At|By|Tree|Channel|Chain) \[(?P<at>[^\]]*)\])? T0 T1 :=",
+    r"(?P<kind>Same|Differ)(?:(?:At|By|Tree|Words|Channel|Chain) \[(?P<at>[^\]]*)\])? T0 T1 :=",
     re.MULTILINE,
 )
 
@@ -561,14 +561,14 @@ def _ending(
         at, name = max((held.rfind(f"\ntheorem {n} "), n) for n in ("main", "main_at"))
     if "(treeD " in source:
         raise TextUnread("the theorem is over templates and their copies, at every count")
-    if at < 0 and re.search(r"\ndef (F[AL] : FamDiagram|LA : Diagram)", source):
-        at, name = held.rfind("\ntheorem main "), "main"
-    if at < 0 and "import ArchytasZX.BoundedWidth" in source:
-        raise TextUnread("the theorem is over templates and their copies, at every count")
     if at < 0 and "\nnamespace General\n" in source:
         raise TextUnread(
             "the theorem is over ranges of indices that the program made from the boxes"
         )
+    if at < 0 and re.search(r"\ndef (F[AL] : FamDiagram|LA : Diagram)", source):
+        at, name = held.rfind("\ntheorem main "), "main"
+    if at < 0 and "import ArchytasZX.BoundedWidth" in source:
+        raise TextUnread("the theorem is over templates and their copies, at every count")
     if at < 0:
         raise TextUnread("the export does not end in a theorem over the diagrams")
     said = _said(source, at + len(f"\ntheorem {name} "))
