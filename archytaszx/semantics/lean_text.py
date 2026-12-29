@@ -42,6 +42,7 @@ from archytaszx.semantics.lean_net import (
     parameter_name,
 )
 from archytaszx.semantics.lean_read import TOO_LARGE, unread, used_in
+from archytaszx.semantics.lean_restrict import header
 from archytaszx.semantics.lean_text_copy import (
     REDUCED,
     bare,
@@ -51,6 +52,7 @@ from archytaszx.semantics.lean_text_copy import (
     joined,
     with_index,
 )
+from archytaszx.semantics.lean_text_discard import Undoubled, traced
 from archytaszx.semantics.lean_text_form import form_tactic, weight_order
 from archytaszx.semantics.lean_text_linked import Linked, Unlinked, copies, linked
 from archytaszx.semantics.lean_text_open import (
@@ -59,6 +61,7 @@ from archytaszx.semantics.lean_text_open import (
     Open,
     bound,
     closing,
+    closing_traced,
     opened,
     side,
     used_names,
@@ -95,9 +98,14 @@ UNREAD = "the diagram texts were not read by Lean"
 _NOTEXTS = "certificate lean notexts leaves this part out and needs less time and memory"
 
 
+CHANNEL = (
+    "a discard is the sum over the values of its wire, in every copy, of the entry times its "
+    "conjugate (SameChannel of ArchytasZX/ReadDiscard.lean)"
+)
+
 _MAIN = re.compile(
     r"^theorem main_text(?P<given>(?: \([^()]*\))*) : "
-    r"(?P<kind>Same|Differ)(?:(?:At|By) \[(?P<at>[^\]]*)\])? T0 T1 :=",
+    r"(?P<kind>Same|Differ)(?:(?:At|By|Channel) \[(?P<at>[^\]]*)\])? T0 T1 :=",
     re.MULTILINE,
 )
 
@@ -154,7 +162,9 @@ def stated(source: str) -> str | None:
     if typed is not None:
         read = " and ".join(re.findall(r"\bU[01]\b", typed[1]))
         texts += f"; main_typed states the same of the whole typed text, {read}"
-    mixed = re.search(r"\bcls% true T0 |\bsym% \w+ T0 true ", source) is not None
+    traced = main["kind"] == "Same" and " : SameChannel [" in main[0]
+    mixed = traced or re.search(r"\bcls% true T0 |\bsym% \w+ T0 true ", source) is not None
+    texts += f"; {CHANNEL}" if traced else ""
     what = "channel" if mixed else "tensor"
     same = f"different {what}s" if main["kind"] == "Differ" else f"the same {what}"
     return (
@@ -1406,6 +1416,8 @@ def _open(
     modules = ["ReadSym", "ReadCal"] if "cal.env []" in ending.env else ["ReadSym"]
     marked = []
     whole_free = free
+    copied_mix = any(held) and any(re.search(r"\.expandKs?\b", x) for x in ending.diagrams)
+    keyed = False
     for i, typed in enumerate(texts):
         text, free, name_of = typed, whole_free, indices(typed) if by_copy is not None else []
         if name_of:
@@ -1423,8 +1435,6 @@ def _open(
         if "weight" in text:
             raise TextUnread("weights in a text with open names")
         read = parse_dsl(typed)
-        if any(held) and read.bang_boxes:
-            raise TextUnread("a repeat or chain in a text with discards")
         parts = _args(_bare(ending.diagrams[i]))
         name, _, form = parts[0].partition(".")
         chain = None
@@ -1435,7 +1445,7 @@ def _open(
             chain = _chain(source, i, _bare(ending.diagrams[i]), read, rows)
             name, form = chain.base, ""
             modules.append("ReadSymFam")
-        if form not in ("", "expandK"):
+        if form not in ("", "expandK") and not (copied_mix and form == "expandKs" and i == 1):
             raise TextUnread(f"the proof expands a diagram by {form} at open names")
         raw = _raw(chain.defined if chain and chain.defined else source[ending.start :], name)
         _agree(double(read) if any(held) else read, raw)
@@ -1443,6 +1453,25 @@ def _open(
             if f"\ntheorem {name}_ok " in source:
                 raise TextUnread("the proof has a side of another form")
             out.append(f"\ntheorem {name}_ok : {name}.WFb ∧ True := ⟨by decide +kernel, trivial⟩\n")
+        opened_side = None
+        if copied_mix:
+            if by_copy is not None:
+                raise TextUnread("a phase by copy in a text with discards")
+            boxes = re.search(
+                rf"^def {name} : Diagram :=\n.*?^    boxes := (.*?) \}}$",
+                source[ending.start :],
+                re.MULTILINE | re.DOTALL,
+            )
+            if boxes is None or "\n\n" in boxes[0] or not form:
+                raise TextUnread("a side without copies in a text with discards")
+            whole_raw = (raw.nodes, raw.wires, (raw.outs, raw.ins), boxes[1])
+            vars_ = (" ".join(free.bound), free.binder)
+            try:
+                opened_side = traced(i, read, whole_raw, name, vars_, ending.env, unfold)
+            except Undoubled as why:
+                raise TextUnread(str(why)) from None
+            modules.append("ReadDiscard")
+            keyed = form == "expandKs"
         shape = (name, form, " ".join(parts[1:]))
         said = _written(source, ending.scalars[i], [used := _args(_bare(ending.scalars[i]))[0]])
         opened = f"unfold {used}\n  " if said != ending.scalars[i] else ""
@@ -1468,10 +1497,14 @@ def _open(
                 opened + _scalar_tactic(text, said, free, any(held)),
                 chain,
                 chained,
+                opened_side,
             )
         )
     _marked(out, origins)
-    if by_copy is None:
+    if "ReadDiscard" in modules:
+        two = [_args(_bare(x))[0].partition(".")[0] for x in ending.diagrams]
+        out.append(closing_traced(whole_free, ending.proof, (two[0], two[1]), keyed))
+    elif by_copy is None:
         out.append(closing(whole_free, ending.proof))
     else:
         out.append(closing_by(whole_free, ending.proof, (marked[0], marked[1])))
@@ -1485,6 +1518,8 @@ def _open(
     whole = f"{body}\n{''.join(out)}{end}\n"
     for module in dict.fromkeys(modules):
         whole = _imported(whole, f"ArchytasZX.{module}")
+    if "ReadDiscard" in modules:
+        whole = header(whole, f"main_text: {CHANNEL}")
     return whole
 
 

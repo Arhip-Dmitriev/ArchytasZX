@@ -26,6 +26,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from archytaszx.semantics.lean_text_discard import Traced
 from archytaszx.semantics.lean_text_linked import Linked
 
 NUMBERS = (10007, 10163, 10429, 10711, 11003, 11393, 11789, 12227, 12689, 13177, 13681, 14221)
@@ -114,17 +115,21 @@ def side(
     tactic: str,
     linked: Linked | None = None,
     well: bool = False,
+    traced: Traced | None = None,
 ) -> str:
     """The Lean text of side ``i``: ``diagram`` is the diagram's name, its form in the theorem
     (empty for a plain one, else the expansion) and its copy counts; ``boxed``: whether it has
     boxes; ``doubled``: whether the pair and this side hold a discard; ``tactic`` proves its
     scalar; ``linked``: the side when its boxes have links; ``well``: whether a plain diagram has
-    the theorem ``_ok``."""
+    the theorem ``_ok``; ``traced``: the side when its discards are open."""
     name, form, counts = diagram
     whole = env
     if linked is not None:
         name, env = linked.base, f"{{ {env} with mult := fun _ => {linked.count} }}"
     both, own = (str(x).lower() for x in doubled)
+    mode = both
+    if traced is not None:
+        name, mode = traced.name, "opened"
     t = f"T{i}"
     vs = " ".join(free.bound)
     at = " ".join(free.shifted())
@@ -146,16 +151,18 @@ def side(
     named = ", ".join(f'("{x}", {y})' for x, y in zip(free.names, free.shifted(), strict=True))
 
     def sym(what: str) -> str:
-        return f"sym% {what} {t} {both} {name} ({env}) {free.standing}"
+        return f"sym% {what} {t} {mode} {name} ({env}) {free.standing}"
 
     def fact(tail: str, said: str) -> str:
         return f"theorem {t}_{tail} : ∀ {vs} : ℕ, {said} := krfl\n"
 
     src = f"({t}_src {vs})"
     up = f"({src}.up {both})"
+    dia = f"{up}.dia" if traced is None else f"{src}.opened"
     k, dl = f"{t}_pairs", f"{t}_dims"
     out = [
         linked.defined if linked is not None else "",
+        traced.defined if traced is not None else "",
         f"\n/-- The text of side {i}. -/\ndef {t} : String := {quoted}\n",
         f"theorem {t}_chars : {t} = String.ofList (chars% {t}) := krfl\n",
         (
@@ -203,7 +210,7 @@ def side(
         ),
         fact("sc", f"{src}.scalar = {t}_scalars {vs}"),
         fact("ec", f"{src}.eachC = {t}_copies {vs}"),
-        fact("shape", f"{up}.dia = subD ({env}).dimv ({env}).mult ({t}_dia {vs})"),
+        fact("shape", f"{dia} = subD ({env}).dimv ({env}).mult ({t}_dia {vs})"),
         fact("cls", f"({k} {vs}).map (PhI.cls {src}) = {t}_classes {vs}"),
         fact(
             "dimS",
@@ -258,6 +265,32 @@ def side(
             none = f"chkSB ({k} {vs}) ({dl} {vs}) {linked.ends} ({t}_dia {vs}) {name} = true"
             out.append(fact("none", none))
             out.append(fact("some", f"decide ({src}.links ≠ []) = true"))
+    elif traced is not None:
+        g = f"{src}.nodes.filter (·.kind = .G)"
+        cut = f"{src}.opened"
+        out += [
+            fact("links", f"{src}.links = []"),
+            fact("zero", f"{src}.phases.lookup 0 = none"),
+            fact("cut", f"({g}).map (fun n => (n.outs, n.ins)) = ({g}).map fun n => ([], [n.dim])"),
+            fact("wide", f"{src}.outs.length = {traced.outs}"),
+            fact("slots", f"{src}.slots = {traced.slots}"),
+            fact(
+                "wires",
+                f"{cut}.wires.map (fun w => {cut}.portDim w.1) = "
+                f"{cut}.wires.map fun w => {cut}.portDim w.2",
+            ),
+            fact(
+                "fit",
+                f"chkCh ({k} {vs}) ({dl} {vs}) {traced.slots} ({t}_dia {vs}) {name} = true",
+            ),
+            traced.proved,
+        ]
+        proof = (
+            f"sideCh_ok ({t}_codes {vs}) (Diagram.WF_of_WFb {name}_ok.1) {t}_chars\n    "
+            f"({t}_read {vs}) ⟨{own_}⟩\n"
+            f"    ({t}_shape {at}) ⟨{t}_links {at}, {t}_zero {at}, {t}_cut {at}⟩\n"
+            f"    ({t}_wide {at}) ({t}_slots {at}) ({t}_wires {at}) ({t}_fit {at})\n"
+        )
     elif boxed:
         out.append(fact("links", f"{up}.links = []"))
         out.append(
@@ -298,6 +331,9 @@ def side(
         value=_at(value, free),
         target=_at(target, free),
     )
+    if traced is not None:
+        said = f"SideCh [{named}] {own} {traced.outs} {traced.slots} {t} ({_at(whole, free)})\n"
+        said += f"    ({_at(total, free)}) {name}"
     if linked is not None and linked.ring and not linked.bare:
         out.append(_by_cases(t, vs, said, proof, linked.ring, pos))
     else:
@@ -355,6 +391,32 @@ theorem main_text {free.binder}{hyps} : SameAt {free.values} T0 T1 := by
     ({proof}) rfl (T0_side {vs}) (T1_side {vs})
     (T0_total {at}{pos}) (T1_total {at}{pos})
 """
+
+
+def closing_traced(free: Open, proof: str, names: tuple[str, str], keyed: bool) -> str:
+    """The Lean text of ``main_text`` for texts with discards and copies whose doubled diagrams have
+    the ``names``; ``keyed``: whether ``proof`` has the second in the first's key order."""
+    whole = closing(free, "").split("  exact sameAt_of", 1)[0]
+    whole = whole.replace(
+        "are the same tensor. -/",
+        "are the same channel: each discard is a sum\nover the value of its wire, in every copy, "
+        "of the entry times the conjugate entry. -/",
+    ).replace(" : SameAt ", " : SameChannel ")
+    vs = " ".join(free.bound)
+    at = " ".join(free.shifted())
+    pos = "".join(f" (Nat.succ_pos {bound(x)})" for x in free.positive)
+    a, b = names
+    given = f"({proof})"
+    if not keyed:
+        same = f"show {a}.keySig = {b}.keySig by decide +kernel"
+        given = f"(by\n      rw [{same}, Diagram.expandKs_keySig]\n      exact {proof})"
+    return (
+        f"{whole}  exact sameChannel_of (c := 1) {used_names(free.names)} rfl\n"
+        f"    (T0_side {vs}) (T1_side {vs}) (by decide +kernel)\n"
+        f"    (Diagram.WF_of_WFb {a}_ok.1) (Diagram.WF_of_WFb {b}_ok.1)\n"
+        f"    (by decide +kernel) {given}\n    (A0_traces {at}) (A1_traces {at})\n"
+        f"    (T0_total {at}{pos}) (T1_total {at}{pos})\n"
+    )
 
 
 def _at(term: str, free: Open) -> str:

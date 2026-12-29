@@ -2,6 +2,7 @@
 Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
+import ArchytasZX.ReadOpened
 import ArchytasZX.ReadPage
 import ArchytasZX.ReadOuts
 import ArchytasZX.ReadScal
@@ -685,7 +686,8 @@ def repSize (ps : List (ℕ × ℕ)) : List Tok → Option Ex
 
 syntax symName := ident " := " num
 
-/-- The part `what` of the reading of the text `t` at open names, against the diagram `d` over `E`. -/
+/-- The part `what` of the reading of the text `t` at open names, against the diagram `d` over `E`;
+`m`: the text's diagram (`false`), its doubled one (`true`) or the one with its discards open (`opened`). -/
 elab "sym% " what:ident t:ident m:ident d:ident e:term:max " [" ns:symName,* "]" : term => do
   let ns ← ns.getElems.mapM fun n => match n with
     | `(symName| $x:ident := $k:num) => do
@@ -694,8 +696,7 @@ elab "sym% " what:ident t:ident m:ident d:ident e:term:max " [" ns:symName,* "]"
   let some S := readAt (ns.toList.map fun n => (n.text, n.num)) (← strOf t)
     | throwError "the text {t} is not read"
   let D ← diaOf d
-  let m := m.getId == `true
-  let X := (S.up m).dia
+  let X := if m.getId == `opened then S.opened else (S.up (m.getId == `true)).dia
   let nt : List (ℕ × Expr) := ns.toList.map fun n => (n.num, n.var)
   let ex := exTerm nt
   let nat := Lean.mkConst ``Nat

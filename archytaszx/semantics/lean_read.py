@@ -409,6 +409,7 @@ class _Text:
         self.links: list[tuple[str, _Port, _Port]] = []
         self.each: list[str] = []
         self.loops: list[str] = []
+        self.opens = False
 
     def entries(self, held: _Toks, kind: str, word: str, dim: int) -> None:
         """The entries of a phase or weight list."""
@@ -614,7 +615,7 @@ class _Text:
         def copied(p: _Port) -> bool:
             return kinds[p[0]] in ("Z", "X") or (kinds[p[0]] == "W" and p[1])
 
-        if "G" in kinds.values():
+        if "G" in kinds.values() and not self.opens:
             raise _Refused("a repeated part together with a discard")
         nodes = [n for b in self.boxes for n in b[1]]
         ports = [p for b in self.boxes for p in b[2]]
@@ -705,6 +706,7 @@ def unread(
         named = () if positive is None else tuple(given or ())
         sure = {*(positive or ()), *(x for x, v in values.items() if v > 0 and x not in named)}
         held = _Text(values, (named, sure))
+        held.opens = positive is not None
         for toks in lines:
             held.line(toks)
         if held.boxes:

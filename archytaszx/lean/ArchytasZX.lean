@@ -217,12 +217,17 @@ import ArchytasZX.ReadPage
 import ArchytasZX.ReadTyped
 import ArchytasZX.ReadPerm
 import ArchytasZX.ReadSize
+import ArchytasZX.ReadOpened
 import ArchytasZX.ReadSym
 import ArchytasZX.ReadFam
 import ArchytasZX.ReadFold
 import ArchytasZX.ReadSymFam
 import ArchytasZX.ReadCal
 import ArchytasZX.ReadCopy
+import ArchytasZX.ReadTrace
+import ArchytasZX.ReadConj
+import ArchytasZX.ReadBend
+import ArchytasZX.ReadDiscard
 import ArchytasZX.ReadTest
 import ArchytasZX.ReadChainEnd
 import ArchytasZX.RadixChain
