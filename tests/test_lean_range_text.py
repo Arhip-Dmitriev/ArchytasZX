@@ -9,7 +9,7 @@ import pytest
 
 from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import kernel
+from archytaszx.semantics import kernel, lean_range_bridge
 from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.lean_range_bridge import DIFFER, STATED, text_theorem, with_ranges_text
 from archytaszx.semantics.lean_range_steps import RangeExport
@@ -80,6 +80,16 @@ def test_the_export_is_tied_to_the_texts_it_was_made_from() -> None:
             with_ranges_text(source, a, b, (CHAIN.replace(old, new), RIGHT))
     with pytest.raises(RangeUnread):
         with_ranges_text(source, a, b, (RIGHT, CHAIN))
+
+
+def test_a_file_too_large_for_lean_has_no_text_statement(monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = parse_dsl(CHAIN), parse_dsl(RIGHT)
+    proof = decide_equal(a, b).proof
+    assert isinstance(proof, kernel.Theorem)
+    source = kernel.lean(proof)
+    monkeypatch.setattr(lean_range_bridge, "_LARGEST", len(source))
+    with pytest.raises(RangeUnread, match="over 8 GB"):
+        with_ranges_text(source, a, b, (CHAIN, RIGHT))
 
 
 def test_a_level_past_the_dimension_is_refused() -> None:

@@ -438,7 +438,8 @@ class _Side:
         )
         return (
             f"abbrev G{i} : GSrc where\n{literal(self.source)}\n\n"
-            f"theorem read{i} : readG {names} T{i}.toList = some G{i} := by decide +kernel\n\n"
+            f"theorem read{i} : readG {names} T{i}.toList = some G{i} :=\n"
+            f"  readG_of chars{i} lexed{i} krfl krfl\n\n"
             f"theorem means{i} {self.binders} :\n    G{i}.Means ({self.values})\n"
             f"      ({fam.name} {self.args}) where\n{fields}"
         )
@@ -994,10 +995,17 @@ def text_theorem(
         rows = "".join("\n      · rfl" for _ in a.slots)
         equal_dims = f"by\n      rintro x {_cases(a.slots)}{rows}"
     equal_sides = equal_dims
-    heads = [f"def T{i} : String := {_string(t)}" for i, t in enumerate(texts)]
+    heads = [
+        f"def T{i} : String := {_string(t)}\n\n"
+        f"theorem chars{i} : T{i} = String.ofList (chars% T{i}) := krfl\n\n"
+        f"abbrev L{i} : List Tok := lexed% T{i}\n\n"
+        f"theorem lexed{i} : lex (chars% T{i}) 0 0 0 = L{i} := krfl"
+        for i, t in enumerate(texts)
+    ]
+    first = set(R._WORD.findall(texts[0]))
     used = "".join(
-        f"\n    · show (uses T0 {code(n)} || uses T1 {code(n)}) = true; decide +kernel"
-        for n in open_
+        f"\n    · exact uses_{side} (uses_words chars{i} lexed{i} krfl)"
+        for i, side in ((0, "left") if n in first else (1, "right") for n in open_)
     )
     proof = f"main {args} σ"
     proof = proof if factors[0] else f"(one_mul _).trans ({proof})"
@@ -1040,6 +1048,7 @@ _DIFFERS = re.compile(
     r"      ()\((F\d+) [^\n]*?\)\.ev σ = ()\((F\d+) [^\n]*\)\.ev σ :=",
     re.MULTILINE,
 )
+_LARGEST = 1_700_000
 _DEF = "@[reducible] noncomputable def "
 _END = "\nend General\n"
 
@@ -1081,7 +1090,13 @@ def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence
     text = "\n\n".join(text_theorem(out, pair, texts, scalars, equal is None))
     heads = "import ArchytasZX.ReadRangeScal\n"
     at = source.index("import ")
-    return source[:at] + heads + source[at:].removesuffix(_END) + "\n" + text + "\n" + _END
+    whole = source[:at] + heads + source[at:].removesuffix(_END) + "\n" + text + "\n" + _END
+    if len(whole) > _LARGEST:
+        raise RangeUnread(
+            f"with the texts the file has {len(whole)} characters, more than {_LARGEST}: "
+            "Lean can need over 8 GB for it"
+        )
+    return whole
 
 
 def with_ranges(source: str, left: Diagram, right: Diagram) -> tuple[str, str]:

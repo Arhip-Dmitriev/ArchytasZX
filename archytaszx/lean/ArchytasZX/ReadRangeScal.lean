@@ -1,8 +1,7 @@
 /-
 Copyright 2026 Arkhip A. Dmitriev. Licensed under the Apache License, Version 2.0.
 -/
-import ArchytasZX.ReadRange
-import ArchytasZX.ReadSym
+import ArchytasZX.ReadRangeLex
 
 /-!
 # Scalars of texts with general boxes

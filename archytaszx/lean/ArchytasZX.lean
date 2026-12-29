@@ -264,4 +264,5 @@ import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
 import ArchytasZX.RangeScalar
 import ArchytasZX.ReadRange
+import ArchytasZX.ReadRangeLex
 import ArchytasZX.ReadRangeScal
