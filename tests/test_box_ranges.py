@@ -23,8 +23,6 @@ import pytest
 
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.phase import PhaseVector
-
-
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import instantiate_symbol, substitute_count
 from archytaszx.diagram.graph import Diagram
