@@ -144,7 +144,7 @@ CHAINED = """load
         (SCALED, "d = 3, n = 2", "lean", True),
         (SCALED, "d = 3, n = 2", "lean notexts", False),
         (SCALED, "n = 2", "lean", False),
-        (CHAINED, "d = 3, n = 2", "lean", False),
+        (CHAINED, "d = 3, n = 2", "lean", True),
     ],
 )
 def test_a_certified_restricted_pair_says_who_substituted(
@@ -153,7 +153,7 @@ def test_a_certified_restricted_pair_says_who_substituted(
     s = _session(WIRE, load, f"decide against @rhs for {clauses}")
     text = format_outcome(run(s, f"certificate {action}"))
     assert "uncertified" not in text.lower()
-    assert ("theorem main_text" in text) == (action == "lean" and load is SCALED)
+    assert ("theorem main_text" in text) == (action == "lean")
     assert (kernel.SUBSTITUTED_IN_LEAN in text) == in_lean
     assert (kernel.SUBSTITUTED in text) != in_lean
     assert ("Lean did not" in text) != in_lean
