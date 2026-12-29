@@ -573,6 +573,8 @@ class GeneralDsl(_Dsl):
         names = {n for box in boxes for n in box.range.names} | set(self.readings)
         if clash := sorted(names & self.dims()):
             raise ParseGrammarError(f"{clash[0]!r} names both an index and a dimension")
+        if clash := sorted(set(self.declared_counts) & self.dims()):
+            raise ParseGrammarError(f"{clash[0]!r} names both a count and a dimension")
         dims = [*_draft_dims(drafts), *(Dim.symbol(n) for n in sorted(self.dims()))]
         mults = [Mult.symbol(n) for n in sorted({*self.counts(), *names})]
         _set_phases(held, drafts, _role_table(dims, mults), list(self.nodes))

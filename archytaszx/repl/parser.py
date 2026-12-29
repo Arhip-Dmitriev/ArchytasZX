@@ -1011,6 +1011,20 @@ _ROLES: dict[str, Callable[[str], sp.Symbol]] = {
 """Symbol constructor per ``roles:`` keyword."""
 
 
+class _TwoRoles(sp.Symbol):  # type: ignore[misc]  # sympy is untyped
+    """A name of a dimension and of a count or exponent; refused where it is read."""
+
+
+def _one_role(name: str, symbol: sp.Symbol) -> sp.Symbol:
+    """``symbol``, or a :exc:`ParseDomainError` when it is a :class:`_TwoRoles`."""
+    if isinstance(symbol, _TwoRoles):
+        raise ParseDomainError(
+            f"symbol {name!r} is used as more than one role in this diagram: "
+            "a dimension and a count or exponent"
+        )
+    return symbol
+
+
 def _role_table(
     dims: Iterable[Dim],
     mults: Iterable[Mult],
@@ -1018,7 +1032,7 @@ def _role_table(
     seeds: Mapping[str, sp.Symbol] | None = None,
 ) -> dict[str, sp.Symbol]:
     """Symbol per name, first role wins: ``seeds``, dimension, multiplicity, exponent,
-    phase."""
+    phase; a dimension that is also a multiplicity or exponent is a :class:`_TwoRoles`."""
     dim_symbols = [s for dim in dims for s in dim.to_sympy().free_symbols]
     groups = [
         [s for s in dim_symbols if s.is_positive],
@@ -1030,6 +1044,9 @@ def _role_table(
     for group in groups:
         for symbol in sorted(group, key=lambda s: str(s.name)):
             table.setdefault(str(symbol.name), symbol)
+    for name in {str(s.name) for s in (*groups[1], *groups[2])}:
+        if table[name].is_positive:
+            table[name] = _TwoRoles(name)
     return table
 
 
@@ -1045,7 +1062,7 @@ def _phase_expr(node: _Expr, table: Mapping[str, sp.Symbol]) -> sp.Expr:
     @functools.cache
     def resolve(name: str) -> sp.Expr:
         known = table.get(name)
-        return known if known is not None else Phase.symbol(name).to_sympy_turns()
+        return _one_role(name, known) if known is not None else Phase.symbol(name).to_sympy_turns()
 
     return _check_finite(_sympy_of(node, resolve), "phase")
 
@@ -1073,7 +1090,7 @@ def _scalar_expr(node: _Expr, table: Mapping[str, sp.Symbol]) -> sp.Expr:
     @functools.cache
     def resolve(name: str) -> sp.Expr:
         known = table.get(name)
-        return known if known is not None else Scalar.symbol(name).to_sympy()
+        return _one_role(name, known) if known is not None else Scalar.symbol(name).to_sympy()
 
     return _check_finite(_sympy_of(node, resolve), "scalar")
 
@@ -2488,8 +2505,6 @@ class _Dsl:
                 ports = frozenset(self.ref(item, named) for item in items)
                 diagram.add_bang_box(box.multiplicity, port_scope=ports, parent=parent)
         dims = [*_draft_dims(drafts), *(Dim.symbol(n) for n in sorted(self.declared_dims))]
-        if self.default_dim.isidentifier():
-            dims.append(Dim.symbol(self.default_dim))
         mults = [
             *(box.multiplicity for box in self.boxes.values()),
             *(Mult.symbol(n) for n in sorted(self.declared_counts)),
@@ -2506,6 +2521,10 @@ class _Dsl:
                 if name is not None
             ),
         ]
+        exprs = [*(d.to_sympy() for d in dims), *(m.to_sympy() for m in mults)]
+        held = {str(s.name) for expr in exprs for s in expr.free_symbols}
+        if self.default_dim.isidentifier() and self.default_dim not in held:
+            dims.append(Dim.symbol(self.default_dim))
         _set_phases(diagram, drafts, _role_table(dims, mults), list(self.nodes))
         if self.scalar is not None:
             table = _role_table(dims, mults, _phases(diagram))

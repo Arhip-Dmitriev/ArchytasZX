@@ -30,6 +30,7 @@ from archytaszx.repl import parser as PR
 from archytaszx.repl.printer import render_graph
 from archytaszx.rewrite.engine import RewriteResult, apply
 from archytaszx.rewrite.rules_library import RULES, SPIDER_FUSION
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 from .helpers import bounded, build_ghz_with_copy
 
@@ -1332,3 +1333,63 @@ def test_unknown_names_suggest_the_closest() -> None:
         PR.parse_dsl("a = Z(0 -> 1); b = Z(1 -> 0); a -> bb")
     with pytest.raises(PR.ParseDomainError, match="did you mean 'spider_fusion'"):
         PR.parse_step("apply spidr_fusion")
+
+
+_BOX = "{0}a = Z(1 -> 1{1}); {2}inputs a.in0; outputs a.out0{3}"
+
+COUNT_D = [
+    _BOX.format("count d; ", ", literal 2", "repeat d: a; ", "; scalar 0^d+1"),
+    "count d; scalar 0^d+1",
+    _BOX.format("", ", 2^d", "", "; scalar 0^d+1"),
+    _BOX.format("count n; ", ", literal 2", "repeat n as b index d: a; ", "; copy scalar b: 0^d+1"),
+    _BOX.format("count d; ", ", literal 3", "repeat d: a; ", "; scalar 2^(0^d)"),
+]
+
+
+@pytest.mark.parametrize("source", COUNT_D)
+def test_a_count_named_like_the_default_dimension_can_be_zero(source: str) -> None:
+    diagram = PR.parse_dsl(source)
+    copies = [b.copy_scalar for b in diagram.bang_boxes.values() if b.copy_scalar is not None]
+    scalar = copies[0] if copies else diagram.scalar
+    (symbol,) = scalar.to_sympy().free_symbols
+    assert symbol.name == "d" and symbol.is_positive is None
+
+
+TWO_ROLES = [
+    _BOX.format("count d; ", ", d", "", "; scalar 0^d+1"),
+    _BOX.format("count d; ", "", "", "; scalar 0^d+1"),
+    _BOX.format("", ", d", "repeat d: a; ", "; scalar 0^d+1"),
+    _BOX.format("dim e; count e; ", ", e", "", "; scalar 0^e+1"),
+    _BOX.format("dim e; ", ", literal 2", "repeat e: a; ", "; scalar e^0"),
+    _BOX.format("count d; ", "", "", "; scalar d/d"),
+    _BOX.format("count d; ", "", "repeat 0 <= i < d, 0 <= j < i: a; ", "; scalar 0^d+1"),
+]
+
+
+@pytest.mark.parametrize("source", TWO_ROLES)
+def test_a_name_of_two_roles_is_refused_before_it_simplifies(source: str) -> None:
+    with pytest.raises(PR.ParseError, match="more than one role|both a count and a dimension"):
+        PR.parse_dsl(source)
+
+
+def test_the_default_dimension_is_still_a_dimension() -> None:
+    assert PR.parse_dsl("a = Z(1 -> 1); scalar 0^d+1").scalar == Scalar.one()
+    (symbol,) = PR.parse_dsl("scalar d+7").scalar.to_sympy().free_symbols
+    assert symbol == Dim.symbol("d").to_sympy()
+
+
+def test_dirac_and_listing_refuse_a_name_of_two_roles() -> None:
+    with pytest.raises(PR.ParseError, match="more than one role"):
+        PR.parse_dirac("(0^d+1) sum_{k=0}^{d-1} |k>^{⊗d}")
+    text = render_graph(PR.parse_dsl(COUNT_D[0]))
+    assert compare_structure(PR.parse_listing(text), PR.parse_dsl(COUNT_D[0])).identical
+    with pytest.raises(PR.ParseError, match="more than one role"):
+        PR.parse_listing(text.replace("nodes:", "roles: d = dimension\nnodes:", 1))
+
+
+def test_zero_copies_refute_a_scalar_that_differs_only_there() -> None:
+    left = _BOX.format("count d; ", ", literal 2", "repeat d: a; ", "")
+    result = decide_equal(PR.parse_dsl(left), PR.parse_dsl(COUNT_D[0]))
+    assert result.verdict is EqualityVerdict.UNEQUAL and dict(result.counterexample or {}) == {
+        "d": 0
+    }
