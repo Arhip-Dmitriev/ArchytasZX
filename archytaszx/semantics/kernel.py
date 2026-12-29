@@ -136,6 +136,7 @@ from archytaszx.semantics.certificate import (
     _replay_one,
     compare_structure,
 )
+from archytaszx.semantics.defined import Defined, defined_conditions, holds_where
 from archytaszx.semantics.induction import (
     CutRegion,
     _bare,
@@ -2972,6 +2973,17 @@ def _floors_of(domain: Sequence[Clause], variables: Sequence[str]) -> dict[str, 
     return out
 
 
+def _condition_symbols(conditions: Sequence[Defined]) -> set[str]:
+    """The symbols read by ``conditions``, one that another of them implies left out."""
+
+    def form(c: Defined) -> object:
+        return frozenset({sp.expand(c.base), sp.expand(-c.base)}), c.ranges
+
+    always = {form(c) for c in conditions if c.exponent is None}
+    kept = [c for c in conditions if c.exponent is None or form(c) not in always]
+    return {name for c in kept for name in c.free_symbols}
+
+
 class _Lean:
     """Accumulates declarations while proof terms are built."""
 
@@ -2987,6 +2999,50 @@ class _Lean:
         self.depth = 0
         self.guards: dict[str, int] = {}
         self.step: dict[str, int] = {}
+        self.counts: frozenset[str] = frozenset()
+        self.where: tuple[str, ...] | None = None
+
+    def restrict(self, t: Theorem) -> None:
+        """Declares ``Defined`` over the counts it reads, the condition under which the scalars of
+        ``t`` are defined, when there is one; ``where`` holds the counts."""
+        text = holds_where(t.lhs, t.rhs).removeprefix("; ")
+        if text:
+            read = _condition_symbols(defined_conditions(t.lhs, t.rhs))
+            self.where = tuple(sorted(read & self.counts))
+            kind = " → ".join([*["Nat"] * len(self.where), "Prop"])
+            self.decls.append(f"/-- {_comment(text)} -/\naxiom Defined : {kind}")
+
+    def defined(self, binders: Sequence[str]) -> tuple[str, str]:
+        """The hypothesis ``Defined`` of a statement over ``binders`` and its name as an argument,
+        both empty when the statement holds no count it reads or there is none."""
+        read = [_var(v) for v in self.where or ()]
+        if self.where is None or not set(read) <= set(binders):
+            return "", ""
+        return f"{' '.join(['Defined', *read])} → ", " h_def"
+
+    def lemma(self, binders: Sequence[str]) -> tuple[str, str]:
+        """:meth:`defined` for a lemma; KernelError when the condition reads a count."""
+        if self.where:
+            raise KernelError(
+                "no Lean export: the scalars are defined only at some values of "
+                f"{', '.join(self.where)}, which a lemma of the proof changes"
+            )
+        return self.defined(binders)
+
+    def params(self, *diagrams: Diagram) -> tuple[str, ...]:
+        """The multiplicities of ``diagrams`` and the symbols ``counts`` they hold anywhere
+        else, sorted."""
+        from archytaszx.semantics.decide import _free_symbols
+
+        out: set[str] = set()
+        for d in diagrams:
+            dims, mults, others = _free_symbols(d)
+            out |= mults | ((dims | others) & self.counts)
+        return tuple(sorted(out))
+
+    def variables(self, t: Theorem) -> tuple[str, ...]:
+        """The parameters of both sides of ``t``."""
+        return self.params(t.lhs, t.rhs)
 
     def at_least(self, e: sp.Expr, lo: int) -> bool:
         """Whether ``e``, linear with nonnegative coefficients, is at least ``lo`` at the floors
@@ -3002,7 +3058,7 @@ class _Lean:
     def floors(self, t: Theorem, values: Mapping[str, sp.Expr] | None = None) -> dict[str, int]:
         """The floors of ``t``'s variables (:func:`_floors_of`) when each holds at its value
         (``values``, default the variable) from those of ``guards``, else none."""
-        own = _floors_of(t.domain, t.variables)
+        own = _floors_of(t.domain, self.variables(t))
         for v, lo in own.items():
             if not self.at_least((values or {}).get(v, sp.Symbol(v)), lo):
                 return {}
@@ -3021,6 +3077,7 @@ class _Lean:
         if found is None:
             return None
         proof, shift = found
+        self.counts |= _count_names(proof)
         saved = self.guards, self.step
         if "parts" in t.inference.data and shift is not None:
             self.guards, self.step = {}, {}
@@ -3030,27 +3087,30 @@ class _Lean:
             outer, self.guards = self.guards, floors
             self.depth += 1
             try:
-                pb = [_var(v) for v in proof.variables]
+                pb = [_var(v) for v in self.variables(proof)]
                 body = self.term(proof)
             finally:
                 self.depth -= 1
                 self.guards = outer
             lemma = self.fresh("fam")
-            stmt = f"{self.call(proof.lhs)} = {self.call(proof.rhs)}"
-            head = f"∀ ({' '.join(pb)} : Nat), {_hyps(floors)}{stmt}" if pb else stmt
-            value = f"fun {' '.join([*pb, *_hyp_names(floors)])} => {body}" if pb else body
+            given, h_def = self.lemma(pb)
+            stmt = f"{given}{_hyps(floors)}{self.call(proof.lhs)} = {self.call(proof.rhs)}"
+            head = f"∀ ({' '.join(pb)} : Nat), {stmt}" if pb else stmt
+            names = [*pb, *h_def.split(), *_hyp_names(floors)]
+            value = f"fun {' '.join(names)} => {body}" if names else body
             self.decls.append(f"theorem {lemma} : {head} :=\n  {value}")
-            xb = [_var(v) for v in sorted(free_mult_symbols(x) | free_mult_symbols(y))]
+            xb = [_var(v) for v in self.params(x, y)]
             held = " (by omega)" * len(floors)
             if shift is None:
-                applied = f"({lemma} {' '.join(pb)}{held})" if pb else lemma
+                applied = f"({' '.join([lemma, *pb])}{h_def}{held})" if pb or h_def else lemma
             else:
                 index, fresh, c = shift
                 at = {fresh: f"({_var(index)} + {c})"}
-                args = [at.get(v, _var(v)) for v in proof.variables]
+                args = [at.get(v, _var(v)) for v in self.variables(proof)]
                 note = f"instantiation at {fresh} = {index} + {c}"
                 inst_l = self.axiom("inst", note, xb, self.call(proof.lhs, at), self.call(x))
                 inst_r = self.axiom("inst", note, xb, self.call(proof.rhs, at), self.call(y))
+                held = f"{h_def}{held}"
                 applied = (
                     f"({inst_l}).symm.trans (({lemma} {' '.join(args)}{held}).trans ({inst_r}))"
                 )
@@ -3060,13 +3120,14 @@ class _Lean:
             return applied
         if shift is not None:
             lemma = self.fresh("fam")
-            stmt = f"{self.call(x)} = {self.call(y)}"
+            stmt = f"{given}{self.call(x)} = {self.call(y)}"
             head = f"∀ ({' '.join(xb)} : Nat), {stmt}" if xb else stmt
-            value = f"fun {' '.join(xb)} => {applied}" if xb else applied
+            names = [*xb, *h_def.split()]
+            value = f"fun {' '.join(names)} => {applied}" if names else applied
             self.decls.append(f"theorem {lemma} : {head} :=\n  {value}")
         name = self.fresh("net")
         lhs, rhs = self.call(t.lhs), self.call(t.rhs)
-        quant = f"∀ ({' '.join(binders)} : Nat), " if binders else ""
+        quant = f"∀ ({' '.join(binders)} : Nat), {given}" if binders else given
         note = (
             f"the diagrams are the parts off the two regions, plugged into one context, which "
             f"{lemma} proves equal"
@@ -3074,7 +3135,7 @@ class _Lean:
         self.decls.append(
             f"/-- {_comment(note)} -/\naxiom {name} : (type_of% @{lemma}) → {quant}{lhs} = {rhs}"
         )
-        return f"({name} {lemma} {' '.join(binders)})" if binders else f"({name} {lemma})"
+        return f"({' '.join([name, lemma, *binders])}{h_def})"
 
     def contraction(self, t: Theorem, binders: Sequence[str]) -> str | None:
         """A contraction step through a semantic proof of the two contracted diagrams (the
@@ -3092,7 +3153,7 @@ class _Lean:
         x, y = t.lhs, t.rhs
         free = free_mult_symbols(x) or free_mult_symbols(y)
         if self.semantic and t.inference.kind != "refl" and not free:
-            binders = [_var(v) for v in t.variables]
+            binders = [_var(v) for v in self.variables(t)]
             proved = self.networks(x, y, x, y, binders, False)
             if proved is not None:
                 return proved
@@ -3118,7 +3179,8 @@ class _Lean:
         self.subs.append(body)
         self.imports += [i for i in imports if i not in self.imports]
         lhs, rhs = self.call(a), self.call(b)
-        head = f"∀ ({' '.join(binders)} : Nat), " if binders else ""
+        given, h_def = self.defined(binders)
+        head = f"∀ ({' '.join(binders)} : Nat), {given}" if binders else given
         note = (
             "the diagrams are the parts off the two regions, plugged into one context, whose "
             f"networks {ns}.main proves equal"
@@ -3130,7 +3192,7 @@ class _Lean:
             f"/-- {_comment(note)} -/\naxiom {name} : (type_of% @{ns}.main) → {head}{lhs} = {rhs}"
         )
         applied = f"{name} @{ns}.main"
-        return f"({applied} {' '.join(binders)})" if binders else f"({applied})"
+        return f"({applied} {' '.join(binders)}{h_def})" if binders else f"({applied}{h_def})"
 
     def peeled(self, t: Theorem, binders: Sequence[str]) -> str | None:
         """A peel step through :meth:`peel_net`."""
@@ -3232,7 +3294,8 @@ class _Lean:
         body, imports, ns = _nest(source, f"{stem}{len(self.subs) + 1}")
         self.subs.append(body)
         self.imports += [i for i in imports if i not in self.imports]
-        head = f"∀ ({' '.join(binders)} : Nat), " if binders else ""
+        given, h_def = self.defined(binders)
+        head = f"∀ ({' '.join(binders)} : Nat), {given}" if binders else given
         note = (
             f"the diagrams are the linked diagrams {ns}.L and {ns}.L' times one scalar, whose "
             f"digit sums {ns}.main proves equal, {tail.format(ns=ns)}"
@@ -3242,7 +3305,7 @@ class _Lean:
             f"/-- {_comment(note)} -/\naxiom {name} : (type_of% @{ns}.main) → {head}{lhs} = {rhs}"
         )
         applied = f"{name} @{ns}.main"
-        return f"({applied} {' '.join(binders)})" if binders else f"({applied})"
+        return f"({applied} {' '.join(binders)}{h_def})" if binders else f"({applied}{h_def})"
 
     def succ_peel(
         self, d: Diagram, index: str, k: str, peeled: Diagram, binders: Sequence[str]
@@ -3265,7 +3328,7 @@ class _Lean:
         return f"{stem}{self.count}"
 
     def const(self, d: Diagram) -> tuple[str, tuple[str, ...]]:
-        params = tuple(sorted(free_mult_symbols(d)))
+        params = self.params(d)
         for other, name, ps in self.diagrams:
             if ps == params and _same(other, d):
                 return name, ps
@@ -3286,7 +3349,8 @@ class _Lean:
         if lhs == rhs:
             return "rfl"
         floors = {v: lo for v, lo in self.step.items() if _var(v) in binders}
-        head = f"∀ ({' '.join(binders)} : Nat), {_hyps(floors)}" if binders else ""
+        given, h_def = self.defined(binders)
+        head = f"∀ ({' '.join(binders)} : Nat), {given}{_hyps(floors)}" if binders else given
         statement = f"{head}{lhs} = {rhs}"
         name = self.stated.get(statement)
         if name is None:
@@ -3294,13 +3358,15 @@ class _Lean:
             self.stated[statement] = name
             self.decls.append(f"/-- {_comment(note)} -/\naxiom {name} : {statement}")
         held = " (by omega)" * len(floors)
-        return name if not binders else f"({name} {' '.join(binders)}{held})"
+        if not binders:
+            return f"({name}{h_def})" if h_def else name
+        return f"({name} {' '.join(binders)}{h_def}{held})"
 
     def term(self, t: Theorem, floors: Mapping[str, int] | None = None) -> str:
         """``t``'s proof term; its step axioms carry the floors of ``t`` (or ``floors``) that
         ``guards`` holds."""
         saved = self.step
-        own = _floors_of(t.domain, t.variables) if floors is None else floors
+        own = _floors_of(t.domain, self.variables(t)) if floors is None else floors
         self.step = {v: lo for v, lo in own.items() if self.guards.get(v, 0) >= lo}
         try:
             return self.inference_term(t)
@@ -3309,7 +3375,7 @@ class _Lean:
 
     def inference_term(self, t: Theorem) -> str:
         inf = t.inference
-        binders = [_var(v) for v in t.variables]
+        binders = [_var(v) for v in self.variables(t)]
         if inf.kind == "refl":
             return "rfl"
         if inf.kind == "rule":
@@ -3419,7 +3485,7 @@ class _Lean:
 
         (prem,) = t.inference.premises
         clause = cast("Clause", t.inference.data["clause"])
-        pb = [_var(v) for v in prem.variables]
+        pb = [_var(v) for v in self.variables(prem)]
         at: dict[str, str] = {}
         values: dict[str, sp.Expr] = {}
         guard = (
@@ -3445,15 +3511,17 @@ class _Lean:
             body = self.term(prem)
         finally:
             self.guards = outer
-        stmt = f"{self.call(prem.lhs)} = {self.call(prem.rhs)}"
+        given, h_def = self.lemma(pb)
+        stmt = f"{given}{_hyps(floors)}{self.call(prem.lhs)} = {self.call(prem.rhs)}"
         lemma = self.fresh("fam")
-        head = f"∀ ({' '.join(pb)} : Nat), {_hyps(floors)}{stmt}" if pb else stmt
-        proof = f"fun {' '.join([*pb, *_hyp_names(floors)])} => {body}" if pb else body
+        head = f"∀ ({' '.join(pb)} : Nat), {stmt}" if pb else stmt
+        names = [*pb, *h_def.split(), *_hyp_names(floors)]
+        proof = f"fun {' '.join(names)} => {body}" if names else body
         self.decls.append(f"theorem {lemma} : {head} :=\n  {proof}")
-        args = [at.get(v, _var(v)) for v in prem.variables]
+        args = [at.get(v, _var(v)) for v in self.variables(prem)]
         held = " (by omega)" * len(floors)
-        applied = f"({lemma} {' '.join(args)}{held})" if args else lemma
-        binders = [_var(v) for v in t.variables]
+        applied = f"({' '.join([lemma, *args])}{h_def}{held})" if args or h_def else lemma
+        binders = [_var(v) for v in self.variables(t)]
         note = f"instantiation at {clause.text()}"
         if guard:
             inst_l = self.guarded(note, binders, guard, self.call(prem.lhs, at), self.call(t.lhs))
@@ -3468,18 +3536,20 @@ class _Lean:
         ``guards``), applied to the binders and ``h_v``."""
         if lhs == rhs:
             return "rfl"
-        statement = f"∀ ({' '.join(binders)} : Nat), {self.guards[v]} ≤ {_var(v)} → {lhs} = {rhs}"
+        given, h_def = self.defined(binders)
+        floor = f"{self.guards[v]} ≤ {_var(v)}"
+        statement = f"∀ ({' '.join(binders)} : Nat), {given}{floor} → {lhs} = {rhs}"
         name = self.stated.get(statement)
         if name is None:
             name = self.fresh("inst")
             self.stated[statement] = name
             self.decls.append(f"/-- {_comment(note)} -/\naxiom {name} : {statement}")
-        return f"({name} {' '.join(binders)} h_{_var(v)})"
+        return f"({name} {' '.join(binders)}{h_def} h_{_var(v)})"
 
     def congr(self, t: Theorem) -> str:
         """The premise under a context axiom, between plug axioms onto both sides."""
         (prem,) = t.inference.premises
-        binders = [_var(v) for v in t.variables]
+        binders = [_var(v) for v in self.variables(t)]
         hole = self.fresh("hole")
         arity = " → ".join(["Nat"] * len(binders) + ["Diagram", "Diagram"])
         self.decls.append(f"/-- a context around a region -/\naxiom {hole} : {arity}")
@@ -3500,7 +3570,7 @@ class _Lean:
         """The premise under one slot layout axiom ``slots<i>``, between layout axioms onto
         both sides."""
         (prem,) = t.inference.premises
-        binders = [_var(v) for v in t.variables]
+        binders = [_var(v) for v in self.variables(t)]
         lay = self.fresh("slots")
         arity = " → ".join(["Nat"] * len(binders) + ["Diagram", "Diagram"])
         note = "one permutation of the instantiated boundary slots, from the box groups"
@@ -3531,7 +3601,8 @@ class _Lean:
         body, imports, ns = _nest(source, f"R{len(self.subs) + 1}")
         self.subs.append(body)
         self.imports += [i for i in imports if i not in self.imports]
-        head = f"∀ ({' '.join(binders)} : Nat), " if binders else ""
+        given, h_def = self.defined(binders)
+        head = f"∀ ({' '.join(binders)} : Nat), {given}" if binders else given
         note = (
             f"the diagrams are the linked diagram {ns}.L times one scalar under the slot layouts "
             f"{ns}.G' and {ns}.G, and {lay} reads a flat boundary position through the lperm "
@@ -3542,7 +3613,7 @@ class _Lean:
             f"/-- {_comment(note)} -/\naxiom {name} : (type_of% @{ns}.main) → {head}{lhs} = {rhs}"
         )
         applied = f"{name} @{ns}.main"
-        return f"({applied} {' '.join(binders)})" if binders else f"({applied})"
+        return f"({applied} {' '.join(binders)}{h_def})" if binders else f"({applied}{h_def})"
 
     def instance(self, t: Theorem) -> str:
         """The premise stated as a lemma over its multiplicities, applied at the instance's
@@ -3550,7 +3621,7 @@ class _Lean:
         (prem,) = t.inference.premises
         symbol = str(t.inference.data["symbol"])
         value = cast("sp.Expr", t.inference.data["value"].to_sympy())  # type: ignore[attr-defined]
-        pb = [_var(v) for v in prem.variables]
+        pb = [_var(v) for v in self.variables(prem)]
         stmt = f"{self.call(prem.lhs)} = {self.call(prem.rhs)}"
         lemma = self.fresh("fam")
         floors = self.floors(prem, {symbol: value})
@@ -3559,12 +3630,16 @@ class _Lean:
             body = self.term(prem)
         finally:
             self.guards = outer
-        head = f"theorem {lemma} : ∀ ({' '.join(pb)} : Nat), {_hyps(floors)}{stmt}"
-        self.decls.append(f"{head} :=\n  fun {' '.join([*pb, *_hyp_names(floors)])} => {body}")
+        given, h_def = self.lemma(pb)
+        head = f"theorem {lemma} : ∀ ({' '.join(pb)} : Nat), {given}{_hyps(floors)}{stmt}"
+        names = [*pb, *h_def.split(), *_hyp_names(floors)]
+        self.decls.append(f"{head} :=\n  fun {' '.join(names)} => {body}")
         at = {symbol: _nat_expr(value)}
         held = " (by omega)" * len(floors)
-        applied = f"({lemma} {' '.join(at.get(v, _var(v)) for v in prem.variables)}{held})"
-        binders = [_var(v) for v in t.variables]
+        applied = (
+            f"({lemma} {' '.join(at.get(v, _var(v)) for v in self.variables(prem))}{h_def}{held})"
+        )
+        binders = [_var(v) for v in self.variables(t)]
         note = f"instantiation at {symbol} = {value}"
         inst_l = self.axiom("inst", note, binders, self.call(prem.lhs, at), self.call(t.lhs))
         inst_r = self.axiom("inst", note, binders, self.call(prem.rhs, at), self.call(t.rhs))
@@ -3575,7 +3650,7 @@ class _Lean:
         index, under the floors of the other variables (those of ``guards`` for a named one)."""
         index = str(t.inference.data["index"])
         own = dict(self.guards) if name is not None else self.floors(t)
-        floors = {v: lo for v, lo in own.items() if v != index and v in t.variables}
+        floors = {v: lo for v, lo in own.items() if v != index and v in self.variables(t)}
         saved = self.guards, self.step
         self.guards, self.step = floors, floors
         try:
@@ -3589,7 +3664,7 @@ class _Lean:
         index, k = str(data["index"]), str(data["step"])
         side = data["side"]
         own, other = (t.lhs, t.rhs) if side is InductionSide.START else (t.rhs, t.lhs)
-        others = [_var(v) for v in t.variables if v != index]
+        others = [_var(v) for v in self.variables(t) if v != index]
         n, kv = _var(index), _var(k)
         z, s = {index: "0"}, {index: f"({kv} + 1)"}
         at_k = {index: kv}
@@ -3636,15 +3711,36 @@ class _Lean:
         if side is not InductionSide.START:
             succ = f"({succ}).symm"
         name = name or self.fresh("ind")
-        binders = f"∀ ({' '.join([*others, n])} : Nat), {_hyps(floors)}"
-        intro = " ".join([*others, n, *_hyp_names(floors)])
+        given, h_def = self.lemma([*others, n])
+        binders = f"∀ ({' '.join([*others, n])} : Nat), {given}{_hyps(floors)}"
+        intro = " ".join([*others, n, *h_def.split(), *_hyp_names(floors)])
         self.decls.append(
             f"theorem {name} : {binders}{self.call(t.lhs)} = {self.call(t.rhs)} := by\n"
             f"  intro {intro}\n  induction {n} with\n  | zero => exact {zero}\n"
             f"  | succ {kv} ih => exact {succ}"
         )
         held = " (by omega)" * len(floors)
-        return f"({name} {' '.join([*others, n])}{held})"
+        return f"({name} {' '.join([*others, n])}{h_def}{held})"
+
+
+def _count_names(t: Theorem) -> frozenset[str]:
+    """The integer symbols from 0 of ``t``'s sides, no dimension, and the multiplicities of every
+    theorem and diagram in its proof."""
+    from archytaszx.semantics.decide import counts_from_zero
+
+    names: set[str] = set(counts_from_zero(t.lhs, t.rhs))
+    todo, seen = [t], set()
+    while todo:
+        u = todo.pop()
+        if id(u) in seen:
+            continue
+        seen.add(id(u))
+        names.update(u.variables)
+        todo += u.inference.premises
+        for value in u.inference.data.values():
+            if isinstance(value, Diagram):
+                names |= free_mult_symbols(value)
+    return frozenset(names)
 
 
 def _summary(d: Diagram) -> str:
@@ -3844,19 +3940,20 @@ def _lean(
                 pass
     out = _Lean(describe or _summary, semantic)
     out.guards = dict(guards or {})
+    out.counts = _count_names(theorem)
+    out.restrict(theorem)
     if theorem.inference.kind == "induction":
         out.induction(theorem, name)
     else:
-        binders = [_var(v) for v in theorem.variables]
+        binders = [_var(v) for v in out.variables(theorem)]
         body = out.term(theorem, out.guards)
         stmt = f"{out.call(theorem.lhs)} = {out.call(theorem.rhs)}"
         hyps = "".join(f"{lo} ≤ {_var(v)} → " for v, lo in out.guards.items())
         names = [f"h_{_var(v)}" for v in out.guards]
-        if binders:
-            head = f"∀ ({' '.join(binders)} : Nat), {hyps}{stmt}"
-            body = f"fun {' '.join([*binders, *names])} => {body}"
-        else:
-            head = stmt
+        given, h_def = out.defined(binders)
+        names = [*binders, *h_def.split(), *names]
+        head = f"∀ ({' '.join(binders)} : Nat), {given}{hyps}{stmt}" if binders else given + stmt
+        body = f"fun {' '.join(names)} => {body}" if names else body
         out.decls.append(f"theorem {name} : {head} :=\n  {body}")
     notes = [f"  assumes {a}" for a in theorem.assumptions]
     if out.subs:
@@ -4038,7 +4135,7 @@ def _induction_rung_run(x: Diagram, y: Diagram) -> Theorem | None:
 OPAQUE_NS = "ArchytasZX.Opaque"
 """The namespace of the opaque diagrams in an export that imports the Lean library."""
 
-_STEP_AXIOM = re.compile(r"^axiom (?!Diagram\b|d\d+\b)", re.MULTILINE)
+_STEP_AXIOM = re.compile(r"^axiom (?!Diagram\b|Defined\b|d\d+\b)", re.MULTILINE)
 _STEP_THEOREM = re.compile(r"^theorem (?:step|C)\d", re.MULTILINE)
 
 
