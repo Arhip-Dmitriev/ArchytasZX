@@ -26,7 +26,7 @@ from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics.box_ranges import as_ranges, export_ranges
+from archytaszx.semantics.box_ranges import as_ranges, export_ranges, range_pair
 from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
@@ -154,6 +154,70 @@ def test_an_altered_pair_is_not_exported(name: str) -> None:
         export_ranges(left, right)
 
 
+def _fan(rule: str, scalar: str = "1", state: str = "t", wires: str = "") -> str:
+    """A state per copy on a spider, its phase the ``rule`` of the index."""
+    extra = "s = Ti(d); r = T(d)" if wires else ""
+    return f"""dim d
+count n
+z = Z(1 -> 2, d)
+t = T(d); e = X(1 -> 0, d) phase{{k: {rule}}}
+{extra}
+{wires or "wire t.out0 -- e.in0"}
+repeat n as C index j: {state}, e
+wire z.out1 -- t.in0
+inputs z.in0
+outputs z.out0
+copy scalar C: {scalar}
+"""
+
+
+_THREE = "wire t.out0 -- s.in0, s.out0 -- r.in0, r.out0 -- e.in0"
+RANGED = {
+    "reversed": (_fan("j*k/d"), _fan("(n-1-j)*k/d"), _fan("(n-j)*k/d")),
+    "scalars": (
+        _fan("j*k/d", "2^j"),
+        _fan("(n-1-j)*k/d", "2^(n-1-j)"),
+        _fan("(n-1-j)*k/d", "2^(n-j)"),
+    ),
+    "three boxes in a copy": (
+        _fan("j*k/d", state="t, s, r", wires=_THREE),
+        _fan("(n-1-j)*k/d"),
+        _fan("(n-j)*k/d"),
+    ),
+}
+"""A pair equal once its boxes are ranges, and its right side altered."""
+
+
+@pytest.mark.parametrize("name", RANGED)
+def test_boxes_read_as_ranges_decide_pairs_the_other_rules_leave_open(name: str) -> None:
+    left, right, altered = map(parse_dsl, RANGED[name])
+    found = decide_equal(left, right)
+    assert found.claims_equal
+    assert isinstance(found.proof, K.Theorem)
+    assert found.proof.inference.kind == "ranged"
+    assert not decide_equal(left, altered).claims_equal
+    with pytest.raises(K.KernelError):
+        K.ranged(found.proof.inference.premises[0], left, altered)
+
+
+def test_the_export_about_the_expansions_is_read_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    from archytaszx.semantics import lean_range_diagrams as D
+
+    left, right, _ = map(parse_dsl, RANGED["reversed"])
+    proof = decide_equal(left, right).proof
+    assert isinstance(proof, K.Theorem)
+    source = K.lean(proof)
+    main = source[source.index("theorem main ") :]
+    assert "DEqual (Env0 " in main
+    assert "((Lhs p_n).expand 0)" in main
+    whole = D.Side.declared
+    monkeypatch.setattr(
+        D.Side, "declared", lambda self: whole(self).replace("cells [p_n]", "cells [p_n+1]", 1)
+    )
+    with pytest.raises(PathSumUnsupported):
+        range_pair(left, right)
+
+
 def _mathlib() -> bool:
     return os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib"))
 
@@ -252,3 +316,18 @@ def test_lean_proves_one_scalar_on_both_sides(tmp_path: object) -> None:
     source = export_ranges(parse_dsl(TI.format("a")), parse_dsl(TI.format("b")))
     ok, output = L.check(source + "\n#print axioms General.main\n", f"{tmp_path}/one.lean")
     assert ok and "sorryAx" not in output, output
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_proves_the_export_about_the_expansions(tmp_path: object) -> None:
+    left, right, _ = map(parse_dsl, RANGED["scalars"])
+    proof = decide_equal(left, right).proof
+    assert isinstance(proof, K.Theorem)
+    source = K.lean(proof)
+    ok, output = L.check(source + "\n#print axioms General.main\n", f"{tmp_path}/ranged.lean")
+    assert ok and "[propext, Classical.choice, Quot.sound]" in output, output
+    at = source.index("def Rhs ")
+    bad = source[:at] + source[at:].replace("cells [p_n]", "cells [p_n+1]", 1)
+    assert bad != source
+    ok, _ = L.check(bad, f"{tmp_path}/ranged_bad.lean")
+    assert not ok

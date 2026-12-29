@@ -2243,7 +2243,38 @@ def _finished(
         if found is not None and found.verdict is EqualityVerdict.UNEQUAL:
             return found
         decision = found or decision
+        with _trace.span("decide.ranges"):
+            found = _over_ranges(decision, left, right)
+        if found is not None:
+            return found
     return _certify(decision, left, right, describe, prove_equal)
+
+
+def _over_ranges(decision: Decision, left: Diagram, right: Diagram) -> Decision | None:
+    """EQUAL when both sides of the UNKNOWN ``decision`` with their boxes read as index ranges
+    have a proof (:func:`~archytaszx.semantics.kernel.ranged`), else None."""
+    from archytaszx.algebra.pathsum import PathSumUnsupported
+    from archytaszx.semantics import kernel
+    from archytaszx.semantics.box_ranges import range_pair
+    from archytaszx.semantics.family_proof import general_proof
+
+    restricted = decision.restriction is not None and not decision.restriction.empty
+    if restricted or not (left.bang_boxes and right.bang_boxes):
+        return None
+    try:
+        found = general_proof(*range_pair(left, right))
+        proof = None if found is None else kernel.ranged(found, left, right)
+    except (PathSumUnsupported, kernel.KernelError):
+        return None
+    if proof is None:
+        return None
+    names = ", ".join(proof.variables)
+    return Decision(
+        EqualityVerdict.EQUAL,
+        DecisionMethod.INDUCTION if proof.size() > 2 else DecisionMethod.NORMAL_FORM,
+        f"the boxes read as index ranges agree for every allowed {names}",
+        proof=proof,
+    )
 
 
 def _settle_sizes(
