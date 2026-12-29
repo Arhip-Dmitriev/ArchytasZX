@@ -426,6 +426,7 @@ SUPPORTED = {
     "defined": {"counts_where", "holds_where"},
     "discard_sizes": {"discard_free", "size_restrictions"},
     "family_double": {"doubled"},
+    "family_match": {"mirrors"},
     "family_moves": {"blocks_of", "tidy"},
     "family_parts": {"as_family", "names_in"},
     "family_proof": {"general_proof", "plain_proof"},
