@@ -789,8 +789,13 @@ open Diagram
 /-- The text's diagram with its wires in the engine's order. -/
 def Src.srt (s : Src) : Diagram := { s.dia with wires := s.wires.insertionSort (wireLe · ·) }
 
+/-- Whether a leg of the nodes `xs` other than an end of the links `L` is on the boundary. -/
+def _root_.ArchytasZX.Diagram.legged (X : Diagram) (L : List (Port × Port)) (xs : List ℕ) : Bool :=
+  X.bnd.any fun p => xs.contains p.node && !L.any fun l => l.1 = p || l.2 = p
+
 /-- The diagram without boxes: every box copied as often as it says. Several boxes with links have one
-count; the spiders that `famOf` adds are taken away from the copies. A ring of no copies is nothing. -/
+count; for them, and for one box with a leg per copy, the spiders that `famOf` adds are taken away from
+the copies. A ring of no copies is nothing. -/
 def Src.flat (s : Src) : Option Diagram :=
   if s.boxes = [] then some s.dia
   else if s.links = [] then some (s.dia.expandK id)
@@ -801,7 +806,10 @@ def Src.flat (s : Src) : Option Diagram :=
         some ((F.1.famExpand b.mult).thinAll F.2) else none
     | [] => none
   else match s.boxes with
-    | [b] => some (({ s.dia with wires := s.wires.insertionSort (wireLe · ·) } : Diagram).expandOpen
+    | [b] => if s.dia.legged (s.links.map (·.2)) b.nodes then
+        let F := s.srt.famOf (s.links.map (·.2))
+        some ((F.1.famExpand b.mult).thinAll F.2) else
+      some (({ s.dia with wires := s.wires.insertionSort (wireLe · ·) } : Diagram).expandOpen
         ⟨b, s.links.map (·.2)⟩ b.mult)
     | b :: bs => if bs.all (fun c => Nat.beq c.mult b.mult) = true then
         let F := s.srt.famOf (s.links.map (·.2))

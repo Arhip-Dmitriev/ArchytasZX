@@ -27,7 +27,13 @@ from tests.test_lean_bounded import CASES
 from tests.test_lean_periodic import PERIODIC
 from tests.test_meeting import MEET
 
+TURNED = (
+    "count n\nrepeat n as A: u = Z(1 -> 1, literal 2) phase{1: 1/8}, "
+    "v = X(1 -> 1, literal 2) phase{1: 1/8}\nwire u.out0 -- v.in0\n"
+    "chain A: u.in0 -> v.out0\ninputs u.in0\noutputs v.out0"
+)
 PAIRS = {
+    "link both ways": (TURNED, TURNED.replace("u.in0 -> v.out0", "v.out0 -> u.in0")),
     **{f"meet {k}": v for k, v in MEET.items()},
     **{f"period {k}": v for k, v in PERIODIC.items()},
     **CASES,
@@ -75,6 +81,7 @@ def test_the_texts_of_linked_boxes_are_stated(name: str) -> None:
         ("meet every_d", "the proof is over d, which the texts do not declare"),
         ("ring with scalars", "the scalars are read from a table by the residue of the count"),
         ("n + 1 against n and one", "the export rests on axioms"),
+        ("link both ways", "the proof takes the links in another order or direction"),
         ("period shifts", "the proof writes it with phases that depend on the count"),
     ],
 )

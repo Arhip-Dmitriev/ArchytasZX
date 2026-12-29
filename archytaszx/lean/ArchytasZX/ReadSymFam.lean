@@ -16,12 +16,38 @@ namespace ArchytasZX.Read
 
 open Diagram DBridge
 
-theorem flat_fam {S : Src} {k : ℕ} (h2 : 2 ≤ S.boxes.length) (hk : ∀ b ∈ S.boxes, b.mult = k)
+/-- Whether the copies of `X` are those of `famOf`: several boxes, or one with a leg per copy. -/
+def famly (X : Diagram) (L : List (Port × Port)) : Bool :=
+  decide (2 ≤ X.boxes.length) || match X.boxes with
+    | [b] => X.legged L b.nodes
+    | _ => false
+
+theorem famly_sub {f g : ℕ → ℕ} {X : Diagram} {L : List (Port × Port)} (h : famly X L = true) :
+    famly (subD f g X) L = true := by
+  unfold famly at h ⊢
+  rw [show (subD f g X).boxes = X.boxes.map (nb g) from rfl]
+  match hx : X.boxes with
+  | [] => rw [hx] at h; simp at h
+  | [b] =>
+    rw [hx] at h
+    have h' : X.legged L b.nodes = true := by simpa using h
+    simp only [List.map_cons, List.map_nil, Bool.or_eq_true]
+    exact .inr h'
+  | b :: c :: bs => simp
+
+theorem flat_fam {S : Src} {k : ℕ} (h2 : famly S.dia (S.links.map (·.2)) = true) (hk : ∀ b ∈ S.boxes, b.mult = k)
     (hl : S.links ≠ []) (hlo : S.loops = []) : S.flat = some (((S.srt.famOf (S.links.map (·.2))).1.famExpand k).thinAll
       (S.srt.famOf (S.links.map (·.2))).2) := by
   unfold Src.flat
+  have hd : S.dia.boxes = S.boxes := rfl
+  unfold famly at h2
+  rw [hd] at h2
   rw [if_neg (by intro h; simp [h] at h2), if_neg hl, if_neg (fun h => h hlo)]
   match hb : S.boxes, h2 with
+  | [b], h2 =>
+    have h0 : b.mult = k := hk b (by simp [hb])
+    have h3 : S.dia.legged (S.links.map (·.2)) b.nodes = true := by simpa using h2
+    simp only [h0, if_pos h3]
   | b :: c :: bs, _ =>
     have h0 : b.mult = k := hk b (by simp [hb])
     have : (c :: bs).all (fun a => Nat.beq a.mult k) = true :=
@@ -111,14 +137,14 @@ theorem sideF_of {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : code
 theorem sideSF_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs) {S : Src}
     {X₀ D : Diagram} {F : FamDiagram} {xs : List ℕ} {L : List (Port × Port)} {k : ℕ} {E : Env}
     {K : List PhI} {dl : List ℕ} {cl : List (List ℕ)} {g : Bool} {sc : List Ex}
-    {ec : List (Ex × ℕ)} {C : List PhC} {t : String} {l : List Char} (hc : (chkSF K dl cl X₀ D L F xs && decide (2 ≤ X₀.boxes.length)) = true)
+    {ec : List (Ex × ℕ)} {C : List PhC} {t : String} {l : List Char} (hc : (chkSF K dl cl X₀ D L F xs && famly X₀ L) = true)
     (h0 : ∀ j, E.phase 0 j = 0) (ht : t = String.ofList l) (hr : readC cs l = some S)
     (ho : OwnS S false g sc ec) (hX : S.dia = subD E.dimv (fun _ => k) X₀)
     (hl : S.links.map (·.2) = L) (hlo : S.loops = []) (hz : S.phases.lookup 0 = none)
     (hpos : ∀ i ∈ dl, 0 < E.dimv i) (hK : K.map (PhI.cls S) = C)
     (hD : K.map (PhI.dimS E S) = K.map fun p => E.dimv p.2.1) (hC : ∀ c ∈ C, c.OK E) :
     SideAt vs false g (outN (fun _ => k) cl) t E (totL sc ec) ((F.famExpand k).thinAll xs) := by
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+  rw [Bool.and_eq_true] at hc
   obtain ⟨hc, h2⟩ := hc
   have h7 : L ≠ [] := by
     simp only [chkSF, Bool.and_eq_true, decide_eq_true_eq] at hc
@@ -128,7 +154,7 @@ theorem sideSF_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : cod
     rw [hB] at hb
     obtain ⟨c, -, rfl⟩ := List.mem_map.1 hb
     rfl
-  have hfl := flat_fam (S := S) (k := k) (by rw [hB, List.length_map]; exact h2) hm
+  have hfl := flat_fam (S := S) (k := k) (by rw [hX, hl]; exact famly_sub h2) hm
     (fun e => h7 (by rw [← hl, e]; rfl)) hlo
   rw [hl] at hfl
   exact sideF_of hv hc h0 ht hr ho hX hfl hz hpos hK hD hC
@@ -206,7 +232,8 @@ def chkSO (K : List PhI) (dl : List ℕ) (X D : Diagram) (cD : DChain) : Bool :=
     decide (X.wires.insertionSort (wireLe · ·) = D.wires) &&
     decide (X.boxes.map (·.nodes) = [cD.box.nodes]) &&
     decide (cD.links ≠ []) && (idxs X.nodes).all (dl.contains ·) &&
-    decide ((X.nodes.map (·.dim)).head? = some 0) && decide (D.OpenFit cD)
+    decide ((X.nodes.map (·.dim)).head? = some 0) && decide (D.OpenFit cD) &&
+    !D.legged cD.links cD.box.nodes
 
 theorem sideSO_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs) {S : Src}
     {X₀ D : Diagram} {cD : DChain} {k : ℕ} {E : Env}
@@ -221,7 +248,7 @@ theorem sideSO_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : cod
   subst ht
   simp only [chkSO, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     List.contains_iff_mem] at hc
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h7⟩, h8⟩, h9⟩, hF⟩ := hc
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h7⟩, h8⟩, h9⟩, hF⟩, hg⟩ := hc
   have hn := nodesI_ok (env_dimv S) (PhI.ok_of hK hD hC) _ _ h1 fun i hi => hpos i (h8 i hi)
   have hw : S.wires = X₀.wires := congrArg Diagram.wires hX
   have hN : S.nodes = X₀.nodes.map (subN E.dimv) := congrArg Diagram.nodes hX
@@ -246,6 +273,15 @@ theorem sideSO_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : cod
   show S.flat = _
   unfold Src.flat
   rw [if_neg (by rw [hB]; simp), if_neg hlk, if_neg (fun h => h hlo), hB]
+  have hg' : S.dia.legged (S.links.map (·.2)) (nb (fun _ => k) b).nodes = false := by
+    have ho : S.dia.bnd = D.bnd := by
+      rw [hX]
+      exact congrArg₂ (· ++ ·) h2 h3
+    unfold Diagram.legged at hg ⊢
+    rw [ho, hl, show (nb (fun _ => k) b).nodes = cD.box.nodes from e]
+    simpa using hg
+  show (if S.dia.legged _ _ = true then _ else _) = _
+  rw [hg']
   rfl
 
 /-- A side against a diagram that equals the first one. -/

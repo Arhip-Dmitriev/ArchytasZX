@@ -144,13 +144,13 @@ def linked(
     source: str,
     i: int,
     term: str,
-    text_ends: tuple[list[tuple[Port, Port]], list[Port], list[Port], int],
+    text_ends: tuple[list[tuple[Port, Port]], list[Port], list[Port], int, list[tuple[Port, Port]]],
     args: Callable[[str], list[str]],
     cyclic: bool = False,
 ) -> Linked:
     """Side ``i``, stated as ``term``; ``cyclic`` for a text with rings; ``text_ends`` holds the
-    wires, outputs, inputs and the number of nodes of the text."""
-    wires, outs, ins, count = text_ends
+    wires, outputs, inputs, the number of nodes and the links of the text."""
+    wires, outs, ins, count, tied = text_ends
     held = copies(source, term, args)
     name, form, thin, times, ring = held.name, held.form, held.thin, held.count, held.ring
     if form == "expandOpen":
@@ -166,6 +166,7 @@ def linked(
     base = f"Q{i}"
     links = re.findall(rf"⟨({_PORT.pattern}), ({_PORT.pattern}), ", _field(body, "links"))
     pairs = ", ".join(f"({m[0]}, {m[4]})" for m in links)
+    _same_links(tied, pairs)
     boxes = _BOX.findall(_field(body, "boxes"))
     defined = _diagram(i, nodes, _ordered(wires), outs, ins, boxes)
     if not boxes:
@@ -174,7 +175,10 @@ def linked(
         return Linked(base, defined, "[]", times, term, "", "", f"{base}.outs.length", ring, True)
     if ring and not cyclic:
         raise Unlinked("a ring against a chain with open ends")
-    if len(boxes) == 1 and not ring:
+    inner = {int(x) for x in re.findall(r"\d+", boxes[0].split("[", 1)[1].split("]")[0])}
+    joined = {q for ab in tied for q in ab}
+    legged = any(q[0] in inner and q not in joined for q in (*outs, *ins))
+    if len(boxes) == 1 and not ring and not legged:
         chain = f"⟨{boxes[0]}, [{pairs}]⟩"
         return Linked(
             base,
@@ -190,7 +194,7 @@ def linked(
     ends = f"({name}.base.outs.map {name}.base.legChain)"
     fit = f"chkSF {{pairs}} {{dims}} {ends} {{dia}} {base} [{pairs}] {name} {thin}"
     if not ring:
-        fit = f"({fit} && decide (2 ≤ List.length ({{dia}}).boxes))"
+        fit = f"({fit} && famly {{dia}} [{pairs}])"
     return Linked(
         base,
         defined,
@@ -205,13 +209,20 @@ def linked(
     )
 
 
+def _same_links(tied: list[tuple[Port, Port]], stated: str) -> None:
+    """Nothing when the links ``tied`` of the text are the pairs of ports in ``stated``."""
+    held = _ports(stated)
+    if list(zip(held[::2], held[1::2], strict=True)) != tied:
+        raise Unlinked("the proof takes the links in another order or direction")
+
+
 def _open(
     source: str,
     i: int,
     name: str,
     chain: str,
     count: str,
-    text_ends: tuple[list[tuple[Port, Port]], list[Port], list[Port], int],
+    text_ends: tuple[list[tuple[Port, Port]], list[Port], list[Port], int, list[tuple[Port, Port]]],
 ) -> Linked:
     """Side ``i`` stated as ``name.expandOpen chain count``."""
     wires = text_ends[0]
@@ -219,6 +230,7 @@ def _open(
     held = _ports(_field(body, "wires"))
     if list(zip(held[::2], held[1::2], strict=True)) != _ordered(wires):
         raise Unlinked("the proof lists the wires in another order")
+    _same_links(text_ends[4], _held(source, chain, "DChain"))
     return Linked(
         name,
         "",

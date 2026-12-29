@@ -499,7 +499,8 @@ def _ending(
     another form. ``spelt`` has the texts' names by variable, ``written`` the numbers written in the
     texts."""
     small = source.find("\nnamespace ArchytasZX.Export.Size0\n")
-    held = source if small < 0 else source[:small].rstrip() + "\n"
+    held = source if small < 0 else source[: source.rindex("\nend ", 0, small)]
+    held = source[: source.index("\n", len(held) + 1) + 1] if small >= 0 else held
     at, name = max((held.rfind(f"\ntheorem {n} "), n) for n in _ENDINGS)
     if re.search(r"import ArchytasZX\.(OpenWidth|OpenPattern|Affine)\b", source):
         raise TextUnread("the theorem is over templates and their copies, at every dimension")
@@ -1464,8 +1465,10 @@ def _chain(source: str, i: int, term: str, read: Diagram) -> Linked:
     outs = [_port(p, rank) for p in read.boundary_outputs]
     ins = [_port(p, rank) for p in read.boundary_inputs]
     try:
+        boxes = [read.bang_boxes[b] for b in sorted(read.bang_boxes)]
+        links = [(_port(a, rank), _port(b, rank)) for box in boxes for a, b in box.links]
         ring = any(box.cyclic for box in read.bang_boxes.values())
-        return linked(source, i, term, (wires, outs, ins, len(rank)), _args, ring)
+        return linked(source, i, term, (wires, outs, ins, len(rank), links), _args, ring)
     except Unlinked as exc:
         raise TextUnread(str(exc)) from exc
 
@@ -1488,7 +1491,7 @@ def _linked_sizes(source: str, ending: _Ending) -> list[str]:
         raise TextUnread("no table of sizes")
     body = source[at : source.index("\n\n", at + 1)]
     names = re.findall(r"\((\w+) : [ℕℝ]\)", body.partition(" : Env")[0])
-    table = re.search(r"dimv := fun([\s\S]*?),\n    phase", body)
+    table = re.search(r"dimv := fun([\s\S]*?),\s+phase", body)
     if table is None:
         raise TextUnread("no table of sizes")
     values = dict(zip(names, head[1:], strict=False))

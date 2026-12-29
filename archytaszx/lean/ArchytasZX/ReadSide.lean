@@ -39,7 +39,8 @@ noncomputable def chkO (c o k : ℕ) (E : Env) (PL : List PhC) (sc : List Ex) (e
   Option.rec false (fun S => andK (ownB S.phases sc ec g S) (andK S.onceb
     (andK (decide (m = false ∧ (S.up m).links ≠ [] ∧
         (S.up m).boxes.map (fun b => (b.mult, b.nodes)) = [(k, cD.box.nodes)] ∧
-        (S.up m).links.map (·.2) = cD.links ∧ S.phases.lookup 0 = none ∧ (S.up m).loops = []))
+        (S.up m).links.map (·.2) = cD.links ∧ S.phases.lookup 0 = none ∧ (S.up m).loops = [] ∧
+        (S.up m).dia.legged cD.links cD.box.nodes = false))
       (andK (Nat.beq (S.env.dimv 0) (E.dimv 0)) (andK (Nat.beq (D.expandOpen cD k).outs.length o)
         (simB c E (phbL PL E.dimv S) (S.up m).srt D)))))) r
 
@@ -58,11 +59,12 @@ theorem sideO_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : code
     have h' : andK (ownB S.phases sc ec g S) (andK S.onceb
       (andK (decide (m = false ∧ (S.up m).links ≠ [] ∧
         (S.up m).boxes.map (fun b => (b.mult, b.nodes)) = [(k, cD.box.nodes)] ∧
-        (S.up m).links.map (·.2) = cD.links ∧ S.phases.lookup 0 = none ∧ (S.up m).loops = []))
+        (S.up m).links.map (·.2) = cD.links ∧ S.phases.lookup 0 = none ∧ (S.up m).loops = [] ∧
+        (S.up m).dia.legged cD.links cD.box.nodes = false))
       (andK (Nat.beq (S.env.dimv 0) (E.dimv 0)) (andK (Nat.beq (D.expandOpen cD k).outs.length o)
         (simB c E (phbL PL E.dimv S) (S.up m).srt D))))) = true := h
     simp only [andK_eq, Bool.and_eq_true, decide_eq_true_eq, Nat.beq_eq] at h'
-    obtain ⟨h1, h2, ⟨hm, h3, h4, h5, h6, h6'⟩, h7, h8, h9⟩ := h'
+    obtain ⟨h1, h2, ⟨hm, h3, h4, h5, h6, h6', hg⟩, h7, h8, h9⟩ := h'
     subst hm
     obtain ⟨o1, o2, o3⟩ := own_ok (m := false) h1
     obtain ⟨b, hb, e⟩ := List.map_eq_singleton_iff.1 h4
@@ -88,7 +90,9 @@ theorem sideO_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : code
     show S.flat = _
     unfold Src.flat
     rw [if_neg (by rw [hb']; simp), if_neg h3', if_neg (fun h => h h6''), hb']
-    simp only [e.1]
+    have hg' : S.dia.legged (S.links.map (·.2)) b.nodes = false := by
+      rw [e.2, show S.links.map (·.2) = cD.links from h5]; exact hg
+    simp only [e.1, hg', Bool.false_eq_true, if_false]
     rfl
 
 theorem wired_of_WF {D : Diagram} (h : WF D) : Wired D :=
