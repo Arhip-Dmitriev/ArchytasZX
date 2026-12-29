@@ -30,6 +30,7 @@ from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.box_listed import as_ranges, range_pair
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.family_proof import general_proof
 
 
 def _graph(
@@ -369,3 +370,22 @@ def test_lean_proves_the_export_about_the_expansions(tmp_path: object) -> None:
     assert bad != source
     ok, _ = L.check(bad, f"{tmp_path}/ranged_bad.lean")
     assert not ok
+
+
+def test_the_copies_of_an_inner_box_have_no_outer_box() -> None:
+    """The box with the pinned index of a box around it stands alone; unequal phases, no proof."""
+    text = """dim d
+count m, n
+z = Z(1 -> 2, d); g = Z(1 -> 1, d)
+t = Z(1 -> 1, d)
+e = Z(1 -> 0, d) phase{k: PHASE*k/d}
+wire t.out0 -- e.in0
+repeat m as C index j: g, t, e
+repeat n as B index i in C: t, e
+wire z.out1 -- g.in0, g.out0 -- t.in0
+inputs z.in0
+outputs z.out0
+scalar 1
+"""
+    left, right = (parse_dsl(text.replace("PHASE", p)) for p in ("j*i", "((n-1-i)+2*(m-1-j))"))
+    assert general_proof(*range_pair(left, right)) is None

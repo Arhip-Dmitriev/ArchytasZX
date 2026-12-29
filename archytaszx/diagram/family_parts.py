@@ -457,7 +457,9 @@ def _copied(
         gone.append(fixed)
         extra.append(rest)
         rng, _ = _without(b.range, {}, fixed)
-        d.boxes[i] = replace(b, range=Range(rng.vars, both(rng.guard, rest)))
+        outer = () if b.parent is None else d.boxes[b.parent].range.vars
+        parent = b.parent if rng.vars[: len(outer)] == outer else None
+        d.boxes[i] = replace(b, range=Range(rng.vars, both(rng.guard, rest)), parent=parent)
     wires: list[Wires[Key]] = []
     ends: list[tuple[Term, ...]] = []
     per_wire: list[dict[str, Term]] = []
