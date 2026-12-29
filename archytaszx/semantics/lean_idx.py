@@ -22,7 +22,7 @@ them with the engine's own expansion.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -40,6 +40,9 @@ KINDS = {"Z": ".Z", "X": ".X", "F": ".F", "T": ".T", "Ti": ".Ti", "W": ".W", "B"
 
 CHECKED = 6
 """How many counts :func:`templates` compares."""
+
+FAMILY = 16
+"""The phase of place ``i`` that reads the copy index ``v`` has the index ``i + 1 + 16 * v``."""
 
 
 class IdxUnsupported(Exception):
@@ -108,14 +111,18 @@ WORDS = {"n": "n", "c0": "c.getD 0 0", "c1": "c.getD 1 0"}
 class Copies:
     """The index words of a template: ``one``, ``upto N``, ``pairs N``, ``tree b N``, ``leaves b N``
     (the last level of a tree with a child number), ``none N`` (the empty word when ``N = 0``) or
-    ``some N`` (when not)."""
+    ``some N`` (when not); with ``outer`` each behind every number below ``outer``."""
 
     kind: str = "one"
     count: Nat = ONE
     base: int = 0
+    outer: Nat | None = None
 
     def words(self, n: int) -> list[tuple[int, ...]]:
         """The words at the count ``n``."""
+        if self.outer is not None:
+            inner = replace(self, outer=None).words(n)
+            return [(v, *w) for v in range(self.outer.value({"n": n})) for w in inner]
         m = self.count.value({"n": n})
         if self.kind == "upto":
             return [(j,) for j in range(m)]
@@ -133,6 +140,10 @@ class Copies:
 
     def text(self) -> str:
         """The function of ``n`` in Lean."""
+        if self.outer is not None:
+            inner = replace(self, outer=None).text().split(" => ", 1)[1]
+            inner = inner if self.kind == "one" else f"({inner})"
+            return f"fun n => over {_closed(self.outer.text(NAMES))} {inner}"
         name = {"upto": "upto", "pairs": "pairsTo", "none": "ifNone", "some": "ifSome"}
         name |= {"tree": f"treeTo {self.base}", "leaves": f"leavesOf {self.base}"}
         if self.kind == "one":
@@ -195,6 +206,8 @@ class Template:
     ph: Nat
     outs: tuple[tuple[Nat, Nat], ...]
     ins: tuple[tuple[Nat, Nat], ...]
+    index: str | None = None
+    """The name of the copy index its phase reads."""
 
     def text(self) -> str:
         """The template in Lean."""
@@ -248,6 +261,8 @@ class Templates:
         for t, x in enumerate(self.nodes):
             whole = _node_at(x.node, {symbol: n})
             for word in x.copies.words(n):
+                if x.index is not None:
+                    whole = _node_at(x.node, {symbol: n, x.index: word[0]})
                 at = _point(n, word)
                 ins, outs = (
                     [base ** e.value(at) for count, e in legs for _ in range(count.value(at))]
@@ -308,16 +323,29 @@ class _Reader:
         self.first: dict[PortRef, BangBox] = {}
         self.last: dict[PortRef, BangBox] = {}
         self.sided: dict[PortRef, BangBox] = {}
-        for box in d.bang_boxes.values():
+        for box in sorted(d.bang_boxes.values(), key=lambda b: b.parent is not None):
             self.box(box)
         for w in d.wires:
             for x, y in ((w.a, w.b), (w.b, w.a)):
-                home = self.home.get(y.node_id)
-                if x.node_id in self.home or home is None or y in self.first or y in self.last:
+                own, home = self.home.get(x.node_id), self.home.get(y.node_id)
+                if own is not None and home is not None and home.parent is not None:
+                    if home.parent != own.id and self.aligned(own, home) and own.parent is None:
+                        home = d.bang_boxes[home.parent]
+                        own = None
+                    elif home.parent == own.id:
+                        own = None
+                elif own is None and home is not None and home.parent is not None:
+                    raise IdxUnsupported("a wire from outside to a box in a box")
+                if own is not None or home is None or y in self.first or y in self.last:
                     continue
                 if home.pair_of is not None or x in self.fans or y in self.sided:
                     raise IdxUnsupported("a wire from outside to a pair box or a repeated leg")
                 self.fans[x] = self.count(home)
+
+    @staticmethod
+    def aligned(a: BangBox, b: BangBox) -> bool:
+        """Whether copy ``j`` of one box is wired to copy ``j`` of the other."""
+        return a.align == b.id or b.align == a.id
 
     # -- numbers
 
@@ -325,7 +353,10 @@ class _Reader:
         """A sum of the count, the indices of ``box`` and powers of numbers."""
         names = {self.symbol: "n"}
         if box is not None:
-            names |= {i: f"c{k}" for k, i in enumerate((box.index, box.pair_index)) if i}
+            own = [box.index, box.pair_index]
+            if box.parent is not None:
+                own.insert(0, self.d.bang_boxes[box.parent].index)
+            names |= {i: f"c{k}" for k, i in enumerate(own) if i}
             if box.pair_of is not None:
                 names |= {str(self.d.bang_boxes[box.pair_of].index): "c0"}
                 names |= {str(box.pair_index): "c1"}
@@ -369,10 +400,26 @@ class _Reader:
 
     def box(self, box: BangBox) -> None:
         """The home of the nodes, the repeated legs and the ends of a chain or tree."""
-        odd = box.parent, box.align, box.feed, box.level, box.position
+        odd = box.feed, box.level, box.position
         if any(x is not None for x in odd) or box.sheets or box.cyclic or box.groups:
-            raise IdxUnsupported("a nested, aligned, fed, doubled, cyclic or indexed tree box")
-        if any(n in self.home for n in box.node_scope):
+            raise IdxUnsupported("a fed, doubled, cyclic or indexed tree box")
+        above = None if box.parent is None else self.d.bang_boxes[box.parent]
+        if above is not None and (
+            above.parent is not None
+            or above.links
+            or above.tree
+            or above.pair_of is not None
+            or box.tree
+            or box.pair_of is not None
+            or box.port_scope
+        ):
+            raise IdxUnsupported("a box in a box that is not a repeat box in a plain repeat box")
+        other = None if box.align is None else self.d.bang_boxes[box.align]
+        if other is not None and (
+            self.count(other) != self.count(box) or other.links or other.tree or box.tree
+        ):
+            raise IdxUnsupported("aligned boxes of another form")
+        if any(self.home.get(n, above) is not above for n in box.node_scope):
             raise IdxUnsupported("a node in two boxes")
         self.home |= dict.fromkeys(box.node_scope, box)
         for p in box.port_scope:
@@ -405,7 +452,11 @@ class _Reader:
             return Copies("pairs", self.count(self.d.bang_boxes[box.pair_of]))
         if box.tree:
             return Copies("tree", self.count(box), len(box.tree))
-        return Copies("upto", self.count(box))
+        return Copies("upto", self.count(box), outer=self.over(box))
+
+    def over(self, box: BangBox) -> Nat | None:
+        """The number of copies of the box around ``box``."""
+        return None if box.parent is None else self.count(self.d.bang_boxes[box.parent])
 
     # -- legs
 
@@ -435,12 +486,13 @@ class _Reader:
     def outer(self, p: PortRef, box: BangBox) -> tuple[Copies, End]:
         """The open end ``p`` of a chain or tree: when it is there, and its leg."""
         n = self.count(box)
-        when = Copies("some", n) if self.zero(box) else Copies()
+        over, front = self.over(box), () if box.parent is None else (FIRST,)
+        when = Copies("some", n, outer=over) if self.zero(box) else Copies(outer=over)
         if box.tree:
             if p in self.last:
                 raise IdxUnsupported("a wire from the last level of a tree")
             return when, self.end(p, (ZERO, ZERO))
-        return when, self.end(p, (ZERO,) if p in self.first else (n - 1,))
+        return when, self.end(p, (*front, ZERO if p in self.first else n - 1))
 
     def wire(self, a: PortRef, b: PortRef) -> None:
         """The copies of a wire."""
@@ -474,20 +526,25 @@ class _Reader:
         if any(opened):
             whens: list[Copies] = []
             ends_: list[End] = []
+            inside = {b.parent for b, x in zip(home, opened, strict=True) if x and b is not None}
+            around = inside.pop()
+            front = () if around is None else (FIRST,)
+            if inside:
+                raise IdxUnsupported("a wire between boxes in different boxes")
             for p, box, is_open in zip(ports, home, opened, strict=True):
                 if is_open:
                     assert box is not None
                     when, end = self.outer(p, box)
                     whens.append(when)
                     ends_.append(end)
-                elif box is None and p not in self.fans:
-                    ends_.append(self.end(p, ()))
+                elif (None if box is None else box.id) == around and p not in self.fans:
+                    ends_.append(self.end(p, front))
                 else:
                     raise IdxUnsupported("an open end of a box wired to a repeated leg")
-            kept = {w for w in whens if w != Copies()}
+            kept = {w for w in whens if w.kind != "one"}
             if len(kept) > 1:
                 raise IdxUnsupported("a wire between open ends of two boxes that can be empty")
-            out.append(Item(name, kept.pop() if kept else Copies(), (ends_[0], ends_[1])))
+            out.append(Item(name, kept.pop() if kept else whens[0], (ends_[0], ends_[1])))
             return
         for k in (0, 1):
             p, q, own, other = ports[k], ports[1 - k], home[k], home[1 - k]
@@ -497,6 +554,18 @@ class _Reader:
                 ends = (self.end(p, (), FIRST), self.end(q))
                 out.append(Item(name, self.words(q.node_id), ends if k == 0 else ends[::-1]))
                 return
+            if own is None or other is None or q in self.fans:
+                continue
+            if other.parent == own.id:
+                ends = (self.end(p, (FIRST,), SECOND), self.end(q))
+            elif self.aligned(own, other) and own.parent is None and other.parent is not None:
+                ends = (self.end(p, (SECOND,), FIRST), self.end(q))
+            elif self.aligned(own, other) and own.parent == other.parent and p not in self.fans:
+                ends = (self.end(p), self.end(q))
+            else:
+                continue
+            out.append(Item(name, self.words(q.node_id), ends if k == 0 else ends[::-1]))
+            return
         raise IdxUnsupported("a wire between two boxes")
 
     def partner(self, p: PortRef) -> tuple[str, PortRef | int]:
@@ -511,20 +580,25 @@ class _Reader:
 
     def links(self, box: BangBox) -> None:
         """The wires inside a chain or tree, and the wire that stays when there is no copy."""
-        n = self.count(box)
+        n, over = self.count(box), self.over(box)
+        front, last = ((), FIRST) if over is None else ((FIRST,), SECOND)
         for p, q in box.links:
             name = f"{self.shown(p)} - next {self.shown(q)}"
-            ends = (self.end(p), self.end(q, (FIRST + 1,)))
-            self.out.wires.append(Item(name, Copies("upto", n - 1), ends))
+            ends = (self.end(p), self.end(q, (*front, last + 1)))
+            self.out.wires.append(Item(name, Copies("upto", n - 1, outer=over), ends))
             if self.zero(box):
                 (one, x), (two, y) = self.partner(p), self.partner(q)
                 if one != "wire" or two != "wire" or len(box.links) > 1:
                     raise IdxUnsupported("an empty chain at the boundary")
                 assert isinstance(x, PortRef) and isinstance(y, PortRef)
-                if x.node_id in self.home or y.node_id in self.home or {x, y} & self.fans.keys():
+                homes = [self.home.get(z.node_id) for z in (x, y)]
+                if (
+                    any((None if h is None else h.id) != box.parent for h in homes)
+                    or {x, y} & self.fans.keys()
+                ):
                     raise IdxUnsupported("an empty chain between boxes")
                 name = f"{self.shown(y)} - {self.shown(x)}"
-                item = Item(name, Copies("none", n), (self.end(y, ()), self.end(x, ())))
+                item = Item(name, Copies("none", n, outer=over), (self.end(y, front), self.end(x, front)))
                 self.out.wires.append(item)
         if box.tree_parent is None:
             return
@@ -553,13 +627,13 @@ class _Reader:
             if box.tree:
                 self.leaves(box, refs, out, seen)
                 continue
-            if p in self.first or p in self.last:
+            if box.parent is None and (p in self.first or p in self.last):
                 when, end = self.outer(p, box)
                 if when != Copies():
                     raise IdxUnsupported("an empty chain at the boundary")
                 out.append(Item(name, when, (end,)))
                 continue
-            if id(box) in seen or p in self.fans:
+            if id(box) in seen or p in self.fans or box.parent is not None:
                 raise IdxUnsupported("several boundary slots of one box")
             seen.add(id(box))
             out.append(Item(name, self.words(p.node_id), (self.end(p),)))
@@ -586,16 +660,21 @@ class _Reader:
 
     # -- the whole
 
-    def phase(self, node: Node) -> Nat:
-        """The index of a phase, 0 for none."""
-        phase = node.phase
+    def phase(self, node: Node) -> tuple[Nat, str | None]:
+        """The index of a phase, 0 for none, and the copy index it reads."""
+        phase, box = node.phase, self.home.get(node.id)
         if phase is None or phase.is_zero:
-            return Nat()
-        if phase.is_weighted or phase.free_symbols - {self.symbol}:
-            raise IdxUnsupported("a weighted phase or one that reads an index")
+            return Nat(), None
+        read = phase.free_symbols - {self.symbol}
+        plain = box is not None and box.parent is None and box.pair_of is None and not box.tree
+        if phase.is_weighted or (read and not (plain and box and read == {box.index})):
+            raise IdxUnsupported("a weighted phase or one that reads another index")
         if phase not in self.out.phases:
             self.out.phases.append(phase)
-        return Nat((), self.out.phases.index(phase) + 1)
+        at = Nat((), self.out.phases.index(phase) + 1)
+        if not read:
+            return at, None
+        return Nat((("c0", FAMILY),)) + at, min(read)
 
     def read(self) -> Templates:
         """The templates."""
@@ -616,16 +695,20 @@ class _Reader:
                 ]
 
             outs, ins = side(node, Direction.OUTPUT, box), side(node, Direction.INPUT, box)
-            legs = outs + ins
+            legs, index = outs + ins, None
             if kind in "BS":
                 pair = ins if kind == "B" else outs
                 dim, ph = pair[0][1], pair[1][1]
             else:
-                dim, ph = legs[0][1], self.phase(node)
+                dim = legs[0][1]
+                ph, index = self.phase(node)
                 if any(x != dim for _, x in legs):
                     raise IdxUnsupported("a node with legs of several dimensions")
             words = self.words(n)
-            out.nodes.append(Template(self.name[n], node, words, dim, ph, tuple(outs), tuple(ins)))
+            sides = tuple(outs), tuple(ins)
+            out.nodes.append(Template(self.name[n], node, words, dim, ph, *sides, index))
+        if len(out.phases) > FAMILY and any(x.index for x in out.nodes):
+            raise IdxUnsupported("too many phases beside one that reads an index")
         for w in sorted(d.wires, key=lambda w: w.sort_key()):
             self.wire(w.a, w.b)
         for x in d.bang_boxes.values():

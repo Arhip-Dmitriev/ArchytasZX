@@ -35,6 +35,9 @@ def leavesOf (b N : ℕ) : List (List ℕ) :=
   if N = 0 then [] else
     (List.range (b ^ (N - 1))).flatMap fun p => (List.range b).map fun i => [N - 1, p, i]
 
+/-- The words of `w` behind every number below `M`: the copies of a box in a box. -/
+def over (M : ℕ) (w : List (List ℕ)) : List (List ℕ) := (List.range M).flatMap fun v => w.map (v :: ·)
+
 def ifSome (N : ℕ) : List (List ℕ) := if N = 0 then [] else [[]]
 
 def ifNone (N : ℕ) : List (List ℕ) := if N = 0 then [[]] else []
@@ -116,6 +119,25 @@ theorem prod_one (f : List ℕ → ℂ) : (one.map f).prod = f [] := by simp [on
 theorem prod_upto (N : ℕ) (f : List ℕ → ℂ) :
     ((upto N).map f).prod = ∏ j ∈ Finset.range N, f [j] := by
   rw [upto, List.map_map, prod_list_range]
+  rfl
+
+theorem mem_over {c : List ℕ} {M : ℕ} {w : List (List ℕ)} :
+    c ∈ over M w ↔ ∃ v < M, ∃ s ∈ w, c = v :: s := by
+  simp only [over, List.mem_flatMap, List.mem_range, List.mem_map, eq_comm]
+
+theorem nodup_over (M : ℕ) {w : List (List ℕ)} (h : w.Nodup) : (over M w).Nodup := by
+  refine List.nodup_flatMap.2 ⟨fun v _ => h.map fun a b e => by simpa using e, ?_⟩
+  refine (List.nodup_range (n := M)).imp fun {a b} hab c hc hc' => ?_
+  simp only [List.mem_map] at hc hc'
+  obtain ⟨s, -, rfl⟩ := hc
+  obtain ⟨s', -, e⟩ := hc'
+  simp only [List.cons.injEq] at e
+  exact hab e.1.symm
+
+theorem prod_over (M : ℕ) (w : List (List ℕ)) (f : List ℕ → ℂ) :
+    ((over M w).map f).prod = ∏ v ∈ Finset.range M, (w.map fun s => f (v :: s)).prod := by
+  rw [over, prod_flat, prod_list_range]
+  simp only [List.map_map]
   rfl
 
 theorem prod_pairsTo (N : ℕ) (f : List ℕ → ℂ) :
