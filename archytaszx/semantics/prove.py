@@ -1163,7 +1163,7 @@ def _restricted_steps(
     original = None
     if inner.counterexample is not None:
         original = MappingProxyType(to_original(restriction, inner.counterexample))
-        inner = _inside(inner, restriction, original)
+        inner, original = _inside(inner, restriction, original, pair)
     return replace(
         inner,
         restriction=restriction,
@@ -1240,7 +1240,7 @@ def _pair_only(
     original = None
     if inner.counterexample is not None:
         original = MappingProxyType(to_original(restriction, inner.counterexample))
-        inner = _inside(inner, restriction, original)
+        inner, original = _inside(inner, restriction, original, pair)
     return replace(
         inner,
         restriction=restriction,
@@ -1252,20 +1252,35 @@ def _pair_only(
 
 
 def _inside(
-    outcome: ProofOutcome, restriction: Restriction, original: Mapping[str, object]
-) -> ProofOutcome:
-    """``outcome``, a REFUTED one turned NOT_FOUND when its counterexample lies outside the
-    restriction's clauses and side conditions."""
-    from archytaszx.semantics.restrict import in_domain
+    outcome: ProofOutcome,
+    restriction: Restriction,
+    original: MappingProxyType[str, CheckAssignmentValue],
+    pair: tuple[Diagram, Diagram],
+) -> tuple[ProofOutcome, MappingProxyType[str, CheckAssignmentValue]]:
+    """``outcome`` and its counterexample in the original symbols; a REFUTED one whose
+    counterexample lies outside the restriction's clauses and side conditions takes the first
+    sample inside them at which the boundaries of ``pair`` differ, else turns NOT_FOUND."""
+    from archytaszx.semantics.boundary import differ_at
+    from archytaszx.semantics.decide import sample_grid
+    from archytaszx.semantics.restrict import in_domain, to_original
 
-    if outcome.status is ProofStatus.REFUTED and not in_domain(restriction, original):
-        return replace(
-            outcome,
-            status=ProofStatus.NOT_FOUND,
-            reason=f"{outcome.reason}; that point lies outside {restriction.text()}",
-            counterexample=None,
-        )
-    return outcome
+    if outcome.status is not ProofStatus.REFUTED or in_domain(restriction, original):
+        return outcome, original
+    for point in sample_grid(*pair):
+        at = MappingProxyType(to_original(restriction, point))
+        if in_domain(restriction, at) and differ_at(*pair, point):
+            moved = replace(
+                outcome,
+                reason=f"the boundaries differ at {dict(at)!r}",
+                counterexample=MappingProxyType(dict(point)),
+            )
+            return moved, at
+    return replace(
+        outcome,
+        status=ProofStatus.NOT_FOUND,
+        reason=f"{outcome.reason}; that point lies outside {restriction.text()}",
+        counterexample=None,
+    ), original
 
 
 class _Stopped(BaseException):
@@ -1396,7 +1411,7 @@ def _exhaustive_steps(
     original = None
     if inner.counterexample is not None:
         original = MappingProxyType(to_original(restriction, inner.counterexample))
-        inner = _inside(inner, restriction, original)
+        inner, original = _inside(inner, restriction, original, pair)
     return replace(
         inner,
         restriction=restriction,
@@ -1976,8 +1991,8 @@ def prove(
     from archytaszx.semantics.restrict import parse_restriction
 
     clauses = None if restrict is None else parse_restriction(restrict)
-    start, goal = as_written.kept_apart(start, goal, clauses)
-    general = prove_general(start, goal, restrict=restrict, **options)
+    start, goal, clauses = as_written.kept_apart(start, goal, clauses, names=False)
+    general = prove_general(start, goal, restrict=clauses, **options)
     options.pop("family_first", None)
     if options.get("samples"):
         del options["samples"]
@@ -2008,8 +2023,8 @@ def prove_exhaustive(
     from archytaszx.semantics.restrict import parse_restriction
 
     clauses = None if restrict is None else parse_restriction(restrict)
-    start, goal = as_written.kept_apart(start, goal, clauses)
-    general = prove_exhaustive_general(start, goal, restrict=restrict, **options)
+    start, goal, clauses = as_written.kept_apart(start, goal, clauses, names=False)
+    general = prove_exhaustive_general(start, goal, restrict=clauses, **options)
     if options.get("channels", False):
         return general
     return as_written.proved(

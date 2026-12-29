@@ -66,7 +66,15 @@ from archytaszx.diagram.generators import (
     GeneratorType,
     PhaseSchema,
 )
-from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, Node, NodeId, PortRef
+from archytaszx.diagram.graph import (
+    BangBoxId,
+    Diagram,
+    Direction,
+    Node,
+    NodeId,
+    Numeral,
+    PortRef,
+)
 from archytaszx.diagram.validate import IssueKind, validate
 from archytaszx.rewrite.engine import RewriteResult, apply
 from archytaszx.rewrite.match_template import TemplateMatch, TemplatePattern
@@ -187,6 +195,11 @@ def _leg_count_from_body(body: str, power: str | None, *, eager: bool = True) ->
     return leg_count
 
 
+def _numerals(binding: Mapping[str, int]) -> dict[str, int]:
+    """``binding`` with each value marked as written as a number."""
+    return {name: Numeral(value) for name, value in binding.items()}
+
+
 def _parse_dim(token: str, *, literal: bool) -> tuple[Dim, Mapping[str, int]]:
     """The dimension a token names, and the parameter binding it records.
 
@@ -202,7 +215,8 @@ def _parse_dim(token: str, *, literal: bool) -> tuple[Dim, Mapping[str, int]]:
             ) from exc
         if literal:
             return concrete, {}
-        return concrete.abstract()
+        symbol, binding = concrete.abstract()
+        return symbol, _numerals(binding)
     if literal:
         raise DiracGrammarError(
             f"the {_LITERAL_MARKER!r} marker suppresses abstraction of a numeric dimension, "
@@ -271,6 +285,7 @@ def parse_dirac_source(source: str) -> Diagram:
             diagram, _box_id, _mult = abstract_port_count(
                 diagram, PortRef(state_id, Direction.OUTPUT, 0), leg_count, stem="n"
             )
+            diagram.set_parameters(_numerals(diagram.parameters))
         return diagram
 
     if terms[1] != "copy":
@@ -289,6 +304,7 @@ def parse_dirac_source(source: str) -> Diagram:
         diagram, _box_id, _mult = abstract_port_count(
             diagram, PortRef(state_id, Direction.OUTPUT, 1), leg_count - 1, stem="n"
         )
+        diagram.set_parameters(_numerals(diagram.parameters))
     return diagram
 
 
@@ -440,7 +456,7 @@ class _Abstraction:
             name = next(iter(binding))
             self._taken.add(name)
             self._dims[value] = name
-            self.bindings.update(binding)
+            self.bindings.update(_numerals(binding))
             return symbol
         return Dim.symbol(name)
 
@@ -448,7 +464,7 @@ class _Abstraction:
         """A fresh multiplicity symbol bound to ``value``."""
         symbol, binding = Mult(value).abstract(avoid=self._taken, stem="n")
         self._taken.update(binding)
-        self.bindings.update(binding)
+        self.bindings.update(_numerals(binding))
         return symbol
 
 

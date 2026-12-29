@@ -977,17 +977,21 @@ def interface_point(
 ) -> Mapping[str, CheckAssignmentValue] | None:
     """The first sample inside the clauses of an interface ``decision`` at which the boundaries of
     ``left`` and ``right`` differ, in the original symbols; samples at the written values first."""
-    from archytaszx.semantics.restrict import in_domain, to_original
+    from archytaszx.semantics.restrict import Restriction, in_domain, to_original
 
     rr, pair = decision.restriction, decision.restricted_pair
-    if rr is None or pair is None or decision.method is not DecisionMethod.INTERFACE:
+    written = {**right.parameters, **left.parameters}
+    if decision.method is not DecisionMethod.INTERFACE or (rr is None and not written):
+        return None
+    if rr is None:
+        rr, pair = Restriction(()), (left, right)
+    if pair is None:
         return None
     grid = [to_original(rr, s) for s in sample_grid(_family(pair[0]), _family(pair[1]))]
-    written = {**right.parameters, **left.parameters}
     at_written = [{s: written.get(s, v) for s, v in point.items()} for point in grid]
-    for point in (*at_written, *grid):
+    for point in (*at_written, *(grid if decision.restriction is not None else ())):
         if in_domain(rr, point) and differ_at(left, right, point):
-            return point
+            return dict(point)
     return None
 
 
@@ -1977,8 +1981,8 @@ def decide_equal(
     from archytaszx.semantics.restrict import parse_restriction
 
     clauses = None if restrict is None else parse_restriction(restrict)
-    left, right = as_written.kept_apart(left, right, clauses)
-    general = decide_general(left, right, restrict=restrict, **options)
+    left, right, clauses = as_written.kept_apart(left, right, clauses, names=False)
+    general = decide_general(left, right, restrict=clauses, **options)
     options.pop("family_first", None)
     if options.get("samples"):
         del options["samples"]

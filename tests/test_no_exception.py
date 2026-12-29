@@ -269,7 +269,7 @@ CHANNELS = [
         ),
         "a = G(1 -> 0, 2); scalar sqrt(2+I)",
         "",
-        "not equal for every",
+        "unequal (uncertified) by",
     ),
     (
         (
@@ -283,7 +283,7 @@ CHANNELS = [
             "index j: v0, v1, v2; inputs v0.in0, v1.in0; outputs v3.out0"
         ),
         "",
-        "unequal as written",
+        "unequal for n = 0 by interface",
     ),
 ]
 """A discard in or beside a tree box: left, right, clause and the start of the answer."""

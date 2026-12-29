@@ -31,14 +31,18 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
-from archytaszx.diagram.graph import Diagram
+from archytaszx.diagram.graph import Diagram, Numeral
 from archytaszx.semantics.restrict import (
+    AFFINE,
     EQ,
     FINITE,
+    MULTIPLICITY,
     SIDE,
     Clause,
     Restriction,
     _all_symbols,
+    _fresh,
+    apply_clause,
     excluded,
     parse_restriction,
     planned,
@@ -143,24 +147,73 @@ def _at(diagram: Diagram, values: Mapping[str, int]) -> Diagram:
     return subst_one(diagram, validate(clauses, diagram, diagram))
 
 
+def _expands(side: Diagram, name: str) -> bool:
+    """Whether ``side`` with the value it binds ``name`` to put in has at most :data:`NODE_LIMIT`
+    copied nodes and :data:`LEG_LIMIT` legs."""
+    nodes, legs = _copies(side, {name: side.parameters[name]})
+    return name not in free_mult_symbols(side) or (nodes <= NODE_LIMIT and legs <= LEG_LIMIT)
+
+
+def _put_in(side: Diagram, name: str, other: Diagram) -> Diagram:
+    """``side`` with the value it binds ``name`` to put in; where that does not :func:`_expands`,
+    with ``name`` renamed."""
+    value = side.parameters[name]
+    if _expands(side, name):
+        return _at(side, {name: value})
+    taken = {*_all_symbols(side, other), *side.parameters, *other.parameters}
+    new = _fresh(name, taken)
+    out = apply_clause(side, Clause(name, MULTIPLICITY, AFFINE, fresh=new))
+    out.bind_parameter(new, value)
+    return out
+
+
+def _outside(
+    left: Diagram, right: Diagram, clauses: Collection[Clause], side: Diagram, name: str
+) -> bool:
+    """Whether a clause on ``name`` excludes the value ``side`` binds it to."""
+    if all(c.symbol != name for c in clauses):
+        return False
+    plan = planned(Restriction(tuple(clauses)), left, right)
+    return any(c.symbol == name and excluded(side, c) for c in plan.clauses)
+
+
 def kept_apart(
-    left: Diagram, right: Diagram, restriction: Restriction | None
-) -> tuple[Diagram, Diagram]:
-    """The sides with each written value that a clause excludes put in, where the other side leaves
-    its symbol free; a value against ``= v`` stays."""
-    if restriction is None or not (left.parameters or right.parameters):
-        return left, right
+    left: Diagram, right: Diagram, restriction: Restriction | None, names: bool = True
+) -> tuple[Diagram, Diagram, Restriction | None]:
+    """The pair with a symbol that one side binds and the other leaves free told apart: a value
+    written as a number is put into its own side, and with ``names`` the value of a declared name
+    is a clause on both, refused when the clauses exclude it. A clause that excludes a number whose
+    symbol the other side does not have goes with it, and a large number stays under a name that a
+    clause sets to it."""
+    if not (isinstance(left, Diagram) and isinstance(right, Diagram)):
+        return left, right, restriction
     sides = [left, right]
-    for clause in planned(restriction, left, right).clauses:
-        name = clause.symbol
-        for k in (0, 1):
-            other = sides[1 - k]
-            if clause.form == EQ or not excluded(sides[k], clause):
-                continue
-            if name in other.parameters or name not in _all_symbols(other):
-                continue
-            sides[k] = _at(sides[k], {name: sides[k].parameters[name]})
-    return sides[0], sides[1]
+    clauses = list(restriction.clauses) if restriction is not None else []
+    changed = False
+    bound_names = [(i, s) for i, side in enumerate((left, right)) for s in sorted(side.parameters)]
+    for k, name in bound_names:
+        other = sides[1 - k]
+        if name in other.parameters:
+            continue
+        value = sides[k].parameters[name]
+        if name not in _all_symbols(other):
+            if isinstance(value, Numeral) and _outside(left, right, clauses, sides[k], name):
+                sides[k] = _put_in(sides[k], name, other)
+                clauses = [c for c in clauses if c.symbol != name]
+                changed = True
+        elif isinstance(value, Numeral):
+            same = any(c.symbol == name and c.form == EQ and c.c == value for c in clauses)
+            if not same or _expands(sides[k], name):
+                sides[k] = _put_in(sides[k], name, other)
+        elif names and name in _all_symbols(sides[k]):
+            validate(Restriction(tuple(clauses)), left, right)
+            clauses = [c for c in clauses if c.symbol != name]
+            clauses += parse_restriction({name: f"= {value}"}).clauses
+            changed = True
+    found = restriction
+    if changed:
+        found = Restriction(tuple(clauses)) if clauses else None
+    return sides[0], sides[1], found
 
 
 def at_differing(left: Diagram, right: Diagram, sizes: Written) -> tuple[Diagram, Diagram]:
@@ -275,6 +328,16 @@ def heavy(left: Diagram, right: Diagram, sizes: Written) -> str:
     return ""
 
 
+def large_number(left: Diagram, right: Diagram, sizes: Written) -> bool:
+    """Whether the pair is above a limit and a symbol of one side alone stands for a number."""
+    pairs = ((left, right), (right, left))
+    return bool(heavy(left, right, sizes)) and any(
+        isinstance(side.parameters.get(s), Numeral) and s not in _all_symbols(other)
+        for side, other in pairs
+        for s in sizes.fixed
+    )
+
+
 def tries(left: Diagram, right: Diagram, sizes: Written) -> tuple[Written, ...]:
     """The sizes to run at, in order: every written value; above :data:`SMALL` copied nodes
     first the dimensions with the shared counts open; no pair above a limit."""
@@ -340,7 +403,8 @@ def answer(
         apart = _apart(left, right, sizes, kept) if small else None
     except errors as exc:
         return Answer(sizes, sizes, None, None, None, _why(exc))
-    if not sizes.differing and equal is False and point is None and apart is not None:
+    elsewhere = not sizes.differing and equal is False and point is None and apart is not None
+    if elsewhere and not large_number(left, right, sizes):
         return None
     found = Answer[T](sizes, sizes, None, None, apart, heavy(left, right, sizes))
     runs = (sizes,) if apart is not None else tries(left, right, sizes)

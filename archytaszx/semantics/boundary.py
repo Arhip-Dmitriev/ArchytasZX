@@ -211,7 +211,9 @@ def counts_at(left: Diagram, right: Diagram, values: Mapping[str, object]) -> st
 
 def differ_at(left: Diagram, right: Diagram, point: Mapping[str, object]) -> bool:
     """Whether the boundary counts, or the dimensions of two boundaries outside every box, are
-    different numbers at ``point``."""
+    different numbers at ``point``; False for general boxes."""
+    if left.family is not None or right.family is not None:
+        return False
     arity = boundary_arity(left), boundary_arity(right)
     if arity[0] is None or arity[1] is None:
         return False

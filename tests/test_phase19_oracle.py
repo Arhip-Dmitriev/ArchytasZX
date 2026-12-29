@@ -42,6 +42,11 @@ from .helpers import build_ghz_with_copy
 D = Dim.symbol("d")
 EXAMPLE = "sum_{k=0}^{3-1} |k>^{30}; copy"
 GHZ_DSL = "a = Z(0 -> 2, d); b = Z(1 -> 2, d); wire a.out0 -- b.in0; outputs a.out1, b.out0, b.out1"
+FAMILY = "sum_{k=0}^{d-1} |k>^{n} |k, k>"
+COPIED = (
+    "dim d; count n; a = Z(0 -> 2, d); b = Z(1 -> 2, d); wire a.out0 -- b.in0; "
+    "repeat n: a.out1; outputs a.out1, b.out0, b.out1"
+)
 UNEQUAL = "sum_{k=0}^{d-1} |k>^{n} |k, k, k>"
 MODES = (NotationMode.DIRAC, NotationMode.BOTH)
 SMALL = [{"d": d, "n": n} for d in (2, 3) for n in (0, 1, 2, 3)]
@@ -594,7 +599,7 @@ class TestFailureReports:
         self, mode: NotationMode, command: str
     ) -> None:
         shell = Shell(listing=True, mode=mode)
-        shell.run_script([EXAMPLE, "apply spider_fusion"])
+        shell.run_line(FAMILY)
         out = shell.run_line(f"{command} against {UNEQUAL}")
         assert shell.last_outcome is not None and not shell.last_outcome.ok
         lines = out.splitlines()
@@ -626,8 +631,8 @@ class TestFailureReports:
 
     def test_induct_refutation_has_a_counterexample(self, mode: NotationMode) -> None:
         shell = Shell(listing=True, mode=mode)
-        shell.run_script([EXAMPLE, "apply spider_fusion"])
-        out = shell.run_line("induct against sum_{k=0}^{d-1} |k>^{n} |k>")
+        shell.run_line(FAMILY)
+        out = shell.run_line("induct d=3 against sum_{k=0}^{d-1} |k>^{n} |k>")
         assert out.startswith("induct: refuted")
         assert "dirac outcome: left != right" in out
         assert "counterexample: n = 0 with d = 3" in out
@@ -657,7 +662,7 @@ class TestFailureReports:
             C, "prove_general", functools.partial(prove_general, refute=False, moves=())
         )
         shell = Shell(listing=True, mode=mode)
-        shell.run_line(EXAMPLE)
+        shell.run_line(COPIED)
         out = shell.run_line("prove against sum_{k=0}^{d-1} |k>^{n} |k> |k>")
         assert out.startswith("prove: not_found")
         assert "dirac outcome: left ?= right" in out

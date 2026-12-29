@@ -332,6 +332,10 @@ def _substituted(node: Node, mapping: Mapping[PhaseSymbolKey, PhaseSubstituteVal
         raise PhaseRealError(f"node n{node.id}: {exc}") from exc
 
 
+class Numeral(int):
+    """The value of a parameter the text writes as a number, not as the value of a name."""
+
+
 class Diagram:
     """An open ZX diagram: nodes, wires, ordered boundaries, and an exact scalar factor.
 

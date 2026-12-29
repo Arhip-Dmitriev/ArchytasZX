@@ -126,10 +126,12 @@ from archytaszx.semantics.as_written import (
     decision_claim,
     heavy,
     kept_apart,
+    large_number,
     proof_claim,
     searchable,
     written,
 )
+from archytaszx.semantics.boundary import differ_at
 from archytaszx.semantics.certificate import (
     Certificate,
     CertificateError,
@@ -146,6 +148,7 @@ from archytaszx.semantics.check import (
     CheckAssignmentValue,
     CheckError,
     ComparisonResult,
+    EqualityMode,
     compare,
 )
 from archytaszx.semantics.contract_numeric import ContractError
@@ -877,9 +880,15 @@ def _cmd_apply(session: Session, args: str) -> Outcome:
 def _cmd_check(session: Session, args: str) -> Outcome:
     head, target = _split_against(args)
     _on, supplied = _options(head, allow_on=False)
-    pair = _pair(session, target)
+    *sides, valued = kept_apart(*_pair(session, target), None)
+    pair = (sides[0], sides[1])
     _check_supplied(supplied, pair)
+    declared = {c.symbol: c.c for c in valued.clauses if c.symbol not in supplied} if valued else {}
+    supplied = {**supplied, **declared}
     general = _check(session, target, supplied, *pair)
+    if declared:
+        line = f"check: at {_assignment_text(declared)}, the value that one side declares"
+        general = replace(general, blocks=(*general.blocks, Text(line)))
 
     def again(left: Diagram, right: Diagram, at: Restriction | None, said: _Said) -> Outcome:
         fixed = {c.symbol: c.c for c in at.clauses} if at is not None else {}
@@ -931,8 +940,12 @@ def _check(
         try:
             result = compare(left, right, sample)
         except _ORACLE_ERRORS as exc:
-            refusals.append(f"{_assignment_text(sample)} ({_one_line(exc)})")
-            continue
+            if not differ_at(left, right, sample):
+                refusals.append(f"{_assignment_text(sample)} ({_one_line(exc)})")
+                continue
+            result = ComparisonResult(
+                EqualityMode.EXACT, False, "the boundaries have different sizes", float("inf")
+            )
         evaluated += 1
         if not result.matched:
             payload = _Pair(
@@ -1118,6 +1131,12 @@ def _general_line(
     """What ``general`` says of the two sides with their sizes as symbols."""
     names = ", ".join(sorted(_free_symbols(left)[0] | _free_symbols(right)[0]))
     over = _for_text(restriction) or f" for every {names}"
+    if restriction is not None:
+        given = {**left.parameters, **right.parameters}.keys() - {
+            c.symbol for c in restriction.clauses
+        }
+        rest = ", ".join(s for s in names.split(", ") if s in given)
+        over += f" and every {rest}" if rest else ""
     equal, point, how = _claim(general)
     if equal is None:
         return Text(f"general form: not decided{over}" + (f" ({_one_line(how)})" if how else ""))
@@ -1128,7 +1147,8 @@ def _general_line(
         by = f" by {by}" if by else ""
         return Text(f"general form: {verb}{over}{by} (to certify it, write the sizes as symbols)")
     at = f"they differ at {_assignment_text(point)}" if point else _one_line(how)
-    return Text(f"general form: not equal{over}: {at}")
+    clause = "" if over.startswith(" for every ") else over
+    return Text(f"general form: not equal in general{clause}: {at}")
 
 
 def _as_written(
@@ -1191,7 +1211,11 @@ def _at_written_sizes(
         return general
     line = _general_line(left, right, restriction, general)
     one, holds, failed = found.result, found.equal, found.failed
-    if not sizes.differing and (holds is None or (holds and sizes.loose)):
+    elsewhere = equal is False and holds is None and not sizes.differing
+    if elsewhere and (clauses or large_number(left, right, sizes)):
+        failed = failed or ("" if one is None else _claim(one)[2])
+        one = None
+    elif not sizes.differing and (holds is None or (holds and sizes.loose)):
         for name, value in state.items():
             setattr(session, name, value)
         said_at = (
@@ -1251,10 +1275,19 @@ def _check_line(checks: Sequence[ValueCheck]) -> str:
     return line
 
 
+def _at_value(outcome: Outcome) -> Outcome:
+    """``outcome`` without its line on every value of the restricted symbols."""
+    lines = (b for b in outcome.blocks if not (isinstance(b, Text) and _EVERY in b.text))
+    return replace(outcome, blocks=tuple(lines))
+
+
 def _cmd_decide(session: Session, args: str) -> Outcome:
     text, restriction, family_first = _split_for(args)
-    pair = kept_apart(*_pair_args(session, text), restriction)
+    left, right, restriction = kept_apart(*_pair_args(session, text), asked := restriction)
+    pair = (left, right)
     general = _decide(session, *pair, restriction, family_first)
+    if restriction is not asked:
+        general = _at_value(general)
     return _as_written(session, pair, restriction, general, partial(_decide_at, session, "decide"))
 
 
@@ -1287,6 +1320,9 @@ def _where_text(left: Diagram, right: Diagram, restriction: Restriction | None) 
     return holds_where(left, right, restriction) + counts
 
 
+_EVERY = ": holds for every "
+
+
 def _family_line(
     command: str, left: Diagram, right: Diagram, restriction: Restriction | None
 ) -> str:
@@ -1298,7 +1334,7 @@ def _family_line(
     except kernel.KernelError:
         counts = "only at sizes where no box has a negative count"
     at += f"{counts}, " if counts else ""
-    return f"{command}: holds for every {_every(restriction)} {at}(family proof specialised)"  # type: ignore[arg-type]
+    return f"{command}{_EVERY}{_every(restriction)} {at}(family proof specialised)"  # type: ignore[arg-type]
 
 
 def _expanded(
@@ -1415,15 +1451,17 @@ def _decide(
     point = decision.counterexample
     if restricted and decision.counterexample_original is not None:
         point = decision.counterexample_original
-    if restricted and not point:
-        point = interface_point(left, right, decision)
+    named = None if point else interface_point(left, right, decision)
+    point = point or named
     if restricted and not point and decision.restriction is not None:
         from archytaszx.semantics.restrict import to_original
 
         point = to_original(decision.restriction, {}) or None
     if decision.verdict is EqualityVerdict.UNEQUAL:
         late = said is not None and said.late
-        refuted = _refutation(left, right, point, decision.refutation, restricted, late)
+        refuted = _refutation(
+            left, right, point, decision.refutation, restricted or bool(named), late
+        )
         session.hold(refuted, sides)
         if refuted is None:
             session.no_proof = "the decide built no Lean refutation"
@@ -1655,8 +1693,11 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
         if algebraic:
             args = more[1] if len(more) > 1 else ""
     args, restriction, family_first = _split_for(args)
-    pair = kept_apart(*_pair_args(session, args), restriction)
+    left, right, restriction = kept_apart(*_pair_args(session, args), asked := restriction)
+    pair = (left, right)
     general = _prove(session, exhaustive, algebraic, *pair, restriction, None, family_first)
+    if restriction is not asked:
+        general = _at_value(general)
 
     def again(a: Diagram, b: Diagram, at: Restriction | None, said: _Said) -> Outcome:
         search = partial(_prove, session, exhaustive, algebraic, a, b, at, said)
@@ -1814,7 +1855,7 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
     args, restriction, family_first = _split_for(args)
     head, target = _split_against(args)
     index, supplied = _options(head, allow_on=True)
-    pair = kept_apart(*_pair(session, target), restriction)
+    pair = kept_apart(*_pair(session, target), restriction, names=False)[:2]
     general = _induct(session, *pair, target, index, supplied, restriction, family_first)
     at = partial(_decide_at, session, "induct")
     return _as_written(session, pair, restriction, general, at, supplied)

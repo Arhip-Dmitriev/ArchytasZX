@@ -125,6 +125,7 @@ def boxed_state_copy() -> Pair:
     left.add_wire(out(state), inp(spider))
     left.set_boundary_outputs([out(spider)])
     left, _box, n = abstract_port_count(left, out(spider), 1, stem="n")
+    left.set_parameters({})
     right = Diagram()
     copy = right.add_node(X_SPIDER, [], [D])
     right.set_boundary_outputs([out(copy)])

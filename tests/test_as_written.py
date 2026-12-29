@@ -73,25 +73,25 @@ def compared(left: str, right: str, command: str = "decide", tail: str = "") -> 
             SCALED.format("d"),
             SCALED.format(2),
             "equal as written (d = 2) by",
-            "general form: not equal for every d: they differ at d = 1",
+            "general form: not equal in general: they differ at d = 1",
         ),
         (
             SCALED.format("d"),
             SCALED.format(3),
             "unequal as written (d = 2) by",
-            "general form: not equal for every d: they differ at d = 1",
+            "general form: not equal in general: they differ at d = 1",
         ),
         (
             FOURIER2.format(2),
             "a = Z(1 -> 1, 2)",
             "equal as written (d = 2) by",
-            "general form: not equal for every d: they differ at d = 3",
+            "general form: not equal in general: they differ at d = 3",
         ),
         (
             A3B2,
             B2A3,
             "equal as written (left: d = 3, d1 = 2; right: d = 2, d1 = 3) by",
-            "general form: not equal for every d, d1: they differ at",
+            "general form: not equal in general: they differ at",
         ),
         (
             A3B2,
@@ -127,12 +127,13 @@ def test_the_answer_is_about_the_written_sizes(
     assert "uncertified" not in out
 
 
-def test_equal_values_or_one_value_keep_the_general_answer() -> None:
+def test_equal_values_keep_the_general_answer() -> None:
     state = "sum_{k=0}^{3-1} |k,k>"
-    for right in (state, "sum_{k=0}^{d-1} |k,k>"):
-        _session, text = compared(state, right)
-        assert text.startswith("decide: equal by normal_form")
-        assert "as written" not in text
+    _session, text = compared(state, state)
+    assert text.startswith("decide: equal by normal_form")
+    assert "as written" not in text
+    _session, text = compared(state, "sum_{k=0}^{d-1} |k,k>")
+    assert text.startswith("decide: unequal") and "counterexample: d = 2" in text
     _session, text = compared(FOURIER2.format(3), "a = Z(1 -> 1, 3)")
     assert text.startswith("decide: unequal by")
     assert "counterexample: d = 3" in text
@@ -241,7 +242,7 @@ def test_the_python_searches_answer_for_the_written_sizes() -> None:
 def test_prove_uses_the_decision_at_the_written_sizes() -> None:
     session, text = compared(FOURIER2.format(2), "a = Z(1 -> 1, 2)", "prove")
     assert text.startswith("prove: equal as written (d = 2) by")
-    assert "general form: not equal for every d" in text
+    assert "general form: not equal in general" in text
     assert "theorem main" in format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
 
 
@@ -268,7 +269,7 @@ def test_the_value_check_gives_a_symbol_one_value_on_both_sides() -> None:
     left = "dim q = 2; a = Z(1 -> 1, q); scalar d"
     right = "dim q = 2; let d = 2; a = Z(1 -> 1, q); scalar {0}*d/2"
     _session, text = compared(left, right.format(2))
-    assert text.startswith("decide: equal by")
+    assert text.startswith("decide: equal for d = 2 by") and "every" not in text
     assert "the sides agree at random values" in text
     sides = [parse_diagram(t) for t in (left, right.format(2), right.format(3))]
     assert residue_check(sides[0], sides[1], {"q": 2}).status == "pass"
@@ -284,7 +285,7 @@ def test_large_counts_are_proved_with_the_count_open() -> None:
 def test_above_the_limits_nothing_is_claimed() -> None:
     count = NODE_LIMIT
     _session, text = compared(BOXED.format(count, "n"), WIRES.format(count, count))
-    assert text.startswith("decide: not equal for every d, n")
+    assert text.startswith("decide: not equal in general")
     assert text.splitlines()[-1].startswith(f"as written (d = 2, n = {count}): not decided (")
     legs = LEG_LIMIT + 1
     _session, text = compared(LEGS.format(legs), f"a = Z(0 -> {legs}, d)")
@@ -478,6 +479,7 @@ def test_a_clause_holds_where_the_boundaries_are_compared_at_the_written_size(
 
 COPIES = "a = Z(1 -> 1, literal 2); repeat {}: a; inputs a.in0; outputs a.out0"
 STATES = "a = Z(0 -> 1, {}); outputs a.out0"
+BOXES = "a = Z(1 -> 1, {}); repeat {}: a; inputs a.in0; outputs a.out0"
 
 
 @pytest.mark.parametrize("swap", [False, True])
@@ -485,7 +487,7 @@ STATES = "a = Z(0 -> 1, {}); outputs a.out0"
 @pytest.mark.parametrize(
     ("clause", "head"),
     [
-        ("n = 3", "error"),
+        ("n = 3", "unequal"),
         ("n = 2*k + 1", "unequal"),
         ("n != 2", "unequal"),
         ("n < 2", "unequal"),
@@ -498,14 +500,14 @@ STATES = "a = Z(0 -> 1, {}); outputs a.out0"
         ("n < 3", "unequal"),
         ("1 <= n <= 4", "unequal"),
         ("n = 2", "equal"),
-        ("n != 3", "equal"),
-        ("n > 1", "equal"),
-        ("n >= 2", "equal"),
-        ("n = 2*k", "equal"),
+        ("n != 3", "unequal"),
+        ("n > 1", "unequal"),
+        ("n >= 2", "unequal"),
+        ("n = 2*k", "unequal"),
         ("n >= 1, n < 3, n != 1", "equal"),
     ],
 )
-def test_a_written_count_is_read_as_a_count_only_inside_the_clause(
+def test_a_written_count_is_a_number_beside_a_free_count(
     clause: str, head: str, command: str, swap: bool
 ) -> None:
     sides = ["count n; " + COPIES.format("n"), COPIES.format("2")]
@@ -516,18 +518,110 @@ def test_a_written_count_is_read_as_a_count_only_inside_the_clause(
 @pytest.mark.parametrize(
     ("clause", "head"),
     [
-        ("d = 2", "error"),
+        ("d = 2", "unequal"),
+        ("d = 3", "equal"),
         ("d != 3", "unequal"),
         ("d > 3", "unequal"),
         ("d < 3", "unequal"),
-        ("d >= 3", "equal"),
+        ("d >= 3", "unequal"),
     ],
 )
-def test_a_written_dimension_is_read_as_a_dimension_only_inside_the_clause(
+def test_a_written_dimension_is_a_number_beside_a_free_dimension(
     clause: str, head: str, swap: bool
 ) -> None:
     sides = ["dim d; " + STATES.format("d"), STATES.format("3")]
     _check_clause(sides, clause, head, "decide", swap)
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("clause", ["", "n = 2", "n >= 2", "n != 3", "n > 2", "n = 3"])
+def test_the_value_of_a_declared_count_holds_for_a_free_one(
+    clause: str, swap: bool, tmp_path: Path
+) -> None:
+    """The claim and the export name the value; a clause without the value is refused."""
+    sides = ["count n = 2; " + COPIES.format("n"), "count n; " + COPIES.format("n")]
+    left, right = reversed(sides) if swap else sides
+    session = Session()
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
+    for command, claim in (("prove", "proved"), ("decide", "equal")):
+        text = f"{command} against @r" + (f" for {clause}" if clause else "")
+        said = format_outcome(run(session, text), NotationMode.DIRAC)
+        if clause in ("n > 2", "n = 3"):
+            assert said.startswith("error: ") and "side binds n = 2" in said, said
+        else:
+            assert said.startswith(f"{command}: {claim} for n = 2"), said
+            assert "every" not in said
+    if clause not in ("n > 2", "n = 3"):
+        assert run(session, f"certificate lean {tmp_path / 'x.lean'}").ok
+        assert "The final theorem at n = 2." in (tmp_path / "x.lean").read_text()
+
+
+def test_the_value_of_a_declared_dimension_holds_for_a_free_one() -> None:
+    _session, text = compared("dim d; " + STATES.format("d"), "dim d = 3; " + STATES.format("d"))
+    assert text.startswith("decide: equal for d = 3") and "every" not in text
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "point"),
+    [
+        ("count n; " + COPIES.format("n"), COPIES.format("2"), "n = "),
+        ("dim d; " + STATES.format("d"), STATES.format("3"), "d = "),
+        ("count n; " + COPIES.format("n"), COPIES.format("5000"), "n = "),
+    ],
+)
+def test_check_does_not_give_a_written_number_the_value_of_the_other_side(
+    left: str, right: str, point: str
+) -> None:
+    for a, b in ((left, right), (right, left)):
+        session = Session()
+        assert run(session, f"define @r = {b}").ok and run(session, f"load {a}").ok
+        said = format_outcome(run(session, "check against @r"), NotationMode.DIRAC)
+        assert said.startswith("check: mismatch") and point in said, said
+
+
+def _answers(left: str, right: str, line: str) -> str:
+    session = Session()
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
+    return format_outcome(run(session, line), NotationMode.DIRAC)
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize(
+    ("left", "right", "clause", "head"),
+    [
+        ("dim d; count n; " + BOXES.format("d", "n"), BOXES.format("3", "2"), "d > 3", False),
+        ("dim e; " + STATES.format("e"), STATES.format("3"), "d > 3", False),
+        ("dim d; " + STATES.format("d"), STATES.format("3"), "d >= 3", False),
+        ("dim d; " + STATES.format("d"), STATES.format("literal 3"), "d > 3", False),
+        ("count k; " + COPIES.format("k"), COPIES.format("2"), "n > 2", False),
+        ("count k; " + COPIES.format("k"), COPIES.format("2"), "n > 2, k = 2", True),
+        (STATES.format("literal 3"), STATES.format("3"), "d > 3", True),
+    ],
+)
+def test_a_clause_on_the_symbol_of_a_written_number(
+    left: str, right: str, clause: str, head: bool, swap: bool
+) -> None:
+    """decide and prove agree, and a clause on a symbol that only a number has does not count."""
+    left, right = (right, left) if swap else (left, right)
+    said = _answers(left, right, f"decide against @r for {clause}")
+    assert said.startswith("decide: equal" if head else "decide: unequal"), said
+    said = _answers(left, right, f"prove against @r for {clause}")
+    assert said.startswith("prove: proved" if head else "prove: refuted"), said
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "count n{}; " + COPIES.format("n"),
+        "dim d; count n{}; v = Z(0 -> 0, d) phase{{1: a}}; repeat j<n as V: v",
+    ],
+)
+def test_check_samples_a_declared_value_only(text: str, swap: bool) -> None:
+    left, right = text.format(""), text.format(" = 1")
+    said = _answers(*((right, left) if swap else (left, right)), "check against @r")
+    assert said.startswith("check: no mismatch"), said
+    assert said.endswith("check: at n = 1, the value that one side declares"), said
 
 
 _CLAIMS = {"decide": ("equal", "unequal"), "prove": ("proved", "refuted"), "induct": None}
@@ -540,9 +634,6 @@ def _check_clause(sides: list[str], clause: str, head: str, command: str, swap: 
     assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
     outcome = run(session, f"{command} against @r for {clause}")
     said = format_outcome(outcome, NotationMode.DIRAC)
-    if head == "error":
-        assert not outcome.ok and "side binds" in said, said
-        return
     claims = _CLAIMS[command]
     if claims is None:
         assert outcome.ok is (head == "equal") or head == "equal", said
@@ -609,3 +700,29 @@ def test_a_count_a_clause_removes_does_not_stand_against_a_written_one(
     assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
     said = format_outcome(run(session, f"decide against @r for {clause}"), NotationMode.DIRAC)
     assert re.match(rf"decide: {head}\b", said), said
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("size", [NODE_LIMIT, NODE_LIMIT + 1, LEG_LIMIT, LEG_LIMIT + 1])
+def test_a_large_written_number_is_that_number(size: int, swap: bool) -> None:
+    """A free count against a number at and above the limits, inside and outside the clause."""
+    free, fixed = "count n; " + COPIES.format("n"), COPIES.format(size)
+    other = COPIES.replace("2)", "2) phase{{1: 1/3}}").format(size)
+    for right, clause, false in (
+        (fixed, f"n = {size}", "unequal"),
+        (fixed, f"n >= {size}", "equal"),
+        (fixed, f"n = {size + 1}", "equal"),
+        *([(other, f"n = {size}", "equal")] if size > LEG_LIMIT else []),
+    ):
+        sides = (right, free) if swap else (free, right)
+        for command in ("decide", "prove"):
+            session = Session()
+            assert run(session, f"define @r = {sides[1]}").ok
+            assert run(session, f"load {sides[0]}").ok
+            out = run(session, f"{command} against @r for {clause}")
+            said = format_outcome(out, NotationMode.DIRAC)
+            wrong = {"equal": ("equal", "proved"), "unequal": ("unequal", "refuted")}[false]
+            assert not said.startswith(tuple(f"{command}: {w}" for w in wrong)), said
+            assert "differ at n1 = 0" not in said, said
+            if clause == f"n = {size}" and right == fixed:
+                assert "not equal" not in said, said

@@ -689,7 +689,7 @@ class TestCheck:
         assert lines[2] == "  left:  sum_{k=0}^{3-1} |k>^{29} |k, k>"
         assert lines[3] == "  right: sum_{k=0}^{3-1} |k>^{30}"
         assert lines[4] == "disproof: re-checkable; certificate lean"
-        assert lines[5].startswith("general form: not equal for every d, n: they differ at ")
+        assert lines[5].startswith("general form: not equal in general: they differ at ")
         sample = witness_of(lines[5].replace("they differ at", "differing at"))
         assert s.current is not None
         assert not compare(s.current, parse_diagram(UNEQUAL), sample).matched
@@ -766,7 +766,7 @@ class TestDecide:
         )
         assert lines[1] == "dirac outcome: left != right"
         assert lines[-1] == (
-            "general form: not equal for every d, n: boundary output count n + 2 != n, "
+            "general form: not equal in general: boundary output count n + 2 != n, "
             "differing at n = 0"
         )
         assert s.current is not None
