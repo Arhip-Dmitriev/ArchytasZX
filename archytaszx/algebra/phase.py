@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Union, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
-from archytaszx.algebra.branch import simplify
+from archytaszx.algebra.branch import numeric, simplify, to_complex
 from archytaszx.algebra.dimension import Dim
 
 if TYPE_CHECKING:
@@ -121,7 +121,10 @@ def _shown_nonzero(value: sp.Expr) -> bool:
     if value.is_zero is False:
         return True
     if not value.free_symbols:
-        return bool(abs(sp.N(value, 50)) > sp.Float("1e-30"))
+        try:
+            return bool(abs(numeric(value, 50)) > sp.Float("1e-30"))
+        except ValueError:
+            return False
     if value.is_Mul:
         return all(map(_shown_nonzero, value.args))
     if isinstance(value, sp.Abs) or value.is_Pow and value.exp.is_positive:
@@ -379,15 +382,19 @@ class Phase:
     def to_complex(self) -> complex:
         """The single gated numeric evaluator: e^{i*angle} as a Python complex.
 
-        Raises PhaseDomainError if any free symbol remains. This is the only sanctioned
-        path from a Phase to a concrete number.
+        Raises PhaseDomainError if any free symbol remains or the angle is past the digits of
+        :func:`~archytaszx.algebra.branch.to_complex`. This is the only sanctioned path from a
+        Phase to a concrete number.
         """
         if not self.is_concrete:
             raise PhaseDomainError(
                 f"cannot convert symbolic phase {self} to a numeric value; "
                 f"free symbols: {sorted(self.free_symbols)}"
             )
-        return complex(sp.exp(2 * sp.pi * sp.I * self._turns))
+        try:
+            return to_complex(sp.exp(2 * sp.pi * sp.I * self._turns))
+        except ValueError as exc:
+            raise PhaseDomainError(str(exc)) from None
 
     def __eq__(self, other: object) -> bool:
         """Exact equality after normalization; see the module docstring for soundness."""

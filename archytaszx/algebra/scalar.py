@@ -69,10 +69,12 @@ from archytaszx.algebra.branch import (
     UnsettledBranch,
     conjugate,
     conjugate_powers,
+    numeric,
     powsimp,
     replaced,
     retaken,
     settle_sums,
+    to_complex,
 )
 from archytaszx.algebra.dimension import Dim, DimensionError
 from archytaszx.algebra.phase import Phase
@@ -3350,7 +3352,7 @@ class Scalar:
         if not self.is_concrete:
             return False
         try:
-            value = sp.N(self._expr, 30, strict=True)
+            value = numeric(self._expr, 30, strict=True)
         except (sp.core.evalf.PrecisionExhausted, TypeError, ValueError):
             return False
         return bool(value != 0)
@@ -3460,15 +3462,19 @@ class Scalar:
     def to_complex(self) -> complex:
         """The single gated numeric evaluator: this scalar as a Python complex.
 
-        Raises ScalarDomainError if any free symbol remains. This is the only
-        sanctioned path from a Scalar to a concrete number.
+        Raises ScalarDomainError if any free symbol remains or an exponent is past the digits
+        of :func:`~archytaszx.algebra.branch.to_complex`. This is the only sanctioned path from
+        a Scalar to a concrete number.
         """
         if not self.is_concrete:
             raise ScalarDomainError(
                 f"cannot convert symbolic scalar {self} to a numeric value; "
                 f"free symbols: {sorted(self.free_symbols)}"
             )
-        return complex(self._expr)
+        try:
+            return to_complex(self._expr)
+        except ValueError as exc:
+            raise ScalarDomainError(str(exc)) from None
 
     def __eq__(self, other: object) -> bool:
         """Exact equality after normalization; see the module docstring for soundness."""

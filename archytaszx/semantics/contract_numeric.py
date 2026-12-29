@@ -59,6 +59,7 @@ from __future__ import annotations
 import cmath
 import itertools
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,9 +67,9 @@ from typing import Any
 import numpy as np
 
 from archytaszx.algebra.dimension import format_count
-from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.diagram.graph import Diagram, Direction, Node, PortRef
 from archytaszx.diagram.validate import ValidationReport, validate
-from archytaszx.semantics.denote import denote, leg_dimensions
+from archytaszx.semantics.denote import denote, leg_dimensions, magnitudes
 
 FALLBACK_MAX_ELEMENTS = 10_000_000
 """The element cap when the process has no memory limit."""
@@ -165,6 +166,10 @@ class ContractValidationError(ContractDomainError):
         self.report = report
         summary = "; ".join(issue.message for issue in (report.errors or report.deferred))
         super().__init__(f"diagram is not contractible: {summary}")
+
+
+class ContractPrecisionError(ContractDomainError):
+    """Two tensors differ by no more than their rounding error, and no exact comparison ran."""
 
 
 class ContractSizeError(ContractDomainError):
@@ -364,12 +369,41 @@ def _contract_network(
     return tensor.reshape([extents[label] for label in output_labels])
 
 
+ROUNDING = 2.0**-49
+"""The relative error allowed per operation in :func:`rounding`, eight units in the last place."""
+
+
+def rounding(diagram: Diagram, *, max_elements: int = DEFAULT_MAX_ELEMENTS) -> np.ndarray:
+    """A bound per entry of the rounding error of :func:`contract`: the contraction of the
+    :func:`~archytaszx.semantics.denote.magnitudes` times `ROUNDING` per summed value, leg and
+    power of a root of unity."""
+    if not diagram.nodes:
+        return np.array(64 * ROUNDING * abs(diagram.scalar.to_complex()))
+    steps = 64
+    for node in diagram.nodes.values():
+        dims = leg_dimensions(node)
+        steps += (
+            16
+            + sum(2 * d + d * d // 4 for d in dims)
+            + (0 if dims or node.phase is None else node.phase.dim.to_int())
+        )
+    found = _contracted(diagram, max_elements, magnitudes)
+    return np.asarray(np.abs(found.tensor) * steps * ROUNDING)
+
+
 def contract(diagram: Diagram, *, max_elements: int = DEFAULT_MAX_ELEMENTS) -> ContractionResult:
     """Contract a fully concrete, bang-box-free diagram into one tensor.
 
     See the module docstring for the full algorithm, the size guard, and why the return
     type is a :class:`ContractionResult` rather than a bare array.
     """
+    return _contracted(diagram, max_elements, denote)
+
+
+def _contracted(
+    diagram: Diagram, max_elements: int, tensor_of: Callable[[Node], np.ndarray]
+) -> ContractionResult:
+    """:func:`contract` with the node tensors ``tensor_of``."""
     report = validate(diagram)
     if not report.is_valid or report.deferred:
         raise ContractValidationError(report)
@@ -391,7 +425,7 @@ def contract(diagram: Diagram, *, max_elements: int = DEFAULT_MAX_ELEMENTS) -> C
         elements = math.prod(leg_dimensions(node))
         _check_size(elements, max_elements=max_elements, what=f"node {node_id!r}'s tensor")
         _check_axes(len(leg_dimensions(node)), what=f"node {node_id!r}'s tensor")
-        tensor = denote(node)
+        tensor = tensor_of(node)
         port_refs = [PortRef(node_id, Direction.OUTPUT, i) for i in range(node.num_outputs)] + [
             PortRef(node_id, Direction.INPUT, i) for i in range(node.num_inputs)
         ]

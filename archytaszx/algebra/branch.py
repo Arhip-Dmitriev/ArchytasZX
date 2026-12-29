@@ -38,6 +38,44 @@ _MAX_TERMS = 1 << 10
 _POLAR = (sp.re, sp.im, sp.arg, sp.Abs, sp.atan, sp.atan2)
 
 
+_MAX_EXPONENT_DIGITS = 10_000
+"""The most digits before the point of an exponent that :func:`numeric` evaluates."""
+
+
+def _exponent_digits(expr: sp.Expr) -> int:
+    """The digits before the point of the largest ``|w log b|`` over the powers ``b^w`` of the
+    constant ``expr`` with ``w`` not rational; 0 when none is above 100. Raises ValueError past
+    `_MAX_EXPONENT_DIGITS`."""
+    size = sp.Integer(0)
+    for power in sp.sympify(expr).atoms(sp.Pow, sp.exp):
+        base, exponent = power.as_base_exp()
+        if exponent.is_Rational or power.free_symbols:
+            continue
+        found = sp.N(abs(exponent), 5)
+        if base is not sp.E:
+            found *= 1 + abs(sp.N(sp.log(base), 5))
+        if found.is_Float and found > size:
+            size = found
+    if size <= 100:
+        return 0
+    digits = int(sp.log(size, 10).evalf(5)) + 2
+    if digits > _MAX_EXPONENT_DIGITS:
+        raise ValueError(f"an exponent of {digits} digits has no numeric value here")
+    return digits
+
+
+def numeric(expr: sp.Expr, digits: int, *, maxn: int = 100, strict: bool = False) -> sp.Expr:
+    """``sp.N(expr, digits)``, with the digits of the largest exponent added to the precision."""
+    more = _exponent_digits(expr)
+    limit = max(maxn, digits + 40) + more if more else maxn
+    return sp.N(expr, digits + more, maxn=limit, strict=strict)
+
+
+def to_complex(expr: sp.Expr) -> complex:
+    """The constant ``expr`` as a Python complex, by :func:`numeric` past an exponent of 100."""
+    return complex(numeric(expr, 17) if _exponent_digits(expr) else expr)
+
+
 def _principal(base: sp.Expr, exponent: sp.Expr) -> bool:
     """Whether ``base^exponent`` follows the laws of exponents whatever the branch."""
     return bool(exponent.is_integer or base.is_nonnegative or base is sp.E)
@@ -67,7 +105,7 @@ def _number_log(value: sp.Expr) -> mp.mpc | None:
     """The principal logarithm of a constant, None when it vanishes or its side of the negative
     axis is not settled."""
     try:
-        z = sp.N(value, _DIGITS, strict=True)
+        z = numeric(value, _DIGITS, strict=True)
         re, im = z.as_real_imag()
         if not (re.is_Float or re.is_Rational) or not (im.is_Float or im.is_Rational):
             return None
@@ -105,7 +143,7 @@ class _Log:
         for term in sp.Add.make_args(sp.expand(exponent)):
             number, monomial = term.as_independent(*term.free_symbols, as_Add=False)
             try:
-                value = sp.N(number, _DIGITS, strict=True)
+                value = numeric(number, _DIGITS, strict=True)
                 re, im = (mp.mpf(x._to_mpmath(200)) for x in value.as_real_imag())
             except (sp.core.evalf.PrecisionExhausted, AttributeError, TypeError, ValueError):
                 self.known = False
@@ -266,9 +304,9 @@ def _off_axis_root(expr: sp.Expr) -> bool:
 def agrees(found: sp.Expr, expr: sp.Expr) -> bool:
     """Whether two constants agree to 40 digits."""
     try:
-        gap = abs(sp.N(found - expr, _DIGITS))
-        return bool(gap < sp.Float("1e-40") * (1 + abs(sp.N(expr, _DIGITS))))
-    except TypeError:
+        gap = abs(numeric(found - expr, _DIGITS))
+        return bool(gap < sp.Float("1e-40") * (1 + abs(numeric(expr, _DIGITS))))
+    except (TypeError, ValueError):
         return False
 
 

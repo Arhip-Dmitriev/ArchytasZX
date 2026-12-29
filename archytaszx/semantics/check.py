@@ -39,7 +39,9 @@ discard at ``assignment``; there ``UP_TO_GLOBAL_PHASE`` is run as ``EXACT``, the
 on CPMs.
 
 Tolerance is a single explicit parameter defaulting to ``1e-9``, an absolute entrywise
-bound, with no path that silently loosens it.
+bound, or a relative one on request. :func:`compare` reports an ``EXACT`` mismatch only when the
+exact values differ modulo a random prime, or by more than the rounding error where they have
+no such residue.
 
 :class:`ComparisonResult` carries the mode, a matched flag, a reason, the max absolute
 deviation observed, and the recovered ``lambda``.
@@ -72,7 +74,7 @@ from typing import TypeAlias, cast
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
-from archytaszx.algebra.branch import radsimp, simplify
+from archytaszx.algebra.branch import numeric, radsimp, simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.scalar import (
@@ -92,7 +94,13 @@ from archytaszx.diagram.bangbox import (
     instantiate_symbol,
 )
 from archytaszx.diagram.graph import Diagram
-from archytaszx.semantics.contract_numeric import DEFAULT_MAX_ELEMENTS, ContractionResult, contract
+from archytaszx.semantics.contract_numeric import (
+    DEFAULT_MAX_ELEMENTS,
+    ContractionResult,
+    ContractPrecisionError,
+    contract,
+    rounding,
+)
 from archytaszx.semantics.contract_symbolic import (
     LayoutSlot,
     ReplicatedBlock,
@@ -101,6 +109,7 @@ from archytaszx.semantics.contract_symbolic import (
     SymbolicContractionError,
     SymbolicTensor,
 )
+from archytaszx.semantics.residue_check import residue_check
 
 CheckAssignmentValue: TypeAlias = "int | sp.Rational"
 DEFAULT_TOLERANCE = 1e-9
@@ -456,6 +465,8 @@ def compare(
     mode: EqualityMode = EqualityMode.EXACT,
     tolerance: float = DEFAULT_TOLERANCE,
     max_elements: int = DEFAULT_MAX_ELEMENTS,
+    relative: bool = False,
+    confirm: bool = True,
 ) -> ComparisonResult:
     """Instantiate both diagrams at the shared ``assignment``, contract, and compare.
 
@@ -464,7 +475,9 @@ def compare(
     Before the contracted tensors are compared, the two contractions' interfaces are
     checked to correspond (same boundary output/input split, same per-axis dimensions);
     an interface mismatch is reported as its own non-match result rather than surfacing as
-    a numeric deviation. See the module docstring.
+    a numeric deviation. With ``relative`` the EXACT tolerance is ``tolerance`` times the largest
+    entry modulus (at least 1). An EXACT mismatch is settled by :func:`_confirmed` unless
+    ``confirm`` is False. See the module docstring.
     """
     from archytaszx.diagram.mixed import double, is_pure  # local: mixed imports bangbox
 
@@ -472,7 +485,14 @@ def compare(
         at_a, at_b = instantiate(diagram_a, assignment), instantiate(diagram_b, assignment)
         if is_pure(at_a) and is_pure(at_b):
             return compare(
-                at_a, at_b, {}, mode=mode, tolerance=tolerance, max_elements=max_elements
+                at_a,
+                at_b,
+                {},
+                mode=mode,
+                tolerance=tolerance,
+                max_elements=max_elements,
+                relative=relative,
+                confirm=confirm,
             )
         exact = mode is EqualityMode.UP_TO_GLOBAL_PHASE
         result = compare(
@@ -482,6 +502,8 @@ def compare(
             mode=EqualityMode.EXACT if exact else mode,
             tolerance=tolerance,
             max_elements=max_elements,
+            relative=relative,
+            confirm=confirm,
         )
         note = "; on CPMs UP_TO_GLOBAL_PHASE coincides with EXACT" if exact else ""
         return replace(result, reason=f"doubled: {result.reason}{note}", doubled=True)
@@ -496,7 +518,42 @@ def compare(
     if interface_mismatch is not None:
         return interface_mismatch
 
-    return compare_tensors(result_a.tensor, result_b.tensor, mode=mode, tolerance=tolerance)
+    if relative and result_a.tensor.size:
+        sizes = [float(np.max(np.abs(r.tensor))) for r in (result_a, result_b)]
+        tolerance *= max(1.0, *sizes)
+    found = compare_tensors(result_a.tensor, result_b.tensor, mode=mode, tolerance=tolerance)
+    if found.matched or found.index is None or not confirm:
+        return found
+    gap = np.abs(result_a.tensor - result_b.tensor)
+    return _confirmed(instantiated_a, instantiated_b, gap, found, max_elements)
+
+
+def _confirmed(
+    a: Diagram, b: Diagram, gap: np.ndarray, found: ComparisonResult, max_elements: int
+) -> ComparisonResult:
+    """The mismatch ``found`` of the concrete diagrams ``a`` and ``b``, whose tensors are ``gap``
+    apart, settled exactly by :func:`~archytaszx.semantics.residue_check.residue_check`: at its
+    entry, then, when the entry is equal, over all entries. Where that does not run, a deviation
+    above the rounding error of both sides stands and a smaller one raises
+    ContractPrecisionError."""
+    checked = residue_check(a, b, {}, entry=found.index)
+    if checked.status == "mismatch":
+        return found
+    if checked.status == "pass":
+        checked = residue_check(a, b, {})
+        if checked.status == "mismatch":
+            return replace(found, reason="the exact values differ", index=None)
+        if checked.status == "pass":
+            return replace(found, matched=True, reason="the exact values agree", index=None)
+        gap[found.index] = 0.0
+    excess = gap - rounding(a, max_elements=max_elements) - rounding(b, max_elements=max_elements)
+    worst = tuple(int(v) for v in np.unravel_index(int(np.argmax(excess)), gap.shape))
+    if excess[worst] > 0:
+        return replace(found, index=worst)
+    raise ContractPrecisionError(
+        f"max abs deviation {found.max_abs_deviation} is no larger than the rounding error, and "
+        f"the exact comparison did not run: {checked.reason}"
+    )
 
 
 def _group_ranges(t: SymbolicTensor, group: int) -> dict[str, Dim]:
@@ -1040,7 +1097,7 @@ def _differ_at_samples(a: sp.Expr, b: sp.Expr) -> bool:
     for value in (1, 2, 3, 5):
         point = {s: sp.Integer(value + i) for i, s in enumerate(symbols)}
         try:
-            x, y = sp.N(a.xreplace(point), 30), sp.N(b.xreplace(point), 30)
+            x, y = numeric(a.xreplace(point), 30), numeric(b.xreplace(point), 30)
             gap, size = abs(complex(sp.N(x - y, 30))), abs(complex(x)) + abs(complex(y))
         except (TypeError, ValueError, ZeroDivisionError):
             return False
@@ -1972,7 +2029,9 @@ def find_entry_witness(
             if any(v.to_sympy().has(sp.zoo, sp.nan) for v in (exact_l, exact_r)):
                 continue
             scale = max(1.0, abs(value_l), abs(value_r))
-            if abs(value_l - value_r) > tolerance * scale or _exactly_nonzero(exact_l - exact_r):
+            far = abs(value_l - value_r) > tolerance * scale
+            gap = exact_l - exact_r
+            if (far and _apart(gap, tolerance * scale)) or _exactly_nonzero(gap):
                 texts = ("", "")
                 if value_l == value_r:
                     texts = (_evalf_text(exact_l), _evalf_text(exact_r))
@@ -1988,6 +2047,25 @@ def _evalf_text(value: Scalar) -> str:
         return str(sp.N(value.to_sympy(), 6))
     except (TypeError, ValueError, ZeroDivisionError):
         return ""
+
+
+_CANCELLED = 1000
+"""The most digits an evaluation of a constant works with."""
+
+
+def _apart(value: Scalar, size: float) -> bool:
+    """Whether a concrete scalar evaluated to 30 digits, up to `_CANCELLED` of them cancelling, is
+    above ``size`` in modulus."""
+    try:
+        return bool(abs(numeric(value.to_sympy(), 30, maxn=_CANCELLED)) > size)
+    except (TypeError, ValueError, ArithmeticError):
+        return False
+
+
+def provably_apart(value: Scalar, size: float) -> bool:
+    """Whether a concrete scalar is above ``size`` in modulus by :func:`_apart` or provably
+    nonzero by :func:`_exactly_nonzero`."""
+    return _apart(value, size) or _exactly_nonzero(value)
 
 
 def _exactly_nonzero(value: Scalar) -> bool:

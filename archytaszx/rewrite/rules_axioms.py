@@ -33,7 +33,7 @@ from dataclasses import replace
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
-from archytaszx.algebra.branch import simplify
+from archytaszx.algebra.branch import numeric, simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
@@ -3488,7 +3488,7 @@ def _zero(expr: sp.Expr) -> bool:
     30-digit evaluation is not."""
     if not expr.free_symbols:
         try:
-            if abs(complex(sp.N(expr, 30))) > 1e-8:
+            if abs(complex(numeric(expr, 30))) > 1e-8:
                 return False
         except (TypeError, ValueError, ArithmeticError):
             pass

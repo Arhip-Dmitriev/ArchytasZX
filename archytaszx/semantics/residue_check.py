@@ -1580,18 +1580,23 @@ def residue_check(
     max_elements: int = 1 << 20,
     max_nodes: int = 20_000,
     channels: bool = False,
+    entry: Sequence[int] | None = None,
 ) -> ResidueCheck:
     """Compare two diagrams at the counts and dimensions ``values``, modulo two random primes.
 
     A symbol without a value takes the one a side's parameters give, on both sides; other free
     phases and free scalar symbols become random units. ``seed`` replaces the hash of the
     pair the random choices start from; ``work`` limits the counted operations. A diagram with a
-    discard is compared through its doubled form, and with ``channels`` every diagram.
+    discard is compared through its doubled form, and with ``channels`` every diagram. With
+    ``entry``, a value per boundary leg (outputs, then inputs), that one entry is compared; the
+    ``bound`` of a pass then counts for it alone.
     """
     budget = _Budget(work)
     token = _BUDGET.set(budget)
     try:
-        return _residue_check(left, right, values, seed, budget, max_elements, max_nodes, channels)
+        return _residue_check(
+            left, right, values, seed, budget, max_elements, max_nodes, channels, entry
+        )
     finally:
         _BUDGET.reset(token)
 
@@ -1605,6 +1610,7 @@ def _residue_check(
     max_elements: int,
     max_nodes: int,
     channels: bool,
+    entry: Sequence[int] | None,
 ) -> ResidueCheck:
     """:func:`residue_check` counting into ``budget``."""
     given = {**right.parameters, **left.parameters, **(values or {})}
@@ -1637,7 +1643,12 @@ def _residue_check(
             ring = _Residues(sizes, rng)
             dims = [d for part in shapes[0] for d in part]
             _spend(sum(dims))
-            vectors = [[rng.randrange(ring.p) for _ in range(d)] for d in dims]
+            if entry is None:
+                vectors = [[rng.randrange(ring.p) for _ in range(d)] for d in dims]
+            else:
+                vectors = [
+                    [int(k == at) for k in range(d)] for d, at in zip(dims, entry, strict=True)
+                ]
             a, b = (
                 _side(net, ring, vectors, plan[2], max_elements)
                 for net, plan in zip(nets, bounds, strict=True)

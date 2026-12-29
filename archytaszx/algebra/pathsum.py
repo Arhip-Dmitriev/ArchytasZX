@@ -543,8 +543,10 @@ def apart(expr: Any) -> bool:
     """Whether the constant ``expr`` evaluates to more than 1e-40 in modulus at 60 digits."""
     import sympy as sp
 
+    from archytaszx.algebra.branch import numeric
+
     try:
-        value = sp.N(expr, 60, strict=True)
+        value = numeric(expr, 60, strict=True)
         return bool(sp.Abs(value) > sp.Float("1e-40", 60))
     except (sp.core.evalf.PrecisionExhausted, TypeError, ValueError, ArithmeticError):
         return False

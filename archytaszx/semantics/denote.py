@@ -60,6 +60,8 @@ vector's own ``Dim``. A zero-leg node with no phase is rejected as malformed, no
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -416,6 +418,20 @@ def denote(node: Node) -> np.ndarray:
     raise DenoteGrammarError(
         f"node {node.id!r} has generator type {name!r}, which denote() does not know how to denote"
     )
+
+
+def magnitudes(node: Node) -> np.ndarray:
+    """Per entry of :func:`denote`, the sum of the moduli of the terms added up for it."""
+    name = node.generator_type.name
+    rank = node.num_outputs + node.num_inputs
+    if name != X_SPIDER.name and (rank or name != Z_SPIDER.name):
+        return np.asarray(np.abs(denote(node)))
+    d = resolve_dimension(node)
+    phase = node.phase
+    total = float(d)
+    if phase is not None and phase.is_weighted:
+        total = sum((abs(phase.coefficient(k).to_complex()) for k in range(d)), 0.0)
+    return np.full((d,) * rank, total / math.sqrt(d) ** rank)
 
 
 def denote_mixed(diagram: object) -> np.ndarray:

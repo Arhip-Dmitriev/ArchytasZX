@@ -72,7 +72,6 @@ from archytaszx.diagram.validate import ValidateError, validate
 from archytaszx.rewrite.rule import RewriteError
 from archytaszx.rewrite.sheet import SHEET_OPERATIONS, SheetStep, replay_sheet_step
 from archytaszx.semantics.check import (
-    DEFAULT_TOLERANCE,
     CheckAssignmentValue,
     CheckDomainError,
     CheckError,
@@ -298,11 +297,6 @@ def _evaluable(diagram: Diagram, sample: Sample) -> None:
     score(diagram, sample)
 
 
-def _magnitude(diagram: Diagram, sample: Sample) -> float:
-    tensor = score(diagram, sample).tensor
-    return float(abs(tensor).max()) if tensor.size else 0.0
-
-
 class _OneSided(Exception):
     """The reference evaluates at a sample and the other side is outside its domain there."""
 
@@ -310,22 +304,16 @@ class _OneSided(Exception):
 def _oracle_mismatch(reference: Diagram, other: Diagram, sample: Sample) -> str | None:
     """Why the oracle finds ``reference`` and ``other`` unequal at ``sample``, or None.
 
-    A deviation within the tolerance scaled by the largest entry modulus is a match. Raises
-    :class:`_OneSided` on a domain error of ``other``; any other error is a mismatch.
+    A deviation within the tolerance scaled by the largest entry modulus of either side is a
+    match. Raises :class:`_OneSided` on a domain error of ``other``; any other error is a mismatch.
     """
     try:
-        result = compare(reference, other, sample, mode=EqualityMode.EXACT)
+        result = compare(reference, other, sample, mode=EqualityMode.EXACT, relative=True)
     except _DOMAIN_ERRORS as exc:
         raise _OneSided(str(exc)) from exc
     except _ORACLE_ERRORS as exc:
         return f"the other side cannot be evaluated: {type(exc).__name__}: {exc}"
-    if result.matched:
-        return None
-    if math.isfinite(result.max_abs_deviation):
-        scale = max(1.0, _magnitude(reference, sample))
-        if result.max_abs_deviation <= DEFAULT_TOLERANCE * scale:
-            return None
-    return result.reason
+    return None if result.matched else result.reason
 
 
 def _strip_problem(diagram: Diagram, scalable: ScalableDiagram, sample: Sample) -> str | None:

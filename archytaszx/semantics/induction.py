@@ -80,9 +80,7 @@ from archytaszx.semantics.check import (
     EqualityMode,
     compare,
     compare_symbolic,
-    compare_tensors,
     instantiate,
-    score,
 )
 from archytaszx.semantics.contract_numeric import (
     DEFAULT_MAX_ELEMENTS,
@@ -95,6 +93,7 @@ from archytaszx.semantics.contract_symbolic import (
     contract_symbolic_pair,
 )
 from archytaszx.semantics.denote import DenoteError
+from archytaszx.semantics.residue_check import residue_check
 
 if TYPE_CHECKING:
     from archytaszx.semantics.decide import Decision
@@ -419,6 +418,7 @@ def choose_base_value(
                 mode=mode,
                 tolerance=tolerance,
                 max_elements=max_elements,
+                confirm=False,
             )
         except (BangBoxError, CheckError, DenoteError, ContractError, ValidateError) as exc:
             reasons[candidate] = str(exc)
@@ -469,6 +469,7 @@ def build_obligation(
                 mode=mode,
                 tolerance=tolerance,
                 max_elements=max_elements,
+                confirm=False,
             )
         except (BangBoxError, CheckError, DenoteError, ContractError, ValidateError) as exc:
             raise InductionDomainError(f"base {base} has no evaluable instance: {exc}") from exc
@@ -546,9 +547,13 @@ def discharge_base(
     max_elements: int = DEFAULT_MAX_ELEMENTS,
 ) -> ComparisonResult:
     """Compare the two base diagrams through the numeric oracle."""
-    left_tensor = score(obligation.left_at_base, {}, max_elements=max_elements).tensor
-    right_tensor = score(obligation.right_at_base, {}, max_elements=max_elements).tensor
-    return compare_tensors(left_tensor, right_tensor, mode=mode, tolerance=tolerance)
+    sides = obligation.left_at_base, obligation.right_at_base
+    found = compare(*sides, {}, mode=mode, tolerance=tolerance, max_elements=max_elements)
+    if found.matched and mode is EqualityMode.EXACT:
+        exact = residue_check(*sides, {})
+        if exact.status == "mismatch":
+            return replace(found, matched=False, reason="the exact values differ")
+    return found
 
 
 def _port_scope_key(ref: PortRef) -> tuple[int, str, int]:

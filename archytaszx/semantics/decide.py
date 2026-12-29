@@ -75,7 +75,6 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast
 
-import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx import trace as _trace
@@ -121,7 +120,7 @@ from archytaszx.semantics.check import (
     compare,
     compare_symbolic,
     find_entry_witness,
-    score,
+    provably_apart,
 )
 from archytaszx.semantics.contract_numeric import DEFAULT_MAX_ELEMENTS, ContractError
 from archytaszx.semantics.contract_symbolic import (
@@ -736,14 +735,6 @@ def _induction_stops(reason: str) -> list[tuple[str, str]]:
     return out
 
 
-def _magnitude(
-    diagram: Diagram, assignment: Mapping[str, CheckAssignmentValue], max_elements: int
-) -> float:
-    """The largest entry modulus of ``diagram`` contracted at ``assignment``; 0 when empty."""
-    tensor = score(diagram, assignment, max_elements=max_elements).tensor
-    return float(np.max(np.abs(tensor))) if tensor.size else 0.0
-
-
 @_trace.traced("decide.oracle.sample")
 def _oracle_compare(
     left: Diagram,
@@ -754,8 +745,8 @@ def _oracle_compare(
     max_elements: int,
 ) -> tuple[str | None, ComparisonResult | None]:
     """(refusal, mismatch): why the oracle could not evaluate ``assignment`` (None when it did),
-    and its EXACT comparison's mismatch, kept only when the deviation exceeds
-    ``tolerance * max(1, largest entry modulus)``."""
+    and its EXACT comparison's mismatch above ``tolerance * max(1, largest entry modulus)``, which
+    :func:`~archytaszx.semantics.check.compare` confirms."""
     if not _admissible(assignment, table):
         return "breaks a symbol's assumptions", None
     try:
@@ -766,23 +757,11 @@ def _oracle_compare(
             mode=EqualityMode.EXACT,
             tolerance=tolerance,
             max_elements=max_elements,
+            relative=True,
         )
     except _SAMPLE_ERRORS as exc:
         return f"{type(exc).__name__}: {exc}", None
-    if result.matched:
-        return None, None
-    if math.isfinite(result.max_abs_deviation):
-        try:
-            scale = max(
-                1.0,
-                _magnitude(left, assignment, max_elements),
-                _magnitude(right, assignment, max_elements),
-            )
-        except _SAMPLE_ERRORS:
-            return None, None
-        if result.max_abs_deviation <= tolerance * scale:
-            return None, None
-    return None, result
+    return None, None if result.matched else result
 
 
 _SIZE_GROWTH = 16
@@ -1535,6 +1514,7 @@ def _base_witness(
                 {**witness, index: base},
                 tolerance=tolerance,
                 max_elements=max_elements,
+                confirm=False,
             )
         except _SAMPLE_ERRORS:
             continue
@@ -2786,7 +2766,9 @@ def _point_witness(
                     continue
                 value_l, value_r = at_l.to_complex(), at_r.to_complex()
                 scale = max(1.0, abs(value_l), abs(value_r))
-                if abs(value_l - value_r) > tolerance * scale:
+                if abs(value_l - value_r) > tolerance * scale and provably_apart(
+                    at_l - at_r, tolerance * scale
+                ):
                     witness = EntryWitness(MappingProxyType({}), index, value_l, value_r)
                     return witness, free_l, free_r
     except _SYMBOLIC_ERRORS:

@@ -927,7 +927,8 @@ class TestReviewRegressions:
 
     def test_large_magnitude_rounding_is_not_a_counterexample(self) -> None:
         left, right = zx_scalar_pairs(20)
-        result = compare(left, right, {})
+        assert compare(left, right, {}).matched
+        result = compare(left, right, {}, confirm=False)
         assert not result.matched and 0 < result.max_abs_deviation < 1e-3
         magnitude = abs(complex(score(right, {}).tensor))
         assert result.max_abs_deviation <= 1e-9 * magnitude

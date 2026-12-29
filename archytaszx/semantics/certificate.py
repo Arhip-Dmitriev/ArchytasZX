@@ -67,7 +67,11 @@ from archytaszx.semantics.check import (
     compare,
     instantiate,
 )
-from archytaszx.semantics.contract_numeric import DEFAULT_MAX_ELEMENTS, ContractError
+from archytaszx.semantics.contract_numeric import (
+    DEFAULT_MAX_ELEMENTS,
+    ContractError,
+    ContractPrecisionError,
+)
 from archytaszx.semantics.denote import DenoteError
 
 
@@ -566,7 +570,7 @@ def verify(
     rediscover: bool = True,
 ) -> VerificationReport:
     """Replay a certificate, then check its initial and re-derived final diagrams against
-    the oracle."""
+    the oracle; not verified when the oracle cannot tell a difference from rounding."""
     if not isinstance(certificate, Certificate):
         raise CertificateGrammarError(
             f"certificate must be a Certificate, got {type(certificate).__name__}"
@@ -579,6 +583,17 @@ def verify(
         raise CertificateGrammarError(f"mode must be an EqualityMode, got {mode!r}")
 
     frozen_assignment = MappingProxyType(dict(assignment))
+
+    def undecided(exc: ContractPrecisionError, replayed: ReplayResult) -> VerificationReport:
+        return VerificationReport(
+            verified=False,
+            reason=f"not checked: {exc}",
+            replay=replayed,
+            comparison=None,
+            assignment=frozen_assignment,
+            mode=mode,
+            check_method=certificate.check_method,
+        )
 
     if certificate.check_method is CheckMethod.NUMERIC_ORACLE:
         replay_result = replay(certificate, rediscover=rediscover)
@@ -593,14 +608,17 @@ def verify(
                 check_method=certificate.check_method,
             )
 
-        comparison = compare(
-            certificate.initial,
-            replay_result.diagram,
-            frozen_assignment,
-            mode=mode,
-            tolerance=tolerance,
-            max_elements=max_elements,
-        )
+        try:
+            comparison = compare(
+                certificate.initial,
+                replay_result.diagram,
+                frozen_assignment,
+                mode=mode,
+                tolerance=tolerance,
+                max_elements=max_elements,
+            )
+        except ContractPrecisionError as exc:
+            return undecided(exc, replay_result)
         return VerificationReport(
             verified=comparison.matched,
             reason=comparison.reason
@@ -643,19 +661,22 @@ def verify(
                 check_method=certificate.check_method,
             )
 
-        child_comparisons = tuple(
-            compare(
-                child.initial,
-                child_replay.diagram,
-                frozen_assignment,
-                mode=mode,
-                tolerance=tolerance,
-                max_elements=max_elements,
+        try:
+            child_comparisons = tuple(
+                compare(
+                    child.initial,
+                    child_replay.diagram,
+                    frozen_assignment,
+                    mode=mode,
+                    tolerance=tolerance,
+                    max_elements=max_elements,
+                )
+                for child, child_replay in zip(
+                    certificate.derivation.children, replay_result.children, strict=True
+                )
             )
-            for child, child_replay in zip(
-                certificate.derivation.children, replay_result.children, strict=True
-            )
-        )
+        except ContractPrecisionError as exc:
+            return undecided(exc, replay_result)
         verified = all(comparison.matched for comparison in child_comparisons)
         reason = (
             "reproduced and every child comparison matched"
