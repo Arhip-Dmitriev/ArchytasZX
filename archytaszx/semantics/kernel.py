@@ -1101,8 +1101,8 @@ def renamed_copies(
 def fused_sides(
     a: Diagram, b: Diagram, joints_a: Sequence[Joint], joints_b: Sequence[Joint]
 ) -> Pair:
-    """Both sides with the Z spiders or W nodes at these links fused, one joint after the
-    other (:func:`~archytaszx.diagram.family_fuse.fuse`)."""
+    """Both sides with the spiders or W nodes at these links fused, one joint after the other
+    (:func:`~archytaszx.diagram.family_fuse.fuse`)."""
     with _moving("fused"):
         _valid(a, b)
         for joint in joints_a:

@@ -26,7 +26,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.family_fuse import Joint, fusion, with_phase_moved
-from archytaszx.diagram.generators import W_NODE
+from archytaszx.diagram.generators import W_NODE, X_SPIDER
 from archytaszx.diagram.graph import Diagram, NodeId, PortRef
 from archytaszx.diagram.links import member
 from archytaszx.diagram.ranges import (
@@ -288,8 +288,11 @@ def merge_lemma(
             return f"exact fun e => absurd e {s.off(i, j.guest)}"
         texts, bodies = [], []
         halves = "Or.inl ⟨_, rfl, rfl, NK.kind_one _⟩"
-        if a.family.nodes[j.guest][1].generator_type is W_NODE:
-            halves = f"Or.inr ⟨by gd, rfl, rfl, rfl, rfl, rfl, by\n{only()}⟩"
+        kind = a.family.nodes[j.guest][1].generator_type
+        if kind is W_NODE:
+            halves = f"Or.inr (Or.inl ⟨by gd, rfl, rfl, rfl, rfl, rfl, by\n{only()}⟩)"
+        elif kind is X_SPIDER:
+            halves = "GFam.Halves.ofX rfl rfl rfl"
         for w in j.near:
             if not satisfiable(s.assumed, _own(j.home), w.cond):
                 continue

@@ -61,7 +61,7 @@ from archytaszx.diagram.family_split import (
 )
 from archytaszx.diagram.family_steps import Pocket, Step, around, ends_of, pocket, shifts
 from archytaszx.diagram.general import Family
-from archytaszx.diagram.generators import W_NODE, Z_SPIDER
+from archytaszx.diagram.generators import W_NODE, X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, NodeId, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
 from archytaszx.diagram.mixed import is_pure
@@ -97,6 +97,9 @@ BASES = 8
 
 NESTED = 2
 """The most recursions one inside the other."""
+
+APART = (W_NODE, X_SPIDER)
+"""The generators that an identity spider keeps from fusing."""
 
 GOALS = 120
 """The most equations of one search."""
@@ -221,7 +224,7 @@ class _Search:
         return None
 
     def shorter(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
-        """The equation without the identity spiders that W nodes meet."""
+        """The equation without the identity spiders that W nodes and X spiders meet."""
         nodes = _between(a), _between(b)
         if not any(nodes):
             return self.ended(a, b, depth)
@@ -229,7 +232,8 @@ class _Search:
         return None if rest is None else kernel.identities(rest, a, b, *nodes)
 
     def ended(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
-        """The equation without the identity spiders between a boundary item and a W node."""
+        """The equation without the identity spiders between a boundary item and a W node or X
+        spider."""
         ends = _at_ends(a), _at_ends(b)
         if not any(ends):
             return None
@@ -247,7 +251,8 @@ class _Search:
         return kernel.trans(kernel.trans(sides[0], rest), kernel.symm(sides[1]))
 
     def fused(self, a: Diagram, b: Diagram, depth: int) -> kernel.Theorem | None:
-        """The equation with every link between two Z spiders or two W nodes fused that can be."""
+        """The equation with every link between two spiders of one colour or two W nodes fused that
+        can be."""
         steps: tuple[list[Joint], list[Joint]] = ([], [])
         for d, done in zip((a, b), steps, strict=True):
             while (found := _fusion(d)) is not None:
@@ -744,8 +749,8 @@ def _joinable(a: Diagram, b: Diagram) -> list[tuple[int, ...]]:
 
 
 def _at_ends(d: Diagram) -> list[tuple[int, int]]:
-    """The identity spiders without indices between a boundary item and a W node, with the
-    item."""
+    """The identity spiders without indices between a boundary item and a W node or
+    X spider, with the item."""
     f = d.family
     assert f is not None
     out: list[tuple[int, int]] = []
@@ -753,7 +758,7 @@ def _at_ends(d: Diagram) -> list[tuple[int, int]]:
         i = int(item.ends[0][0].node_id)
         ends = [[int(p.node_id) for p, _ in w.ends] for w in f.wires if w.kind == "link"]
         far = {j for pair in ends if i in pair for j in pair if j != i}
-        if len(far) != 1 or f.nodes[far.pop()][1].generator_type is not W_NODE:
+        if len(far) != 1 or f.nodes[far.pop()][1].generator_type not in APART:
             continue
         try:
             without_ends(d, [*(n for n, _ in out), i])
@@ -764,14 +769,14 @@ def _at_ends(d: Diagram) -> list[tuple[int, int]]:
 
 
 def _between(d: Diagram) -> tuple[int, ...]:
-    """The spiders of :func:`_identities` that links join to W nodes only."""
+    """The spiders of :func:`_identities` that links join to W nodes and X spiders only."""
     f = d.family
     assert f is not None
     out: list[int] = []
     for i in _identities(d):
         ends = [[int(p.node_id) for p, _ in w.ends] for w in f.wires if w.kind == "link"]
         far = {j for pair in ends if i in pair for j in pair if j != i}
-        if far and all(f.nodes[j][1].generator_type is W_NODE for j in far):
+        if far and all(f.nodes[j][1].generator_type in APART for j in far):
             try:
                 without_identities(d, (*out, i))
             except (MoveError, RangeError, LinkError, BangBoxDomainError):

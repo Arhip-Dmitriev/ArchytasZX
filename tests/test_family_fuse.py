@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Fusion of two Z spiders or two W nodes of general boxes, copy by copy."""
+"""Fusion of two spiders of one colour or two W nodes of general boxes, copy by copy."""
 
 from __future__ import annotations
 
@@ -73,6 +73,18 @@ link h.out0[i] -> v.in0[i]
 inputs h.in0
 outputs v.out0[i]
 outputs v.out1[i]"""
+X_LEGS = LEGS.replace("Z(", "X(")
+X_IN_A_BOX = IN_A_BOX.replace("Z(", "X(")
+X_SOME = SOME.replace("Z(", "X(")
+X_TWICE = TWICE.replace("Z(", "X(").replace(" phase{k: j*k/d}", "")
+X_INTO = """count n
+h = X(1 -> 1) phase{k: a*k/d}; v = X(2 -> 1)
+repeat i<n as V: v
+repeat i<n: h.in0
+link v.out0[i] -> h.in0[i]
+inputs v.in0[i]
+inputs v.in1[i]
+outputs h.out0"""
 W_IN_A_BOX = IN_A_BOX.replace("Z(", "W(").replace(" phase{k: a*k/d}", "")
 
 
@@ -81,19 +93,29 @@ def _same_at(a: Diagram, b: Diagram, *counts: int) -> bool:
     return all(decide_equal(x, y).verdict is EqualityVerdict.EQUAL for x, y in pairs)
 
 
-@pytest.mark.parametrize("text", [LEGS, ONE_LEG, IN_A_BOX, SOME, TWICE, W_LEGS, W_IN_A_BOX])
+@pytest.mark.parametrize(
+    "text",
+    [
+        *(LEGS, ONE_LEG, IN_A_BOX, SOME, TWICE, W_LEGS, W_IN_A_BOX),
+        *(X_LEGS, X_IN_A_BOX, X_SOME, X_TWICE, X_INTO),
+    ],
+)
 def test_a_fused_diagram_is_the_same(text: str) -> None:
     a = parse_dsl(text)
     assert a.family is not None
-    b = fuse(a, [(0, 1)])
+    joint = [(0, 0 if text == X_INTO else 1)]
+    b = fuse(a, joint)
     assert b.family is not None
     assert len(b.family.nodes) == 1
     counts = (0, 1) if text == W_IN_A_BOX else (1, 2, 3)
     assert _same_at(a, b, *counts)
-    proof = kernel.fused(kernel.refl(b), a, b, [[(0, 1)]], [])
+    proof = kernel.fused(kernel.refl(b), a, b, [joint], [])
     assert proof.lhs is a
     exported = export_general(proof)
     assert "GFam.Merge" in exported
+    assert ("GFam.Halves.ofX" in exported) == (
+        text in (X_LEGS, X_IN_A_BOX, X_SOME, X_TWICE, X_INTO)
+    )
     guest = a.family.nodes[1][1].phase
     assert ("GFam.Slide" in exported) == (guest is not None)
 
@@ -110,6 +132,11 @@ def test_a_fused_diagram_is_the_same(text: str) -> None:
         (LEGS.replace("v = Z(1 -> 1)", "v = Z(1 -> 1) phase{k: k/d}"), 1),
         (SOME, 0),
         (SOME.replace("w = Z(1 -> 1)", "w = Z(1 -> 1) phase{k: k/d}"), 1),
+        (X_LEGS, 0),
+        (X_LEGS.replace("v = X(1 -> 1)", "v = X(1 -> 1) phase{k: k/d}"), 1),
+        (X_LEGS.replace("v = X(1 -> 1)", "v = Z(1 -> 1)"), 1),
+        (X_LEGS.replace("-> v.in0", "-> v.out0").replace("outputs v.out0", "inputs v.in0"), 1),
+        (X_INTO.replace("link v.out0", "link v.in1").replace("inputs v.in1", "outputs v.out0"), 0),
     ],
 )
 def test_no_fusion(text: str, far: int) -> None:
@@ -123,6 +150,17 @@ def test_no_fusion_into_a_spider_without_legs() -> None:
     )
     with pytest.raises(MoveError, match="without legs"):
         fuse(pair, [(0, 1)])
+
+
+@pytest.mark.parametrize("text", [LEGS, X_LEGS])
+def test_a_fusion_keeps_the_scalar(text: str) -> None:
+    a = parse_dsl(text)
+    b = fuse(a, [(0, 1)])
+    other = parse_dsl(text + "\nscalar 2")
+    with pytest.raises(kernel.KernelError):
+        kernel.fused(kernel.refl(b), other, b, [[(0, 1)]], [])
+    with pytest.raises(kernel.KernelError):
+        kernel.fused(kernel.refl(b), a, fuse(other, [(0, 1)]), [[(0, 1)]], [])
 
 
 def test_the_kernel_makes_the_fused_sides_itself() -> None:
