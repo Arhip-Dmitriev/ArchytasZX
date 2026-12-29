@@ -200,7 +200,7 @@ def linear(copy: Form, outside: Form, w: int, opened: int) -> Linear:
     if copy.pairs or outside.pairs:
         raise Outside("the nodes leave a phase that reads the labels")
     first = echelon(copy.rows, [*range(w, 2 * w), *range(w)])
-    if [c for c, r, _u in first if r[c] == 1] != [*range(w, 2 * w)]:
+    if [(c, r[c]) for c, r, _u in first] != [(c, 1) for c in range(w, 2 * w)]:
         raise Outside("the labels after a copy are no integer map of those before it")
     last = echelon(outside.rows, [*range(w), *range(2 * w, 2 * w + opened), *range(w, 2 * w)])
     if [c for c, r, _u in last[:w] if r[c] == 1] != [*range(w)]:

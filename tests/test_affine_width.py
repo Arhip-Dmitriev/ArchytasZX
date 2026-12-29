@@ -176,6 +176,13 @@ wire x.out0 -- z.in0, x.out1 -- z.in1
 chain A: z.out0 -> x.in0
 inputs x.in0
 outputs z.out0"""
+HALVED = """dim d
+count n
+repeat n as A: z = Z(1 -> 3, d), x = X(2 -> 0, d)
+wire z.out1 -- x.in0, z.out2 -- x.in1
+chain A: z.out0 -> z.in0
+inputs z.in0
+outputs z.out0"""
 FOUR = maps([([P], "n"), ([Q], "n"), ([P_], "n"), ([Q_], "n")], 3)
 
 
@@ -188,6 +195,7 @@ def test_a_copy_that_is_not_invertible_is_read() -> None:
 @pytest.mark.parametrize(
     ("text", "why"),
     [
+        (HALVED, "no integer map of those before"),
         (DOUBLED_BACK, "no integer map of those before"),
         (FOUR, "more than two chains follow each other"),
         (maps([([A], "n")], 2).replace("Z(1 -> 2, d)", "Z(1 -> 2, d) phase{1: s}"), "has phases"),
@@ -197,3 +205,42 @@ def test_what_is_outside_is_named(text: str, why: str) -> None:
     side = parse_dsl(text)
     with pytest.raises(bw.Outside, match=why):
         aw.affine(side, side)
+
+
+def _halved(turned: bool) -> str:
+    """Copies with ``2 a = 0``, two doublings and an addition, ``turned`` with a sign on each side
+    of the addition's first wire."""
+    kinds = ["Z(1 -> 3, d)", "Z(1 -> 2, d)", "X(2 -> 1, d)", "Z(1 -> 2, d)", "X(2 -> 1, d)"]
+    signs = [f"s{i} = F(1 -> 1, d)" for i in range(4)] if turned else []
+    nodes = [f"a{i} = {kind}" for i, kind in enumerate(kinds)]
+    nodes += ["h = X(2 -> 0, d)", "p = Z(1 -> 2, d)", "q = X(2 -> 1, d)", *signs]
+    nodes += [f"{x} = Z(1 -> 1, d)" for x in ("i", "j", "k", "l")]
+    wires = ["i.out0 -- a0.in0", "a0.out1 -- h.in0", "a0.out2 -- h.in1", "a0.out0 -- a1.in0"]
+    wires += ["a1.out0 -- a2.in0", "a1.out1 -- a2.in1", "a2.out0 -- a3.in0"]
+    wires += ["a3.out0 -- a4.in0", "a3.out1 -- a4.in1", "p.out1 -- q.in0", "j.out0 -- q.in1"]
+    if turned:
+        wires += ["a4.out0 -- s0.in0", "s0.out0 -- s1.in0", "s1.out0 -- p.in0"]
+        wires += ["p.out0 -- s2.in0", "s2.out0 -- s3.in0", "s3.out0 -- k.in0"]
+    else:
+        wires += ["a4.out0 -- p.in0", "p.out0 -- k.in0"]
+    wires += ["q.out0 -- l.in0", "g.out0 -- i.in0", "m.out0 -- j.in0", "k.out0 -- u.in0"]
+    return "\n".join(
+        [
+            "dim d",
+            "count n",
+            "repeat n as A: " + ", ".join(nodes),
+            *(f"{x} = Z(1 -> 1, d)" for x in ("g", "m", "u", "v")),
+            "wire " + ", ".join([*wires, "l.out0 -- v.in0"]),
+            "chain A: k.out0 -> i.in0, l.out0 -> j.in0",
+            "inputs g.in0, m.in0",
+            "outputs u.out0, v.out0",
+        ]
+    )
+
+
+def test_decide_leaves_a_copy_that_also_restricts_its_labels() -> None:
+    left, right = parse_dsl(_halved(False)), parse_dsl(_halved(True))
+    assert decide_equal(left, right).verdict is not EqualityVerdict.UNEQUAL
+    with pytest.raises(bw.Outside, match="no integer map of those before"):
+        aw.affine(left, right)
+    assert _decide_affine(left, right) is None
