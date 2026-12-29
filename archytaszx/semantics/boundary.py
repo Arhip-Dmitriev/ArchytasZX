@@ -207,6 +207,25 @@ def counts_at(left: Diagram, right: Diagram, values: Mapping[str, object]) -> st
     return None
 
 
+def differ_at(left: Diagram, right: Diagram, point: Mapping[str, object]) -> bool:
+    """Whether the boundary counts, or the dimensions of two boundaries outside every box, are
+    different numbers at ``point``."""
+    arity = boundary_arity(left), boundary_arity(right)
+    if arity[0] is None or arity[1] is None:
+        return False
+    pairs = list(zip(arity[0], arity[1], strict=True))
+    if not (_in_box_scope(left) or _in_box_scope(right)):
+        dims = [_boundary_dims(d, (*d.boundary_outputs, *d.boundary_inputs)) for d in (left, right)]
+        if dims[0] is not None and dims[1] is not None and len(dims[0]) == len(dims[1]):
+            pairs += [(a.to_sympy(), b.to_sympy()) for a, b in zip(dims[0], dims[1], strict=True)]
+    for a, b in pairs:
+        gap = sp.sympify(a - b)
+        gap = sp.expand(gap.subs({s: point[s.name] for s in gap.free_symbols if s.name in point}))
+        if gap.is_number and gap != 0:
+            return True
+    return False
+
+
 SIZES_TRIED = 8
 """How many values of the index :func:`first_difference` tries."""
 

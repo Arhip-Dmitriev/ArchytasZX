@@ -424,7 +424,7 @@ def _integral_literals(clause: Clause) -> None:
             raise DecideGrammarError(f"clause {raw!r}: negative literal {value}")
 
 
-def validate(restriction: Restriction, left: Diagram, right: Diagram) -> Restriction:
+def planned(restriction: Restriction, left: Diagram, right: Diagram) -> Restriction:
     """``restriction`` with every clause's kind resolved against both diagrams, clauses equal to
     no constraint (``n >= 0``, ``d >= 1``) dropped and a fresh symbol chosen for each ``n >= c``;
     clauses of the new forms and on phase or exponent symbols intersected per symbol and
@@ -537,7 +537,12 @@ def validate(restriction: Restriction, left: Diagram, right: Diagram) -> Restric
             out.append(Clause(clause.symbol, kind, GE, 1, clause.c, fresh))
             continue
         out.append(Clause(clause.symbol, kind, EQ, c=clause.c))
-    result = Restriction(tuple(out))
+    return Restriction(tuple(out))
+
+
+def validate(restriction: Restriction, left: Diagram, right: Diagram) -> Restriction:
+    """:func:`planned`, once no side binds a clause's symbol to a value the clause excludes."""
+    result = planned(restriction, left, right)
     _check_bindings(left, result, "left")
     _check_bindings(right, result, "right")
     return result
@@ -1310,20 +1315,34 @@ def subst_one(diagram: Diagram, restriction: Restriction) -> Diagram:
     return out
 
 
+def excluded(diagram: Diagram, clause: Clause) -> bool:
+    """Whether ``diagram`` binds the symbol of a planned ``clause`` to a value outside it, or to one
+    of several values it lists."""
+    if clause.symbol not in diagram.parameters:
+        return False
+    if clause.form not in _OLD_FORMS and clause.domain is None:
+        return False
+    bound = diagram.parameters[clause.symbol]
+    if clause.form == FINITE and clause.values != (Fraction(bound),):
+        return True
+    return not clause.contains(bound)
+
+
 def _check_bindings(diagram: Diagram, restriction: Restriction, side: str) -> None:
+    """DecideGrammarError for the first clause ``diagram`` has an :func:`excluded` value for."""
     for clause in restriction.clauses:
-        if clause.form != EQ or clause.symbol not in diagram.parameters:
-            continue
-        bound = diagram.parameters[clause.symbol]
-        if bound != clause.c:
+        if excluded(diagram, clause):
+            same = (c.text() for c in restriction.clauses if c.symbol == clause.symbol)
+            text = clause.text() or next(filter(None, same), "")
+            bound = diagram.parameters[clause.symbol]
             raise DecideGrammarError(
-                f"clause {clause.text()!r}: the {side} side binds {clause.symbol} = {bound}"
+                f"clause {text!r}: the {side} side binds {clause.symbol} = {bound}"
             )
 
 
 def subst_pair(left: Diagram, right: Diagram, restriction: Restriction) -> tuple[Diagram, Diagram]:
     """Both sides with every clause substituted; DecideGrammarError when a side binds a clause's
-    symbol to another value."""
+    symbol to a value outside it."""
     _check_bindings(left, restriction, "left")
     _check_bindings(right, restriction, "right")
     return subst_one(left, restriction), subst_one(right, restriction)

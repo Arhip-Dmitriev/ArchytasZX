@@ -33,12 +33,15 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.restrict import (
+    EQ,
     FINITE,
     SIDE,
     Clause,
     Restriction,
     _all_symbols,
+    excluded,
     parse_restriction,
+    planned,
     subst_one,
     subst_pair,
     validate,
@@ -103,16 +106,32 @@ def _values(diagram: Diagram) -> dict[str, int]:
     return {s: int(v) for s, v in sorted(diagram.parameters.items()) if s in free}
 
 
+def _left_free(
+    side: Diagram, pair: tuple[Diagram, Diagram], clauses: Collection[Clause]
+) -> set[str]:
+    """The free symbols of ``side`` with every count and dimension that ``clauses`` fix put in."""
+    if clauses:
+        fixed = tuple(
+            c for c in validate(Restriction(tuple(clauses)), *pair).clauses if c.form == EQ
+        )
+        if fixed:
+            side = subst_one(side, Restriction(fixed))
+    return set(_all_symbols(side))
+
+
 def written(
-    left: Diagram, right: Diagram, given: Collection[str] = (), clauses: Collection[str] = ()
+    left: Diagram, right: Diagram, given: Collection[str] = (), clauses: Collection[Clause] = ()
 ) -> Written:
     """The written values of ``left`` and ``right`` without those of the symbols ``given``, and
-    without the shared ones of the symbols in ``clauses``."""
+    without the shared ones of the symbols in ``clauses``; a symbol is loose when a side leaves it
+    free under the clauses."""
     a, b = _values(left), _values(right)
     a, b = ({s: v for s, v in side.items() if s not in given} for side in (a, b))
     differing = {s: (a[s], b[s]) for s in a if s in b and a[s] != b[s]}
-    shared = {s: v for s, v in sorted({**a, **b}.items()) if s not in {*differing, *clauses}}
-    free_l, free_r = _all_symbols(left), _all_symbols(right)
+    shared = {s: v for s, v in sorted({**a, **b}.items()) if s not in differing}
+    shared = {s: v for s, v in shared.items() if s not in {c.symbol for c in clauses}}
+    pair = (left, right)
+    free_l, free_r = (_left_free(side, pair, clauses if shared else ()) for side in pair)
     loose = frozenset(
         s for s in shared if (s not in a and s in free_l) or (s not in b and s in free_r)
     )
@@ -122,6 +141,26 @@ def written(
 def _at(diagram: Diagram, values: Mapping[str, int]) -> Diagram:
     clauses = parse_restriction({s: f"= {v}" for s, v in values.items()})
     return subst_one(diagram, validate(clauses, diagram, diagram))
+
+
+def kept_apart(
+    left: Diagram, right: Diagram, restriction: Restriction | None
+) -> tuple[Diagram, Diagram]:
+    """The sides with each written value that a clause excludes put in, where the other side leaves
+    its symbol free; a value against ``= v`` stays."""
+    if restriction is None or not (left.parameters or right.parameters):
+        return left, right
+    sides = [left, right]
+    for clause in planned(restriction, left, right).clauses:
+        name = clause.symbol
+        for k in (0, 1):
+            other = sides[1 - k]
+            if clause.form == EQ or not excluded(sides[k], clause):
+                continue
+            if name in other.parameters or name not in _all_symbols(other):
+                continue
+            sides[k] = _at(sides[k], {name: sides[k].parameters[name]})
+    return sides[0], sides[1]
 
 
 def at_differing(left: Diagram, right: Diagram, sizes: Written) -> tuple[Diagram, Diagram]:
@@ -289,7 +328,7 @@ def answer(
     the last one; None when ``general`` answers for them. Without ``counts_open`` every run is
     at all of them."""
     clauses = restriction.clauses if restriction is not None else ()
-    sizes = written(left, right, given, {c.symbol for c in clauses})
+    sizes = written(left, right, given, clauses)
     equal, point = general
     if not sizes.differing and (
         equal is True or not sizes.fixed or (equal is False and sizes.holds_at(point or {}))

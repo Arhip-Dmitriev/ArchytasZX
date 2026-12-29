@@ -809,7 +809,7 @@ def _pin(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
         return int(r) if r.q == 1 else r
 
     for m in sorted(free_mult_symbols(diagram)):
-        if m in point:
+        if m in point and m in free_mult_symbols(diagram):
             diagram = instantiate_symbol(diagram, m, int(value(point[m])))
     rest = {k: value(v) for k, v in point.items() if k in _carried_names(diagram)}
     if rest:

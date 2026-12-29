@@ -119,6 +119,7 @@ from archytaszx.semantics.as_written import (
     bound,
     decision_claim,
     heavy,
+    kept_apart,
     proof_claim,
     searchable,
     written,
@@ -151,6 +152,7 @@ from archytaszx.semantics.decide import (
     EqualityVerdict,
     _family,
     decide_general,
+    interface_point,
     numbers_put_in,
     refuted_pair,
     sample_grid,
@@ -1129,7 +1131,7 @@ def _as_written(
     does not settle these."""
     left, right = pair
     clauses = restriction.clauses if restriction is not None else ()
-    sizes = written(left, right, set(given), {c.symbol for c in clauses})
+    sizes = written(left, right, set(given), clauses)
     kept = Restriction(tuple(c for c in clauses if c.symbol not in sizes.differing))
     state = {name: getattr(session, name) for name in _PROOF_STATE}
 
@@ -1220,7 +1222,7 @@ def _check_line(checks: Sequence[ValueCheck]) -> str:
 
 def _cmd_decide(session: Session, args: str) -> Outcome:
     text, restriction, family_first = _split_for(args)
-    pair = _pair_args(session, text)
+    pair = kept_apart(*_pair_args(session, text), restriction)
     general = _decide(session, *pair, restriction, family_first)
     return _as_written(session, pair, restriction, general, partial(_decide_at, session, "decide"))
 
@@ -1382,6 +1384,8 @@ def _decide(
     point = decision.counterexample
     if restricted and decision.counterexample_original is not None:
         point = decision.counterexample_original
+    if restricted and not point:
+        point = interface_point(left, right, decision)
     if restricted and not point and decision.restriction is not None:
         from archytaszx.semantics.restrict import to_original
 
@@ -1612,7 +1616,7 @@ def _cmd_prove(session: Session, args: str) -> Outcome:
         if algebraic:
             args = more[1] if len(more) > 1 else ""
     args, restriction, family_first = _split_for(args)
-    pair = _pair_args(session, args)
+    pair = kept_apart(*_pair_args(session, args), restriction)
     general = _prove(session, exhaustive, algebraic, *pair, restriction, None, family_first)
 
     def again(a: Diagram, b: Diagram, at: Restriction | None, said: _Said) -> Outcome:
@@ -1771,7 +1775,7 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
     args, restriction, family_first = _split_for(args)
     head, target = _split_against(args)
     index, supplied = _options(head, allow_on=True)
-    pair = _pair(session, target)
+    pair = kept_apart(*_pair(session, target), restriction)
     general = _induct(session, *pair, target, index, supplied, restriction, family_first)
     at = partial(_decide_at, session, "induct")
     return _as_written(session, pair, restriction, general, at, supplied)

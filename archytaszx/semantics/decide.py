@@ -104,7 +104,12 @@ from archytaszx.rewrite.normal_form import (
     views_isomorphic,
 )
 from archytaszx.rewrite.rule import DimensionConstraint, RewriteError, Rule, assumed
-from archytaszx.semantics.boundary import DOMAIN_ERRORS, never_agree, symbolic_mismatch
+from archytaszx.semantics.boundary import (
+    DOMAIN_ERRORS,
+    differ_at,
+    never_agree,
+    symbolic_mismatch,
+)
 from archytaszx.semantics.certificate import Certificate, CertificateError, certify, replay
 from archytaszx.semantics.check import (
     DEFAULT_TOLERANCE,
@@ -972,6 +977,25 @@ def interface_reason(left: Diagram, right: Diagram) -> str | None:
         if value.family is not None:
             return None
     return _never_agree(_family(left), _family(right))
+
+
+def interface_point(
+    left: Diagram, right: Diagram, decision: Decision
+) -> Mapping[str, CheckAssignmentValue] | None:
+    """The first sample inside the clauses of an interface ``decision`` at which the boundaries of
+    ``left`` and ``right`` differ, in the original symbols; samples at the written values first."""
+    from archytaszx.semantics.restrict import in_domain, to_original
+
+    rr, pair = decision.restriction, decision.restricted_pair
+    if rr is None or pair is None or decision.method is not DecisionMethod.INTERFACE:
+        return None
+    grid = [to_original(rr, s) for s in sample_grid(_family(pair[0]), _family(pair[1]))]
+    written = {**right.parameters, **left.parameters}
+    at_written = [{s: written.get(s, v) for s, v in point.items()} for point in grid]
+    for point in (*at_written, *grid):
+        if in_domain(rr, point) and differ_at(left, right, point):
+            return point
+    return None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -1957,6 +1981,8 @@ def decide_equal(
     from archytaszx.semantics import as_written
     from archytaszx.semantics.restrict import parse_restriction
 
+    clauses = None if restrict is None else parse_restriction(restrict)
+    left, right = as_written.kept_apart(left, right, clauses)
     general = decide_general(left, right, restrict=restrict, **options)
     options.pop("family_first", None)
     if options.get("samples"):
@@ -1964,7 +1990,7 @@ def decide_equal(
     return as_written.decided(
         left,
         right,
-        None if restrict is None else parse_restriction(restrict),
+        clauses,
         general,
         lambda a, b, at: decide_general(a, b, restrict=at, family_first=False, **options),
     )

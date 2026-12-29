@@ -17,6 +17,7 @@ those sizes, and the general form has its own line."""
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -475,4 +476,139 @@ def test_a_clause_holds_where_the_boundaries_are_compared_at_the_written_size(
     session = Session()
     assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
     said = format_outcome(run(session, f"decide against @r{clause}"), NotationMode.DIRAC)
+    assert re.match(rf"decide: {head}\b", said), said
+
+
+COPIES = "a = Z(1 -> 1, literal 2); repeat {}: a; inputs a.in0; outputs a.out0"
+STATES = "a = Z(0 -> 1, {}); outputs a.out0"
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("command", ["decide", "prove", "induct"])
+@pytest.mark.parametrize(
+    ("clause", "head"),
+    [
+        ("n = 3", "error"),
+        ("n = 2*k + 1", "unequal"),
+        ("n != 2", "unequal"),
+        ("n < 2", "unequal"),
+        ("n > 2", "unequal"),
+        ("n <= 1", "unequal"),
+        ("n >= 3", "unequal"),
+        ("3 <= n <= 5", "unequal"),
+        ("n >= 1, n <= 3, n != 2", "unequal"),
+        ("n >= 1, n != 2", "unequal"),
+        ("n < 3", "unequal"),
+        ("1 <= n <= 4", "unequal"),
+        ("n = 2", "equal"),
+        ("n != 3", "equal"),
+        ("n > 1", "equal"),
+        ("n >= 2", "equal"),
+        ("n = 2*k", "equal"),
+        ("n >= 1, n < 3, n != 1", "equal"),
+    ],
+)
+def test_a_written_count_is_read_as_a_count_only_inside_the_clause(
+    clause: str, head: str, command: str, swap: bool
+) -> None:
+    sides = ["count n; " + COPIES.format("n"), COPIES.format("2")]
+    _check_clause(sides, clause, head, command, swap)
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize(
+    ("clause", "head"),
+    [
+        ("d = 2", "error"),
+        ("d != 3", "unequal"),
+        ("d > 3", "unequal"),
+        ("d < 3", "unequal"),
+        ("d >= 3", "equal"),
+    ],
+)
+def test_a_written_dimension_is_read_as_a_dimension_only_inside_the_clause(
+    clause: str, head: str, swap: bool
+) -> None:
+    sides = ["dim d; " + STATES.format("d"), STATES.format("3")]
+    _check_clause(sides, clause, head, "decide", swap)
+
+
+_CLAIMS = {"decide": ("equal", "unequal"), "prove": ("proved", "refuted"), "induct": None}
+
+
+def _check_clause(sides: list[str], clause: str, head: str, command: str, swap: bool) -> None:
+    """The answer of ``command`` under ``clause`` and, for a refutation, the export's numbers."""
+    left, right = reversed(sides) if swap else sides
+    session = Session()
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
+    outcome = run(session, f"{command} against @r for {clause}")
+    said = format_outcome(outcome, NotationMode.DIRAC)
+    if head == "error":
+        assert not outcome.ok and "side binds" in said, said
+        return
+    claims = _CLAIMS[command]
+    if claims is None:
+        assert outcome.ok is (head == "equal") or head == "equal", said
+        return
+    assert said.startswith(f"{command}: {claims[0 if head == 'equal' else 1]}"), said
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize(
+    ("count", "clause", "point", "size"),
+    [
+        ("n", "n > 2", "n = 3", 3),
+        ("n", "n >= 5", "n = 5", 5),
+        ("n", "n = 2*k + 1", "n = 1", 1),
+        ("n", "n != 2", "n = 0", 0),
+        ("k", "k > 2", "k = 3, n = 2", 3),
+    ],
+)
+def test_the_export_of_a_written_count_is_about_the_written_pair(
+    count: str, clause: str, point: str, size: int, swap: bool, tmp_path: Path
+) -> None:
+    sides = [f"count {count}; " + COPIES.format(count), COPIES.format("2")]
+    left, right = reversed(sides) if swap else sides
+    session = Session()
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
+    run(session, f"decide against @r for {clause}")
+    said = format_outcome(run(session, "certificate verify"), NotationMode.DIRAC)
+    assert f"verified: the diagrams differ at {point};" in said, said
+    assert run(session, f"certificate lean {tmp_path / 'x.lean'}").ok
+    text = (tmp_path / "x.lean").read_text()
+    written = [len(re.findall(r"⟨\d+, .Z", d)) for d in re.findall(r"nodes := (.*)", text)]
+    assert written == ([2, size] if swap else [size, 2]) and "theorem main_diagrams" in text
+
+
+def test_sides_with_one_written_count_outside_the_clause_are_refused() -> None:
+    session = Session()
+    text = COPIES.format("2")
+    assert run(session, f"define @r = {text}").ok and run(session, f"load {text}").ok
+    said = format_outcome(run(session, "decide against @r for n > 2"), NotationMode.DIRAC)
+    assert "the left side binds n = 2" in said
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize(
+    ("count", "size", "clause", "head"),
+    [
+        ("n*m", "0", "m = 0", "equal"),
+        ("n*m", "0", "m < 1", "equal"),
+        ("n*m", "0", "n = 0", "equal"),
+        ("n*m", "0", "m >= 1", "unequal"),
+        ("n*m + 2", "2", "m = 0", "equal"),
+        ("n*m + 2", "3", "m = 0", "unequal"),
+        ("n*m*k", "0", "m = 0, k >= 1", "equal"),
+    ],
+)
+def test_a_count_a_clause_removes_does_not_stand_against_a_written_one(
+    count: str, size: str, clause: str, head: str, swap: bool
+) -> None:
+    sides = ["count n, m, k; " + COPIES.format(count), COPIES.format(size)]
+    if "k" not in count:
+        sides[0] = sides[0].replace(", k;", ";")
+    left, right = reversed(sides) if swap else sides
+    session = Session()
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
+    said = format_outcome(run(session, f"decide against @r for {clause}"), NotationMode.DIRAC)
     assert re.match(rf"decide: {head}\b", said), said

@@ -1975,6 +1975,8 @@ def prove(
     from archytaszx.semantics import as_written
     from archytaszx.semantics.restrict import parse_restriction
 
+    clauses = None if restrict is None else parse_restriction(restrict)
+    start, goal = as_written.kept_apart(start, goal, clauses)
     general = prove_general(start, goal, restrict=restrict, **options)
     options.pop("family_first", None)
     if options.get("samples"):
@@ -1989,7 +1991,6 @@ def prove(
             return search_at()
         return _settled(search_at, a, b, at, options.get("refute", True))
 
-    clauses = None if restrict is None else parse_restriction(restrict)
     return as_written.proved(start, goal, clauses, general, again)
 
 
@@ -2006,10 +2007,11 @@ def prove_exhaustive(
     from archytaszx.semantics import as_written
     from archytaszx.semantics.restrict import parse_restriction
 
+    clauses = None if restrict is None else parse_restriction(restrict)
+    start, goal = as_written.kept_apart(start, goal, clauses)
     general = prove_exhaustive_general(start, goal, restrict=restrict, **options)
     if options.get("channels", False):
         return general
-    clauses = None if restrict is None else parse_restriction(restrict)
     return as_written.proved(
         start,
         goal,
