@@ -150,8 +150,8 @@ theorem ev_slide {A C : GFam} {i : ℕ} {m a b t : Lab → Lab} (s : Slide A C i
 
 /-! ## Many spiders at one -/
 
-/-- The nodes of `H` are phaseless Z spiders or W nodes; the port `b n` of `n`, the only input of a
-W node, is linked to the port `a n` of the spider `m n` of the same sort. -/
+/-- The nodes of `H` are Z or X spiders or W nodes; the port `b n` of `n`, the only input of a W
+node, is linked to the port `a n` of the spider `m n` of the same sort. -/
 structure Guests (U : GFam) (H : Lab → Prop) (m a b : Lab → Lab) : Prop where
   hub : ∀ n, H n → ¬H (m n) ∧ U.S (a n) ∧ U.S (b n) ∧ U.K (a n, b n) ∧ U.own (a n) = m n ∧
     U.own (b n) = n
@@ -242,8 +242,8 @@ theorem Guests.others (u : Guests U H m a b) {g : Lab} (hg : H g) :
     · rw [fuse_own _ fun _ _ e => ne (by rw [← h6, e]), h6]
   · rintro n ⟨hn, ne⟩
     obtain ⟨d, k, e⟩ := u.kind n hn
-    refine ⟨d, k.imp id fun ⟨k1, k2, k3, k4, k5, k6, only⟩ =>
-      ⟨k1, k2, k3, k4, k5, k6, fun p hp o => ?_⟩, e⟩
+    refine ⟨d, k.imp id (Or.imp (fun ⟨k1, k2, k3, k4, k5, k6, only⟩ =>
+      ⟨k1, k2, k3, k4, k5, k6, fun p hp o => ?_⟩) id), e⟩
     by_cases h : U.own p = g
     · rw [fuse_own_hub (u.one hg) rfl h] at o
       exact absurd (o ▸ hn) (u.hub g hg).1

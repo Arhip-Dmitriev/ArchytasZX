@@ -394,16 +394,48 @@ namespace GFam
 variable {A A' : GFam}
 
 /-- The kinds of a spider `h` of `A` and of its two halves in `A'`, `h` with the port `a` and `c`
-with the port `b`: Z spiders, the half `c` phaseless, or W nodes, `b` the only input of `c`. -/
+with the port `b`: Z spiders, the half `c` phaseless, or W nodes, `b` the only input of `c`, or X
+spiders, one of `a` and `b` an output and the other an input. -/
 def Halves (A A' : GFam) (h c a b : Lab) (d : ℕ) : Prop :=
   (∃ f, A.kind h = .Z d f ∧ A'.kind h = .Z d f ∧ A'.kind c = .Z d (fun _ => 1)) ∨
     (0 < d ∧ A.kind h = .C (gW d) ∧ A'.kind h = .C (gW d) ∧ A'.kind c = .C (gW d) ∧
       A'.out a = true ∧ A'.out b = false ∧
-      ∀ p, A'.S p → A'.own p = c → A'.out p = false → p = b)
+      ∀ p, A'.S p → A'.own p = c → A'.out p = false → p = b) ∨
+    ∃ f e, A.kind h = .X d (fun k => f k * e k) ∧ A'.kind h = .X d f ∧ A'.kind c = .X d e ∧
+      A'.out b = !A'.out a
 
 theorem Halves.legs {A A' : GFam} {h c a b : Lab} {d : ℕ} (k : Halves A A' h c a b d) :
     (A'.kind h).legs = [] ∧ (A'.kind c).legs = [] := by
-  rcases k with ⟨_, _, e1, e2⟩ | ⟨_, _, e1, e2, _⟩ <;> exact ⟨by rw [e1]; rfl, by rw [e2]; rfl⟩
+  rcases k with ⟨_, _, e1, e2⟩ | ⟨_, _, e1, e2, _⟩ | ⟨_, _, _, e1, e2, _⟩ <;>
+    exact ⟨by rw [e1]; rfl, by rw [e2]; rfl⟩
+
+/-- An X spider and a phaseless one, joined from an output to an input, as halves of the first. -/
+theorem Halves.ofX {A : GFam} {h c a b : Lab} {d : ℕ} {f : ℕ → ℂ} (k1 : A.kind h = .X d f)
+    (k2 : A.kind c = .X d fun _ => ex 0) (o : A.out b = !A.out a) : Halves A A h c a b d := by
+  refine Or.inr (Or.inr ⟨f, fun _ => ex 0, ?_, k1, k2, o⟩)
+  rw [k1]
+  exact congrArg (NK.X d) (funext fun k => by rw [ex_zero, mul_one])
+
+/-- Two X spiders summed over one value, an output of the first and an input of the second, with
+`P` and `Q` the factors of their other legs. -/
+theorem gX_fuse (d : ℕ) (f e P Q : ℕ → ℂ) :
+    ∑ k ∈ range d, f k * e k * (P k * Q k) =
+      ∑ x ∈ range d, (∑ k ∈ range d, f k * (fou d x k * P k)) *
+        ∑ k ∈ range d, e k * ((starRingEnd ℂ) (fou d x k) * Q k) := by
+  rcases Nat.eq_zero_or_pos d with rfl | hd
+  · simp
+  simp only [Finset.sum_mul_sum]
+  rw [Finset.sum_comm]
+  refine Finset.sum_congr rfl fun k hk => ?_
+  rw [Finset.sum_comm]
+  have one : ∀ j ∈ range d, ∑ x ∈ range d, f k * (fou d x k * P k) *
+      (e j * ((starRingEnd ℂ) (fou d x j) * Q j)) =
+      (if k = j then 1 else 0) * (f k * e j * (P k * Q j)) := by
+    intro j hj
+    rw [← fou_unitary d hd k j (Finset.mem_range.1 hk) (Finset.mem_range.1 hj), Finset.sum_mul]
+    exact Finset.sum_congr rfl fun x _ => by ring
+  rw [Finset.sum_congr rfl one]
+  simp [Finset.sum_ite_eq, Finset.mem_range.1 hk]
 
 /-- The entry of a W node whose output `x` meets the input of another one. -/
 theorem gW_fuse {d s t i c e : ℕ} (hd : 0 < d) (h1 : c = 0 → s = 0) (h2 : e = 0 → t = 0) :
@@ -601,8 +633,8 @@ theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a 
     change (A.kind h).val (A.side h true) (A.side h false) ν = ∑ x ∈ range (A'.dim (a h)),
       (A'.kind h).val (A'.side h true) (A'.side h false) (put ν (a h) x (b h) x) *
       (A'.kind (c h)).val (A'.side (c h) true) (A'.side (c h) false) (put ν (a h) x (b h) x)
-    rcases k with ⟨f, k1, k2, k3⟩ | ⟨hd, k1, k2, k3, oa, ob, only⟩
-    swap
+    rcases k with ⟨f, k1, k2, k3⟩ | ⟨hd, k1, k2, k3, oa, ob, only⟩ | ⟨f, e, k1, k2, k3, oab⟩
+    rotate_left
     · rw [k1, k2, k3, d1]
       have nab := u.apart h hh h hh
       obtain ⟨_, _, _, _, _, wa, wb⟩ := u.hub h hh
@@ -682,6 +714,114 @@ theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a 
           if ν p = 0 then 0 else 1 := fun p hp => by rw [e2 p hp]
       rw [finsum_mem_congr rfl e1, finsum_mem_congr rfl e2, finsum_mem_congr rfl e3,
         finsum_mem_congr rfl e4, finsum_mem_congr rfl e5]
+    · rw [k1, k2, k3, d1]
+      have nab := u.apart h hh h hh
+      obtain ⟨_, _, _, _, _, wa, wb⟩ := u.hub h hh
+      let P : Bool → Set Lab := fun o => {p | A.S p ∧ A.own p = h ∧ A'.own p = h ∧ A.out p = o}
+      let Q : Bool → Set Lab := fun o => {p | A.S p ∧ A.own p = h ∧ A'.own p = c h ∧ A.out p = o}
+      have fP : ∀ o, (P o).Finite := fun o => A.finS.subset fun _ hp => hp.1
+      have fQ : ∀ o, (Q o).Finite := fun o => A.finS.subset fun _ hp => hp.1
+      have dis : ∀ o, Disjoint (P o) (Q o) := fun o => Set.disjoint_left.2 fun p hp hq =>
+        cH _ _ hh hh (hq.2.2.1.symm.trans hp.2.2.1)
+      have naP : ∀ o, a h ∉ P o := fun o hp => u.a_new h hh hp.1
+      have nbQ : ∀ o, b h ∉ Q o := fun o hp => u.b_new h hh hp.1
+      have s1 : ∀ o, A.side h o = P o ∪ Q o := by
+        intro o
+        ext p
+        constructor
+        · rintro ⟨q1, q2, q3⟩
+          rcases u.own p q1 with e | ⟨_, e⟩
+          · exact Or.inl ⟨q1, q2, e.trans q2, q3⟩
+          · exact Or.inr ⟨q1, q2, by rw [e, q2], q3⟩
+        · rintro (q | q)
+          · exact ⟨q.1, q.2.1, q.2.2.2⟩
+          · exact ⟨q.1, q.2.1, q.2.2.2⟩
+      have s2 : ∀ o, A'.side h o = if A'.out (a h) = o then insert (a h) (P o) else P o := by
+        intro o
+        ext p
+        have w : p ∈ A'.side h o ↔ p ∈ P o ∨ p = a h ∧ A'.out (a h) = o := by
+          constructor
+          · intro hp
+            rcases (old h hh p).1 ⟨_, hp⟩ with q | q
+            · exact Or.inl ⟨q.1, q.2.1, q.2.2, (u.out p q.1).symm.trans hp.2.2⟩
+            · exact Or.inr ⟨q, q ▸ hp.2.2⟩
+          · rintro (q | ⟨rfl, q⟩)
+            · exact ⟨(u.port p).2 (Or.inl q.1), q.2.2.1, (u.out p q.1).trans q.2.2.2⟩
+            · exact ⟨(u.port _).2 (Or.inr ⟨h, hh, Or.inl rfl⟩), wa, q⟩
+        rw [w]
+        split_ifs with z
+        · simp only [z, and_true, Set.mem_insert_iff, or_comm]
+        · simp only [z, and_false, or_false]
+      have s3 : ∀ o, A'.side (c h) o = if A'.out (b h) = o then insert (b h) (Q o) else Q o := by
+        intro o
+        ext p
+        have w : p ∈ A'.side (c h) o ↔ p ∈ Q o ∨ p = b h ∧ A'.out (b h) = o := by
+          constructor
+          · intro hp
+            rcases (new h hh p).1 ⟨_, hp⟩ with q | q
+            · exact Or.inl ⟨q.1, q.2.1, q.2.2, (u.out p q.1).symm.trans hp.2.2⟩
+            · exact Or.inr ⟨q, q ▸ hp.2.2⟩
+          · rintro (q | ⟨rfl, q⟩)
+            · exact ⟨(u.port p).2 (Or.inl q.1), q.2.2.1, (u.out p q.1).trans q.2.2.2⟩
+            · exact ⟨(u.port _).2 (Or.inr ⟨h, hh, Or.inr rfl⟩), wb, q⟩
+        rw [w]
+        split_ifs with z
+        · simp only [z, and_true, Set.mem_insert_iff, or_comm]
+        · simp only [z, and_false, or_false]
+      have at' : ∀ x p, A.S p → put ν (a h) x (b h) x p = ν p := fun x p hp =>
+        put_of (fun q => u.a_new h hh (q ▸ hp)) fun q => u.b_new h hh (q ▸ hp)
+      have eP : ∀ x o k, ∏ᶠ p ∈ P o, fou d (put ν (a h) x (b h) x p) k =
+          ∏ᶠ p ∈ P o, fou d (ν p) k :=
+        fun x o k => finprod_mem_congr rfl fun p hp => by rw [at' x p hp.1]
+      have eQ : ∀ x o k, ∏ᶠ p ∈ Q o, fou d (put ν (a h) x (b h) x p) k =
+          ∏ᶠ p ∈ Q o, fou d (ν p) k :=
+        fun x o k => finprod_mem_congr rfl fun p hp => by rw [at' x p hp.1]
+      have cP : ∀ x o k, ∏ᶠ p ∈ P o, (starRingEnd ℂ) (fou d (put ν (a h) x (b h) x p) k) =
+          ∏ᶠ p ∈ P o, (starRingEnd ℂ) (fou d (ν p) k) :=
+        fun x o k => finprod_mem_congr rfl fun p hp => by rw [at' x p hp.1]
+      have cQ : ∀ x o k, ∏ᶠ p ∈ Q o, (starRingEnd ℂ) (fou d (put ν (a h) x (b h) x p) k) =
+          ∏ᶠ p ∈ Q o, (starRingEnd ℂ) (fou d (ν p) k) :=
+        fun x o k => finprod_mem_congr rfl fun p hp => by rw [at' x p hp.1]
+      rw [s1, s1, s2, s2, s3, s3, oab]
+      simp only [NK.val]
+      let U : ℕ → ℂ := fun k => (∏ᶠ p ∈ P true, fou d (ν p) k) *
+        ∏ᶠ p ∈ P false, (starRingEnd ℂ) (fou d (ν p) k)
+      let V : ℕ → ℂ := fun k => (∏ᶠ p ∈ Q true, fou d (ν p) k) *
+        ∏ᶠ p ∈ Q false, (starRingEnd ℂ) (fou d (ν p) k)
+      have left : ∀ k, f k * e k * (∏ᶠ p ∈ P true ∪ Q true, fou d (ν p) k) *
+          ∏ᶠ p ∈ P false ∪ Q false, (starRingEnd ℂ) (fou d (ν p) k) = f k * e k * (U k * V k) := by
+        intro k
+        rw [finprod_mem_union (dis _) (fP _) (fQ _), finprod_mem_union (dis _) (fP _) (fQ _)]
+        simp only [U, V]
+        ring
+      rw [Finset.sum_congr rfl fun k _ => left k]
+      cases A'.out (a h)
+      · have flip : ∀ k, f k * e k * (U k * V k) = e k * f k * (V k * U k) := fun k => by ring
+        rw [Finset.sum_congr rfl fun k _ => flip k, gX_fuse]
+        refine Finset.sum_congr rfl fun x _ => ?_
+        rw [mul_comm]
+        refine congrArg₂ (· * ·) (Finset.sum_congr rfl fun k _ => ?_)
+          (Finset.sum_congr rfl fun k _ => ?_)
+        · simp only [reduceCtorEq, Bool.false_eq_true, if_false, if_true]
+          rw [finprod_mem_insert _ (naP _) (fP _), put_fst nab, eP, cP]
+          simp only [U]
+          ring
+        · simp only [Bool.not_false, reduceCtorEq, if_false, if_true]
+          rw [finprod_mem_insert _ (nbQ _) (fQ _), put_snd, eQ, cQ]
+          simp only [V]
+          ring
+      · rw [gX_fuse]
+        refine Finset.sum_congr rfl fun x _ => ?_
+        refine congrArg₂ (· * ·) (Finset.sum_congr rfl fun k _ => ?_)
+          (Finset.sum_congr rfl fun k _ => ?_)
+        · simp only [reduceCtorEq, if_false, if_true]
+          rw [finprod_mem_insert _ (naP _) (fP _), put_fst nab, eP, cP]
+          simp only [U]
+          ring
+        · simp only [Bool.not_true, reduceCtorEq, if_false, if_true]
+          rw [finprod_mem_insert _ (nbQ _) (fQ _), put_snd, eQ, cQ]
+          simp only [V]
+          ring
     rw [k1, k2, k3, d1]
     simp only [NK.val, either, old h hh, new h hh, here]
     have nab := u.apart h hh h hh
@@ -844,6 +984,78 @@ theorem ev_wired {H : Lab → Prop} {a b c g : Lab → Lab} (u : Wired A A' H a 
       · rfl
       · exact e.symm
     · exact fun k _ hk => ite_eq_right fun e => hk (e _ (Or.inl rfl)).symm
+
+/-! ## Phaseless X spiders of one input and one output -/
+
+/-- The entry of a phaseless X spider with one output `x` and one input `y`. -/
+theorem gX_wire {d x y : ℕ} (hx : x < d) (hy : y < d) :
+    ∑ k ∈ range d, fou d x k * (starRingEnd ℂ) (fou d y k) = if x = y then 1 else 0 := by
+  have sym : ∀ a b, fou d a b = fou d b a := fun a b => by simp [fou, Nat.mul_comm]
+  rw [← fou_unitary d (by omega) x y hx hy]
+  exact Finset.sum_congr rfl fun k _ => by rw [sym x k, sym y k]
+
+/-- `C` is `A` with some phaseless X spiders written as Z spiders, each with the output `p`, the
+input `q` and no other port. -/
+structure Straight (A C : GFam) : Prop where
+  ports : C.S = A.S
+  links : C.K = A.K
+  slots : C.B = A.B
+  nodes : C.N = A.N
+  dims : C.dim = A.dim
+  owns : C.own = A.own
+  outs : C.out = A.out
+  places : C.slot = A.slot
+  kinds : ∀ n, A.N n → C.kind n = A.kind n ∨ ∃ d p q, A.kind n = .X d (fun _ => ex 0) ∧
+    C.kind n = .Z d (fun _ => ex 0) ∧ (A.S p ∧ A.own p = n ∧ A.out p = true ∧ A.dim p = d) ∧
+    (A.S q ∧ A.own q = n ∧ A.out q = false ∧ A.dim q = d) ∧
+    ∀ x, A.S x → A.own x = n → x = p ∨ x = q
+
+theorem ev_straight {A C : GFam} (s : Straight A C) (σ : Lab → ℕ) : A.ev σ = C.ev σ := by
+  classical
+  obtain ⟨S, K, B, N, dim, own, out, slot, kind, h1, h2, h3, h4, h5, h6, h7⟩ := C
+  obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, kinds⟩ := s
+  dsimp only at e1 e2 e3 e4 e5 e6 e7 e8 kinds
+  subst e1 e2 e3 e4 e5 e6 e7 e8
+  change A.r.ev σ = RSet.ev
+    { A.r with w := fun n => (kind n).val (A.side n true) (A.side n false) } σ
+  unfold RSet.ev
+  refine Finset.sum_congr rfl fun ν hν => ?_
+  have low : ∀ p, A.S p → ext A.r.S ν p < A.dim p := fun p hp => by
+    have := mem_digitsOver.1 hν ⟨p, mem_S.2 hp⟩
+    change ext A.r.S ν p < A.r.dim p
+    simpa [ext, mem_S.2 hp] using this
+  refine if_congr Iff.rfl (Finset.prod_congr rfl fun n hn => ?_) rfl
+  change (A.kind n).val (A.side n true) (A.side n false) (ext A.r.S ν) =
+    (kind n).val (A.side n true) (A.side n false) (ext A.r.S ν)
+  rcases kinds n (mem_N.1 hn) with e | ⟨d, p, q, k1, k2, ⟨p1, p2, p3, p4⟩, ⟨q1, q2, q3, q4⟩, only⟩
+  · rw [e]
+  have s1 : A.side n true = {p} := by
+    ext x
+    refine ⟨fun h => (only x h.1 h.2.1).resolve_right fun e => ?_, ?_⟩
+    · have := h.2.2
+      rw [e, q3] at this
+      exact absurd this (by decide)
+    · rintro rfl
+      exact ⟨p1, p2, p3⟩
+  have s2 : A.side n false = {q} := by
+    ext x
+    refine ⟨fun h => (only x h.1 h.2.1).resolve_left fun e => ?_, ?_⟩
+    · have := h.2.2
+      rw [e, p3] at this
+      exact absurd this (by decide)
+    · rintro rfl
+      exact ⟨q1, q2, q3⟩
+  have lp := p4 ▸ low p p1
+  have lq := q4 ▸ low q q1
+  rw [k1, k2, s1, s2]
+  simp only [NK.val, finprod_mem_singleton, ex_zero, one_mul]
+  rw [gX_wire lp lq, Finset.sum_eq_single (ext A.r.S ν p) _
+    fun h => absurd (Finset.mem_range.2 lp) h]
+  · refine if_congr ⟨fun e => ?_, fun e => e _ (Or.inr rfl) |>.symm⟩ rfl rfl
+    rintro x (rfl | rfl)
+    · rfl
+    · exact e.symm
+  · exact fun k _ hk => ite_eq_right fun e => hk (e _ (Or.inl rfl)).symm
 
 end GFam
 
