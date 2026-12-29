@@ -3038,7 +3038,7 @@ def peel_aligned(
                 box,
                 predecessor.to_sympy(),
                 force_last=not first and peels_first(box),
-                force_first=forced,
+                force_first=first,
             )
         else:
             maps[box.id] = _peel_node_scope(working, box, first)
