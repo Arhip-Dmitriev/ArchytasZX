@@ -134,7 +134,7 @@ LINKS = "chain C0: g3.out0 -> g3.in0, g4.out0 -> g3.in0"
         (0, ROW, "tree C0: g4.in0 <- g3.out0, g4.out0"),
         (0, ROW, "tree C0: g3.in0 <- g3.out0"),
         (0, ROW, LINKS.replace("g4.out0 ->", "g3.out1 ->")),
-        (0, "repeat n as C0", "repeat n + 1 as C0"),
+        (0, "repeat n as C0", "repeat 3 as C0"),
         (0, "g2 = X(", "g2 = Z("),
         (0, "g1.out0 -- g3.in0", "g3.in0 -- g1.in0"),
         (0, "scalar 1/sqrt(d)", "scalar 1/d"),
