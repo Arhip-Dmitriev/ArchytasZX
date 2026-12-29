@@ -3688,7 +3688,7 @@ def dft_table(table: Sequence[Cyclo], p: int) -> tuple[Cyclo, ...] | None:
     base = table[next(u for u, e in enumerate(entries) if counts[e] == top)]
     same = (base.n, frozenset(base.c.items()))
     odd = [(u, x - base) for u, x in enumerate(table) if entries[u] != same]
-    m = math.lcm(p, *(x.n for x in table))
+    m = math.lcm(p, *(x.n for _u, x in odd))
     terms = [(e * (m // x.n), u * (m // p), v) for u, x in odd for e, v in x.c.items()]
     if p * len(terms) > TABLE_TERMS:
         return None

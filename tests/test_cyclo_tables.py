@@ -21,7 +21,8 @@ from fractions import Fraction
 import pytest
 
 from archytaszx.algebra import pathsum as P
-from archytaszx.algebra.pathsum import Cyclo
+from archytaszx.algebra.pathsum import Cyclo, Surd
+from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics.decide import EqualityVerdict, _refuted_at, decide_equal
 from tests.test_aligned_peel import DOWN, UP, _chain
 
@@ -49,6 +50,40 @@ def test_a_table_and_its_fourier_transform(table: list[Cyclo]) -> None:
     for t in range(5):
         terms = [Cyclo.root(Fraction(u * t, 5)) * table[u] for u in range(5)]
         assert found[t] == sum(terms, ZERO)
+
+
+def _sqrt(r: int, turn: Fraction = Fraction(0)) -> Surd:
+    return Surd(Fraction(1), turn, r)
+
+
+@pytest.mark.parametrize("p", [2, 3, 5, 7])
+@pytest.mark.parametrize("r", [2, 3, 5, 6, 13, 15, 21])
+def test_the_fourier_transform_of_square_roots(p: int, r: int) -> None:
+    root, turned = _sqrt(r), _sqrt(r, Fraction(1, 3))
+    assert root._written().n == root.n
+    assert turned._written().n == turned.n
+    for often, once in ((root, ONE), (ONE, root), (turned, root), (root, -root), (turned, HALVES)):
+        table = [often] * (p - 1) + [once]
+        found = P.dft_table(table, p)
+        assert found is not None
+        for t in range(p):
+            wanted = sum(
+                cmath.exp(2j * cmath.pi * u * t / p) * table[u].to_complex() for u in range(p)
+            )
+            assert abs(found[t].to_complex() - wanted) < 1e-9
+
+
+def test_a_fourier_transform_of_square_root_weights_is_equal() -> None:
+    left = """a = Z(0 -> 1, 3) weight{1: 1/sqrt(5), 2: 1/sqrt(5)}
+f = F(3)
+wire a.out0 -- f.in0
+outputs f.out0
+"""
+    right = """a = Z(0 -> 1, 3) weight{1: (sqrt(5)-1)/(sqrt(5)+2), 2: (sqrt(5)-1)/(sqrt(5)+2)}
+outputs a.out0
+scalar (1+2/sqrt(5))/sqrt(3)
+"""
+    assert decide_equal(parse_dsl(left), parse_dsl(right)).verdict is EqualityVerdict.EQUAL
 
 
 def test_a_table_with_too_many_terms_is_not_transformed(monkeypatch: pytest.MonkeyPatch) -> None:
