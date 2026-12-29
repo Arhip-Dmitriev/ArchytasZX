@@ -24,6 +24,7 @@ from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.generators import Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.semantics import check
 from archytaszx.semantics.check import (
     CheckGrammarError,
     ComparisonResult,
@@ -301,3 +302,13 @@ class TestParameterEnvironmentFallback:
         diagram = self._symbolic_ghz({"d": 3})
         result = compare(diagram, diagram, {})
         assert result.matched, result.reason
+
+
+def test_many_points_are_tried_in_a_spread_order() -> None:
+    few = [(k,) for k in range(check.SPREAD_POINTS)]
+    assert check._spread(few) == few
+    for count in (257, 6561, 6560):
+        points = [(k,) for k in range(count)]
+        spread = check._spread(points)
+        assert sorted(spread) == points
+        assert any(k > count // 2 for (k,) in spread[:3])

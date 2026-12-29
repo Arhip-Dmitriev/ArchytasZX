@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import enum
 import functools
+import itertools
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -2115,6 +2116,20 @@ def support_points(
     return tuple(dict.fromkeys(points))
 
 
+SPREAD_POINTS = 256
+"""The most points :func:`_spread` leaves in order."""
+
+
+def _spread(points: Sequence[tuple[int, ...]]) -> Sequence[tuple[int, ...]]:
+    """``points`` in steps of about 0.62 of their number past :data:`SPREAD_POINTS`, else as
+    given."""
+    count = len(points)
+    if count <= SPREAD_POINTS:
+        return points
+    step = next(s for s in itertools.count(count * 618 // 1000) if math.gcd(s, count) == 1)
+    return [points[i * step % count] for i in range(count)]
+
+
 def find_entry_witness(
     left: SymbolicTensor,
     right: SymbolicTensor,
@@ -2124,8 +2139,8 @@ def find_entry_witness(
     max_steps: int = DEFAULT_MAX_SIMPLIFY_STEPS,
 ) -> EntryWitness | None:
     """The first entry, over ``assignments`` and then :func:`support_points` of the simplified
-    difference, where the tensors differ by more than ``tolerance`` times the larger entry
-    modulus (at least 1); None when none does.
+    difference in the order of :func:`_spread`, where the tensors differ by more than
+    ``tolerance`` times the larger entry modulus (at least 1); None when none does.
 
     An assignment leaving a dimension or entry symbol free, or whose axis dimensions differ
     between the sides, is skipped.
@@ -2151,7 +2166,7 @@ def find_entry_witness(
         if difference.is_zero:
             continue
         extents = tuple(dim.to_int() for dim in dims)
-        for point in support_points(difference, names, extents):
+        for point in _spread(support_points(difference, names, extents)):
             try:
                 exact_l = at_l.value_at(point, max_steps=max_steps)
                 exact_r = at_r.value_at(point, max_steps=max_steps)
