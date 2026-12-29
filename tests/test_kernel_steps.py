@@ -107,6 +107,15 @@ def test_a_step_under_a_condition_is_evaluated_where_it_holds() -> None:
     assert [(kind, at) for kind, at, *_ in steps.false] == [("subst", {"d": 4})]
 
 
+def test_two_steps_over_one_pair_under_two_conditions_are_both_evaluated() -> None:
+    d = parse_dsl("dim d\nz = Z(1 -> 1, d)\ninputs z.in0\noutputs z.out0\n")
+    sides = d, d.copy()
+    with Steps() as steps:
+        for text in ("d**p = d**q", "d = p"):
+            kernel.Theorem(kernel._TOKEN, *sides, kernel.Inference("subst"), (text,))
+    assert len(steps.seen) == 2
+
+
 def test_a_step_about_channels_is_evaluated_as_a_channel() -> None:
     left, right, twice = (
         parse_dsl(textwrap.dedent(discard._chain(scalar=x))) for x in ("1", discard.PHASE, "2")

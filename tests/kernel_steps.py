@@ -139,12 +139,13 @@ class Steps:
         if kind == "rule":
             kind = f"rule {t.inference.rule}"
         floors = _floors(t)
+        given = (*t.assumptions, *(repr(c) for c in t.domain))
         if any(not re.fullmatch(r"\d+ <= \w+|[^=<>]+ = [^=<>]+", x) for x in t.assumptions):
             self.open[f"{kind}, under {t.assumptions}"] += 1
             return
         if t.assumptions or any(c.form != "ge" for c in t.domain):
             kind += ", under a condition"
-        self.pair(kind, t.lhs, t.rhs, floors=floors, keep=lambda at: _meets(t, at))
+        self.pair(kind, t.lhs, t.rhs, floors=floors, keep=lambda at: _meets(t, at), given=given)
         if t.inference.kind == "induction":
             data: Any = t.inference.data
             index, k = data["index"], data["step"]
@@ -169,10 +170,11 @@ class Steps:
         shift: tuple[str, str, int] | None = None,
         floors: dict[str, int] | None = None,
         keep: Callable[[_Point], bool] = lambda _: True,
+        given: tuple[str, ...] = (),
     ) -> None:
         """Evaluates ``x`` and ``y`` at the points that ``keep`` accepts; with ``shift``
         ``(a, b, c)`` ``x`` is taken at a = b + c."""
-        key = (kind, id(x), id(y), shift, *sorted((floors or {}).items()))
+        key = (kind, id(x), id(y), shift, given, *sorted((floors or {}).items()))
         if key in self.seen:
             return
         self.seen.add(key)
