@@ -63,6 +63,16 @@ from archytaszx.semantics.lean_text_linked import (
     linked,
     list_field,
 )
+from archytaszx.semantics.lean_text_nested import (
+    fits,
+    nested,
+    nested_closing,
+    nested_side,
+    phases_covered,
+    plain_lines,
+    sizes_covered,
+    tower_tactic,
+)
 from archytaszx.semantics.lean_text_open import (
     MOST,
     SMALL,
@@ -77,7 +87,14 @@ from archytaszx.semantics.lean_text_open import (
 )
 from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic
 from archytaszx.semantics.lean_text_size import missing_size
-from archytaszx.semantics.lean_text_words import Unworded, as_links, open_names, term, without_trees
+from archytaszx.semantics.lean_text_words import (
+    Unworded,
+    as_links,
+    open_names,
+    term,
+    term_space,
+    without_trees,
+)
 from archytaszx.semantics.lean_text_words import closing as worded_closing
 from archytaszx.semantics.lean_text_words import side as worded_side
 from archytaszx.semantics.lean_typed import bare_text, full_text, with_typed
@@ -1614,6 +1631,8 @@ def _worded(
         raise TextUnread("a tree in a text with discards")
     _unsaid(texts, free.names)
     _named(texts, free.names)
+    if any(map(nested, texts)):
+        return _nested(source, ending, texts, free, origins)
     free = _with_numbers(free, [as_links(x) for x in texts])
     out = [ending.head]
     try:
@@ -1637,12 +1656,58 @@ def _worded(
         raise TextUnread(str(exc)) from exc
     _marked(out, origins)
     out.append(worded_closing(free, ending.proof))
+    return _ended(source, ending, out, "ReadTree")
+
+
+def _ended(source: str, ending: _Ending, out: Sequence[str], module: str) -> str:
+    """``source`` over ``IDiagram`` terms with ``out`` at its end."""
     end = f"\nend {ending.space}"
     body = source.rstrip()
     if not body.endswith(end):
         raise TextUnread("the export goes on after its theorem over the diagrams")
     body = _UNPROVED.sub(_PROVED, body[: -len(end)], count=1)
-    return _imported(f"{body}\n{''.join(out)}{end}\n", "ArchytasZX.ReadTree")
+    return _imported(f"{body}\n{''.join(out)}{end}\n", f"ArchytasZX.{module}")
+
+
+def _nested(
+    source: str, ending: _Ending, texts: Sequence[str], free: Open, origins: Sequence[str]
+) -> str:
+    """:func:`_worded` for texts with pairs, boxes in boxes or a copy index."""
+    from archytaszx.repl.parser import parse_dsl
+
+    phases = re.fullmatch(r"\(?powE 2 \((\w+\.\w+) [^()]*\)\)?", ending.env.strip())
+    if phases is None or len(free.names) != 1:
+        raise TextUnread("the proof is not over one count at dimension 2")
+    out, names = [ending.head], []
+    try:
+        for i, typed in enumerate(texts):
+            said = plain_lines(typed)
+            fits(parse_dsl(typed))
+            sizes_covered(typed)
+            phases_covered(typed)
+            free_at = _with_numbers(free, [said.text])
+            held = {int(x) for x in re.findall(r"\d+", typed)}
+            whole = free_at
+            for name in (*said.index, *said.inner):
+                whole = with_index(whole, name, held)
+            goal = _bare(ending.diagrams[i])
+            names.append(goal.partition(".")[0])
+            spec = term_space(source, names[-1]), phases[1]
+            scalars = " * ".join(x for x, _ in _said_scalars(typed, {}))
+            tactic = tower_tactic(scalars, ending.scalars[i]) or _scalar_tactic(
+                typed, ending.scalars[i], free, False
+            )
+            quoted, frees = (_quote(typed), _quote(said.text)), (free_at, whole)
+            out.append(
+                nested_side(
+                    i, quoted, said, frees, ending.env, goal, spec, ending.scalars[i], tactic
+                )
+            )
+    except Unworded as exc:
+        raise TextUnread(str(exc)) from exc
+    _marked(out, origins)
+    out.append(nested_closing(free, ending.proof, (names[0], names[1])))
+    return _ended(source, ending, out, "ReadWords")
 
 
 _UNPROVED = re.compile(

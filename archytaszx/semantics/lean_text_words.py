@@ -125,11 +125,17 @@ def open_names(texts: Sequence[str]) -> dict[str, str]:
     return out
 
 
+def term_space(source: str, name: str) -> str | None:
+    """The namespace of the theorems on the definition ``name`` of ``source``."""
+    space = re.search(rf"\ntheorem {name}_expand [^\n]*= (\w+)\.[LR]\.expand n := rfl", source)
+    return space and space[1]
+
+
 def term(source: str, name: str) -> Term:
     """The definition ``name`` of ``source``."""
     at = source.index(f"\ndef {name} : IDiagram :=")
     body = source[at : source.index("wires :=", at)]
-    space = re.search(rf"\ntheorem {name}_expand [^\n]*= (\w+)\.[LR]\.expand n := rfl", source)
+    space = term_space(source, name)
     rows = _NODE.findall(body)
     if space is None or len(rows) != body.count('⟨"'):
         raise Unworded("the proof has phases or dimensions that depend on the copy")
@@ -139,7 +145,7 @@ def term(source: str, name: str) -> Term:
         if any(m is None or (m[1] or m[2] or dim) != dim for m in held):
             raise Unworded("the proof has a node with legs of different dimensions")
         dims.append(int(dim))
-    return Term(name, space[1], tuple(dims), tuple(k for k, *_ in rows))
+    return Term(name, space, tuple(dims), tuple(k for k, *_ in rows))
 
 
 def _port(p: PortRef, rank: dict[int, int]) -> str:
@@ -313,4 +319,14 @@ theorem main_text {free.binder}{hyps} : SameTree {free.values} T0 T1 := by
 """
 
 
-__all__ = ["Term", "Unworded", "as_links", "closing", "open_names", "side", "term", "without_trees"]
+__all__ = [
+    "Term",
+    "Unworded",
+    "as_links",
+    "closing",
+    "open_names",
+    "side",
+    "term",
+    "term_space",
+    "without_trees",
+]
