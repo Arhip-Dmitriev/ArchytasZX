@@ -16,14 +16,19 @@ a reason that was not true."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from archytaszx.diagram.bangbox import instantiate_symbol
 from archytaszx.diagram.validate import validate
 from archytaszx.repl.commands import ErrorDetail, Session, format_outcome, run
-from archytaszx.repl.parser import ParseDomainError, parse_dsl
+from archytaszx.repl.parser import ParseDomainError, parse_dsl, parse_listing
+from archytaszx.repl.printer import render_graph
+from archytaszx.semantics.check import instantiate
+from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 RING = (
@@ -647,3 +652,38 @@ def test_an_export_route_outside_its_domain_is_a_refusal(
 ) -> None:
     said_ = answered(left, right, clause, tmp_path)[0]
     assert said_.startswith(f"decide: {head}"), said_
+
+
+TREE = """dim d
+count n, m
+v = Z(1 -> 2, d) phase{{1: ({i} + 2*{j} + 1)/7}}
+w = X(0 -> 1, d)
+repeat n as V: v
+tree V: v.in0 <- v.out0, v.out1 level {i} position {j}
+repeat m as W: w
+inputs v.in0
+outputs v.out0, v.out1, w.out0
+"""
+ROW = """dim d
+count n, m
+v = Z(0 -> 1, d) phase{{1: ({i} + 1)/5}}
+w = X(0 -> 1, d) phase{{1: ({j} + 1)/7}}
+repeat n as V index {i}: v
+repeat m as W index {j}: w
+outputs v.out0, w.out0
+"""
+
+
+@pytest.mark.parametrize("text", [TREE, ROW])
+@pytest.mark.parametrize(("i", "j"), [("m", "b"), ("a", "m"), ("n", "m"), ("n", "b"), ("a", "n")])
+def test_a_level_position_or_listed_index_with_the_name_of_a_count_is_another_name(
+    text: str, i: str, j: str
+) -> None:
+    """The program and the listing with the clash have the values of names of their own."""
+    plain = parse_dsl(text.format(i="a", j="b"))
+    listed = re.sub(r"\b[ab]\b", lambda m: {"a": i, "b": j}[m[0]], render_graph(plain))
+    for clash in (parse_dsl(text.format(i=i, j=j)), parse_listing(listed)):
+        for n, m in ((0, 1), (1, 2), (2, 1)):
+            at = {"n": n, "m": m, "d": 2}
+            left, right = (np.asarray(contract(instantiate(x, at)).tensor) for x in (clash, plain))
+            assert left.shape == right.shape and np.allclose(left, right)
