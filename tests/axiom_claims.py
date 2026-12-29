@@ -45,7 +45,7 @@ LARGEST = 1 << 16
 
 _CLAIM = re.compile(
     r"^axiom (\w+) : (?:\(type_of% @?[\w.]+\) → )?(?:∀ \(([\w ]+) : Nat\), )?"
-    r"(?:Defined(?: \w+)* → )?((?:\d+ ≤ \w+ → )*)(.+) = (.+)$",
+    r"(?:Defined[^→]* → )*((?:\d+ ≤ \w+ → )*)(.+) = (.+)$",
     re.MULTILINE,
 )
 _SIDE = re.compile(r"\(?(d\d+)((?: (?:\w+|\([^()]*\)))*)\)?")
@@ -191,12 +191,17 @@ def hypotheses(statement: str) -> list[str]:
 
 
 def unstated(source: str) -> list[str]:
-    """The axioms that leave out a hypothesis of ``main`` or, over opaque diagrams, ``Defined``
-    where they hold the counts it reads."""
-    if given := re.search(r"^axiom Defined : (.*)$", source, re.MULTILINE):
-        reads = given[1].count("Nat → ")
-        steps = re.findall(r"^axiom \w+ : .* = .*$", source, re.MULTILINE)
-        return [s.split()[1] for s in steps if "Defined" not in s and (not reads or "∀" in s)]
+    """The axioms that leave out a hypothesis of ``main`` or, over opaque diagrams, a
+    ``Defined`` whose counts they hold."""
+    if given := re.findall(r"^axiom (Defined\w*) : (.*)$", source, re.MULTILINE):
+        reads = {name: set(name.split("_")[1:]) for name, _ in given}
+        out = []
+        for name, claim in re.findall(r"^axiom (\w+) : (.* = .*)$", source, re.MULTILINE):
+            bound = re.search(r"∀ \(([\w ]+) : Nat\)", claim)
+            held = set(bound[1].split()) if bound else set()
+            due = [d for d, read in reads.items() if read <= held]
+            out += [name] if any(not re.search(rf"\b{d}\b", claim) for d in due) else []
+        return out
     main = re.search(r"^theorem main (.*?) :=", source, re.MULTILINE | re.DOTALL)
     if main is None:
         return []

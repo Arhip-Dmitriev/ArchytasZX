@@ -2973,15 +2973,14 @@ def _floors_of(domain: Sequence[Clause], variables: Sequence[str]) -> dict[str, 
     return out
 
 
-def _condition_symbols(conditions: Sequence[Defined]) -> set[str]:
-    """The symbols read by ``conditions``, one that another of them implies left out."""
+def _needed(conditions: Sequence[Defined]) -> list[Defined]:
+    """``conditions`` without those that another of them implies."""
 
     def form(c: Defined) -> object:
         return frozenset({sp.expand(c.base), sp.expand(-c.base)}), c.ranges
 
     always = {form(c) for c in conditions if c.exponent is None}
-    kept = [c for c in conditions if c.exponent is None or form(c) not in always]
-    return {name for c in kept for name in c.free_symbols}
+    return [c for c in conditions if c.exponent is None or form(c) not in always]
 
 
 class _Lean:
@@ -3000,32 +2999,41 @@ class _Lean:
         self.guards: dict[str, int] = {}
         self.step: dict[str, int] = {}
         self.counts: frozenset[str] = frozenset()
-        self.where: tuple[str, ...] | None = None
+        self.where: dict[tuple[str, ...], str] = {}
 
     def restrict(self, t: Theorem) -> None:
-        """Declares ``Defined`` over the counts it reads, the condition under which the scalars of
-        ``t`` are defined, when there is one; ``where`` holds the counts."""
-        text = holds_where(t.lhs, t.rhs).removeprefix("; ")
-        if text:
-            read = _condition_symbols(defined_conditions(t.lhs, t.rhs))
-            self.where = tuple(sorted(read & self.counts))
-            kind = " → ".join([*["Nat"] * len(self.where), "Prop"])
-            self.decls.append(f"/-- {_comment(text)} -/\naxiom Defined : {kind}")
+        """Declares, per set of counts that conditions of ``t``'s scalars read, one proposition
+        over these counts that they hold; ``where`` holds each set with its name's ending."""
+        groups: dict[tuple[str, ...], list[str]] = {}
+        if not holds_where(t.lhs, t.rhs):
+            return
+        for c in _needed(defined_conditions(t.lhs, t.rhs)):
+            groups.setdefault(tuple(sorted(c.free_symbols & self.counts)), []).append(c.text())
+        for read, texts in sorted(groups.items()):
+            end = "".join(f"_{_var(v)}" for v in read)
+            self.where[read] = end
+            kind = " → ".join([*["Nat"] * len(read), "Prop"])
+            note = f"holds where the scalars are defined: {', '.join(sorted(texts))}"
+            self.decls.append(f"/-- {_comment(note)} -/\naxiom Defined{end} : {kind}")
 
     def defined(self, binders: Sequence[str]) -> tuple[str, str]:
-        """The hypothesis ``Defined`` of a statement over ``binders`` and its name as an argument,
-        both empty when the statement holds no count it reads or there is none."""
-        read = [_var(v) for v in self.where or ()]
-        if self.where is None or not set(read) <= set(binders):
-            return "", ""
-        return f"{' '.join(['Defined', *read])} → ", " h_def"
+        """The hypotheses ``Defined`` of a statement over ``binders``, those whose counts it
+        holds, and their names as arguments."""
+        held, names = "", ""
+        for read, end in self.where.items():
+            args = [_var(v) for v in read]
+            if set(args) <= set(binders):
+                held += f"{' '.join([f'Defined{end}', *args])} → "
+                names += f" h_def{end}"
+        return held, names
 
     def lemma(self, binders: Sequence[str]) -> tuple[str, str]:
-        """:meth:`defined` for a lemma; KernelError when the condition reads a count."""
-        if self.where:
+        """:meth:`defined` for a lemma; KernelError when a condition reads a count."""
+        if any(self.where):
+            read = sorted({v for counts in self.where for v in counts})
             raise KernelError(
                 "no Lean export: the scalars are defined only at some values of "
-                f"{', '.join(self.where)}, which a lemma of the proof changes"
+                f"{', '.join(read)}, which a lemma of the proof changes"
             )
         return self.defined(binders)
 
@@ -4135,7 +4143,7 @@ def _induction_rung_run(x: Diagram, y: Diagram) -> Theorem | None:
 OPAQUE_NS = "ArchytasZX.Opaque"
 """The namespace of the opaque diagrams in an export that imports the Lean library."""
 
-_STEP_AXIOM = re.compile(r"^axiom (?!Diagram\b|Defined\b|d\d+\b)", re.MULTILINE)
+_STEP_AXIOM = re.compile(r"^axiom (?!Diagram\b|Defined\w* :|d\d+\b)", re.MULTILINE)
 _STEP_THEOREM = re.compile(r"^theorem (?:step|C)\d", re.MULTILINE)
 
 

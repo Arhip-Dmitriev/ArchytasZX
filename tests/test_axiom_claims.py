@@ -16,11 +16,15 @@ hypothesis of the theorem, a count named wherever a side holds it, a left-out on
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
+from archytaszx.diagram.graph import BangBoxId
 from archytaszx.repl.parser import parse_diagram, parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.induction import CutRegion
 from tests.axiom_claims import examine, hypotheses, unstated
 
 EFFECTS = (
@@ -90,18 +94,54 @@ def test_a_divisor_that_may_be_0_is_a_hypothesis_of_every_step() -> None:
 
 
 @pytest.mark.parametrize(
-    ("scalar", "kind", "given"),
-    [("(d-1)^(n^2)/(d-1)^n", "Prop", "Defined"), ("(d-1)^(n*(n-1))", "Nat → Prop", "Defined n")],
+    ("kind", "given", "scalar"),
+    [
+        (" : Prop", "Defined", "(d-1)^(n^2)/(d-1)^n"),
+        ("_n : Nat → Prop", "Defined_n n", "(d-1)^(n*(n-1))"),
+    ],
 )
-def test_a_power_of_a_scalar_that_may_be_0(scalar: str, kind: str, given: str) -> None:
+def test_a_power_of_a_scalar_that_may_be_0(kind: str, given: str, scalar: str) -> None:
     head = "dim d\ncount n\na = Z(1 -> 1, d)\n"
     power = f"{head}b = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nscalar (d-1)^(n^2-n)"
     found = decide_equal(parse_dsl(power), parse_dsl(f"{head}scalar {scalar}"))
     assert isinstance(found.proof, kernel.Theorem)
     source, report = examine(found.proof, semantic=False)
-    assert f"axiom Defined : {kind}\n" in source
+    assert f"axiom Defined{kind}\n" in source
     assert f"theorem main : ∀ (n : Nat), {given} → " in source
     assert not report.false and report.held and not unstated(source)
+
+
+def test_the_condition_of_a_phase_stays_on_the_step_and_the_claim() -> None:
+    head = "dim d\ncount n\na = Z(1 -> 1, d) "
+    pair = [f"{head}phase{{k: {p}}}\n" for p in ("k/(d-3) + k*n", "k/(d-3)")]
+    found = decide_equal(*map(parse_dsl, pair))
+    assert isinstance(found.proof, kernel.Theorem)
+    for source in (kernel.lean(found.proof), examine(found.proof, semantic=False)[0]):
+        if "axiom Diagram" in source:
+            assert "d != 3 -/\naxiom Defined : Prop" in source
+            assert "theorem main : ∀ (n : Nat), Defined → (d0 n) = " in source
+        assert not unstated(source), source
+
+
+def test_a_step_keeps_the_conditions_whose_counts_it_holds() -> None:
+    copies = "v = Z(1 -> 1, d)\nrepeat n as V: v\n"
+    left, right = (t.replace("; ", "\n") for t in PAIRS["excluded"])
+    inner = decide_equal(parse_diagram(left), parse_diagram(right)).proof
+    assert isinstance(inner, kernel.Theorem)
+    whole = parse_dsl(
+        f"dim d\ncount n\n{left}\n{copies}inputs w.in0, v.in0\noutputs v.out0\nscalar 1/(n-3)\n"
+    )
+    region = frozenset(whole.nodes) - whole.bang_boxes[BangBoxId(0)].node_scope
+    ends = tuple(p for p in whole.boundary_inputs if p.node_id in region)
+    source, report = examine(
+        kernel.congr(inner, whole, CutRegion(region=region, inputs=ends, outputs=(), cuts={})),
+        semantic=False,
+    )
+    assert "axiom Defined : Prop" in source and "axiom Defined_n : Nat → Prop" in source
+    assert "theorem main : ∀ (n : Nat), Defined → Defined_n n → " in source
+    assert re.search(r"axiom \w+ : Defined → d\d+ = d\d+", source), source
+    assert not report.false and not unstated(source)
+    assert unstated(source.replace(": Defined → ", ": "))
 
 
 def test_a_hypothesis_left_out_is_found() -> None:
