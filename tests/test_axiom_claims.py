@@ -123,7 +123,8 @@ def test_the_condition_of_a_phase_stays_on_the_step_and_the_claim() -> None:
         assert not unstated(source), source
 
 
-def test_a_step_keeps_the_conditions_whose_counts_it_holds() -> None:
+def _in_context() -> kernel.Theorem:
+    """Two effects under W replaced by one, beside n spiders with a scalar that reads n."""
     copies = "v = Z(1 -> 1, d)\nrepeat n as V: v\n"
     left, right = (t.replace("; ", "\n") for t in PAIRS["excluded"])
     inner = decide_equal(parse_diagram(left), parse_diagram(right)).proof
@@ -133,15 +134,29 @@ def test_a_step_keeps_the_conditions_whose_counts_it_holds() -> None:
     )
     region = frozenset(whole.nodes) - whole.bang_boxes[BangBoxId(0)].node_scope
     ends = tuple(p for p in whole.boundary_inputs if p.node_id in region)
-    source, report = examine(
-        kernel.congr(inner, whole, CutRegion(region=region, inputs=ends, outputs=(), cuts={})),
-        semantic=False,
-    )
+    cut = CutRegion(region=region, inputs=ends, outputs=(), cuts={})
+    return kernel.congr(inner, whole, cut)
+
+
+def test_a_step_keeps_the_conditions_whose_counts_it_holds() -> None:
+    source, report = examine(_in_context(), semantic=False)
     assert "axiom Defined : Prop" in source and "axiom Defined_n : Nat → Prop" in source
     assert "theorem main : ∀ (n : Nat), Defined → Defined_n n → " in source
     assert re.search(r"axiom \w+ : Defined → d\d+ = d\d+", source), source
     assert not report.false and not unstated(source)
     assert unstated(source.replace(": Defined → ", ": "))
+
+
+def test_a_context_gives_one_value_to_equal_regions() -> None:
+    t = _in_context()
+    _, report = examine(t, semantic=False)
+    assert any(name.startswith("plug") for name in report.held), report
+    assert not report.false and not report.open, report
+    twice = t.rhs.copy()
+    twice.multiply_scalar(t.rhs.scalar)
+    wrong = kernel.Theorem(kernel._TOKEN, t.lhs, twice, t.inference, t.assumptions, t.domain)
+    _, report = examine(wrong, semantic=False)
+    assert any(name.startswith("plug") for name in report.false), report
 
 
 def test_a_hypothesis_left_out_is_found() -> None:

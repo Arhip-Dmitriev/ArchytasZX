@@ -49,6 +49,7 @@ _CLAIM = re.compile(
     re.MULTILINE,
 )
 _SIDE = re.compile(r"\(?(d\d+)((?: (?:\w+|\([^()]*\)))*)\)?")
+_HOLE = re.compile(r"\(\(?(hole\d+)((?: \w+)*)\)? (\(?d\d+.*)\)")
 
 
 @dataclass
@@ -126,9 +127,7 @@ def _check(report: Report, name: str, pairs: _Pairs) -> None:
         except Exception as exc:  # noqa: BLE001
             last = f"{type(exc).__name__}: {exc}"[:160]
             continue
-        a, b = np.asarray(a), np.asarray(b)
-        size = max(1.0, float(np.abs(a).max(initial=0)), float(np.abs(b).max(initial=0)))
-        if a.shape != b.shape or not np.allclose(a, b, atol=1e-8 * size):
+        if not _same(np.asarray(a), np.asarray(b)):
             report.false[name] = f"{px} {py}"
             return
         held += 1
@@ -140,38 +139,94 @@ def _check(report: Report, name: str, pairs: _Pairs) -> None:
 
 def _opaque(writer: Any, source: str, report: Report) -> None:
     table = {name: (d, params) for d, name, params in writer.diagrams}
+    holes: dict[str, list[tuple[str, str, str, list[str], dict[str, int]]]] = {}
     for text in writer.decls:
         found = _CLAIM.search(text)
         if found is None or found[0] not in source:
             continue
         name, binders, floors, lhs, rhs = found.groups()
-        sides = [_SIDE.fullmatch(s) for s in (lhs, rhs)]
-        if any(s is None or s[1] not in table for s in sides):
-            report.open[name] = "a context"
-            continue
         names = (binders or "").split()
         low = {v: int(lo) for lo, v in re.findall(r"(\d+) ≤ (\w+) → ", floors)}
-        (x, xs), (y, ys) = (table[s[1]] for s in sides if s)
-        args = [re.findall(r"\w+|\([^()]*\)", s[2]) for s in sides if s]
+        least = {v: low.get(v, 0) for v in names}
+        if hole := _HOLE.fullmatch(rhs):
+            holes.setdefault(hole[1], []).append((name, lhs, hole[3], hole[2].split(), least))
+            continue
+        read = _read(table, lhs, rhs)
+        if read is None:
+            report.open[name] = "not read"
+            continue
+        _check(report, name, ((x, y, px, py) for (x, y), (px, py) in _applied(*read, least)))
+    for plugs in holes.values():
+        _context(report, table, plugs)
 
-        _check(report, name, _applied((x, y), (xs, ys), args, {v: low.get(v, 0) for v in names}))
+
+_Table = dict[str, tuple[Diagram, tuple[str, ...]]]
+_Read = tuple[list[Diagram], list[tuple[str, ...]], list[list[str]]]
+
+
+def _read(table: _Table, *sides: str) -> _Read | None:
+    """The diagrams of the sides, their parameters and the arguments given to them."""
+    found = [_SIDE.fullmatch(s) for s in sides]
+    if any(s is None or s[1] not in table for s in found):
+        return None
+    drawn = [table[s[1]] for s in found if s]
+    args = [re.findall(r"\w+|\([^()]*\)", s[2]) for s in found if s]
+    return [d for d, _ in drawn], [ps for _, ps in drawn], args
+
+
+def _context(
+    report: Report, table: _Table, plugs: list[tuple[str, str, str, list[str], dict[str, int]]]
+) -> None:
+    """Evaluates the two axioms of a context: where the two regions have one value, the two
+    diagrams around them have one value."""
+    names = " ".join(p[0] for p in plugs)
+    read = _read(table, *(s for p in plugs for s in p[1:3])) if len(plugs) == 2 else None
+    if read is None or plugs[0][3:] != plugs[1][3:]:
+        report.open[names] = "not read"
+        return
+    held, last = 0, "no point"
+    for drawn, at in _applied(*read, plugs[0][4]):
+        try:
+            whole, region, whole2, region2 = (
+                np.asarray(_value(d, p)) for d, p in zip(drawn, at, strict=True)
+            )
+        except Exception as exc:  # noqa: BLE001
+            last = f"{type(exc).__name__}: {exc}"[:160]
+            continue
+        if not _same(region, region2):
+            last = "the regions differ"
+        elif not _same(whole, whole2):
+            report.false[names] = f"{at[0]} {at[2]}"
+            return
+        else:
+            held += 1
+    if held:
+        report.held[names] = held
+    else:
+        report.open[names] = last
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Equal shapes and entries, up to rounding."""
+    size = max(1.0, float(np.abs(a).max(initial=0)), float(np.abs(b).max(initial=0)))
+    return a.shape == b.shape and np.allclose(a, b, atol=1e-8 * size)
 
 
 def _applied(
-    sides: tuple[Diagram, Diagram],
-    params: tuple[tuple[str, ...], tuple[str, ...]],
+    sides: list[Diagram],
+    params: list[tuple[str, ...]],
     args: list[list[str]],
     floors: dict[str, int],
-) -> _Pairs:
-    """Both sides at their arguments, for the counts from ``floors``."""
+) -> Iterator[tuple[list[Diagram], list[dict[str, Any]]]]:
+    """The sides and the point of each at its arguments, for the counts from ``floors``."""
     for counts in itertools.product(*(range(lo, lo + COUNTS) for lo in floors.values())):
         at = dict(zip(floors, counts, strict=True))
-        left, right = (
+        own = [
             {p: int(sp.sympify(a, locals=at)) for p, a in zip(ps, some, strict=True)}
             for ps, some in zip(params, args, strict=True)
-        )
+        ]
         for rest in _points(*sides):
-            yield *sides, {**rest, **left}, {**rest, **right}
+            yield sides, [{**rest, **values} for values in own]
 
 
 def hypotheses(statement: str) -> list[str]:
