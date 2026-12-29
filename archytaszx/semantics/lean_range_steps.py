@@ -72,7 +72,7 @@ from archytaszx.semantics.lean_range import (
 )
 from archytaszx.semantics.lean_range_fuse import fuse_lemmas
 from archytaszx.semantics.lean_range_items import labels_apart, wired_lemma
-from archytaszx.semantics.lean_range_match import bypass_lemma, match_lemma
+from archytaszx.semantics.lean_range_match import bypass_lemma, match_lemma, straight_lemma
 from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_recur import recursion_body, within_lemma
 from archytaszx.semantics.lean_range_remove import Data, removal_body
@@ -150,6 +150,7 @@ class RangeExport(FamWriter):
                 "wires": self.wires,
                 "renamed_copies": self.renamed_copies,
                 "identities": self.identities,
+                "straight": self.straight,
                 "fused": self.fused,
                 "within": self.within,
                 "recursion": self.recursion,
@@ -351,6 +352,23 @@ class RangeExport(FamWriter):
         out += f"  refine ({name} {args} σ).trans ?_\n"
         for lemma in self.without(t.rhs, nodes[1], right):
             out += f"  refine Eq.trans ?_ (GFam.ev_bypass ({lemma} {args}) σ).symm\n"
+        return out + "  rfl"
+
+    def straight(self, t: Theorem, a: _Fam, c: _Fam) -> str:
+        from archytaszx.semantics.kernel import straight_sides
+
+        nodes: tuple[Sequence[int], Sequence[int]] = t.inference.data["nodes"]  # type: ignore[assignment]
+        left, right = straight_sides(t.lhs, t.rhs, *nodes)
+        name = self.premise(t.inference.premises[0], left, right)
+        args = self.args(a.params, "(by gd)")
+        out = ""
+        if nodes[0]:
+            lemma = straight_lemma(self, a, self.fam(left), nodes[0])
+            out += f"  refine (GFam.ev_straight ({lemma} {args}) σ).trans ?_\n"
+        out += f"  refine ({name} {args} σ).trans ?_\n"
+        if nodes[1]:
+            lemma = straight_lemma(self, c, self.fam(right), nodes[1])
+            return out + f"  exact (GFam.ev_straight ({lemma} {args}) σ).symm"
         return out + "  rfl"
 
     def without(self, d: Diagram, nodes: Sequence[int], end: Diagram) -> list[str]:

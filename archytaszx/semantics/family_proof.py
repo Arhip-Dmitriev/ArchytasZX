@@ -45,6 +45,7 @@ from archytaszx.diagram.family_parts import (
     Places,
     names_in,
     plain_pair,
+    straightened,
     with_wires,
     without_ends,
     without_identities,
@@ -197,6 +198,10 @@ class _Search:
             found = self.solve(x, y, depth)
             if found is not None:
                 return kernel.join_items(found, a, b, groups)
+        turned = _bends(a), _bends(b)
+        if "match" in self.ways and any(turned):
+            found = self.solve(*kernel.straight_sides(a, b, *turned), depth)
+            return None if found is None else kernel.straight(found, a, b, *turned)
         cond = _open_condition(a.family) or _open_condition(b.family)
         if cond is not None and "recursion" in self.ways:
             found = self.recursion(a, b, depth)
@@ -779,6 +784,21 @@ def _between(d: Diagram) -> tuple[int, ...]:
         if far and all(f.nodes[j][1].generator_type in APART for j in far):
             try:
                 without_identities(d, (*out, i))
+            except (MoveError, RangeError, LinkError, BangBoxDomainError):
+                continue
+            out.append(i)
+    return tuple(out)
+
+
+def _bends(d: Diagram) -> tuple[int, ...]:
+    """The X spiders in boxes that are wires."""
+    f = d.family
+    assert f is not None
+    out = []
+    for i, (_, n) in enumerate(f.nodes):
+        if n.generator_type is X_SPIDER and f.homes[i] is not None:
+            try:
+                straightened(d, (i,))
             except (MoveError, RangeError, LinkError, BangBoxDomainError):
                 continue
             out.append(i)

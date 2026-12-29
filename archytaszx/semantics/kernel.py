@@ -195,7 +195,8 @@ class Inference:
     bounded_width, open_width, pattern_width, affine_width, induction, induction_offset,
     induction_param, induction_offset_param, phase_instance, subst, shift, or for general boxes
     relabel, tidy, removal, cut, parts, copies, join_items, wires, as_family, identities,
-    renamed_copies, fused, within, recursion, cases, no_values, without_boxes and scaled."""
+    straight, renamed_copies, fused, within, recursion, cases, no_values, without_boxes and
+    scaled."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -1076,6 +1077,25 @@ def identities(
     _expects("identities", t, *bare(a, b, nodes_a, nodes_b))
     data: dict[str, object] = {"nodes": (tuple(nodes_a), tuple(nodes_b))}
     return Theorem(_TOKEN, a, b, Inference("identities", (t,), data=data))
+
+
+def straight_sides(a: Diagram, b: Diagram, nodes_a: Sequence[int], nodes_b: Sequence[int]) -> Pair:
+    """Both sides with these X spiders written as Z spiders
+    (:func:`~archytaszx.diagram.family_parts.straightened`)."""
+    with _moving("straight"):
+        _valid(a, b)
+        left = family_parts.straightened(a, nodes_a)
+        return left, family_moves.aligned(left, family_parts.straightened(b, nodes_b))
+
+
+@_trace.traced("kernel.straight")
+def straight(
+    t: Theorem, a: Diagram, b: Diagram, nodes_a: Sequence[int], nodes_b: Sequence[int]
+) -> Theorem:
+    """``a = b`` when ``t`` joins the :func:`straight_sides`."""
+    _expects("straight", t, *straight_sides(a, b, nodes_a, nodes_b))
+    data: dict[str, object] = {"nodes": (tuple(nodes_a), tuple(nodes_b))}
+    return Theorem(_TOKEN, a, b, Inference("straight", (t,), data=data))
 
 
 @_trace.traced("kernel.renamed_copies")

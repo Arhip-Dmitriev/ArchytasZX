@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Lean export of the kernel rules renamed_copies and identities on general boxes.
+"""Lean export of the kernel rules renamed_copies, identities and straight on general boxes.
 
 :func:`match_lemma` writes ``GFam.Map`` when a family goes to several families, one per condition;
 :func:`bypass_lemma` writes ``GFam.Bypass`` for one node that is an identity spider.
@@ -667,4 +667,40 @@ def bypass_lemma(out: FamWriter, a: _Fam, c: _Fam, spider: int) -> str:
     return name
 
 
-__all__ = ["Joints", "as_it_is", "bypass_lemma", "match_lemma"]
+def straight_lemma(out: FamWriter, a: _Fam, c: _Fam, nodes: Sequence[int]) -> str:
+    """``GFam.Straight`` of ``a`` and ``c``, which has a Z spider at each of ``nodes``: its name."""
+
+    def kind(i: int) -> str:
+        if i not in nodes:
+            return "exact Or.inl rfl"
+        x = a.nodes[i]
+        own = {ref.direction: k for k, ref in enumerate(a.refs) if int(ref.node_id) == i}
+        ends = own[Direction.OUTPUT], own[Direction.INPUT]
+        labels = ", ".join(_label(k, x.binders) for k in ends)
+        held = ", ".join(
+            f"⟨{_pick(k, len(a.ports), _proof(x.binders))}, rfl, rfl, rfl⟩" for k in ends
+        )
+        rows = []
+        for k, ref in enumerate(a.refs):
+            node = int(ref.node_id)
+            row = f"intro e; cases e; exact Or.{'inl' if k == ends[0] else 'inr'} rfl"
+            if node != i:
+                apart = f"(show ({node} : ℕ) ≠ {i} by decide)"
+                row = f"exact fun e => absurd (congrArg Prod.fst e) {apart}"
+            rows.append(f"\n{PAD}· {row}")
+        return (
+            f"refine Or.inr ⟨_, {labels}, rfl, rfl, {held}, ?_⟩\n"
+            f"{PAD}rintro x {_cases(a.ports)}{''.join(rows)}"
+        )
+
+    name = out.fresh("s")
+    out.decls.append(
+        f"theorem {name} {out.binders(a.params, a.family.assumed)} :\n"
+        f"    GFam.Straight {a.call} {c.call} := by\n  constructor\n"
+        + "  · rfl\n" * 8
+        + _bullet(a.nodes, "n", kind)
+    )
+    return name
+
+
+__all__ = ["Joints", "as_it_is", "bypass_lemma", "match_lemma", "straight_lemma"]

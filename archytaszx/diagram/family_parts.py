@@ -44,7 +44,7 @@ from archytaszx.diagram.general import (
     _scalar_read,
     node_read,
 )
-from archytaszx.diagram.generators import Z_SPIDER
+from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.diagram.links import LinkError, Range, Wires, member
 from archytaszx.diagram.ranges import (
@@ -215,6 +215,28 @@ def without_identities(diagram: Diagram, nodes: Sequence[int]) -> GeneralDiagram
         d.wires = rest + [_joined(d.assumed, *x, *y) for x in met[0] for y in met[1]]
         d.wires = [w for w in d.wires if satisfiable(d.assumed, w.range.at(w.range.vars))]
     d.pieces = [p for i, p in enumerate(d.pieces) if i not in set(nodes)]
+    return d.finish()
+
+
+def straightened(diagram: Diagram, nodes: Sequence[int]) -> GeneralDiagram:
+    """``diagram`` with the nodes at these positions, each an X spider without a phase, of one
+    input and one output of one dimension, written as Z spiders."""
+    d = _draft(diagram)
+    if len(set(nodes)) != len(nodes):
+        raise MoveError("a node is written anew twice")
+    for i in nodes:
+        if not 0 <= i < len(d.pieces):
+            raise MoveError("no node at this position")
+        piece = d.pieces[i]
+        if (
+            piece.node.generator_type is not X_SPIDER
+            or piece.node.phase is not None
+            or [p.direction for p in piece.ports] != [Direction.INPUT, Direction.OUTPUT]
+            or any(p.box is not None for p in piece.ports)
+            or repr(piece.ports[0].dim) != repr(piece.ports[1].dim)
+        ):
+            raise MoveError(f"{piece.name} is no X spider that is a wire")
+        piece.node = replace(piece.node, generator_type=Z_SPIDER)
     return d.finish()
 
 
@@ -525,6 +547,7 @@ __all__ = [
     "one_copy",
     "part",
     "plain_pair",
+    "straightened",
     "with_condition",
     "with_wires",
     "without_identities",
