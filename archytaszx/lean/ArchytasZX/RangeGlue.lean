@@ -266,14 +266,13 @@ theorem glue_congr {O R O' R' : GFam} {J : Lab → Prop} {j : Lab → Lab}
 
 /-! ## Split spiders put together -/
 
-/-- The Z spider copies `h` of `H` with the phaseless `c h`, linked at the ports `a h`, `b h`. -/
+/-- The spiders `h` of `H` with their other halves `c h`, linked at the ports `a h`, `b h`. -/
 structure Hubs (U : GFam) (H : Lab → Prop) (a b c : Lab → Lab) : Prop where
   inj : ∀ h, H h → ∀ k, H k → (a h = a k → h = k) ∧ (b h = b k → h = k) ∧ (c h = c k → h = k)
   apart : ∀ h, H h → ∀ k, H k → a h ≠ b k
   hub : ∀ h, H h → U.N h ∧ ¬H (c h) ∧ U.S (a h) ∧ U.S (b h) ∧ U.K (a h, b h) ∧
     U.own (a h) = h ∧ U.own (b h) = c h
-  kind : ∀ h, H h → ∃ d f, U.kind h = .Z d f ∧ U.kind (c h) = .Z d (fun _ => 1) ∧
-    U.dim (a h) = d ∧ U.dim (b h) = d
+  kind : ∀ h, H h → ∃ d, Halves U U h (c h) (a h) (b h) d ∧ U.dim (a h) = d ∧ U.dim (b h) = d
   alone : ∀ k, U.K k → ∀ h, H h → k = (a h, b h) ∨
     ((k.1 ≠ a h ∧ k.1 ≠ b h) ∧ k.2 ≠ a h ∧ k.2 ≠ b h)
   free : ∀ s, U.B s → ∀ h, H h → U.slot s ≠ a h ∧ U.slot s ≠ b h
@@ -364,8 +363,8 @@ theorem fuse_unfuse (u : Hubs U H a b c) : Unfuse (fuse U H a b c u) U H a b c :
   · exact fun h hh hn => hn.2 h hh rfl
   · intro h hh
     obtain ⟨h1, _, _, _, _, o1, o2⟩ := u.hub h hh
-    obtain ⟨d, f, k1, k2, d1, d2⟩ := u.kind h hh
-    exact ⟨⟨h1, fun k hk e => (u.hub k hk).2.1 (e ▸ hh)⟩, d, f, k1, k1, k2, d1, d2, o1, o2⟩
+    obtain ⟨d, k, d1, d2⟩ := u.kind h hh
+    exact ⟨⟨h1, fun k hk e => (u.hub k hk).2.1 (e ▸ hh)⟩, d, k, d1, d2, o1, o2⟩
   · exact fun _ _ _ => rfl
   · intro p _
     by_cases e : ∃ h, H h ∧ U.own p = c h

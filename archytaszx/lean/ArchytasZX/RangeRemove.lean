@@ -144,8 +144,8 @@ theorem hubs' (u : Remove G O R m gO gR nO nR βO βR) :
     · simp [glue, pair, o2]
   · rintro _ ⟨h, hh, rfl⟩
     obtain ⟨d, f, k1, k2, d1, d2⟩ := u.hub_kind h hh
-    exact ⟨d, f, by simp [glue, pair, k1, NK.map], by simp [glue, pair, k2, NK.map],
-      by simp [glue, pair, d1], by simp [glue, pair, d2]⟩
+    exact ⟨d, Or.inl ⟨f, by simp [glue, pair, k1, NK.map], by simp [glue, pair, k1, NK.map],
+      by simp [glue, pair, k2, NK.map]⟩, by simp [glue, pair, d1], by simp [glue, pair, d2]⟩
   · rintro ⟨k1, k2⟩ hk _ ⟨h, hh, rfl⟩
     simp only [half_inl]
     rcases hk with (⟨h1, h2, hk⟩ | ⟨h1, h2, hk⟩) | ⟨r, r1, r2, e⟩

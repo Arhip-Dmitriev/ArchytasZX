@@ -240,6 +240,7 @@ import ArchytasZX.FamQftMore
 import ArchytasZX.FamSwap
 import ArchytasZX.FamInc
 import ArchytasZX.RangeMatch
+import ArchytasZX.RangeWords
 import ArchytasZX.RangeMerge
 import ArchytasZX.IdxDiagram
 import ArchytasZX.IdxCount

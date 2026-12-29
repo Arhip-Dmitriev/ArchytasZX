@@ -150,13 +150,12 @@ theorem ev_slide {A C : GFam} {i : ℕ} {m a b t : Lab → Lab} (s : Slide A C i
 
 /-! ## Many spiders at one -/
 
-/-- The nodes of `H` are phaseless Z spiders; the port `b n` of `n` is linked to the port `a n` of
-the Z spider `m n`. -/
+/-- The nodes of `H` are phaseless Z spiders or W nodes; the port `b n` of `n`, the only input of a
+W node, is linked to the port `a n` of the spider `m n` of the same sort. -/
 structure Guests (U : GFam) (H : Lab → Prop) (m a b : Lab → Lab) : Prop where
   hub : ∀ n, H n → ¬H (m n) ∧ U.S (a n) ∧ U.S (b n) ∧ U.K (a n, b n) ∧ U.own (a n) = m n ∧
     U.own (b n) = n
-  kind : ∀ n, H n → ∃ d f, U.kind (m n) = .Z d f ∧ U.kind n = .Z d (fun _ => 1) ∧
-    U.dim (a n) = d ∧ U.dim (b n) = d
+  kind : ∀ n, H n → ∃ d, Halves U U (m n) n (a n) (b n) d ∧ U.dim (a n) = d ∧ U.dim (b n) = d
   alone : ∀ k, U.K k → ∀ n, H n → k = (a n, b n) ∨
     ((k.1 ≠ a n ∧ k.1 ≠ b n) ∧ k.2 ≠ a n ∧ k.2 ≠ b n)
   free : ∀ s, U.B s → ∀ n, H n → U.slot s ≠ a n ∧ U.slot s ≠ b n
@@ -241,7 +240,15 @@ theorem Guests.others (u : Guests U H m a b) {g : Lab} (hg : H g) :
       ⟨h4, fun _ _ e => ne (u.inj_a hn hg (Prod.mk.inj e).1)⟩, ?_, ?_⟩
     · rw [fuse_own _ fun _ _ e => h1 (by rw [← h5, e]; exact hg), h5]
     · rw [fuse_own _ fun _ _ e => ne (by rw [← h6, e]), h6]
-  · exact fun n hn => u.kind n hn.1
+  · rintro n ⟨hn, ne⟩
+    obtain ⟨d, k, e⟩ := u.kind n hn
+    refine ⟨d, k.imp id fun ⟨k1, k2, k3, k4, k5, k6, only⟩ =>
+      ⟨k1, k2, k3, k4, k5, k6, fun p hp o => ?_⟩, e⟩
+    by_cases h : U.own p = g
+    · rw [fuse_own_hub (u.one hg) rfl h] at o
+      exact absurd (o ▸ hn) (u.hub g hg).1
+    · rw [fuse_own (u.one hg) fun _ _ => h] at o
+      exact only p hp.1 o
   · exact fun k hk n hn => u.alone k hk.1 n hn.1
   · exact fun s hs n hn => u.free s hs n hn.1
   · exact fun k hk p hp n hn => u.named k hk.1 p hp n hn.1
@@ -311,8 +318,8 @@ theorem ev_merged (T : Finset Lab) : ∀ (U : GFam) (H : Lab → Prop) (u : Gues
 
 /-! ## One node family put into others -/
 
-/-- `C` is `A` with each copy `n` of the family `i`, a phaseless Z spider, put into the Z spider
-`m n` at the other end of the link of `b n` and `a n`; `t` finds `n` from `a n`. The other ports and
+/-- `C` is `A` with each copy `n` of the family `i`, a phaseless Z spider or a W node, put into the
+spider `m n` at the other end of the link of `b n` and `a n`; `t` finds `n` from `a n`. The other ports and
 nodes are renamed by `f` and `fN`, with inverses `g` and `gN`; `f` leads to
 the family `o`, which `C` lacks, at the ports `a n` and `b n`. -/
 structure Merge (A C : GFam) (i o : ℕ) (f g fN gN m a b t : Lab → Lab) : Prop where
@@ -320,8 +327,7 @@ structure Merge (A C : GFam) (i o : ℕ) (f g fN gN m a b t : Lab → Lab) : Pro
   guest : ∀ n, A.N n → n.1 = i → ((m n).1 ≠ i ∧ t (a n) = n) ∧ (A.S (a n) ∧ A.S (b n) ∧
     A.Joined (a n) (b n) ∧ A.own (a n) = m n ∧ A.own (b n) = n) ∧
     ((f (a n)).1 = o ∧ (f (b n)).1 = o) ∧
-    ∃ d x, A.kind (m n) = .Z d x ∧ A.kind n = .Z d (fun _ => 1) ∧ A.dim (a n) = d ∧
-      A.dim (b n) = d
+    ∃ d, Halves A A (m n) n (a n) (b n) d ∧ A.dim (a n) = d ∧ A.dim (b n) = d
   into : ∀ x, A.S x → (∃ n, (A.N n ∧ n.1 = i) ∧ (x = a n ∨ x = b n)) ∨
     (C.S (f x) ∧ g (f x) = x ∧ C.dim (f x) = A.dim x ∧ C.out (f x) = A.out x) ∧
       ((A.own x).1 ≠ i ∧ C.own (f x) = fN (A.own x) ∨
@@ -414,9 +420,9 @@ theorem Merge.guests (u : Merge A C i o f g fN gN m a b t) :
     exact C.held s ((u.slots s).2 hs)
   · intro k hk p hp n hn
     by_cases e : k.1 = i
-    · obtain ⟨_, _, _, d, x, _, h, _⟩ := u.guest k hk e
+    · obtain ⟨_, _, _, d, h, _⟩ := u.guest k hk e
       change p ∈ (A.kind k).legs at hp
-      rw [h] at hp
+      rw [h.legs.2] at hp
       exact absurd hp List.not_mem_nil
     · obtain ⟨h1, _, h2⟩ := u.kept k hk e
       refine off (C.legs _ h1 _ ?_) n hn

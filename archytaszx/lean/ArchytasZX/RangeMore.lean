@@ -393,6 +393,59 @@ namespace GFam
 
 variable {A A' : GFam}
 
+/-- The kinds of a spider `h` of `A` and of its two halves in `A'`, `h` with the port `a` and `c`
+with the port `b`: Z spiders, the half `c` phaseless, or W nodes, `b` the only input of `c`. -/
+def Halves (A A' : GFam) (h c a b : Lab) (d : ℕ) : Prop :=
+  (∃ f, A.kind h = .Z d f ∧ A'.kind h = .Z d f ∧ A'.kind c = .Z d (fun _ => 1)) ∨
+    (0 < d ∧ A.kind h = .C (gW d) ∧ A'.kind h = .C (gW d) ∧ A'.kind c = .C (gW d) ∧
+      A'.out a = true ∧ A'.out b = false ∧
+      ∀ p, A'.S p → A'.own p = c → A'.out p = false → p = b)
+
+theorem Halves.legs {A A' : GFam} {h c a b : Lab} {d : ℕ} (k : Halves A A' h c a b d) :
+    (A'.kind h).legs = [] ∧ (A'.kind c).legs = [] := by
+  rcases k with ⟨_, _, e1, e2⟩ | ⟨_, _, e1, e2, _⟩ <;> exact ⟨by rw [e1]; rfl, by rw [e2]; rfl⟩
+
+/-- The entry of a W node whose output `x` meets the input of another one. -/
+theorem gW_fuse {d s t i c e : ℕ} (hd : 0 < d) (h1 : c = 0 → s = 0) (h2 : e = 0 → t = 0) :
+    gW d (s + t) i (c + e) =
+      ∑ x ∈ range d, gW d (x + s) i ((if x = 0 then 0 else 1) + c) * gW d t x e := by
+  have m0 : 0 ∈ range d := Finset.mem_range.2 hd
+  unfold gW
+  by_cases hi : i = 0
+  · rw [Finset.sum_eq_single 0 _ fun h => absurd m0 h]
+    · by_cases hc : c = 0 <;> by_cases he : e = 0 <;> simp [hi, hc, he]
+    · intro x _ hx
+      simp [hi, hx]
+  · by_cases hc : c = 0
+    · have hs := h1 hc
+      subst hc hs
+      by_cases hid : i < d
+      · rw [Finset.sum_eq_single i _ fun h => absurd (Finset.mem_range.2 hid) h]
+        · simp [hi, hid]
+        · intro x _ hx
+          by_cases x0 : x = 0 <;> simp [hi, hx, x0]
+      · rw [Finset.sum_eq_zero]
+        · simp [hi, hid]
+        · intro x _
+          simp [hi, hid]
+    · rw [Finset.sum_eq_single 0 _ fun h => absurd m0 h]
+      · by_cases he : e = 0
+        · simp [hi, he, h2 he]
+        · have : ¬c + e = 1 := by omega
+          simp [hi, he, this]
+      · intro x _ hx
+        have : ¬1 + c = 1 := by omega
+        rw [ite_eq_right hi, ite_eq_right hx, ite_eq_right fun h => this h.2.2, zero_mul]
+
+theorem sum_of_count {P : Set Lab} (fP : P.Finite) (ν : Lab → ℕ)
+    (h : (∑ᶠ p ∈ P, if ν p = 0 then 0 else 1) = 0) : ∑ᶠ p ∈ P, ν p = 0 := by
+  rw [finsum_mem_eq_finite_toFinset_sum _ fP] at h ⊢
+  refine Finset.sum_eq_zero fun p hp => ?_
+  have := (Finset.sum_eq_zero_iff.1 h) p hp
+  by_contra e
+  rw [ite_eq_right e] at this
+  exact one_ne_zero this
+
 /-- `A'` is `A` with each Z spider copy `h` of `H` split: `h` keeps its coefficients and some
 ports, the phaseless copy `c h` takes the others, and a link joins the ports `a h` and `b h`. -/
 structure Unfuse (A A' : GFam) (H : Lab → Prop) (a b c : Lab → Lab) : Prop where
@@ -407,8 +460,7 @@ structure Unfuse (A A' : GFam) (H : Lab → Prop) (a b c : Lab → Lab) : Prop w
   slot : ∀ b, A.B b → A'.slot b = A.slot b
   node : ∀ n, A'.N n ↔ A.N n ∨ ∃ h, H h ∧ n = c h
   c_new : ∀ h, H h → ¬A.N (c h)
-  hub : ∀ h, H h → A.N h ∧ ∃ d f, A.kind h = .Z d f ∧ A'.kind h = .Z d f ∧
-    A'.kind (c h) = .Z d (fun _ => 1) ∧ A'.dim (a h) = d ∧ A'.dim (b h) = d ∧
+  hub : ∀ h, H h → A.N h ∧ ∃ d, Halves A A' h (c h) (a h) (b h) d ∧ A'.dim (a h) = d ∧ A'.dim (b h) = d ∧
     A'.own (a h) = h ∧ A'.own (b h) = c h
   kind : ∀ n, A.N n → ¬H n → A'.kind n = A.kind n
   own : ∀ p, A.S p → A'.own p = A.own p ∨ H (A.own p) ∧ A'.own p = c (A.own p)
@@ -436,13 +488,13 @@ theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a 
       · rcases u.own p h1 with e | ⟨hk, e⟩
         · exact Or.inl ⟨h1, e ▸ h2, h2⟩
         · exact absurd (e.symm.trans h2) (cH _ _ hk hh)
-      · obtain ⟨_, _, _, _, _, _, _, _, e, _⟩ := u.hub k hk
+      · obtain ⟨_, _, _, _, _, e, _⟩ := u.hub k hk
         exact Or.inr (by rw [e.symm.trans h2])
-      · obtain ⟨_, _, _, _, _, _, _, _, _, e⟩ := u.hub k hk
+      · obtain ⟨_, _, _, _, _, _, e⟩ := u.hub k hk
         exact absurd (e.symm.trans h2) (cH _ _ hk hh)
     · rintro (⟨h1, _, h2⟩ | rfl)
       · exact ⟨_, (u.port p).2 (Or.inl h1), h2, rfl⟩
-      · obtain ⟨_, _, _, _, _, _, _, _, e, _⟩ := u.hub h hh
+      · obtain ⟨_, _, _, _, _, e, _⟩ := u.hub h hh
         exact ⟨_, (u.port _).2 (Or.inr ⟨h, hh, Or.inl rfl⟩), e, rfl⟩
   have new : ∀ h, H h → ∀ p, (∃ o, p ∈ A'.side (c h) o) ↔
       (A.S p ∧ A.own p = h ∧ A'.own p = c h) ∨ p = b h := by
@@ -453,13 +505,13 @@ theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a 
       · rcases u.own p h1 with e | ⟨hk, e⟩
         · exact absurd (A.home p h1) (by rw [← e, h2]; exact u.c_new h hh)
         · exact Or.inl ⟨h1, cinj _ _ hk hh (e.symm.trans h2), h2⟩
-      · obtain ⟨_, _, _, _, _, _, _, _, e, _⟩ := u.hub k hk
+      · obtain ⟨_, _, _, _, _, e, _⟩ := u.hub k hk
         exact absurd (e.symm.trans h2) fun e => cH _ _ hh hk e.symm
-      · obtain ⟨_, _, _, _, _, _, _, _, _, e⟩ := u.hub k hk
+      · obtain ⟨_, _, _, _, _, _, e⟩ := u.hub k hk
         exact Or.inr (by rw [cinj _ _ hk hh (e.symm.trans h2)])
     · rintro (⟨h1, _, h2⟩ | rfl)
       · exact ⟨_, (u.port p).2 (Or.inl h1), h2, rfl⟩
-      · obtain ⟨_, _, _, _, _, _, _, _, _, e⟩ := u.hub h hh
+      · obtain ⟨_, _, _, _, _, _, e⟩ := u.hub h hh
         exact ⟨_, (u.port _).2 (Or.inr ⟨h, hh, Or.inr rfl⟩), e, rfl⟩
   have either : ∀ (X : GFam) n p (P : Prop), ((p ∈ X.side n true ∨ p ∈ X.side n false) → P) ↔
       ((∃ o, p ∈ X.side n o) → P) := by
@@ -482,7 +534,7 @@ theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a 
     · exact fun h hh k hk => (u.inj h ((mH h).1 hh) k ((mH k).1 hk)).2.1
   · exact fun p hp => u.dim p (mem_S.1 hp)
   · intro h hh
-    obtain ⟨_, _, _, _, _, _, e1, e2, _⟩ := u.hub h ((mH h).1 hh)
+    obtain ⟨_, _, _, e1, e2, _⟩ := u.hub h ((mH h).1 hh)
     exact e2.trans e1.symm
   · intro k
     rw [mem_K, mem_K, u.link]
@@ -507,9 +559,9 @@ theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a 
         · rcases u.own p h1 with e | ⟨hk, e⟩
           · exact ⟨h1, e ▸ h2, u.out p h1 ▸ h3⟩
           · exact absurd hn (by rw [← h2, e]; exact u.c_new _ hk)
-        · obtain ⟨_, _, _, _, _, _, _, _, e, _⟩ := u.hub k hk
+        · obtain ⟨_, _, _, _, _, e, _⟩ := u.hub k hk
           exact absurd hk (e.symm.trans h2 ▸ hh)
-        · obtain ⟨_, _, _, _, _, _, _, _, _, e⟩ := u.hub k hk
+        · obtain ⟨_, _, _, _, _, _, e⟩ := u.hub k hk
           exact absurd hn (by rw [← h2, e]; exact u.c_new _ hk)
       · rintro ⟨h1, h2, h3⟩
         refine ⟨(u.port p).2 (Or.inl h1), ?_, (u.out p h1).trans h3⟩
@@ -521,7 +573,7 @@ theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a 
     rw [side, side, u.kind n hn hh]
   · intro h hh ν ν' e ea eb
     have hh := (mH h).1 hh
-    obtain ⟨_, d, f, _, k2, k3, _⟩ := u.hub h hh
+    obtain ⟨k2, k3⟩ := (u.hub h hh).2.choose_spec.1.legs
     constructor
     · refine NK.val_congr fun p hp => ?_
       have hp : ∃ o, p ∈ A'.side h o := by
@@ -545,10 +597,91 @@ theorem ev_unfuse {H : Lab → Prop} {a b c : Lab → Lab} (u : Unfuse A A' H a 
       · exact eb
   · intro h hh ν
     have hh := (mH h).1 hh
-    obtain ⟨_, d, f, k1, k2, k3, d1, _⟩ := u.hub h hh
+    obtain ⟨_, d, k, d1, _⟩ := u.hub h hh
     change (A.kind h).val (A.side h true) (A.side h false) ν = ∑ x ∈ range (A'.dim (a h)),
       (A'.kind h).val (A'.side h true) (A'.side h false) (put ν (a h) x (b h) x) *
       (A'.kind (c h)).val (A'.side (c h) true) (A'.side (c h) false) (put ν (a h) x (b h) x)
+    rcases k with ⟨f, k1, k2, k3⟩ | ⟨hd, k1, k2, k3, oa, ob, only⟩
+    swap
+    · rw [k1, k2, k3, d1]
+      have nab := u.apart h hh h hh
+      obtain ⟨_, _, _, _, _, wa, wb⟩ := u.hub h hh
+      have at' : ∀ x p, A.S p → put ν (a h) x (b h) x p = ν p := fun x p hp =>
+        put_of (fun e => u.a_new h hh (e ▸ hp)) fun e => u.b_new h hh (e ▸ hp)
+      let P : Set Lab := {p | A.S p ∧ A.own p = h ∧ A'.own p = h ∧ A.out p = true}
+      let Q : Set Lab := {p | A.S p ∧ A.own p = h ∧ A'.own p = c h ∧ A.out p = true}
+      have fP : P.Finite := A.finS.subset fun _ hp => hp.1
+      have fQ : Q.Finite := A.finS.subset fun _ hp => hp.1
+      have dis : Disjoint P Q := Set.disjoint_left.2 fun p hp hq =>
+        cH _ _ hh hh (hq.2.2.1.symm.trans hp.2.2.1)
+      have naP : a h ∉ P := fun hp => u.a_new h hh hp.1
+      have s1 : A.side h true = P ∪ Q := by
+        ext p
+        constructor
+        · rintro ⟨q1, q2, q3⟩
+          rcases u.own p q1 with e | ⟨_, e⟩
+          · exact Or.inl ⟨q1, q2, e.trans q2, q3⟩
+          · exact Or.inr ⟨q1, q2, by rw [e, q2], q3⟩
+        · rintro (q | q)
+          · exact ⟨q.1, q.2.1, q.2.2.2⟩
+          · exact ⟨q.1, q.2.1, q.2.2.2⟩
+      have s2 : A'.side h true = insert (a h) P := by
+        ext p
+        constructor
+        · intro hp
+          rcases (old h hh p).1 ⟨_, hp⟩ with q | q
+          · exact Or.inr ⟨q.1, q.2.1, q.2.2, (u.out p q.1).symm.trans hp.2.2⟩
+          · exact Or.inl q
+        · rintro (rfl | q)
+          · exact ⟨(u.port _).2 (Or.inr ⟨h, hh, Or.inl rfl⟩), wa, oa⟩
+          · exact ⟨(u.port p).2 (Or.inl q.1), q.2.2.1, (u.out p q.1).trans q.2.2.2⟩
+      have s3 : A'.side h false = A.side h false := by
+        ext p
+        constructor
+        · intro hp
+          rcases (old h hh p).1 ⟨_, hp⟩ with q | q
+          · exact ⟨q.1, q.2.1, (u.out p q.1).symm.trans hp.2.2⟩
+          · have e := hp.2.2
+            rw [q, oa] at e
+            exact absurd e (by decide)
+        · rintro ⟨q1, q2, q3⟩
+          have q4 := (u.port p).2 (Or.inl q1)
+          have q5 := (u.out p q1).trans q3
+          rcases u.own p q1 with e | ⟨_, e⟩
+          · exact ⟨q4, e.trans q2, q5⟩
+          · exact absurd (only p q4 (by rw [e, q2]) q5 ▸ q1) (u.b_new h hh)
+      have s4 : A'.side (c h) true = Q := by
+        ext p
+        constructor
+        · intro hp
+          rcases (new h hh p).1 ⟨_, hp⟩ with q | q
+          · exact ⟨q.1, q.2.1, q.2.2, (u.out p q.1).symm.trans hp.2.2⟩
+          · have e := hp.2.2
+            rw [q, ob] at e
+            exact absurd e (by decide)
+        · exact fun q => ⟨(u.port p).2 (Or.inl q.1), q.2.2.1, (u.out p q.1).trans q.2.2.2⟩
+      have s5 : A'.side (c h) false = {b h} := by
+        ext p
+        constructor
+        · exact fun hp => only p hp.1 hp.2.1 hp.2.2
+        · rintro rfl
+          exact ⟨(u.port _).2 (Or.inr ⟨h, hh, Or.inr rfl⟩), wb, ob⟩
+      rw [s1, s2, s3, s4, s5]
+      simp only [NK.val]
+      rw [finsum_mem_union dis fP fQ, finsum_mem_union dis fP fQ,
+        gW_fuse hd (sum_of_count fP ν) (sum_of_count fQ ν)]
+      refine Finset.sum_congr rfl fun x _ => ?_
+      rw [finsum_mem_insert _ naP fP, finsum_mem_insert _ naP fP, finsum_mem_singleton,
+        put_fst nab, put_snd]
+      have e1 : ∀ p ∈ P, put ν (a h) x (b h) x p = ν p := fun p hp => at' x p hp.1
+      have e2 : ∀ p ∈ Q, put ν (a h) x (b h) x p = ν p := fun p hp => at' x p hp.1
+      have e3 : ∀ p ∈ A.side h false, put ν (a h) x (b h) x p = ν p := fun p hp => at' x p hp.1
+      have e4 : ∀ p ∈ P, (if put ν (a h) x (b h) x p = 0 then 0 else 1) =
+          if ν p = 0 then 0 else 1 := fun p hp => by rw [e1 p hp]
+      have e5 : ∀ p ∈ Q, (if put ν (a h) x (b h) x p = 0 then 0 else 1) =
+          if ν p = 0 then 0 else 1 := fun p hp => by rw [e2 p hp]
+      rw [finsum_mem_congr rfl e1, finsum_mem_congr rfl e2, finsum_mem_congr rfl e3,
+        finsum_mem_congr rfl e4, finsum_mem_congr rfl e5]
     rw [k1, k2, k3, d1]
     simp only [NK.val, either, old h hh, new h hh, here]
     have nab := u.apart h hh h hh
