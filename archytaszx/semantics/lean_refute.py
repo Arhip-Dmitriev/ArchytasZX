@@ -136,7 +136,7 @@ GEN_LITERAL = True
 """Generated leaf tables also as `RT.unpk` literals, the eliminations run on the literals."""
 GEN_LIT_MIN = 4096
 """Entries from which a generated leaf table gets a literal."""
-DESC_MAX = 300_000
+DESC_MAX = 60_000
 # Steps per `schedR` check between written factor lists of a residue chain.
 SCHED_CHUNK = 16
 # Leaves per `decide +kernel` theorem of a leaf check.
