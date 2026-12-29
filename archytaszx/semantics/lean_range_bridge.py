@@ -976,7 +976,8 @@ def text_theorem(
         head = (
             "/-- Lean reads both texts, and at some values the conditions allow their tensors "
             f"differ. -/\ntheorem main_text :\n    ∃ {binders}, DifferG {named} T0 T1 := by\n"
-            f"  by_contra H\n  refine main fun {args} σ => by_contra fun h => H ⟨{own}, ?_⟩\n"
+            f"  by_contra H\n  refine main fun {args} σ => by_contra fun h => "
+            f"H ⟨{', '.join(own.split())}, ?_⟩\n"
         )
     stated = (
         f"{head}  refine ⟨{_pairs(a.params, held)}, {codes}, ?_,\n"
