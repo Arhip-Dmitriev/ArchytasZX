@@ -78,6 +78,7 @@ from archytaszx.semantics.lean_scalar import (
     ScalarUnsupported,
     signed_parts,
 )
+from archytaszx.semantics.lean_stated import Bound, Hypothesis, LeanText, bound, carry
 
 __all__ = ["NetUnsupported", "check", "export", "lean_project"]
 
@@ -161,7 +162,7 @@ def batched(source: str, least: int | None = None) -> str:
             run.append(re.sub(r"^def ", "noncomputable def ", b, flags=re.MULTILINE))
         else:
             out.append(b)
-    return "\n\n".join(out[:-1])
+    return carry("\n\n".join(out[:-1]), source)
 
 
 _PHASE_TABLES: dict[PhaseVector, tuple[list[int], int] | None] = {}
@@ -872,6 +873,7 @@ class _Export:
         self.nonzero_counts: set[str] = set()
         self.where: list[Defined] = []
         self.where_mults: list[Defined] = []
+        self.assumed: list[Hypothesis] = []
         self.own_tables: set[str] = set()
         self.sp_binders = self.sp_args = ""
         self.sp_hyps = self.sp_hyp_args = ""
@@ -4037,7 +4039,7 @@ class _Export:
         before = len(self.sc.opaques)
         point = c.excluded
         if point is not None and self.sym.kind_of(point[0], "ℕ") in ("ℕ", "ℤ"):
-            return f"{self.sym.name(point[0], 'ℕ')} ≠ {point[1]}"
+            return Bound(str(point[0]), "≠", int(point[1])).text(self.sym.name(point[0], "ℕ"))
         try:
             rename = {}
             for x, _ in c.ranges:
@@ -4075,11 +4077,15 @@ class _Export:
 
     def where_hyps(self, conditions: Sequence[Defined], start: int = 0) -> tuple[str, str]:
         """The hypotheses ``h_def`` of ``conditions`` numbered from ``start``, and their names."""
-        named = [(f"h_def{i}", self.condition(c)) for i, c in enumerate(conditions, start)]
-        self.sc.given += [
-            g for (n, _), c in zip(named, conditions, strict=True) if (g := self.given(n, c))
+        named = [
+            Hypothesis(f"h_def{i}", self.condition(c), (c,))
+            for i, c in enumerate(conditions, start)
         ]
-        return " ".join(f"({n} : {t})" for n, t in named), " ".join(n for n, _ in named)
+        self.sc.given += [
+            g for h, c in zip(named, conditions, strict=True) if (g := self.given(h.name, c))
+        ]
+        self.assumed += named
+        return " ".join(h.printed() for h in named), " ".join(h.name for h in named)
 
     def range_mults(self) -> None:
         """The conditions on multiplicities as hypotheses, once these are bound."""
@@ -4136,13 +4142,16 @@ class _Export:
         """The binders and hypotheses of every parameter: the counts of ``sides`` start at 0,
         and every scalar of ``sides`` is defined."""
         self.set_range(*sides)
+        self.assumed = []
         where, where_args = self.where_hyps(self.where)
         params = [(n, ty) for _, n, ty in self.param_items()]
         nats = self.positive(params)
+        low = [bound(f"h_{n}", n, raw, "<", 0) for raw, n, _ in self.param_items() if n in nats]
+        self.assumed += low
         self.binders = " ".join(f"({n} : {ty})" for n, ty in params)
         self.args = " ".join(n for n, _ in params)
-        self.hyps = " ".join(f"(h_{n} : 0 < {n})" for n in nats)
-        self.hyp_args = " ".join(f"h_{n}" for n in nats)
+        self.hyps = " ".join(h.printed() for h in low)
+        self.hyp_args = " ".join(h.name for h in low)
         self.hyps, self.hyp_args = _join(self.hyps, where), _join(self.hyp_args, where_args)
         if self.alg_cert is not None:
             self.hyps = _join(self.hyps, _THETA_HYPS)
@@ -4326,9 +4335,8 @@ class _Export:
             ),
         ]
         if not drain:
-            return "\n".join(
-                [*header, "", "\n\n".join([*tables, *self.decls]), "", "end ArchytasZX.Export", ""]
-            )
+            text = "\n\n".join([*tables, *self.decls])
+            return self.handed("\n".join([*header, "", text, "", "end ArchytasZX.Export", ""]))
         decls, self.decls = self.decls, []
         decls.reverse()
         with tempfile.TemporaryFile("w+", encoding="utf-8", newline="") as fh:
@@ -4343,7 +4351,11 @@ class _Export:
             text = ""
             while chunk := fh.read(READ_CHUNK):
                 text += chunk
-            return text
+            return self.handed(text)
+
+    def handed(self, text: str) -> str:
+        """``text`` with the hypotheses of the theorems when a scalar is undefined somewhere."""
+        return LeanText(text, self.assumed) if self.where or self.nonzero_counts else text
 
 
 READ_CHUNK = 1 << 22

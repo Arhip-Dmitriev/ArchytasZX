@@ -32,6 +32,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
+from archytaszx.semantics.lean_stated import carry
 from archytaszx.semantics.restrict import (
     DIMENSION,
     EQ,
@@ -221,7 +222,7 @@ def _joined(source: str, parts: Sequence[str | tuple[int, int]]) -> str:
         start, stop = part
         for i in range(start, stop, JOIN_CHUNK):
             out += source[i : min(i + JOIN_CHUNK, stop)]
-    return out
+    return carry(out, source)
 
 
 def _stripped(source: str, stop: int) -> int:
@@ -530,5 +531,6 @@ def _before_end(source: str, decl: str) -> str:
     """``source`` with ``decl`` before its closing ``end``."""
     marker = re.search(r"^end [^\n]*\s*\Z", source, re.MULTILINE)
     if marker is None:
-        return f"{source.rstrip()}\n\n{decl}"
-    return f"{source[: marker.start()].rstrip()}\n\n{decl}\n{source[marker.start() :]}"
+        return carry(f"{source.rstrip()}\n\n{decl}", source)
+    text = f"{source[: marker.start()].rstrip()}\n\n{decl}\n{source[marker.start() :]}"
+    return carry(text, source)

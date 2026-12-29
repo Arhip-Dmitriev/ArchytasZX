@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+import copy
+import pickle
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -23,11 +25,21 @@ import pytest
 
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Session, Text, run
-from archytaszx.repl.parser import parse_dsl
+from archytaszx.repl.parser import parse_diagram, parse_dsl
 from archytaszx.semantics import kernel, lean_idx_family
-from archytaszx.semantics.defined import needed_conditions, unstated
+from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.defined import needed_conditions
 from archytaszx.semantics.family_proof import general_proof
 from archytaszx.semantics.lean_net import check
+from archytaszx.semantics.lean_stated import (
+    Bound,
+    Hypothesis,
+    LeanText,
+    bound,
+    carry,
+    held,
+    unstated,
+)
 
 from . import test_adder_boxed as boxed
 from . import test_family_proof as family
@@ -112,58 +124,123 @@ ODD = _sides("ghz_log_depth", "(2^n - n - 2)/(2^n - n - 2)")
 """Sides undefined at n = 0, and where ``2^n - n - 2`` is 0."""
 
 
+LOW = Hypothesis("h_n", "0 < n", (Bound("n", "<", 0),))
+NOT = bound("h_def0", "n", "n", "≠", 0)
+
+
+def _file(goal: str, *held: Hypothesis) -> LeanText:
+    return LeanText(f"theorem main {goal} := by\n  simp\n", held)
+
+
 @pytest.mark.parametrize(
-    ("goal", "stated"),
+    ("goal", "held", "stated"),
     [
-        ("(n : ℕ) (h_def0 : n ≠ 0) : P n", True),
-        ("(n : ℕ) (h_n : 0 < n) : P n", True),
-        ("(n : ℕ) (hn : 1 ≤ n) : P n", True),
-        (": ∀ (n : ℕ), 2 ≤ n → P n", True),
-        ("(n : ℕ) : P n", False),
-        ("(n : ℕ) (hn : 0 ≤ n) : P n", False),
-        ("(n : ℕ) (h_def0 : n ≠ 1) : P n", False),
-        ("(m n : ℕ) (h_def0 : m ≠ 0) : P n", False),
-        ("(n : ℕ) (h : 1 ≤ n + 1) : P n", False),
-        ("(n : ℕ) (h : 10 ≠ 0) : P n", False),
-        ("(n m : ℕ) (h : 1 ≤ n ∨ 1 ≤ m) : P n", False),
+        ("(n : ℕ) (h_def0 : n ≠ 0) : P n", [NOT], True),
+        ("(n : ℕ) (h_n : 0 < n) : P n", [LOW], True),
+        ("(n : ℕ) (hn : 1 ≤ n) : P n", [bound("hn", "n", "n", "≤", 1)], True),
+        ("(n : ℕ) (hn : 0 ≤ n) : P n", [bound("hn", "n", "n", "≤", 0)], False),
+        ("(n : ℕ) (h_def0 : n ≠ 1) : P n", [bound("h_def0", "n", "n", "≠", 1)], False),
+        ("(m n : ℕ) (h_def0 : m ≠ 0) : P n", [bound("h_def0", "m", "m", "≠", 0)], False),
+        ("(n : ℕ) (h_def0 : n ≠ 0) : P n", [], False),
+        ("(n : ℕ) : P n", [NOT], False),
+        ("(n : ℕ) (h_def0 : n ≠ 1) : P n", [NOT], False),
+        ("(n : ℕ) (h_def0 : n ≠ 0 → Q) : P n", [NOT], False),
+        ("(m n : ℕ) (h_def0 : n ≠ 0) (h_def1 : m ≠ 0) : P n", [NOT], False),
+        ("(n : ℕ) (h_def0 : n ≠ 0) : ∀ n, (h_def0 : n ≠ 0) → P n", [NOT], False),
     ],
 )
-def test_the_condition_is_read_from_the_theorem(goal: str, stated: bool) -> None:
-    assert (unstated(f"theorem main {goal} := by\n  simp\n", "main", PAIR) == "") is stated
+def test_the_data_and_the_theorem_state_the_condition(
+    goal: str, held: list[Hypothesis], stated: bool
+) -> None:
+    assert (unstated(_file(goal, *held), "main", PAIR) == "") is stated
 
 
-def test_the_condition_is_read_from_every_final_theorem() -> None:
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "(n : ℕ) (h_def0 : n ≠ 0) : P n",
+        "(m n : ℕ) : f n = if 0 < n then 1 else 2",
+        "(m n : ℕ) : P (fun n => 0 < n)",
+        "(m n : ℕ) : ∀ j, (∃ n, 0 < n) → P j",
+        "(m n : ℕ) (h_def0 : m + n ≠ 0) : P n",
+        "(m n : ℕ) (h : m - 1 ≤ n) : P n",
+        "(m n : ℕ) (h : 0 < n.pred) : P n",
+        "(m n : ℕ) (h : 0 < n → 3 < m) : P n",
+        "(m n : ℕ) (h : n = 0 → n ≠ 0 → Q) : P n",
+        "(m n : ℕ) (h : Not $ m = 0 ∧ 0 < n) : P n",
+        "(m n : ℕ) (e : m = n) : ∀ (n), n ≠ 0 → P m",
+        "(m n : ℕ) (e : m = n) : ∀ ⦃n : ℕ⦄, n ≠ 0 → P m",
+        "(k : ℕ) (h : n ≠ 0) : P k",
+        "(m n : ℕ) : Defined_n m → P n",
+    ],
+)
+def test_a_text_without_data_states_nothing(goal: str) -> None:
+    text = f"theorem main {goal} := by\n  simp\n"
+    assert unstated(text, "main", PAIR) == "n != 0"
+    assert unstated(_file(goal), "main", PAIR) == "n != 0"
+
+
+def test_every_final_theorem_holds_the_hypotheses() -> None:
     held = "theorem main (n : ℕ) (h_def0 : n ≠ 0) : P n := by simp\n"
-    assert unstated(held + "theorem main_diagrams (n : ℕ) : Q n := by simp\n", "main", PAIR)
-    assert unstated(held, "other", PAIR) and unstated("", "main", PAIR)
-    assert unstated("theorem lemma0 (n : ℕ) (h : n ≠ 0) : P n := by simp\n", "main", PAIR)
-
-
-def test_the_condition_is_read_from_the_outermost_namespace() -> None:
     bare = "theorem main (n : ℕ) : P n := by simp\n"
-    held = "theorem main_diagrams (n : ℕ) (h_def0 : n ≠ 0) : Q n := by simp\n"
+    more = held + "theorem main_diagrams (n : ℕ) : Q n := by simp\n"
+    assert unstated(LeanText(held, [NOT]), "main", PAIR) == ""
+    assert unstated(LeanText(more, [NOT]), "main", PAIR) == "n != 0"
+    assert unstated(LeanText(held, [NOT]), "other", PAIR) == "n != 0"
     inner = f"namespace X.Unscaled\n{bare}end X.Unscaled\nnamespace X\n{held}end X\n"
-    assert unstated(inner, "main", PAIR) == ""
+    assert unstated(LeanText(inner, [NOT]), "main", PAIR) == ""
     outer = f"namespace X.Unscaled\n{held}end X.Unscaled\nnamespace X\n{bare}end X\n"
-    assert unstated(outer, "main", PAIR) == "n != 0"
-    assert unstated(outer.replace("X.Unscaled", "X"), "main", PAIR) == "n != 0"
+    assert unstated(LeanText(outer, [NOT]), "main", PAIR) == "n != 0"
+    noted = f"/-\n{held}-/\nnamespace X\n{bare}end X\n"
+    assert unstated(LeanText(noted, [NOT]), "main", PAIR) == "n != 0"
 
 
-def test_the_opaque_propositions_are_read_from_the_theorem() -> None:
-    axiom = "axiom Defined_n : Nat → Prop\n"
-    held = "theorem main : ∀ (n : Nat), Defined_n n → A n = B n :=\n  x\n"
-    assert unstated(axiom + held, "main", PAIR) == ""
-    assert unstated(axiom + held.replace("Defined_n n → ", ""), "main", PAIR) == "n != 0"
-    assert unstated(held, "main", PAIR) == "n != 0"
+def test_a_text_made_from_a_file_keeps_its_data() -> None:
+    source = _file("(n : ℕ) (h_def0 : n ≠ 0) : P n", NOT)
+    again = carry("import X\n" + source, source)
+    assert unstated(again, "main", PAIR) == "" and unstated("" + source, "main", PAIR)
+    assert pickle.loads(pickle.dumps(source)).held == copy.deepcopy(source).held == (NOT,)
+    assert carry("x", "y") == "x" and not isinstance(carry("x", "y"), LeanText)
 
 
 def test_a_condition_that_is_no_single_count() -> None:
-    assert len(needed_conditions(*ODD)) == 1
-    held = "theorem main (n : ℕ) (h_def0 : (2 : ℂ) ^ n - (n + 2) ≠ 0) : P n := by simp\n"
-    assert unstated(held, "main", ODD) == ""
-    deep = held.replace("(n + 2)", "((n + (2 : ℂ)) * (1))")
-    assert unstated(deep, "main", ODD) == ""
-    assert unstated("theorem main (n : ℕ) (h_def0 : n ≠ 0) : P n := by simp\n", "main", ODD)
+    [condition] = needed_conditions(*ODD)
+    goal = "(n : ℕ) (h_def0 : c ≠ 0) : P n"
+    assert unstated(_file(goal, Hypothesis("h_def0", "c ≠ 0", (condition,))), "main", ODD) == ""
+    assert unstated(_file(goal, Hypothesis("h_def0", "c ≠ 0", ())), "main", ODD)
+    assert unstated(_file("(n : ℕ) (h_n : 0 < n) : P n", LOW), "main", ODD)
+
+
+def _two(factor: str) -> tuple[Diagram, Diagram]:
+    text = "dim d\ncount n\na = Z(1 -> 1, d)\nscalar "
+    return parse_diagram(f"{text}1/(m+n)*({factor})"), parse_diagram(f"{text}1/(m+n)")
+
+
+def test_two_conditions_are_compared_and_not_counted() -> None:
+    pair = _two("(2*m-3*n)/(2*m-3*n)")
+    one, two = needed_conditions(*pair)
+    first, second = Hypothesis("h_def0", "a ≠ 0", (one,)), Hypothesis("h_def1", "b ≠ 0", (two,))
+    again = Hypothesis("h_def1", "b ≠ 0", (one,))
+    goal = "(n : ℕ) (h_def0 : a ≠ 0) (h_def1 : b ≠ 0) : P n"
+    assert unstated(_file(goal, first, second), "main", pair) == ""
+    assert unstated(_file(goal, first, again), "main", pair) == two.text()
+
+
+NATURAL = ["1/(m-n+1)", "1/(m*n-n-1)", "1/(2^n-n-2)", "1/(sqrt(d)-2)", "1/(n-m)"]
+
+
+@pytest.mark.parametrize("scalar", NATURAL)
+def test_a_printed_condition_is_over_the_complex_numbers(scalar: str) -> None:
+    text = f"dim d\ncount n, m\na = Z(1 -> 1, d)\nscalar {scalar}"
+    pair = parse_diagram(text), parse_diagram(text)
+    theorem = decide_equal(*pair).proof
+    assert isinstance(theorem, kernel.Theorem)
+    source = kernel.lean(theorem)
+    given = [h.text for h in held(source) if h.name.startswith("h_def")]
+    assert given
+    for shown in given:
+        assert " - " not in shown and " / " not in shown and "⁻¹" not in shown
+        assert re.search(r": ℂ\)|rt ", shown)
 
 
 def test_a_pair_without_a_condition_needs_none() -> None:
@@ -194,5 +271,5 @@ def test_a_symbolic_proof_without_the_condition_is_refused() -> None:
     source = "theorem main (n : ℕ) : P n := by simp\n"
     with pytest.raises(kernel.KernelError, match="n != 0"):
         kernel.Symbolic(*PAIR, source)
-    held = source.replace("(n : ℕ)", "(n : ℕ) (h_def0 : n ≠ 0)")
-    assert kernel.Symbolic(*PAIR, held).source == held
+    stated = LeanText(source.replace("(n : ℕ)", "(n : ℕ) (h_def0 : n ≠ 0)"), [NOT])
+    assert kernel.Symbolic(*PAIR, stated).source == stated

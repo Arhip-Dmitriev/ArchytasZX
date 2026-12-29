@@ -78,6 +78,7 @@ from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_recur import recursion_body, within_lemma
 from archytaszx.semantics.lean_range_remove import Data, removal_body
 from archytaszx.semantics.lean_range_unroll import Unrolled, _texts, unroll_lemma, unrolled
+from archytaszx.semantics.lean_stated import Hypothesis, LeanText
 
 if TYPE_CHECKING:
     from archytaszx.semantics.kernel import Cuts, Pair, Theorem
@@ -129,6 +130,7 @@ class RangeExport(FamWriter):
         self.plain: list[str] = []
         self.proved: dict[tuple[str, str], str] = {}
         self.rates: dict[str, str] = {}
+        self.held: dict[str, Hypothesis] = {}
         self.heads = {"import ArchytasZX.RangeMore", "import ArchytasZX.RangeScalar"}
 
     def theorem(self, t: Theorem) -> str:
@@ -885,6 +887,7 @@ class RangeExport(FamWriter):
         t = _without_scalar(t)
         last = self.theorem(t)
         a, c = self.fam(t.lhs), self.fam(t.rhs)
+        self.held[name] = self.assumption(a.params, a.family.assumed)
         proof = f"{last} {self.args(a.params)} σ"
         one, two = "", ""
         if t is not whole:
@@ -1079,7 +1082,7 @@ def export_general(t: Theorem, name: str = "main") -> str:
             read_back(text, title, (one.lhs, one.rhs), named)
         except ReadBackError as exc:
             raise NetUnsupported(f"the file read back is not shown to be the pair: {exc}") from exc
-    return text
+    return LeanText(text, [out.held[name]])
 
 
 def _listed(labels: Sequence[int], at: Sequence[int], n: int) -> str:

@@ -72,6 +72,7 @@ from archytaszx.semantics.lean_scalar import (
     ScalarUnsupported,
     raised_power,
 )
+from archytaszx.semantics.lean_stated import bound
 
 DMon = tuple[int, tuple[int, ...]]
 IPoly = tuple[tuple[tuple[int, ...], int], ...]
@@ -6370,13 +6371,18 @@ class _SymExport:
         out = self.out
         binders = " ".join(f"({n} : {ty})" for _, n, ty in self.params)
         args = " ".join(n for _, n, _ in self.params)
+        out.assumed = []
         hyps = []
         for i, nm in enumerate(self.dnames[: self.nsym]):
             low = self.fl[i] if i < len(self.fl) else 0
-            hyps.append(f"(h_{nm} : {max(low, 1)} ≤ {nm})")
-        positive = [n for raw, n, _ in self.params if raw in out.nonzero_counts]
+            out.assumed.append(bound(f"h_{nm}", nm, self.dsyms[i], "≤", max(low, 1)))
+            hyps.append(out.assumed[-1].printed())
+        named = [(raw, n) for raw, n, _ in self.params if raw in out.nonzero_counts]
+        positive = [n for _, n in named]
         hyps += [f"(hc{j} : {c})" for j, c in enumerate(self.constraints)]
-        hyps += [f"(h_{n} : 0 < {n})" for n in positive]
+        above = [bound(f"h_{n}", n, raw, "<", 0) for raw, n in named]
+        out.assumed += above
+        hyps += [h.printed() for h in above]
         where, where_args = out.where_hyps(out.where)
         hyp_args = " ".join(
             [

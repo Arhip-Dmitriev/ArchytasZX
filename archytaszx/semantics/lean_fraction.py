@@ -31,6 +31,7 @@ from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.lean_net import NetUnsupported, _Export, _paren, scalar_counts
 from archytaszx.semantics.lean_scalar import Cr, Ex, Inv, Rt, ScalarUnsupported, signed_parts
+from archytaszx.semantics.lean_stated import LeanText, held
 
 __all__ = ["export_fraction", "same_fraction", "unproved_scalars"]
 
@@ -786,12 +787,16 @@ def export_fraction(
         lines.append("  rw [hc]")
     else:
         lines += ["  have e := h.2 σ hσ", "  simp only [one_mul] at e", "  rw [e, hc]"]
+    printed = {b.text() for b in kept}
+    given = [replace(h, name=re.sub(r"^h_def", "h_base", h.name)) for h in held(source)]
+    given = [h for h in [*given, *out.assumed] if h.printed() in printed]
     note = "  The scalars are one fraction written in two ways: the pair with both scalars 1, then"
     head = source.split("-/\n", 1)[0].removeprefix("/-\n") if source.startswith("/-") else ""
-    return (
+    return LeanText(
         f"/-\n{note}\n  the equality of the scalars.\n{head}-/\n\n"
         + "\n".join(imports)
         + f"\n{text.rstrip()}\n\nnamespace ArchytasZX.Export\n\nopen ArchytasZX\n\n"
         + "\n".join(lines)
-        + "\n\nend ArchytasZX.Export\n"
+        + "\n\nend ArchytasZX.Export\n",
+        given,
     )

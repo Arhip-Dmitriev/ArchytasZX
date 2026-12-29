@@ -21,7 +21,7 @@ The witnesses are written out; what is left are linear facts for ``omega``.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -56,6 +56,7 @@ from archytaszx.diagram.ranges import (
     at_most,
     below,
     both,
+    conjuncts,
     either,
     equal,
     holds,
@@ -67,6 +68,7 @@ from archytaszx.diagram.ranges import (
     words_of,
 )
 from archytaszx.semantics.lean_net import NetUnsupported, _Export
+from archytaszx.semantics.lean_stated import Bound, Hypothesis
 
 Names = Mapping[str, str]
 """The Lean term of each name."""
@@ -315,6 +317,16 @@ def _prop(cond: Cond, names: Names) -> str:
     return f"{_sum(plus, names, ints)} {sign} {_sum(minus, names, ints)}"
 
 
+def _least(assumed: Cond) -> Iterator[Bound]:
+    """The conjuncts of ``assumed`` that are a least value of one count."""
+    for part in conjuncts(assumed):
+        term = part.term
+        if part.kind == "le" and len(term.coeffs) == 1:
+            ((atom, factor),) = term.coeffs
+            if isinstance(atom, str) and factor == -1 and term.const >= 0:
+                yield Bound(atom, "≤", term.const)
+
+
 def held(word: Word, names: Names) -> str:
     """The length and the bound of the digits of a named word."""
     text = names[word.name]
@@ -517,11 +529,16 @@ class FamWriter:
         words = [w for n, w in self.fixed.items() if n in params]
         numbers = [t for t in params.values() if not isinstance(t, WordText)]
         lists = "".join(f"({params[w.name]} : List ℕ) " for w in words)
+        named = f"({' '.join(numbers)} : ℕ) " if numbers else ""
+        return f"{reals}{named}{lists}{self.assumption(params, assumed).printed()}"
+
+    def assumption(self, params: Names, assumed: Cond) -> Hypothesis:
+        """The hypothesis ``hp`` that the counts and words of ``params`` meet ``assumed``."""
+        words = [w for n, w in self.fixed.items() if n in params]
         least = [at_most(num(1), var(n)) for n in self.sizes if n in params]
         assumed = both(assumed, *least)
         stated = " ∧ ".join([*(held(w, params) for w in words), _prop(_pruned(assumed), params)])
-        named = f"({' '.join(numbers)} : ℕ) " if numbers else ""
-        return f"{reals}{named}{lists}(hp : {stated})"
+        return Hypothesis("hp", stated, tuple(_least(assumed)))
 
     def args(self, params: Names, proof: str = "hp") -> str:
         return " ".join([*self.reals.values(), *params.values(), proof])

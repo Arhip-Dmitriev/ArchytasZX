@@ -140,7 +140,7 @@ from archytaszx.semantics.certificate import (
     _replay_one,
     compare_structure,
 )
-from archytaszx.semantics.defined import can_vanish, holds_where, needed_conditions, unstated
+from archytaszx.semantics.defined import Defined, can_vanish, holds_where, needed_conditions
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.induction import (
     CutRegion,
@@ -154,6 +154,7 @@ from archytaszx.semantics.induction import (
 )
 from archytaszx.semantics.lean_fraction import export_fraction
 from archytaszx.semantics.lean_scalar import ScalarUnsupported
+from archytaszx.semantics.lean_stated import Hypothesis, LeanText, carry, unstated
 from archytaszx.semantics.prove import (
     _INDUCTION_ERRORS,
     InductionProof,
@@ -3098,6 +3099,7 @@ class _Lean:
         self.step: dict[str, int] = {}
         self.counts: frozenset[str] = frozenset()
         self.where: dict[tuple[str, ...], str] = {}
+        self.conditions: dict[tuple[str, ...], tuple[Defined, ...]] = {}
 
     def restrict(self, t: Theorem) -> None:
         """Declares, per set of counts that conditions of ``t``'s scalars read, one proposition
@@ -3106,13 +3108,20 @@ class _Lean:
         if not holds_where(t.lhs, t.rhs):
             return
         for c in needed_conditions(t.lhs, t.rhs):
-            groups.setdefault(tuple(sorted(c.free_symbols & self.counts)), []).append(c.text())
+            read = tuple(sorted(c.free_symbols & self.counts))
+            groups.setdefault(read, []).append(c.text())
+            self.conditions[read] = (*self.conditions.get(read, ()), c)
         for read, texts in sorted(groups.items()):
             end = "".join(f"_{_var(v)}" for v in read)
             self.where[read] = end
             kind = " → ".join([*["Nat"] * len(read), "Prop"])
             note = f"holds where the scalars are defined: {', '.join(sorted(texts))}"
             self.decls.append(f"/-- {_comment(note)} -/\naxiom Defined{end} : {kind}")
+
+    def premise(self, read: tuple[str, ...], end: str) -> Hypothesis:
+        """The premise that the conditions reading the counts ``read`` hold."""
+        text = " ".join([f"Defined{end}", *(_var(v) for v in read)])
+        return Hypothesis("", text, self.conditions[read])
 
     def defined(self, binders: Sequence[str]) -> tuple[str, str]:
         """The hypotheses ``Defined`` of a statement over ``binders``, those whose counts it
@@ -3121,7 +3130,7 @@ class _Lean:
         for read, end in self.where.items():
             args = [_var(v) for v in read]
             if set(args) <= set(binders):
-                held += f"{' '.join([f'Defined{end}', *args])} → "
+                held += f"{self.premise(read, end).printed()} "
                 names += f" h_def{end}"
         return held, names
 
@@ -3890,7 +3899,8 @@ def _expanded_export(
         return None
     if "\naxiom " in source or not source.startswith("/-\n"):
         return None
-    return "/-\n  Every phase is written as a sum.\n" + source.removeprefix("/-\n")
+    text = "/-\n  Every phase is written as a sum.\n" + source.removeprefix("/-\n")
+    return carry(text, source)
 
 
 NO_GENERAL_EXPORT = "there is none for a refutation of general boxes with counts left open"
@@ -3954,10 +3964,8 @@ UNSTATED = "no route states in its theorem that the scalars are defined only whe
 
 
 def _unstated(source: str, name: str, claim: Theorem | Symbolic) -> str:
-    """:func:`~archytaszx.semantics.defined.unstated` for the claim's sides and clauses."""
-    general = claim.lhs.family is not None or claim.rhs.family is not None
-    var = (lambda v: "p_" + re.sub(r"\W", "_", v.replace("·", ""))) if general else _var
-    return unstated(source, name, (claim.lhs, claim.rhs), claim.domain, var)
+    """:func:`~archytaszx.semantics.lean_stated.unstated` for the claim's sides and clauses."""
+    return unstated(source, name, (claim.lhs, claim.rhs), claim.domain)
 
 
 _EXPORTING: ContextVar[bool] = ContextVar("exporting", default=False)
@@ -4200,7 +4208,8 @@ def _lean(
             "axiom Diagram : Type",
         ]
         tail = "end ArchytasZX"
-    return "\n".join([*header, "", "\n\n".join(out.decls), "", tail, ""])
+    text = "\n".join([*header, "", "\n\n".join(out.decls), "", tail, ""])
+    return LeanText(text, [out.premise(*x) for x in out.where.items()]) if out.where else text
 
 
 INDUCTED_DEPTH = 2
@@ -4514,7 +4523,8 @@ def _renamed(source: str, name: str) -> str:
     if not decls:
         raise KernelError("no theorem main in the export")
     pattern = "|".join(re.escape(x) for x in sorted(decls, key=len, reverse=True))
-    return re.sub(rf"(?<![\w.'])({pattern})(?![\w'])", lambda m: name + m[1][len("main") :], source)
+    text = re.sub(rf"(?<![\w.'])({pattern})(?![\w'])", lambda m: name + m[1][len("main") :], source)
+    return carry(text, source)
 
 
 def _lean_restricted(
@@ -4754,7 +4764,7 @@ def _with_concrete(family: str, left: Diagram, right: Diagram, clauses: Sequence
     if concrete is None or not diagram_level(concrete):
         return family
     body, _, _ = _nest(concrete, "Inst")
-    return f"{family.rstrip()}\n\n{body}\n"
+    return carry(f"{family.rstrip()}\n\n{body}\n", family)
 
 
 _OPAQUE_AXIOM = re.compile(r"^axiom ", re.MULTILINE)

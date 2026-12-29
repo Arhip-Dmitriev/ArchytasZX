@@ -32,6 +32,7 @@ from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics.defined import defined_text, excluded_counts
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_scalar import _lift
+from archytaszx.semantics.lean_stated import LeanText, bound
 
 End = tuple[int, bool, int]
 """A template leg: node, output, position."""
@@ -506,11 +507,13 @@ def _end(p: End) -> str:
 
 
 class _Export:
-    """The Lean source of one pair, its theorem without the counts ``out``."""
+    """The Lean source of one pair, its theorem without the values ``out`` of ``count``."""
 
-    def __init__(self, left: Hub, right: Hub, var: str, out: Sequence[int] = ()) -> None:
+    def __init__(
+        self, left: Hub, right: Hub, var: str, count: str, out: Sequence[int] = ()
+    ) -> None:
         self.hubs, self.var = {"L": left, "R": right}, var
-        self.held = [f"{var} ≠ {x}" for x in out]
+        self.held = [bound(f"h_def{i}", var, count, "≠", x) for i, x in enumerate(out)]
         self.d = left.d
         _need(right.d == left.d and sp.isprime(left.d), "sides of other dimensions")
         _need(len(left.bnd) == len(right.bnd), "boundaries of different lengths")
@@ -1031,7 +1034,7 @@ class _Export:
                 f"  {self.plain()}\n  {tactic}"
             )
         self.out += cases
-        given = "".join(f" (h_def{i} : {x})" for i, x in enumerate(self.held))
+        given = "".join(f" {h.printed()}" for h in self.held)
         words = " ∨ ".join(f"τ = {_nats(s)}" for s in slots)
         self.out.append(
             f"theorem {name} ({var} : ℕ){given} :\n"
@@ -1045,7 +1048,10 @@ class _Export:
         )
         where = ("`0`", "included")
         if self.held:
-            where = "where the", f"scalars are defined: {', '.join(f'`{x}`' for x in self.held)}"
+            where = (
+                "where the",
+                f"scalars are defined: {', '.join(f'`{h.text}`' for h in self.held)}",
+            )
         head = [
             "import ArchytasZX",
             "",
@@ -1067,7 +1073,8 @@ class _Export:
             "set_option linter.all false",
             "",
         ]
-        return "\n".join(head) + "\n" + "\n\n".join(self.out) + "\n\nend ArchytasZX.Export\n"
+        text = "\n".join(head) + "\n" + "\n\n".join(self.out) + "\n\nend ArchytasZX.Export\n"
+        return LeanText(text, self.held)
 
 
 def export_hub(left: Diagram, right: Diagram, name: str = "main") -> str:
@@ -1087,7 +1094,9 @@ def export_hub(left: Diagram, right: Diagram, name: str = "main") -> str:
     out = excluded_counts(left, right, count.name)
     if out is None:
         raise NetUnsupported(f"a scalar is defined only where {defined_text(left, right)}")
-    return _Export(Hub(left, count), Hub(right, count), _var(str(count)), out).source(name)
+    return _Export(Hub(left, count), Hub(right, count), _var(str(count)), str(count), out).source(
+        name
+    )
 
 
 __all__ = ["Hub", "export_hub"]

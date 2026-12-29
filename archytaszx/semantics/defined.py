@@ -17,8 +17,7 @@ from __future__ import annotations
 
 import itertools
 import math
-import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -44,7 +43,6 @@ __all__ = [
     "open_conditions",
     "undefined_at",
     "undefined_expression",
-    "unstated",
 ]
 
 
@@ -301,76 +299,6 @@ def excluded_counts(left: Diagram, right: Diagram, count: str) -> list[int] | No
     if any(p is None or p[0].name != count for p in points):
         return None
     return sorted({int(p[1]) for p in points if p is not None and p[1] >= 0})
-
-
-def unstated(
-    source: str,
-    name: str,
-    pair: tuple[Diagram, Diagram],
-    clauses: Sequence[Clause] = (),
-    var: Callable[[str], str] = str,
-) -> str:
-    """The conditions of ``pair`` under ``clauses`` that a theorem ``name`` or ``name_diagrams`` of
-    the Lean file ``source`` does not state, empty when none: ``x != v`` as itself or by a bound
-    of ``x``, another one as a hypothesis ``h_def``, all by the propositions ``Defined``. Of
-    several such theorems those in the outermost namespace count."""
-    conditions = needed_conditions(*pair, clauses)
-    if not conditions:
-        return ""
-    said = _statements(source, name)
-    declared = re.findall(r"^axiom (Defined\w*) :", source, re.MULTILINE)
-    if said and declared and all(set(declared) <= set(re.findall(r"\w+", t)) for t in said):
-        return ""
-    left = {c.text() for c in conditions} if not said else set()
-    for text in said:
-        rest = [c for c in conditions if not _bounded(c, text, var)]
-        held = [_enclosed(text[m.end() :]) for m in re.finditer(r"\(h_(?:def|base)\d+ : ", text)]
-        others = sum(1 for h in held if not re.fullmatch(r"[\w']+ ≠ -?\d+", h.strip()))
-        if others < len(rest):
-            left |= {c.text() for c in rest}
-    return ", ".join(sorted(left))
-
-
-def _statements(source: str, name: str) -> list[str]:
-    """The statements of the theorems ``name`` and ``name_diagrams`` of ``source`` that stand in
-    the fewest namespaces."""
-    theorem = rf"theorem {re.escape(name)}(?:_diagrams)?(?![\w'.])(.*?):="
-    found: dict[int, list[str]] = {}
-    spaces: list[str] = []
-    for m in re.finditer(
-        rf"^(?:namespace (\S+)|end (\S+)|{theorem})", source, re.MULTILINE | re.DOTALL
-    ):
-        if m[1]:
-            spaces.append(m[1])
-        elif m[2]:
-            if spaces and spaces[-1] == m[2]:
-                spaces.pop()
-        else:
-            found.setdefault(sum(s.count(".") + 1 for s in spaces), []).append(m[3])
-    return found[min(found)] if found else []
-
-
-def _enclosed(text: str) -> str:
-    """``text`` up to the bracket that closes one opened before it."""
-    depth = 0
-    for i, c in enumerate(text):
-        depth += (c == "(") - (c == ")")
-        if depth < 0:
-            return text[:i]
-    return text
-
-
-def _bounded(condition: Defined, text: str, var: Callable[[str], str]) -> bool:
-    """Whether ``text`` states ``x ≠ v``, or a lower bound of ``x`` above ``v``, in a text without
-    ``∨`` and ``¬``."""
-    point = condition.excluded
-    if point is None or "∨" in text or "¬" in text:
-        return False
-    x, value = rf"{re.escape(var(point[0].name))}(?![\w'])", int(point[1])
-    if re.search(rf"(?<![\w'.]){x} ≠ {value}(?!\d)", text):
-        return True
-    bounds = re.findall(rf"(?<![\w.])(\d+) ([<≤]) {x}(?! *[-+*/^])", text)
-    return any(int(lo) + (sign == "<") > value for lo, sign in bounds)
 
 
 def holds_where(left: Diagram, right: Diagram, restriction: Restriction | None = None) -> str:

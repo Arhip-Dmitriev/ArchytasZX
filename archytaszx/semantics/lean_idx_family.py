@@ -31,6 +31,7 @@ from archytaszx.diagram.graph import Diagram, GraphError
 from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.defined import excluded_counts
 from archytaszx.semantics.lean_idx import CHECKED, IdxUnsupported, Templates, templates
+from archytaszx.semantics.lean_stated import LeanText, bound
 
 
 @dataclass(frozen=True)
@@ -325,7 +326,7 @@ def export_index(
                 and own[0].phases == ref[0].phases
                 and [_plain(t) for t in own] == [_plain(t) for t in ref]
             ):
-                return _text(eq, own, base, flipped, name, [x for x in out if x >= eq.low])
+                return _text(eq, own, base, flipped, name, [x for x in out if x >= eq.low], symbol)
     return None
 
 
@@ -336,22 +337,24 @@ def _text(
     flipped: bool,
     name: str,
     out: Sequence[int] = (),
+    count: str = "n",
 ) -> str:
     """The Lean file of ``eq`` for the terms ``sides`` at the dimension ``base``, without the
-    counts ``out``."""
-    held = [f"n ≠ {x}" for x in out]
+    values ``out`` of the symbol ``count``."""
+    where = [bound(f"h_def{i}", "n", count, "≠", x) for i, x in enumerate(out)]
+    held = [h.text for h in where]
     order = (1, 0) if flipped else (0, 1)
     terms = [f"{eq.scalars[i][1]} ({'idxR' if i else 'idxL'}.expand n)" for i in order]
     free = eq.base is None and base.is_Symbol
     dims = "(d : ℕ) (hd : 0 < d) " if free else ""
-    low = f" (hn : {eq.low} ≤ n)" if eq.low else ""
-    low += "".join(f" (h_def{i} : {x})" for i, x in enumerate(held))
+    given = [*([bound("hn", "n", count, "≤", eq.low)] if eq.low else []), *where]
+    low = "".join(f" {h.printed()}" for h in given)
     goal = f"DEqual ({eq.env}) {terms[0]} {terms[1]}"
     proof = f"({eq.proof}).symm" if flipped else eq.proof
     if eq.base is None and not free:
         goal = re.sub(r"\bd\b", str(base), goal)
         proof = re.sub(r"\bhd\b", "(by decide)", re.sub(r"\bd\b", str(base), proof))
-    where = "every dimension d > 0" if free else f"dimension {base}"
+    dimension = "every dimension d > 0" if free else f"dimension {base}"
     lines = [
         "/-",
         "  ArchytasZX proof export. idxL and idxR list the nodes, wires and boundary slots of",
@@ -360,7 +363,7 @@ def _text(
         f"  their scalars, with its own expansion at n = {eq.low}, ..., {eq.low + CHECKED - 1}.",
         *(f"  {line}" for line in eq.says),
         f"  {eq.proof.split()[0]} proves the expansions of idxL and idxR, with the scalars of both",
-        f"  sides, the same tensor for every n >= {eq.low} and {where}.",
+        f"  sides, the same tensor for every n >= {eq.low} and {dimension}.",
         *([f"  The scalars are defined where {', '.join(held)}."] if held else []),
         "-/",
         "",
@@ -387,4 +390,4 @@ def _text(
         f"end ArchytasZX.Export.{eq.ns}",
         "",
     ]
-    return "\n".join(lines)
+    return LeanText("\n".join(lines), given)
