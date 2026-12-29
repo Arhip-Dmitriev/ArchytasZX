@@ -269,8 +269,15 @@ def test_the_rules_for_general_boxes_name_what_stopped_them(
         "do not cover a scalar next to"
         in undecided.general_boxes((apart[0], apart[1]), searched=True).said
     )
-    boxed = [parse_dsl(f"{text}\ncopy scalar V: 2") for text in EQUATIONS["ring"][:2]]
-    assert "do not cover a scalar on a box next to" in decide_equal(*boxed).why
+    boxed = [
+        parse_dsl(f"{text}\ncopy scalar V: {x}")
+        for text, x in zip(EQUATIONS["ring"][:2], ("2", "3"), strict=True)
+    ]
+    assert (
+        "do not cover a scalar on a box next to"
+        in undecided.general_boxes((boxed[0], boxed[1]), searched=True).said
+    )
+    assert "give no proof" in undecided.general_boxes((boxed[0], boxed[0]), searched=True).said
     monkeypatch.setattr(family_proof, "DEPTH", -1)
     assert "was cut off at depth -1." in decide_equal(*pair).why
     assert "was cut off at depth -1." in decide_equal(*scaled).why

@@ -22,6 +22,7 @@ the pairs with symbolic dimensions.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -128,16 +129,18 @@ def general_boxes(
 ) -> Asked:
     """The asked pair of a comparison that a general box with open counts stops; ``searched``
     when its rules were tried, ``stopped`` the sizes at which that search was cut off."""
-    from archytaszx.semantics.kernel import uncovered, unscaled
+    from archytaszx.semantics.box_scalars import ScalarMatchError, match_scalars
+    from archytaszx.semantics.kernel import KernelError, uncovered, unscaled
 
     names = _and(sorted({n for d in pair if d.family is not None for n in d.family.open}))
     text = f"The pair holds a general box over {names};"
-    bare = pair
-    if pair[0].scalar == pair[1].scalar and all(
-        d.family is not None and not d.divisors for d in pair
-    ):
-        bare = (unscaled(pair[0]), unscaled(pair[1]))
-    parts = tuple(dict.fromkeys(part for d in bare if (part := uncovered(d)) is not None))
+    bare, doubled = pair, all(d.family is not None for d in pair)
+    if doubled:
+        with contextlib.suppress(KernelError, ScalarMatchError):
+            match_scalars(*pair)
+            bare = (unscaled(pair[0]), unscaled(pair[1]))
+    found = dict.fromkeys(part for d in bare if (part := uncovered(d)) is not None)
+    parts = tuple(part for part in found if not (doubled and part == "a discard"))
     if not searched:
         text += " this command compares such pairs at given values only."
     elif parts:
