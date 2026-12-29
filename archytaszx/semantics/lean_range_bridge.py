@@ -1004,8 +1004,9 @@ def text_theorem(
     ]
     first = set(R._WORD.findall(texts[0]))
     used = "".join(
-        f"\n    · exact uses_{side} (uses_words chars{i} lexed{i} krfl)"
-        for i, side in ((0, "left") if n in first else (1, "right") for n in open_)
+        f"\n    · exact uses_{side} (uses_words (c := {code(n)}) chars{i} lexed{i} krfl)"
+        for n in open_
+        for i, side in ((0, "left") if n in first else (1, "right"),)
     )
     proof = f"main {args} σ"
     proof = proof if factors[0] else f"(one_mul _).trans ({proof})"
