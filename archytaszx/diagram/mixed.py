@@ -490,6 +490,7 @@ def double_with_origin(diagram: Diagram) -> Doubled:
     out.set_boundary_inputs(side(diagram.boundary_inputs, 0) + side(conjugate.boundary_inputs, 1))
     out.set_scalar(diagram.scalar * diagram.scalar.conjugate())
     out.set_parameters(dict(diagram.parameters))
+    out.set_divisors(diagram.divisors)
     _copy_boxes(conjugate, out, (ids0, ids1), extra, (diagram, conjugate))
     for box_id, box in list(out.bang_boxes.items()):
         if box.is_node_scope:
