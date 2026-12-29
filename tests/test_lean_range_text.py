@@ -83,7 +83,7 @@ def test_certificate_lean_ends_in_the_texts() -> None:
     for pair, added in (((CHAIN, RIGHT), False), (bare, True)):
         session, _ = compared(*pair)
         said = commands.format_outcome(commands.run(session, "certificate lean"))
-        assert STATED in said and "theorem main_text" in said
+        assert STATED in said and "theorem main_text" in said and "encoding-level" not in said
         assert ("the line dim d is added in T0 and T1" in said) == added
     session, _ = compared(CHAIN.replace("k/d}", "2*k/d}"), RIGHT)
     said = commands.format_outcome(commands.run(session, "certificate lean"))

@@ -907,10 +907,13 @@ def with_ranges(source: str, left: Diagram, right: Diagram) -> tuple[str, str]:
     said = f"{STATED}; the line dim d is added in {added}" if added else STATED
     try:
         return said, with_ranges_text(source, left, right, sized)
-    except RangeUnread:
+    except RangeUnread as first:
         if sized == texts:
             raise
-    return STATED, with_ranges_text(source, left, right, texts)
+        try:
+            return STATED, with_ranges_text(source, left, right, texts)
+        except RangeUnread:
+            raise first from None
 
 
 def _bare(side: Diagram) -> str:
