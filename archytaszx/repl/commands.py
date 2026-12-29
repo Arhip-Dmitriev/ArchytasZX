@@ -159,6 +159,7 @@ from archytaszx.semantics.decide import (
     DECIDE_SATURATION_LIMITS,
     ClauseError,
     DecideError,
+    DecideGrammarError,
     Decision,
     DecisionMethod,
     EqualityVerdict,
@@ -222,7 +223,7 @@ from archytaszx.semantics.prove import (
     prove_general,
 )
 from archytaszx.semantics.refute_check import recheck_interface
-from archytaszx.semantics.restrict import EQ, Clause, Restriction, parse_restriction
+from archytaszx.semantics.restrict import EQ, Clause, Restriction, parse_restriction, validate
 
 
 class CommandError(Exception):
@@ -903,7 +904,7 @@ def _cmd_check(session: Session, args: str) -> Outcome:
         return _check(session, target, {**supplied, **fixed}, left, right, said)
 
     outcome = _as_written(session, pair, None, general, again, supplied, counts_open=False)
-    return _read_as(outcome, given)
+    return _read_as(outcome, given, None, pair)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1294,10 +1295,21 @@ def _at_value(outcome: Outcome) -> Outcome:
 def _read_as(
     outcome: Outcome,
     given: tuple[Diagram, Diagram],
+    restriction: Restriction | None,
+    pair: tuple[Diagram, Diagram],
 ) -> Outcome:
     """``outcome`` with a line for each name that one side reads as fewer numbers because of the
-    other."""
+    other, and one for the clauses of ``restriction`` that exclude no value of their name."""
     lines = [f"reading: {text}" for text in readings(*given)]
+    if restriction is not None:
+        try:
+            left = {c.symbol for c in validate(restriction, *pair).clauses}
+        except (ClauseError, DecideGrammarError):
+            left = {c.symbol for c in restriction.clauses}
+        idle = [c for c in restriction.clauses if c.symbol not in left]
+        if idle:
+            said = ", ".join(c.raw or c.text() for c in idle)
+            lines.append(f"reading: 'for {said}' changes nothing: every value here satisfies it")
     return replace(outcome, blocks=(*outcome.blocks, *(Text(line) for line in lines)))
 
 
@@ -1891,7 +1903,7 @@ def _cmd_induct(session: Session, args: str) -> Outcome:
     general = _induct(session, *pair, target, index, supplied, restriction, family_first)
     at = partial(_decide_at, session, "induct")
     outcome = _as_written(session, pair, restriction, general, at, supplied)
-    return _read_as(outcome, given)
+    return _read_as(outcome, given, restriction, pair)
 
 
 def _induct_general(

@@ -845,3 +845,12 @@ def test_the_answer_says_that_a_name_is_real() -> None:
     assert _lines(left, right, "decide") == [
         "reading: s is a real number on the left, so on both sides"
     ]
+
+
+@pytest.mark.parametrize("clause", ["n in (1/2)Z", "n in Z", "n >= 0"])
+def test_a_clause_that_excludes_no_value_is_named(clause: str) -> None:
+    side = f"count n; {_PHASED.format('n/2', '1')}"
+    said = f"reading: 'for {clause}' changes nothing: every value here satisfies it"
+    for command in ("decide", "prove"):
+        assert _lines(side, side, command, f"for {clause}") == [said]
+        assert _lines(side, side, command, "for n >= 1") == []
