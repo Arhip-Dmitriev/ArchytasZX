@@ -840,3 +840,51 @@ def test_the_answer_at_no_copies_of_a_chain_in_a_box(other: str, answer: str) ->
     assert run(session, f"define @r = {right}").ok and run(session, f"load {ZERO_CHAIN}").ok
     said = format_outcome(run(session, "decide against @r for p = 0"))
     assert said.startswith(f"decide: {answer} ")
+
+
+TREE_WITH_BOX = (
+    "count n, m, k; a = Z(1 -> 1, literal 2); b = Z(1 -> 2, literal 2); "
+    "c = X(1 -> 1, literal 2) phase{1: 1/3}; repeat n as A: a, b, c; repeat m as B in A: b, c; "
+    "repeat k as C in B: c; tree B: b.in0 <- b.out0, b.out1; "
+    "inputs a.in0, b.in0, c.in0; outputs a.out0, b.out0, b.out1, c.out0"
+)
+"""A tree box that holds a box with boundary slots, in a live box."""
+
+
+@pytest.mark.parametrize(
+    "sizes", [(0, 0, 0), (1, 0, 1), (2, 0, 2), (1, 1, 1), (2, 1, 2), (1, 2, 1)]
+)
+def test_a_tree_box_with_a_box_in_it_agrees_in_every_order(sizes: tuple[int, int, int]) -> None:
+    import itertools
+
+    from archytaszx.diagram.bangbox import free_mult_symbols
+    from archytaszx.diagram.validate import validate
+
+    n, m, k = sizes
+    legs = n * (1 + 1 + k * (2**m - 1)), n * (1 + 2**m + k * (2**m - 1))
+    found = []
+    for order in itertools.permutations(zip("nmk", sizes, strict=True)):
+        got = parse_dsl(TREE_WITH_BOX)
+        for name, value in order:
+            if name in free_mult_symbols(got):
+                got = instantiate_symbol(got, name, value)
+        assert not validate(got).errors
+        assert (len(got.boundary_inputs), len(got.boundary_outputs)) == legs
+        found.append(got)
+    for other in found[1:] if sum(legs) <= 12 else ():
+        assert compare(found[0], other, {}).matched
+
+
+@pytest.mark.parametrize(
+    ("scope", "answer"), [("a, b", "equal"), ("a", "unequal"), ("a, b, c", "unequal")]
+)
+def test_the_answer_at_no_copies_of_a_tree_with_a_box_in_it(scope: str, answer: str) -> None:
+    from archytaszx.repl.commands import Session, format_outcome, run
+
+    session = Session()
+    nodes = [f"{v} = Z(1 -> 1, literal 2)" for v in scope.split(", ")]
+    ends = [", ".join(f"{v}.{p}0" for v in scope.split(", ")) for p in ("in", "out")]
+    right = f"count n; {'; '.join(nodes)}; repeat n: {scope}; inputs {ends[0]}; outputs {ends[1]}"
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {TREE_WITH_BOX}").ok
+    said = format_outcome(run(session, "decide against @r for m = 0"))
+    assert said.startswith(f"decide: {answer} "), said

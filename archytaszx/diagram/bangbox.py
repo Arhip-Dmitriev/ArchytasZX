@@ -1312,6 +1312,25 @@ def _tree_leaf_block(diagram: Diagram, box: BangBox) -> tuple[bool, list[PortRef
     )
 
 
+def _leaf_slot(
+    diagram: Diagram, box: BangBox, outputs: bool, others: Iterable[PortRef]
+) -> PortRef | None:
+    """The leg of a new node that holds the place of the leaves of the tree ``box`` in the
+    boundary, in every box around it; None when the copies leave the slots ``others`` as they
+    are."""
+    from archytaszx.diagram.generators import Z_SPIDER
+
+    met = {out.node_id for _, out in outside_crossings(diagram, box.node_scope)}
+    if not any(r.node_id in box.node_scope or r.node_id in met for r in others):
+        return None
+    dim = diagram.nodes[box.tree[0].node_id].legs(box.tree[0].direction)[box.tree[0].index].dim
+    node = diagram.add_node(
+        Z_SPIDER, [] if outputs else [dim], [dim] if outputs else [], phase=PhaseVector(dim)
+    )
+    _adopt(diagram, box, [node])
+    return PortRef(node, Direction.OUTPUT if outputs else Direction.INPUT, 0)
+
+
 def _tree_copy(
     diagram: Diagram,
     box: BangBox,
@@ -1380,7 +1399,8 @@ def _instantiate_tree(diagram: Diagram, box: BangBox, k: int) -> None:
     if fed is None:
         outputs, before, after = _tree_leaf_block(diagram, box)
         setter = diagram.set_boundary_outputs if outputs else diagram.set_boundary_inputs
-        setter([*before, *after])
+        slot = _leaf_slot(diagram, box, outputs, [*before, *after])
+        setter([*before, *([] if slot is None else [slot]), *after])
     coords = [(level, pos) for level in range(1, k + 1) for pos in range(b ** (level - 1))]
     where = {coord: i for i, coord in enumerate(coords)}
     diagram.set_bang_box_extension(
@@ -1408,6 +1428,11 @@ def _instantiate_tree(diagram: Diagram, box: BangBox, k: int) -> None:
             for p_ref in box.tree
         ]
     if fed is None:
+        if slot is not None:
+            refs = list(diagram.boundary_outputs if outputs else diagram.boundary_inputs)
+            before, after = refs[: refs.index(slot)], refs[refs.index(slot) + 1 :]
+            _disown(diagram, box, slot.node_id)
+            diagram.remove_node(slot.node_id)
         setter([*before, *leaves, *after])
     else:
         _feed_leaves(diagram, fed, leaves)
