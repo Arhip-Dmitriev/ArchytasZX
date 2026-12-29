@@ -1444,7 +1444,7 @@ def _open(
             rows = (by_copy.shared, by_copy.own) if by_copy is not None and name_of else None
             chain = _chain(source, i, _bare(ending.diagrams[i]), read, rows)
             name, form = chain.base, ""
-            modules.append("ReadSymFam")
+            modules += ["ReadSymFam", "ReadFitDim"]
         if form not in ("", "expandK") and not (copied_mix and form == "expandKs" and i == 1):
             raise TextUnread(f"the proof expands a diagram by {form} at open names")
         raw = _raw(chain.defined if chain and chain.defined else source[ending.start :], name)
