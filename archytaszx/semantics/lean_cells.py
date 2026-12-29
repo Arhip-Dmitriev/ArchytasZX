@@ -196,7 +196,7 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
         elif a in ports or b in ports:
             ends[a if a in ports else b] = b if a in ports else a
         else:
-            wires.append((a, b))
+            wires.append((b, a) if b[1] and not a[1] else (a, b))
 
     def slots(refs: Sequence[PortRef]) -> list[LPort]:
         out = []

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import re
 from functools import cache
 
 import pytest
@@ -38,6 +39,10 @@ PAIRS = {
     **{f"period {k}": v for k, v in PERIODIC.items()},
     **CASES,
 }
+_LEFT, _RIGHT = (
+    re.sub(r"(\w+\.out\d+) -- (\w+\.in\d+)", r"\2 -- \1", text) for text in PAIRS["strip mirrored"]
+)
+PAIRS["strip mirrored, wires reversed"] = (_LEFT, _RIGHT)
 
 STATED = [
     "meet fixed",
@@ -47,6 +52,7 @@ STATED = [
     "dimension 3 undone",
     "2n against n doubled",
     "strip mirrored",
+    "strip mirrored, wires reversed",
     "ring turned",
     "ring of 2n",
     "period s_chain",

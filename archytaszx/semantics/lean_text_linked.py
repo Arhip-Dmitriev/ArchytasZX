@@ -182,6 +182,11 @@ def linked(
     added = {int(m[1]) for m in _NODE.finditer(_field(body, "nodes"))} - set(range(count))
     if added != {int(x) for x in re.findall(r"\d+", thin)}:
         raise Unlinked("a statement that keeps nodes added at chain ends")
+    joined = {q for ab in tied for q in ab}
+    listed_wires = _ports(_field(body, "wires"))
+    free = [w for w in _ordered(wires) if not joined & {*w}]
+    if list(zip(listed_wires[::2], listed_wires[1::2], strict=True)) != free:
+        raise Unlinked("the proof lists the wires in another order")
     if ring and not cyclic:
         raise Unlinked("a ring against a chain with open ends")
     if indexed and rows is not None:
@@ -201,7 +206,6 @@ def linked(
             family=name,
         )
     inner = {int(x) for x in re.findall(r"\d+", boxes[0].split("[", 1)[1].split("]")[0])}
-    joined = {q for ab in tied for q in ab}
     legged = any(q[0] in inner and q not in joined for q in (*outs, *ins))
     if len(boxes) == 1 and not ring and not legged:
         chain = f"⟨{boxes[0]}, [{pairs}]⟩"
