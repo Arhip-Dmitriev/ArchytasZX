@@ -811,7 +811,8 @@ class FamWriter:
         name = self.fresh("m")
         extra = "e" if place else ""
         there = f"by first | rfl | glab | (simp [{place}] <;> omega)"
-        lab = f"(first | rfl | glab | (simp [{f}, {g}, {fn}, {gn}, {beta}] <;> omega))"
+        two = "exact congrArg₂ Prod.mk (by first | rfl | glab) (by first | rfl | glab)"
+        lab = f"(first | rfl | glab | {two} | (simp [{f}, {g}, {fn}, {gn}, {beta}] <;> omega))"
 
         def split(xs: Sequence[_Alt], on: str, own: bool) -> tuple[str, str]:
             if not xs:
