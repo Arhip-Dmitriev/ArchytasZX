@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 
 from archytaszx.repl import commands
@@ -39,7 +42,7 @@ def test_a_chain_is_read_with_its_ranges() -> None:
 @pytest.mark.parametrize(
     ("old", "new", "why"),
     [
-        ("j+1<n", "j%2=0", "remainder"),
+        ("j+1<n", "j%n=0", "by something else than a number"),
         ("j<n as", "w in 2^n as", "words of digits"),
         ("phase{k: k/d}", "phase{k: k/(n-4)}", "not surely positive"),
         ("phase{k: k/d}", "phase{k: k*z/d}", "names z"),
@@ -102,3 +105,32 @@ def test_a_phase_with_a_count_in_its_exponent_is_exported_without_axioms() -> No
         with_ranges_text(
             source.replace("\ntheorem main ", "\naxiom x : 0 = 1\n\ntheorem main "), a, b, texts
         )
+
+
+@pytest.mark.parametrize(
+    ("said", "value"),
+    [
+        ("j%2", lambda j, n: j % 2),
+        ("-j%2", lambda j, n: -(j % 2)),
+        ("-j//2 + 3", lambda j, n: 3 - j // 2),
+        ("2*j%3 + n", lambda j, n: 2 * j % 3 + n),
+        ("(j + n)%3*2 - 1", lambda j, n: (j + n) % 3 * 2 - 1),
+        ("j - (n - 1)//4", lambda j, n: j - (n - 1) // 4),
+    ],
+)
+def test_quotients_and_remainders_bind_as_products(
+    said: str, value: Callable[[int, int], int]
+) -> None:
+    s = read_ranges(CHAIN.replace("v.in0[j+1]", f"v.in0[{said}]"), ["n", "d"])
+    (term,) = s.links[0].ends[1][1]
+    for j, n in ((0, 0), (3, 1), (4, 0), (7, 5)):
+        assert _value(term, {"j": j, "n": n}) == value(j, n)
+
+
+def _value(e: tuple[Any, ...], at: dict[str, int]) -> int:
+    if e[0] in ("num", "var"):
+        return at[e[1]] if e[0] == "var" else int(e[1])
+    if e[0] == "neg":
+        return -_value(e[1], at)
+    a, b = _value(e[1], at), _value(e[2], at)
+    return {"+": a + b, "-": a - b, "*": a * b, "/": a // (b or 1)}[e[0]]

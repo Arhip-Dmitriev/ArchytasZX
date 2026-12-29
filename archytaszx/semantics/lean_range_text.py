@@ -63,6 +63,8 @@ def _linear(e: Ex, known: Collection[str]) -> bool:
         return all(_linear(x, known) for x in e[1:] if isinstance(x, tuple))
     if e[0] == "var":
         return e[1] in known
+    if e[0] == "/":
+        return e[2][0] == "num" and int(e[2][1]) > 0 and _linear(e[1], known)
     numbers = e[0] == "*" and not (names_in(e[1]) and names_in(e[2]))
     return numbers and _linear(e[1], known) and _linear(e[2], known)
 
@@ -121,8 +123,41 @@ def _expr(toks: Toks) -> tuple[Ex, Toks]:
     return e, toks[at:]
 
 
+def _number(toks: Toks, least: int = 0) -> tuple[Ex, Toks]:
+    """A whole number with ``+ - *``, ``% NUMBER`` and ``// NUMBER``, whose operators are stronger
+    than ``least``; a sign goes before a whole product."""
+    left: Ex
+    if toks[:1] == ["-"]:
+        inner, toks = _number(toks[1:], 1)
+        left = ("neg", inner)
+    elif toks[:1] == ["("]:
+        left, toks = _number(toks[1:])
+        if toks[:1] != [")"]:
+            raise RangeUnread("an open bracket")
+        toks = toks[1:]
+    elif toks and R._is_word(toks[0]):
+        left, toks = ("num", int(toks[0])) if toks[0].isdigit() else ("var", toks[0]), toks[1:]
+    else:
+        raise RangeUnread(f"{toks[0] if toks else 'nothing'} where a number is expected")
+    while toks:
+        op = toks[0]
+        mark = 2 if toks[:2] == ["/", "/"] else 1
+        if (op == "%" or mark == 2) and least < 2:
+            if not "".join(toks[mark : mark + 1]).isdigit():
+                raise RangeUnread("a quotient or a remainder by something else than a number")
+            by: Ex = ("num", int(toks[mark]))
+            whole: Ex = ("/", left, by)
+            left, toks = whole if mark == 2 else ("-", left, ("*", whole, by)), toks[mark + 1 :]
+        elif op in ("+", "-", "*") and least < (strength := 2 if op == "*" else 1):
+            right, toks = _number(toks[1:], strength)
+            left = (op, left, right)
+        else:
+            break
+    return left, toks
+
+
 def _term(toks: Toks, known: Collection[str]) -> tuple[Ex, Toks]:
-    e, rest = _expr(toks)
+    e, rest = _number(toks)
     if not _linear(e, known):
         said = " ".join(toks[: len(toks) - len(rest)])
         raise RangeUnread(f"{said!r} is no sum of indices and counts that have a value")
@@ -174,8 +209,6 @@ def _cond(toks: Toks, known: Collection[str], level: int = 0) -> tuple[Cd, Toks]
 
 
 def _whole(toks: Toks, known: Collection[str]) -> Cd:
-    if "%" in toks:
-        raise RangeUnread("a remainder is not read in Lean")
     c, rest = _cond(toks, known)
     if rest:
         raise RangeUnread(f"{' '.join(toks)!r} is no condition on sums of indices")

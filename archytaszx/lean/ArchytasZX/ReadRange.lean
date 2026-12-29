@@ -34,7 +34,7 @@ inductive Cd
   | no (a : Cd) | and (a b : Cd) | or (a b : Cd)
   deriving DecidableEq, Repr
 
-/-- The whole number, a name `c` read as `ρ c`. -/
+/-- The whole number, a name `c` read as `ρ c`; `.div` is the quotient without its remainder. -/
 def int (ρ : ℕ → ℤ) : Ex → ℤ
   | .num n => n
   | .var c => ρ c
@@ -42,6 +42,7 @@ def int (ρ : ℕ → ℤ) : Ex → ℤ
   | .add a b => int ρ a + int ρ b
   | .sub a b => int ρ a - int ρ b
   | .mul a b => int ρ a * int ρ b
+  | .div a b => int ρ a / int ρ b
   | .pow a b => int ρ a ^ (int ρ b).toNat
   | _ => 0
 
@@ -100,13 +101,15 @@ def vars : Ex → List ℕ
   | .neg a | .call _ a => vars a
   | .add a b | .sub a b | .mul a b | .div a b | .pow a b => vars a ++ vars b
 
-/-- Sums, differences, and products with a part without names, over the names `ks`. -/
+/-- Sums, differences, products with a part without names, and quotients by a number, over the names
+`ks`. -/
 def lin (ks : List ℕ) : Ex → Bool
   | .num _ => true
   | .var c => ks.any (Nat.beq c)
   | .neg a => lin ks a
   | .add a b | .sub a b => lin ks a && lin ks b
   | .mul a b => lin ks a && lin ks b && ((vars a).isEmpty || (vars b).isEmpty)
+  | .div a (.num n) => lin ks a && Nat.blt 0 n
   | _ => false
 
 /-- Surely positive, for the names `ds` positive. -/
@@ -149,9 +152,37 @@ def rel : List Tok → Option ((Ex → Ex → Cd) × List Tok)
   | .p 61 :: r => some (.eq, r)
   | _ => none
 
+/-- Reads a whole number with `+`, `-`, `*`, `% NUMBER` and `// NUMBER`, where operators stronger than
+`m` bind; `a` is the part before the next operator. A sign goes before a whole product, and `a % n` is
+`a - a // n * n`. `f` bounds the steps. -/
+def number : ℕ → ℕ → Option Ex → List Tok → Option (Ex × List Tok)
+  | 0, _, _, _ => none
+  | f + 1, m, none, .p 45 :: r => (number f 1 none r).bind fun (a, r) => number f m (some (.neg a)) r
+  | f + 1, m, none, .p 40 :: r => (number f 0 none r).bind fun
+    | (a, .p 41 :: r) => number f m (some a) r
+    | _ => none
+  | f + 1, m, none, .w c s n :: r => number f m (some (if s = 0 then .num n else .var c)) r
+  | _ + 1, _, none, _ => none
+  | f + 1, m, some a, .p 37 :: .w c 0 n :: r =>
+    if m < 2 then number f m (some (.sub a (.mul (.div a (.num n)) (.num n)))) r
+    else some (a, .p 37 :: .w c 0 n :: r)
+  | f + 1, m, some a, .p 47 :: .p 47 :: .w c 0 n :: r =>
+    if m < 2 then number f m (some (.div a (.num n))) r
+    else some (a, .p 47 :: .p 47 :: .w c 0 n :: r)
+  | f + 1, m, some a, .p 42 :: r =>
+    if m < 2 then (number f 2 none r).bind fun (b, r) => number f m (some (.mul a b)) r
+    else some (a, .p 42 :: r)
+  | f + 1, m, some a, .p 43 :: r =>
+    if m < 1 then (number f 1 none r).bind fun (b, r) => number f m (some (.add a b)) r
+    else some (a, .p 43 :: r)
+  | f + 1, m, some a, .p 45 :: r =>
+    if m < 1 then (number f 1 none r).bind fun (b, r) => number f m (some (.sub a b)) r
+    else some (a, .p 45 :: r)
+  | _ + 1, _, some a, r => some (a, r)
+
 /-- A linear number at the start of `r`. -/
 def term (ks : List ℕ) (r : List Tok) : Option (Ex × List Tok) :=
-  (expr (2 * r.length + 2) 0 none r).filter fun e => lin ks e.1
+  (number (2 * r.length + 2) 0 none r).filter fun e => lin ks e.1
 
 /-- `a < b <= c …` after its first number `a`. -/
 def chain (ks : List ℕ) : ℕ → Ex → List Tok → Option (Cd × List Tok)

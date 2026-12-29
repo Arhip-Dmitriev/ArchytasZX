@@ -51,6 +51,7 @@ from archytaszx.diagram.ranges import (
     equal,
     negated,
     num,
+    quotient,
     satisfiable,
     subst_cond,
     subst_term,
@@ -214,6 +215,10 @@ def _lin(e: Ex) -> Lin:
         return var(e[1])
     if e[0] == "neg":
         return _lin(e[1]) * -1
+    if e[0] == "/":
+        return quotient(_lin(e[1]), int(e[2][1]), False)
+    if e[0] == "-" and e[2] == ("*", ("/", e[1], e[2][-1]), e[2][-1]):
+        return quotient(_lin(e[1]), int(e[2][-1][1]), True)
     a, b = _lin(e[1]), _lin(e[2])
     if e[0] == "*":
         return b * a.const if a.is_number else a * b.const
