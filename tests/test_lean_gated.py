@@ -30,8 +30,8 @@ from archytaszx.semantics.lean_gated import (
     gated,
     with_gate,
 )
-from archytaszx.semantics.lean_net import NetUnsupported
-from archytaszx.semantics.lean_scaled import _block
+from archytaszx.semantics.lean_net import UNLISTED, NetUnsupported
+from archytaszx.semantics.lean_scaled import _block, _shared_labs
 
 D = 5
 
@@ -178,3 +178,20 @@ def test_congruences_over_one_modulus_are_compared_by_their_lattice() -> None:
     even = _discrete(64, (2, 1, 0, 0), (0, 2, 0, 0))
     assert _same_congruences(even, _discrete(64, (2, 1, 0, 0), (4, 0, 0, 0), (0, 2, 0, 0)))
     assert not _same_congruences(even, _discrete(64, (2, 1, 0, 0)))
+
+
+@pytest.mark.parametrize("short_first", [True, False])
+def test_a_short_label_table_hiding_a_nonzero_label_is_not_joined(short_first: bool) -> None:
+    def table(entries: str, note: str = "") -> str:
+        return f"/-- Labels. {note} -/\ndef labs : List (ℕ × ℕ) := [{entries}]\n"
+
+    def joined(short: str, other: str) -> tuple[str, str]:
+        return _shared_labs(*((short, other) if short_first else (other, short)))
+
+    short = table("(0, 0), (1, 1)", UNLISTED)
+    with pytest.raises(NetUnsupported, match="labs disagree"):
+        joined(short, table("(0, 0), (5, 2)"))
+    for text in joined(short, table("(0, 0), (5, 0)")):
+        assert "(1, 1)" in text and "(5, 0)" in text
+    for text in joined(table("(0, 0), (1, 1)"), table("(0, 0), (5, 2)")):
+        assert "(1, 1)" in text and "(5, 2)" in text
