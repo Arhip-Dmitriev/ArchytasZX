@@ -788,7 +788,9 @@ def channel_pairs(a: Diagram, b: Diagram) -> tuple[Pair, Pair | None]:
         cond = without_discard(a, b)
         if cond == FALSE:
             return two, None
-        bare = tuple(family_moves.tidy(family_parts.with_condition(d, cond)) for d in (a, b))
+        bare = family_parts.with_used_dims(
+            *(family_moves.tidy(family_parts.with_condition(d, cond)) for d in (a, b))
+        )
         if not all(map(is_pure, bare)):
             raise KernelError("channels: a discard at counts at which there should be none")
         return two, (bare[0], bare[1])

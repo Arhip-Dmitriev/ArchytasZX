@@ -336,6 +336,20 @@ def names_in(diagram: Diagram) -> frozenset[str]:
     return frozenset(out)
 
 
+def with_used_dims(*sides: Diagram) -> tuple[GeneralDiagram, ...]:
+    """``sides`` without the family dimensions that none of them uses."""
+    held = [(_family(d), d) for d in sides]
+    used = frozenset[str]().union(
+        *(names_in(GeneralDiagram(replace(f, dims=()), d.scalar, d.parameters)) for f, d in held)
+    )
+    return tuple(
+        GeneralDiagram(
+            replace(f, dims=tuple(n for n in f.dims if n in used)), d.scalar, d.parameters
+        )
+        for f, d in held
+    )
+
+
 def one_copy(
     diagram: Diagram, index: Range, places: Places, names: Sequence[str]
 ) -> tuple[GeneralDiagram, tuple[tuple[Term, ...], ...]]:
