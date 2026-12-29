@@ -102,7 +102,7 @@ def opened(names: list[str], hyps: list[tuple[str, str]], held: Iterable[int]) -
 
 
 def side(
-    i: int,
+    i: int | str,
     quoted: str,
     free: Open,
     env: str,

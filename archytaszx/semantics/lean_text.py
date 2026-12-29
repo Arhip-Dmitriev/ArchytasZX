@@ -42,6 +42,16 @@ from archytaszx.semantics.lean_net import (
     parameter_name,
 )
 from archytaszx.semantics.lean_read import TOO_LARGE, unread, used_in
+from archytaszx.semantics.lean_text_copy import (
+    REDUCED,
+    bare,
+    closing_by,
+    copied,
+    indices,
+    joined,
+    uncopied,
+    with_index,
+)
 from archytaszx.semantics.lean_text_form import form_tactic, weight_order
 from archytaszx.semantics.lean_text_linked import Linked, Unlinked, copies, linked
 from archytaszx.semantics.lean_text_open import (
@@ -88,7 +98,7 @@ _NOTEXTS = "certificate lean notexts leaves this part out and needs less time an
 
 _MAIN = re.compile(
     r"^theorem main_text(?P<given>(?: \([^()]*\))*) : "
-    r"(?P<kind>Same|Differ)(?:At \[(?P<at>[^\]]*)\])? T0 T1 :=",
+    r"(?P<kind>Same|Differ)(?:(?:At|By) \[(?P<at>[^\]]*)\])? T0 T1 :=",
     re.MULTILINE,
 )
 
@@ -1374,6 +1384,11 @@ def _open(
     chained = any(re.search(_LINKED, x) for x in ending.diagrams)
     if any("scal cal " in x for x in ending.scalars):
         raise TextUnread("the scalars are read from a table by the residue of the count")
+    by_copy = joined(ending.env)
+    if by_copy is not None:
+        if not chained:
+            raise TextUnread("phases by copy without a repeated part")
+        ending = replace(ending, env=by_copy.at("(0 : ℕ)"))
     if chained:
         unfold = _args(_bare(ending.env))[0]
         if unfold == "cal.env":
@@ -1390,7 +1405,17 @@ def _open(
     free = _with_numbers(free, texts)
     proved = _linked_sizes(source, ending) if chained else _proof_sizes(source, ending)
     modules = ["ReadSym", "ReadCal"] if "cal.env []" in ending.env else ["ReadSym"]
-    for i, text in enumerate(texts):
+    marked = []
+    whole_free = free
+    for i, typed in enumerate(texts):
+        text, free, name_of = typed, whole_free, indices(typed) if by_copy is not None else []
+        if name_of:
+            if len(name_of) > 1:
+                raise TextUnread("boxes with different index names")
+            if name_of[0] in free.names:
+                raise TextUnread("an index with the name of a size")
+            held_numbers = {int(x) for x in re.findall(r"\d+", typed)}
+            text, free = bare(typed), with_index(free, name_of[0], held_numbers)
         _sizes_covered(text)
         for values in (dict(zip(free.names, free.numbers, strict=True)), free.least):
             _covered(text, values, free.positive)
@@ -1398,7 +1423,7 @@ def _open(
         _sizes_proved(text, values, free, proved)
         if "weight" in text:
             raise TextUnread("weights in a text with open names")
-        read = parse_dsl(text)
+        read = parse_dsl(typed)
         if any(held) and read.bang_boxes:
             raise TextUnread("a repeat or chain in a text with discards")
         parts = _args(_bare(ending.diagrams[i]))
@@ -1407,7 +1432,8 @@ def _open(
         if re.search(_LINKED, ending.diagrams[i]):
             if any(held):
                 raise TextUnread("a chain in a text with discards")
-            chain = _chain(source, i, _bare(ending.diagrams[i]), read)
+            rows = (by_copy.shared, by_copy.own) if by_copy is not None and name_of else None
+            chain = _chain(source, i, _bare(ending.diagrams[i]), read, rows)
             name, form = chain.base, ""
             modules.append("ReadSymFam")
         if form not in ("", "expandK"):
@@ -1421,24 +1447,38 @@ def _open(
         shape = (name, form, " ".join(parts[1:]))
         said = _written(source, ending.scalars[i], [used := _args(_bare(ending.scalars[i]))[0]])
         opened = f"unfold {used}\n  " if said != ending.scalars[i] else ""
+        marked.append(bool(name_of))
+        if by_copy is not None and name_of:
+            if chain is None or not chain.family:
+                raise TextUnread("an index that no phase reads")
+            tactic = opened + _scalar_tactic(text, said, free, False)
+            both = (_quote(typed), _quote(text))
+            out.append(copied(i, both, free, by_copy, chain, unfold, ending.scalars[i], tactic))
+            continue
         out.append(
             side(
                 i,
                 _quote(text),
                 free,
-                ending.env,
+                ending.env if by_copy is None else by_copy.whole,
                 shape,
                 raw.boxes > 0,
                 (any(held), held[i]),
-                unfold,
+                unfold if by_copy is None else f"{REDUCED}, {unfold}",
                 ending.scalars[i],
                 opened + _scalar_tactic(text, said, free, any(held)),
                 chain,
                 chained,
             )
         )
+        if by_copy is not None:
+            out.append(uncopied(i, free))
     _marked(out, origins)
-    out.append(closing(free, ending.proof))
+    if by_copy is None:
+        out.append(closing(whole_free, ending.proof))
+    else:
+        out.append(closing_by(whole_free, ending.proof, (marked[0], marked[1])))
+        modules.append("ReadCopy")
     body = source.rstrip()
     end = f"\nend {ending.space}"
     if body.endswith(end):
@@ -1455,8 +1495,11 @@ _LINKED = r"\.(?:famExpand|expandOpen)\b|\bside[LR]\b"
 """The copies of a side with links."""
 
 
-def _chain(source: str, i: int, term: str, read: Diagram) -> Linked:
-    """Side ``i``, stated as the linked copies ``term``, with the wires and legs of ``read``."""
+def _chain(
+    source: str, i: int, term: str, read: Diagram, rows: tuple[int, int] | None = None
+) -> Linked:
+    """Side ``i``, stated as the linked copies ``term``, with the wires and legs of ``read``;
+    ``rows`` as for :func:`linked`."""
     rank = {int(n): j for j, n in enumerate(sorted(read.nodes))}
     wires = []
     for w in read.wires:
@@ -1468,7 +1511,7 @@ def _chain(source: str, i: int, term: str, read: Diagram) -> Linked:
         boxes = [read.bang_boxes[b] for b in sorted(read.bang_boxes)]
         links = [(_port(a, rank), _port(b, rank)) for box in boxes for a, b in box.links]
         ring = any(box.cyclic for box in read.bang_boxes.values())
-        return linked(source, i, term, (wires, outs, ins, len(rank), links), _args, ring)
+        return linked(source, i, term, (wires, outs, ins, len(rank), links), _args, ring, rows)
     except Unlinked as exc:
         raise TextUnread(str(exc)) from exc
 

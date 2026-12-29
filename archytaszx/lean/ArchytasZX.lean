@@ -222,6 +222,7 @@ import ArchytasZX.ReadFam
 import ArchytasZX.ReadFold
 import ArchytasZX.ReadSymFam
 import ArchytasZX.ReadCal
+import ArchytasZX.ReadCopy
 import ArchytasZX.ReadTest
 import ArchytasZX.ReadChainEnd
 import ArchytasZX.RadixChain

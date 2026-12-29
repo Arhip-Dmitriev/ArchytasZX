@@ -39,7 +39,7 @@ class Linked:
     export's theorem, ``facts`` the closed conditions as ``(name, statement)`` and ``proof`` the
     theorem that uses them; ``outs`` the number of open output legs; ``ring`` for a ring whether its
     count at 0 is ``none`` or ``some``; ``bare`` for a template without copies; ``ends`` the boxes
-    of its open output legs."""
+    of its open output legs; ``family`` the template whose phases read the copy index."""
 
     base: str
     defined: str
@@ -52,6 +52,7 @@ class Linked:
     ring: str = ""
     bare: bool = False
     ends: str = ""
+    family: str = ""
 
 
 class Unlinked(Exception):
@@ -147,9 +148,11 @@ def linked(
     text_ends: tuple[list[tuple[Port, Port]], list[Port], list[Port], int, list[tuple[Port, Port]]],
     args: Callable[[str], list[str]],
     cyclic: bool = False,
+    rows: tuple[int, int] | None = None,
 ) -> Linked:
     """Side ``i``, stated as ``term``; ``cyclic`` for a text with rings; ``text_ends`` holds the
-    wires, outputs, inputs, the number of nodes and the links of the text."""
+    wires, outputs, inputs, the number of nodes and the links of the text; ``rows`` the numbers of
+    phase rows that all copies share and that each copy has when phases read the copy index."""
     wires, outs, ins, count, tied = text_ends
     held = copies(source, term, args)
     name, form, thin, times, ring = held.name, held.form, held.thin, held.count, held.ring
@@ -161,6 +164,9 @@ def linked(
     if (ph := re.search(r"^  ph := (\w+)", body, re.MULTILINE)) and not re.search(
         rf"\ndef {ph[1]} : [^\n]* := \[\]", source
     ):
+        raise Unlinked("a phase that depends on the copy")
+    indexed = "\n  ph := [(" in body
+    if indexed and (rows is None or ring):
         raise Unlinked("a phase that depends on the copy")
     nodes = [m[0] for m in _NODE.finditer(_field(body, "nodes")) if int(m[1]) < count]
     base = f"Q{i}"
@@ -175,6 +181,22 @@ def linked(
         return Linked(base, defined, "[]", times, term, "", "", f"{base}.outs.length", ring, True)
     if ring and not cyclic:
         raise Unlinked("a ring against a chain with open ends")
+    if indexed and rows is not None:
+        ends = f"({name}.base.outs.map {name}.base.legChain)"
+        shared, own = rows
+        fit = f"chkBy {{pairs}} {{dims}} {ends} {{dia}} {base} [{pairs}] {name} {thin} {{readers}}"
+        return Linked(
+            base,
+            defined,
+            f"[{pairs}]",
+            times,
+            term,
+            f"{fit} {shared} ({shared} + {own})",
+            "sideBy_ok",
+            f"(outN (fun _ => {times}) {ends})",
+            ends=ends,
+            family=name,
+        )
     inner = {int(x) for x in re.findall(r"\d+", boxes[0].split("[", 1)[1].split("]")[0])}
     joined = {q for ab in tied for q in ab}
     legged = any(q[0] in inner and q not in joined for q in (*outs, *ins))
