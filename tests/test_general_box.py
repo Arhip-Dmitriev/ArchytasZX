@@ -410,7 +410,7 @@ def test_reading_the_structure_of_a_general_box_raises(case: int) -> None:
 
 
 SUPPORTED = {
-    "as_written": {"written"},
+    "as_written": {"joined", "written"},
     "bangbox": {"expand_concrete_boxes", "free_mult_symbols", "index_symbols"},
     "blocktext": {"block_text", "source_text"},
     "box_scalars": {"factors", "unmatched"},
