@@ -25,7 +25,7 @@ import pytest
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Outcome, Session, format_outcome, run
 from archytaszx.repl.embed import Program
-from archytaszx.repl.parser import parse_diagram, parse_dsl
+from archytaszx.repl.parser import ParseError, parse_diagram, parse_dsl
 from archytaszx.repl.printer import NotationMode
 from archytaszx.semantics import decide as decide_module
 from archytaszx.semantics import kernel
@@ -797,3 +797,26 @@ def test_no_refutation_where_a_scalar_is_undefined(head: str | None, swap: bool)
     ]
     decision = decide_equal(*(reversed(sides) if swap else sides))
     assert not decision.claims_unequal, decision.reason
+
+
+_PHASED_LEG = "a = Z(1 -> 1, 2^m) phase[2^m] {1: 1/3}; inputs a.in0; outputs a.out0; scalar 2^m"
+_RING = """count n%s
+v = Z(1 -> 2, 2^m)
+repeat j<n as V: v
+link v.out0[j] -> v.in0[j+1] when j+1<n
+link v.out0[n-1] -> v.in0[0] when n>=1
+outputs v.out1[j]"""
+
+
+@pytest.mark.parametrize(
+    ("left", "right"), [(_PHASED_LEG, f"count m; {_PHASED_LEG}"), (_RING % "", _RING % ", m")]
+)
+def test_an_exponent_in_a_dimension_is_the_other_side_s_count(left: str, right: str) -> None:
+    pair = parse_dsl(left), parse_dsl(right)
+    assert all(len(symbols) == 1 for symbols in _symbol_table(*joined(*pair)).values())
+    assert decide_equal(*pair).verdict is EqualityVerdict.EQUAL
+
+
+def test_a_dimension_that_is_an_exponent_of_a_general_box_is_refused() -> None:
+    with pytest.raises(ParseError, match="more than one role"):
+        parse_dsl(_RING.replace("2^m", "m*2^m") % "")

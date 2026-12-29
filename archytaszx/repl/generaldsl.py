@@ -593,9 +593,10 @@ class GeneralDsl(_Dsl):
             rng = Range() if home is None else boxes[home].range
             self._scoped(free & names, rng, f"node {list(self.nodes)[int(i)]}")
         known = (*self.counts(), *sorted(self.dims()))
+        powers = self._powers() - names - self.dims()
         family = Family(
-            counts=self.counts(),
-            dims=tuple(sorted(self.dims() | self._port_dims() - names)),
+            counts=tuple(sorted({*self.counts(), *powers})),
+            dims=tuple(sorted(self.dims() | self._port_dims() - names - powers)),
             stated=tuple(read_cond(text, {}, known) for text in self.stated),
             nodes=tuple(zip(self.nodes, held.nodes.values(), strict=True)),
             boxes=tuple(boxes),
@@ -623,6 +624,16 @@ class GeneralDsl(_Dsl):
             x for dim in _draft_dims(dict(enumerate(self.nodes.values()))) for x in dim.free_symbols
         }
         return used - set(self.counts())
+
+    def _powers(self) -> set[str]:
+        """The names that the dimensions of the ports and phases use only as exponents."""
+        used = {
+            s
+            for dim in _draft_dims(dict(enumerate(self.nodes.values())))
+            for s in dim.to_sympy().free_symbols
+        }
+        sizes = {str(s.name) for s in used if s.is_positive}
+        return {str(s.name) for s in used} - sizes
 
     def _scoped(self, used: Collection[str], rng: Range, what: str) -> None:
         """Refuse an index read outside its box."""

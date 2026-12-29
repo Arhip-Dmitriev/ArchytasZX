@@ -34,10 +34,11 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.dimension import Dim, DimensionError
-from archytaszx.algebra.phase import Phase, PhaseError
+from archytaszx.algebra.phase import PhaseError
 from archytaszx.algebra.scalar import Scalar, ScalarError
 from archytaszx.diagram.bangbox import BangBoxError, Mult, free_mult_symbols
-from archytaszx.diagram.graph import Diagram, Numeral
+from archytaszx.diagram.general import GeneralDiagram
+from archytaszx.diagram.graph import Diagram, Node, Numeral, Port
 from archytaszx.diagram.validate import _symbol_role
 from archytaszx.semantics.restrict import (
     AFFINE,
@@ -191,25 +192,45 @@ def _outside(
     return any(c.symbol == name and excluded(side, c) for c in plan.clauses)
 
 
+def _node_as(node: Node, symbols: Mapping[str, sp.Symbol]) -> Node:
+    """``node`` with each name of ``symbols`` read as that symbol in its legs and phase."""
+
+    def port(p: Port) -> Port:
+        expr = p.dim.to_sympy()
+        held = {s: symbols[s.name] for s in expr.free_symbols if s.name in symbols}
+        return Port(Dim.from_sympy(expr.xreplace(held))) if held else p
+
+    phase = node.phase
+    if phase is not None:
+        own = phase.free_symbols | phase.dim.free_symbols
+        phase = phase.substitute({n: s for n, s in symbols.items() if n in own})
+    ins, outs = (tuple(port(p) for p in side) for side in (node.inputs, node.outputs))
+    return replace(node, inputs=ins, outputs=outs, phase=phase)
+
+
 def _with_symbols(diagram: Diagram, symbols: Mapping[str, sp.Symbol]) -> Diagram:
     """``diagram`` with each name of ``symbols`` read as that symbol in its phases, scalar, copy
-    scalars, plain leg dimensions and cancelled divisors."""
+    scalars, leg dimensions and cancelled divisors."""
     if not symbols:
         return diagram
 
     def read(expr: sp.Expr) -> sp.Expr:
         return expr.xreplace({s: symbols[s.name] for s in expr.free_symbols if s.name in symbols})
 
-    out = diagram.substitute({name: Phase(s) for name, s in symbols.items()})
-    out = out.substitute({name: Scalar(s) for name, s in symbols.items()})
-    if out.family is None:
-        for node_id, node in sorted(out.nodes.items()):
-            legs = [[p.dim for p in ports] for ports in (node.inputs, node.outputs)]
-            fixed = frozenset() if node.phase is None else node.phase.dim.free_symbols
-            names = {n for side in legs for d in side for n in d.free_symbols} & symbols.keys()
-            if names - fixed:
-                ins, outs = ([Dim.from_sympy(read(d.to_sympy())) for d in side] for side in legs)
-                out.set_port_dims(node_id, ins, outs)
+    scalars: dict[str | Scalar, int | sp.Expr | Scalar] = {n: Scalar(s) for n, s in symbols.items()}
+    if isinstance(diagram, GeneralDiagram):
+        family = diagram.family.map(
+            lambda node: _node_as(node, symbols), lambda scalar: scalar.substitute(scalars)
+        )
+        out: Diagram = GeneralDiagram(family, diagram.scalar.substitute(scalars), {})
+    else:
+        out = diagram.substitute({name: Scalar(s) for name, s in symbols.items()})
+        for node_id, node in sorted(diagram.nodes.items()):
+            new = _node_as(node, symbols)
+            if new.phase is not None and new.phase != node.phase:
+                out.set_phase(node_id, new.phase)
+            legs = ([p.dim for p in side] for side in (new.inputs, new.outputs))
+            out.set_port_dims(node_id, *legs)
     out.set_parameters(diagram.parameters)
     out.set_source(diagram.source)
     out.set_written_roles(diagram.written_roles)
