@@ -1257,6 +1257,21 @@ def without_boxes(t: Theorem, a: Diagram, b: Diagram) -> Theorem:
 
 
 @_trace.traced("kernel.rule")
+@_trace.traced("kernel.ranged")
+def ranged(t: Theorem, a: Diagram, b: Diagram) -> Theorem:
+    """``a = b`` when ``t`` joins them with their boxes read as index ranges
+    (:func:`~archytaszx.semantics.box_listed.range_pair`)."""
+    from archytaszx.algebra.pathsum import PathSumUnsupported
+    from archytaszx.semantics.box_listed import range_pair
+
+    try:
+        pair = range_pair(a, b)
+    except PathSumUnsupported as exc:
+        raise KernelError(f"ranged: {exc}") from exc
+    _expects("ranged", t, *pair)
+    return Theorem(_TOKEN, a, b, Inference("ranged", (t,)))
+
+
 def rule(d: Diagram, step: RewriteStep) -> Theorem:
     """``d = d'`` by re-applying ``step`` to ``d`` at its rediscovered match; a step of a pure
     rule must consume no discard."""
@@ -3895,6 +3910,13 @@ def _lean(
                 return export_general_refutation(theorem.lhs, theorem.rhs, theorem.point, name)
             return export_general(theorem, name)
         except (*_NO_ROUTE, *_MOVE_ERRORS) as exc:  # type: ignore[misc]
+            raise KernelError(f"no Lean export: {exc}") from exc
+    if isinstance(theorem, Theorem) and theorem.inference.kind == "ranged":
+        from archytaszx.semantics.box_listed import export_expanded
+
+        try:
+            return export_expanded(theorem, name)
+        except (lean_net.NetUnsupported, ScalarUnsupported, *_MOVE_ERRORS) as exc:
             raise KernelError(f"no Lean export: {exc}") from exc
     if isinstance(theorem, Symbolic):
         if name == "main":

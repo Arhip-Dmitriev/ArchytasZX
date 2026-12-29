@@ -836,9 +836,15 @@ class RangeExport(FamWriter):
 
     # -- the file --------------------------------------------------------------------------------
 
-    def name_reals(self, t: Theorem) -> None:
-        """Names the phase parameters of ``t``."""
-        families = [d.family for d in _diagrams(t) if d.family is not None]
+    def name_sizes(self, diagrams: Sequence[Diagram]) -> None:
+        """Takes the sizes of ``diagrams`` as parameters, no others."""
+        families = [d.family for d in diagrams if d.family is not None]
+        self.sizes = tuple(sorted(set[str]().union(*map(sizes, families))))
+        self.rates.clear()
+
+    def name_reals(self, diagrams: Sequence[Diagram]) -> None:
+        """Names the phase parameters of ``diagrams``."""
+        families = [d.family for d in diagrams if d.family is not None]
         numbers = set[str]().union(*map(sizes, families))
         for f in families:
             known = {*f.counts, *f.dims, *f.indices, *(n for n, _ in f.readings), *numbers}
@@ -849,9 +855,7 @@ class RangeExport(FamWriter):
     def state(self, t: Theorem, name: str) -> dict[str, str]:
         """Adds the theorem ``name`` over the sizes of ``t`` and the phase parameters of
         :meth:`name_reals`; the Lean names of its counts, dimensions and sizes."""
-        families = [d.family for d in _diagrams(t) if d.family is not None]
-        self.sizes = tuple(sorted(set[str]().union(*map(sizes, families))))
-        self.rates.clear()
+        self.name_sizes(diagrams_of(t))
         whole = t
         t = _without_scalar(t)
         last = self.theorem(t)
@@ -1041,7 +1045,7 @@ def export_general(t: Theorem, name: str = "main") -> str:
     if t.inference.kind == "channels":
         stated = dict(zip((name, f"{name}_without_discard"), t.inference.premises, strict=False))
     for one in stated.values():
-        out.name_reals(one)
+        out.name_reals(diagrams_of(one))
     params = {title: out.state(one, title) for title, one in stated.items()}
     text = lean_text(out, DOUBLED if t.inference.kind == "channels" else "")
     for title, one in stated.items():
@@ -1079,12 +1083,12 @@ def _member(own: Sequence[int], n: int, rest: str, pad: str) -> str:
     )
 
 
-def _diagrams(t: Theorem) -> list[Diagram]:
+def diagrams_of(t: Theorem) -> list[Diagram]:
     """The diagrams with general boxes of a proof."""
     out = [t.lhs, t.rhs]
     for p in t.inference.premises:
         if p.lhs.family is not None:
-            out += _diagrams(p)
+            out += diagrams_of(p)
     return out
 
 
