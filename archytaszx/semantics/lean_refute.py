@@ -30,7 +30,7 @@ import heapq
 import itertools
 import math
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from fractions import Fraction
 from typing import Any, cast
@@ -407,9 +407,10 @@ def export_refutation(
         by_cost = sorted(
             range(len(seen)), key=lambda i: costs[i] if costs[i] > RESIDUE_BUDGET else 0
         )
-        for i in by_cost:
+        points = [seen[i] for i in by_cost]
+        for at in [*points, *(p for p in map(_halved, points) if p not in points)]:
             try:
-                return export_numeric_refutation(left, right, seen[i], name, describe)
+                return export_numeric_refutation(left, right, at, name, describe)
             except RecheckFailed as exc:
                 failed = failed or exc
             except (NetUnsupported, MemoryError):
@@ -700,7 +701,12 @@ def export_interface_refutation(
             at = {**dict(point), **{str(s): v for s, v in vals.items()}}
             mults = _box_symbols(left) | _box_symbols(right)
             pair = [_expanded(d, at, mults) for d in (left, right)]
-            refuter = _Refuter(pair[0], pair[1], at, None, interface=True)
+            refuter, lines = _Refuter(pair[0], pair[1], at, None, interface=True), ""
+            shared = scalar_point([e for _, e in refuter.out.sc.opaques.values()], at)
+            if fixed := {k: v for k, v in shared.items() if k in refuter.out.sym.params}:
+                pair, rest, where = put_in(pair[0], pair[1], at, fixed)
+                refuter = _Refuter(pair[0], pair[1], rest, None, interface=True)
+                lines = f"\n{PUT_IN_HEAD}{where}"
             size = max(len(f) * len(d.nodes) for f, d in zip((fl, fr), pair, strict=True))
             if size > INTERFACE_LEGS and (refuter.loose or left.bang_boxes or right.bang_boxes):
                 raise NetUnsupported("the boundaries are too large to evaluate")
@@ -709,7 +715,7 @@ def export_interface_refutation(
                     name,
                     theorem,
                     "  ArchytasZX interface refutation: the boundary leg dimensions of the "
-                    f"two\n  diagrams, outputs then inputs, differ at {lead}",
+                    f"two\n  diagrams, outputs then inputs, differ at {lead}{lines}",
                 )
             )
         return "\n".join(
@@ -855,6 +861,47 @@ def _pin(diagram: Diagram, point: Mapping[str, object]) -> Diagram:
     _close_scalar(diagram)
     _close_weights(diagram)
     return diagram
+
+
+def _halved(point: Mapping[str, object]) -> dict[str, object]:
+    """``point`` with 1/2 for each value that is a fraction."""
+    values = {k: sp.sympify(point_value(v)) for k, v in point.items()}
+    return {
+        k: sp.Rational(1, 2) if values[k].is_Rational and not values[k].is_Integer else v
+        for k, v in point.items()
+    }
+
+
+PUT_IN_HEAD = "  the theorem is at "
+"""The header line of a refutation whose diagrams hold some symbols at their values."""
+
+
+def scalar_point(scalars: Iterable[sp.Expr], point: Mapping[str, object]) -> dict[str, object]:
+    """``point`` on the symbols of ``scalars``."""
+    names = {str(s) for e in scalars for s in sp.sympify(e).free_symbols}
+    return {k: v for k, v in point.items() if str(k) in names}
+
+
+def put_in(
+    left: Diagram, right: Diagram, point: Mapping[str, object], fixed: Mapping[str, object]
+) -> tuple[list[Diagram], dict[str, object], str]:
+    """The two diagrams with ``fixed`` substituted, the rest of ``point`` and the text of
+    ``fixed``."""
+    from archytaszx.algebra.dimension import DimensionError
+    from archytaszx.algebra.phase import PhaseError
+    from archytaszx.algebra.scalar import ScalarError
+    from archytaszx.diagram.bangbox import BangBoxError
+    from archytaszx.diagram.graph import GraphError
+
+    failures = (BangBoxError, DimensionError, GraphError, PhaseError, ScalarError)
+    try:
+        pair = [_pin(d, fixed) for d in (left, right)]
+    except (*failures, TypeError, ValueError) as exc:
+        raise NetUnsupported(f"no diagrams at the point: {exc}") from exc
+    if any(set(fixed) & _carried_names(d) for d in pair):
+        raise NetUnsupported("a symbol of the scalar stays open in the diagrams")
+    rest = {k: v for k, v in point.items() if k not in fixed}
+    return pair, rest, ", ".join(f"{k} = {v}" for k, v in sorted(fixed.items()))
 
 
 def _pinned_refutation(
@@ -1265,7 +1312,7 @@ class _Refuter:
         self.s0 = self.out.scalar(left.scalar)
         self.s1 = self.out.scalar(right.scalar)
         self.loose: list[str] = []
-        if self.out.sc.opaques and interface:
+        if self.out.sc.opaques and (interface or self.arity):
             self.loose = self.take_opaques()
         elif self.out.sc.opaques and not opaque:
             raise NetUnsupported("a diagram scalar has no exact Lean form")
@@ -4400,6 +4447,8 @@ class _Refuter:
             raise NetUnsupported(f"the counterexample gives no value for {raw}")
         v = sp.Rational(self.point[raw])
         if ty == "ℕ":
+            if v.q != 1 or v < 0:
+                raise NetUnsupported(f"{raw} = {v} is not a natural number")
             return str(int(v))
         if v.q == 1:
             return f"({int(v.p)} : {ty})"
@@ -4428,18 +4477,24 @@ class _Refuter:
 
     def arity_source(self, name: str) -> str:
         """The refutation of diagrams whose boundaries have different sizes."""
-        head = self.statement()
+        head = self.loosely(self.statement())
+        self.take_opaques()
         args = self.zero_args()
         apply = f"(h {args})" if args else "h"
+        intro = " ".join([*self.loose, "h"])
         theorem = (
             "set_option maxHeartbeats 0 in\n"
             "/-- The diagrams are not equal: their boundaries differ in size. -/\n"
             f"theorem {name} :\n    {head} := by\n"
-            f"  intro h\n  exact refute_bnd (by decide) {apply}"
+            f"  intro {intro}\n  exact refute_bnd (by decide) {apply}"
         )
         self.out.decls.append(theorem)
         self.arity_diagrams(name)
         return self.out.source(lead="  refutation: the boundaries differ in size")
+
+    def loosely(self, head: str) -> str:
+        """``head`` for every value of each scalar without an exact Lean form."""
+        return f"∀ {' '.join(self.loose)} : ℂ, {head}" if self.loose else head
 
     def take_opaques(self) -> list[str]:
         """The Lean names of the opaque scalars, taken out of the export's parameters."""
@@ -4447,7 +4502,7 @@ class _Refuter:
         found = [s for s, _ in self.out.sc.opaques.values()]
         names = [sym.name(s, "ℂ") for s in found]
         for s in found:
-            sym.params.pop(str(s))
+            sym.params.pop(str(s), None)
         return names
 
     def interface_source(self, name: str, theorem: str, lead: str) -> str:
@@ -4471,7 +4526,7 @@ class _Refuter:
         if self.loose:
             if any(re.search(rf"\b{re.escape(n)}\b", d) for n in self.loose for d in out.decls):
                 raise NetUnsupported("a table entry has no exact Lean form")
-            head = f"∀ {' '.join(self.loose)} : ℂ, {head}"
+            head = self.loosely(head)
         intro = " ".join([*self.loose, "h"])
         out.decls.append(theorem)
         out.decls.append(
@@ -4538,14 +4593,17 @@ class _Refuter:
         la = out.diagram_literal(self.a.source, self.a.net, self.a.name, bridge=False)
         lb = out.diagram_literal(self.b_diagram, b.net, b.name, bridge=False)
         if la is None or lb is None:
+            if self.loose:
+                raise NetUnsupported("a diagram scalar has no exact Lean form")
             return
         binders = _join(out.binders, out.hyps)
         stmt = (
             f"DEqual {out.env} {_paren(self.scalar_text(self.s0))} {la[0]} "
             f"{_paren(self.scalar_text(self.s1))} {lb[0]}"
         )
-        head = f"∀ {binders}, ¬ {stmt}" if binders else f"¬ {stmt}"
-        intro = f"intro {_join(out.args, out.hyp_args)} h" if binders else "intro h"
+        head = self.loosely(f"∀ {binders}, ¬ {stmt}" if binders else f"¬ {stmt}")
+        self.take_opaques()
+        intro = f"intro {_join(*self.loose, out.args if binders else '', out.hyp_args)} h"
         out.decls.append(
             "/-- The diagrams' boundary dimension lists differ in length. -/\n"
             f"theorem {name}_diagrams :\n    {head} := by\n"

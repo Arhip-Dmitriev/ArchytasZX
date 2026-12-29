@@ -64,10 +64,17 @@ def export_numeric_refutation(
     describe: Callable[[Diagram], str] | None = None,
 ) -> str:
     """Lean 4 source proving that ``left`` and ``right`` are not equal for every value of
-    their parameters, at ``point``, by ball arithmetic."""
+    their parameters, at ``point``, by ball arithmetic; the symbols of the diagrams' scalars stand
+    at their values in both diagrams, which the header says."""
+    from archytaszx.semantics.lean_refute import PUT_IN_HEAD, put_in
     from archytaszx.semantics.refute_check import checked_numeric
 
     try:
+        read = {*left.scalar.free_symbols, *right.scalar.free_symbols}
+        if fixed := {k: v for k, v in point.items() if k in read}:
+            pair, rest, at = put_in(left, right, point, fixed)
+            source = export_numeric_refutation(pair[0], pair[1], rest, name, describe)
+            return source.replace("/-\n", f"/-\n{PUT_IN_HEAD}{at}\n", 1)
         refuter = _NumRefuter(left, right, point, describe)
         source = refuter.run(name)
     except ScalarUnsupported as exc:

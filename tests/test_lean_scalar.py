@@ -112,3 +112,35 @@ def test_an_exponent_that_is_also_a_phase_is_no_natural_power() -> None:
     source = kernel.lean(proof)
     assert "(s : ℝ) (opaque_1 : ℂ)" in source and "ℂ) ^ s" not in source
     assert "opaque_1 stands for the scalar 6**s" in source[: source.index("-/")]
+
+
+def _power_pair(left: str, right: str, outs: int = 1) -> str:
+    """The Lean refutation of ``left`` against ``right``, scalars over a node with phase ``s``."""
+    from archytaszx.repl.parser import parse_dsl
+    from archytaszx.semantics.decide import sample_grid
+    from archytaszx.semantics.lean_refute import export_refutation
+
+    text = "dim d\nscalar {}\na = Z(1 -> {}, d) phase{{1: s}}"
+    pair = [parse_dsl(text.format(left, 1)), parse_dsl(text.format(right, outs))]
+    return export_refutation(pair[0], pair[1], sample_grid(pair[0], pair[1])[0])
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "at"),
+    [("2^s", "3^s", "s = 1/2"), ("d*2^s", "d*3^s", "d = 2, s = 1/2")],
+)
+def test_a_refutation_holds_the_scalars_symbols_at_one_value(
+    left: str, right: str, at: str
+) -> None:
+    source = _power_pair(left, right)
+    last = source[source.rindex("theorem main_diagrams") :]
+    assert f"  the theorem is at {at}\n" in source[: source.index("-/")]
+    assert "(s : ℝ)" not in source and "opaque" not in source
+    assert ("(d : ℕ)" in last) == ("d =" not in at)
+
+
+def test_unequal_boundaries_leave_a_power_scalar_open() -> None:
+    source = _power_pair("2^s", "3^s", 2)
+    last = source[source.rindex("theorem main_diagrams") :]
+    assert "∀ opaque_1 opaque_2 : ℂ, ∀ (d : ℕ) (s : ℝ) (h_d : 0 < d), ¬ DEqual" in last
+    assert "opaque_2 stands for the scalar 3**s" in source[: source.index("-/")]
