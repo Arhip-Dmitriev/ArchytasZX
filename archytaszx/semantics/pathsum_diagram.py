@@ -267,6 +267,8 @@ def _phase_terms(phase: PhasePoly, digits: list[int], node_id: NodeId, node: Nod
     if vec.stored_rule is not None:
         _interpolate(phase, digits, _turns_table(node_id, node, 1 << k))
         return
+    if any(v >= 1 << k for v in vec._entries):
+        raise PathSumUnsupported(f"node {node_id!r} has a phase at a value its legs do not take")
     if sum(1 << (k - v.bit_count()) for v in vec._entries) >= 1 << k:
         _interpolate(phase, digits, _turns_table(node_id, node, 1 << k))
         return

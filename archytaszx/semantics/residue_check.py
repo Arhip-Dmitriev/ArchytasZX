@@ -1161,6 +1161,8 @@ class _Layout:
                 if kind == "G":
                     net.grounds.append((outs + ins)[0])
                 else:
+                    if kind in ("Z", "X", "W") and len({net.dims[v] for v in outs + ins} - {dim}):
+                        raise _NotRun(f"a {kind} node whose legs have different dimensions")
                     net.tensors.append(_Tensor(kind, outs, ins, node.phase, env, dim))
                 if len(net.tensors) > self.max_nodes:
                     raise _NotRun(f"more than {self.max_nodes} nodes")
@@ -1365,6 +1367,8 @@ class _Factors:
         self._b(_Tensor("B", t.ins, t.outs, None, t.env, t.dim))
 
     def _zp(self, t: _Tensor) -> None:
+        if len(self.legs(t)) != 2:
+            raise _NotRun("a Zp node without its two legs")
         a, b = self.legs(t)
         turns = t.phase.pair.to_sympy_turns()
 
@@ -1445,6 +1449,10 @@ def _best_order(factors: _Factors) -> list[int]:
     return best[2]
 
 
+_MAX_AXES = 64
+"""The most axes of a numpy array."""
+
+
 def _contract(factors: _Factors, scalar: int, p: int, order: Sequence[int]) -> int:
     """The sum over every variable of the product of the factors, in the given order."""
     dims = factors.dims
@@ -1468,6 +1476,8 @@ def _contract(factors: _Factors, scalar: int, p: int, order: Sequence[int]) -> i
         for i in held[1:]:
             others, more = table[i]
             union = (*names, *(u for u in others if u not in names))
+            if len(union) > _MAX_AXES:
+                raise _NotRun(f"an intermediate result with more than {_MAX_AXES} legs")
             left = array.reshape(array.shape + (1,) * (len(union) - len(names)))
             axes = sorted(range(len(others)), key=lambda j: union.index(others[j]))
             sizes = [dims[u] if u in others else 1 for u in union]

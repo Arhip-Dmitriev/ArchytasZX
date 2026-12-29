@@ -80,6 +80,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx import trace as _trace
 from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import DimensionError
+from archytaszx.algebra.laurent import LaurentError
 from archytaszx.algebra.pathsum import PathSumError
 from archytaszx.algebra.phase import PhaseError
 from archytaszx.algebra.scalar import Scalar, ScalarError
@@ -1292,7 +1293,7 @@ def _compare_at_point(
     try:
         at_l, at_r = instantiate(left, parameters), instantiate(right, parameters)
         found = compare_path_sums(at_l, at_r, paths)
-    except (PathSumUnsupported, CheckError) as exc:
+    except (PathSumUnsupported, CheckError, *DOMAIN_ERRORS) as exc:  # type: ignore[misc]
         return f"{why}; at {dict(parameters)!r}: {exc}"
     point = tuple(sorted(parameters.items()))
     if found.status == "equal":
@@ -4674,6 +4675,8 @@ def _decide_bounded_width(
         entries = None if point is None else bw.entries_at(left, right, fam.index, found)
     except bw.OverLimit as exc:
         return _Unbounded(f"{size}: {exc}", "over_limit")
+    except LaurentError as exc:
+        return _Unbounded(f"{size}: {exc}", "outside")
     except kernel.KernelError as exc:
         return _Unbounded(f"{size}: {exc}", "error")
     except DOMAIN_ERRORS as exc:

@@ -329,3 +329,134 @@ def test_a_box_without_an_expansion_is_unknown(
 ) -> None:
     said_ = answered(left, right, clause, tmp_path)[0]
     assert said_.startswith(f"decide: {head}"), said_
+
+
+VALUES = [
+    (
+        (
+            "g0 = Z(2 -> 1, d); g1 = F(d); g2 = Z(1 -> 2, d); g3 = Zp(1 -> 1, d) phase{x, y: "
+            "d^(j - m - 1)*x*y}; wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g2.out1 -- "
+            "g3.in0, g3.out0 -- g0.in1"
+        ),
+        (
+            "g0 = Z(2 -> 1, d); g1 = F(d); g2 = Z(1 -> 2, d); g3 = Zp(1 -> 1, d) phase{x, y: "
+            "d^(j - m - 1)*x*y}; wire g0.out0 -- g1.in0, g1.out0 -- g2.in0, g2.out1 -- "
+            "g3.in0, g3.out0 -- g0.in1"
+        ),
+        "",
+        "equal by normal_form",
+    ),
+    (
+        "dim e = 3; a = X(in: [d, e], out: [d*e]) phase[d] {4: theta}; b = B(d, e); count n",
+        "dim e = 3; a = X(in: [d, e], out: [d*e]) phase[d] {4: theta}; b = B(d, e); count n",
+        "",
+        "equal by normal_form",
+    ),
+    (
+        (
+            "count n; count m; v0 = X(1 -> 2, literal 1); v1 = X(0 -> 1, literal 1); wire "
+            "v1.out0 -- v0.in0; repeat n+m as V index j: v0; tree V: v0.in0 <- v0.out0, "
+            "v0.out1; outputs v0.out0, v0.out1"
+        ),
+        (
+            "count n; count m; qv1 = X(0 -> 1, literal 1); qv0 = X(1 -> 2, literal 1); wire "
+            "qv1.out0 -- qv0.in0; repeat n+m as V index j: qv0; tree V: qv0.in0 <- qv0.out0, "
+            "qv0.out1; outputs qv0.out0, qv0.out1"
+        ),
+        "",
+        "equal by normal_form",
+    ),
+    (
+        (
+            "dim d; count n; count m; v0 = Zp(1 -> 1, literal 2^n) phase{x, y: "
+            "x*y/d^(m-j+1)}; v1 = Zp(2 -> 0, literal 2^n) phase{x, y: d^(j-m-1)*x*y}; v2 = "
+            "G(0 -> 1, literal 2^n); v3 = Zp(1 -> 1, literal 2^n) phase{x, y: x*y/2^n}; wire "
+            "v0.out0 -- v1.in0; wire v2.out0 -- v3.in0; wire v3.out0 -- v0.in0; repeat n+m "
+            "as V index j: v0, v1, v2; inputs v1.in1"
+        ),
+        (
+            "dim d; count n; count m; v0 = Zp(1 -> 1, literal 2^n) phase{x, y: "
+            "x*y/d^(m-j+1)}; v1 = Zp(2 -> 0, literal 2^n) phase{x, y: d^(j-m-1)*x*y}; v2 = "
+            "G(0 -> 1, literal 2^n); v3 = Zp(1 -> 1, literal 2^n) phase{x, y: x*y/2^n}; wire "
+            "v0.out0 -- v1.in0; wire v2.out0 -- v3.in0; wire v3.out0 -- v0.in0; repeat n+m "
+            "as V index j: v0, v1, v2; inputs v1.in1"
+        ),
+        "",
+        "equal by doubled",
+    ),
+    (
+        (
+            "count m; v0 = Z(2 -> 1, literal 2); v1 = X(1 -> 2, literal 2); v2 = X(0 -> 1, "
+            "literal 2) phase{k: k*sqrt(2)}; v3 = X(1 -> 0, literal 2); wire v0.out0 -- "
+            "v1.in0; wire v2.out0 -- v0.in0; wire v1.out0 -- v3.in0; repeat m as V: v0, v1; "
+            "chain V: v1.out0 -> v0.in0; inputs v0.in1; outputs v1.out1; copy scalar V: a; "
+            "scalar 0"
+        ),
+        (
+            "count m; v0 = Z(2 -> 1, literal 2); v1 = X(1 -> 2, literal 2); v2 = X(0 -> 1, "
+            "literal 2); v3 = X(1 -> 0, literal 2); wire v0.out0 -- v1.in0; wire v2.out0 -- "
+            "v0.in0; wire v1.out0 -- v3.in0; repeat m as V: v0, v1; chain V: v1.out0 -> "
+            "v0.in0; inputs v0.in1; outputs v1.out1; copy scalar V: a; scalar 0"
+        ),
+        "",
+        "unknown",
+    ),
+    (
+        (
+            "dim d; count n; v0 = Z(1 -> 2, literal 4) phase{k: k*sqrt(2)}; v1 = Z(1 -> 2, "
+            "literal 4) phase{k: k^2/d}; wire v0.out1 -- v1.in0; repeat n as A: v0; repeat n "
+            "as V: v1; align V with A; chain A: v0.out0 -> v0.in0; inputs v0.in0; outputs "
+            "v0.out0, v1.out0, v1.out1; scalar 0"
+        ),
+        (
+            "dim d; count n; v0 = X(1 -> 2, literal 4) phase{k: k*sqrt(2)}; v1 = Z(1 -> 2, "
+            "literal 4) phase{k: k^2/d}; wire v0.out1 -- v1.in0; repeat n as A: v0; repeat n "
+            "as V: v1; align V with A; chain A: v0.out0 -> v0.in0; inputs v0.in0; outputs "
+            "v0.out0, v1.out0, v1.out1; scalar 0"
+        ),
+        "",
+        "unknown",
+    ),
+    (
+        "a = X(1 -> 1, literal 2) phase[d] {3: 1/4}",
+        "a = X(1 -> 1, literal 2) phase[d] {1: 1/4}",
+        "",
+        "unknown",
+    ),
+    (
+        "count n; a = X(1 -> 1, d); repeat n as A: a; inputs a.in0; outputs a.out0",
+        "g1 = X(2 -> 1, literal 2) phase{k: k/(n-1)}",
+        "",
+        "unequal by interface",
+    ),
+    (
+        "a = Z(1 -> 1, d) phase {1: 1/3, 2: theta}",
+        (
+            "dim d; count n; v0 = X(1 -> 2, e); v1 = Z(1 -> 1, e); wire v0.out1 -- v1.in0; "
+            "repeat 2*n as V index j: v0, v1; repeat d as U in V: v1; inputs v0.in0; outputs "
+            "v0.out0, v1.out0; scalar n^n"
+        ),
+        "",
+        "unequal by interface",
+    ),
+    (
+        "a = Z(1 -> 1, literal 4) weight{1: I, 2: -4, 3: -I}",
+        (
+            "count n = 3; v0 = Ti(2^n); v1 = Z(2 -> 3, 2^n); v2 = Z(1 -> 1, 2^n) phase{k: "
+            "a*k} weight{1: I}; wire v1.out0 -- v1.in0; wire v1.out1 -- v1.in1; wire v0.out0 "
+            "-- v2.in0; wire v1.out2 -- v0.in0; repeat 2*n as V index j: v0, v1; outputs "
+            "v2.out0"
+        ),
+        "",
+        "unequal by interface",
+    ),
+]
+"""Pairs a value route cannot take: left, right, clause and the start of the answer."""
+
+
+@pytest.mark.parametrize(("left", "right", "clause", "head"), VALUES)
+def test_a_value_route_outside_its_domain_is_no_error(
+    left: str, right: str, clause: str, head: str, tmp_path: Path
+) -> None:
+    said_ = answered(left, right, clause, tmp_path)[0]
+    assert said_.startswith(f"decide: {head}"), said_

@@ -369,7 +369,9 @@ def _pair_phase_tensor(node: Node) -> np.ndarray:
     tensor = np.zeros(dims, dtype=np.complex128)
     for x in range(dims[0]):
         for y in range(dims[1]):
-            value = sp.Rational(turns.xreplace({INDEX: x, INDEX2: y}))
+            value = sp.sympify(turns.xreplace({INDEX: x, INDEX2: y}))
+            if value.is_real is not True or value.is_finite is not True:
+                raise DenoteDomainError(f"node {node.id!r} (Zp) has the phase {value}, no number")
             value -= sp.floor(value)
             tensor[x, y] = np.exp(2j * np.pi * float(value))
     return tensor
