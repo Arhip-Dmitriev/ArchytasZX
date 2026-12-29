@@ -23,7 +23,7 @@ import pytest
 from archytaszx.diagram.bangbox import instantiate_symbol
 from archytaszx.diagram.validate import validate
 from archytaszx.repl.commands import ErrorDetail, Session, format_outcome, run
-from archytaszx.repl.parser import parse_dsl
+from archytaszx.repl.parser import ParseDomainError, parse_dsl
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 RING = (
@@ -197,3 +197,21 @@ def test_a_tree_box_follows_its_node_when_a_box_in_it_is_copied(copies: int, dep
     two = instantiate_symbol(two, "k", copies) if depth else two
     assert len(one.nodes) == len(two.nodes) == max((2**depth - 1) * (1 + copies), 1)
     assert decide_equal(one, two).verdict is EqualityVerdict.EQUAL
+
+
+@pytest.mark.parametrize("left", ["v.out0", "u.out0"])
+@pytest.mark.parametrize("right", ["v.out1", "u.out1"])
+def test_a_pair_port_outside_the_paired_box_is_refused(left: str, right: str) -> None:
+    ports = [f"{node}.out{i}" for node in "vu" for i in range(3)]
+    outputs = ", ".join(port for port in ports if port not in (left, right))
+    text = (
+        "dim d; count n; v = Z(0 -> 3, d); u = Z(0 -> 3, d); f = F(d); "
+        f"wire {left} -- f.in0, f.out0 -- {right}; repeat n as V index j: v; "
+        f"pairs P of V index m: f; left P: {left}; right P: {right}; outputs {outputs}"
+    )
+    if left[0] == right[0] == "v":
+        diagram = parse_dsl(text)
+        assert all(instantiate_symbol(diagram, "n", k) for k in range(4))
+    else:
+        with pytest.raises(ParseDomainError, match="is not in the box"):
+            parse_dsl(text)
