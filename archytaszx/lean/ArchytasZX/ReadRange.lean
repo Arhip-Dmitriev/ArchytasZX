@@ -262,13 +262,19 @@ structure Fam where
   ends : List (Port × List Ex)
   deriving DecidableEq, Repr
 
-/-- A box as written: its name, indices, nodes or ports, and the box around it. -/
+/-- A box as written: its name, indices, nodes or ports, and the box around it; `num` is its number of
+copies where the text has one, `ruled` says that it has ranges, `pair` that it holds pairs or their
+legs, and `twin` is the pair box whose second partners the ports face. -/
 structure BoxT where
   id : ℕ
   rg : Rg
   nodes : List ℕ := []
   ports : List Port := []
   up : Option ℕ := none
+  num : Option Ex := none
+  ruled : Bool := false
+  pair : Bool := false
+  twin : Option ℕ := none
   deriving DecidableEq, Repr
 
 /-- The statements of a text; `links`, `outs` and `ins` hold unread items. -/
@@ -283,12 +289,20 @@ structure Txt where
   given : List Cd := []
   vals : List (ℕ × ℕ) := []
   scal : List Ex := []
+  cops : List (ℕ × Ex) := []
   deriving DecidableEq, Repr
 
 def Txt.app (a b : Txt) : Txt :=
   ⟨a.nodes ++ b.nodes, a.wires ++ b.wires, a.boxes ++ b.boxes, a.links ++ b.links, a.outs ++ b.outs,
     a.ins ++ b.ins, a.io ++ b.io, a.given ++ b.given, a.vals ++ b.vals,
-    a.scal ++ b.scal⟩
+    a.scal ++ b.scal, a.cops ++ b.cops⟩
+
+/-- The scalar `e` of each copy of a box of `num` copies, or of each pair of them. -/
+structure Cop where
+  e : Ex
+  num : Ex
+  pair : Bool
+  deriving DecidableEq, Repr
 
 /-- A text read: `rg` holds the indices of each leg, legs in the order of `legs`; `home` those of each
 node; names of nodes are places. -/
@@ -302,6 +316,7 @@ structure GSrc where
   vals : List (ℕ × ℕ)
   dims : List ℕ
   scal : List Ex := []
+  cops : List Cop := []
   deriving DecidableEq, Repr
 
 /-! ## Statements -/
@@ -395,7 +410,8 @@ def items (ks ds : List ℕ) (b : BoxT) (s : Txt) : List (List Tok) → Option T
   | [] => if b.nodes = [] ∨ b.ports = [] then some { s with boxes := s.boxes ++ [b] } else none
   | l :: ls => (item ks ds b s l).bind fun (b, s) => items ks ds b s ls
 
-/-- `repeat RANGES [when COND] [as NAME] [index NAME] [in NAME]: …` with the boxes `bs` before it. -/
+/-- `repeat RANGES [when COND] [as NAME] [index NAME] [in NAME]: …` with the boxes `bs` before it. A
+number of copies alone, outside of other boxes, is kept as `num`. -/
 def box (ks ds : List ℕ) (bs : List BoxT) (r : List Tok) : Option Txt :=
   let (h, t) := r.span (· ≠ .p 58)
   let (up, h) := after ['i', 'n'] h
@@ -416,7 +432,41 @@ def box (ks ds : List ℕ) (bs : List BoxT) (r : List Tok) : Option Txt :=
     | none => some g
     | some w => (whole (g.xs ++ ks) w).map fun c => ⟨g.xs, g.cd.both c⟩).bind fun g =>
   if t.isEmpty || g.xs.any fun x => reserved.any fun w => Nat.beq x (code w) then none else
-    items ks ds ⟨nm.getD (256 * (bs.length + 1)), g, [], [], up⟩ {} (split 44 0 (t.drop 1))
+    items ks ds
+      { id := nm.getD (256 * (bs.length + 1)), rg := g, up := up, ruled := ruled,
+        num := if ruled || w.isSome || up.isSome then none else (term ks h).map (·.1) }
+      {} (split 44 0 (t.drop 1))
+
+/-- `pairs NAME of NAME index NAME: …`: a copy for the copies `j < m` of a box of the text. -/
+def pairs (ks ds : List ℕ) (bs : List BoxT) : List Tok → Option Txt
+  | .w p _ _ :: o :: .w v _ _ :: i :: .w m _ _ :: .p 58 :: r =>
+    if isW ['o', 'f'] o && isW ['i', 'n', 'd', 'e', 'x'] i &&
+        !(reserved.any fun w => Nat.beq m (code w)) then
+      (bs.find? (·.id = v)).bind fun b => match b.num, b.rg.xs, b.nodes with
+        | some n, [j], _ :: _ => if !(j :: ks).any (Nat.beq m) then
+            let cd := (b.rg.cd.both (b.rg.cd.put [(j, .var m)])).both (.lt (.var j) (.var m))
+            items ks ds { id := p, rg := ⟨[j, m], cd⟩, num := some n, pair := true } {} (split 44 0 r)
+          else none
+        | _, _, _ => none
+    else none
+  | _ => none
+
+/-- `left NAME: PORTS`, `right NAME: PORTS`: each copy of a port has a leg for each later copy of its
+box, or for each earlier one. -/
+def side2 (bs : List BoxT) (right : Bool) : List Tok → Option Txt
+  | .w p _ _ :: .p 58 :: r => (bs.find? (·.id = p)).bind fun q =>
+    (all (fun l => match l with
+      | [.w g _ _, .p 46, .w c t k] => (side c t).map fun o => (⟨g, o, k⟩ : Port)
+      | _ => none) (split 44 0 r)).bind fun ps => match q.pair, q.rg.xs, ps with
+      | true, [j, m], a :: _ => (bs.find? fun b => b.nodes.contains a.node).bind fun b =>
+        if b.rg.xs = [j] then
+          let cd := (b.rg.cd.both (b.rg.cd.put [(j, .var m)])).both
+            (if right then .lt (.var m) (.var j) else .lt (.var j) (.var m))
+          some { boxes := [{ id := 256 * (bs.length + 1), rg := ⟨[j, m], cd⟩, ports := ps,
+                             up := some b.id, pair := true, twin := if right then some q.id else none }] }
+        else none
+      | _, _, _ => none
+  | _ => none
 
 /-- `dim d, e = 3` and `count n >= 1, m`: names of `ks`, with values or conditions. -/
 def bind1 (ks : List ℕ) : List Tok → Option Txt
@@ -446,6 +496,16 @@ def line (ks ds : List ℕ) (s : Txt) : List Tok → Option Txt
     else if Nat.beq c (code ['r', 'e', 'p', 'e', 'a', 't']) then box ks ds s.boxes r
     else if Nat.beq c (code ['d', 'i', 'm']) || Nat.beq c (code ['c', 'o', 'u', 'n', 't']) ||
       Nat.beq c (code ['l', 'e', 't']) then binds ks (split 44 0 r)
+    else if Nat.beq c (code ['p', 'a', 'i', 'r', 's']) then pairs ks ds s.boxes r
+    else if Nat.beq c (code ['l', 'e', 'f', 't']) then side2 s.boxes false r
+    else if Nat.beq c (code ['r', 'i', 'g', 'h', 't']) then side2 s.boxes true r
+    else if Nat.beq c (code ['c', 'o', 'p', 'y']) then match r with
+      | t :: .w b _ _ :: .p 58 :: r =>
+        if isW ['s', 'c', 'a', 'l', 'a', 'r'] t then match expr (2 * r.length + 2) 0 none r with
+          | some (e, []) => some { cops := [(b, e)] }
+          | _ => none
+        else none
+      | _ => none
     else if Nat.beq c (code ['s', 'c', 'a', 'l', 'a', 'r']) then
       match expr (2 * r.length + 2) 0 none r with
       | some (e, []) => some { scal := [e] }
@@ -461,14 +521,17 @@ def block (ks ds : List ℕ) (s : Txt) : List (List Tok) → Option Txt
 /-! ## Names to places -/
 
 /-- One end `P` or `P[t, …]`: a new name on its own as an index is bound, and the end is then in the
-range `g` of its port. -/
+range `g` of its port. An end without brackets has the indices of its box. -/
 def endAt (ks : List ℕ) (g : Rg) (xs : List ℕ) (ts : Option (List (List Tok))) :
     Option (List ℕ × Cd × List Ex) :=
-  let ts : List (List Tok) := ts.getD (g.xs.map fun x => [.w x x 0])
-  let new := fresh (xs ++ ks) (ts.filterMap fun t => match t with
-    | [t] => some t
-    | _ => none)
+  let known := xs ++ ks
+  let new := match ts with
+    | none => g.xs.filter fun x => !known.any (Nat.beq x)
+    | some ts => fresh known (ts.filterMap fun t => match t with
+      | [t] => some t
+      | _ => none)
   let xs := xs ++ new
+  let ts : List (List Tok) := ts.getD (g.xs.map fun x => [.w x x 0])
   if ts.length = g.xs.length then
     (all (fun t => (term (xs ++ ks) t).bind fun (e, r) => if r.isEmpty then some e else none) ts).map
       fun es => (xs, if new.isEmpty then .tt else g.cd.put (g.xs.zip es), es)
@@ -526,9 +589,10 @@ def grow (bs : List BoxT) (own : Port → Option BoxT) (ws : List (Port × Port)
   | none => ((own p).map (·.rg)).getD {}
 
 /-- Names replaced by places. Each name is declared once, a node lies in one box or in none, and a
-port repeated on its own in a box around or beside no other. There is one scalar at most, and with
-one no name is `pi` or `I`. Free legs are on the boundary when no
-line gives that side of it. -/
+port repeated on its own in a box around or beside no other. There is one scalar at most, one for
+each box, and with one no name is `pi` or `I`. Free legs are on the boundary when no line gives that
+side of it. In a text without ranges and links the copies of a box follow each other on the boundary:
+two legs of one box there, and legs of pairs, are not read. -/
 def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
   let ns := s.nodes.map (·.id)
   let bs := s.boxes
@@ -541,7 +605,12 @@ def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
   let ports := s.nodes.flatMap fun n =>
     (List.range n.a).map (⟨n.id, false, ·⟩) ++ (List.range n.b).map (⟨n.id, true, ·⟩)
   let legs : List (Port × Rg) := ports.map fun p => (p, grow bs own s.wires p)
-  if (s.scal.isEmpty || Nat.beq s.scal.length 1 &&
+  let twin (p : Port) : Option ℕ := (bs.find? fun b => b.ports.contains p).bind (·.twin)
+  let facing (p q : Port) : Bool := (twin q).isSome && decide ((home p.node).map (·.id) = twin q)
+  let plain := s.links.isEmpty && bs.all (!·.ruled) &&
+    (s.ins ++ s.outs).all fun i => i.2.isNone && !i.1.any (· = .p 91)
+  if (s.scal.isEmpty && s.cops.isEmpty || Nat.ble s.scal.length 1 && (s.cops.map (·.1)).Nodup &&
+        (s.cops.all fun c => bs.any fun b => Nat.beq b.id c.1 && b.num.isSome) &&
         !(ks.any fun c => Nat.beq c (code ['p', 'i']) || Nat.beq c (code ['I']))) = true ∧
       ns.Nodup ∧ (bs.map (·.id)).Nodup ∧ (ns.all name && ns.all fun n => Nat.ble (inBox n).length 1) = true ∧
       (bs.all fun b => b.nodes.all (ns.contains ·) && b.ports.all fun p => ports.contains p &&
@@ -553,24 +622,37 @@ def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
         | _ => false) = true then
     let whole (p : Port) : Option Fam := (legs.lookup p).map fun g => ⟨g.xs, g.cd, [(p, g.xs.map .var)]⟩
     (all (fun w : Port × Port => (legs.lookup w.1).bind fun g => (legs.lookup w.2).bind fun h =>
-      if g = h then some (⟨g.xs, g.cd, [(w.1, g.xs.map .var), (w.2, g.xs.map .var)]⟩ : Fam) else none)
+      if g = h then some (⟨g.xs, g.cd, [(w.1, g.xs.map .var), (w.2, g.xs.map .var)]⟩ : Fam)
+      else if facing w.1 w.2 then
+        some ⟨g.xs, g.cd, [(w.1, g.xs.map .var), (w.2, g.xs.reverse.map .var)]⟩
+      else if facing w.2 w.1 then
+        some ⟨h.xs, h.cd, [(w.1, h.xs.reverse.map .var), (w.2, h.xs.map .var)]⟩
+      else none)
         s.wires).bind fun W =>
     (all (linkOf ks legs) s.links).bind fun K =>
     (all (fun i => famOf ks legs [i.1] i.2) s.outs).bind fun O =>
     (all (fun i => famOf ks legs [i.1] i.2) s.ins).bind fun I =>
     let met := (W ++ K ++ O ++ I).flatMap fun f => f.ends.map (·.1)
     let free (o : Bool) := (all whole (ports.filter fun p => p.out = o ∧ p ∉ met)).getD []
-    if (O.all fun f => f.ends.all (·.1.out)) && I.all fun f => f.ends.all (!·.1.out) then
+    let I := if false ∈ s.io then I else free false
+    let O := if true ∈ s.io then O else free true
+    let apart (l : List Fam) : Bool :=
+      let ps := l.flatMap fun f => f.ends.map (·.1)
+      ((ps.filterMap fun p => legs.lookup p).filter (!·.xs.isEmpty)).Nodup &&
+        bs.all fun b => !b.pair || ps.all fun p => !b.ports.contains p && !b.nodes.contains p.node
+    if (O.all fun f => f.ends.all (·.1.out)) && (I.all fun f => f.ends.all (!·.1.out)) &&
+        (!plain || apart I && apart O) then
       some {
         nodes := s.nodes
         home := ns.map near
         legs := legs
         links := W ++ K
-        slots := (if false ∈ s.io then I else free false) ++ if true ∈ s.io then O else free true
+        slots := I ++ O
         given := s.given
         vals := s.vals
         dims := ds
-        scal := s.scal }
+        scal := s.scal
+        cops := bs.filterMap fun b => (s.cops.lookup b.id).bind fun e => b.num.map (⟨e, ·, b.pair⟩) }
     else none
   else none
 
@@ -726,13 +808,28 @@ structure GSrc.Means (A : GFam) : Prop where
   met : ∀ p, A.S p → ∃ z, G.met ρ 0 (G.links ++ G.slots) z p
   once : ∀ p y z, G.met ρ 0 (G.links ++ G.slots) y p → G.met ρ 0 (G.links ++ G.slots) z p → y = z
 
-/-- `s` is the scalar of the text when the names have the values `ps`, with no divisor 0; it is 1 when
-no line gives one. -/
-def GSrc.Scaled (G : GSrc) (ps : List (ℕ × ℕ)) (s : ℂ) : Prop :=
-  ∃ es, all (fun e => e.close ps 0) G.scal = some es ∧ s = (es.map (·.val fun _ => 0)).prod
-
 /-- The values of names by their codes. -/
 def env (cs : List (ℕ × ℕ)) (c : ℕ) : ℤ := ((cs.lookup c).getD 0 : ℕ)
+
+/-- The number of copies, or of pairs of copies. -/
+def Cop.copies (ρ : ℕ → ℤ) (c : Cop) : ℕ :=
+  if c.pair then (int ρ c.num).toNat.choose 2 else (int ρ c.num).toNat
+
+/-- `u` is the product of the scalars of the copies when the names have the values `ps`, with no
+divisor 0. -/
+def Copied (ps : List (ℕ × ℕ)) : List Cop → ℂ → Prop
+  | [], u => u = 1
+  | c :: r, u => ∃ e v, c.e.close ps 0 = some e ∧ Copied ps r v ∧
+      u = e.val (fun _ => 0) ^ c.copies (env ps) * v
+
+/-- `s` is the value of the line `scalar` when the names have the values `ps`, with no divisor 0; it
+is 1 without one. -/
+def GSrc.Line (G : GSrc) (ps : List (ℕ × ℕ)) (s : ℂ) : Prop :=
+  ∃ es, all (fun e => e.close ps 0) G.scal = some es ∧ s = (es.map (·.val fun _ => 0)).prod
+
+/-- `s` is the scalar of the text: that of its line `scalar` times those of all copies. -/
+def GSrc.Scaled (G : GSrc) (ps : List (ℕ × ℕ)) (s : ℂ) : Prop :=
+  ∃ a u, G.Line ps a ∧ Copied ps G.cops u ∧ s = a * u
 
 /-- The word `c` is in the text `t`. -/
 def uses (t : String) (c : ℕ) : Bool := (lex t.toList 0 0 0).any fun a => match a with

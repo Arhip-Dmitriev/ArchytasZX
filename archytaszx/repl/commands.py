@@ -2392,7 +2392,8 @@ def _texted(
         sides = session.certified
         if sides is None or sides.proof is not session.certificate:
             raise TextUnread("the certificate is not of a compared pair")
-        if sides.left.family is not None and sides.right.family is not None:
+        ranged = "\ntheorem unscaled " in source and "\n/-- Both sides with their scalars" in source
+        if ranged or None not in (sides.left.family, sides.right.family):
             said, texted = with_ranges(source, sides.left, sides.right)
         elif sides.general:
             raise TextUnread(GENERAL_TEXT)

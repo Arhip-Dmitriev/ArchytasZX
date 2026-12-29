@@ -295,6 +295,22 @@ class _Box:
     up: str | None
     nodes: tuple[str, ...] = ()
     ports: tuple[Port, ...] = ()
+    count: Ex | None = None
+    """The number of copies where the text has one."""
+    ruled: bool = False
+    pair: bool = False
+    """Whether it holds pairs of copies or their legs."""
+    twin: str | None = None
+    """The pair box whose second partners the ports face."""
+
+
+@dataclass(frozen=True, slots=True)
+class Cop:
+    """The scalar of each of ``count`` copies, or of each pair of them."""
+
+    scalar: Ex
+    count: Ex
+    pair: bool
 
 
 @dataclass
@@ -310,6 +326,7 @@ class Source:
     values: list[tuple[str, int]]
     dims: list[str]
     scalars: list[Ex] = field(default_factory=list)
+    copies: list[Cop] = field(default_factory=list)
 
 
 @dataclass
@@ -326,6 +343,7 @@ class _Text:
     given: list[Cd] = field(default_factory=list)
     values: list[tuple[str, int]] = field(default_factory=list)
     scalars: list[Ex] = field(default_factory=list)
+    copied: dict[str, Ex] = field(default_factory=dict)
 
     # -- statements
 
@@ -394,8 +412,8 @@ class _Text:
             rg = Rg((*rg.names, *new), both(rg.cond, c))
         return rg
 
-    def head(self, toks: Toks) -> tuple[Rg, str | None, str]:
-        """The indices of a box, the box around it, and its name."""
+    def head(self, toks: Toks) -> _Box:
+        """A box without what it holds."""
         said: dict[str, str | None] = {}
         head = toks
         for word in ("in", "index", "as"):
@@ -409,12 +427,14 @@ class _Text:
             raise RangeUnread(WORDS)
         rg = Rg() if parent is None else parent.rg
         number = f"#{256 * (len(self.boxes) + 1)}"
+        copies: Ex | None = None
         if "<" in head:
             if said["index"] is not None:
                 raise RangeUnread("'index' next to ranges")
             rg = self.ranges(rg, _split(head))
         else:
             count, rest = _term(head, self.known)
+            copies = count if when is None and parent is None else None
             j = said["index"] or number
             if rest or j in (*rg.names, *self.known):
                 raise RangeUnread(f"{' '.join(toks)!r} is no count with an index")
@@ -424,16 +444,20 @@ class _Text:
             rg = replace(rg, cond=both(rg.cond, _whole(when, [*rg.names, *self.known])))
         if set(rg.names) & RESERVED:
             raise RangeUnread("an index named by a word of conditions")
-        return rg, said["in"], said["as"] or number
+        name = said["as"] or number
+        return _Box(name, rg, said["in"], count=copies, ruled="<" in head)
 
     def box(self, toks: Toks) -> None:
         if ":" not in toks:
             raise RangeUnread("a repeat without ':'")
         at = toks.index(":")
-        rg, up, name = self.head(toks[:at])
+        self.hold(self.head(toks[:at]), toks[at + 1 :])
+
+    def hold(self, box: _Box, toks: Toks) -> None:
+        """``box`` with the nodes or legs ``toks``."""
         nodes: list[str] = []
         ports: list[Port] = []
-        for item in _split(toks[at + 1 :]):
+        for item in _split(toks):
             if len(item) == 1 and R._is_word(item[0]):
                 nodes.append(item[0])
             elif item[1:2] == ["="] and item[3:4] == ["("]:
@@ -445,7 +469,49 @@ class _Text:
                 raise RangeUnread(f"{' '.join(item)!r} in a repeat")
         if nodes and ports:
             raise RangeUnread("nodes and legs in one repeat")
-        self.boxes.append(_Box(name, rg, up, tuple(nodes), tuple(ports)))
+        self.boxes.append(replace(box, nodes=tuple(nodes), ports=tuple(ports)))
+
+    def named(self, name: str) -> _Box | None:
+        return next((b for b in self.boxes if b.name == name), None)
+
+    def pairs(self, toks: Toks) -> None:
+        """``pairs NAME of NAME index NAME: ..``: a copy for the copies ``j < m`` of a box."""
+        if toks[1:2] != ["of"] or toks[3:4] != ["index"] or toks[5:6] != [":"]:
+            raise RangeUnread("a pair box in another form")
+        name, m, of = toks[0], toks[4], self.named(toks[2])
+        if of is None or of.count is None or len(of.rg.names) != 1 or not of.nodes:
+            raise RangeUnread("pairs of a box that is not a number of copies of nodes")
+        (j,) = of.rg.names
+        if m in RESERVED or m in (j, *self.known):
+            raise RangeUnread(f"the index {m} of a pair box has another meaning")
+        rg = Rg((j, m), self.partners(of, m, ("lt", ("var", j), ("var", m))))
+        self.hold(_Box(name, rg, None, count=of.count, pair=True), toks[6:])
+
+    @staticmethod
+    def partners(of: _Box, m: str, order: Cd) -> Cd:
+        """The copies ``j`` and ``m`` of ``of`` in ``order``."""
+        other = put(of.rg.cond, {of.rg.names[0]: ("var", m)})
+        return both(both(of.rg.cond, other), order)
+
+    def side(self, toks: Toks, right: bool) -> None:
+        """``left NAME: PORTS``, ``right NAME: PORTS``: a leg for each later, or earlier, copy."""
+        pair = self.named(toks[0]) if toks[1:2] == [":"] else None
+        if pair is None or not pair.pair or len(pair.rg.names) != 2 or pair.up is not None:
+            raise RangeUnread("legs of something else than a pair box")
+        ports = tuple(_port(x) for x in _split(toks[2:]))
+        (j, m), of = pair.rg.names, next((b for b in self.boxes if ports[0][0] in b.nodes), None)
+        if of is None or of.rg.names != (j,):
+            raise RangeUnread("legs of a pair box outside of its box")
+        a, b = ("var", j), ("var", m)
+        cond = self.partners(of, m, ("lt", b, a) if right else ("lt", a, b))
+        name = f"#{256 * (len(self.boxes) + 1)}"
+        twin = pair.name if right else None
+        self.boxes.append(_Box(name, Rg((j, m), cond), of.name, ports=ports, pair=True, twin=twin))
+
+    def copy_scalar(self, toks: Toks) -> None:
+        if toks[:1] != ["scalar"] or toks[2:3] != [":"] or toks[1] in self.copied:
+            raise RangeUnread("a copy scalar in another form, or a second one")
+        self.copied[toks[1]] = self.value(toks[3:])
 
     def bind(self, toks: Toks) -> None:
         """The items of a ``dim``, ``count`` or ``let`` line."""
@@ -479,18 +545,30 @@ class _Text:
             self.bind(rest)
         elif word == "scalar":
             self.scalar(rest)
+        elif word == "pairs":
+            self.pairs(rest)
+        elif word in ("left", "right") and rest:
+            self.side(rest, word == "right")
+        elif word == "copy":
+            self.copy_scalar(rest)
         else:
             raise RangeUnread(f"a line that begins with {word}")
 
     def scalar(self, toks: Toks) -> None:
+        if self.scalars:
+            raise RangeUnread("more than one scalar")
+        self.scalars.append(self.value(toks))
+
+    def value(self, toks: Toks) -> Ex:
+        """The scalar ``toks``."""
         e, rest = _expr(toks)
-        if rest or self.scalars:
-            raise RangeUnread("more than one scalar" if self.scalars else "a scalar in this form")
+        if rest:
+            raise RangeUnread("a scalar in this form")
         if {"pi", "I"} & {*self.known}:
             raise RangeUnread("a scalar next to a name pi or I")
         if not _said(e, self.known):
             raise RangeUnread("a scalar with another name or function")
-        self.scalars.append(e)
+        return e
 
     # -- places
 
@@ -498,22 +576,27 @@ class _Text:
         self, toks: Toks, legs: Mapping[Port, Rg], names: list[str]
     ) -> tuple[list[str], Cd, tuple[Port, tuple[Ex, ...]]]:
         """One end ``P[..]`` after the names bound so far."""
+        items: list[Toks] | None
+        terms: list[Ex]
         port, said = _port(toks[:3]), "".join(toks)
         if port not in legs:
             raise RangeUnread(f"{said} is no leg")
         rg = legs[port]
-        items = [[x] for x in rg.names]
+        items = None
         if len(toks) > 3:
             if toks[3] != "[" or toks[-1] != "]":
                 raise RangeUnread(f"{said} is no leg with indices")
             items = [] if len(toks) == 5 else _split(toks[4:-1])
-        single = dict.fromkeys(t[0] for t in items if len(t) == 1 and _index_name(t[0]))
+        if items is None:
+            single = dict.fromkeys(rg.names)
+        else:
+            single = dict.fromkeys(t[0] for t in items if len(t) == 1 and _index_name(t[0]))
         new = [x for x in single if x not in names and x not in self.known]
         names = [*names, *new]
-        if len(items) != len(rg.names):
+        if items is not None and len(items) != len(rg.names):
             raise RangeUnread(f"{said} has another number of indices than its box")
-        terms = []
-        for item in items:
+        terms = [("var", x) for x in rg.names] if items is None else []
+        for item in items or ():
             e, rest = _term(item, [*names, *self.known])
             if rest:
                 raise RangeUnread(f"{' '.join(item)!r} is no sum of indices")
@@ -579,9 +662,17 @@ class _Text:
 
         links = []
         for p, q in self.wires:
-            if p not in legs or q not in legs or legs[p] != legs[q]:
+            if p not in legs or q not in legs:
                 raise RangeUnread("a wire between legs of other ranges")
-            links.append(replace(every(p), ends=(*every(p).ends, *every(q).ends)))
+            near, far = every(p), every(q)
+            if legs[p] != legs[q]:
+                if self.facing(p, q, homes):
+                    far = replace(near, ends=((q, near.ends[0][1][::-1]),))
+                elif self.facing(q, p, homes):
+                    near = replace(far, ends=((p, far.ends[0][1][::-1]),))
+                else:
+                    raise RangeUnread("a wire between legs of other ranges")
+            links.append(replace(near, ends=(*near.ends, *far.ends)))
         links += [self.link(t, legs) for t in self.links]
         slots = {
             side: [self.family([t], when, legs) for t, when in self.items.get(side, [])]
@@ -593,6 +684,14 @@ class _Text:
                 raise RangeUnread(f"a leg of the other side in {side}")
             if side not in self.items:
                 slots[side] = [every(p) for p in ports if p[1] is out and p not in met]
+            if self.plain():
+                self.apart([p for f in slots[side] for p, _ in f.ends], legs)
+        copies = []
+        for b in self.boxes:
+            if b.name in self.copied and b.count is not None:
+                copies.append(Cop(self.copied[b.name], b.count, b.pair))
+        if len(copies) != len(self.copied):
+            raise RangeUnread("a copy scalar of something else than a number of copies")
         return Source(
             self.nodes,
             [homes[n].rg if n in homes else Rg() for n in order],
@@ -603,7 +702,27 @@ class _Text:
             self.values,
             self.dims,
             self.scalars,
+            copies,
         )
+
+    def facing(self, p: Port, q: Port, homes: Mapping[str, _Box]) -> bool:
+        """The leg ``q`` faces the second partners of the pair box of ``p``."""
+        twin = next((b.twin for b in self.boxes if q in b.ports), None)
+        return twin is not None and p[0] in homes and homes[p[0]].name == twin
+
+    def plain(self) -> bool:
+        """The text has no range, no link and no indexed boundary."""
+        items = [x for side in self.items.values() for x in side]
+        ruled = any(b.ruled for b in self.boxes)
+        return not (self.links or ruled or any(w is not None or "[" in t for t, w in items))
+
+    def apart(self, ports: Sequence[Port], legs: Mapping[Port, Rg]) -> None:
+        """RangeUnread when copies of a box follow each other on the boundary with several legs."""
+        ranges = [legs[p] for p in ports if legs[p].names]
+        if len({*ranges}) != len(ranges):
+            raise RangeUnread("two boundary legs of one box")
+        if any(b.pair and (p in b.ports or p[0] in b.nodes) for b in self.boxes for p in ports):
+            raise RangeUnread("a boundary leg of a pair box")
 
     def legs(self, ports: Sequence[Port], homes: Mapping[str, _Box]) -> dict[Port, Rg]:
         """The indices of every leg; a leg on a wire into a box from outside has one copy for
@@ -676,6 +795,7 @@ def read_ranges(text: str, names: Sequence[str]) -> Source:
 
 __all__ = [
     "Cd",
+    "Cop",
     "Ex",
     "Fam",
     "Nd",

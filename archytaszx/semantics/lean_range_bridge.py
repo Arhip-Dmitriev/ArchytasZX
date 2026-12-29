@@ -29,8 +29,10 @@ from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.phase import INDEX
-from archytaszx.diagram.general import Box
+from archytaszx.algebra.scalar import Scalar
+from archytaszx.diagram.general import Box, GeneralDiagram
 from archytaszx.diagram.generators import (
     FOURIER_BOX,
     TRIANGLE,
@@ -60,6 +62,7 @@ from archytaszx.diagram.ranges import (
     var,
 )
 from archytaszx.semantics import lean_read as R
+from archytaszx.semantics.box_ranges import as_ranges
 from archytaszx.semantics.lean_range import _Alt, _cases, _Fam, _pick, nat, own_dim, prop
 from archytaszx.semantics.lean_range_steps import RangeExport
 from archytaszx.semantics.lean_range_text import (
@@ -97,6 +100,11 @@ DIFFER = (
 LEVELS = 16
 """The largest dimension whose phases are compared level by level."""
 _SIGN = {"+": "add", "-": "sub", "*": "mul", "/": "div", "^": "pow"}
+_POWER = re.compile(
+    r"\((?P<of>.*)\) \^ (?:(?P<count>\([^()]*(?:\([^()]*\)[^()]*)*\))"
+    r"|(?P<two>\((?P<n>\([^()]*\)) \* \((?P=n) - 1\) / 2\)))"
+)
+"""The scalar of a copy to the number of copies or of pairs."""
 _ROOT = re.compile(r"\(\(Real\.sqrt \((\w+) : ℝ\) : ℂ\)\)")
 """The root of a name or of a number."""
 _NONE = "fun _ h => absurd h List.not_mem_nil"
@@ -179,6 +187,9 @@ def literal(s: Source) -> str:
         "vals": [f"({code(x)}, {v})" for x, v in s.values],
         "dims": [code(x) for x in s.dims],
         "scal": [_ex(e) for e in s.scalars],
+        "cops": [
+            f"⟨{_ex(c.scalar)}, {_ex(c.count)}, {'true' if c.pair else 'false'}⟩" for c in s.copies
+        ],
     }
     return "\n".join(f"  {k} := {_list(v)}" for k, v in rows.items())
 
@@ -434,17 +445,44 @@ class _Side:
 
     def scaled(self, scalar: str) -> str:
         """The theorem that the text's scalar is ``scalar``, empty for 1."""
-        i = self.at
+        i, copies = self.at, self.source.copies
+        env = f"({_pairs(self.fam.params, self.given_values)} ++ G{i}.vals)"
+        head = f"theorem scaled{i} {self.binders} :\n    G{i}.Scaled {env} {_one(scalar)} := by\n"
+        first, *each = _factors(scalar) if copies else [scalar]
+        if len(each) != len(copies):
+            raise RangeUnread("the scalars of the copies are not those of the text")
+        rows = f"  have a : G{i}.Line {env} {_one(first)} :=\n    {self.line(first)}\n"
+        if not copies:
+            return f"{head}{rows}  exact a.scaled rfl"
+        proof = "copied_nil"
+        for c, factor in reversed([*zip(copies, each, strict=True)]):
+            found = _POWER.fullmatch(factor)
+            if found is None or bool(found["two"]) != c.pair:
+                raise RangeUnread(f"the factor {factor} is not one of the copies of a box")
+            count = f"Int.toNat {_int(c.count, self.counts)}"
+            same = f"show {count} = {found['n']} by omega"
+            number = f"by show {count} = {found['count']}; omega"
+            if c.pair:
+                number = (
+                    f"by show Nat.choose ({count}) 2 = {found['two']}; "
+                    f"rw [{same}, Nat.choose_two_right]"
+                )
+            proof = f"copied_cons {self.closes(c.scalar, found['of'])}\n      ({number}) ({proof})"
+        return f"{head}{rows}  exact ⟨_, _, a, {proof},\n    by simp only [mul_assoc, mul_one]⟩"
+
+    def line(self, scalar: str) -> str:
+        """The proof that the line ``scalar`` says ``scalar``."""
+        if not self.source.scalars:
+            if scalar not in ("", "1"):
+                raise RangeUnread("a scalar that the text does not give")
+            return "scaled_none rfl"
+        return f"scaled_one rfl {self.closes(self.source.scalars[0], scalar)}"
+
+    def closes(self, e: Ex, scalar: str) -> str:
+        """The proofs that ``e`` has a value without a divisor 0, and that it is ``scalar``."""
         values = {**self.fam.params, **{n: str(v) for n, v in self.given_values.items()}}
         pairs = [(code(n), values[n]) for n in values if n not in self.given_values]
         pairs += [(code(n), str(v)) for n, v in self.source.values]
-        env = f"{_pairs(self.fam.params, self.given_values)} ++ G{i}.vals"
-        head = f"theorem scaled{i} {self.binders} :\n    G{i}.Scaled ({env}) {scalar or '1'} :=\n"
-        if not self.source.scalars:
-            if scalar:
-                raise RangeUnread("a scalar that the text does not give")
-            return f"{head}  scaled_none rfl"
-        e = self.source.scalars[0]
         least = [n for n in values if not satisfiable(self.assumed, below(var(n), num(1)))]
         if not R._safe_for_all(e, least, None):
             raise RangeUnread("a scalar with a divisor or a power of what may be 0")
@@ -475,7 +513,7 @@ class _Side:
         closed = _ex(put(e, {n: ("num", v) for n, v in values.items()}))
         listed = _list([f"({c}, {v})" for c, v in pairs])
         return (
-            f"{head}  scaled_one (P := {known}) (f := {closed}) rfl\n"
+            f"(P := {known}) (f := {closed}) (s := {_one(scalar)})\n"
             f"    (show Pos _ {listed} from pos_of ({rows}))\n"
             f"    (by decide +kernel) rfl (by {tactic})"
         )
@@ -993,8 +1031,8 @@ def text_theorem(
 
 
 _MAIN = re.compile(
-    r"^theorem main [^\n]* \(σ : Lab → ℕ\) :\n    (.*?)\((F\d+) [^\n]*?\)\.ev σ = "
-    r"(.*?)\((F\d+) [^\n]*\)\.ev σ :=",
+    r"^theorem main [^\n]* \(σ : Lab → ℕ\) :\n    (.*?)\((F\d+) [^\n]*?\)\.ev σ ="
+    r"(?: |\n +)(.*?)\((F\d+) [^\n]*\)\.ev σ :=",
     re.MULTILINE,
 )
 _DIFFERS = re.compile(
@@ -1011,14 +1049,22 @@ def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence
     end; :class:`RangeUnread` when there is none."""
     equal, differ = _MAIN.search(source), _DIFFERS.search(source)
     stated = equal or differ
-    if stated is None or not source.endswith(_END) or left.family is None or right.family is None:
+    if (
+        stated is None
+        or not source.endswith(_END)
+        or (left.family is None) != (right.family is None)
+    ):
         raise RangeUnread("an export that does not state both sides over index ranges")
     if re.search(r"^axiom ", source, re.MULTILINE):
         raise RangeUnread("the export rests on axioms")
     if any(b.copy_scalar is not None for d in (left, right) for b in _boxes(d)):
         raise RangeUnread("a scalar of the copies of a box")
     scalars = [x.removesuffix(" * ") for x in (stated[1], stated[3])]
+    if left.family is None:
+        scalars = [_factors(x)[0] for x in scalars]
     values = {str(x): v for d in (left, right) for x, v in d.parameters.items()}
+    if left.family is None:
+        left, right = _plain(left, texts[0]), _plain(right, texts[1])
     for sides in ((left, right), tuple(d.substitute(values) for d in (left, right))):
         out = RangeExport()
         out.name_reals(sides)
@@ -1080,8 +1126,43 @@ def _sized(text: str, side: Diagram) -> str:
     return text if given or not reads_as(more, side) else more
 
 
+def _plain(side: Diagram, text: str) -> Diagram:
+    """The boxes of ``side`` as ranges, its nodes named as in ``text``."""
+    side = side.copy()
+    side.set_parameters({})
+    try:
+        out = as_ranges(side)
+    except PathSumUnsupported as exc:
+        raise RangeUnread(str(exc)) from exc
+    family = out.family
+    names = [str(x) for x in (*family.counts, *family.dims)]
+    given = [x for x, _ in read_values(text)]
+    nodes = read_ranges(text, [n for n in names if n not in given]).nodes
+    if len(nodes) != len(family.nodes):
+        raise RangeUnread("the nodes of the diagram are not those of the text")
+    named = tuple((n.name, node) for n, (_, node) in zip(nodes, family.nodes, strict=True))
+    return GeneralDiagram(replace(family, nodes=named), Scalar.one(), {})
+
+
 def _boxes(side: Diagram) -> Sequence[Box]:
     return () if side.family is None else side.family.boxes
+
+
+def _one(scalar: str) -> str:
+    return f"({scalar})" if scalar else "1"
+
+
+def _factors(product: str) -> list[str]:
+    """The factors of ``(..) * (..) * ..``, without their brackets."""
+    out, depth, at = [], 0, 0
+    for i, ch in enumerate(product):
+        depth += (ch == "(") - (ch == ")")
+        if not depth and ch == ")":
+            out.append(product[at + 1 : i])
+            at = i + len(") * ")
+    if " * ".join(f"({x})" for x in out) != product:
+        raise RangeUnread("a scalar that is no product of the scalars of the text")
+    return out
 
 
 def _closed(scalar: str, params: Names, held: Mapping[str, int]) -> str:

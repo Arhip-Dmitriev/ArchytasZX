@@ -195,3 +195,61 @@ def test_a_scalar_that_divides_by_a_count_from_zero_is_refused() -> None:
     assert "scaled1" in with_ranges_text(source, a, b, texts)
     with pytest.raises(RangeUnread, match="what may be 0"):
         with_ranges_text(source, a, b, (texts[0].replace("n+1)\n", "n)\n"), texts[1]))
+
+
+PAIRS = """dim d
+count n
+repeat n + 1 as V index j: v = Z(0 -> 3, d)
+pairs P of V index m: f = F(d)
+left P: v.out1
+right P: v.out2
+wire v.out1 -- f.in0, f.out0 -- v.out2
+outputs v.out0
+copy scalar P: d^(1/2)
+copy scalar V: d^(-1/2)
+"""
+
+
+def test_the_copies_and_the_pairs_of_a_box_are_ranges() -> None:
+    s = read_ranges(PAIRS, ["n", "d"])
+    assert [g.names for g in s.home] == [("j",), ("j", "m")]
+    legs = dict(s.legs)
+    assert legs[("v", True, 1)].cond[-1] == ("lt", ("var", "j"), ("var", "m"))
+    assert legs[("v", True, 2)].cond[-1] == ("lt", ("var", "m"), ("var", "j"))
+    assert [t for _, t in s.links[1].ends] == [
+        (("var", "j"), ("var", "m")),
+        (("var", "m"), ("var", "j")),
+    ]
+    assert [(c.pair, c.scalar[0]) for c in s.copies] == [(False, "^"), (True, "^")]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [
+        ("outputs v.out0", "outputs v.out0, v.out1", "of a pair box"),
+        ("0 -> 3, d)", "0 -> 4, d)", "two boundary legs"),
+        ("right P: v.out2\n", "", "legs of other ranges"),
+        ("scalar P:", "scalar Q:", "something else than a number of copies"),
+        ("of V", "of W", "pairs of a box"),
+        ("index m", "index j", "another meaning"),
+    ],
+)
+def test_a_box_without_a_reading_as_a_range_is_named(old: str, new: str, why: str) -> None:
+    assert old in PAIRS
+    text = PAIRS.replace(old, new).replace(
+        "outputs v.out0\n", "" if "4" in new else "outputs v.out0\n"
+    )
+    with pytest.raises(RangeUnread, match=why):
+        read_ranges(text, ["n", "d"])
+
+
+def test_the_texts_of_plain_boxes_are_in_the_statement() -> None:
+    left = (
+        "dim d\ncount n\nrepeat n as V: v = X(0 -> 1, d), f = F(d)\nwire v.out0 -- f.in0\n"
+        "outputs f.out0\ncopy scalar V: d^(1/2)\n"
+    )
+    right = "dim d; count n; repeat n as V: g = Z(0 -> 1, d); outputs g.out0; scalar d^(n/2)"
+    session, said = compared(left, right)
+    assert "equal" in said
+    said = commands.format_outcome(commands.run(session, "certificate lean"))
+    assert STATED in said and "copied_cons" in said
