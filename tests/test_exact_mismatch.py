@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 import sympy as sp  # type: ignore[import-untyped]
@@ -27,7 +29,7 @@ from archytaszx.semantics.check import EqualityMode, compare
 from archytaszx.semantics.contract_numeric import ContractPrecisionError, contract, rounding
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.induction import build_obligation, discharge_base
-from archytaszx.semantics.residue_check import ResidueCheck, residue_check
+from archytaszx.semantics.residue_check import WORK_LIMIT, ResidueCheck, residue_check
 
 Z3 = "z = Z(0 -> 0, literal 3) phase{1: 1/3, 2: 2/3}"
 Z5 = "z = Z(0 -> 0, literal 5) phase{1: 1/5, 2: 2/5, 3: 3/5, 4: 4/5}"
@@ -173,6 +175,19 @@ def test_a_certificate_with_no_settled_comparison_is_not_verified(
     monkeypatch.setattr(certificate, "compare", refuse)
     report = certificate.verify(made, {})
     assert not report.verified and "not checked" in report.reason
+
+
+def test_the_entry_of_a_mismatch_has_a_larger_work_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[bool, int]] = []
+
+    def spy(*args: Any, **options: Any) -> ResidueCheck:
+        seen.append(("entry" in options, options.get("work", WORK_LIMIT)))
+        return residue_check(*args, **options)
+
+    monkeypatch.setattr(check, "residue_check", spy)
+    left, right = (parse_diagram(f"{z}\nscalar 10^20") for z in (Z3, Z5))
+    assert compare(left, right, {}).matched
+    assert seen == [(True, 8 * WORK_LIMIT), (False, WORK_LIMIT)]
 
 
 def test_a_base_that_differs_below_the_tolerance_is_no_base() -> None:

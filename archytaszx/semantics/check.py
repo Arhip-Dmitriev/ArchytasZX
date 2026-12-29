@@ -109,7 +109,7 @@ from archytaszx.semantics.contract_symbolic import (
     SymbolicContractionError,
     SymbolicTensor,
 )
-from archytaszx.semantics.residue_check import residue_check
+from archytaszx.semantics.residue_check import WORK_LIMIT, residue_check
 
 CheckAssignmentValue: TypeAlias = "int | sp.Rational"
 DEFAULT_TOLERANCE = 1e-9
@@ -528,6 +528,10 @@ def compare(
     return _confirmed(instantiated_a, instantiated_b, gap, found, max_elements)
 
 
+_ENTRY_WORK = 8 * WORK_LIMIT
+"""The work limit of the exact check of one entry in :func:`_confirmed`."""
+
+
 def _confirmed(
     a: Diagram, b: Diagram, gap: np.ndarray, found: ComparisonResult, max_elements: int
 ) -> ComparisonResult:
@@ -536,7 +540,7 @@ def _confirmed(
     entry, then, when the entry is equal, over all entries. Where that does not run, a deviation
     above the rounding error of both sides stands and a smaller one raises
     ContractPrecisionError."""
-    checked = residue_check(a, b, {}, entry=found.index)
+    checked = residue_check(a, b, {}, entry=found.index, work=_ENTRY_WORK)
     if checked.status == "mismatch":
         return found
     if checked.status == "pass":
