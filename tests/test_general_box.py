@@ -53,7 +53,7 @@ from archytaszx.repl.printer import render_graph
 from archytaszx.rewrite.cache import diagram_key
 from archytaszx.semantics import family_proof, kernel
 from archytaszx.semantics.certificate import CertificateError, certify
-from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal, refute_by_oracle
 from archytaszx.semantics.induction import InductionError, prove_by_induction
 from archytaszx.semantics.prove import ProofStatus, prove, prove_exhaustive
 
@@ -421,7 +421,13 @@ SUPPORTED = {
     "compare": {"canonical_form", "canonical_key", "compare_structure"},
     "cuccaro_cell": {"cell_difference"},
     "constructed": {"shift_sizes"},
-    "decide": {"decide_equal", "decide_general", "interface_reason", "sample_grid"},
+    "decide": {
+        "decide_equal",
+        "decide_general",
+        "interface_reason",
+        "refute_by_oracle",
+        "sample_grid",
+    },
     "decision_check": {"least_counts"},
     "defined": {"counts_where", "holds_where"},
     "discard_sizes": {"discard_free", "size_restrictions"},
@@ -483,6 +489,14 @@ def test_every_other_function_of_diagrams_raises_on_a_general_box() -> None:
                     answered.setdefault(info.name.rpartition(".")[2], set()).add(name)
     assert called > 100
     assert answered == SUPPORTED
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_the_oracle_refutes_general_boxes_only_where_they_differ(swap: bool) -> None:
+    for text, differs in ((CLOSED, False), (OTHER, True)):
+        pair = [parse_dsl(CHAIN), parse_dsl(text)]
+        found = refute_by_oracle(*(reversed(pair) if swap else pair))
+        assert found.evaluated and (found.counterexample is not None) == differs
 
 
 def _distinct(a: str, b: str) -> None:
