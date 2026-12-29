@@ -97,6 +97,8 @@ def test_a_phase_with_one_base_above_and_below_is_written_with_one_power(
     spider = f"dim d\ncount n\na = Z(1 -> 1, d^n) phase{{k: {phase}}}"
     source = _export(f"{spider}\nb = Z(1 -> 1, d^n)\nwire a.out0 -- b.in0", spider)
     assert f"  | 1 => fun k => (0) + (if k = 0 then 0 else {body})" in source
+
+
 def test_an_exponent_that_is_also_a_phase_is_no_natural_power() -> None:
     from archytaszx.repl.parser import parse_dsl
     from archytaszx.semantics import kernel

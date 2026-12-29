@@ -320,6 +320,8 @@ def test_a_whole_turn_is_read_only_from_a_sum_or_product() -> None:
     assert _whole_turns(old, {"j": "(Int.toNat ((-1) * (1 : ℤ)))"}, new, names)
     for text in ("(rd w0 v0)", "(if v0 = 0 then 1 else 2)", "(v0 / 2)", "(v0 % 2)", "w0.length"):
         assert _whole_turns(old, {"j": text}, new, names) == []
+
+
 @pytest.mark.parametrize(
     ("clause", "stated"),
     [
