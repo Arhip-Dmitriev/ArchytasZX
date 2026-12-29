@@ -37,6 +37,9 @@ COUNTS = 3
 """How many values of each count, from its floor."""
 
 DIMS = (1, 2, 3)
+MORE = (4, 5, 6)
+"""Further dimensions and integers for sides with a divisor."""
+
 OTHERS = (sp.Rational(1, 2), sp.Rational(2, 7), sp.Rational(3, 5))
 """The values of the first, second and third other parameter."""
 
@@ -96,6 +99,13 @@ def _groups(d: Diagram) -> list[frozenset[str]]:
     return [group - index_symbols(d) for group in _free_symbols(d)]
 
 
+def _divides(d: Diagram) -> bool:
+    """Whether a phase, a weight or a scalar of ``d`` has a divisor that holds a symbol."""
+    parts = [str(d.scalar), *(str(n.phase) for n in d.nodes.values() if n.phase is not None)]
+    parts += [str(b.copy_scalar) for b in d.bang_boxes.values() if b.copy_scalar is not None]
+    return any(re.search(r"/\s*(?:[^\W\d]|\()|\*\*\s*\(?-", part) for part in parts)
+
+
 def _value(d: Diagram, point: dict[str, Any]) -> Any:
     names = frozenset().union(*_groups(d))
     plain = instantiate(d, {n: v for n, v in point.items() if n in names})
@@ -111,7 +121,8 @@ def _points(*sides: Diagram) -> Iterator[dict[str, Any]]:
     whole = {n for n, found in _symbol_table(*sides).items() if any(s.is_integer for s in found)}
     rest = dict(zip((n for n in others if n not in whole), itertools.cycle(OTHERS)))
     sizes = [n for n in others if n in whole]
-    for values in itertools.product(DIMS, repeat=len(dims) + len(sizes)):
+    first = (*DIMS, *MORE) if any(map(_divides, sides)) else DIMS
+    for values in itertools.product(first, repeat=len(dims) + len(sizes)):
         yield {**dict(zip([*dims, *sizes], values, strict=True)), **rest}
 
 
