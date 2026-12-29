@@ -1298,8 +1298,8 @@ def _read_as(
     restriction: Restriction | None,
     pair: tuple[Diagram, Diagram],
 ) -> Outcome:
-    """``outcome`` with a line for each name that one side reads as fewer numbers because of the
-    other, and one for the clauses of ``restriction`` that exclude no value of their name."""
+    """``outcome`` with a line for each name that the other side makes one side read as fewer
+    numbers, and one for the clauses of ``restriction`` that exclude no value of their name."""
     lines = [f"reading: {text}" for text in readings(*given)]
     if restriction is not None:
         try:
