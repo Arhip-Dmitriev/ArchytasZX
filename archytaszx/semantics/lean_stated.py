@@ -17,12 +17,13 @@ scalars of its pair are defined."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Self
 
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.phase import INDEX, INDEX2
 from archytaszx.semantics.defined import Defined, needed_conditions
 
 if TYPE_CHECKING:
@@ -33,13 +34,20 @@ __all__ = [
     "Bound",
     "Hypothesis",
     "LeanText",
+    "binders",
     "bound",
     "carry",
     "held",
-    "left_out",
+    "hypotheses",
+    "own_symbols",
+    "typed",
     "unstated",
     "with_left_out",
+    "written",
 ]
+
+Names = Mapping[str, tuple[str, str]]
+"""The Lean name and type, ``ℕ``, ``ℝ`` or ``ℂ``, per symbol."""
 
 
 @dataclass(frozen=True)
@@ -124,29 +132,88 @@ def carry(text: str, source: str) -> str:
     return LeanText(text, source.held) if isinstance(source, LeanText) else text
 
 
-def left_out(pair: tuple[Diagram, Diagram], names: Mapping[str, str]) -> list[Hypothesis]:
-    """The hypotheses ``h_def`` for the single values at which ``pair`` is undefined, of the
-    counts ``names`` maps to their Lean names; the other conditions are not covered."""
-    points = [c.excluded for c in needed_conditions(*pair)]
-    kept = [p for p in points if p is not None and str(p[0].name) in names and p[1] >= 0]
-    return [bound(f"h_def{i}", names[str(x.name)], x, "≠", int(v)) for i, (x, v) in enumerate(kept)]
+def written(c: Defined, names: Names) -> str:
+    """The condition ``c`` as a Lean proposition, empty when it reads a symbol without a name or
+    has no exact form."""
+    from archytaszx.semantics.lean_net import NetUnsupported, _Export
+
+    if not c.free_symbols <= names.keys():
+        return ""
+    out = _Export(lambda d: "")
+    out.sym.params.update(names)
+    out.sc.nats |= {raw for raw, (_, kind) in names.items() if kind == "ℕ"}
+    try:
+        return out.condition(c)
+    except NetUnsupported:
+        return ""
+
+
+def hypotheses(conditions: Iterable[Defined], names: Names, start: int = 0) -> list[Hypothesis]:
+    """The ``conditions`` as hypotheses ``h_def`` numbered from ``start``, those :func:`written`
+    has no text for left out."""
+    out: list[Hypothesis] = []
+    for c in conditions:
+        name, point = f"h_def{start + len(out)}", c.excluded
+        lean, kind = ("", "") if point is None else names.get(str(point[0].name), ("", ""))
+        if point is not None and kind == "ℕ":
+            if point[1] >= 0:
+                out.append(bound(name, lean, point[0], "≠", int(point[1])))
+        elif text := written(c, names):
+            out.append(Hypothesis(name, text, (c,)))
+    return out
+
+
+def typed(nats: Mapping[str, str], reals: Mapping[str, str]) -> dict[str, tuple[str, str]]:
+    """The :data:`Names` of natural and of real symbols."""
+    return {x: (t, "ℕ") for x, t in nats.items()} | {x: (t, "ℝ") for x, t in reals.items()}
+
+
+def own_symbols(
+    pair: tuple[Diagram, Diagram], names: Names, taken: Collection[str] = ()
+) -> dict[str, tuple[str, str]]:
+    """Lean names, apart from ``names`` and ``taken``, of the symbols that only the conditions of
+    ``pair`` read; the indices of the boxes left out."""
+    from archytaszx.semantics.lean_net import parameter_name
+
+    boxes = [b for d in pair if d.family is None for b in d.bang_boxes.values()]
+    indices = {str(x) for b in boxes for x in (b.index, b.pair_index) if x is not None}
+    indices |= {x for d in pair if d.family is not None for x in d.family.indices}
+    out: dict[str, tuple[str, str]] = {}
+    exprs = [e for c in needed_conditions(*pair) for e in (c.base, c.exponent) if e is not None]
+    for x in sorted({x for e in exprs for x in e.free_symbols} - {INDEX, INDEX2}, key=str):
+        raw = str(x.name)
+        if raw in {*names, *indices, *out} or (x.is_integer and not x.is_nonnegative):
+            continue
+        lean = parameter_name(raw)
+        while lean in {*taken, *(t for t, _ in (*names.values(), *out.values()))}:
+            lean += "'"
+        out[raw] = (lean, "ℕ" if x.is_integer else "ℝ" if x.is_real else "ℂ")
+    return out
 
 
 def with_left_out(
     text: str,
     name: str,
     pair: tuple[Diagram, Diagram],
-    names: Mapping[str, str],
+    names: Names,
     assumed: Iterable[Hypothesis] = (),
 ) -> str:
-    """``text``, whose theorem ``name`` binds ``(n : ℕ)`` last and assumes ``assumed``, with
-    :func:`left_out` as further hypotheses."""
-    given = left_out(pair, names)
+    """``text``, whose theorem ``name`` binds ``(n : ℕ)`` last and assumes ``assumed``, with the
+    conditions of ``pair`` as further hypotheses, their own symbols bound before them."""
     head = re.search(rf"^theorem {re.escape(name)} .*\(n : ℕ\)", text, re.MULTILINE)
-    if not given or head is None:
+    if head is None or not (conditions := needed_conditions(*pair)):
         return text
-    said = "".join(f" {h.printed()}" for h in given)
+    more = own_symbols(pair, names)
+    given = hypotheses(conditions, {**names, **more})
+    if not given:
+        return text
+    said = binders(more) + "".join(f" {h.printed()}" for h in given)
     return LeanText(text[: head.end()] + said + text[head.end() :], [*assumed, *given])
+
+
+def binders(names: Names) -> str:
+    """``(p_m : ℕ) (s : ℂ)``, each after a blank."""
+    return "".join(f" ({x} : {kind})" for x, kind in names.values())
 
 
 def unstated(
@@ -184,7 +251,7 @@ def _statements(source: str, name: str) -> list[str]:
     """The statements of the theorems ``name`` and ``name_diagrams`` of ``source`` that stand in
     the fewest namespaces, comments left out."""
     source = re.sub(r"/-.*?-/", "", source, flags=re.DOTALL)
-    theorem = rf"theorem {re.escape(name)}(?:_diagrams)?(?![\w'.])(.*?):="
+    theorem = rf"theorem {re.escape(name)}(?:_diagrams)?(?![\w'.])(.*?)(?::=|\n  \| )"
     found: dict[int, list[str]] = {}
     spaces: list[str] = []
     for m in re.finditer(

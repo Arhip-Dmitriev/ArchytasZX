@@ -497,10 +497,11 @@ def export_ranges(
     """Lean 4 source proving ``left = right`` over the diagrams at every count, or at those from
     ``floors`` on, their boxes read by :func:`as_ranges`; :class:`PathSumUnsupported` when no
     proof is found."""
+    from archytaszx.semantics.defined import needed_conditions
     from archytaszx.semantics.family_proof import GATHER, general_proof
     from archytaszx.semantics.kernel import KernelError, lean
     from archytaszx.semantics.lean_net import NetUnsupported
-    from archytaszx.semantics.lean_stated import carry
+    from archytaszx.semantics.lean_stated import LeanText, held, hypotheses, typed
 
     a, b = ranges_of(left, right)
     assert a.family is not None
@@ -525,10 +526,20 @@ def export_ranges(
     end = source.rfind("\nend ")
     if stated is None or "\naxiom " in source or "\n-/\n" not in source or end < 0:
         raise PathSumUnsupported("the proof over the ranges has no export")
-    args = " ".join(m[1] for m in re.finditer(r"\(([^():]+) :", stated[1]))
+    bound = _top_binders(stated[1])
+    nats = {x: x for names, kind in bound if kind == "ℕ" for x in names.split()}
+    reals = {x.removeprefix("r_"): x for names, kind in bound if kind == "ℝ" for x in names.split()}
+    given = held(source)
+    more = hypotheses(
+        [c for c in needed_conditions(left, right) if not any(h.implies(c) for h in given)],
+        typed(nats, reals),
+        sum(names.startswith("h_def") for names, _ in bound),
+    )
+    said = "".join(f"{h.printed()} " for h in more)
+    args = " ".join(names for names, _ in bound)
     main = (
         "\n/-- Both sides with their scalars have the same entries at every count. -/\n"
-        f"theorem {name} {stated[1]}(σ : Lab → ℕ) :\n"
+        f"theorem {name} {stated[1]}{said}(σ : Lab → ℕ) :\n"
         f"    ({scalars[0]}) * {stated[2]} =\n      ({scalars[1]}) * {stated[3]} := by\n"
         f"  rw [unscaled {args} σ]\n"
         "  first | done | rfl | (congr 1; ring) | (congr 1; field_simp; done) "
@@ -537,7 +548,22 @@ def export_ranges(
     if scalars[0] == scalars[1]:
         main = main[: main.rindex("\n  first") + 1]
     text = source[:end].rstrip() + "\n" + main + source[end:]
-    return carry(text.replace("\n-/\n", f"\n{_NOTE}-/\n", 1), source)
+    return LeanText(text.replace("\n-/\n", f"\n{_NOTE}-/\n", 1), [*given, *more])
+
+
+def _top_binders(text: str) -> list[tuple[str, str]]:
+    """The names and the type of each binder ``(x y : type)`` of ``text``, nested ones left out."""
+    out, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+            start = i + 1 if depth == 1 else start
+        elif ch == ")":
+            depth -= 1
+            if not depth:
+                names, _, kind = text[start:i].partition(" : ")
+                out.append((names, kind))
+    return out
 
 
 __all__ = ["as_ranges", "export_ranges", "ranges_of"]

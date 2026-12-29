@@ -67,6 +67,7 @@ from archytaszx.semantics.lean_range import (
     _pick,
     _proof,
     _table,
+    further,
     nat,
     prop,
     sizes,
@@ -79,7 +80,7 @@ from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_recur import recursion_body, within_lemma
 from archytaszx.semantics.lean_range_remove import Data, removal_body
 from archytaszx.semantics.lean_range_unroll import Unrolled, _texts, unroll_lemma, unrolled
-from archytaszx.semantics.lean_stated import Hypothesis, LeanText
+from archytaszx.semantics.lean_stated import Hypothesis, LeanText, binders, typed
 
 if TYPE_CHECKING:
     from archytaszx.semantics.kernel import Cuts, Pair, Theorem
@@ -131,7 +132,7 @@ class RangeExport(FamWriter):
         self.plain: list[str] = []
         self.proved: dict[tuple[str, str], str] = {}
         self.rates: dict[str, str] = {}
-        self.held: dict[str, Hypothesis] = {}
+        self.held: dict[str, list[Hypothesis]] = {}
         self.heads = {"import ArchytasZX.RangeMore", "import ArchytasZX.RangeScalar"}
 
     def theorem(self, t: Theorem) -> str:
@@ -889,7 +890,11 @@ class RangeExport(FamWriter):
         last = self.theorem(t)
         a, c = self.fam(t.lhs), self.fam(t.rhs)
         assumed = where_stated(a.family.assumed, a.params, whole.lhs, whole.rhs)
-        self.held[name] = self.assumption(a.params, assumed)
+        nats = {n: t for n, t in a.params.items() if not isinstance(t, WordText)}
+        own, more = further(whole.lhs, whole.rhs, typed(nats, self.reals))
+        self.held[name] = [self.assumption(a.params, assumed), *more]
+        said = binders(own).lstrip() + "".join(f" {h.printed()}" for h in more)
+        said = f"{said.strip()} " if said else ""
         given = "hp" if assumed == a.family.assumed else "(by gd)"
         proof = f"{last} {self.args(a.params, given)} σ"
         one, two = "", ""
@@ -899,7 +904,7 @@ class RangeExport(FamWriter):
         self.decls.append(
             "/-- Both sides have the same entries at every value of the counts, dimensions and "
             "phase\nparameters the conditions allow. -/\n"
-            f"theorem {name} {self.binders(a.params, assumed)} (σ : Lab → ℕ) :\n"
+            f"theorem {name} {self.binders(a.params, assumed)} {said}(σ : Lab → ℕ) :\n"
             f"    {one}{a.call}.ev σ = {two}{c.call}.ev σ :=\n  {proof}"
         )
         return a.params
@@ -1085,7 +1090,7 @@ def export_general(t: Theorem, name: str = "main") -> str:
             read_back(text, title, (one.lhs, one.rhs), named)
         except ReadBackError as exc:
             raise NetUnsupported(f"the file read back is not shown to be the pair: {exc}") from exc
-    return LeanText(text, [out.held[name]])
+    return LeanText(text, out.held[name])
 
 
 def _listed(labels: Sequence[int], at: Sequence[int], n: int) -> str:

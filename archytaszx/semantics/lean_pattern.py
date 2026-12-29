@@ -40,7 +40,7 @@ from archytaszx.semantics.lean_bounded import (
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_open import _coefficient
 from archytaszx.semantics.lean_pattern_read import compare
-from archytaszx.semantics.lean_stated import bound, with_left_out
+from archytaszx.semantics.lean_stated import bound, typed, with_left_out
 from archytaszx.semantics.open_width import ONE, S, W
 
 MAX_WORK = 33_500
@@ -227,7 +227,9 @@ def export_pattern(left: Diagram, right: Diagram, name: str = "main") -> str:
     text = "\n".join(lines)
     given = ((read[0].start, read[0].ratio), (read[1].start, read[1].ratio))
     compare(text, (left, right), given, pair.floor)
-    names_of = {pair.index: "n", pair.dim: "d"}
+    names_of = typed(
+        {pair.index: "n", pair.dim: "d"}, dict(zip(map(str, symbols), names, strict=True))
+    )
     floor = bound("hd", "d", pair.dim, "≤", pair.floor)
     return with_left_out(text, name, (left, right), names_of, [floor])
 

@@ -38,6 +38,7 @@ from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.defined import needed_conditions
 from archytaszx.semantics.family_proof import general_proof
 from archytaszx.semantics.lean_net import check
+from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_stated import (
     Bound,
     Hypothesis,
@@ -140,59 +141,131 @@ WIDE = {
 """The exports of families of bounded width, each with its pairs."""
 
 
-def _wide(kind: str) -> Iterator[tuple[str, tuple[Diagram, Diagram]]]:
-    """The least and the last pair of ``kind`` by length and their files, undefined at n = 2."""
+FACTORS = {
+    "(n - 2)/(n - 2)": "n ≠ 2",
+    "(2^n - n - 2)/(2^n - n - 2)": "((2 : ℂ) ^ n)",
+    "(n*s - 1)/(n*s - 1)": "((n : ℂ) * ",
+}
+"""A cancelled factor and a part of the hypothesis it gives."""
+
+
+def _wide(kind: str, factor: str) -> Iterator[tuple[str, tuple[Diagram, Diagram]]]:
+    """The least and the last pair of ``kind`` by length and their files, the left side times
+    ``factor``."""
     export, cases = WIDE[kind]
     texts = sorted((x[:2] for x in cases.values()), key=lambda x: len("".join(x)))
     for left, right in (texts[0], texts[-1]):
         read = open_width.read if kind == "open" else parse_dsl
-        pair = read(_with_factor(left, "(n - 2)/(n - 2)")), read(right)
+        pair = read(_with_factor(left, factor)), read(right)
         yield export(*pair), pair
 
 
+@pytest.mark.parametrize("factor", FACTORS)
 @pytest.mark.parametrize("kind", sorted(WIDE))
-def test_a_family_of_bounded_width_states_the_condition(kind: str) -> None:
-    for source, pair in _wide(kind):
-        assert "(h_def0 : n ≠ 2)" in source.split("theorem main", 1)[1]
+def test_a_family_of_bounded_width_states_the_condition(kind: str, factor: str) -> None:
+    for source, pair in _wide(kind, factor):
+        goal = source.split("theorem main ", 1)[1].split("(h_def0 : ", 1)[1]
+        assert FACTORS[factor] in goal.split(":=", 1)[0]
         assert unstated(source, "main", pair) == ""
-        assert unstated(str(source), "main", pair) == "n != 2"
+        assert unstated(str(source), "main", pair) != ""
 
 
 @pytest.mark.slow
 @needs_lean
+@pytest.mark.parametrize("factor", FACTORS)
 @pytest.mark.parametrize("kind", sorted(WIDE))
 def test_lean_proves_a_family_of_bounded_width_with_the_hypothesis(
-    kind: str, tmp_path: Path
+    kind: str, factor: str, tmp_path: Path
 ) -> None:
-    for source, _pair in _wide(kind):
+    for source, _pair in _wide(kind, factor):
         ok, output = check(source, str(tmp_path / "wide.lean"))
         assert ok and "sorry" not in output, output
+
+
+def _ring(name: str, factor: str) -> str:
+    left, right = bounded.CASES[name][:2]
+    theorem = decide_equal(parse_dsl(_with_factor(left, factor)), parse_dsl(right)).proof
+    assert isinstance(theorem, kernel.Theorem) and "bounded_width" in theorem.leaves()
+    return kernel.lean(theorem)
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("factor", ["n/n", *FACTORS])
+@pytest.mark.parametrize("name", ["ring with symbols", "ring turned"])
+def test_lean_proves_a_ring_by_cases_on_its_count(name: str, factor: str, tmp_path: Path) -> None:
+    source = _ring(name, factor)
+    main = source.split("theorem main ", 1)[1]
+    assert FACTORS.get(factor, "n ≠ 0") in main.split("(h_def0 : ")[1] and "\n  | 0, _ =>" in main
+    ok, output = check(source, str(tmp_path / "ring.lean"))
+    assert ok and "sorry" not in output, output
 
 
 RING = family.EQUATIONS["ring"][:2]
 
 
 @pytest.mark.parametrize(
-    ("scalar", "stated"), [("1/sqrt(n)", "1 ≤ p_n"), ("1/(n-2)", "p_n"), ("1/(d-1)", "p_d")]
+    ("scalar", "stated"),
+    [
+        ("1/sqrt(n)", "1 ≤ p_n"),
+        ("1/(n-2)", "p_n"),
+        ("1/(d-1)", "p_d"),
+        ("1/(2^n-n-2)", "p_n : ℂ"),
+        ("1/(n+d-3)", "p_d : ℂ"),
+    ],
 )
 def test_a_general_box_states_the_condition(scalar: str, stated: str) -> None:
     left, right = (parse_dsl(f"{text}\nscalar {scalar}") for text in RING)
     proof = general_proof(left, right)
     assert proof is not None
     source = kernel.lean(proof)
-    assert stated in held(source)[0].text
+    assert stated in "".join(h.text for h in held(source))
     assert unstated(source, "main", (left, right)) == ""
     assert unstated(str(source), "main", (left, right)) != ""
 
 
 @pytest.mark.slow
 @needs_lean
-@pytest.mark.parametrize("scalar", ["1/sqrt(n)", "1/(n-2)", "1/(d-1)"])
+@pytest.mark.parametrize("scalar", ["1/sqrt(n)", "1/(n-2)", "1/(d-1)", "1/(2^n-n-2)", "1/(n+d-3)"])
 def test_lean_proves_a_general_box_with_the_condition(scalar: str, tmp_path: Path) -> None:
     left, right = (parse_dsl(f"{text}\nscalar {scalar}") for text in RING)
     proof = general_proof(left, right)
     assert proof is not None
     ok, output = check(kernel.lean(proof), str(tmp_path / "ring.lean"))
+    assert ok and "sorry" not in output, output
+
+
+COPIES = """dim d
+count n
+a = Z(1 -> 1, d) phase{1: 1/(PLACE)}
+repeat j<n: a
+inputs a.in0[j]
+outputs a.out0[j]"""
+
+
+def _copies(place: str) -> tuple[str, tuple[Diagram, Diagram]]:
+    side = parse_dsl(COPIES.replace("PLACE", place))
+    theorem = decide_equal(side, side).proof
+    assert isinstance(theorem, kernel.Theorem)
+    return kernel.lean(theorem), (side, side)
+
+
+@pytest.mark.parametrize("place", ["j-1", "n-j", "j-s", "n+d-3"])
+def test_a_phase_per_copy_states_the_condition_at_every_copy(place: str) -> None:
+    source, pair = _copies(place)
+    assert ("∀ i_j : ℕ" in source.split("theorem main ", 1)[1]) is ("j" in place)
+    assert unstated(source, "main", pair) == ""
+    again = {"p_n": "n", "p_d": "d", "r_s": "s"}
+    read_back(source, "main", pair, again)
+    with pytest.raises(ReadBackError, match="condition"):
+        read_back(re.sub(r" \(h_def0 : .*\) \(σ", " (σ", source), "main", pair, again)
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("place", ["j-1", "n-j", "j-s", "n+d-3"])
+def test_lean_proves_a_phase_per_copy_with_the_condition(place: str, tmp_path: Path) -> None:
+    ok, output = check(_copies(place)[0], str(tmp_path / "copies.lean"))
     assert ok and "sorry" not in output, output
 
 
@@ -325,23 +398,25 @@ def test_a_pair_without_a_condition_needs_none() -> None:
 
 
 @pytest.mark.parametrize(
-    ("change", "text"),
+    ("change", "left_out"),
     [
-        (lambda t: t + "\nscalar 1/(n-4)", "n != 4"),
-        (lambda t: t.replace("1)", "1) phase{k: k/((n-4)*d)}", 1), "n != 4"),
-        (lambda t: t.replace("count n", "count n >= 5") + "\nscalar 1/(n-4)", ""),
-        (lambda t: t, ""),
+        (lambda t: t + "\nscalar 1/(n-4)", True),
+        (lambda t: t.replace("1)", "1) phase{k: k/((n-4)*d)}", 1), True),
+        (lambda t: t.replace("count n", "count n >= 5") + "\nscalar 1/(n-4)", False),
+        (lambda t: t, False),
     ],
 )
-def test_a_text_with_links_needs_the_condition(change: Callable[[str], str], text: str) -> None:
-    left = parse_dsl(change(family.DOUBLE_TWICE))
-    proof = general_proof(left, parse_dsl(change(DOUBLE)))
+def test_a_text_with_links_states_the_condition(
+    change: Callable[[str], str], left_out: bool
+) -> None:
+    pair = parse_dsl(change(family.DOUBLE_TWICE)), parse_dsl(change(DOUBLE))
+    proof = general_proof(*pair)
     assert proof is not None
-    if text:
-        with pytest.raises(kernel.KernelError, match=text):
-            kernel.lean(proof)
-    else:
-        assert "theorem main" in kernel.lean(proof)
+    source = kernel.lean(proof)
+    assert unstated(source, "main", pair) == ""
+    assert any(
+        f.relation == "≠" for h in held(source) for f in h.facts if isinstance(f, Bound)
+    ) is (left_out)
 
 
 def test_a_symbolic_proof_without_the_condition_is_refused() -> None:

@@ -40,7 +40,7 @@ from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_open import _coefficient, _terms
 from archytaszx.semantics.lean_pattern import _Phases
 from archytaszx.semantics.lean_pattern_read import compare
-from archytaszx.semantics.lean_stated import bound, with_left_out
+from archytaszx.semantics.lean_stated import bound, typed, with_left_out
 from archytaszx.semantics.open_width import ONE, S, W
 
 _HEADER = """import ArchytasZX.Affine
@@ -216,7 +216,9 @@ def export_affine(left: Diagram, right: Diagram, name: str = "main") -> str:
     text = "\n".join(lines)
     given = ((pair.left.start, pair.left.ratio), (pair.right.start, pair.right.ratio))
     compare(text, (left, right), given, 1)
-    names_of = {pair.index: "n", pair.dim: "d"}
+    names_of = typed(
+        {pair.index: "n", pair.dim: "d"}, dict(zip(map(str, symbols), names, strict=True))
+    )
     floor = bound("hd", "d", pair.dim, "≤", 1)
     return with_left_out(text, name, (left, right), names_of, [floor])
 

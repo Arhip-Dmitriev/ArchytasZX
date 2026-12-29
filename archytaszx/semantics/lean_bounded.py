@@ -42,8 +42,17 @@ from archytaszx.algebra.laurent import (
 from archytaszx.algebra.pathsum import Cyclo
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.semantics import bounded_width as bw
+from archytaszx.semantics.defined import needed_conditions
 from archytaszx.semantics.lean_net import NetUnsupported
-from archytaszx.semantics.lean_stated import Hypothesis, LeanText, bound, left_out
+from archytaszx.semantics.lean_stated import (
+    Hypothesis,
+    LeanText,
+    binders,
+    bound,
+    hypotheses,
+    own_symbols,
+    typed,
+)
 
 Port = tuple[int, bool, int]
 """Node, output or not, place."""
@@ -1068,7 +1077,10 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
         *(_none(none, [t for t, _p in empty], ring) if none else []),
     ]
     least = [bound("hn", "n", fam.index, "≤", fam.least)] if fam.least else []
-    given = left_out((left, right), {fam.index: "n"})
+    known = typed({fam.index: "n"}, dict(zip(map(str, ring.names), names, strict=True)))
+    more = own_symbols((left, right), known)
+    given = hypotheses(needed_conditions(left, right), {**known, **more})
+    own = binders(more)
     floor = "".join(f"{h.printed()} " for h in (*least, *([] if none else given)))
     goal = [
         "1" if unit else f"(scal cal {params} cert.s{tag} cert.g{tag} n)"
@@ -1096,7 +1108,7 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
     lines += [
         *(_zero_phase(names, params) if any(s.added for s in sides) else []),
         f"/-- The two sides equal at every count{' from 1 on' if fam.least else ''}. -/",
-        f"theorem {name}{'_pos' if none else ''} {bind}(n : ℕ) {floor}:",
+        f"theorem {name}{'_pos' if none else ''} {bind}(n : ℕ){'' if none else own} {floor}:",
         f"    DEqual (cal.env {params}) {goal[0]} {_written(sides[0], 'FL')}",
         f"      {goal[1]} {_written(sides[1], 'FR')} := by",
         *_cut(sides, names),
@@ -1106,7 +1118,9 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
         "  exact h",
         "",
         *(
-            _at_every_count(name, bind, names, params, goal, sides, none[0], polynomials, given)
+            _at_every_count(
+                name, bind, names, params, goal, sides, none[0], polynomials, given, own
+            )
             if none
             else []
         ),
@@ -1192,9 +1206,10 @@ def _at_every_count(
     bare: Sequence[_Side],
     polynomials: str,
     given: Sequence[Hypothesis],
+    own: str,
 ) -> list[str]:
     """The theorem at every count from those at 0 and above."""
-    more = ", _" * len(given)
+    first = f"{own[1:]} " if own else ""
     zero = [g.replace(" n)", " 0)") for g in goal]
     scalars = [
         f"scal_one cal {params} (t := cert0.s{t}) (g := cert0.g{t}) (by decide +kernel) rfl 0"
@@ -1239,7 +1254,7 @@ def _at_every_count(
         f"  | n + 1 => {_written(sides[1], 'FR', _next(sides[1]))}",
         "",
         "/-- The two sides equal at every count. -/",
-        f"theorem {name} {bind}(n : ℕ){''.join(f' {h.printed()}' for h in given)} :",
+        f"theorem {name} {bind}{first}(n : ℕ){''.join(f' {h.printed()}' for h in given)} :",
         f"    DEqual (cal.env {params}) {goal[0]} (sideL n)",
         f"      {goal[1]} (sideR n) := by",
         "  cases n with",

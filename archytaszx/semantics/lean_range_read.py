@@ -65,7 +65,8 @@ from archytaszx.diagram.ranges import (
     var,
 )
 from archytaszx.semantics.boundary import mismatch
-from archytaszx.semantics.lean_range import sizes, where_stated
+from archytaszx.semantics.lean_range import further, sizes, where_stated
+from archytaszx.semantics.lean_stated import binders, typed
 
 Tree = tuple[Any, ...]
 """A parsed Lean term: its head and its parts."""
@@ -897,6 +898,24 @@ def _meanings(pair: tuple[Diagram, Diagram], meant: set[str], real: bool) -> Non
             raise ReadBackError("a parameter of the Lean file with another meaning in the diagram")
 
 
+def _without_further(head: str, pair: tuple[Diagram, Diagram], named: Mapping[str, str]) -> str:
+    """The binders ``head`` of the main theorem without the hypotheses ``h_def``, refused unless
+    they are the ones of ``pair``."""
+    m = re.match(r"((?:\(\S+ : ℝ\) )*)\(([^:()]*) : ℕ\) ", head)
+    if m is None:
+        raise ReadBackError("the parameters of the main theorem")
+    nats = {named[x]: x for x in m[2].split() if x in named}
+    reals = {named[x]: x for x in re.findall(r"\((\S+) : ℝ\)", m[1]) if x in named}
+    own, given = further(*pair, typed(nats, reals))
+    said = binders(own) + "".join(f" {h.printed()}" for h in given)
+    if not head.endswith(said):
+        raise ReadBackError("the conditions of the main theorem")
+    head = head.removesuffix(said)
+    if "(h_def" in head:
+        raise ReadBackError("another condition in the main theorem")
+    return head
+
+
 def _compare(
     text: str,
     name: str,
@@ -911,6 +930,8 @@ def _compare(
     if len(found) != 1:
         raise ReadBackError("no single main theorem in the Lean file")
     head, claim = found[0]
+    if not refuted:
+        head = _without_further(head, pair, named)
     lists = re.fullmatch(r"((?:\(\S+ : ℝ\) )*)\(([^:()]*) : ℕ\) \(hp : (.*)\)", head)
     if lists is None:
         raise ReadBackError("the parameters of the main theorem")

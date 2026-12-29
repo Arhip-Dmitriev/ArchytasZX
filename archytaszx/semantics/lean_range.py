@@ -67,9 +67,10 @@ from archytaszx.diagram.ranges import (
     var,
     words_of,
 )
-from archytaszx.semantics.defined import needed_conditions
+from archytaszx.semantics.defined import Defined, copy_conditions, needed_conditions
 from archytaszx.semantics.lean_net import NetUnsupported, _Export
-from archytaszx.semantics.lean_stated import Bound, Hypothesis
+from archytaszx.semantics.lean_stated import Bound, Hypothesis, hypotheses, own_symbols, written
+from archytaszx.semantics.lean_stated import Names as Stated
 
 Names = Mapping[str, str]
 """The Lean term of each name."""
@@ -328,6 +329,51 @@ def where_stated(assumed: Cond, names: Collection[str], left: Diagram, right: Di
         if x.name in names and v >= 0
     ]
     return both(assumed, *parts)
+
+
+def further(left: Diagram, right: Diagram, names: Stated) -> tuple[Stated, list[Hypothesis]]:
+    """The conditions of the sides that :func:`where_stated` does not hold, as hypotheses
+    ``h_def``, and the symbols only they read; a condition on an index of a box is stated for every
+    copy."""
+    families = [(d, d.family) for d in (left, right) if d.family is not None]
+    indices = frozenset[str]().union(*(f.indices for _, f in families))
+    more = own_symbols((left, right), names, ("σ", "hp"))
+    known = {**names, **more}
+    rest = [
+        c
+        for c in needed_conditions(left, right)
+        if c.excluded is None or names.get(str(c.excluded[0].name), ("", ""))[1] != "ℕ"
+    ]
+    out = hypotheses([c for c in rest if not c.free_symbols & indices], known)
+    for c in rest:
+        if not c.free_symbols & indices:
+            continue
+        texts = [
+            _at_copies(c, f.range_of(i), known)
+            for d, f in families
+            for i, own in copy_conditions(d)
+            if own == c
+        ]
+        if texts and all(texts):
+            said = " ∧ ".join(f"({t})" for t in dict.fromkeys(texts))
+            out.append(Hypothesis(f"h_def{len(out)}", said, (c,)))
+    return more, out
+
+
+def _at_copies(c: Defined, rng: Range, known: Stated) -> str:
+    """``∀ i_j : ℕ, guard → c`` over the indices of ``rng``, empty when one is a word or ``c``
+    has no text."""
+    if any(isinstance(v, Word) for v in rng.vars) or words_of(rng.guard):
+        return ""
+    own = {x: "i_" + re.sub(r"\W", "_", x.replace("·", "")) for x in rng.names}
+    names = {**known, **{x: (t, "ℕ") for x, t in own.items()}}
+    if len({t for t, _ in names.values()}) < len(names):
+        return ""
+    text = written(c, names)
+    nats = {x: t for x, (t, kind) in names.items() if kind == "ℕ"}
+    if not text or not names_of(rng.guard) <= nats.keys():
+        return ""
+    return f"∀ {' '.join(own.values())} : ℕ, {prop(rng.guard, nats)} → {text}"
 
 
 def _least(assumed: Cond) -> Iterator[Bound]:

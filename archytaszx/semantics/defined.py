@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
-from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase
+from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase, PhaseVector
 from archytaszx.algebra.zeros import _exponential_zeros, _factors, _rational, can_vanish
 from archytaszx.diagram.graph import Diagram
 
@@ -34,6 +34,7 @@ __all__ = [
     "Defined",
     "can_vanish",
     "cancelled",
+    "copy_conditions",
     "counts_where",
     "defined_conditions",
     "defined_text",
@@ -173,23 +174,42 @@ def _named_expressions(diagram: Diagram) -> Iterator[tuple[str, sp.Expr, _Ranges
         if box.copy_scalar is not None:
             yield "scalar", box.copy_scalar.to_sympy(), ()
     for node in diagram.nodes.values():
-        vector = node.phase
-        if vector is None:
-            continue
-        size = vector.dim.to_sympy()
-        if isinstance(vector, PairPhase):
-            pair_ranges = ((INDEX, size), (INDEX2, vector.dim2.to_sympy()))
-            yield "phase", vector.pair.to_sympy_turns(), pair_ranges
-            continue
-        if vector.stored_rule is not None:
-            yield "phase", vector.stored_rule.to_sympy_turns(), ((INDEX, size),)
-        else:
-            for phase in vector.entries().values():
-                yield "phase", phase.to_sympy_turns(), ()
-        if vector.weight_rule is not None:
-            yield "weight", vector.weight_rule.to_sympy(), ((INDEX, size),)
-        for weight in vector.weights().values():
-            yield "weight", weight.to_sympy(), ()
+        yield from _of_vector(node.phase)
+
+
+def _of_vector(vector: PhaseVector | None) -> Iterator[tuple[str, sp.Expr, _Ranges]]:
+    """:func:`_named_expressions` of one phase vector."""
+    if vector is None:
+        return
+    size = vector.dim.to_sympy()
+    if isinstance(vector, PairPhase):
+        pair_ranges = ((INDEX, size), (INDEX2, vector.dim2.to_sympy()))
+        yield "phase", vector.pair.to_sympy_turns(), pair_ranges
+        return
+    if vector.stored_rule is not None:
+        yield "phase", vector.stored_rule.to_sympy_turns(), ((INDEX, size),)
+    else:
+        for phase in vector.entries().values():
+            yield "phase", phase.to_sympy_turns(), ()
+    if vector.weight_rule is not None:
+        yield "weight", vector.weight_rule.to_sympy(), ((INDEX, size),)
+    for weight in vector.weights().values():
+        yield "weight", weight.to_sympy(), ()
+
+
+def copy_conditions(diagram: Diagram) -> Iterator[tuple[int, Defined]]:
+    """Each condition of a node in a general box and of a box's scalar per copy, with the number
+    of the box in the family."""
+    f = diagram.family
+    if f is None:
+        return
+    for (_, node), home in zip(f.nodes, f.homes, strict=True):
+        if home is not None:
+            for _kind, expr, ranges in _of_vector(node.phase):
+                yield from ((home, c) for c in _conditions(expr, ranges))
+    for i, box in enumerate(f.boxes):
+        if box.copy_scalar is not None:
+            yield from ((i, c) for c in _conditions(box.copy_scalar.to_sympy(), ()))
 
 
 def defined_conditions(*diagrams: Diagram) -> tuple[Defined, ...]:

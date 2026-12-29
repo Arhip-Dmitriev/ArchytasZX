@@ -480,7 +480,9 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
         )
     except ReadBackError as exc:
         raise NetUnsupported(f"the text does not read back as the pair: {exc}") from exc
-    names_of = {line.index: "n", line.dim: "d"}
+    names_of = lean_stated.typed(
+        {line.index: "n", line.dim: "d"}, dict(zip(map(str, symbols), names, strict=True))
+    )
     floor = lean_stated.bound("hd", "d", line.dim, "≤", line.floor)
     return lean_stated.with_left_out(text, name, (left, right), names_of, [floor])
 
