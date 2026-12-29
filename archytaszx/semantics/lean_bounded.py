@@ -43,6 +43,7 @@ from archytaszx.algebra.pathsum import Cyclo
 from archytaszx.diagram.graph import Diagram, Direction, NodeId, PortRef
 from archytaszx.semantics import bounded_width as bw
 from archytaszx.semantics.lean_net import NetUnsupported
+from archytaszx.semantics.lean_stated import Hypothesis, LeanText, bound, left_out
 
 Port = tuple[int, bool, int]
 """Node, output or not, place."""
@@ -1066,7 +1067,9 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
         *_each("stop", p),
         *(_none(none, [t for t, _p in empty], ring) if none else []),
     ]
-    floor = f"(hn : {fam.least} ≤ n) " if fam.least else ""
+    least = [bound("hn", "n", fam.index, "≤", fam.least)] if fam.least else []
+    given = left_out((left, right), {fam.index: "n"})
+    floor = "".join(f"{h.printed()} " for h in (*least, *([] if none else given)))
     goal = [
         "1" if unit else f"(scal cal {params} cert.s{tag} cert.g{tag} n)"
         for tag, (_s, _g, unit) in zip("LR", scalars, strict=True)
@@ -1103,14 +1106,15 @@ def export_bounded(left: Diagram, right: Diagram, name: str = "main") -> str:
         "  exact h",
         "",
         *(
-            _at_every_count(name, bind, names, params, goal, sides, none[0], polynomials)
+            _at_every_count(name, bind, names, params, goal, sides, none[0], polynomials, given)
             if none
             else []
         ),
         "end ArchytasZX.Export",
         "",
     ]
-    return "\n".join(lines)
+    held = given if none else [*least, *given]
+    return LeanText("\n".join(lines), held) if given else "\n".join(lines)
 
 
 def _written(side: _Side, name: str, number: str | None = None) -> str:
@@ -1187,8 +1191,10 @@ def _at_every_count(
     sides: Sequence[_Side],
     bare: Sequence[_Side],
     polynomials: str,
+    given: Sequence[Hypothesis],
 ) -> list[str]:
     """The theorem at every count from those at 0 and above."""
+    more = ", _" * len(given)
     zero = [g.replace(" n)", " 0)") for g in goal]
     scalars = [
         f"scal_one cal {params} (t := cert0.s{t}) (g := cert0.g{t}) (by decide +kernel) rfl 0"
@@ -1233,7 +1239,7 @@ def _at_every_count(
         f"  | n + 1 => {_written(sides[1], 'FR', _next(sides[1]))}",
         "",
         "/-- The two sides equal at every count. -/",
-        f"theorem {name} {bind}(n : ℕ) :",
+        f"theorem {name} {bind}(n : ℕ){''.join(f' {h.printed()}' for h in given)} :",
         f"    DEqual (cal.env {params}) {goal[0]} (sideL n)",
         f"      {goal[1]} (sideR n) := by",
         "  cases n with",

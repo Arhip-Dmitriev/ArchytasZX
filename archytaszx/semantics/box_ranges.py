@@ -500,6 +500,7 @@ def export_ranges(
     from archytaszx.semantics.family_proof import GATHER, general_proof
     from archytaszx.semantics.kernel import KernelError, lean
     from archytaszx.semantics.lean_net import NetUnsupported
+    from archytaszx.semantics.lean_stated import carry
 
     a, b = ranges_of(left, right)
     assert a.family is not None
@@ -535,8 +536,8 @@ def export_ranges(
     )
     if scalars[0] == scalars[1]:
         main = main[: main.rindex("\n  first") + 1]
-    source = source[:end].rstrip() + "\n" + main + source[end:]
-    return source.replace("\n-/\n", f"\n{_NOTE}-/\n", 1)
+    text = source[:end].rstrip() + "\n" + main + source[end:]
+    return carry(text.replace("\n-/\n", f"\n{_NOTE}-/\n", 1), source)
 
 
 __all__ = ["as_ranges", "export_ranges", "ranges_of"]

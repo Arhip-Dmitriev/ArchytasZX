@@ -17,7 +17,7 @@ scalars of its pair are defined."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Self
 
@@ -29,7 +29,17 @@ if TYPE_CHECKING:
     from archytaszx.diagram.graph import Diagram
     from archytaszx.semantics.restrict import Clause
 
-__all__ = ["Bound", "Hypothesis", "LeanText", "bound", "carry", "held", "unstated"]
+__all__ = [
+    "Bound",
+    "Hypothesis",
+    "LeanText",
+    "bound",
+    "carry",
+    "held",
+    "left_out",
+    "unstated",
+    "with_left_out",
+]
 
 
 @dataclass(frozen=True)
@@ -112,6 +122,31 @@ def held(source: str) -> tuple[Hypothesis, ...]:
 def carry(text: str, source: str) -> str:
     """``text``, made from ``source``, with the hypotheses of ``source``."""
     return LeanText(text, source.held) if isinstance(source, LeanText) else text
+
+
+def left_out(pair: tuple[Diagram, Diagram], names: Mapping[str, str]) -> list[Hypothesis]:
+    """The hypotheses ``h_def`` for the single values at which ``pair`` is undefined, of the
+    counts ``names`` maps to their Lean names; the other conditions are not covered."""
+    points = [c.excluded for c in needed_conditions(*pair)]
+    kept = [p for p in points if p is not None and str(p[0].name) in names and p[1] >= 0]
+    return [bound(f"h_def{i}", names[str(x.name)], x, "≠", int(v)) for i, (x, v) in enumerate(kept)]
+
+
+def with_left_out(
+    text: str,
+    name: str,
+    pair: tuple[Diagram, Diagram],
+    names: Mapping[str, str],
+    assumed: Iterable[Hypothesis] = (),
+) -> str:
+    """``text``, whose theorem ``name`` binds ``(n : ℕ)`` last and assumes ``assumed``, with
+    :func:`left_out` as further hypotheses."""
+    given = left_out(pair, names)
+    head = re.search(rf"^theorem {re.escape(name)} .*\(n : ℕ\)", text, re.MULTILINE)
+    if not given or head is None:
+        return text
+    said = "".join(f" {h.printed()}" for h in given)
+    return LeanText(text[: head.end()] + said + text[head.end() :], [*assumed, *given])
 
 
 def unstated(

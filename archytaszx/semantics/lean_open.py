@@ -40,6 +40,7 @@ from archytaszx.algebra.laurent import (
 from archytaszx.algebra.pathsum import Cyclo
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics import bounded_width as bw
+from archytaszx.semantics import lean_stated
 from archytaszx.semantics import open_width as ow
 from archytaszx.semantics.lean_bounded import _list, _names, _polynomials, _square
 from archytaszx.semantics.lean_net import NetUnsupported
@@ -479,7 +480,9 @@ def export_open(left: Diagram, right: Diagram, name: str = "main") -> str:
         )
     except ReadBackError as exc:
         raise NetUnsupported(f"the text does not read back as the pair: {exc}") from exc
-    return text
+    names_of = {line.index: "n", line.dim: "d"}
+    floor = lean_stated.bound("hd", "d", line.dim, "≤", line.floor)
+    return lean_stated.with_left_out(text, name, (left, right), names_of, [floor])
 
 
 __all__ = ["export_open"]

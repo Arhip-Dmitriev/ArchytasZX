@@ -18,7 +18,7 @@ from __future__ import annotations
 import copy
 import pickle
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -26,7 +26,14 @@ import pytest
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_diagram, parse_dsl
-from archytaszx.semantics import kernel, lean_idx_family
+from archytaszx.semantics import (
+    kernel,
+    lean_affine,
+    lean_bounded,
+    lean_idx_family,
+    lean_open,
+    lean_pattern,
+)
 from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.defined import needed_conditions
 from archytaszx.semantics.family_proof import general_proof
@@ -42,10 +49,14 @@ from archytaszx.semantics.lean_stated import (
 )
 
 from . import test_adder_boxed as boxed
+from . import test_affine_width as affine
 from . import test_family_proof as family
+from . import test_lean_bounded as bounded
 from . import test_lean_family_qubit as qubit
 from . import test_lean_hub as hub
 from . import test_lean_idx as idx
+from . import test_lean_open as line
+from . import test_pattern_width as pattern
 from . import test_tree_w_fusion as tree
 from .test_general_box import DOUBLE
 from .test_lean_net import needs_lean
@@ -116,6 +127,43 @@ def test_lean_proves_an_index_export_with_the_hypothesis(name: str, tmp_path: Pa
         source = lean_idx_family.export_index(left, right, ("n",), "main", low)
         assert source is not None and "(h_def0 : n ≠ 2)" in source
         ok, output = check(source, str(tmp_path / "stated.lean"))
+        assert ok and "sorry" not in output, output
+
+
+WIDE = {
+    "affine": (lean_affine.export_affine, affine.EQUAL),
+    "bounded": (lean_bounded.export_bounded, bounded.CASES),
+    "open": (lean_open.export_open, line.CASES),
+    "pattern": (lean_pattern.export_pattern, pattern.EQUAL),
+}
+"""The exports of families of bounded width, each with its pairs."""
+
+
+def _wide(kind: str) -> Iterator[tuple[str, tuple[Diagram, Diagram]]]:
+    """The least and the last pair of ``kind`` by length and their files, undefined at n = 2."""
+    export, cases = WIDE[kind]
+    texts = sorted((x[:2] for x in cases.values()), key=lambda x: len("".join(x)))
+    for left, right in (texts[0], texts[-1]):
+        pair = parse_dsl(_with_factor(left, "(n - 2)/(n - 2)")), parse_dsl(right)
+        yield export(*pair), pair
+
+
+@pytest.mark.parametrize("kind", sorted(WIDE))
+def test_a_family_of_bounded_width_states_the_condition(kind: str) -> None:
+    for source, pair in _wide(kind):
+        assert "(h_def0 : n ≠ 2)" in source.split("theorem main", 1)[1]
+        assert unstated(source, "main", pair) == ""
+        assert unstated(str(source), "main", pair) == "n != 2"
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("kind", sorted(WIDE))
+def test_lean_proves_a_family_of_bounded_width_with_the_hypothesis(
+    kind: str, tmp_path: Path
+) -> None:
+    for source, _pair in _wide(kind):
+        ok, output = check(source, str(tmp_path / "wide.lean"))
         assert ok and "sorry" not in output, output
 
 
