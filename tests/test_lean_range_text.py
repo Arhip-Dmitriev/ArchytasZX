@@ -11,7 +11,7 @@ from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import decide_equal
-from archytaszx.semantics.lean_range_bridge import STATED, text_theorem, with_ranges_text
+from archytaszx.semantics.lean_range_bridge import DIFFER, STATED, text_theorem, with_ranges_text
 from archytaszx.semantics.lean_range_steps import RangeExport
 from archytaszx.semantics.lean_range_text import RangeUnread, read_ranges
 from tests.test_as_written import compared
@@ -116,7 +116,9 @@ def test_certificate_lean_ends_in_the_texts() -> None:
         assert ("the line dim d is added in T0 and T1" in said) == added
     session, _ = compared(CHAIN.replace("k/d}", "2*k/d}"), RIGHT)
     said = commands.format_outcome(commands.run(session, "certificate lean"))
-    assert "theorem main_text" not in said and "not read by Lean" in said
+    assert DIFFER in said and "SameG" not in said and "sorry" not in said
+    assert "theorem main_text :\n    ∃ (p_n p_d : ℕ) (hp : " in said
+    assert 'DifferG [("n", p_n), ("d", p_d)] T0 T1' in said
 
 
 def test_a_phase_with_a_count_in_its_exponent_is_exported_without_axioms() -> None:

@@ -13,10 +13,11 @@
 
 """The texts of two diagrams with general boxes, read in Lean and tied to an exported equation.
 
-:func:`text_theorem` writes ``main_text : SameG [..] T0 T1``: Lean reads both texts and proves that
-the exported families are what they say (``GSrc.Means`` of ``ArchytasZX.ReadRange``). Each side is
-compared with the reading of :mod:`~archytaszx.semantics.lean_range_text` before anything is
-written; :class:`~archytaszx.semantics.lean_range_text.RangeUnread` names a form that has no proof.
+:func:`text_theorem` writes ``main_text : SameG [..] T0 T1``, or ``DifferG`` for a refutation: Lean
+reads both texts and proves that the exported families are what they say (``GSrc.Means`` of
+``ArchytasZX.ReadRange``). Each side is compared with the reading of
+:mod:`~archytaszx.semantics.lean_range_text` before anything is written;
+:class:`~archytaszx.semantics.lean_range_text.RangeUnread` names a form that has no proof.
 """
 
 from __future__ import annotations
@@ -88,6 +89,11 @@ STATED = (
     "tensor at every value their conditions allow"
 )
 """What the line says of an export with the texts of general boxes."""
+DIFFER = (
+    "main_text states that Lean reads the diagram texts T0 and T1 and that at some values their "
+    "conditions allow they mean different tensors"
+)
+"""What the line says of a refutation with the texts of general boxes."""
 LEVELS = 16
 """The largest dimension whose phases are compared level by level."""
 _SIGN = {"+": "add", "-": "sub", "*": "mul", "/": "div", "^": "pow"}
@@ -897,10 +903,10 @@ def text_theorem(
     pair: Sequence[_Fam],
     texts: Sequence[str],
     scalars: Sequence[str] = ("", ""),
-    name: str = "main",
+    differ: bool = False,
 ) -> list[str]:
-    """The declarations up to ``main_text`` for the theorem ``name`` of ``out`` about ``pair``
-    with the factors ``scalars``;
+    """The declarations up to ``main_text`` for the theorem ``main`` of ``out`` about ``pair``
+    with the factors ``scalars``, a refutation when ``differ``;
     :class:`RangeUnread` when a text or a side is not covered."""
     a, c = pair
     if out.reals:
@@ -955,18 +961,29 @@ def text_theorem(
         f"\n    · show (uses T0 {code(n)} || uses T1 {code(n)}) = true; decide +kernel"
         for n in open_
     )
-    proof = f"{name} {args} σ"
+    proof = f"main {args} σ"
     proof = proof if factors[0] else f"(one_mul _).trans ({proof})"
     proof = proof if factors[1] else f"({proof}).trans (one_mul _).symm"
-    stated = (
+    ending = f"fun σ => {proof}"
+    head = (
         "/-- Lean reads both texts, and they mean the same tensor at every value the conditions "
-        "allow. -/\n"
-        f"theorem {name}_text {binders} :\n    SameG {named} T0 T1 := by\n"
-        f"  refine ⟨{_pairs(a.params, held)}, {codes}, ?_,\n"
+        f"allow. -/\ntheorem main_text {binders} :\n    SameG {named} T0 T1 := by\n"
+    )
+    if differ:
+        if held or any(factors):
+            raise RangeUnread("a refutation of texts with a value or a scalar")
+        ending = "σ, fun e => h (by rwa [one_mul, one_mul] at e)"
+        head = (
+            "/-- Lean reads both texts, and at some values the conditions allow their tensors "
+            f"differ. -/\ntheorem main_text :\n    ∃ {binders}, DifferG {named} T0 T1 := by\n"
+            f"  by_contra H\n  refine main fun {args} σ => by_contra fun h => H ⟨{own}, ?_⟩\n"
+        )
+    stated = (
+        f"{head}  refine ⟨{_pairs(a.params, held)}, {codes}, ?_,\n"
         f"    G0, G1, read0, read1, {a.name} {args}, {c.name} {args},\n"
         f"    means0 {own}, means1 {own}, fun x => ⟨?_, ?_⟩, ?_, ?_,\n"
         f"    {factors[0] or '1'}, {factors[1] or '1'}, scaled0 {own}, scaled1 {own},\n"
-        f"    fun σ => {proof}⟩\n"
+        f"    {ending}⟩\n"
         f"  · intro c h; fin_cases h{used}\n"
         f"  · exact {slots(a, c)}\n  · exact {slots(c, a)}\n  · exact {equal_dims}\n"
         f"  · exact {equal_sides}"
@@ -979,6 +996,11 @@ _MAIN = re.compile(
     r"(.*?)\((F\d+) [^\n]*\)\.ev σ :=",
     re.MULTILINE,
 )
+_DIFFERS = re.compile(
+    r"^theorem main :\n    ¬ ∀ [^\n]* \(σ : Lab → ℕ\),\n"
+    r"      ()\((F\d+) [^\n]*?\)\.ev σ = ()\((F\d+) [^\n]*\)\.ev σ :=",
+    re.MULTILINE,
+)
 _DEF = "@[reducible] noncomputable def "
 _END = "\nend General\n"
 
@@ -986,7 +1008,8 @@ _END = "\nend General\n"
 def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence[str]) -> str:
     """The export ``source`` of ``left = right`` with ``main_text`` about the two ``texts`` at its
     end; :class:`RangeUnread` when there is none."""
-    stated = _MAIN.search(source)
+    equal, differ = _MAIN.search(source), _DIFFERS.search(source)
+    stated = equal or differ
     if stated is None or not source.endswith(_END) or left.family is None or right.family is None:
         raise RangeUnread("an export that does not state both sides over index ranges")
     if re.search(r"^axiom ", source, re.MULTILINE):
@@ -1008,7 +1031,7 @@ def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence
             break
     else:
         raise RangeUnread("the export states another form of the diagram than its text")
-    text = "\n\n".join(text_theorem(out, pair, texts, scalars))
+    text = "\n\n".join(text_theorem(out, pair, texts, scalars, equal is None))
     heads = "import ArchytasZX.ReadRangeScal\n"
     at = source.index("import ")
     return source[:at] + heads + source[at:].removesuffix(_END) + "\n" + text + "\n" + _END
@@ -1020,14 +1043,15 @@ def with_ranges(source: str, left: Diagram, right: Diagram) -> tuple[str, str]:
     texts = [_bare(side) for side in (left, right)]
     sized = [_sized(text, side) for text, side in zip(texts, (left, right), strict=True)]
     added = " and ".join(f"T{i}" for i in (0, 1) if sized[i] != texts[i])
-    said = f"{STATED}; the line dim d is added in {added}" if added else STATED
+    plain = DIFFER if _DIFFERS.search(source) else STATED
+    said = f"{plain}; the line dim d is added in {added}" if added else plain
     try:
         return said, with_ranges_text(source, left, right, sized)
     except RangeUnread as first:
         if sized == texts:
             raise
         try:
-            return STATED, with_ranges_text(source, left, right, texts)
+            return plain, with_ranges_text(source, left, right, texts)
         except RangeUnread:
             raise first from None
 
@@ -1105,4 +1129,4 @@ def _slot_dims(fam: _Fam) -> list[str]:
     ]
 
 
-__all__ = ["STATED", "code", "literal", "text_theorem", "with_ranges", "with_ranges_text"]
+__all__ = ["DIFFER", "STATED", "code", "literal", "text_theorem", "with_ranges", "with_ranges_text"]

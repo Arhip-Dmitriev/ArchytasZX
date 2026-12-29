@@ -11,7 +11,7 @@ import ArchytasZX.RangeFam
 `readG ns t` reads a text of the diagram language with ranges, `link`, `when` and `[..]`, where `ns`
 are the names that have a value from outside. `GSrc.Means ρ A` states that `A` is the diagram of
 the text when each such name `c` has the value `ρ c`. `SameG vs L R` states
-that the texts `L` and `R` are read and mean the same tensor.
+that the texts `L` and `R` are read and mean the same tensor, `DifferG vs L R` that they differ.
 
 A port copy is the label `(i, xs, [])`: `i` counts the legs of the nodes in the order of the text,
 the inputs of a node before its outputs, and `xs` are the indices of its box. A node copy is
@@ -739,17 +739,24 @@ def uses (t : String) (c : ℕ) : Bool := (lex t.toList 0 0 0).any fun a => matc
   | .w b _ _ => Nat.beq b c
   | _ => false
 
-/-- At the values `vs` of the names left open, each in one of the texts, both texts are read, and
-their diagrams have the same boundary places, on the same sides, with the same dimensions, and the same
-tensor, each with the scalar of its text. -/
-def SameG (vs : List (String × ℕ)) (L R : String) : Prop :=
+/-- At the values `vs` of the names left open, each in one of the texts, both texts are read, their
+diagrams have the same boundary places, on the same sides, with the same dimensions, and `P` holds of
+the scalar and the tensor of `L` and those of `R`. -/
+def Meant (vs : List (String × ℕ)) (L R : String) (P : ℂ → GFam → ℂ → GFam → Prop) : Prop :=
   ∃ cs, codes vs = some cs ∧ (∀ c ∈ cs, (uses L c.1 || uses R c.1) = true) ∧
     ∃ a b : GSrc, readG (cs.map (·.1)) L.toList = some a ∧ readG (cs.map (·.1)) R.toList = some b ∧
       ∃ A C : GFam, a.Means (env (cs ++ a.vals)) A ∧ b.Means (env (cs ++ b.vals)) C ∧
         (∀ x, A.B x ↔ C.B x) ∧ (∀ x, A.B x → A.dim (A.slot x) = C.dim (C.slot x)) ∧
         (∀ x, A.B x → A.out (A.slot x) = C.out (C.slot x)) ∧
-        ∃ s t : ℂ, a.Scaled (cs ++ a.vals) s ∧ b.Scaled (cs ++ b.vals) t ∧
-          ∀ σ, s * A.ev σ = t * C.ev σ
+        ∃ s t : ℂ, a.Scaled (cs ++ a.vals) s ∧ b.Scaled (cs ++ b.vals) t ∧ P s A t C
+
+/-- Both texts are read, and with their scalars they mean the same tensor. -/
+def SameG (vs : List (String × ℕ)) (L R : String) : Prop :=
+  Meant vs L R fun s A t C => ∀ σ, s * A.ev σ = t * C.ev σ
+
+/-- Both texts are read, and with their scalars their tensors differ in an entry. -/
+def DifferG (vs : List (String × ℕ)) (L R : String) : Prop :=
+  Meant vs L R fun s A t C => ∃ σ, s * A.ev σ ≠ t * C.ev σ
 
 /-! ## The meaning is one tensor -/
 
