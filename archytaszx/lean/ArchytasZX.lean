@@ -193,6 +193,7 @@ import ArchytasZX.LinkedMerge
 import ArchytasZX.BoundedWidth
 import ArchytasZX.OpenOps
 import ArchytasZX.OpenPattern
+import ArchytasZX.Affine
 import ArchytasZX.OpenWidth
 import ArchytasZX.Patterns
 import ArchytasZX.McxFam
