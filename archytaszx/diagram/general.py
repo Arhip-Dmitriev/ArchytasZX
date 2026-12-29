@@ -686,8 +686,6 @@ def _expressions(names: Collection[str], values: Values) -> dict[str, sp.Expr]:
 
 def node_read(node: Node, values: Values) -> Node:
     """``node`` with index names and counts replaced by terms, all at once."""
-    from archytaszx.diagram.bangbox import substitute_index_phases
-
     legs = [*node.inputs, *node.outputs]
     names = {n for p in legs for n in p.dim.free_symbols}
     if node.phase is not None:
@@ -701,8 +699,9 @@ def node_read(node: Node, values: Values) -> Node:
     steps = [(n, Mult.symbol(new).to_sympy()) for n, new in apart.items()]
     steps += [(apart[n], expr) for n, expr in images.items()]
     for name, expr in steps:
-        held = substitute_index_phases(held, name, Mult._from_expr(expr))
         (got,) = held.nodes.values()
+        if got.phase is not None and name in got.phase.free_symbols:
+            held.set_phase(NodeId(0), got.phase.substitute({name: expr}))
         if any(name in p.dim.free_symbols for p in (*got.inputs, *got.outputs)):
             ins, outs = _dims(got)
             ins, outs = [[_dim_at(d, name, expr) for d in side] for side in (ins, outs)]

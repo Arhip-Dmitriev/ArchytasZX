@@ -31,7 +31,7 @@ from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import BangBoxDomainError
 from archytaszx.diagram.family_fuse import Joint, fuse
 from archytaszx.diagram.family_glue import Context, at_terms, glue
-from archytaszx.diagram.family_match import find_match, find_spiders
+from archytaszx.diagram.family_match import find_match, find_spiders, mirrors
 from archytaszx.diagram.family_moves import (
     Embedding,
     LostLink,
@@ -416,6 +416,11 @@ class _Search:
                 if any(nodes):
                     found = kernel.identities(kernel.tidied(found, x, y), a, b, *nodes)
                 return found
+            except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
+                self.notes.append(str(exc))
+        for ways in mirrors(a, b):
+            try:
+                return kernel.renamed_copies(a, b, *ways)
             except (kernel.KernelError, MoveError, RangeError, LinkError) as exc:
                 self.notes.append(str(exc))
         return None

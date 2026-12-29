@@ -66,6 +66,9 @@ from archytaszx.diagram.ranges import (
     var,
 )
 
+MIRRORED = 4
+"""The largest number of kinds of indices of which :func:`mirrors` turns some around."""
+
 
 @dataclass(frozen=True)
 class Piece:
@@ -599,4 +602,61 @@ def _from_links(
                     yield LegPiece(port, target, here, tuple(subst_term(t, names) for t in terms))
 
 
-__all__ = ["LegPiece", "Legs", "Piece", "check_match", "find_match", "find_spiders"]
+def _lengths(f: Family, home: int | None) -> list[Lin] | None:
+    """The length of each index of a box, for indices that run from 0; None for another box."""
+    rng = f.range_of(home)
+    out = []
+    for name in rng.names:
+        ends = [
+            c.term + var(name) * -1
+            for c in conjuncts(rng.guard)
+            if c.kind == "le" and dict(c.term.coeffs).get(name) == 1
+        ]
+        if len(ends) != 1 or names_of(ends[0]) & set(rng.names):
+            return None
+        out.append(num(1) - ends[0])
+    return out
+
+
+def mirrors(left: Diagram, right: Diagram) -> Iterator[tuple[list[Piece], list[Piece], Legs]]:
+    """Pieces for :func:`check_match` that send each node to the one at its place in the list, with
+    the indices of the same depth and length counted from the other end."""
+    right = aligned(left, right)
+    f, g = _family(left), _family(right)
+    if f.homes != g.homes or f.ports.keys() != g.ports.keys():
+        return
+    if any(x[1].generator_type is not y[1].generator_type for x, y in zip(f.nodes, g.nodes)):
+        return
+    spiders = {int(p.node_id) for p, _ in f.legs}
+    ports = [p for p in f.ports if int(p.node_id) in spiders]
+    homes = [*f.homes, *(dict(f.legs).get(p, f.homes[int(p.node_id)]) for p in ports)]
+    sizes = [(_lengths(f, h), _lengths(g, h)) for h in homes]
+    kinds: dict[tuple[int, Lin], None] = {}
+    for mine, its in sizes:
+        if mine is None or mine != its:
+            return
+        kinds |= dict.fromkeys(enumerate(mine))
+    if len(kinds) > MIRRORED:
+        return
+    for size in range(1, len(kinds) + 1):
+        for chosen in itertools.combinations(kinds, size):
+            sides: tuple[list[Piece], list[Piece]] = ([], [])
+            legs: tuple[list[LegPiece], list[LegPiece]] = ([], [])
+            for side, x in enumerate((f, g)):
+                for n, (home, (lengths, _)) in enumerate(zip(homes, sizes, strict=True)):
+                    assert lengths is not None
+                    terms = tuple(
+                        length - 1 - var(v) if (k, length) in chosen else var(v)
+                        for k, (v, length) in enumerate(
+                            zip(x.range_of(home).names, lengths, strict=True)
+                        )
+                    )
+                    if n < len(f.nodes):
+                        sides[side].append(Piece(n, n, TRUE, terms))
+                    else:
+                        port = ports[n - len(f.nodes)]
+                        legs[side].append(LegPiece(port, port, TRUE, terms))
+            yield *sides, legs
+
+
+__all__ = ["LegPiece", "Legs", "Piece", "check_match", "find_match", "find_spiders", "mirrors"]
