@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
@@ -135,6 +136,42 @@ def _bullet(alts: Sequence[_Alt], on: str, one: Callable[[int], str]) -> str:
         return f"  · rintro {on} h\n    exact h.elim\n"
     lines = "".join(f"    · {one(i)}\n" for i in range(len(alts)))
     return f"  · rintro {on} {_cases(alts)}\n{lines}"
+
+
+_FIELD_CHARS = 60_000
+"""The most characters of a ``GFam.Map`` proved in one theorem."""
+_FIELDS = {
+    "into": "∀ p, {a}.S p → {c}.S ({f} p) ∧ {g} ({f} p) = p ∧ {c}.dim ({f} p) = {a}.dim p ∧ "
+    "{c}.own ({f} p) = {fn} ({a}.own p) ∧ {c}.out ({f} p) = {a}.out p",
+    "back": "∀ p, {c}.S p → {a}.S ({g} p) ∧ {f} ({g} p) = p",
+    "link": "∀ k, {a}.K k → {c}.K ({f} k.1, {f} k.2) ∨ {c}.K ({f} k.2, {f} k.1)",
+    "link_back": "∀ k, {c}.K k → {a}.K ({g} k.1, {g} k.2) ∨ {a}.K ({g} k.2, {g} k.1)",
+    "slot": "∀ b, {c}.B b → {a}.B ({beta} b) ∧ {c}.slot b = {f} ({a}.slot ({beta} b))",
+    "slot_onto": "∀ b, {a}.B b → ∃ c, {c}.B c ∧ {beta} c = b",
+    "node": "∀ n, {a}.N n → {c}.N ({fn} n) ∧ {gn} ({fn} n) = n ∧ "
+    "{c}.kind ({fn} n) = ({a}.kind n).map {f}",
+    "node_back": "∀ n, {c}.N n → {a}.N ({gn} n) ∧ {fn} ({gn} n) = n",
+}
+"""The fields of ``GFam.Map`` in order, over its arguments."""
+
+
+def _map_theorem(
+    head: tuple[str, str, str], sides: Mapping[str, str], fields: Sequence[str]
+) -> str:
+    """``GFam.Map`` of ``sides`` under a name, binders and arguments ``head``: one theorem, or
+    one for each field past :data:`_FIELD_CHARS` characters."""
+    name, binders, args = head
+    goal = "GFam.Map {a} {c} {f} {g}\n      {fn} {gn} {beta}".format(**sides)
+    whole = f"theorem {name} {binders} :\n    {goal} :="
+    if sum(map(len, fields)) <= _FIELD_CHARS:
+        return f"{whole} by\n  constructor\n{''.join(fields)}"
+    parts = [
+        f"theorem {name}_{field} {binders} :\n    {stated.format(**sides)} := by\n"
+        + re.sub(r"^  ", "", proof, flags=re.MULTILINE).replace("· ", "  ", 1)
+        for (field, stated), proof in zip(_FIELDS.items(), fields, strict=True)
+    ]
+    given = ", ".join(f"{name}_{field} {args}" for field in _FIELDS)
+    return "\n".join([*parts, f"{whole}\n  ⟨{given}⟩\n"])
 
 
 @dataclass(frozen=True)
@@ -347,19 +384,26 @@ def match_lemma(
         again = _value(beta, len(joints.back[k]))
         return f"exact ⟨{_label(k, terms)}, {_pick(k, len(c.slots), _proof(terms))}, ({again})⟩"
 
-    out.decls.append(
-        f"theorem {name} {out.binders(params, assumed)} :\n"
-        f"    GFam.Map {a.call} {c.call} ({f} {args}) ({g} {args})\n"
-        f"      ({fn} {args}) ({gn} {args}) ({beta}{slots}) := by\n  constructor\n"
-        + _bullet(a.ports, "p", port(to, fro, f, g, True))
-        + _bullet(c.ports, "p", port(fro, to, g, f, False))
-        + _bullet(a.joins, "k", link(to, f))
-        + _bullet(c.joins, "k", link(fro, g))
-        + _bullet(c.slots, "b", slot)
-        + _bullet(a.slots, "b", onto)
-        + _bullet(a.nodes, "n", node(to, fro, fn, gn, True))
-        + _bullet(c.nodes, "n", node(fro, to, gn, fn, False))
-    )
+    sides = {
+        "a": a.call,
+        "c": c.call,
+        "f": f"({f} {args})",
+        "g": f"({g} {args})",
+        "fn": f"({fn} {args})",
+        "gn": f"({gn} {args})",
+        "beta": f"({beta}{slots})",
+    }
+    fields = [
+        _bullet(a.ports, "p", port(to, fro, f, g, True)),
+        _bullet(c.ports, "p", port(fro, to, g, f, False)),
+        _bullet(a.joins, "k", link(to, f)),
+        _bullet(c.joins, "k", link(fro, g)),
+        _bullet(c.slots, "b", slot),
+        _bullet(a.slots, "b", onto),
+        _bullet(a.nodes, "n", node(to, fro, fn, gn, True)),
+        _bullet(c.nodes, "n", node(fro, to, gn, fn, False)),
+    ]
+    out.decls.append(_map_theorem((name, out.binders(params, assumed), args), sides, fields))
     return name, beta
 
 

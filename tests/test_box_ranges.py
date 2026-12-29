@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import numpy as np
 import pytest
@@ -313,6 +314,19 @@ def test_the_export_has_the_scalars_of_both_sides_and_no_axiom() -> None:
     assert K.diagram_level(source)
     main = source[source.index("theorem main ") :]
     assert main.count("(p_n+1) * ((p_n+1) - 1) / 2") == 2
+
+
+def test_a_long_map_is_proved_field_by_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    from archytaszx.semantics import lean_range_match
+
+    pair = parse_dsl(_line()), parse_dsl(_line(False))
+    whole = export_ranges(*pair)
+    monkeypatch.setattr(lean_range_match, "_FIELD_CHARS", 0)
+    split = export_ranges(*pair)
+    maps = re.findall(r"^theorem (m\d+) .*\n    GFam\.Map .*\n.* :=\n", split, re.MULTILINE)
+    assert maps and "_into " not in whole
+    assert all(f"theorem {m}_{field} " in split for m in maps for field in lean_range_match._FIELDS)
+    assert split[split.index("theorem main ") :] == whole[whole.index("theorem main ") :]
 
 
 ALTERED = {
