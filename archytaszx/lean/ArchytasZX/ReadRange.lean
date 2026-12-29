@@ -272,10 +272,16 @@ structure GSrc where
 
 /-! ## Statements -/
 
-/-- The names that `r` uses and that are not in `ks`, each once, in order. -/
+/-- Words that no index is. -/
+def reserved : List (List Char) :=
+  [['a', 'n', 'd'], ['o', 'r'], ['n', 'o', 't'], ['i', 'n'], ['w', 'h', 'e', 'n'], ['a', 's'],
+    ['r', 'e', 'v'], ['i', 'n', 'i', 't'], ['t', 'a', 'i', 'l'], ['v', 'a', 'l']]
+
+/-- The names that `r` uses and that are not in `ks` nor reserved, each once, in order. -/
 def fresh (ks : List ℕ) : List Tok → List ℕ
   | [] => []
-  | .w c s _ :: r => if Nat.beq s 0 || ks.any (Nat.beq c) || !name c then fresh ks r
+  | .w c s _ :: r => if Nat.beq s 0 || ks.any (Nat.beq c) || !name c ||
+        reserved.any (fun w => Nat.beq c (code w)) then fresh ks r
       else c :: fresh (c :: ks) r
   | _ :: r => fresh ks r
 
@@ -327,11 +333,6 @@ def ranges (ks : List ℕ) : Rg → List (List Tok) → Option Rg
         | .w a _ _ :: .p 60 :: _ => if new.any (Nat.beq a) then Cd.and (.le (.num 0) (.var a)) c else c
         | _ => c
       ranges ks ⟨g.xs ++ new, g.cd.both low⟩ ls
-
-/-- Words that no index is. -/
-def reserved : List (List Char) :=
-  [['a', 'n', 'd'], ['o', 'r'], ['n', 'o', 't'], ['i', 'n'], ['w', 'h', 'e', 'n'], ['a', 's'],
-    ['r', 'e', 'v'], ['i', 'n', 'i', 't'], ['t', 'a', 'i', 'l'], ['v', 'a', 'l']]
 
 /-- The word after `s` in the head of a box, if `s` is there, and the head without them. -/
 def after (s : List Char) : List Tok → Option ℕ × List Tok
@@ -419,9 +420,9 @@ range `g` of its port. -/
 def endAt (ks : List ℕ) (g : Rg) (xs : List ℕ) (ts : Option (List (List Tok))) :
     Option (List ℕ × Cd × List Ex) :=
   let ts : List (List Tok) := ts.getD (g.xs.map fun x => [.w x x 0])
-  let new := (ts.filterMap fun t => match t with
-    | [.w c s _] => if Nat.beq s 0 || (xs ++ ks).any (Nat.beq c) then none else some c
-    | _ => none).dedup
+  let new := fresh (xs ++ ks) (ts.filterMap fun t => match t with
+    | [t] => some t
+    | _ => none)
   let xs := xs ++ new
   if ts.length = g.xs.length then
     (all (fun t => (term (xs ++ ks) t).bind fun (e, r) => if r.isEmpty then some e else none) ts).map
@@ -451,13 +452,17 @@ def famOf (ks : List ℕ) (legs : List (Port × Rg)) (es : List (List Tok)) (w :
     | none => some f
     | some w => (whole (f.xs ++ ks) w).map fun c => { f with cd := f.cd.both c }
 
+/-- `r` before and after its first `->`. -/
+def arrow : List Tok → Option (List Tok × List Tok)
+  | [] => none
+  | t :: r => if t = .p 45 ∧ r.head? = some (.p 62) then some ([], r.drop 1)
+      else (arrow r).map fun (a, b) => (t :: a, b)
+
 /-- `P[..] -> Q[..] when COND`; the names are bound by the first end, else by the second. -/
 def linkOf (ks : List ℕ) (legs : List (Port × Rg)) (r : List Tok) : Option Fam :=
   let (a, w) := cut r
-  match a.span (· ≠ .p 45) with
-  | (a, .p 45 :: .p 62 :: b) => (famOf ks legs [a, b] w).orElse fun _ =>
-      (famOf ks legs [b, a] w).map fun f => { f with ends := f.ends.reverse }
-  | _ => none
+  (arrow a).bind fun (a, b) => (famOf ks legs [a, b] w).orElse fun _ =>
+    (famOf ks legs [b, a] w).map fun f => { f with ends := f.ends.reverse }
 
 /-- The box `b` lies in the box `a`, `none` for no box. -/
 def under (bs : List BoxT) (a : Option BoxT) : ℕ → BoxT → Bool

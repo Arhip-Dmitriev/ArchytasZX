@@ -1,0 +1,602 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""What the Lean reader of texts with general boxes reads.
+
+:func:`read_ranges` follows ``ArchytasZX/ReadRange.lean`` step by step: ranges, ``link``, ``when``
+and ``[..]``. Its :class:`Source` is the Lean value ``GSrc`` of the text; :class:`RangeUnread` says
+why Lean reads no diagram.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from archytaszx.semantics import lean_read as R
+
+Ex = tuple[Any, ...]
+"""A number: ``num``, ``var``, ``neg``, ``call`` or an operator with its parts."""
+Cd = tuple[Any, ...]
+"""A condition: ``tt``, ``le``, ``lt``, ``eq``, ``no``, ``and``, ``or`` with its parts."""
+Toks = list[str]
+Port = tuple[str, bool, int]
+"""The node, whether the leg is an output, and its number."""
+
+RESERVED = frozenset({"and", "or", "not", "in", "when", "as", "rev", "init", "tail", "val"})
+WORDS = "indices that are words of digits are not read in Lean"
+_RELATIONS: tuple[tuple[str, Callable[[Ex, Ex], Cd]], ...] = (
+    ("<=", lambda a, b: ("le", a, b)),
+    ("<", lambda a, b: ("lt", a, b)),
+    (">=", lambda a, b: ("le", b, a)),
+    (">", lambda a, b: ("lt", b, a)),
+    ("!=", lambda a, b: ("no", ("eq", a, b))),
+    ("==", lambda a, b: ("eq", a, b)),
+    ("=", lambda a, b: ("eq", a, b)),
+)
+_CLOSES = {"(": ")", "[": "]", "{": "}"}
+
+
+class RangeUnread(Exception):
+    """A text with general boxes that the Lean reader does not read, and why."""
+
+
+def names_in(e: Ex) -> list[str]:
+    if e[0] == "var":
+        return [e[1]]
+    return [x for part in e[1:] if isinstance(part, tuple) for x in names_in(part)]
+
+
+def _linear(e: Ex, known: Collection[str]) -> bool:
+    if e[0] in ("num", "neg", "+", "-"):
+        return all(_linear(x, known) for x in e[1:] if isinstance(x, tuple))
+    if e[0] == "var":
+        return e[1] in known
+    numbers = e[0] == "*" and not (names_in(e[1]) and names_in(e[2]))
+    return numbers and _linear(e[1], known) and _linear(e[2], known)
+
+
+def _positive(e: Ex, dims: Collection[str]) -> bool:
+    if e[0] == "num":
+        return int(e[1]) > 0
+    if e[0] == "var":
+        return e[1] in dims
+    if e[0] in ("+", "*", "/"):
+        return _positive(e[1], dims) and _positive(e[2], dims)
+    return e[0] == "^" and _positive(e[1], dims)
+
+
+def _fine(e: Ex, dims: Collection[str]) -> bool:
+    """A real number whose divisors, and bases under a name, are surely positive."""
+    if e[0] in ("num", "var"):
+        return True
+    if e[0] == "call":
+        return False
+    if e[0] == "^":
+        whole = e[2][0] == "num" and int(e[2][1]) > 0
+        based = _positive(e[1], dims) or whole
+        return _fine(e[1], dims) and _linear(e[2], names_in(e[2])) and based
+    return all(_fine(x, dims) for x in e[1:]) and (e[0] != "/" or _positive(e[2], dims))
+
+
+def _size(e: Ex, dims: Collection[str]) -> bool:
+    if e[0] == "num":
+        return int(e[1]) > 0
+    if e[0] == "var":
+        return e[1] in dims
+    if e[0] == "*":
+        return _size(e[1], dims) and _size(e[2], dims)
+    return e[0] == "^" and _size(e[1], dims) and e[2][0] == "num"
+
+
+def put(e: tuple[Any, ...], values: Mapping[str, Ex]) -> tuple[Any, ...]:
+    """A number or a condition with names replaced."""
+    if e[0] == "var":
+        return values.get(e[1], e)
+    return (e[0], *(put(x, values) if isinstance(x, tuple) else x for x in e[1:]))
+
+
+def both(a: Cd, b: Cd) -> Cd:
+    if a == ("tt",):
+        return b
+    return a if b == ("tt",) else ("and", a, b)
+
+
+def _expr(toks: Toks) -> tuple[Ex, Toks]:
+    try:
+        e, at = R._expr(toks, 0, 0)
+    except R._Refused as exc:
+        raise RangeUnread(str(exc)) from exc
+    return e, toks[at:]
+
+
+def _term(toks: Toks, known: Collection[str]) -> tuple[Ex, Toks]:
+    e, rest = _expr(toks)
+    if not _linear(e, known):
+        said = " ".join(toks[: len(toks) - len(rest)])
+        raise RangeUnread(f"{said!r} is no sum of indices and counts that have a value")
+    return e, rest
+
+
+def _relation(toks: Toks) -> tuple[Callable[[Ex, Ex], Cd], Toks] | None:
+    for mark, made in _RELATIONS:
+        if toks[: len(mark)] == list(mark):
+            return made, toks[len(mark) :]
+    return None
+
+
+def _chain(toks: Toks, known: Collection[str]) -> tuple[Cd, Toks]:
+    left, toks = _term(toks, known)
+    out: list[Cd] = []
+    while (found := _relation(toks)) is not None:
+        right, toks = _term(found[1], known)
+        out.append(found[0](left, right))
+        left = right
+    if not out:
+        raise RangeUnread("a comparison is expected")
+    whole = out[-1]
+    for c in reversed(out[:-1]):
+        whole = ("and", c, whole)
+    return whole, toks
+
+
+def _cond(toks: Toks, known: Collection[str], level: int = 0) -> tuple[Cd, Toks]:
+    """A condition: ``level`` 0 with ``or``, 1 with ``and``, 2 a single one."""
+    if level < 2:
+        word = ("or", "and")[level]
+        a, toks = _cond(toks, known, level + 1)
+        if toks[:1] != [word]:
+            return a, toks
+        b, toks = _cond(toks[1:], known, level)
+        return (word, a, b), toks
+    if toks[:1] == ["not"]:
+        a, toks = _cond(toks[1:], known, 2)
+        return ("no", a), toks
+    if toks[:1] == ["("]:
+        try:
+            a, rest = _cond(toks[1:], known)
+            if rest[:1] == [")"] and (len(rest) == 1 or rest[1] in ("or", "and", ")")):
+                return a, rest[1:]
+        except RangeUnread:
+            pass
+    return _chain(toks, known)
+
+
+def _whole(toks: Toks, known: Collection[str]) -> Cd:
+    c, rest = _cond(toks, known)
+    if rest:
+        raise RangeUnread(f"{' '.join(toks)!r} is no condition on sums of indices")
+    return c
+
+
+def _split(toks: Toks) -> list[Toks]:
+    """``toks`` between the commas outside brackets."""
+    out: list[Toks] = [[]]
+    depth = 0
+    for t in toks:
+        if t == "," and not depth:
+            out.append([])
+            continue
+        depth = max(depth + (t in _CLOSES) - (t in _CLOSES.values()), 0)
+        out[-1].append(t)
+    return out
+
+
+def _cut(toks: Toks) -> tuple[Toks, Toks | None]:
+    """``toks`` before and after the first ``when``."""
+    if "when" not in toks:
+        return toks, None
+    at = toks.index("when")
+    return toks[:at], toks[at + 1 :]
+
+
+def _index_name(word: str) -> bool:
+    return R._is_name(word) and word not in RESERVED
+
+
+def _port(toks: Toks) -> Port:
+    try:
+        return R._port(toks)
+    except R._Refused as exc:
+        raise RangeUnread(str(exc)) from exc
+
+
+# -- what a text says ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Rg:
+    """The indices of a box, those of the boxes around it first, and the condition on them."""
+
+    names: tuple[str, ...] = ()
+    cond: Cd = ("tt",)
+
+
+@dataclass(frozen=True, slots=True)
+class Nd:
+    """A node with its numbers of legs, its dimension and its phases by level."""
+
+    name: str
+    kind: str
+    ins: int
+    outs: int
+    dim: Ex
+    phases: tuple[tuple[str, Ex], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Fam:
+    """Port copies joined or on the boundary, for all values of ``names`` with ``cond``."""
+
+    names: tuple[str, ...]
+    cond: Cd
+    ends: tuple[tuple[Port, tuple[Ex, ...]], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Box:
+    name: str
+    rg: Rg
+    up: str | None
+    nodes: tuple[str, ...] = ()
+    ports: tuple[Port, ...] = ()
+
+
+@dataclass
+class Source:
+    """A text read, as the Lean ``GSrc``."""
+
+    nodes: list[Nd]
+    home: list[Rg]
+    legs: list[tuple[Port, Rg]]
+    links: list[Fam]
+    slots: list[Fam]
+    given: list[Cd]
+    values: list[tuple[str, int]]
+    dims: list[str]
+
+
+@dataclass
+class _Text:
+    """The statements of a text so far; ``known`` names have values."""
+
+    known: list[str]
+    dims: list[str]
+    nodes: list[Nd] = field(default_factory=list)
+    wires: list[tuple[Port, Port]] = field(default_factory=list)
+    boxes: list[_Box] = field(default_factory=list)
+    links: list[Toks] = field(default_factory=list)
+    items: dict[str, list[tuple[Toks, Toks | None]]] = field(default_factory=dict)
+    given: list[Cd] = field(default_factory=list)
+    values: list[tuple[str, int]] = field(default_factory=list)
+
+    # -- statements
+
+    def node(self, name: str, kind: str, toks: Toks) -> None:
+        """The node ``name = kind(toks``."""
+        legs, rest = (1, 1), toks
+        spider = toks[1:3] == ["-", ">"] and toks[4:5] == [","]
+        if spider and toks[0].isdigit() and toks[3].isdigit():
+            legs, rest = (int(toks[0]), int(toks[3])), toks[5:]
+        elif kind not in ("F", "T", "Ti"):
+            raise RangeUnread(f"node {name}: no 'inputs -> outputs, dimension'")
+        dim, rest = _expr(rest)
+        if not _size(dim, self.dims):
+            raise RangeUnread(f"node {name}: a dimension that is no product of 'dim' names")
+        if rest[:1] != [")"]:
+            raise RangeUnread(f"node {name}: more than a dimension in its brackets")
+        read = ("Z", "X", "W") if spider else ("F", "T", "Ti")
+        if kind not in read or not sum(legs) or (kind == "W" and legs[0] != 1):
+            raise RangeUnread(f"node {name}: the generator {kind} next to general boxes")
+        phases: tuple[tuple[str, Ex], ...] = ()
+        if rest[1:]:
+            if rest[1:3] != ["phase", "{"] or kind not in ("Z", "X"):
+                raise RangeUnread(f"node {name}: {rest[1]} next to general boxes")
+            phases = self.entries(name, rest[3:])
+        self.nodes.append(Nd(name, kind, legs[0], legs[1], dim, phases))
+
+    def entries(self, node: str, toks: Toks) -> tuple[tuple[str, Ex], ...]:
+        """The phases ``level: value, ..}``."""
+        out: list[tuple[str, Ex]] = []
+        while True:
+            if len(toks) < 3 or toks[1] != ":" or not R._is_word(toks[0]):
+                raise RangeUnread(f"node {node}: phases that are not 'level: value'")
+            level = toks[0]
+            e, toks = _expr(toks[2:])
+            if not _fine(e, self.dims):
+                raise RangeUnread(
+                    f"node {node}: a phase with a function, with a divisor that is not surely "
+                    "positive, or with an exponent that is no sum"
+                )
+            if not level.isdigit() and not (toks == ["}"] and not out and R._is_name(level)):
+                raise RangeUnread(f"node {node}: a name for the level next to other phases")
+            if out and int(level) <= int(out[-1][0]):
+                raise RangeUnread(f"node {node}: levels that do not rise")
+            out.append((level, e))
+            if toks == ["}"]:
+                return tuple(out)
+            if toks[:1] != [","]:
+                raise RangeUnread(f"node {node}: phases that end early")
+            toks = toks[1:]
+
+    def ranges(self, rg: Rg, items: Sequence[Toks]) -> Rg:
+        """``rg`` with the indices of ``j<n, ..``."""
+        for item in items:
+            known = [*rg.names, *self.known]
+            new = [t for t in dict.fromkeys(item) if _index_name(t) and t not in known]
+            if "in" in item:
+                raise RangeUnread(WORDS)
+            c = _whole(item, [*known, *new])
+            if item[1:2] == ["<"] and item[0] in new:
+                c = ("and", ("le", ("num", 0), ("var", item[0])), c)
+            rg = Rg((*rg.names, *new), both(rg.cond, c))
+        return rg
+
+    def head(self, toks: Toks) -> tuple[Rg, str | None, str]:
+        """The indices of a box, the box around it, and its name."""
+        said: dict[str, str | None] = {}
+        head = toks
+        for word in ("in", "index", "as"):
+            said[word] = None
+            if word in head[:-1]:
+                i = head.index(word)
+                said[word], head = head[i + 1], head[:i] + head[i + 2 :]
+        head, when = _cut(head)
+        parent = next((b for b in self.boxes if b.name == said["in"]), None)
+        if said["in"] is not None and parent is None:
+            raise RangeUnread(WORDS)
+        rg = Rg() if parent is None else parent.rg
+        number = f"#{256 * (len(self.boxes) + 1)}"
+        if "<" in head:
+            if said["index"] is not None:
+                raise RangeUnread("'index' next to ranges")
+            rg = self.ranges(rg, _split(head))
+        else:
+            count, rest = _term(head, self.known)
+            j = said["index"] or number
+            if rest or j in (*rg.names, *self.known):
+                raise RangeUnread(f"{' '.join(toks)!r} is no count with an index")
+            low, high = ("le", ("num", 0), ("var", j)), ("lt", ("var", j), count)
+            rg = Rg((*rg.names, j), both(rg.cond, ("and", low, high)))
+        if when is not None:
+            rg = replace(rg, cond=both(rg.cond, _whole(when, [*rg.names, *self.known])))
+        if set(rg.names) & RESERVED:
+            raise RangeUnread("an index named by a word of conditions")
+        return rg, said["in"], said["as"] or number
+
+    def box(self, toks: Toks) -> None:
+        if ":" not in toks:
+            raise RangeUnread("a repeat without ':'")
+        at = toks.index(":")
+        rg, up, name = self.head(toks[:at])
+        nodes: list[str] = []
+        ports: list[Port] = []
+        for item in _split(toks[at + 1 :]):
+            if len(item) == 1 and R._is_word(item[0]):
+                nodes.append(item[0])
+            elif item[1:2] == ["="] and item[3:4] == ["("]:
+                self.node(item[0], item[2], item[4:])
+                nodes.append(item[0])
+            elif len(item) == 3:
+                ports.append(_port(item))
+            else:
+                raise RangeUnread(f"{' '.join(item)!r} in a repeat")
+        if nodes and ports:
+            raise RangeUnread("nodes and legs in one repeat")
+        self.boxes.append(_Box(name, rg, up, tuple(nodes), tuple(ports)))
+
+    def bind(self, toks: Toks) -> None:
+        """The items of a ``dim``, ``count`` or ``let`` line."""
+        for item in _split(toks):
+            if len(item) == 1 and item[0] in self.known:
+                continue
+            if len(item) == 3 and item[1] == "=" and item[2].isdigit() and R._is_name(item[0]):
+                self.values.append((item[0], int(item[2])))
+            else:
+                self.given.append(_whole(item, self.known))
+
+    def line(self, toks: Toks) -> None:
+        if not toks:
+            return
+        word, rest = toks[0], toks[1:]
+        if toks[1:2] == ["="] and toks[3:4] == ["("]:
+            self.node(word, toks[2], toks[4:])
+        elif word == "wire":
+            try:
+                self.wires += R._wires(rest, ["-", "-"])
+            except R._Refused as exc:
+                raise RangeUnread(str(exc)) from exc
+        elif word == "link":
+            self.links.append(rest)
+        elif word in ("inputs", "outputs"):
+            body, when = _cut(rest)
+            self.items.setdefault(word, []).extend((x, when) for x in _split(body))
+        elif word == "repeat":
+            self.box(rest)
+        elif word in ("dim", "count", "let"):
+            self.bind(rest)
+        else:
+            raise RangeUnread(f"a line that begins with {word}")
+
+    # -- places
+
+    def end(
+        self, toks: Toks, legs: Mapping[Port, Rg], names: list[str]
+    ) -> tuple[list[str], Cd, tuple[Port, tuple[Ex, ...]]]:
+        """One end ``P[..]`` after the names bound so far."""
+        port, said = _port(toks[:3]), "".join(toks)
+        if port not in legs:
+            raise RangeUnread(f"{said} is no leg")
+        rg = legs[port]
+        items = [[x] for x in rg.names]
+        if len(toks) > 3:
+            if toks[3] != "[" or toks[-1] != "]":
+                raise RangeUnread(f"{said} is no leg with indices")
+            items = [] if len(toks) == 5 else _split(toks[4:-1])
+        single = dict.fromkeys(t[0] for t in items if len(t) == 1 and _index_name(t[0]))
+        new = [x for x in single if x not in names and x not in self.known]
+        names = [*names, *new]
+        if len(items) != len(rg.names):
+            raise RangeUnread(f"{said} has another number of indices than its box")
+        terms = []
+        for item in items:
+            e, rest = _term(item, [*names, *self.known])
+            if rest:
+                raise RangeUnread(f"{' '.join(item)!r} is no sum of indices")
+            terms.append(e)
+        guard = put(rg.cond, dict(zip(rg.names, terms, strict=True))) if new else ("tt",)
+        return names, guard, (port, tuple(terms))
+
+    def family(self, ends: Sequence[Toks], when: Toks | None, legs: Mapping[Port, Rg]) -> Fam:
+        names: list[str] = []
+        cond: Cd = ("tt",)
+        out = []
+        for toks in ends:
+            names, guard, end = self.end(toks, legs, names)
+            cond = both(cond, guard)
+            out.append(end)
+        if when is not None:
+            cond = both(cond, _whole(when, [*names, *self.known]))
+        return Fam(tuple(names), cond, tuple(out))
+
+    def link(self, toks: Toks, legs: Mapping[Port, Rg]) -> Fam:
+        body, when = _cut(toks)
+        at = next((i for i in range(len(body)) if body[i : i + 2] == ["-", ">"]), None)
+        if at is None:
+            raise RangeUnread(f"'link {' '.join(toks)}' is not 'P[..] -> Q[..]'")
+        a, b = body[:at], body[at + 2 :]
+        try:
+            return self.family([a, b], when, legs)
+        except RangeUnread:
+            f = self.family([b, a], when, legs)
+            return replace(f, ends=f.ends[::-1])
+
+    def places(self) -> Source:
+        """Names to places, free legs to the boundary."""
+        order = [n.name for n in self.nodes]
+        titles = [b.name for b in self.boxes]
+        if len({*order}) != len(order) or len({*titles}) != len(titles):
+            raise RangeUnread("a name declared twice")
+        if not all(map(R._is_name, order)):
+            raise RangeUnread("a node named by a word of the language")
+        homes: dict[str, _Box] = {}
+        for b in self.boxes:
+            for n in b.nodes:
+                if n not in order:
+                    raise RangeUnread(f"{n} is no node")
+                if n in homes:
+                    raise RangeUnread(f"node {n} is in two boxes")
+                homes[n] = b
+        ports = [
+            (n.name, out, i)
+            for n in self.nodes
+            for out, k in ((False, n.ins), (True, n.outs))
+            for i in range(k)
+        ]
+        legs = self.legs(ports, homes)
+        self.check_names(homes)
+
+        def every(p: Port) -> Fam:
+            rg = legs[p]
+            return Fam(rg.names, rg.cond, ((p, tuple(("var", x) for x in rg.names)),))
+
+        links = []
+        for a, b in self.wires:
+            if a not in legs or b not in legs or legs[a] != legs[b]:
+                raise RangeUnread("a wire between legs of other ranges")
+            links.append(replace(every(a), ends=(*every(a).ends, *every(b).ends)))
+        links += [self.link(t, legs) for t in self.links]
+        slots = {
+            side: [self.family([t], when, legs) for t, when in self.items.get(side, [])]
+            for side in ("inputs", "outputs")
+        }
+        met = {p for f in (*links, *slots["inputs"], *slots["outputs"]) for p, _ in f.ends}
+        for side, out in (("inputs", False), ("outputs", True)):
+            if any(p[1] is not out for f in slots[side] for p, _ in f.ends):
+                raise RangeUnread(f"a leg of the other side in {side}")
+            if side not in self.items:
+                slots[side] = [every(p) for p in ports if p[1] is out and p not in met]
+        return Source(
+            self.nodes,
+            [homes[n].rg if n in homes else Rg() for n in order],
+            [(p, legs[p]) for p in ports],
+            links,
+            [*slots["inputs"], *slots["outputs"]],
+            self.given,
+            self.values,
+            self.dims,
+        )
+
+    def legs(self, ports: Sequence[Port], homes: Mapping[str, _Box]) -> dict[Port, Rg]:
+        """The indices of every leg; a leg on a wire into a box from outside has one copy for
+        each copy of the inner end."""
+        own: dict[Port, _Box | None] = {p: homes.get(p[0]) for p in ports}
+        seen: set[Port] = set()
+        for b in self.boxes:
+            for p in b.ports:
+                home = homes.get(p[0])
+                if p not in own or p in seen or (None if home is None else home.name) != b.up:
+                    raise RangeUnread(f"a leg of {p[0]} repeated outside the box of its node")
+                seen.add(p)
+                own[p] = b
+        out = {}
+        for p in ports:
+            far = [y for w in self.wires for x, y in (w, w[::-1]) if x == p]
+            here, there = own[p], own.get(far[0]) if far else None
+            if there is not None and there != here and self.under(here, there):
+                here = there
+            out[p] = Rg() if here is None else here.rg
+        return out
+
+    def under(self, a: _Box | None, b: _Box) -> bool:
+        """The box ``b`` lies in ``a``, None for no box."""
+        if a is None:
+            return True
+        up = next((x for x in self.boxes if x.name == b.up), None)
+        return up is not None and (up == a or self.under(a, up))
+
+    def check_names(self, homes: Mapping[str, _Box]) -> None:
+        """The names in phases have values, and no level has the name of one."""
+        for n in self.nodes:
+            near = homes[n.name].rg.names if n.name in homes else ()
+            for level, e in n.phases:
+                if lost := sorted({*names_in(e)} - {*near, *self.known, level}):
+                    raise RangeUnread(f"node {n.name}: the phase names {lost[0]}, not a count")
+                if level in (*near, *self.known):
+                    raise RangeUnread(f"node {n.name}: a level named as an index or a count")
+
+
+def read_ranges(text: str, names: Sequence[str]) -> Source:
+    """``text`` read as Lean reads it, ``names`` having values from outside."""
+    if R._GAP.search(text):
+        raise RangeUnread("a blank inside a mark or beside a dot")
+    lines = [R._WORD.findall(row) for row in text.replace(";", "\n").split("\n")]
+    values = [
+        item[0]
+        for row in lines
+        if row[:1] and row[0] in ("dim", "count", "let")
+        for item in _split(row[1:])
+        if len(item) == 3 and item[1] == "=" and item[2].isdigit()
+    ]
+    known = [*values, *names]
+    if len({*known}) != len(known) or not all(map(R._is_name, known)):
+        raise RangeUnread("a name with two values")
+    dims = [x[0] for row in lines if row[:1] == ["dim"] for x in _split(row[1:]) if x]
+    out = _Text(known, dims)
+    for row in lines:
+        out.line(row)
+    return out.places()
+
+
+__all__ = ["Cd", "Ex", "Fam", "Nd", "Port", "RangeUnread", "Rg", "Source", "names_in", "read_ranges"]
