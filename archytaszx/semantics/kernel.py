@@ -76,6 +76,7 @@ import re
 import weakref
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, TypeAlias, cast
@@ -3872,11 +3873,40 @@ def lean(
     the instantiation axioms of substitutions ``s = n - c``, and to each lemma and step axiom
     whose theorem holds only from a floor the enclosing hypotheses give (discharged by
     ``omega``)."""
-    with lean_sym.memo():
-        source = _lean(theorem, name, describe, semantic, guards)
-    if not isinstance(theorem, Theorem) or theorem.domain or theorem.assumptions or guards:
+    inner = _EXPORTING.get()
+    token = _EXPORTING.set(True)
+    try:
+        with lean_sym.memo():
+            source = _lean(theorem, name, describe, semantic, guards)
+        if isinstance(theorem, Theorem) and not (theorem.domain or theorem.assumptions or guards):
+            source = lean_values.lighter(source, theorem.lhs, theorem.rhs, name, describe)
+    finally:
+        _EXPORTING.reset(token)
+    if inner or isinstance(theorem, Refutation):
         return source
-    return lean_values.lighter(source, theorem.lhs, theorem.rhs, name, describe)
+    return values_noted(source, theorem, name)
+
+
+_EXPORTING: ContextVar[bool] = ContextVar("exporting", default=False)
+
+
+def values_noted(source: str, theorem: Theorem | Symbolic, name: str = "main") -> str:
+    """``source``, an export of ``theorem``, with the header lines of
+    :func:`~archytaszx.semantics.lean_restrict.narrower`."""
+    from archytaszx.semantics.decide import _free_symbols, _symbol_table
+    from archytaszx.semantics.lean_restrict import narrower
+
+    sides = (theorem.lhs, theorem.rhs)
+    if any(side.family is not None for side in sides):
+        return source
+    whole = {
+        s
+        for s, symbols in _symbol_table(*sides).items()
+        if all(x.is_integer and x.is_nonnegative for x in symbols)
+    }
+    dims, _, others = (sorted(a | b) for a, b in zip(*map(_free_symbols, sides), strict=True))
+    free = [s for s in others if s not in whole]
+    return narrower(source, dims, free, theorem.domain, name, _var)
 
 
 _NO_ROUTE: tuple[type[Exception], ...] = (

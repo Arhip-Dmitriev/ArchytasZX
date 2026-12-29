@@ -21,7 +21,15 @@ from typing import cast
 
 import pytest
 
-from archytaszx.semantics.lean_restrict import RestrictUnsupported, corollary, shift_corollary
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import kernel
+from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.lean_restrict import (
+    RestrictUnsupported,
+    corollary,
+    narrower,
+    shift_corollary,
+)
 from archytaszx.semantics.restrict import (
     AFFINE,
     DIMENSION,
@@ -174,3 +182,24 @@ def test_a_condition_over_the_naturals_is_written_with_natural_numbers() -> None
     empty = Domain(hi=Fraction(0), hi_strict=True)
     with pytest.raises(RestrictUnsupported, match="no natural number meets"):
         corollary(_NATURAL, [Clause("s", EXPONENT, SIDE, domain=empty, source="s < 0")])
+
+
+def test_the_header_names_the_values_that_the_theorem_leaves_out() -> None:
+    line = "s can be any number, the last theorem is for whole numbers s >= 0 only"
+    assert line in narrower(_NATURAL, ["d"], ["s", "x"])
+    assert narrower(_NATURAL, ["d"], ["x"]) == _NATURAL
+    shorter = _NATURAL.replace("0 < d", "2 ≤ d")
+    assert "d >= 1 is allowed, the last theorem is for d >= 2" in narrower(shorter, ["d"], [])
+    named = "axiom step : True\n\n" + _GUARDED
+    assert narrower(named, ["d"], []) == named
+    named = "\naxiom step : True\n" + _GUARDED
+    assert "d is not written in the last theorem" in narrower(named, ["d"], [])
+
+
+def test_an_exponent_over_the_naturals_is_named_once() -> None:
+    left = "count n\nscalar 2^s*3^s\nrepeat n as A: a = Z(1 -> 1, literal 2)"
+    pair = parse_dsl(left), parse_dsl(left.replace("2^s*3^s", "6^s"))
+    proof = decide_equal(*pair).proof
+    assert isinstance(proof, kernel.Theorem | kernel.Symbolic)
+    source = kernel.lean(proof)
+    assert source.count("s can be any number, the last theorem is for whole numbers s >= 1") == 1

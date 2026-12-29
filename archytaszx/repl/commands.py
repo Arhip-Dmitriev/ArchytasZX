@@ -2611,7 +2611,7 @@ def _kernel_symbolic(
     if condition:
         blocks.append(Text(f"  assumes {condition}"))
     if action == "lean":
-        source = sym.source
+        source = kernel.values_noted(sym.source, sym)
         if read is not None:
             source = _texted(read, source, blocks, sym.domain)
         source = named_imports(_channel_noted(source) if channels else source)

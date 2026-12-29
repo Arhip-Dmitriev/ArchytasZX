@@ -204,6 +204,8 @@ def _whole(clause: Clause) -> list[str]:
     return [clause.text() or f"a condition on {clause.symbol}"]
 
 
+_WHOLE = "stated in Lean at whole numbers only"
+
 JOIN_CHUNK = 1 << 22
 """The characters of an export copied at a time by :func:`_joined`."""
 
@@ -359,7 +361,7 @@ def corollary(
         left = ", ".join(free)
         notes.append(f"not stated in Lean: {left}; the last theorem has no such hypothesis")
     if whole:
-        notes.append(f"stated in Lean at whole numbers only: {', '.join(whole)}")
+        notes.append(f"{_WHOLE}: {', '.join(whole)}")
     note = "\n".join(notes) if notes else None
     sig = " ".join(b.text() for b in stated)
     decl = (
@@ -380,6 +382,43 @@ def header(source: str, note: str) -> str:
     """``source`` with ``note`` added as the last lines of its leading comment."""
     parts, start = _noted(source, note)
     return _joined(source, [*parts, (start, len(source))])
+
+
+def narrower(
+    source: str,
+    dimensions: Sequence[str],
+    others: Sequence[str],
+    clauses: Sequence[Clause] = (),
+    name: str = "main",
+    var: Callable[[str], str] = lambda s: s,
+) -> str:
+    """``source`` with a header line for each symbol whose values the final theorem does not all
+    state: ``others`` are phases and exponents of any value, ``dimensions`` start at 1."""
+    try:
+        _, binders, _ = _final(source, name)
+    except RestrictUnsupported:
+        return source
+    head = source[: source.index("-/")] if source.startswith("/-") else ""
+    types = {n: b.type for b in binders for n in b.names}
+    given = {x for c in clauses for x in (c.symbol, c.fresh)}
+    lines = []
+    for symbol in dict.fromkeys((*dimensions, *others)):
+        v = next((x for x in (var(symbol), f"p_{symbol}") if x in types), None)
+        if v is None:
+            if "\naxiom " in source and symbol not in given:
+                lines.append(f"{symbol} is not written in the last theorem, its diagrams are names")
+            continue
+        low = 0
+        for b in binders:
+            for m in re.finditer(rf"(\d+) ([≤<]) {re.escape(v)}(?![\w'])", b.type):
+                low = max(low, int(m[1]) + (m[2] == "<"))
+        if symbol in dimensions:
+            if low > 1 and "the theorem is for" not in head and symbol not in given:
+                lines.append(f"{symbol} >= 1 is allowed, the last theorem is for {v} >= {low}")
+        elif types[v] in ("ℕ", "Nat") and not (symbol in given and _WHOLE in head):
+            values = f"whole numbers {v} >= {low} only"
+            lines.append(f"{symbol} can be any number, the last theorem is for {values}")
+    return header(source, "\n".join(lines)) if lines else source
 
 
 def shift_corollary(source: str, clauses: Clause | Sequence[Clause], name: str = "main") -> str:
