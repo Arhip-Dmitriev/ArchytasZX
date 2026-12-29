@@ -3230,12 +3230,25 @@ def peel_owners(
             result = peel_aligned(
                 working, box_id, last=bool(set(group) & last), first=set(group) <= first
             )
-            working, copies = result.diagram, copies | result.copy_node_ids
+            working, copies = result.diagram, _joined_copies(working, copies, result)
             continue
         result = peel_one(working, box_id, last=box_id in last, first=box_id in first)
-        working, copies = result.diagram, copies | result.copy_node_ids
+        working, copies = result.diagram, _joined_copies(working, copies, result)
         separable = separable and result.separable
     return PeelResult(working, copies, separable)
+
+
+def _joined_copies(
+    before: Diagram, copies: frozenset[NodeId], result: PeelResult
+) -> frozenset[NodeId]:
+    """The nodes of ``copies`` and of the copy ``result`` peeled off ``before``; the new nodes in
+    no box stand for those of ``copies`` that the peel replaced."""
+    after = result.diagram
+    kept = copies & frozenset(after.nodes)
+    if kept != copies:
+        boxed = {n for box in after.bang_boxes.values() for n in box.node_scope}
+        kept |= frozenset(after.nodes) - frozenset(before.nodes) - boxed
+    return kept | result.copy_node_ids
 
 
 def expand_concrete_boxes(diagram: Diagram) -> Diagram:
