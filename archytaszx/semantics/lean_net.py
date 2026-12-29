@@ -2162,7 +2162,20 @@ class _Export:
     def statement(self, sl: str, a: Labelled, sr: str, b: Labelled) -> str:
         return f"Equal {self.env} {_paren(sl)} {a.name} {_paren(sr)} {b.name}"
 
+    def refuse_whole(self, *sides: Labelled) -> None:
+        """Refuses a statement about ``sides`` over every real value of an integer symbol."""
+        from archytaszx.semantics.decide import _symbol_table
+
+        held = [side.source for side in sides if side.source is not None]
+        for name, found in _symbol_table(*held).items():
+            kind = self.sym.params.get(name, ("", ""))[1]
+            if kind in ("ℝ", "ℂ") and any(s.is_integer for s in found):
+                raise NetUnsupported(
+                    f"an unproved step over every real value of the integer {name}"
+                )
+
     def axiom(self, stem: str, note: str, a: Labelled, b: Labelled, k: sp.Expr) -> Proof:
+        self.refuse_whole(a, b)
         name = self.fresh(f"unproved_{re.sub(r'[^A-Za-z0-9_]', '_', stem)}_")
         self.unproved.append(name)
         self.decls.append(

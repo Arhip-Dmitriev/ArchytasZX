@@ -24,7 +24,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
-from archytaszx.repl.parser import parse_diagram
+from archytaszx.repl.parser import parse_diagram, parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.lean_coef import K
@@ -104,6 +104,17 @@ def test_fusion_drops_only_the_whole_part_of_a_phase_rule() -> None:
         fused = PhaseVector(dim, rule=Phase(first)) + PhaseVector(dim, rule=Phase(second))
         turns = fused.stored_rule.to_sympy_turns() if fused.stored_rule is not None else 0
         assert sp.simplify(turns - left) == 0, (first, second, turns)
+
+
+@pytest.mark.parametrize("turns", ["k*n/2", "k*n^2/2", "k*n*m/2"])
+def test_no_step_is_stated_over_every_real_value_of_a_count(turns: str) -> None:
+    head = "dim d\ncount n\ncount m\n" if "m" in turns else "dim d\ncount n\n"
+    z = "Z(1 -> 1, d) phase{k: "
+    twice = parse_dsl(f"{head}a = {z}{turns}}}\nb = {z}{turns}}}\nwire a.out0 -- b.in0")
+    found = decide_equal(twice, parse_dsl(f"{head}a = {z}0}}"))
+    assert isinstance(found.proof, kernel.Theorem)
+    source = kernel.lean(found.proof)
+    assert "(n : ℝ)" not in source and "axiom unproved_" not in source
 
 
 def test_a_divisor_that_may_be_0_is_a_hypothesis() -> None:
