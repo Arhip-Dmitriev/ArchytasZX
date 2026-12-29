@@ -102,6 +102,15 @@ def _size(e: Ex, dims: Collection[str]) -> bool:
     return e[0] == "^" and _size(e[1], dims) and e[2][0] == "num"
 
 
+def _said(e: Ex, known: Collection[str]) -> bool:
+    """Whether a scalar has only ``known`` names, ``pi`` and ``I``, and only sqrt and exp."""
+    if e[0] == "var":
+        return e[1] in ("pi", "I") or e[1] in known
+    if e[0] == "call" and e[1] not in ("sqrt", "exp"):
+        return False
+    return all(_said(x, known) for x in e[1:] if isinstance(x, tuple))
+
+
 def put(e: tuple[Any, ...], values: Mapping[str, Ex]) -> tuple[Any, ...]:
     """A number or a condition with names replaced."""
     if e[0] == "var":
@@ -300,6 +309,7 @@ class Source:
     given: list[Cd]
     values: list[tuple[str, int]]
     dims: list[str]
+    scalars: list[Ex] = field(default_factory=list)
 
 
 @dataclass
@@ -315,6 +325,7 @@ class _Text:
     items: dict[str, list[tuple[Toks, Toks | None]]] = field(default_factory=dict)
     given: list[Cd] = field(default_factory=list)
     values: list[tuple[str, int]] = field(default_factory=list)
+    scalars: list[Ex] = field(default_factory=list)
 
     # -- statements
 
@@ -466,8 +477,20 @@ class _Text:
             self.box(rest)
         elif word in ("dim", "count", "let"):
             self.bind(rest)
+        elif word == "scalar":
+            self.scalar(rest)
         else:
             raise RangeUnread(f"a line that begins with {word}")
+
+    def scalar(self, toks: Toks) -> None:
+        e, rest = _expr(toks)
+        if rest or self.scalars:
+            raise RangeUnread("more than one scalar" if self.scalars else "a scalar in this form")
+        if {"pi", "I"} & {*self.known}:
+            raise RangeUnread("a scalar next to a name pi or I")
+        if not _said(e, self.known):
+            raise RangeUnread("a scalar with another name or function")
+        self.scalars.append(e)
 
     # -- places
 
@@ -579,6 +602,7 @@ class _Text:
             self.given,
             self.values,
             self.dims,
+            self.scalars,
         )
 
     def legs(self, ports: Sequence[Port], homes: Mapping[str, _Box]) -> dict[Port, Rg]:

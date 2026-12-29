@@ -49,7 +49,7 @@ def test_a_chain_is_read_with_its_ranges() -> None:
         ("phase{k: k/d}", "phase{k: k*z/d}", "names z"),
         ("v.in0[j+1]", "v.in0[j*n]", "no sum of indices"),
         ("v.in0[j+1]", "v.in0[j, 1]", "another number of indices"),
-        ("count n", "count n\nscalar 2", "begins with scalar"),
+        ("count n", "count n\nscalar 2*z", "another name or function"),
     ],
 )
 def test_a_form_without_a_reading_is_named(old: str, new: str, why: str) -> None:
@@ -160,3 +160,36 @@ def _value(e: tuple[Any, ...], at: dict[str, int]) -> int:
         return -_value(e[1], at)
     a, b = _value(e[1], at), _value(e[2], at)
     return {"+": a + b, "-": a - b, "*": a * b, "/": a // (b or 1)}[e[0]]
+
+
+@pytest.mark.parametrize(
+    ("scalars", "tactic"),
+    [
+        (("2^n*sqrt(d)", "sqrt(d)*2^n"), "scal_at"),
+        (("(d+1)^2", "d^2+2*d+1"), "scal_ring"),
+    ],
+)
+def test_the_scalars_of_the_texts_are_in_the_statement(
+    scalars: tuple[str, str], tactic: str
+) -> None:
+    texts = [f"{t}scalar {s}\n" for t, s in zip((CHAIN, RIGHT), scalars, strict=True)]
+    a, b = map(parse_dsl, texts)
+    proof = decide_equal(a, b).proof
+    assert isinstance(proof, kernel.Theorem)
+    source = kernel.lean(proof)
+    full = with_ranges_text(source, a, b, texts)
+    assert "import ArchytasZX.ReadRangeScal" in full and f"(by {tactic})" in full
+    for text in (CHAIN, f"{CHAIN}scalar 3\n", f"{texts[0]}scalar 1\n"):
+        with pytest.raises(RangeUnread, match="scalar"):
+            with_ranges_text(source, a, b, (text, texts[1]))
+
+
+def test_a_scalar_that_divides_by_a_count_from_zero_is_refused() -> None:
+    texts = [f"{t}scalar 1/(n+1)\n" for t in (CHAIN, RIGHT)]
+    a, b = map(parse_dsl, texts)
+    proof = decide_equal(a, b).proof
+    assert isinstance(proof, kernel.Theorem)
+    source = kernel.lean(proof)
+    assert "scaled1" in with_ranges_text(source, a, b, texts)
+    with pytest.raises(RangeUnread, match="what may be 0"):
+        with_ranges_text(source, a, b, (texts[0].replace("n+1)\n", "n)\n"), texts[1]))

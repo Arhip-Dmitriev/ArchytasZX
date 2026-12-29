@@ -29,6 +29,7 @@ from typing import Any
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.phase import INDEX
+from archytaszx.diagram.general import Box
 from archytaszx.diagram.generators import (
     FOURIER_BOX,
     TRIANGLE,
@@ -57,6 +58,7 @@ from archytaszx.diagram.ranges import (
     subst_term,
     var,
 )
+from archytaszx.semantics import lean_read as R
 from archytaszx.semantics.lean_range import _Alt, _cases, _Fam, _pick, nat, own_dim, prop
 from archytaszx.semantics.lean_range_steps import RangeExport
 from archytaszx.semantics.lean_range_text import (
@@ -66,10 +68,12 @@ from archytaszx.semantics.lean_range_text import (
     RangeUnread,
     Rg,
     Source,
+    put,
     read_ranges,
     read_values,
 )
 from archytaszx.semantics.lean_range_text import Fam as Family_
+from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic
 
 KINDS = {
     Z_SPIDER: "Z",
@@ -87,6 +91,8 @@ STATED = (
 LEVELS = 16
 """The largest dimension whose phases are compared level by level."""
 _SIGN = {"+": "add", "-": "sub", "*": "mul", "/": "div", "^": "pow"}
+_ROOT = re.compile(r"\(\(Real\.sqrt \((\w+) : ℝ\) : ℂ\)\)")
+"""The root of a name or of a number."""
 _NONE = "fun _ h => absurd h List.not_mem_nil"
 
 
@@ -120,6 +126,8 @@ def _ex(e: Ex) -> str:
         return f"(.var {_name(e[1])})"
     if e[0] == "neg":
         return f"(.neg {_ex(e[1])})"
+    if e[0] == "call":
+        return f"(.call {code(e[1])} {_ex(e[2])})"
     return f"(.{_SIGN[e[0]]} {_ex(e[1])} {_ex(e[2])})"
 
 
@@ -164,6 +172,7 @@ def literal(s: Source) -> str:
         "given": [_cd(c) for c in s.given],
         "vals": [f"({code(x)}, {v})" for x, v in s.values],
         "dims": [code(x) for x in s.dims],
+        "scal": [_ex(e) for e in s.scalars],
     }
     return "\n".join(f"  {k} := {_list(v)}" for k, v in rows.items())
 
@@ -262,6 +271,17 @@ def _by(statement: str) -> str:
 
 def _guard(statement: str) -> str:
     return "trivial" if statement == "True" else "by omega"
+
+
+def _written(e: Ex) -> str:
+    """The scalar ``e`` as a text."""
+    if e[0] in ("num", "var"):
+        return str(e[1])
+    if e[0] == "neg":
+        return f"(-{_written(e[1])})"
+    if e[0] == "call":
+        return f"{e[1]}({_written(e[2])})"
+    return f"({_written(e[1])} {e[0]} {_written(e[2])})"
 
 
 # -- one side --------------------------------------------------------------------------------------
@@ -404,6 +424,54 @@ class _Side:
             f"theorem read{i} : readG {names} T{i}.toList = some G{i} := by decide +kernel\n\n"
             f"theorem means{i} {self.binders} :\n    G{i}.Means ({self.values})\n"
             f"      ({fam.name} {self.args}) where\n{fields}"
+        )
+
+    def scaled(self, scalar: str) -> str:
+        """The theorem that the text's scalar is ``scalar``, empty for 1."""
+        i = self.at
+        values = {**self.fam.params, **{n: str(v) for n, v in self.given_values.items()}}
+        pairs = [(code(n), values[n]) for n in values if n not in self.given_values]
+        pairs += [(code(n), str(v)) for n, v in self.source.values]
+        env = f"{_pairs(self.fam.params, self.given_values)} ++ G{i}.vals"
+        head = f"theorem scaled{i} {self.binders} :\n    G{i}.Scaled ({env}) {scalar or '1'} :=\n"
+        if not self.source.scalars:
+            if scalar:
+                raise RangeUnread("a scalar that the text does not give")
+            return f"{head}  scaled_none rfl"
+        e = self.source.scalars[0]
+        least = [n for n in values if not satisfiable(self.assumed, below(var(n), num(1)))]
+        if not R._safe_for_all(e, least, None):
+            raise RangeUnread("a scalar with a divisor or a power of what may be 0")
+        open_ = {t: n for n, t in self.fam.params.items() if n not in self.given_values}
+        text = _written(put(e, {n: ("num", v) for n, v in self.given_values.items()}))
+        try:
+            goal = _ROOT.sub(r"(rt \1)", scalar) or "(1 : ℂ)"
+            tactic = closing_tactic([(text, "1")], goal, open_, least, False)
+        except Uncovered as exc:
+            raise RangeUnread(f"the scalar {text} is of a form that is not covered: {exc}") from exc
+        if goal != (scalar or "(1 : ℂ)"):
+            roots = "simp only [rt, Nat.cast_ofNat]"
+            tactic = f"rw [show {scalar} = {goal} by {roots}]; {tactic}"
+        known = _list([code(n) for n in least])
+        refused = f"show ({known} : List ℕ).any (Nat.beq {{}}) = true from h"
+        above = [
+            f"have h{code(n)} : 0 < {values[n]} := (by omega)" for n in least if n in open_.values()
+        ]
+        tactic = "; ".join([*above, tactic])
+        rows = _NONE
+        for c, v in reversed(pairs):
+            shown = (
+                f"show 0 < {v} by omega"
+                if c in map(code, least)
+                else f"absurd ({refused.format(c)}) (by decide)"
+            )
+            rows = f"List.forall_mem_cons.2 ⟨fun h => {shown}, {rows}⟩"
+        closed = _ex(put(e, {n: ("num", v) for n, v in values.items()}))
+        listed = _list([f"({c}, {v})" for c, v in pairs])
+        return (
+            f"{head}  scaled_one (P := {known}) (f := {closed}) rfl\n"
+            f"    (show Pos _ {listed} from pos_of ({rows}))\n"
+            f"    (by decide +kernel) rfl (by {tactic})"
         )
 
     def given(self) -> str:
@@ -825,9 +893,14 @@ def _string(text: str) -> str:
 
 
 def text_theorem(
-    out: RangeExport, pair: Sequence[_Fam], texts: Sequence[str], name: str = "main"
+    out: RangeExport,
+    pair: Sequence[_Fam],
+    texts: Sequence[str],
+    scalars: Sequence[str] = ("", ""),
+    name: str = "main",
 ) -> list[str]:
-    """The declarations up to ``main_text`` for the theorem ``name`` of ``out`` about ``pair``;
+    """The declarations up to ``main_text`` for the theorem ``name`` of ``out`` about ``pair``
+    with the factors ``scalars``;
     :class:`RangeUnread` when a text or a side is not covered."""
     a, c = pair
     if out.reals:
@@ -843,6 +916,7 @@ def text_theorem(
     assumed = subst_cond(a.family.assumed, {n: num(v) for n, v in held.items()})
     binders = out.binders({n: a.params[n] for n in open_}, assumed)
     args = out.args(a.params, "(by gd)" if held else "hp")
+    factors = [_closed(s, a.params, held) for s in scalars]
     sides = [
         _Side(out, s, fam, i, binders, args, held)
         for i, (s, fam) in enumerate(zip(sources, pair, strict=True))
@@ -865,6 +939,7 @@ def text_theorem(
         )
         return f"by\n      rintro {_cases(x.slots)}{rows}"
 
+    scaled = [side.scaled(s) for side, s in zip(sides, factors, strict=True)]
     named = _list([f'("{n}", {a.params[n]})' for n in open_])
     codes = "rfl"
     for _ in open_:
@@ -880,18 +955,23 @@ def text_theorem(
         f"\n    · show (uses T0 {code(n)} || uses T1 {code(n)}) = true; decide +kernel"
         for n in open_
     )
+    proof = f"{name} {args} σ"
+    proof = proof if factors[0] else f"(one_mul _).trans ({proof})"
+    proof = proof if factors[1] else f"({proof}).trans (one_mul _).symm"
     stated = (
         "/-- Lean reads both texts, and they mean the same tensor at every value the conditions "
         "allow. -/\n"
         f"theorem {name}_text {binders} :\n    SameG {named} T0 T1 := by\n"
         f"  refine ⟨{_pairs(a.params, held)}, {codes}, ?_,\n"
         f"    G0, G1, read0, read1, {a.name} {args}, {c.name} {args},\n"
-        f"    means0 {own}, means1 {own}, fun x => ⟨?_, ?_⟩, ?_, ?_, fun σ => {name} {args} σ⟩\n"
+        f"    means0 {own}, means1 {own}, fun x => ⟨?_, ?_⟩, ?_, ?_,\n"
+        f"    {factors[0] or '1'}, {factors[1] or '1'}, scaled0 {own}, scaled1 {own},\n"
+        f"    fun σ => {proof}⟩\n"
         f"  · intro c h; fin_cases h{used}\n"
         f"  · exact {slots(a, c)}\n  · exact {slots(c, a)}\n  · exact {equal_dims}\n"
         f"  · exact {equal_sides}"
     )
-    return ["open Read ReadG", *heads, *(side.text() for side in sides), stated]
+    return ["open Read ReadG", *heads, *(side.text() for side in sides), *scaled, stated]
 
 
 _MAIN = re.compile(
@@ -911,8 +991,9 @@ def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence
         raise RangeUnread("an export that does not state both sides over index ranges")
     if re.search(r"^axiom ", source, re.MULTILINE):
         raise RangeUnread("the export rests on axioms")
-    if stated[1] or stated[3]:
-        raise RangeUnread("a scalar next to general boxes")
+    if any(b.copy_scalar is not None for d in (left, right) for b in _boxes(d)):
+        raise RangeUnread("a scalar of the copies of a box")
+    scalars = [x.removesuffix(" * ") for x in (stated[1], stated[3])]
     values = {str(x): v for d in (left, right) for x, v in d.parameters.items()}
     for sides in ((left, right), tuple(d.substitute(values) for d in (left, right))):
         out = RangeExport()
@@ -927,8 +1008,8 @@ def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence
             break
     else:
         raise RangeUnread("the export states another form of the diagram than its text")
-    text = "\n\n".join(text_theorem(out, pair, texts))
-    heads = "import ArchytasZX.ReadRange\n"
+    text = "\n\n".join(text_theorem(out, pair, texts, scalars))
+    heads = "import ArchytasZX.ReadRangeScal\n"
     at = source.index("import ")
     return source[:at] + heads + source[at:].removesuffix(_END) + "\n" + text + "\n" + _END
 
@@ -974,9 +1055,25 @@ def _sized(text: str, side: Diagram) -> str:
     return text if given or not reads_as(more, side) else more
 
 
+def _boxes(side: Diagram) -> Sequence[Box]:
+    return () if side.family is None else side.family.boxes
+
+
+def _closed(scalar: str, params: Names, held: Mapping[str, int]) -> str:
+    """The factor ``scalar`` of the theorem at the values ``held``."""
+    for name, value in held.items():
+        if name in params:
+            scalar = re.sub(rf"(?<![\w.]){re.escape(params[name])}(?![\w'.])", str(value), scalar)
+    return scalar
+
+
 def _stated(out: RangeExport, d: Diagram, name: str, source: str) -> _Fam | None:
     """The family ``name`` of ``source`` if it is that of ``d``."""
-    fam = out.fam(d)
+    from archytaszx.semantics.kernel import unscaled
+
+    if d.divisors:
+        raise RangeUnread("a scalar with a divisor next to general boxes")
+    fam = out.fam(unscaled(d))
     body = next(x for x in out.decls if x.startswith(f"{_DEF}{fam.name} "))
     same = body.replace(f"{_DEF}{fam.name} ", f"{_DEF}{name} ", 1) in source
     return replace(fam, name=name) if same else None

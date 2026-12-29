@@ -282,11 +282,13 @@ structure Txt where
   io : List Bool := []
   given : List Cd := []
   vals : List (ℕ × ℕ) := []
+  scal : List Ex := []
   deriving DecidableEq, Repr
 
 def Txt.app (a b : Txt) : Txt :=
   ⟨a.nodes ++ b.nodes, a.wires ++ b.wires, a.boxes ++ b.boxes, a.links ++ b.links, a.outs ++ b.outs,
-    a.ins ++ b.ins, a.io ++ b.io, a.given ++ b.given, a.vals ++ b.vals⟩
+    a.ins ++ b.ins, a.io ++ b.io, a.given ++ b.given, a.vals ++ b.vals,
+    a.scal ++ b.scal⟩
 
 /-- A text read: `rg` holds the indices of each leg, legs in the order of `legs`; `home` those of each
 node; names of nodes are places. -/
@@ -299,6 +301,7 @@ structure GSrc where
   given : List Cd
   vals : List (ℕ × ℕ)
   dims : List ℕ
+  scal : List Ex := []
   deriving DecidableEq, Repr
 
 /-! ## Statements -/
@@ -443,6 +446,10 @@ def line (ks ds : List ℕ) (s : Txt) : List Tok → Option Txt
     else if Nat.beq c (code ['r', 'e', 'p', 'e', 'a', 't']) then box ks ds s.boxes r
     else if Nat.beq c (code ['d', 'i', 'm']) || Nat.beq c (code ['c', 'o', 'u', 'n', 't']) ||
       Nat.beq c (code ['l', 'e', 't']) then binds ks (split 44 0 r)
+    else if Nat.beq c (code ['s', 'c', 'a', 'l', 'a', 'r']) then
+      match expr (2 * r.length + 2) 0 none r with
+      | some (e, []) => some { scal := [e] }
+      | _ => none
     else none
   | _ => none
 
@@ -519,7 +526,8 @@ def grow (bs : List BoxT) (own : Port → Option BoxT) (ws : List (Port × Port)
   | none => ((own p).map (·.rg)).getD {}
 
 /-- Names replaced by places. Each name is declared once, a node lies in one box or in none, and a
-port repeated on its own in a box around or beside no other. Free legs are on the boundary when no
+port repeated on its own in a box around or beside no other. There is one scalar at most, and with
+one no name is `pi` or `I`. Free legs are on the boundary when no
 line gives that side of it. -/
 def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
   let ns := s.nodes.map (·.id)
@@ -533,7 +541,9 @@ def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
   let ports := s.nodes.flatMap fun n =>
     (List.range n.a).map (⟨n.id, false, ·⟩) ++ (List.range n.b).map (⟨n.id, true, ·⟩)
   let legs : List (Port × Rg) := ports.map fun p => (p, grow bs own s.wires p)
-  if ns.Nodup ∧ (bs.map (·.id)).Nodup ∧ (ns.all name && ns.all fun n => Nat.ble (inBox n).length 1) = true ∧
+  if (s.scal.isEmpty || Nat.beq s.scal.length 1 &&
+        !(ks.any fun c => Nat.beq c (code ['p', 'i']) || Nat.beq c (code ['I']))) = true ∧
+      ns.Nodup ∧ (bs.map (·.id)).Nodup ∧ (ns.all name && ns.all fun n => Nat.ble (inBox n).length 1) = true ∧
       (bs.all fun b => b.nodes.all (ns.contains ·) && b.ports.all fun p => ports.contains p &&
         decide ((home p.node).map (·.id) = b.up) && Nat.beq (bs.countP fun c => c.ports.contains p) 1) = true ∧
       (s.nodes.all fun n => n.ph.all fun e =>
@@ -559,7 +569,8 @@ def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
         slots := (if false ∈ s.io then I else free false) ++ if true ∈ s.io then O else free true
         given := s.given
         vals := s.vals
-        dims := ds }
+        dims := ds
+        scal := s.scal }
     else none
   else none
 
@@ -715,6 +726,11 @@ structure GSrc.Means (A : GFam) : Prop where
   met : ∀ p, A.S p → ∃ z, G.met ρ 0 (G.links ++ G.slots) z p
   once : ∀ p y z, G.met ρ 0 (G.links ++ G.slots) y p → G.met ρ 0 (G.links ++ G.slots) z p → y = z
 
+/-- `s` is the scalar of the text when the names have the values `ps`, with no divisor 0; it is 1 when
+no line gives one. -/
+def GSrc.Scaled (G : GSrc) (ps : List (ℕ × ℕ)) (s : ℂ) : Prop :=
+  ∃ es, all (fun e => e.close ps 0) G.scal = some es ∧ s = (es.map (·.val fun _ => 0)).prod
+
 /-- The values of names by their codes. -/
 def env (cs : List (ℕ × ℕ)) (c : ℕ) : ℤ := ((cs.lookup c).getD 0 : ℕ)
 
@@ -724,15 +740,16 @@ def uses (t : String) (c : ℕ) : Bool := (lex t.toList 0 0 0).any fun a => matc
   | _ => false
 
 /-- At the values `vs` of the names left open, each in one of the texts, both texts are read, and
-their diagrams have the same boundary places, on the same sides, with the same dimensions, and the
-same tensor. -/
+their diagrams have the same boundary places, on the same sides, with the same dimensions, and the same
+tensor, each with the scalar of its text. -/
 def SameG (vs : List (String × ℕ)) (L R : String) : Prop :=
   ∃ cs, codes vs = some cs ∧ (∀ c ∈ cs, (uses L c.1 || uses R c.1) = true) ∧
     ∃ a b : GSrc, readG (cs.map (·.1)) L.toList = some a ∧ readG (cs.map (·.1)) R.toList = some b ∧
       ∃ A C : GFam, a.Means (env (cs ++ a.vals)) A ∧ b.Means (env (cs ++ b.vals)) C ∧
         (∀ x, A.B x ↔ C.B x) ∧ (∀ x, A.B x → A.dim (A.slot x) = C.dim (C.slot x)) ∧
         (∀ x, A.B x → A.out (A.slot x) = C.out (C.slot x)) ∧
-        ∀ σ, A.ev σ = C.ev σ
+        ∃ s t : ℂ, a.Scaled (cs ++ a.vals) s ∧ b.Scaled (cs ++ b.vals) t ∧
+          ∀ σ, s * A.ev σ = t * C.ev σ
 
 /-! ## The meaning is one tensor -/
 
