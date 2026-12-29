@@ -144,3 +144,17 @@ def test_dimensions_of_a_box_without_copies_do_not_conflict() -> None:
     )
     assert conflict_at(row, {"d": 3, "n": 1})
     assert not conflict_at(row, {"d": 3, "n": 0}) and not conflict_at(row, {"d": 2, "n": 1})
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_a_count_that_is_a_dimension_is_never_named_as_zero(swap: bool) -> None:
+    ends = "inputs a.in0; outputs a.out0"
+    sides = [
+        parse_dsl(f"dim d; a = Z(1 -> 1, literal 2); repeat d: a; {ends}"),
+        parse_dsl(f"dim d; a = Z(1 -> 1, d); {ends}"),
+    ]
+    left, right = reversed(sides) if swap else sides
+    decision = decide_equal(left, right)
+    assert decision.claims_unequal, decision.reason
+    assert "d = 0" not in decision.reason, decision.reason
+    assert "differing at d = 2" in decision.reason, decision.reason

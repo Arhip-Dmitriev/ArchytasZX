@@ -77,6 +77,18 @@ def _degree_bound(expr: sp.Expr, symbol: sp.Symbol) -> int:
         return 3
 
 
+def leg_dimensions(*diagrams: Diagram) -> frozenset[str]:
+    """The names in the dimensions of the legs and phases of ``diagrams``."""
+    out: set[str] = set()
+    for diagram in diagrams:
+        for node in diagram.carrier.nodes.values():
+            for port in (*node.outputs, *node.inputs):
+                out |= port.dim.free_symbols
+            if node.phase is not None:
+                out |= node.phase.dim.free_symbols
+    return frozenset(out)
+
+
 def _arity_witness(
     left: Diagram,
     right: Diagram,
@@ -84,11 +96,17 @@ def _arity_witness(
     arity_r: tuple[sp.Expr, sp.Expr],
     counts: tuple[sp.Expr, sp.Expr],
 ) -> dict[str, int] | None:
-    """The first point of the degree grid from 0, over the symbols of ``counts``, where their
-    difference is nonzero and both sides instantiate to the substituted arities, or None."""
+    """The first point of the degree grid from 0, or from 1 for a dimension of a leg, over the
+    symbols of ``counts``, where their difference is nonzero and both sides instantiate to the
+    substituted arities, or None."""
     difference = sp.expand(counts[0] - counts[1])
     names = sorted(counts[0].free_symbols | counts[1].free_symbols, key=lambda symbol: symbol.name)
-    ranges = [range(_degree_bound(difference, symbol) + 1) for symbol in names]
+    dims = leg_dimensions(left, right)
+    least = [int(symbol.name in dims) for symbol in names]
+    ranges = [
+        range(low, low + _degree_bound(difference, symbol) + 1)
+        for low, symbol in zip(least, names, strict=True)
+    ]
     for values in itertools.product(*ranges):
         point = {symbol.name: value for symbol, value in zip(names, values, strict=True)}
         mapping = dict(zip(names, values, strict=True))

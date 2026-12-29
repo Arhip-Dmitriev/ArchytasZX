@@ -110,6 +110,7 @@ from archytaszx.semantics.boundary import (
     DOMAIN_ERRORS,
     conflict_at,
     differ_at,
+    leg_dimensions,
     never_agree,
     symbolic_mismatch,
 )
@@ -508,17 +509,20 @@ def _sample_values(
     left: Diagram, right: Diagram, floors: Mapping[str, int] | None = None
 ) -> dict[str, tuple[CheckAssignmentValue, ...]]:
     """Every samplable free symbol of either diagram, mapped to the sample values of its role
-    and assumptions; a dimension with a floor in ``floors`` samples from that floor and its
-    phase-vector floor."""
+    and assumptions, a count that is also a dimension as a dimension; a dimension with a floor in
+    ``floors`` samples from that floor and its phase-vector floor."""
     dims_l, mults_l, others_l = _free_symbols(left)
     dims_r, mults_r, others_r = _free_symbols(right)
     mults = mults_l | mults_r
     dims = (dims_l | dims_r) - mults
     others = (others_l | others_r) - mults - dims
     table = _symbol_table(left, right)
+    both = mults & leg_dimensions(left, right) if mults else frozenset[str]()
     values: dict[str, tuple[CheckAssignmentValue, ...]] = {}
     for name in sorted(mults | dims | others):
-        if name in mults:
+        if name in both:
+            values[name] = DIMENSION_SAMPLE_VALUES
+        elif name in mults:
             values[name] = MULTIPLICITY_SAMPLE_VALUES
         elif name in dims and floors and name in floors:
             low = max(floors[name], dimension_floors(left, right).get(name, 1))
@@ -929,14 +933,14 @@ def _smallest_admissible(
     left: Diagram, right: Diagram, table: Mapping[str, frozenset[sp.Symbol]]
 ) -> Mapping[str, CheckAssignmentValue] | None:
     """The point giving each free symbol its least value meeting its assumptions: a
-    multiplicity from 0, a dimension from its floor, any other symbol its first sample; None
-    when a symbol has none."""
+    multiplicity from 0, or from 1 when it is a dimension too, a dimension from its floor, any
+    other symbol its first sample; None when a symbol has none."""
     dims_l, mults_l, others_l = _free_symbols(left)
     dims_r, mults_r, others_r = _free_symbols(right)
     mults = mults_l | mults_r
     dims = (dims_l | dims_r) - mults
     others = (others_l | others_r) - mults - dims
-    floors = dimension_floors(left, right)
+    floors, legs = dimension_floors(left, right), leg_dimensions(left, right)
     point: dict[str, CheckAssignmentValue] = {}
     for name in sorted(mults | dims | others):
         symbols = table.get(name, frozenset())
@@ -945,7 +949,7 @@ def _smallest_admissible(
             pool = _assumption_samples(symbols)
             chosen = pool[0] if pool else None
         else:
-            low = 0 if name in mults else floors.get(name, 1)
+            low = int(name in legs) if name in mults else floors.get(name, 1)
             chosen = next(
                 (v for v in range(low, low + _ADMISSIBLE_SEARCH) if _satisfies(v, symbols)), None
             )
