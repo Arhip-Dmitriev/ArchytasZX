@@ -305,12 +305,18 @@ class _Reader:
         return port_text(self.names[p.node_id], self.ref(p))
 
     def slots(self, kind: Literal["inputs", "outputs"], refs: list[PortRef]) -> None:
-        """The boundary slots of one side, in order."""
-        for p in refs:
+        """The boundary slots of one side, in order: at most one in an outermost box and the boxes
+        inside it, none in a pair box."""
+        outer = [self.path.get(self.homes.get(p.node_id, -1), ())[:1] for p in refs]
+        for p, top in zip(refs, outer, strict=True):
             rng = self.ports_of(p)
             home = self.homes.get(p.node_id)
-            if home is not None and [self.homes.get(q.node_id) for q in refs].count(home) > 1:
+            if home in self.pairs or (home is not None and p in self.legs):
+                raise PathSumUnsupported("a pair box has a boundary slot")
+            if top and outer.count(top) > 1:
                 raise PathSumUnsupported("a box has several boundary slots")
+            if home is None and p in self.legs and len(rng.vars) > 1:
+                raise PathSumUnsupported("a nested box repeats a boundary slot")
             self.wires.append(
                 Wires(kind, rng, ((self.ref(p), rng.vars),), f"{kind} {self.shown(p)}")
             )
@@ -475,7 +481,8 @@ def _scalar_text(d: Diagram) -> str:
 _NOTE = """  The boxes of the program are read as ranges of indices: `n` copies are the indices
   0 <= j < n, a link of a box joins the copies j and j + 1, the copies of a pair box are the
   indices 0 <= j < k < n. `main` has the scalar of each side times its copy scalars, each to the
-  number of its copies, for the counts its hypothesis names.
+  number of its copies, for the counts its hypothesis names. The step from the boxes to the
+  ranges is made by the program and is not part of this proof.
 """
 _STATED = re.compile(
     r"^theorem unscaled ((?:\([^\n]*\) )+)\(σ : Lab → ℕ\) :\n    (\(F\d+ [^\n]*\)\.ev σ) = "

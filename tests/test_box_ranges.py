@@ -196,6 +196,59 @@ def test_the_ranges_give_the_copies_of_the_boxes(text: str, n: int) -> None:
     assert decide_equal(boxed, ranged).verdict is EqualityVerdict.EQUAL
 
 
+NESTED_SLOTS = """dim d
+count n, m
+i = Z(0 -> 1, d)
+q = X(0 -> 1, d)
+r = Z(1 -> 0, d)
+wire q.out0 -- r.in0
+w = X(0 -> 1, d)
+repeat n as A: i, w, q, r
+repeat m as B in A: i
+outputs i.out0, w.out0
+"""
+"""Slots of a box and of a box inside it: copy by copy of the outer one, i w i w."""
+
+
+PAIR_SLOT = """dim d
+count n
+v = Z(0 -> 1, d) phase{k: k/3}
+e = X(0 -> 1, d) phase{k: k^2/3}
+repeat n as V index j: v
+pairs P of V index m: e
+outputs v.out0, e.out0
+"""
+
+
+PORT_SLOTS = """dim d
+count n
+v = Z(0 -> 2, d) phase{k: k/3}
+w = X(0 -> 1, d) phase{k: k^2/3}
+repeat n as B: v.out0, v.out1, w.out0
+outputs v.out0, w.out0, v.out1
+"""
+"""Ports repeated by one box: all copies of a port, then those of the next."""
+
+
+def _values(d: Diagram) -> np.ndarray:
+    """The entries at d = 2 without the scalar."""
+    d = d.copy()
+    d.set_scalar(Scalar.one())
+    return np.asarray(contract(d.substitute({"d": 2})).tensor)
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_repeated_ports_keep_the_order_of_their_slots(n: int) -> None:
+    boxed, ranged = map(_values, _at(PORT_SLOTS, n))
+    assert boxed.shape == ranged.shape and np.allclose(boxed, ranged)
+
+
+def test_nested_slots_are_expanded_copy_by_copy_of_the_outer_box() -> None:
+    boxed = instantiate_symbol(instantiate_symbol(parse_dsl(NESTED_SLOTS), "n", 2), "m", 1)
+    kinds = [boxed.nodes[p.node_id].generator_type.name for p in boxed.boundary_outputs]
+    assert kinds == ["Z", "X", "Z", "X"]
+
+
 @pytest.mark.parametrize("n", [1, 2, 3])
 @pytest.mark.parametrize("text", [_grid(), ROWS], ids=["grid", "rows"])
 def test_nested_boxes_with_links_are_read_as_ranges(text: str, n: int) -> None:
@@ -244,8 +297,10 @@ def test_an_index_phase_is_read_in_its_range() -> None:
         "dim d\ncount n\nrepeat n as C: v\nv = Z(1 -> 2, d)\nchain C: v.out1 -> v.in0\n",
         "dim d\ncount n\nrepeat n as C: v\nv = Z(0 -> 2, d)\noutputs v.out0, v.out1",
         "dim d\ncount n\nrepeat 2^n as C: v\nv = Z(0 -> 1, d)\noutputs v.out0",
+        NESTED_SLOTS,
+        PAIR_SLOT,
     ],
-    ids=["chain", "slots", "power"],
+    ids=["chain", "slots", "power", "nested slots", "pair slot"],
 )
 def test_a_box_that_is_no_range_is_refused(text: str) -> None:
     with pytest.raises(PathSumUnsupported):
