@@ -312,6 +312,8 @@ def export_ranges(left: Diagram, right: Diagram, name: str = "main") -> str:
         "  first | rfl | (congr 1; ring) | (congr 1; field_simp; done) "
         "| (congr 1; field_simp; ring)\n"
     )
+    if scalars[0] == scalars[1]:
+        main = main[: main.rindex("\n  first") + 1]
     source = source[:end].rstrip() + "\n" + main + source[end:]
     return source.replace("\n-/\n", f"\n{_NOTE}-/\n", 1)
 

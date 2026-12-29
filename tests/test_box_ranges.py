@@ -236,3 +236,19 @@ def test_lean_proves_the_export_and_refuses_altered_ones(tmp_path: object) -> No
             bad = source[:at] + source[at:].replace("(F2 ", "(F3 ", 1)
         ok, _ = L.check(bad, f"{tmp_path}/graph_bad.lean")
         assert not ok
+
+
+TI = "dim d; {0} = Ti(literal 4); repeat d as V index j: {0}; inputs {0}.in0; outputs {0}.out0"
+
+
+def test_one_scalar_on_both_sides_is_closed_by_the_rewrite() -> None:
+    source = export_ranges(parse_dsl(TI.format("a")), parse_dsl(TI.format("b")))
+    main = source[source.index("theorem main ") :]
+    assert "rw [unscaled" in main and "first | rfl" not in main
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_proves_one_scalar_on_both_sides(tmp_path: object) -> None:
+    source = export_ranges(parse_dsl(TI.format("a")), parse_dsl(TI.format("b")))
+    ok, output = L.check(source + "\n#print axioms General.main\n", f"{tmp_path}/one.lean")
+    assert ok and "sorryAx" not in output, output
