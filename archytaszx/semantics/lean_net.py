@@ -43,7 +43,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from typing import Any, cast
@@ -118,6 +118,10 @@ IN_TURN_PARTS = 3
 LIST_SPLIT = 4096
 """List literals longer than this are definitions of `LIST_CHUNK` entries joined by `++`."""
 LIST_CHUNK = 2048
+SHORT_LABS = 512
+"""Labels from which a file of steps lists only the ones its table needs."""
+UNLISTED = "Labels not listed have dimension index 0."
+_STEP_THEOREMS = re.compile(r"(step\d+|D\d+_\w+|T\d+_\w+|main\w*)$")
 DOC_MAX = 65536
 """Doc comments are cut to this many characters."""
 BRIDGE_MIN = 1024
@@ -290,6 +294,18 @@ def _split_list(name: str, ty: str, items: Sequence[str]) -> tuple[list[str], st
         for c, i in enumerate(range(0, len(items), LIST_CHUNK))
     ]
     return defs, " ++ ".join(f"{name}_{c}" for c in range(len(defs)))
+
+
+def short_labs(labs: Mapping[int, int], keep: Collection[int]) -> dict[int, int]:
+    """The entries of ``labs`` that are not 0 or whose label is in ``keep``."""
+    return {a: b for a, b in labs.items() if b or a in keep}
+
+
+def check_labs(labs: Mapping[int, int], listed: Mapping[int, int]) -> None:
+    """Raises unless ``listed``, 0 at every other label, agrees with ``labs``."""
+    for a, b in labs.items():
+        if listed.get(a, 0) != b:
+            raise NetUnsupported(f"label {a} of dimension index {b} is not in the label table")
 
 
 def _bridge_decls(
@@ -807,6 +823,7 @@ class _Export:
         self.raw_pairs: dict[int, int] = {}
         self.decls: list[str] = []
         self.checked: set[str] = set()
+        self.end_labels: set[int] = set()
         self.count = 0
         self.unproved: list[str] = []
         self.scalar_gap = ""
@@ -1461,6 +1478,7 @@ class _Export:
         off = net.summed[0] if net.summed else nb
         if net.summed != tuple(range(off, off + len(net.summed))):
             return None
+        self.end_labels |= {*range(nb), *net.summed}
 
         def port(ref: PortRef) -> str:
             out = "true" if ref.direction is Direction.OUTPUT else "false"
@@ -4108,6 +4126,23 @@ class _Export:
         """The number of theorems that carry on a tree run."""
         return sum("sym_prunS " in d for d in self.decls)
 
+    def listed_labs(self) -> dict[int, int]:
+        """The label table's entries: in a long file of steps the needed ones, else all."""
+        names = [
+            x
+            for t in (self.decls if len(self.labs) >= SHORT_LABS else ())
+            for x in re.findall(r"^theorem (\S+)", t, re.MULTILINE)
+        ]
+        if (
+            self.family
+            or not any(x.startswith("step") for x in names)
+            or not all(_STEP_THEOREMS.match(x) for x in names)
+        ):
+            return self.labs
+        listed = short_labs(self.labs, self.end_labels)
+        check_labs(self.labs, listed)
+        return listed
+
     def source(
         self,
         assumptions: Sequence[object] = (),
@@ -4127,9 +4162,11 @@ class _Export:
         args = " ".join(n for n, _ in params)
         dims = "\n".join(f"  | {i} => {text}" for i, text in enumerate(self.dims))
         phases = "\n".join(f"  | {i} => {text}" for i, text in enumerate(self.phases))
+        listed = self.listed_labs()
         lab_defs, labs = _split_list(
-            "labs", "(ℕ × ℕ)", [f"({a}, {b})" for a, b in sorted(self.labs.items())]
+            "labs", "(ℕ × ℕ)", [f"({a}, {b})" for a, b in sorted(listed.items())]
         )
+        rest = "" if len(listed) == len(self.labs) else f" {UNLISTED}"
         if self.zero_labs is not None:
             lab_defs, labs = [], f"DBridge.labs0 {self.zero_labs}"
         coef = f", coef := Ψ {args}".rstrip() if self.weight_tab else ""
@@ -4141,7 +4178,7 @@ class _Export:
                 f"{phases}\n  | _ => fun _ => 0"
             ),
             *lab_defs,
-            f"/-- Each label's dimension index. -/\ndef labs : List (ℕ × ℕ) := {labs}",
+            f"/-- Each label's dimension index.{rest} -/\ndef labs : List (ℕ × ℕ) := {labs}",
             f"/-- The environment. -/\nnoncomputable def E {binders} : Env := "
             f"{{ dimv := Δ {args}, phase := Φ {args}, labs := labs{coef} }}".replace("  ", " "),
         ]

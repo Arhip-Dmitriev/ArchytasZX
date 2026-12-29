@@ -33,7 +33,7 @@ from archytaszx.diagram.generators import (
     GeneratorType,
 )
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
-from archytaszx.repl.parser import parse_diagram
+from archytaszx.repl.parser import parse_diagram, parse_dsl
 from archytaszx.rewrite.engine import apply
 from archytaszx.rewrite.rules_library import RULES, lookup_rule
 from archytaszx.semantics import kernel as K
@@ -438,6 +438,48 @@ def test_symbolic_parameters_become_binders() -> None:
     assert "theorem main (d : ℕ) (h_d : 0 < d)" in source
 
 
+def _identity_chain(n: int) -> str:
+    """The Lean export of ``n`` identity spiders of dimension d in a row beside an F of dimension e,
+    against one spider and F."""
+    from archytaszx.semantics.prove import prove
+
+    lines = ["dim d, e", *(f"x{i} = {'ZX'[i % 2]}(1 -> 1, d)" for i in range(n)), "w = F(e)"]
+    wires = "wire " + ", ".join(f"x{i}.out0 -- x{i + 1}.in0" for i in range(n - 1))
+    left = parse_dsl("\n".join([*lines, wires]))
+    right = parse_dsl("dim d, e\nx0 = Z(1 -> 1, d)\nw = F(e)")
+    outcome = prove(left, right)
+    assert outcome.certificate is not None
+    return L.export(K.check(outcome.certificate))
+
+
+def _table(source: str) -> dict[int, int]:
+    row = re.search(r"^(?:lit_)?def labs : List \(ℕ × ℕ\) := \[([^\]]*)\]", source, re.MULTILINE)
+    assert row is not None
+    return {int(a): int(b) for a, b in re.findall(r"\((\d+), (\d+)\)", row[1])}
+
+
+def test_a_long_file_of_steps_lists_only_the_labels_it_needs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    short = _identity_chain(36)
+    monkeypatch.setattr(L, "SHORT_LABS", 10**9)
+    full = _identity_chain(36)
+    listed, every = _table(short), _table(full)
+    assert L.UNLISTED in short and L.UNLISTED not in full
+    assert len(every) > 512 and len(listed) < len(every) // 3
+    assert any(every.values())
+    assert {a: listed.get(a, 0) for a in every} == every
+
+
+def test_a_label_table_without_a_nonzero_label_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    L.check_labs({0: 0, 1: 2, 2: 0}, {1: 2})
+    with pytest.raises(L.NetUnsupported, match="label 1 of dimension index 2"):
+        L.check_labs({0: 0, 1: 2, 2: 0}, {0: 0})
+    monkeypatch.setattr(L, "short_labs", lambda labs, keep: {a: 0 for a in keep})
+    with pytest.raises(L.NetUnsupported, match="not in the label table"):
+        _identity_chain(36)
+
+
 needs_lean = pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
 
 
@@ -458,6 +500,12 @@ def test_lean_proves_each_rule(name: str, tmp_path: object) -> None:
 def test_lean_proves_symbolic_fusion(dim: Dim, generator: GeneratorType, tmp_path: object) -> None:
     source = L.export(_one_step("spider_fusion", _fusion_with_phases(dim, generator)))
     ok, output = L.check(source, f"{tmp_path}/fusion.lean")
+    assert ok, output
+
+
+@needs_lean
+def test_lean_proves_a_file_with_a_short_label_table(tmp_path: object) -> None:
+    ok, output = L.check(_identity_chain(36), f"{tmp_path}/chain.lean")
     assert ok, output
 
 

@@ -33,7 +33,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.pathsum import exact
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
-from archytaszx.semantics.lean_net import NetUnsupported
+from archytaszx.semantics.lean_net import UNLISTED, NetUnsupported
 
 EQ_NS = "ArchytasZX.ExportScaledEq"
 """The namespace of the equality part."""
@@ -339,6 +339,10 @@ def _shared_labs(eq_src: str, ne_src: str) -> tuple[str, str]:
     both: dict[int, int] = {}
     for k, v in (*_PAIR.findall(eq_line.group(1)), *_PAIR.findall(ne_line.group(1))):
         if both.setdefault(int(k), int(v)) != int(v):
+            raise NetUnsupported("the two parts' labs disagree")
+    for src, line in ((eq_src, eq_line), (ne_src, ne_line)):
+        listed = {int(k) for k, _ in _PAIR.findall(line.group(1))}
+        if UNLISTED in src and any(v for k, v in both.items() if k not in listed):
             raise NetUnsupported("the two parts' labs disagree")
     new = f"def labs : List (ℕ × ℕ) := [{', '.join(f'({k}, {v})' for k, v in both.items())}]"
     return (
