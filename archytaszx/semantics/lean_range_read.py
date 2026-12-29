@@ -65,7 +65,7 @@ from archytaszx.diagram.ranges import (
     var,
 )
 from archytaszx.semantics.boundary import mismatch
-from archytaszx.semantics.lean_range import sizes
+from archytaszx.semantics.lean_range import sizes, where_stated
 
 Tree = tuple[Any, ...]
 """A parsed Lean term: its head and its parts."""
@@ -929,13 +929,17 @@ def _compare(
         raise ReadBackError("the claim of the main theorem")
     for factor, family, diagram in zip(m.groups()[::2], m.groups()[1::2], pair, strict=True):
         fields = _Fields(text, family)
-        if fields.head != head:
+        own = re.fullmatch(r"(.*) \(hp : (.*)\)", fields.head)
+        if own is None or own[1] != head[: lists.start(3) - len(" (hp : ")]:
             raise ReadBackError("a family with other parameters than the main theorem")
         reader = _Reader(fields, diagram, {n: named[n] for n in names})
-        stated = _Terms(reader.params).cond(_parsed(lists.group(3)))
-        for one, other in ((stated, reader.assumed), (reader.assumed, stated)):
-            if one != other and satisfiable(one, negated(other)):
-                reader.fail("condition on the counts and dimensions")
+        meant = set(named.values())
+        whole = reader.assumed if refuted else where_stated(reader.assumed, meant, *pair)
+        for text_, wanted in ((own[2], reader.assumed), (lists.group(3), whole)):
+            stated = _Terms(reader.params).cond(_parsed(text_))
+            for one, other in ((stated, wanted), (wanted, stated)):
+                if one != other and satisfiable(one, negated(other)):
+                    reader.fail("condition on the counts and dimensions")
         reader.factor(factor, args, text)
         reader.check()
     left, right = (d.family for d in pair)

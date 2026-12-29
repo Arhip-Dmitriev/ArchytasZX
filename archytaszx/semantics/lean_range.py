@@ -21,7 +21,7 @@ The witnesses are written out; what is left are linear facts for ``omega``.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -67,6 +67,7 @@ from archytaszx.diagram.ranges import (
     var,
     words_of,
 )
+from archytaszx.semantics.defined import needed_conditions
 from archytaszx.semantics.lean_net import NetUnsupported, _Export
 from archytaszx.semantics.lean_stated import Bound, Hypothesis
 
@@ -317,14 +318,31 @@ def _prop(cond: Cond, names: Names) -> str:
     return f"{_sum(plus, names, ints)} {sign} {_sum(minus, names, ints)}"
 
 
+def where_stated(assumed: Cond, names: Collection[str], left: Diagram, right: Diagram) -> Cond:
+    """``assumed`` without the single values of the counts and dimensions ``names`` at which a
+    side is undefined."""
+    points = [c.excluded for c in needed_conditions(left, right)]
+    parts = [
+        at_most(num(1), var(x.name)) if v == 0 else negated(equal(var(x.name), num(int(v))))
+        for x, v in (p for p in points if p is not None)
+        if x.name in names and v >= 0
+    ]
+    return both(assumed, *parts)
+
+
 def _least(assumed: Cond) -> Iterator[Bound]:
-    """The conjuncts of ``assumed`` that are a least value of one count."""
+    """The conjuncts of ``assumed`` that are a least value or a value left out of one count."""
     for part in conjuncts(assumed):
         term = part.term
         if part.kind == "le" and len(term.coeffs) == 1:
             ((atom, factor),) = term.coeffs
             if isinstance(atom, str) and factor == -1 and term.const >= 0:
                 yield Bound(atom, "≤", term.const)
+        for name in names_of(part) if part.kind == "or" else ():
+            low = part.parts[0].term
+            value = 1 - low.const if isinstance(low, Lin) else -1
+            if value > 0 and part == negated(equal(var(name), num(value))):
+                yield Bound(name, "≠", value)
 
 
 def held(word: Word, names: Names) -> str:

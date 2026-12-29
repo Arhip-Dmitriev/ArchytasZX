@@ -70,6 +70,7 @@ from archytaszx.semantics.lean_range import (
     nat,
     prop,
     sizes,
+    where_stated,
 )
 from archytaszx.semantics.lean_range_fuse import fuse_lemmas
 from archytaszx.semantics.lean_range_items import labels_apart, wired_lemma
@@ -887,8 +888,10 @@ class RangeExport(FamWriter):
         t = _without_scalar(t)
         last = self.theorem(t)
         a, c = self.fam(t.lhs), self.fam(t.rhs)
-        self.held[name] = self.assumption(a.params, a.family.assumed)
-        proof = f"{last} {self.args(a.params)} σ"
+        assumed = where_stated(a.family.assumed, a.params, whole.lhs, whole.rhs)
+        self.held[name] = self.assumption(a.params, assumed)
+        given = "hp" if assumed == a.family.assumed else "(by gd)"
+        proof = f"{last} {self.args(a.params, given)} σ"
         one, two = "", ""
         if t is not whole:
             one, two, steps = self.factors(whole, a)
@@ -896,7 +899,7 @@ class RangeExport(FamWriter):
         self.decls.append(
             "/-- Both sides have the same entries at every value of the counts, dimensions and "
             "phase\nparameters the conditions allow. -/\n"
-            f"theorem {name} {self.binders(a.params, a.family.assumed)} (σ : Lab → ℕ) :\n"
+            f"theorem {name} {self.binders(a.params, assumed)} (σ : Lab → ℕ) :\n"
             f"    {one}{a.call}.ev σ = {two}{c.call}.ev σ :=\n  {proof}"
         )
         return a.params

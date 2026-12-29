@@ -56,6 +56,7 @@ from . import test_lean_family_qubit as qubit
 from . import test_lean_hub as hub
 from . import test_lean_idx as idx
 from . import test_lean_open as line
+from . import test_open_width as open_width
 from . import test_pattern_width as pattern
 from . import test_tree_w_fusion as tree
 from .test_general_box import DOUBLE
@@ -144,7 +145,8 @@ def _wide(kind: str) -> Iterator[tuple[str, tuple[Diagram, Diagram]]]:
     export, cases = WIDE[kind]
     texts = sorted((x[:2] for x in cases.values()), key=lambda x: len("".join(x)))
     for left, right in (texts[0], texts[-1]):
-        pair = parse_dsl(_with_factor(left, "(n - 2)/(n - 2)")), parse_dsl(right)
+        read = open_width.read if kind == "open" else parse_dsl
+        pair = read(_with_factor(left, "(n - 2)/(n - 2)")), read(right)
         yield export(*pair), pair
 
 
@@ -165,6 +167,33 @@ def test_lean_proves_a_family_of_bounded_width_with_the_hypothesis(
     for source, _pair in _wide(kind):
         ok, output = check(source, str(tmp_path / "wide.lean"))
         assert ok and "sorry" not in output, output
+
+
+RING = family.EQUATIONS["ring"][:2]
+
+
+@pytest.mark.parametrize(
+    ("scalar", "stated"), [("1/sqrt(n)", "1 ≤ p_n"), ("1/(n-2)", "p_n"), ("1/(d-1)", "p_d")]
+)
+def test_a_general_box_states_the_condition(scalar: str, stated: str) -> None:
+    left, right = (parse_dsl(f"{text}\nscalar {scalar}") for text in RING)
+    proof = general_proof(left, right)
+    assert proof is not None
+    source = kernel.lean(proof)
+    assert stated in held(source)[0].text
+    assert unstated(source, "main", (left, right)) == ""
+    assert unstated(str(source), "main", (left, right)) != ""
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("scalar", ["1/sqrt(n)", "1/(n-2)", "1/(d-1)"])
+def test_lean_proves_a_general_box_with_the_condition(scalar: str, tmp_path: Path) -> None:
+    left, right = (parse_dsl(f"{text}\nscalar {scalar}") for text in RING)
+    proof = general_proof(left, right)
+    assert proof is not None
+    ok, output = check(kernel.lean(proof), str(tmp_path / "ring.lean"))
+    assert ok and "sorry" not in output, output
 
 
 PAIR = _sides("ghz_log_depth", "n/n")
