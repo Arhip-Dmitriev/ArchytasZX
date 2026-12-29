@@ -18,13 +18,16 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
+from pathlib import Path
 
 import pytest
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.diagram.graph import Diagram
+from archytaszx.repl.commands import Session, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel, lean_idx, lean_idx_family
-from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_net import check, lean_project
 
 TEXTS = {eq.ns: eq.texts for eq in lean_idx_family.EQUATIONS}
@@ -255,6 +258,61 @@ def test_an_equation_at_a_fixed_dimension() -> None:
     assert "FamGhz.famGhz 3 (by decide) n" in source and "dimension 3" in source
 
 
+def _at(name: str, d: int, path: Path) -> str:
+    """The file that ``certificate lean`` writes for ``name`` with ``dim d = <d>``."""
+    session = Session()
+    left, right = (t.replace("dim d", f"dim d = {d}") for t in SIDES[name][:2])
+    for line in (f"@rhs =\n{right}", f"load\n{left}", "decide against @rhs"):
+        assert run(session, line).ok
+    assert run(session, f"certificate lean notexts {path}").ok
+    return path.read_text()
+
+
+def _refl(left: Diagram, right: Diagram) -> kernel.Theorem:
+    """A theorem over ``left`` and ``right`` with the inference of ``left`` = ``left``."""
+    return kernel.Theorem(kernel._TOKEN, left, right, kernel.refl(left).inference)
+
+
+@pytest.mark.parametrize("d", [2, 3])
+def test_a_named_dimension_with_a_value_has_the_theorem_over_every_dimension(
+    d: int, tmp_path: Path
+) -> None:
+    source = _at("ghz", d, tmp_path / "at.lean")
+    assert "\naxiom " not in source
+    assert "theorem main (d : ℕ) (hd : 0 < d) (n : ℕ)" in source
+    assert f"theorem main_at (n : ℕ) :\n    DEqual (powE ({d} : ℕ)" in source
+
+
+def test_sides_that_bind_a_symbol_differently_have_no_common_theorem() -> None:
+    free, two, three = (
+        parse_dsl(SIDES["ghz"][0].replace("dim d", f"dim d{v}")) for v in ("", " = 2", " = 3")
+    )
+    same = kernel._unbound_export(_refl(two, two), "main", None)
+    assert same is None or "\naxiom " not in same
+    for left, right in ((two, three), (two, free), (free, two)):
+        assert kernel._unbound_export(_refl(left, right), "main", None) is None
+
+
+@pytest.mark.parametrize(
+    ("point", "taken"),
+    [(None, False), ("theorem main", True), ("\naxiom a", False), ("theorem main" * 9, False)],
+)
+def test_the_shorter_export_without_an_axiom_is_taken(
+    point: str | None, taken: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kernel, "_point_export", lambda *_: point)
+    side = parse_dsl(SIDES["ghz"][0])
+    family = "theorem main (n : Nat)"
+    assert kernel._shorter(_refl(side, side), family, "n = 3") == (point if taken else family)
+
+
+def test_an_altered_side_at_a_dimension_has_no_theorem() -> None:
+    left, right = (parse_dsl(t.replace("dim d", "dim d = 2")) for t in SIDES["ghz"][:2])
+    right.multiply_scalar(right.scalar)
+    decision = decide_equal(left, right, restrict="d = 2", max_samples=0)
+    assert decision.verdict is EqualityVerdict.UNEQUAL
+
+
 @pytest.mark.parametrize("name", sorted(ALTERED))
 def test_an_altered_side_has_no_theorem(name: str) -> None:
     pair, *changes = ALTERED[name]
@@ -274,6 +332,18 @@ def test_the_theorem_of_a_decided_equation_is_exported(name: str) -> None:
     decision = decide_equal(left, right, max_samples=0)
     source = kernel.lean(kernel.from_decision(decision, left, right))
     assert "idxL.expand n" in source and "\naxiom " not in source
+
+
+@pytest.mark.skipif(
+    not os.path.isdir(os.path.join(lean_project(), ".lake", "packages", "mathlib")),
+    reason="the ArchytasZX Lean project has no Mathlib",
+)
+@pytest.mark.slow
+def test_lean_proves_an_equation_at_a_named_dimension(tmp_path: Path) -> None:
+    source = _at("ghz", 2, tmp_path / "at.lean")
+    space = re.findall(r"^namespace (\S+)$", source, re.MULTILINE)[0]
+    ok, output = check(f"{source}\n#print axioms {space}.main_at\n", f"{tmp_path}/axioms.lean")
+    assert ok and "[propext, Classical.choice, Quot.sound]" in output, output
 
 
 @pytest.mark.skipif(
