@@ -598,7 +598,9 @@ class _Reader:
                 ):
                     raise IdxUnsupported("an empty chain between boxes")
                 name = f"{self.shown(y)} - {self.shown(x)}"
-                item = Item(name, Copies("none", n, outer=over), (self.end(y, front), self.end(x, front)))
+                item = Item(
+                    name, Copies("none", n, outer=over), (self.end(y, front), self.end(x, front))
+                )
                 self.out.wires.append(item)
         if box.tree_parent is None:
             return

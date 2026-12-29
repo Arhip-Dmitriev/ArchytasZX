@@ -282,13 +282,15 @@ theorem goodL (n : ℕ) : L.Good n := by
     simp only at hq
     have hi : i < 3 := (List.getElem?_eq_some_iff.1 hq).1
     interval_cases i <;> obtain rfl := Option.some.inj hq <;> wordq hs <;>
-      refine ⟨⟨_, rfl, ?_, ?_⟩, ?_⟩ <;> first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega) | skip
+      refine ⟨⟨_, rfl, ?_, ?_⟩, ?_⟩ <;>
+      first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega)
   · rintro ⟨b, i⟩ hq s hs
     rw [List.mem_zipIdx_iff_getElem?] at hq
     simp only at hq
     have hi : i < 3 := (List.getElem?_eq_some_iff.1 hq).1
     interval_cases i <;> obtain rfl := Option.some.inj hq <;> wordq hs <;>
-      refine ⟨⟨_, rfl, ?_, ?_⟩, ?_⟩ <;> first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega) | skip
+      refine ⟨⟨_, rfl, ?_, ?_⟩, ?_⟩ <;>
+      first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega)
   · rintro ⟨w, i⟩ hq s hs
     rw [List.mem_zipIdx_iff_getElem?] at hq
     simp only at hq
@@ -308,7 +310,8 @@ theorem goodL (n : ℕ) : L.Good n := by
     simp only at hx hc hk
     interval_cases t <;> obtain rfl := Option.some.inj hx <;> wordq hc <;> cases o <;>
       simp [INode.side] at hk <;> simp only [locL, cond_true, cond_false] <;> (try split_ifs) <;>
-      simp only [IDiagram.At] <;> refine ⟨_, rfl, ?_, ?_⟩ <;>  first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega) | skip
+      simp only [IDiagram.At] <;> refine ⟨_, rfl, ?_, ?_⟩ <;>
+      first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega)
   · intro x hx c hc
     obtain ⟨t, hx⟩ := List.mem_iff_getElem?.1 hx
     have ht : t < 12 := (List.getElem?_eq_some_iff.1 hx).1
@@ -325,13 +328,15 @@ theorem goodR (n : ℕ) : R.Good n := by
     simp only at hq
     have hi : i < 3 := (List.getElem?_eq_some_iff.1 hq).1
     interval_cases i <;> obtain rfl := Option.some.inj hq <;> wordq hs <;>
-      refine ⟨⟨_, rfl, ?_, ?_⟩, ?_⟩ <;> first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega) | skip
+      refine ⟨⟨_, rfl, ?_, ?_⟩, ?_⟩ <;>
+      first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega)
   · rintro ⟨b, i⟩ hq s hs
     rw [List.mem_zipIdx_iff_getElem?] at hq
     simp only at hq
     have hi : i < 3 := (List.getElem?_eq_some_iff.1 hq).1
     interval_cases i <;> obtain rfl := Option.some.inj hq <;> wordq hs <;>
-      refine ⟨⟨_, rfl, ?_, ?_⟩, ?_⟩ <;> first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega) | skip
+      refine ⟨⟨_, rfl, ?_, ?_⟩, ?_⟩ <;>
+      first | rfl | (fitq; done) | (simp_all; done) | (simp_all; omega)
   · rintro ⟨w, i⟩ hq s hs
     rw [List.mem_zipIdx_iff_getElem?] at hq
     simp only at hq
