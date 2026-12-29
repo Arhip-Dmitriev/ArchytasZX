@@ -166,7 +166,7 @@ def export_general_refutation(
     try:
         read_back(text, name, (left, right), {lean: n for n, lean in a.params.items()}, True)
     except ReadBackError as exc:
-        raise NetUnsupported(f"the file read back is not the pair: {exc}") from exc
+        raise NetUnsupported(f"the file read back is not shown to be the pair: {exc}") from exc
     return text
 
 

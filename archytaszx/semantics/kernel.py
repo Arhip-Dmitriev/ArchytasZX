@@ -86,6 +86,7 @@ from archytaszx import trace as _trace
 from archytaszx.algebra import numfield
 from archytaszx.algebra.algebraic import NotAlgebraicError
 from archytaszx.algebra.branch import simplify
+from archytaszx.algebra.pathsum import PathSumError
 from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram import family_moves, family_parts
@@ -131,7 +132,7 @@ from archytaszx.semantics import (
     lean_tree,
     lean_values,
 )
-from archytaszx.semantics.boundary import mismatch
+from archytaszx.semantics.boundary import DOMAIN_ERRORS, mismatch
 from archytaszx.semantics.certificate import (
     Certificate,
     DerivationKind,
@@ -139,6 +140,7 @@ from archytaszx.semantics.certificate import (
     compare_structure,
 )
 from archytaszx.semantics.defined import Defined, defined_conditions, holds_where
+from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.induction import (
     CutRegion,
     _bare,
@@ -1387,7 +1389,6 @@ def contraction(
 def path_sum(a: Diagram, b: Diagram) -> Theorem:
     """``a = b`` when :func:`~archytaszx.semantics.pathsum_diagram.compare_path_sums` reduces
     their path sums to one form."""
-    from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics.pathsum_diagram import compare_path_sums
 
     try:
@@ -2309,11 +2310,12 @@ def _about_restricted(
     """Raises KernelError unless ``lhs`` and ``rhs`` are ``left`` and ``right`` with the clauses
     substituted, with ``channels`` or their doubles, or isomorphic to them."""
     from archytaszx.diagram.mixed import double
+    from archytaszx.semantics.decide import DecideError
     from archytaszx.semantics.restrict import subst_pair
 
     try:
         pair = subst_pair(left, right, restriction)
-    except _INDUCTION_ERRORS as exc:
+    except (DecideError, *_INDUCTION_ERRORS) as exc:  # type: ignore[misc]
         raise KernelError(f"restricting raised {type(exc).__name__}: {exc}") from exc
 
     def matches(targets: Sequence[Diagram]) -> bool:
@@ -2467,7 +2469,7 @@ class SizesProof:
 
 def _source_of(proof: object, describe: Callable[[Diagram], str] | None) -> str:
     """The Lean export of a proof; of a theorem with a discard, of its doubles."""
-    from archytaszx.diagram.mixed import double
+    from archytaszx.diagram.mixed import MixedError, double
 
     if isinstance(proof, Symbolic):
         return proof.source
@@ -2479,7 +2481,7 @@ def _source_of(proof: object, describe: Callable[[Diagram], str] | None) -> str:
     if not _states(theorem.lhs, theorem.rhs) and theorem.lhs.family is None:
         try:
             return symbolic(double(theorem.lhs), double(theorem.rhs), describe=describe).source
-        except KernelError:
+        except (KernelError, MixedError):
             return lean(theorem, describe=describe)
     return lean(theorem, describe=describe)
 
@@ -3860,6 +3862,16 @@ def lean(
     return lean_values.lighter(source, theorem.lhs, theorem.rhs, name, describe)
 
 
+_NO_ROUTE: tuple[type[Exception], ...] = (
+    lean_net.NetUnsupported,
+    ScalarUnsupported,
+    DenoteError,
+    PathSumError,
+    *DOMAIN_ERRORS,
+)
+"""What an export route raises on a pair outside its domain."""
+
+
 def _lean(
     theorem: Theorem | Refutation | Symbolic,
     name: str,
@@ -3880,7 +3892,7 @@ def _lean(
             if isinstance(theorem, Refutation):
                 return export_general_refutation(theorem.lhs, theorem.rhs, theorem.point, name)
             return export_general(theorem, name)
-        except (lean_net.NetUnsupported, ScalarUnsupported, *_MOVE_ERRORS) as exc:
+        except (*_NO_ROUTE, *_MOVE_ERRORS) as exc:  # type: ignore[misc]
             raise KernelError(f"no Lean export: {exc}") from exc
     if isinstance(theorem, Symbolic):
         if name == "main":
@@ -3889,7 +3901,7 @@ def _lean(
             return _renamed(theorem.source, name)
         try:
             return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
-        except (lean_net.NetUnsupported, ScalarUnsupported) as exc:
+        except _NO_ROUTE as exc:
             raise KernelError(f"no symbolic proof: {exc}") from exc
     if isinstance(theorem, Refutation):
         if theorem.source and name == "main":
@@ -3898,7 +3910,7 @@ def _lean(
             return lean_refute.export_refutation(
                 theorem.lhs, theorem.rhs, theorem.point, name, describe, pinned=theorem.pinned
             )
-        except (lean_net.NetUnsupported, ScalarUnsupported) as exc:
+        except _NO_ROUTE as exc:
             raise KernelError(f"no Lean refutation: {exc}") from exc
     if not isinstance(theorem, Theorem):
         raise KernelError(f"lean takes a Theorem, got {type(theorem).__name__}")
@@ -3912,25 +3924,25 @@ def _lean(
     for rule in sorted(wide.keys() & set(theorem.leaves())):
         try:
             return wide[rule](theorem.lhs, theorem.rhs, name)
-        except lean_net.NetUnsupported as exc:
+        except _NO_ROUTE as exc:
             raise KernelError(
                 f"no Lean export of a family of bounded width at a symbolic dimension: {exc}"
             ) from exc
     if "bounded_width" in theorem.leaves():
         try:
             return lean_bounded.export_bounded(theorem.lhs, theorem.rhs, name)
-        except lean_net.NetUnsupported as exc:
+        except _NO_ROUTE as exc:
             raise KernelError(f"no Lean export of a family of bounded width: {exc}") from exc
     if semantic and not guards:
         if _long_chain(theorem):
             try:
                 return lean_sym.export_forced(theorem.lhs, theorem.rhs, name)
-            except (lean_net.NetUnsupported, ScalarUnsupported, ValueError):
+            except (*_NO_ROUTE, ValueError):  # type: ignore[misc]
                 pass
         source: str | None = None
         try:
             source = lean_net.export(theorem, name, describe)
-        except (lean_net.NetUnsupported, ScalarUnsupported):
+        except _NO_ROUTE:
             pass
         if source is not None and (
             "\naxiom unproved_" not in source or "CuccInst.inst_lin" in source
@@ -3941,18 +3953,18 @@ def _lean(
             return cucc
         try:
             return export_fraction(theorem.lhs, theorem.rhs, name, describe)
-        except (lean_net.NetUnsupported, ScalarUnsupported):
+        except _NO_ROUTE:
             pass
         late = False
         try:
             return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe, brief=True)
         except lean_sym.Expansion:
             late = True
-        except (lean_net.NetUnsupported, ScalarUnsupported):
+        except _NO_ROUTE:
             pass
         try:
             return lean_sym.export_joined(theorem, name, describe)
-        except (lean_net.NetUnsupported, ScalarUnsupported):
+        except _NO_ROUTE:
             pass
         path = _path_sum_export(theorem, name) if source is None else None
         if path is not None:
@@ -3960,7 +3972,7 @@ def _lean(
         if late:
             try:
                 return lean_sym.export_symbolic(theorem.lhs, theorem.rhs, name, describe)
-            except (lean_net.NetUnsupported, ScalarUnsupported):
+            except _NO_ROUTE:
                 pass
         boxed = free_mult_symbols(theorem.lhs) & free_mult_symbols(theorem.rhs)
         counts = tuple(v for v in theorem.variables if v in boxed)
@@ -3985,18 +3997,17 @@ def _lean(
         if source is not None:
             return source
         if theorem.variables and not theorem.assumptions:
-            from archytaszx.algebra.pathsum import PathSumUnsupported
             from archytaszx.semantics.lean_meet import export_meeting
 
             try:
                 return export_meeting(theorem.lhs, theorem.rhs, name)
-            except (PathSumUnsupported, lean_net.NetUnsupported, ScalarUnsupported):
+            except _NO_ROUTE:
                 pass
             from archytaszx.semantics.lean_hub import export_hub
 
             try:
                 return export_hub(theorem.lhs, theorem.rhs, name)
-            except lean_net.NetUnsupported:
+            except _NO_ROUTE:
                 pass
     out = _Lean(describe or _summary, semantic)
     out.guards = dict(guards or {})
@@ -4249,7 +4260,6 @@ def _long_chain(theorem: Theorem) -> bool:
 def _cucc_net(x: Diagram, y: Diagram, name: str = "main") -> str | None:
     """The export of ``x = y`` over the diagrams when it is a cuccaro adder instance
     (:func:`~archytaszx.semantics.lean_pathsum.export_cuccaro`), else None."""
-    from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics.lean_pathsum import export_cuccaro
 
     try:
@@ -4307,7 +4317,6 @@ def _semantic_pair(
     ``diagrams`` ending in ``main_diagrams`` over the diagrams; with ``paths`` the path-sum
     proofs only; None when none applies or the normaliser's proof holds more than ``factors``
     factors."""
-    from archytaszx.algebra.pathsum import PathSumError
     from archytaszx.semantics.lean_pathsum import export_net, export_qudit_net
 
     first = None if diagrams else _cucc_net(x, y)

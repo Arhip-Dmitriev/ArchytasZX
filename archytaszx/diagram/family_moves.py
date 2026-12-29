@@ -792,6 +792,8 @@ class _Remover:
 
         homes: dict[int, int] = {}
         leg_boxes = set(self.legs.values())
+        if shared := sorted(leg_boxes & {h for h in f.homes if h is not None}):
+            raise MoveError(f"box {f.boxes[shared[0]].name!r} holds nodes and repeats legs")
         inner: dict[int, tuple[Cond, Cond]] = {}
         for i, box in enumerate(f.boxes):
             if i in leg_boxes:

@@ -460,3 +460,190 @@ def test_a_value_route_outside_its_domain_is_no_error(
 ) -> None:
     said_ = answered(left, right, clause, tmp_path)[0]
     assert said_.startswith(f"decide: {head}"), said_
+
+
+EXPORTS = [
+    (
+        (
+            "dim d; count n; v = Z(0 -> 1, d) phase{1: val(w)/4}; repeat w in 2^n as V: v; "
+            "outputs v.out0[w]"
+        ),
+        (
+            "dim d; count n; v = Z(0 -> 1, d) phase{1: val(w)/4}; repeat w in 2^n as V: v; "
+            "outputs v.out0[w]"
+        ),
+        "",
+        "equal",
+    ),
+    (
+        (
+            "dim d; count n; v0 = X(0 -> 3, 2*d); v1 = Zp(2 -> 0, 2*d) phase{x, y: "
+            "x*y/(j+1)}; wire v0.out1 -- v1.in0, v0.out2 -- v1.in1; repeat n+m as V index j: "
+            "v0; pairs P of V index m: v1; left P: v0.out1; right P: v0.out2"
+        ),
+        (
+            "dim d; count n; v0 = X(0 -> 3, 2*d); v1 = Zp(2 -> 0, 2*d) phase{x, y: "
+            "x*y/(j+1)}; wire v0.out1 -- v1.in0, v0.out2 -- v1.in1; repeat n+m as V index j: "
+            "v0; pairs P of V index m: v1; left P: v0.out1; right P: v0.out2"
+        ),
+        "",
+        "equal",
+    ),
+    (
+        "dim d; v0 = Ti(literal 4); repeat d as V index j: v0; inputs v0.in0; outputs v0.out0",
+        "dim d; qv0 = Ti(literal 4); repeat d as V index j: qv0; inputs qv0.in0; outputs qv0.out0",
+        "",
+        "equal",
+    ),
+    (
+        (
+            "dim d; count n; s = Z(1 -> 1, d) phase{1: a*j}; g = Z(1 -> 1, m); repeat n as B "
+            "index j: s; pairs P of B index m: g; inputs s.in0, g.in0; outputs s.out0, g.out0"
+        ),
+        (
+            "dim d; count n; s = Z(1 -> 1, d) phase{1: a*j}; g = Z(1 -> 1, m); repeat n as B "
+            "index j: s; pairs P of B index m: g; inputs s.in0, g.in0; outputs s.out0, g.out0"
+        ),
+        "",
+        "equal",
+    ),
+    (
+        (
+            "dim d; count n; v0 = X(2 -> 1, 2*d); v1 = X(1 -> 2, 2*d) phase{k: k/d}; v2 = "
+            "Z(1 -> 1, 2*d); wire v0.out0 -- v1.in0; wire v1.out0 -- v2.in0; repeat n+1 as "
+            "V: v0, v1, v2; chain V: v0.in0 -> v2.out0; inputs v0.in0, v0.in1; outputs "
+            "v1.out1, v2.out0; scalar 0^n"
+        ),
+        (
+            "dim d; count n; qv0 = X(2 -> 1, 2*d); qv2 = Z(1 -> 1, 2*d); qv1 = X(1 -> 2, "
+            "2*d) phase{k: k/d}; wire qv0.out0 -- qv1.in0; wire qv1.out0 -- qv2.in0; repeat "
+            "n+1 as V: qv0, qv1, qv2; chain V: qv0.in0 -> qv2.out0; inputs qv0.in0, qv0.in1; "
+            "outputs qv1.out1, qv2.out0; scalar 0^n"
+        ),
+        "",
+        "equal",
+    ),
+    (
+        (
+            "dim d; count n; v = X(0 -> 1, d); repeat w in d^n as V: v; outputs v.out0[w]; "
+            "copy scalar V: 1/sqrt(d*n)"
+        ),
+        (
+            "dim d; count n; v = X(0 -> 1, d); repeat w in d^n as V: v; outputs v.out0[w]; "
+            "copy scalar V: 1/sqrt(d*n)"
+        ),
+        "",
+        "equal",
+    ),
+    (
+        (
+            "dim d; count n = 3; v0 = G(1 -> 0, 2); v1 = G(0 -> 1, 2); v2 = X(2 -> 1, 2); "
+            "wire v1.out0 -- v0.in0; wire v2.out0 -- v2.in1; repeat n+1 as V index j: v0, "
+            "v1; inputs v2.in0; copy scalar V: d; scalar 0"
+        ),
+        (
+            "dim d; count n = 3; v0 = G(1 -> 0, 2); v1 = G(0 -> 1, 2); v2 = X(2 -> 1, 2); "
+            "wire v1.out0 -- v0.in0; wire v2.out0 -- v2.in1; repeat n+1 as V index j: v0, "
+            "v1; inputs v2.in0; copy scalar V: d; scalar 0"
+        ),
+        "",
+        "equal",
+    ),
+    (
+        (
+            "dim d; count n; count m; v0 = Z(0 -> 1, d) phase{k: k/(n-1)} weight{k: k^j}; v1 "
+            "= Z(0 -> 0, d) phase{k: k^2*n/(2*d)}; v2 = S(d, d); v3 = Zp(2 -> 0, d) phase{x, "
+            "y: x*y/2^n}; wire v2.out1 -- v3.in1; repeat m as V index j: v0, v1, v2; inputs "
+            "v2.in0, v3.in0; outputs v0.out0, v2.out0; scalar 1/(d-2)"
+        ),
+        (
+            "dim d; count n; count m; qv0 = Z(0 -> 1, d) phase{k: k/(n-1)} weight{k: k^j}; "
+            "qv3 = Zp(2 -> 0, d) phase{x, y: x*y/2^n}; qv1 = Z(0 -> 0, d) phase{k: "
+            "k^2*n/(2*d)}; qv2 = S(d, d); wire qv2.out1 -- qv3.in1; repeat m as V index j: "
+            "qv0, qv1, qv2; inputs qv2.in0, qv3.in0; outputs qv0.out0, qv2.out0; scalar "
+            "1/(d-2)"
+        ),
+        " for d = 1",
+        "equal for d = 1",
+    ),
+    (
+        (
+            "dim d; count n; s = Z(1 -> 1, d); g = Z(1 -> 1, m); repeat n as B index j: s; "
+            "pairs P of B index m: g; inputs s.in0, g.in0; outputs s.out0, g.out0"
+        ),
+        (
+            "dim d; count n; s = Z(1 -> 1, d); g = Z(1 -> 1, m); repeat n as B index j: s; "
+            "pairs P of B index m: g; inputs s.in0, g.in0; outputs s.out0, g.out0"
+        ),
+        " for n >= 1",
+        "equal",
+    ),
+    (
+        (
+            "count n, b >= 1; v = Z(1 -> 1, 2); repeat l<n, w in b^l as V: v; repeat x<b in "
+            "V: v.out0; link v.out0[l,w,x] -> v.in0[l+1, w++x] when l+1<n; inputs v.in0[l,w] "
+            "when l=0; outputs v.out0[l,w,x] when l+1=n; scalar sqrt(d)"
+        ),
+        (
+            "count n, b >= 1; v = Z(1 -> 1, 2) phase{}; repeat l<n, w in b^l as V: v; repeat "
+            "x<b in V: v.out0; link v.out0[l,w,x] -> v.in0[l+1, w++x] when l+1<n; inputs "
+            "v.in0[l,w] when l=0; outputs v.out0[l,w,x] when l+1=n; scalar sqrt(d)"
+        ),
+        "",
+        "equal",
+    ),
+    (
+        (
+            "count n, b >= 1; v = Z(1 -> 1, d); repeat l<n, w in b^l as V: v; repeat x<b in "
+            "V: v.out0; link v.out0[l,w,x] -> v.in0[l+1, w++x] when l+1<n; inputs v.in0[l,w] "
+            "when l=0; outputs v.out0[l,w,x] when l+1=n"
+        ),
+        (
+            "count n, b >= 1; v = Z(1 -> 1, d); repeat l<n, w in b^l as V: v; repeat x<b in "
+            "V: v.out0; link v.out0[l,w,x] -> v.in0[l+1, w++x] when l+1<n; inputs v.in0[l,w] "
+            "when l=0; outputs v.out0[l,w,x] when l+1=n; copy scalar V: d^(j/2)"
+        ),
+        "",
+        "unequal",
+    ),
+    (
+        (
+            "count m; h = Z(0 -> 1, literal 2); t = Z(1 -> 0, literal 2); v = Z(1 -> 1, "
+            "literal 2) phase{k: k*j/d}; repeat j<m as V: v; link v.out0[j] -> v.in0[j+1] "
+            "when j+1<m; link h.out0 -> v.in0[0] when m>=1; link v.out0[m-1] -> t.in0 when "
+            "m>=1; link h.out0 -> t.in0 when m=0; scalar sqrt(2)^n"
+        ),
+        (
+            "count m; h = Z(0 -> 1, literal 2); t = Z(1 -> 0, literal 2); v = Z(1 -> 1, "
+            "literal 2) phase{k: k*j/d}; repeat j<m as V: v; link v.out0[j] -> v.in0[j+1] "
+            "when j+1<m; link h.out0 -> v.in0[0] when m>=1; link v.out0[m-1] -> t.in0 when "
+            "m>=1; link h.out0 -> t.in0 when m=0; scalar 1/sqrt(n)"
+        ),
+        "",
+        "unequal",
+    ),
+    (
+        (
+            "count n, b >= 1; v = Z(1 -> 1, literal 3); repeat l<n, w in b^l as V: v; repeat "
+            "x<b in V: v.out0; link v.out0[l,w,x] -> v.in0[l+1, w++x] when l+1<n; inputs "
+            "v.in0[l,w] when l=0; outputs v.out0[l,w,x] when l+1=n; scalar sqrt(d-2)"
+        ),
+        (
+            "dim d = 3; count n, l; a = Z(0 -> 3, d); f = F(d); wire a.out1 -- f.in0, a.out2 "
+            "-- f.out0; outputs a.out0; repeat l as L: a, f; repeat n + 1 as B index j in L: "
+            "a; pairs Q of B index m in L: f; copy scalar B: 3^j; copy scalar Q: 2^(j + m); "
+            "left Q: a.out1; right Q: a.out2; scalar a"
+        ),
+        "",
+        "unequal",
+    ),
+]
+"""Pairs an export route cannot take: left, right, clause and the start of the answer."""
+
+
+@pytest.mark.parametrize(("left", "right", "clause", "head"), EXPORTS)
+def test_an_export_route_outside_its_domain_is_a_refusal(
+    left: str, right: str, clause: str, head: str, tmp_path: Path
+) -> None:
+    said_ = answered(left, right, clause, tmp_path)[0]
+    assert said_.startswith(f"decide: {head}"), said_

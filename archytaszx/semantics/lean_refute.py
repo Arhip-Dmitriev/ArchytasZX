@@ -743,13 +743,12 @@ def _instantiated_refutation(
     """The refutation of the two families instantiated at a point's multiplicities, ``index``
     the first boundary assignment tried at ``point``; instantiations whose :func:`_lean_cost`
     is above :data:`RESIDUE_BUDGET` go last, by cost."""
-    from archytaszx.algebra.scalar import ScalarGrammarError
     from archytaszx.diagram.bangbox import (
-        BangBoxDomainError,
         expand_concrete_boxes,
         free_mult_symbols,
         instantiate_symbol,
     )
+    from archytaszx.semantics.boundary import DOMAIN_ERRORS
     from archytaszx.semantics.decide import sample_grid
 
     mults = sorted(free_mult_symbols(left) | free_mult_symbols(right))
@@ -775,7 +774,7 @@ def _instantiated_refutation(
                 d = expand_concrete_boxes(d)
                 _close_scalar(d)
                 pair.append(d)
-        except (BangBoxDomainError, ScalarGrammarError):
+        except DOMAIN_ERRORS:
             continue
         if pair[0].bang_boxes or pair[1].bang_boxes:
             continue
@@ -809,13 +808,12 @@ def _box_symbols(diagram: Diagram) -> set[str]:
 def _expanded(diagram: Diagram, point: Mapping[str, object], mults: set[str]) -> Diagram:
     """``diagram`` with the multiplicity symbols ``mults`` at ``point`` and its concrete boxes
     expanded."""
-    from archytaszx.algebra.scalar import ScalarGrammarError
     from archytaszx.diagram.bangbox import (
-        BangBoxDomainError,
         expand_concrete_boxes,
         free_mult_symbols,
         instantiate_symbol,
     )
+    from archytaszx.semantics.boundary import DOMAIN_ERRORS
 
     try:
         if diagram.bang_boxes:
@@ -825,7 +823,7 @@ def _expanded(diagram: Diagram, point: Mapping[str, object], mults: set[str]) ->
         if rest := {m: int(point_value(point[m])) for m in mults & _carried_names(diagram)}:
             diagram = diagram.substitute(rest)
         return diagram
-    except (BangBoxDomainError, KeyError, ScalarGrammarError) as exc:
+    except (KeyError, *DOMAIN_ERRORS) as exc:  # type: ignore[misc]
         raise NetUnsupported(f"the family has no member at the point: {exc}") from exc
 
 

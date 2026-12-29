@@ -1047,7 +1047,7 @@ def export_general(t: Theorem, name: str = "main") -> str:
         try:
             read_back(text, title, (one.lhs, one.rhs), named)
         except ReadBackError as exc:
-            raise NetUnsupported(f"the file read back is not the pair: {exc}") from exc
+            raise NetUnsupported(f"the file read back is not shown to be the pair: {exc}") from exc
     return text
 
 

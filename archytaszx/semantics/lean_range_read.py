@@ -28,7 +28,7 @@ from typing import Any
 import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.phase import INDEX, PhaseVector
-from archytaszx.diagram.general import Box, Family
+from archytaszx.diagram.general import Box, DigitSum, Family, reading_text
 from archytaszx.diagram.generators import (
     DIM_BINDER,
     DIM_SPLITTER,
@@ -402,6 +402,11 @@ class _Reader:
         ]
         if diagram.divisors:
             raise ReadBackError("a scalar that the Lean file does not state")
+        phases = [n.phase for _, n in f.nodes if n.phase is not None]
+        read = frozenset[str]().union(*(p.free_symbols for p in phases))
+        for name, reading in f.readings:
+            if name in read and isinstance(reading, DigitSum):
+                raise ReadBackError(f"{reading_text(reading)} in a phase is not compared")
         self.scalar = diagram.scalar.to_sympy()
 
     def fail(self, what: str) -> None:

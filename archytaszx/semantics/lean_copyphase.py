@@ -102,7 +102,9 @@ def gadget(d: Diagram) -> Gadget:
     if any(p.dim != dim for p in legs) or phase.dim != dim or not isinstance(dsym, sp.Symbol):
         raise NetUnsupported("the index phase's legs are not of one dimension symbol")
     sign = 1 if kind == "Z" else -1
-    jsym = next(s for s in phase.rule.to_sympy_turns().free_symbols if str(s) == j)
+    jsym = next((s for s in phase.rule.to_sympy_turns().free_symbols if str(s) == j), None)
+    if jsym is None:
+        raise NetUnsupported("the index phase does not read the index")
     if simplify(phase.rule.to_sympy_turns() - sign * jsym * INDEX / dsym) != 0:
         raise NetUnsupported("the index phase is not s j k / d")
     g = d.copy()

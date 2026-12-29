@@ -267,7 +267,10 @@ class _NumRefuter(_Refuter):
         if isinstance(e, Rt):
             return mpmath.mpc(mpmath.sqrt(int(e.args[0])))
         if isinstance(e, Inv):
-            return 1 / self.num(e.args[0])
+            below = self.num(e.args[0])
+            if below == 0:
+                raise NetUnsupported(f"{e.args[0]} is 0 at the point, so its inverse is undefined")
+            return 1 / below
         if isinstance(e, Om):
             return mpmath.exp(2j * mpmath.pi / int(e.args[0]))
         if isinstance(e, NC):
@@ -528,7 +531,9 @@ class _NumRefuter(_Refuter):
                 f"by simpa using near_rat ({int(e.p)}) ({int(e.q)})",
             )
             return t, name, m, Fraction(0), Fraction(0)
-        if isinstance(e, Rt) or (e.is_Pow and e.args[1] == sp.Rational(1, 2)):
+        if (isinstance(e, Rt) or (e.is_Pow and e.args[1] == sp.Rational(1, 2))) and e.args[
+            0
+        ].is_Integer:
             p = int(e.args[0])
             n, m, d = self.rball(sp.sqrt(p))
             t = f"(rt {p})" if isinstance(e, Rt) else f"((Real.sqrt (({p} : ℕ) : ℝ) : ℝ) : ℂ)"
@@ -539,7 +544,7 @@ class _NumRefuter(_Refuter):
                 Fraction(0),
                 d,
             )
-        if isinstance(e, Inv) and isinstance(e.args[0], Rt):
+        if isinstance(e, Inv) and isinstance(e.args[0], Rt) and e.args[0].args[0].is_Integer:
             p = int(e.args[0].args[0])
             n, m, d = self.rball(sp.Pow(sp.Integer(p), sp.Rational(-1, 2), evaluate=False))
             t = f"(rt {p})⁻¹"

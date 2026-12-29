@@ -635,6 +635,8 @@ def reference(side: Diagram, text: str, symbol: str, d: str) -> Diagram | None:
     names = box_indices(side)
     if names is None or len({d, symbol, *names, "k", "x", "y"}) < 7:
         return None
+    if d.isdigit() and "d" in (symbol, *names):
+        return None
     own = {"n": symbol, "d": "d" if d.isdigit() else d, "j": names[0], "m": names[1]}
     size = side.parameters.get(d)
     body = re.sub(r"\b[ndjm]\b", lambda m: own[m[0]], text)

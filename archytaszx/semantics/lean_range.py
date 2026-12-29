@@ -134,6 +134,8 @@ def _is_nat(term: Lin) -> bool:
 
 def _atom(atom: Atom, names: Names, ints: bool) -> str:
     if isinstance(atom, str):
+        if atom not in names:
+            raise NetUnsupported(f"{atom} is no parameter of a part of the family")
         return f"({names[atom]} : ℤ)" if ints else names[atom]
     if isinstance(atom, Quot):
         inner = _sum(atom.of, names, ints)
