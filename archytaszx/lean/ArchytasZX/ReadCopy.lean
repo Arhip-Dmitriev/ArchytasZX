@@ -35,7 +35,7 @@ def indexOf : List Tok → Option ℕ
   | _ => none
 
 /-- A line without the index that it names. -/
-def bare (l : List Tok) : List Tok :=
+def unindexed (l : List Tok) : List Tok :=
   if (indexOf l).isSome then (upto l).dropLast.dropLast ++ l.drop (upto l).length else l
 
 /-- The nodes that a line declares or repeats, each with the names in its brackets. -/
@@ -68,7 +68,7 @@ def ReadBy (vs : List (String × ℕ)) (t : String) (S : ℕ → Src) (R : List 
   let ls := lines (lex t.toList 0 0 0)
   (gaps t.toList 0).isSome = true ∧ inScope ls = true ∧ R = readers ls ∧ ∃ (js : List String) (t' : String),
     js.map (fun j => code j.toList) = (ls.filterMap indexOf).dedup ∧
-    lines (lex t'.toList 0 0 0) = ls.map bare ∧ ∀ c, readAt (vs ++ js.map (·, c)) t' = some (S c)
+    lines (lex t'.toList 0 0 0) = ls.map unindexed ∧ ∀ c, readAt (vs ++ js.map (·, c)) t' = some (S c)
 
 /-! ## Meaning -/
 
@@ -85,10 +85,14 @@ def reader (R : List ℕ) (n : DNode) : Bool :=
 def byCopy (R : List ℕ) (ns : List DNode) : List (ℕ × Ix) :=
   (ns.filter (reader R)).map fun n => (n.id, fun _ c => 4 * Nat.pair (n.ph / 4) c + 3)
 
-/-- The diagram without boxes, for boxes of one count and no ring. -/
+/-- Every node named in `R` is a Z or an X spider. -/
+def spiders (R : List ℕ) (ns : List DNode) : Bool := R.all fun g => ns.any (reader [g])
+
+/-- The diagram without boxes, for boxes of one count, no ring, and an index read by spiders only. -/
 def flatBy (S : ℕ → Src) (R : List ℕ) : Option Diagram :=
   match (S 0).boxes with
-  | b :: bs => if (bs.all fun c => Nat.beq c.mult b.mult) = true ∧ (S 0).loops = [] then
+  | b :: bs => if (bs.all fun c => Nat.beq c.mult b.mult) = true ∧ (S 0).loops = [] ∧
+      spiders R (S 0).nodes = true then
       let F := (S 0).srt.famOf ((S 0).links.map (·.2))
       some ((({ F.1 with ph := byCopy R (S 0).nodes } : FamDiagram).famExpand b.mult).thinAll F.2)
       else none
@@ -131,8 +135,8 @@ theorem sameBy_of {vs : List (String × ℕ)} {L R : String} {o : ℕ} {E : Env}
     rw [← h.1, ← hl]; exact hD
   rw [a9, b9, a10 σ hD, b10 σ hD', h1, h2, mul_assoc, mul_assoc, h.2 σ hD]
 
-theorem bare_id {l : List Tok} (h : indexOf l = none) : bare l = l := by
-  unfold bare; rw [h]; rfl
+theorem unindexed_id {l : List Tok} (h : indexOf l = none) : unindexed l = l := by
+  unfold unindexed; rw [h]; rfl
 
 /-- A text that names no index. -/
 theorem sideBy_plain {vs : List (String × ℕ)} {o : ℕ} {t : String} {l : List Char} {E : Env} {s : ℂ}
@@ -148,7 +152,7 @@ theorem sideBy_plain {vs : List (String × ℕ)} {o : ℕ} {t : String} {l : Lis
     · rw [e, h1]; rfl
     · rw [e]
       exact ((List.map_congr_left (g := id) fun a ha =>
-        bare_id (List.filterMap_eq_nil_iff.1 h1 a ha)).trans (List.map_id _)).symm
+        unindexed_id (List.filterMap_eq_nil_iff.1 h1 a ha)).trans (List.map_id _)).symm
     · simpa using a1
   · unfold MeansBy
     rw [if_pos rfl]
@@ -335,7 +339,8 @@ def chkBy (K : List PhI) (dl : List ℕ) (cl : List (List ℕ)) (X D : Diagram) 
     decide (R ≠ []) && decide (∀ m ∈ X.nodes, m.ph % 4 = 0 ∧ m.kind ≠ .B ∧ m.kind ≠ .S) &&
     decide (∀ m ∈ D.nodes, m.ph < B ∧ m.dim = 0) &&
     decide (∀ m ∈ F.base.nodes, m.dim = 0 ∧ m.kind ∈ ([.Z, .X, .F, .T, .Ti, .W] : List Kind)) &&
-    decide (0 < A) && decide (∀ q ∈ X.nodes.zip D.nodes, reader R q.1 = true → A ≤ q.2.ph)
+    decide (0 < A) && decide (∀ q ∈ X.nodes.zip D.nodes, reader R q.1 = true → A ≤ q.2.ph) &&
+    spiders R X.nodes
 
 /-- The phase rows of the diagram `D` for the spiders of `X` named in `R`, at each copy. -/
 def rowsBy (R : List ℕ) (r : ℕ) (X D : List DNode) : List (ℕ × Ix) :=
@@ -368,6 +373,13 @@ theorem reader_sub (R : List ℕ) (f : ℕ → ℕ) {m : DNode} (h : m.kind ≠ 
   unfold reader
   rw [this]
   rfl
+
+theorem spiders_sub {R : List ℕ} (f : ℕ → ℕ) {ms : List DNode} (h : ∀ m ∈ ms, m.kind ≠ .B ∧ m.kind ≠ .S)
+    (hs : spiders R ms = true) : spiders R (ms.map (subN f)) = true := by
+  simp only [spiders, List.all_eq_true, List.any_eq_true] at hs ⊢
+  intro g hg
+  obtain ⟨m, hm, hr⟩ := hs g hg
+  exact ⟨_, List.mem_map_of_mem hm, by rw [(reader_sub [g] f (h m hm)).1]; exact hr⟩
 
 theorem rows_like {S : ℕ → Src} {e : ℕ → Env} {f : ℕ → ℕ} {R : List ℕ} {A r n : ℕ}
     (hd : ∀ c, (e c).dimv = (e 0).dimv) (hA : ∀ j, ∀ i < A, (e j).phase i = (e 0).phase i) :
@@ -424,7 +436,7 @@ theorem readBy_of {vs : List (String × ℕ)} {js : List String} {cs : ℕ → L
     (hg : (gaps l 0).isSome = true) (hs : inScope (lines (lex l 0 0 0)) = true)
     (hR : R = readers (lines (lex l 0 0 0)))
     (hj : js.map (fun j => code j.toList) = ((lines (lex l 0 0 0)).filterMap indexOf).dedup)
-    (hb : lines (lex l' 0 0 0) = (lines (lex l 0 0 0)).map bare) : ReadBy vs t S R := by
+    (hb : lines (lex l' 0 0 0) = (lines (lex l 0 0 0)).map unindexed) : ReadBy vs t S R := by
   have e : t.toList = l := by rw [ht, String.toList_ofList]
   unfold ReadBy
   simp only [e]
@@ -447,8 +459,8 @@ theorem sideBy_ok {vs : List (String × ℕ)} {t : String} {S : ℕ → Src} {X�
     SideBy vs (outN (fun _ => k) cl) t (joinEnv A r e) (totL sc ec) ((F.famExpand k).thinAll xs) := by
   simp only [chkBy, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.contains_iff_mem,
     List.isEmpty_iff] at hc
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, p1⟩, p3⟩,
-    p4⟩, f1⟩, f2⟩, f3⟩, f4⟩, f5⟩, f6⟩, g1⟩, g2⟩, g3⟩, g4⟩, g5⟩, g6⟩ := hc
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, p1⟩, p3⟩,
+    p4⟩, f1⟩, f2⟩, f3⟩, f4⟩, f5⟩, f6⟩, g1⟩, g2⟩, g3⟩, g4⟩, g5⟩, g6⟩, g7⟩ := hc
   have hN : ∀ c, (S c).nodes = X₀.nodes.map (subN (e 0).dimv) := fun c => congrArg Diagram.nodes (hX c)
   have hn : ∀ c, List.Forall₂ (NodeR id (S c).env (e c)) (X₀.nodes.map (subN (e 0).dimv)) D.nodes :=
     fun c => by
@@ -507,7 +519,7 @@ theorem sideBy_ok {vs : List (String × ℕ)} {t : String} {S : ℕ → Src} {X�
         List.all_eq_true.2 fun a ha => by
           obtain ⟨a', -, rfl⟩ := List.mem_map.1 ha
           exact Nat.beq_refl _
-      rw [if_pos ⟨hm, hlo⟩]
+      rw [if_pos ⟨hm, hlo, by rw [hN 0]; exact spiders_sub _ (fun a ha => (g2 a ha).2) g7⟩]
       rfl
   have hG := (FamDiagram.fam_thin f4 f5 f6 (joinEnv A r e) h0' k).good
   refine ⟨S, R, envBy S, _, hS, once_ok ho.once, ho.good, ho.mixed, ?_, placed_of (M.good hG), ?_,

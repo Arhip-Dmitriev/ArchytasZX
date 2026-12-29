@@ -45,6 +45,10 @@ ONCE = (
     "wire a.out0 -- h.in0, h.out0 -- g.in0, g.out0 -- x.in0\n"
     "chain V: x.out0 -> h.in0\noutputs x.out1, x.out0"
 )
+WEIGHTED = (
+    "count n\nrepeat n as A index j: u = Z(1 -> 1, literal 2) weight{1: j + 2}\n"
+    "chain A: u.out0 -> u.in0\ninputs u.in0\noutputs u.out0"
+)
 PAIRS = {"step": (STEPS, STEP), "legs": (TWICE, ONCE)}
 
 
@@ -64,6 +68,15 @@ def test_the_texts_with_a_copy_index_are_stated(name: str) -> None:
     source = _export(name)
     assert 'theorem main_text (u_n : ℕ) : SameBy [("n", u_n)] T0 T1' in source
     assert "index j" in source[source.index("def T0 : String") :].split("\n", 1)[0]
+
+
+def test_a_weight_that_reads_the_index_is_not_stated() -> None:
+    session = Session()
+    session.names["l"] = session.names["r"] = parse_dsl(WEIGHTED)
+    assert run(session, "load @l").ok
+    assert run(session, "decide against @r").ok
+    texts = [b.text for b in run(session, "certificate lean").blocks if isinstance(b, Text)]
+    assert not any("theorem main_text" in t for t in texts)
 
 
 def _mathlib() -> bool:
@@ -99,5 +112,6 @@ def test_lean_refuses_an_altered_text(name: str, old: str, new: str, tmp_path: o
         at = source.index(f"def {side} : String")
         end = source.index("\n", at)
         source = source[:at] + source[at:end].replace(old, new, 1) + source[end:]
-    ok, _output = L.check(source, f"{tmp_path}/t.lean")
+    ok, output = L.check(source, f"{tmp_path}/t.lean")
     assert not ok
+    assert "t.lean:" in output and "build failed" not in output

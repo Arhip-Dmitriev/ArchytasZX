@@ -130,5 +130,6 @@ def test_lean_refuses_an_altered_linked_text(
     end = source.index("\n", at)
     assert old in source[at:end]
     text = source[:at] + source[at:end].replace(old, new, 1) + source[end:]
-    ok, _output = L.check(text, f"{tmp_path}/t.lean")
+    ok, output = L.check(text, f"{tmp_path}/t.lean")
     assert not ok
+    assert "t.lean:" in output and "build failed" not in output
