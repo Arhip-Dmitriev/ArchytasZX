@@ -228,6 +228,7 @@ import ArchytasZX.ReadTrace
 import ArchytasZX.ReadConj
 import ArchytasZX.ReadBend
 import ArchytasZX.ReadDiscard
+import ArchytasZX.ReadFitDim
 import ArchytasZX.ReadTest
 import ArchytasZX.ReadChainEnd
 import ArchytasZX.RadixChain

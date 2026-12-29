@@ -33,7 +33,15 @@ TURNED = (
     "v = X(1 -> 1, literal 2) phase{1: 1/8}\nwire u.out0 -- v.in0\n"
     "chain A: u.in0 -> v.out0\ninputs u.in0\noutputs v.out0"
 )
+LINE = (
+    "dim d\ncount n\nh = Z(0 -> 1, d)\n"
+    "repeat n as V: v = Z(1 -> 2, d), f = F(d), w = Z(1 -> 1, d)\n"
+    "wire h.out0 -- v.in0, v.out1 -- f.in0, f.out0 -- w.in0\nchain V: w.out0 -> v.in0\n"
+    "outputs v.out0, w.out0"
+)
+TWISTED = LINE.replace("v.out1 -- f", "v.out0 -- f").replace("puts v.out0", "puts v.out1")
 PAIRS = {
+    "open dimension": (LINE, TWISTED),
     "link both ways": (TURNED, TURNED.replace("u.in0 -> v.out0", "v.out0 -> u.in0")),
     **{f"meet {k}": v for k, v in MEET.items()},
     **{f"period {k}": v for k, v in PERIODIC.items()},
@@ -45,6 +53,7 @@ _LEFT, _RIGHT = (
 PAIRS["strip mirrored, wires reversed"] = (_LEFT, _RIGHT)
 
 STATED = [
+    "open dimension",
     "meet fixed",
     "meet scalar",
     "meet one_chain",
@@ -74,7 +83,10 @@ def _export(name: str) -> tuple[str, str]:
 @pytest.mark.parametrize("name", STATED)
 def test_the_texts_of_linked_boxes_are_stated(name: str) -> None:
     source, _lines = _export(name)
-    assert 'theorem main_text (u_n : ℕ) : SameAt [("n", u_n)] T0 T1' in source
+    said = 'theorem main_text (u_n : ℕ) : SameAt [("n", u_n)] T0 T1'
+    if name == "open dimension":
+        said = '(u_d u_n : ℕ) (h_d : 1 ≤ u_d) : SameAt [("d", u_d), ("n", u_n)] T0 T1'
+    assert said in " ".join(source.split())
     assert ("sideSL_ok" in source) == ("ring" in name)
     assert "were not read by Lean" not in source
 

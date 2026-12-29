@@ -160,6 +160,8 @@ def side(
     up = f"({src}.up {both})"
     dia = f"{up}.dia" if traced is None else f"{src}.opened"
     k, dl = f"{t}_pairs", f"{t}_dims"
+    ways = f"{src}.outs.all (·.out) && {src}.ins.all (!·.out)"
+    far = f"{src}.links.map (fun l => {src}.dia.portDim l.2.{{}})"
     out = [
         linked.defined if linked is not None else "",
         traced.defined if traced is not None else "",
@@ -204,9 +206,17 @@ def side(
             f"{src}.wires.map (fun w => {src}.dia.portDim w.1) = "
             f"{src}.wires.map fun w => {src}.dia.portDim w.2",
         ),
-        fact(
-            "ends",
-            f"({src}.outs.all (·.out) && {src}.ins.all (!·.out) && {src}.fit) = true",
+        *(
+            [
+                fact("bound", f"({ways} && {src}.fitBy fun _ _ => true) = true"),
+                fact("even", f"{far.format('1')} = {far.format('2')}"),
+                (
+                    f"theorem {t}_ends {free.binder} : ({ways} && {src}.fit) = true :=\n"
+                    f"  ends_of ({t}_bound {vs}) ({t}_even {vs})\n"
+                ),
+            ]
+            if linked is not None
+            else [fact("ends", f"({ways} && {src}.fit) = true")]
         ),
         fact("sc", f"{src}.scalar = {t}_scalars {vs}"),
         fact("ec", f"{src}.eachC = {t}_copies {vs}"),
