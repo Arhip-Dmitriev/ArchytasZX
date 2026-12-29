@@ -25,7 +25,7 @@ import pytest
 import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra import pathsum as P
-from archytaszx.semantics import kernel
+from archytaszx.semantics import kernel, lean_hub
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.lean_scalar import Rt, _closed_root
 from benchmarks import stages, subject
@@ -61,6 +61,16 @@ def _export(name: str, n: int, path: Path) -> str:
     stages.decide_stage(run, subject.script(inst, n, None).text)
     stages.lean_export_stage(run, path)
     return path.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def no_one_box_proof(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switches the proof of one box for every count (lean_hub) off."""
+
+    def refuse(*_: object) -> str:
+        raise L.NetUnsupported("switched off")
+
+    monkeypatch.setattr(lean_hub, "export_hub", refuse)
 
 
 def test_surds_compute_as_their_sums_of_roots() -> None:
@@ -151,7 +161,9 @@ def test_a_closed_root_is_its_value() -> None:
     ("name", "n"),
     [("dqc1/main", 5), ("dqc1/main", 9), ("dqc1/main", 20), ("swap_test_register/main", 7)],
 )
-def test_long_weights_export_without_axioms(name: str, n: int, tmp_path: Path) -> None:
+def test_long_weights_export_without_axioms(
+    name: str, n: int, tmp_path: Path, no_one_box_proof: None
+) -> None:
     source = _export(name, n, tmp_path / "x.lean")
     assert kernel._OPAQUE_AXIOM.search(source) is None
     assert kernel.diagram_level(source)
@@ -164,4 +176,15 @@ def test_long_weights_export_without_axioms(name: str, n: int, tmp_path: Path) -
 )
 def test_lean_accepts_a_long_weight_export(name: str, n: int, tmp_path: Path) -> None:
     ok, output = L.check(_export(name, n, tmp_path / "x.lean"), f"{tmp_path}/checked.lean")
+    assert ok, output
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize("n", [5, 9])
+def test_lean_accepts_the_long_weights_of_dqc1(
+    n: int, tmp_path: Path, no_one_box_proof: None
+) -> None:
+    source = _export("dqc1/main", n, tmp_path / "x.lean")
+    assert "theorem liftL" in source
+    ok, output = L.check(source, f"{tmp_path}/checked.lean")
     assert ok, output

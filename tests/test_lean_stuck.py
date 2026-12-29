@@ -19,8 +19,18 @@ from pathlib import Path
 
 import pytest
 
-from archytaszx.semantics import kernel, lean_net, lean_sym
+from archytaszx.semantics import kernel, lean_hub, lean_net, lean_sym
 from benchmarks import stages, subject
+
+
+@pytest.fixture
+def no_one_box_proof(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switches the proof of one box for every count (lean_hub) off."""
+
+    def refuse(*_: object) -> str:
+        raise lean_net.NetUnsupported("switched off")
+
+    monkeypatch.setattr(lean_hub, "export_hub", refuse)
 
 
 def _dqc1(n: int, path: Path) -> str:
@@ -45,7 +55,7 @@ def test_work_limit_counts_monomials_and_ends() -> None:
 
 
 def test_a_stuck_pair_gets_the_normaliser_proof(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_one_box_proof: None
 ) -> None:
     source = _dqc1(6, tmp_path / "full.lean")
     assert kernel._OPAQUE_AXIOM.search(source) is None
