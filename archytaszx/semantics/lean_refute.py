@@ -635,7 +635,8 @@ def export_interface_refutation(
 
     ll, lr = _legs(left), _legs(right)
     syms = sorted({s for dim, n in (*ll, *lr) for e in (dim, n) for s in e.free_symbols}, key=str)
-    grid = sorted(sample_grid(left, right)[:MAX_POINTS], key=lambda p: 0 in p.values())
+    grid = [] if ONLY_POINT.get() else sample_grid(left, right)[:MAX_POINTS]
+    grid = sorted(grid, key=lambda p: 0 in p.values())
     candidates = [dict(point)] + [dict(p) for p in grid]
     for cand in candidates:
         vals = {s: point_value(cand[str(s)]) for s in syms if str(s) in cand}

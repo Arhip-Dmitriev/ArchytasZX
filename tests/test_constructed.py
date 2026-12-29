@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import constructed
@@ -94,3 +96,22 @@ def test_a_scalar_that_first_changes_at_count_four_gives_that_size() -> None:
     left = parse_dsl(body + "scalar 1 + n*(n - 1)*(n - 2)*(n - 3)")
     assert constructed.sizes(left, parse_dsl(body), None, []) == ({"n": 4},)
     assert constructed.sizes(parse_dsl(body), parse_dsl(body), None, []) == ()
+
+
+def _shaped(dim: str) -> Diagram:
+    return parse_dsl(
+        f"dim d; count n; v0 = X(2 -> 1, literal 4); v1 = T(d^2); v2 = S({dim}, literal 2); "
+        "wire v2.out0 -- v1.in0; repeat n+1 as V: v0, v1, v2; inputs v0.in0, v0.in1, v2.in0; "
+        "outputs v0.out0, v1.out0, v2.out1; copy scalar V: n; scalar sqrt(n-1)*(n+1)"
+    )
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_the_named_point_is_one_where_the_leg_dimensions_differ(swap: bool) -> None:
+    """At d = 1 both sides have the same legs, and at n = 1 both are 0."""
+    sides = [_shaped("d^2"), _shaped("d^0")]
+    left, right = reversed(sides) if swap else sides
+    decision = decide_equal(left, right)
+    assert decision.verdict is EqualityVerdict.UNEQUAL, decision.reason
+    assert dict(decision.counterexample or {})["d"] != 1, decision.reason
+    assert not decide_equal(left, right, restrict="d = 1, n = 1").claims_unequal
