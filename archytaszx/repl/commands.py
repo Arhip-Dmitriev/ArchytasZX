@@ -204,8 +204,10 @@ from archytaszx.semantics.lean_net import (
     has_plain_phases,
     without_lemma,
 )
+from archytaszx.semantics.lean_range_bridge import with_ranges
+from archytaszx.semantics.lean_range_text import RangeUnread
 from archytaszx.semantics.lean_restrict import header
-from archytaszx.semantics.lean_text import GENERAL_TEXT, UNREAD, TextUnread, stated, with_text
+from archytaszx.semantics.lean_text import UNREAD, TextUnread, stated, with_text
 from archytaszx.semantics.prove import (
     InductionProof,
     ProofCertificate,
@@ -2387,16 +2389,18 @@ def _texted(
         sides = session.certified
         if sides is None or sides.proof is not session.certificate:
             raise TextUnread("the certificate is not of a compared pair")
-        if sides.general:
-            raise TextUnread(GENERAL_TEXT)
-        texted = with_text(source, sides.left, sides.right, point)
-    except TextUnread as exc:
+        if sides.left.family is None and sides.right.family is None:
+            texted = with_text(source, sides.left, sides.right, point)
+            said = stated(texted) or "the export has a main_text"
+        else:
+            said, texted = with_ranges(source, sides.left, sides.right)
+    except (TextUnread, RangeUnread) as exc:
         blocks.append(Text(f"lean: {UNREAD}: {_one_line(exc)}"))
         return source
     except (LookupError, ValueError, RecursionError, ParseError) as exc:
         blocks.append(Text(f"lean: {UNREAD}: no match of text and proof ({type(exc).__name__})"))
         return source
-    blocks.append(Text(f"lean: {stated(texted) or 'the export has a main_text'}"))
+    blocks.append(Text(f"lean: {said}"))
     closed = re.search(r"^theorem main_diagrams :\s+DEqual ", source, re.MULTILINE) is not None
     if closed and all(c.form == EQ for c in domain if c.substitutes):
         head = _head(texted)

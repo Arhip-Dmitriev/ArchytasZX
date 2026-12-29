@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import pytest
 
+from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import decide_equal
-from archytaszx.semantics.lean_range_bridge import with_ranges_text
+from archytaszx.semantics.lean_range_bridge import STATED, with_ranges_text
 from archytaszx.semantics.lean_range_text import RangeUnread, read_ranges
+from tests.test_as_written import compared
 
 CHAIN = """dim d
 count n
@@ -74,3 +76,15 @@ def test_the_export_is_tied_to_the_texts_it_was_made_from() -> None:
             with_ranges_text(source, a, b, (CHAIN.replace(old, new), RIGHT))
     with pytest.raises(RangeUnread):
         with_ranges_text(source, a, b, (RIGHT, CHAIN))
+
+
+def test_certificate_lean_ends_in_the_texts() -> None:
+    bare = CHAIN.removeprefix("dim d\n"), RIGHT.removeprefix("dim d\n")
+    for pair, added in (((CHAIN, RIGHT), False), (bare, True)):
+        session, _ = compared(*pair)
+        said = commands.format_outcome(commands.run(session, "certificate lean"))
+        assert STATED in said and "theorem main_text" in said
+        assert ("the line dim d is added in T0 and T1" in said) == added
+    session, _ = compared(CHAIN.replace("k/d}", "2*k/d}"), RIGHT)
+    said = commands.format_outcome(commands.run(session, "certificate lean"))
+    assert "theorem main_text" not in said and "not read by Lean" in said

@@ -78,6 +78,11 @@ KINDS = {
     TRIANGLE: "T",
     TRIANGLE_INVERSE: "Ti",
 }
+STATED = (
+    "main_text states that Lean reads the diagram texts T0 and T1 and that they mean the same "
+    "tensor at every value their conditions allow"
+)
+"""What the line says of an export with the texts of general boxes."""
 LEVELS = 16
 """The largest dimension whose phases are compared level by level."""
 _SIGN = {"+": "add", "-": "sub", "*": "mul", "/": "div", "^": "pow"}
@@ -893,6 +898,44 @@ def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence
     return source[:at] + heads + source[at:].removesuffix(_END) + "\n" + text + "\n" + _END
 
 
+def with_ranges(source: str, left: Diagram, right: Diagram) -> tuple[str, str]:
+    """What the export then states, and it: :func:`with_ranges_text` with the texts of ``left``
+    and ``right`` without their comments, with ``dim d`` added where they lack it."""
+    texts = [_bare(side) for side in (left, right)]
+    sized = [_sized(text, side) for text, side in zip(texts, (left, right), strict=True)]
+    added = " and ".join(f"T{i}" for i in (0, 1) if sized[i] != texts[i])
+    said = f"{STATED}; the line dim d is added in {added}" if added else STATED
+    try:
+        return said, with_ranges_text(source, left, right, sized)
+    except RangeUnread:
+        if sized == texts:
+            raise
+    return STATED, with_ranges_text(source, left, right, texts)
+
+
+def _bare(side: Diagram) -> str:
+    """The text of ``side`` without its comments."""
+    from archytaszx.repl.blocktext import BlockTextError, source_text
+
+    try:
+        rows = [row.split("#", 1)[0].rstrip() for row in source_text(side).split("\n")]
+    except BlockTextError as exc:
+        raise RangeUnread(str(exc)) from exc
+    text = "\n".join(rows).strip("\n") + "\n"
+    if re.search(r"[^\n -~]", text):
+        raise RangeUnread("the text has characters that Lean does not read")
+    return text
+
+
+def _sized(text: str, side: Diagram) -> str:
+    """``text`` after a line ``dim d`` if it has no such line and still says ``side``."""
+    from archytaszx.repl.blocktext import reads_as
+
+    more = f"dim d\n{text}"
+    given = re.search(r"(^|;)\s*dim\b", text, re.MULTILINE)
+    return text if given or not reads_as(more, side) else more
+
+
 def _stated(out: RangeExport, d: Diagram, name: str, source: str) -> _Fam | None:
     """The family ``name`` of ``source`` if it is that of ``d``."""
     fam = out.fam(d)
@@ -927,4 +970,4 @@ def _slot_dims(fam: _Fam) -> list[str]:
     ]
 
 
-__all__ = ["code", "literal", "text_theorem", "with_ranges_text"]
+__all__ = ["STATED", "code", "literal", "text_theorem", "with_ranges", "with_ranges_text"]
