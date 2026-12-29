@@ -720,7 +720,7 @@ scalar d^(((n)^2 - 2*(n))/2)
 
 
 @pytest.mark.parametrize(
-    ("pair", "clause", "stated"), [(_RING, "n = 3", "DEqual"), (_GRID, "d = 2", "1 ≤ n")]
+    ("pair", "clause", "stated"), [(_RING, "n = 3", "DEqual"), (_GRID, "d = 2", "1 ≤ p_n")]
 )
 def test_a_restricted_chain_family_exports(pair: tuple[str, str], clause: str, stated: str) -> None:
     """A chain family at one length with d free, and a family with a floor on n at one d."""
