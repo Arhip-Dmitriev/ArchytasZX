@@ -213,7 +213,7 @@ class _Forms:
             (((m, k), c),) = a.items()
             return dict([self.low(1 / (c * m), m, 2 * self.h - k)])
         signs: list[Callable[[tuple[int, int]], bool]] = [lambda x: self.h == 2 and x[1] == 1]
-        signs += [lambda x, q=q: x[0] % q == 0 for q in _PRIMES]  # type: ignore[misc]
+        signs += [lambda x, q=q: x[0] % q == 0 for q in _PRIMES]  # type: ignore[misc, unused-ignore]
         q, r = a, _ONE
         for sign in signs:
             if any(map(sign, q)):
