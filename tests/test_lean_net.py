@@ -471,6 +471,39 @@ def test_a_long_file_of_steps_lists_only_the_labels_it_needs(
     assert {a: listed.get(a, 0) for a in every} == every
 
 
+def _identified_chain(n: int) -> str:
+    """The Lean export of ``n`` identity spiders after a fusion that takes d**p = d**q."""
+    from archytaszx.semantics.prove import prove
+
+    from .test_normal_form import _deferred_fusion_diagram
+    from .test_phase15_oracle import rewritten
+
+    d, p, q = Dim.symbol("d"), Dim.symbol("p"), Dim.symbol("q")
+    left = Diagram()
+    a, b = left.add_node(Z_SPIDER, [], [d**p, d**q]), left.add_node(Z_SPIDER, [d**p], [])
+    left.add_wire(PortRef(a, Direction.OUTPUT, 0), PortRef(b, Direction.INPUT, 0))
+    last = PortRef(a, Direction.OUTPUT, 1)
+    for i in range(n):
+        x = left.add_node((Z_SPIDER, X_SPIDER)[i % 2], [d**q], [d**q])
+        left.add_wire(last, PortRef(x, Direction.INPUT, 0))
+        last = PortRef(x, Direction.OUTPUT, 0)
+    left.set_boundary_outputs([last])
+    outcome = prove(left, rewritten(_deferred_fusion_diagram(), "spider_fusion"))
+    assert outcome.certificate is not None
+    return L.export(K.check(outcome.certificate))
+
+
+def test_a_file_that_identifies_dimensions_lists_every_label(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(L, "SHORT_LABS", 1)
+    source = _identified_chain(2)
+    assert "Equal.of_mapDim'" in source and L.UNLISTED not in source
+    own = re.search(r"^def labsF : List \(ℕ × ℕ\) := \[([^\]]*)\]", source, re.MULTILINE)
+    assert own is not None
+    assert len(re.findall(r"\(\d+, \d+\)", own[1])) == len(_table(source))
+
+
 def test_a_label_table_without_a_nonzero_label_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     L.check_labs({0: 0, 1: 2, 2: 0}, {1: 2})
     with pytest.raises(L.NetUnsupported, match="label 1 of dimension index 2"):
@@ -506,6 +539,15 @@ def test_lean_proves_symbolic_fusion(dim: Dim, generator: GeneratorType, tmp_pat
 @needs_lean
 def test_lean_proves_a_file_with_a_short_label_table(tmp_path: object) -> None:
     ok, output = L.check(_identity_chain(36), f"{tmp_path}/chain.lean")
+    assert ok, output
+
+
+@needs_lean
+def test_lean_proves_a_file_that_identifies_dimensions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: object
+) -> None:
+    monkeypatch.setattr(L, "SHORT_LABS", 1)
+    ok, output = L.check(_identified_chain(2), f"{tmp_path}/identified.lean")
     assert ok, output
 
 

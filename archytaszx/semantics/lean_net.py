@@ -4135,6 +4135,7 @@ class _Export:
         ]
         if (
             self.family
+            or self.shadow_pairs
             or not any(x.startswith("step") for x in names)
             or not all(_STEP_THEOREMS.match(x) for x in names)
         ):
