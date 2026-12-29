@@ -132,6 +132,62 @@ z = Z(0 -> 1, d)
 repeat 2^n: z.out0
 """
 
+_QRAM = """
+count n
+g0 = Z(1 -> 2, literal 2)
+g1 = Z(1 -> 2, literal 2)
+g2 = X(0 -> 1, literal 2^n) phase{k: -v*k/2^n}
+g3 = S(literal 2, literal 2^j)
+g4 = Z(1 -> 0, literal 1)
+g5 = X(2 -> 1, literal 2)
+g6 = X(1 -> 1, literal 2) phase{1: 1/2}
+g7 = T(literal 2)
+g8 = Z(2 -> 1, literal 2)
+g9 = T(literal 2)
+g10 = Ti(literal 2)
+g11 = X(2 -> 1, literal 2)
+wire g2.out0 -- g3.in0, g3.out1 -- g4.in0, g0.out1 -- g5.in0, g3.out0 -- g5.in1
+wire g5.out0 -- g6.in0, g6.out0 -- g7.in0, g7.out0 -- g8.in1, g1.out1 -- g9.in0
+wire g9.out0 -- g8.in0, g8.out0 -- g10.in0, g10.out0 -- g11.in1
+repeat n as C0: g0
+repeat 2^n as C1 index v: g1, g2, g3, g4, g5, g6, g7, g8, g9, g10
+repeat n as C2 index j in C1: g3, g5, g6, g7
+chain C2: g3.in0 -> g3.out1
+align C2 with C0
+inputs g0.in0, g1.in0, g11.in0
+outputs g0.out0, g1.out0, g11.out0
+"""
+
+_QRAM_PHASE = """
+count n
+r0 = Z(0 -> 1, literal 1)
+r1 = B(literal 2, literal 2^m)
+r2 = Z(1 -> 2, literal 2^n)
+r3 = X(1 -> 1, literal 2^n) phase{k: v*k/2^n}
+r4 = Z(1 -> 2, literal 2)
+r5 = B(literal 2^n, literal 2)
+r6 = B(literal 2^(n + 1), literal 2)
+r7 = Z(1 -> 0, literal 2^(n + 2)) phase{3: 1/2}
+r8 = F(literal 2)
+r9 = Z(1 -> 2, literal 2)
+r10 = F(literal 2)
+r11 = F(literal 2)
+r12 = F(literal 2)
+r13 = S(literal 2, literal 2^m)
+r14 = Z(1 -> 0, literal 1)
+wire r0.out0 -- r1.in1, r1.out0 -- r2.in0, r2.out0 -- r13.in0, r13.out1 -- r14.in0
+wire r2.out1 -- r3.in0, r3.out0 -- r5.in0, r4.out1 -- r5.in1, r5.out0 -- r6.in0
+wire r9.out1 -- r6.in1, r6.out0 -- r7.in0
+wire r8.out0 -- r9.in0, r9.out0 -- r10.in0, r10.out0 -- r11.in0, r11.out0 -- r12.in0
+repeat n as V index m: r1
+chain V: r1.out0 -> r1.in1
+repeat 2^n as W index v: r3, r4, r5, r6, r7
+repeat n as U index m: r13
+chain U: r13.in0 -> r13.out1
+inputs r1.in0, r4.in0, r8.in0
+outputs r13.out0, r4.out0, r12.out0
+"""
+
 EQUATIONS = (
     Equation(
         "FamWalk",
@@ -158,6 +214,21 @@ EQUATIONS = (
             "new one is the Z spider with 2 ^ n legs. No node has a phase.",
         ),
     ),
+    Equation(
+        "FamQram",
+        "FamQram.famQram n",
+        "powE 2 (FamQram.φq n)",
+        (_QRAM, _QRAM_PHASE),
+        (("2**(2**n/2)", "(rt 2 ^ 2 ^ n)"), ("1", "1")),
+        (
+            "Copy v compares n address qubits with the digits of v and adds data qubit v to the",
+            "target when they agree; this is a half turn for (address - v mod 2 ^ n, data, target)",
+            "= (0, 1, 1) between Fourier gates. Phase vectors, in turns at entry k:",
+            "16 v + 1 is -v k / 2 ^ n, 2 is 1/2 at entry 1, 16 v + 3 is v k / 2 ^ n, 4 is 1/2 at",
+            "entry 3.",
+        ),
+        base=2,
+    ),
 )
 """The equations with a theorem about ``IDiagram`` terms."""
 
@@ -180,15 +251,22 @@ def _dimension(sides: tuple[Diagram, Diagram]) -> sp.Expr | None:
     return names.pop() if names else min(numbers, default=None)
 
 
-def _reference(eq: Equation, base: sp.Expr, symbol: str) -> tuple[Diagram, Diagram]:
-    """The sides of ``eq`` over the count ``symbol`` at the dimension ``base``."""
+def _index(t: Templates, symbol: str) -> str:
+    """The one copy index that the phases of ``t`` read, or ``v``."""
+    names = {x for p in t.phases for x in p.free_symbols} - {symbol}
+    return names.pop() if len(names) == 1 else "v"
+
+
+def _reference(eq: Equation, base: sp.Expr, symbol: str, index: str) -> tuple[Diagram, Diagram]:
+    """The sides of ``eq`` over the count ``symbol`` at the dimension ``base``, with ``index`` for
+    the index ``v``."""
     from archytaszx.repl.parser import parse_dsl
 
-    own = {"n": symbol, "d": str(base) if base.is_Symbol else "d"}
+    own = {"n": symbol, "d": str(base) if base.is_Symbol else "d", "v": index}
     head = "" if eq.base is not None else f"dim {own['d']}"
     out = []
     for text in eq.texts:
-        ref = parse_dsl(head + re.sub(r"\b[nd]\b", lambda m: own[m[0]], text))
+        ref = parse_dsl(head + re.sub(r"\b[ndv]\b", lambda m: own[m[0]], text))
         out.append(ref if head == "" or base.is_Symbol else ref.substitute({"d": int(base)}))
     return out[0], out[1]
 
@@ -211,6 +289,8 @@ def export_index(
     of :data:`EQUATIONS`; None when none is the pair."""
     if len(symbols) != 1 or lhs.parameters or rhs.parameters:
         return None
+    from archytaszx.repl.parser import ParseError
+
     symbol = symbols[0]
     base = _dimension((lhs, rhs))
     if base is None:
@@ -230,8 +310,10 @@ def export_index(
                 continue
             try:
                 own, low = templates(sides, symbol, base)
-                ref, _ = templates(_reference(eq, base, symbol), symbol, base)
-            except (IdxUnsupported, BangBoxError, GraphError):
+                ref, _ = templates(
+                    _reference(eq, base, symbol, _index(own[0], symbol)), symbol, base
+                )
+            except (IdxUnsupported, BangBoxError, GraphError, ParseError):
                 continue
             if (
                 low == eq.low

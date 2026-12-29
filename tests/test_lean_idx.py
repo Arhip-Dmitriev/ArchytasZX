@@ -30,9 +30,11 @@ from archytaszx.semantics.lean_net import check, lean_project
 TEXTS = {eq.ns: eq.texts for eq in lean_idx_family.EQUATIONS}
 WALK, WALK_SHIFT = TEXTS["FamWalk"]
 GHZ, GHZ_SPIDER = ("dim d" + text for text in TEXTS["FamGhz"])
+QRAM, QRAM_PHASE = TEXTS["FamQram"]
 SIDES: dict[str, tuple[str, str, int]] = {
     "walk": (WALK + "scalar 2^n\n", WALK_SHIFT + "scalar 2\n", 1),
     "ghz": (GHZ + "scalar 1/sqrt(d)\n", GHZ_SPIDER + "scalar d^(-1/2)\n", 0),
+    "qram": (QRAM + "scalar 2^(2^n/2)\n", QRAM_PHASE + "scalar 1\n", 0),
 }
 """Both sides of each equation and its least count."""
 
@@ -78,6 +80,44 @@ ALTERED: dict[str, tuple[str, Change, Change]] = {
     "2^(n+1) legs": ("ghz", None, ("repeat 2^n", "repeat 2^(n + 1)")),
     "2 n legs": ("ghz", None, ("repeat 2^n", "repeat 2*n")),
     "a phase on the spider": ("ghz", None, ("Z(0 -> 1, d)", "Z(0 -> 1, d) phase{1: 1/2}")),
+    "no scalar on the memory": ("qram", ("scalar 2^(2^n/2)\n", ""), None),
+    "a scalar right at n = 0 only": ("qram", ("2^(2^n/2)", "2^(1/2)"), None),
+    "a scalar right at n = 0 and n = 1 only": ("qram", ("2^(2^n/2)", "2^((n + 1)/2)"), None),
+    "a scalar wrong at n = 0": ("qram", ("2^(2^n/2)", "2^(n*2^(n - 1))"), None),
+    "scalar 2 on the phase form": ("qram", None, ("scalar 1\n", "scalar 2\n")),
+    "scalar -1 on the phase form": ("qram", None, ("scalar 1\n", "scalar -1\n")),
+    "a scalar in every memory cell": (
+        "qram",
+        ("g8, g9, g10\n", "g8, g9, g10\ncopy scalar C1: 2\n"),
+        None,
+    ),
+    "the digits of -v": ("qram", ("{k: -v*k/2^n}", "{k: v*k/2^n}"), None),
+    "the digits of v + 1": ("qram", ("{k: -v*k/2^n}", "{k: -(v + 1)*k/2^n}"), None),
+    "unequal digits": (
+        "qram",
+        ("g6 = X(1 -> 1, literal 2) phase{1: 1/2}", "g6 = X(1 -> 1, literal 2)"),
+        None,
+    ),
+    "an inverse triangle at a digit": ("qram", ("g7 = T(", "g7 = Ti("), None),
+    "a triangle after the product": ("qram", ("g10 = Ti(", "g10 = T("), None),
+    "2^(n + 1) phases": ("qram", None, ("repeat 2^n as W", "repeat 2^(n + 1) as W")),
+    "2 n memory cells": ("qram", ("repeat 2^n as C1", "repeat 2*n as C1"), None),
+    "address shifted by -v": ("qram", None, ("{k: v*k/2^n}", "{k: -v*k/2^n}")),
+    "a half turn at 2": ("qram", None, ("{3: 1/2}", "{2: 1/2}")),
+    "a quarter turn at 3": ("qram", None, ("{3: 1/2}", "{3: 1/4}")),
+    "no gate before the target": (
+        "qram",
+        None,
+        ("r10 = F(literal 2)", "r10 = Z(1 -> 1, literal 2)"),
+    ),
+    "target before data": (
+        "qram",
+        None,
+        (
+            "r4.out1 -- r5.in1, r5.out0 -- r6.in0\nwire r9.out1 -- r6.in1",
+            "r9.out1 -- r5.in1, r5.out0 -- r6.in0\nwire r4.out1 -- r6.in1",
+        ),
+    ),
     "register shifted by 2": ("walk", None, ("{k: k/2^n}", "{k: 2*k/2^n}")),
 }
 """An equation and the text replaced on each side."""
@@ -96,9 +136,10 @@ outputs a.out0
 """
 
 REFUSED = {
-    "a phase that reads the copy index": CHAIN.replace(
-        "b = X(2 -> 1, literal 3)", "b = X(2 -> 1, literal 3) phase{1: m/5}"
+    "a phase that reads a pair index": WALK.replace(
+        "g15 = T(literal 2)", "g15 = Z(1 -> 1, literal 2) phase{1: m/5}"
     ),
+    "a phase that reads the index of an inner box": QRAM.replace("{1: 1/2}", "{1: j/5}"),
     "a second count": CHAIN.replace("count n", "count n, k").replace(
         "repeat n as C index m: a, b", "repeat n as C index m: a, b\nrepeat k as K: e"
     ),
@@ -119,6 +160,37 @@ def test_a_chain_has_one_wire_template_between_neighbours() -> None:
     assert len(out.nodes) == 4
     text = out.text()
     assert text.count("next") == 1 and "upto (n - 1)" in text
+
+
+def test_a_phase_that_reads_the_copy_index_has_one_place() -> None:
+    old = "b = X(2 -> 1, literal 3)"
+    out, _ = _templates(CHAIN.replace(old, old + " phase{1: m/5}"))
+    assert len(out.phases) == 1 and "16 * (c.getD 0 0) + 1" in out.text()
+
+
+def test_a_box_in_a_box_has_words_of_two_indices() -> None:
+    text = lean_idx.templates([parse_dsl(QRAM)], "n", sp.Integer(2))[0][0].text()
+    assert "over (2 ^ n) (upto n)" in text and "over (2 ^ n) (upto (n - 1))" in text
+    assert "over (2 ^ n) (ifNone n)" in text
+
+
+@pytest.mark.parametrize("side", [QRAM, QRAM_PHASE])
+def test_a_lost_wire_is_found_at_the_counts_where_it_is(side: str) -> None:
+    d, base = parse_dsl(side), sp.Integer(2)
+    [out], low = lean_idx.templates([d], "n", base)
+    assert low == 0
+    found = []
+    for i, wire in enumerate(out.wires):
+        wrong = dataclasses.replace(out, wires=out.wires[:i] + out.wires[i + 1 :])
+        for count in range(3):
+            try:
+                lean_idx.checked(d, wrong, "n", base, range(count, count + 1))
+            except Exception:  # noqa: BLE001
+                found.append((count, "next" in str(wire)))
+                break
+    assert len(found) == len(out.wires)
+    assert {n for n, _ in found} == {0, 1, 2}
+    assert all((n == 2) == inner for n, inner in found)
 
 
 @pytest.mark.parametrize("part", ["nodes", "wires", "outs", "ins"])
@@ -168,6 +240,7 @@ def test_an_equation_is_not_exported_below_its_least_count(name: str) -> None:
 def test_an_equation_with_other_names(name: str) -> None:
     def named(text: str) -> str:
         text = re.sub(r"\bn\b", "c", re.sub(r"\bm\b", "i", re.sub(r"\bj\b", "a", text)))
+        text = re.sub(r"\bv\b", "w", text)
         return re.sub(r"\bg(\d)", r"node\1", text)
 
     left, right, low = SIDES[name]
@@ -214,6 +287,9 @@ def test_lean_proves_the_equations(name: str, tmp_path: object) -> None:
     for i, source in enumerate((_export(left, right, low), _export(right, left, low))):
         assert source is not None
         space = re.findall(r"^namespace (\S+)$", source, re.MULTILINE)[0]
-        ok, output = check(source + f"\n#print axioms {space}.main\n", f"{tmp_path}/i{i}.lean")
+        source += f"\n#print axioms {space}.main\n"
+        if low == 0 and "(d : ℕ)" not in source:
+            source += f"\nexample := {space}.main 0\nexample := {space}.main 1\n"
+        ok, output = check(source, f"{tmp_path}/i{i}.lean")
         assert ok, output
         assert "[propext, Classical.choice, Quot.sound]" in output
