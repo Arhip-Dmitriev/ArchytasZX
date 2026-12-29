@@ -482,6 +482,14 @@ def _said(source: str, at: int) -> str:
     raise TextUnread("the export's last theorem has another form")
 
 
+def _meant(source: str, said: str) -> str:
+    """``said`` with each number of the exporter as the scalar that ``source`` names for it."""
+    names = dict(re.findall(r"^  (opaque_\d+) stands for the scalar (.*)$", source, re.MULTILINE))
+    for x, value in names.items():
+        said = re.sub(rf"\b{x}\b", value.replace("**", "^"), said)
+    return said
+
+
 def _ending(
     source: str, values: Mapping[str, int], spelt: Mapping[str, str], written: Iterable[int] = ()
 ) -> _Ending:
@@ -500,7 +508,10 @@ def _ending(
     if at < 0:
         raise TextUnread("the export does not end in a theorem over the diagrams")
     said = _said(source, at + len(f"\ntheorem {name} "))
-    stated, proof, free = _at_values(name, said, values, spelt, written)
+    try:
+        stated, proof, free = _at_values(name, said, values, spelt, written)
+    except TextUnread as exc:
+        raise TextUnread(_meant(source, str(exc))) from exc
     parts = _args(stated)
     differ = parts[:1] == ["¬"]
     parts = parts[differ:]

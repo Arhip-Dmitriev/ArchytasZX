@@ -121,9 +121,14 @@ PRODUCTS = [
     ("sqrt(d)^(2*m*n)", "d^(m*n)"),
     ("sqrt(d)^(m*n)*sqrt(d)", "d^((m*n+1)/2)"),
     ("sqrt(2*d)^(m*n)", "2^(m*n/2)*d^(m*n/2)"),
+    ("sqrt(d)^(m*n+n)", "d^(m*n/2)*sqrt(d)^n"),
+    ("sqrt(d)^(m*(n+1))", "d^((m*n+m)/2)"),
+    ("sqrt(d)^(n^2)*sqrt(d)^m", "d^(n^2/2)*d^(m/2)"),
+    ("sqrt(d)^(m*n)/sqrt(d)^n", "d^((m*n-n)/2)"),
 ]
 REALS = [("exp(I*pi*n)", "(-1)^n")]
 UNREAD = [
+    ("sqrt(d)^(m*n/2)", "d^(m*n/4)", "the proof is over the number d^(1/4)"),
     ("1/sqrt(d-1)", "1/sqrt(d-1)", "the theorem assumes 0 < d, d ≠ 1"),
     ("(d-1)^(n/2)", "sqrt(d-1)^n", "a divisor or a power of what may be zero"),
     ("sqrt((d-1)^2)", "d-1", "sqrt((d-1)^2) is of a form that is not covered"),

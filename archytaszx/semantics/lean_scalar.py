@@ -238,20 +238,12 @@ class Scalars:
             return sp.Mul(*(self.model(a) for a in expr.args))
         if expr.is_Pow and expr.args[1].free_symbols:
             base, exp = expr.args
-            const, rest = exp.as_coeff_Add()
-            if base == 0 and const.is_negative:
-                raise ScalarUnsupported(f"the power {expr}")
-            out = self.model(base**const) if const != 0 else sp.Integer(1)
-            for term in sp.Add.make_args(rest):
-                coeff, sym = term.as_coeff_Mul()
-                counts = sym.is_Mul and all(
-                    x.is_Symbol and x.is_integer and x.is_nonnegative for x in sym.args
-                )
-                natural = self.products and sym.is_Mul and self._nat_arg(sym)
-                if not (sym.is_Symbol or counts or natural):
-                    raise ScalarUnsupported(f"the exponent {exp}")
-                out = out * sp.Pow(self.model(base**coeff), sym)
-            return out
+            try:
+                return self._power(base, exp)
+            except ScalarUnsupported:
+                if sp.expand(exp) == exp:
+                    raise
+                return self._power(base, sp.expand(exp))
         if expr.is_Pow and expr.args[0] == -1 and expr.args[1].is_Rational:
             q = sp.Rational(expr.args[1]) / 2 % 1
             return Om(q.q) ** q.p if q != 0 else sp.Integer(1)
@@ -293,6 +285,26 @@ class Scalars:
                 return Om(q.q) ** q.p if q != 0 else sp.Integer(1)
             return Ex(expr.args[0])
         raise ScalarUnsupported(f"the scalar {expr} ({type(expr).__name__})")
+
+    def _power(self, base: sp.Expr, exp: sp.Expr) -> sp.Expr:
+        """``base^exp`` as one power for each term of ``exp``, which is a number times a product of
+        natural symbols and their powers."""
+        const, rest = exp.as_coeff_Add()
+        if base == 0 and const.is_negative:
+            raise ScalarUnsupported(f"the power {base}^({exp})")
+        out = self.model(base**const) if const != 0 else sp.Integer(1)
+        for term in sp.Add.make_args(rest):
+            coeff, sym = term.as_coeff_Mul()
+            powers = [x.as_base_exp() for x in sp.Mul.make_args(sym)]
+            counts = all(
+                x.is_Symbol and x.is_integer and x.is_nonnegative and n.is_Integer and n > 0
+                for x, n in powers
+            )
+            natural = self.products and sym.is_Mul and self._nat_arg(sym)
+            if not (sym.is_Symbol or counts or natural):
+                raise ScalarUnsupported(f"the exponent {exp}")
+            out = out * sp.Pow(self.model(base**coeff), sym)
+        return out
 
     def _nat_arg(self, e: sp.Expr) -> bool:
         """Whether ``e`` is a natural-number expression over natural symbols."""
