@@ -243,15 +243,54 @@ def _excess(left: sp.Expr, right: sp.Expr) -> sp.Expr | None:
     return turns
 
 
+_POWER_BITS = 1 << 17
+"""The largest size of a number ``b^c`` that :func:`_held` lets sympy write out for ``b^(c x)``."""
+
+
+def _bits(value: sp.Rational) -> int:
+    """The bit size of the larger of numerator and denominator."""
+    return max(abs(int(value.p)), int(value.q)).bit_length()
+
+
+def _held(expr: sp.Expr, rewrite: Callable[[sp.Expr], sp.Expr]) -> sp.Expr:
+    """``rewrite(expr)``, with the rational bases of powers ``b^(c x)`` whose ``b^c`` is above
+    `_POWER_BITS` held as symbols; ``expr`` itself when the result holds such a ``b^c``."""
+    held: dict[sp.Expr, sp.Dummy] = {}
+    powers = expr.atoms(sp.Pow)
+    for power in powers:
+        base, exponent = power.args
+        if not base.is_Rational or exponent.is_Rational or abs(base) == 1:
+            continue
+        steps = max(abs(t.as_coeff_Mul()[0]) for t in sp.Add.make_args(exponent))
+        if steps.is_Rational and steps * (_bits(base) - 1) > _POWER_BITS:
+            held[base] = sp.Dummy(positive=bool(base > 0), negative=bool(base < 0))
+    if not held:
+        return rewrite(expr)
+    symbols = {p: held[p.args[0]] ** p.args[1] for p in powers if p.args[0] in held}
+    back = {symbol: base for base, symbol in held.items()}
+    found = rewrite(expr.xreplace(symbols))
+    for power in found.atoms(sp.Pow):
+        base, exponent = power.args
+        written = base in back and exponent.is_Rational
+        if written and abs(exponent) * _bits(back[base]) > _POWER_BITS:
+            return expr
+    return cast(sp.Expr, found.xreplace(back))
+
+
+def _sympy_powsimp(term: sp.Expr, *, force: bool = False) -> sp.Expr:
+    """``sympy.powsimp`` by :func:`_held`."""
+    return _held(term, lambda e: cast(sp.Expr, sp.powsimp(e, force=force)))
+
+
 @functools.lru_cache(maxsize=1 << 16)
 def _combined(term: sp.Expr) -> sp.Expr:
     """``sympy.powsimp(term, force=True)`` times the root of unity that makes it equal to
     ``term``; the powers stay apart when that root is not shown."""
     if not _branched(term):
-        return cast(sp.Expr, sp.powsimp(term, force=True))
+        return cast(sp.Expr, _sympy_powsimp(term, force=True))
     current = term
     for _ in range(_ROUNDS):
-        merged = sp.powsimp(current, force=True)
+        merged = _sympy_powsimp(current, force=True)
         turns = _excess(current, merged)
         if turns is None:
             break
@@ -261,7 +300,7 @@ def _combined(term: sp.Expr) -> sp.Expr:
         if turned == current:
             return cast(sp.Expr, turned)
         current = turned
-    apart = sp.powsimp(term)
+    apart = _sympy_powsimp(term)
     return cast(sp.Expr, apart if _excess(term, apart) == 0 else term)
 
 
@@ -355,11 +394,11 @@ def simplify(expr: sp.Expr) -> sp.Expr:
     rational function of their roots (:class:`_Roots`), else that function simplified."""
     expr = sp.sympify(expr)
     if not expr.free_symbols:
-        found = sp.simplify(expr)
+        found = _held(expr, sp.simplify)
         if not _off_axis_root(expr) or agrees(found, expr):
             return cast(sp.Expr, found)
         return cast(sp.Expr, sp.expand(expr))
-    found = sp.simplify(expr)
+    found = _held(expr, sp.simplify)
     if all(_principal(p.base, p.exp) for p in expr.atoms(sp.Pow)):
         return cast(sp.Expr, found)
     roots = _Roots(expr, found)

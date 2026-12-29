@@ -2048,7 +2048,7 @@ def find_entry_witness(
 def _evalf_text(value: Scalar) -> str:
     """A concrete scalar to 6 significant digits by arbitrary-precision evaluation."""
     try:
-        return str(sp.N(value.to_sympy(), 6))
+        return str(sp.N(numeric(value.to_sympy(), 6), 6))
     except (TypeError, ValueError, ZeroDivisionError):
         return ""
 
