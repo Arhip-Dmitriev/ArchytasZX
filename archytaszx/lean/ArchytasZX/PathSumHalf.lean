@@ -2,7 +2,7 @@
 Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
-import ArchytasZX.PathSumPins
+import ArchytasZX.PathSumPinBlocks
 
 /-!
 # Half-coefficient variables of a path sum summed together
@@ -208,14 +208,20 @@ def hhsC (U : RenT) (s : Data) : Bool :=
 def hhsFOK (M : ℕ) (U : RenT) (s : Data) : Bool :=
   hhsOK M U s && (runsEnd U.keys (keyed U s)).isEmpty
 
-theorem hhsF_pins {M : ℕ} {U T : RenT} {s : Data} (h1 : hhsK M U s = true)
+/-- `hhsFOK` in four checks. -/
+theorem hhsFOK_of {M : ℕ} {U : RenT} {s : Data} (h1 : hhsK M U s = true)
     (h2 : hhsP M U s = true) (h3 : hhsC U s = true)
-    (h4 : (runsEnd U.keys (keyed U s)).isEmpty = true)
-    (h5 : (incB T.keys && decide (sortB Nat.ble ((hhsF U s).path.filter T.has) = T.keys)) = true)
-    (h6 : decide (squash (sortB Nat.ble ((hhsF U s).cons.flatMap (pinKey T))) = T.keys) = true) :
-    (hhsFOK M U s && pinsOK T (hhsF U s)) = true :=
-  Bool.and_eq_true_iff.2 ⟨Bool.and_eq_true_iff.2 ⟨Bool.and_eq_true_iff.2
-    ⟨Bool.and_eq_true_iff.2 ⟨h1, h2⟩, h3⟩, h4⟩, Bool.and_eq_true_iff.2 ⟨h5, h6⟩⟩
+    (h4 : (runsEnd U.keys (keyed U s)).isEmpty = true) : hhsFOK M U s = true :=
+  Bool.and_eq_true_iff.2 ⟨Bool.and_eq_true_iff.2 ⟨Bool.and_eq_true_iff.2 ⟨h1, h2⟩, h3⟩, h4⟩
+
+/-- `PinsB` by the masks of the whole path and of all constraints. -/
+theorem PinsB.of_masks {T : RenT} {s : Data} (b : ℕ) (h1 : T.ord 0 b = true)
+    (h2 : ((pathMask T s.path).beq T.mask && (pathCount T s.path).beq T.size) = true)
+    (h3 : (consMask T s.cons).beq T.mask = true) : PinsB T s := by
+  rw [Bool.and_eq_true] at h2
+  refine .of b (pathB_self T s.path) (consB_self T s.cons) ?_
+  rw [h1, Nat.eq_of_beq_eq_true h2.1, Nat.eq_of_beq_eq_true h2.2, Nat.eq_of_beq_eq_true h3]
+  simp
 
 theorem runsEnd_cons (y : ℕ) (ys : List ℕ) (P : List (ℕ × Mono)) :
     runsEnd (y :: ys) P = [] → runsEnd ys (P.dropWhile fun a => a.1.beq y) = [] := by

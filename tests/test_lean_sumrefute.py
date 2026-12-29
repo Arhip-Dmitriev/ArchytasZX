@@ -156,6 +156,7 @@ def test_a_round_is_read_off_one_sort_in_a_large_pair() -> None:
         )
         lines, data, rewrites = lp._batched("L", cast(Any, net), 8, large)
         assert any(word in line for line in lines) and data.startswith("tied") == large
+        assert any(".of_masks" in line for line in lines) == large
         assert any(("hhsF_sound" if large else "hhs_sound") in line for line in rewrites + lines)
 
 

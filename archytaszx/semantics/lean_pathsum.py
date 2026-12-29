@@ -1847,28 +1847,30 @@ def _plain_round(side: _NetSide, ys: Sequence[int], m: int) -> bool:
     return bool(side.rows) and all(n == 2 for n in seen.values())
 
 
-def _half_checks(half: str, pin: str, run: str, m: int, large: bool) -> list[str]:
-    """The side conditions of a round of halved variables and its ties on the path sum ``run``."""
+def _half_checks(half: str, pin: str, run: str, m: int, bound: int, large: bool) -> list[str]:
+    """The side conditions of a round of halved variables and its ties, whose keys are below
+    ``bound``, on the path sum ``run``."""
     if not large:
         check = f"hhsOK {m} {half} {run} && pinsOK {pin} (hhsS {half} {run})"
         return [f"theorem {half}_ok : ({check}) = true := by decide +kernel"]
     after = f"(hhsF {half} {run})"
-    goals = [
-        f"hhsK {m} {half} {run}",
-        f"hhsP {m} {half} {run}",
-        f"hhsC {half} {run}",
-        f"(runsEnd {half}.keys (keyed {half} {run})).isEmpty",
-        f"(incB {pin}.keys && decide (sortB Nat.ble ({after}.path.filter {pin}.has) = {pin}.keys))",
-        f"decide (squash (sortB Nat.ble ({after}.cons.flatMap (pinKey {pin}))) = {pin}.keys)",
-    ]
-    names = [f"{half}_{x}" for x in ("keys", "phase", "cons", "runs", "path", "ties")]
+    goals = {
+        f"{half}_keys": f"hhsK {m} {half} {run}",
+        f"{half}_phase": f"hhsP {m} {half} {run}",
+        f"{half}_cons": f"hhsC {half} {run}",
+        f"{half}_runs": f"(runsEnd {half}.keys (keyed {half} {run})).isEmpty",
+        f"{pin}_ord": f"{pin}.ord 0 {bound}",
+        f"{pin}_path": f"((pathMask {pin} {after}.path).beq {pin}.mask && "
+        f"(pathCount {pin} {after}.path).beq {pin}.size)",
+        f"{pin}_cons": f"(consMask {pin} {after}.cons).beq {pin}.mask",
+    }
+    names = list(goals)
     return [
-        *(
-            f"theorem {name} : {goal} = true := by decide +kernel"
-            for name, goal in zip(names, goals, strict=True)
-        ),
-        f"theorem {half}_ok : (hhsFOK {m} {half} {run} && pinsOK {pin} {after}) = true :=",
-        f"  hhsF_pins {' '.join(names)}",
+        *(f"theorem {name} : {goal} = true := by decide +kernel" for name, goal in goals.items()),
+        f"theorem {half}_ok : hhsFOK {m} {half} {run} = true :=",
+        f"  hhsFOK_of {' '.join(names[:4])}",
+        f"theorem {pin}_ok : PinsB {pin} {after} :=",
+        f"  .of_masks {bound} {' '.join(names[4:])}",
         "",
     ]
 
@@ -1907,13 +1909,18 @@ def _batched(
             f"def {half} : RenT := {_pin_table([(y, y) for y in ys], flat=True)}",
             f"def {pin} : RenT := {_pin_table(edges)}",
             "",
-            *_half_checks(half, pin, run, m, large),
+            *_half_checks(half, pin, run, m, max((x for x, _ in edges), default=0) + 1, large),
             f"theorem {half}_len : {half}.keys.length = {len(ys)} := by decide +kernel",
             "",
         ]
+        half_ok, pin_ok, pins = (
+            (f"{half}_ok", f"{pin}_ok", "pinsB_sound")
+            if large
+            else (*(f"(Bool.and_eq_true_iff.1 {half}_ok).{i}" for i in (1, 2)), "pins_sound")
+        )
         rewrites += [
-            f"{sound} {m} _ {half} {run} _ (Bool.and_eq_true_iff.1 {half}_ok).1, {half}_len",
-            f"pins_sound {m} _ {pin} ({hhs} {half} {run}) _ (Bool.and_eq_true_iff.1 {half}_ok).2",
+            f"{sound} {m} _ {half} {run} _ {half_ok}, {half}_len",
+            f"{pins} {m} _ {pin} ({hhs} {half} {run}) _ {pin_ok}",
         ]
         data = f"(pinsS {pin} ({hhs} {half} {run}))"
         if large:
