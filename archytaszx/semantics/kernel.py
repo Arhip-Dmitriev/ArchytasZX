@@ -2274,19 +2274,40 @@ def subst(
 
 
 def _carried_floors(t: Theorem, clause: Clause) -> dict[Clause, Clause | None]:
-    """Each box floor ``n >= v`` of ``t`` with the floor ``m >= ceil((v - c)/a)`` it puts on the
-    fresh symbol of ``clause``, ``n = a*m + c`` on a multiplicity; None when every ``m``
-    meets it."""
+    """Each box floor ``n >= v`` and each shift from ``n >= v`` of ``t`` with the floor
+    ``m >= ceil((v - c)/a)`` it puts on the fresh symbol of ``clause``, ``n = a*m + c`` on a
+    multiplicity; None when every ``m`` meets it."""
     from archytaszx.semantics.restrict import AFFINE, GE, MULTIPLICITY
 
     if clause.kind != MULTIPLICITY or clause.form not in (AFFINE, GE) or not clause.fresh:
         return {}
     out: dict[Clause, Clause | None] = {}
     for c in restricting(t):
-        if _box_floor(c) and c.symbol == clause.symbol:
-            low = -((clause.c - _lows([c])[c.symbol]) // clause.a)
+        floor = _box_floor(c) and c.symbol == clause.symbol
+        if floor or (_guard_shift(c) and _floor_only(c.fresh_domain) and c.fresh == clause.symbol):
+            low = -((clause.c - _lows([c])[clause.symbol]) // clause.a)
             out[c] = _floor_clause(clause.fresh, low) if low > 0 else None
     return out
+
+
+def _shift_covered(t: Theorem, shift: Clause, restriction: Restriction) -> bool:
+    """Whether ``shift``, from ``n >= v`` on, holds at each value of ``n`` in ``restriction``, an
+    ``n = a*m + c`` or a side condition on ``n``, at which no box of ``t`` is negative."""
+    if not (_guard_shift(shift) and _floor_only(shift.fresh_domain)):
+        return False
+    named = [r for r in restriction.clauses if shift.fresh in _clause_symbols(r)]
+    if shift.symbol in {s for r in restriction.clauses for s in _clause_symbols(r)}:
+        return False
+    if any(r.substitutes for r in named):
+        floor = _carried_floors(t, named[0]).get(shift, shift) if len(named) == 1 else shift
+        if floor is shift:
+            return False
+        least = 0 if floor is None else _lows([floor])[named[0].fresh]
+        name = named[0].fresh
+    else:
+        least, name = _lows([shift])[shift.fresh], shift.fresh
+    lows = _lows([*named, *box_floors(t.lhs, t.rhs, tuple(named))])
+    return least <= lows.get(name, 0)
 
 
 def restricted(
@@ -2670,7 +2691,11 @@ def _check(artefact: object) -> Theorem:
                 inner, artefact.left, artefact.right, artefact.restriction, artefact.floors_used
             )
         held = restricting(inner)
-        if any(not _kept(c, artefact.restriction) for c in held):
+        if any(
+            not _kept(c, artefact.restriction)
+            and not _shift_covered(inner, c, artefact.restriction)
+            for c in held
+        ):
             raise KernelError("a family proof holds only under a restriction")
         out = inner
         for clause in artefact.restriction.clauses:
@@ -3882,6 +3907,7 @@ def lean(
             and semantic
             and not guards
             and (not theorem.domain or _guards(theorem) is not None)
+            and (theorem.lhs.parameters or theorem.rhs.parameters)
             and _OPAQUE_AXIOM.search(source)
         ):
             source = _bound_export(theorem, name, describe) or source
@@ -4524,9 +4550,9 @@ def _lean_restricted(
         held = ", ".join(c.text() for c in own if c.text())
         source = _lean_restricted(unpaired, name, describe, semantic, ranges=False)
         if semantic and _OPAQUE_AXIOM.search(source):
-            bound = _bound_export(unpaired, name, describe, own)
+            bound = _clause_export(theorem, unpaired, name, describe, own, held)
             if bound is not None:
-                return _shorter(theorem, bound, held)
+                return bound
         if semantic and _OPAQUE_AXIOM.search(source):
             concrete = _point_export(theorem, held)
             if concrete is not None and (
@@ -4549,9 +4575,9 @@ def _lean_restricted(
     try:
         source = (_stated if family else lean)(plain, name, describe, semantic=semantic)
         if family and semantic and _OPAQUE_AXIOM.search(source):
-            bound = _bound_export(plain, name, describe, theorem.domain)
+            bound = _clause_export(theorem, plain, name, describe, theorem.domain, text)
             if bound is not None:
-                return _shorter(theorem, bound, text)
+                return bound
     except KernelError:
         concrete = None
         if family and semantic:
@@ -4578,33 +4604,54 @@ def _lean_restricted(
     shifted = _lean_shift(plain, theorem, name, describe) if semantic else None
     if shifted is not None:
         return header(shifted, _pair_note(restriction) + f"; {_lifted_note(restriction)}")
+    if semantic and origin is not None and _OPAQUE_AXIOM.search(source):
+        whole = Theorem(_TOKEN, *origin, theorem.inference, theorem.assumptions, floors=False)
+        bound = _bound_export(whole, name, describe, theorem.domain)
+        if bound is not None:
+            return bound
     return header(source, _pair_note(restriction) + _substituted(restriction))
 
 
 def _unbound_export(
     theorem: Theorem, name: str, describe: Callable[[Diagram], str] | None
 ) -> str | None:
-    """The export of ``theorem`` over every value of the symbols its sides bind to a number; None
-    without such symbols, when the sides bind one to two numbers or one side leaves it open, or
-    when that export has an axiom."""
+    """The export of ``theorem`` from its box floors on, over every value of the symbols its sides
+    bind to a number; None without a floor or such a symbol, when the sides bind one to two
+    numbers or one side leaves it open, or when that export has an axiom."""
     left, right = theorem.lhs.copy(), theorem.rhs.copy()
-    if not (left.parameters or right.parameters):
-        return None
+    bound = bool(left.parameters or right.parameters)
     for one, other in ((left, right), (right, left)):
         for symbol in one.parameters.keys() & (other.parameters.keys() | _all_symbols(other)):
             if other.parameters.get(symbol) != one.parameters[symbol]:
                 return None
     left.set_parameters({})
     right.set_parameters({})
-    held = theorem.domain
-    free = Theorem(
-        _TOKEN, left, right, theorem.inference, theorem.assumptions, held, floors=bool(held)
-    )
     try:
+        free = Theorem(_TOKEN, left, right, theorem.inference, theorem.assumptions, theorem.domain)
+        if not (bound or free.domain):
+            return None
         source = lean(free, name, describe)
     except KernelError:
         return None
     return None if _OPAQUE_AXIOM.search(source) else source
+
+
+def _clause_export(
+    theorem: Theorem,
+    family: Theorem,
+    name: str,
+    describe: Callable[[Diagram], str] | None,
+    given: Sequence[Clause],
+    text: str,
+) -> str | None:
+    """The export of ``theorem``, named ``text`` in its header, without an axiom: at the point of
+    its clauses, or that of ``family`` with its corollary at ``given``; None without either."""
+    if not (family.lhs.parameters or family.rhs.parameters):
+        point = _point_export(theorem, text)
+        if point is not None and not _OPAQUE_AXIOM.search(point):
+            return point
+    bound = _bound_export(family, name, describe, given)
+    return None if bound is None else _shorter(theorem, bound, text)
 
 
 def _shorter(theorem: Theorem, source: str, text: str) -> str:
@@ -4638,6 +4685,9 @@ def _bound_export(
         return None
     text = ", ".join(c.text() for c in clauses if c.text())
     source = header(source, f"restricted to {text}: the family theorem, then {_RESTRICTED}")
+    fresh = {c.fresh for c in clauses if c.fresh}
+    if "\nnamespace General\n" in source:
+        clauses = [c for c in clauses if not (_box_floor(c) and c.symbol in fresh)]
     try:
         return corollary(source, clauses, name, _var)
     except RestrictUnsupported:
