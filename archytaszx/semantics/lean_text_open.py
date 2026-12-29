@@ -27,6 +27,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from archytaszx.semantics.lean_text_discard import Traced
+from archytaszx.semantics.lean_text_discard_chain import Chained
 from archytaszx.semantics.lean_text_linked import Linked
 
 NUMBERS = (10007, 10163, 10429, 10711, 11003, 11393, 11789, 12227, 12689, 13177, 13681, 14221)
@@ -116,12 +117,14 @@ def side(
     linked: Linked | None = None,
     well: bool = False,
     traced: Traced | None = None,
+    open_chain: Chained | None = None,
 ) -> str:
     """The Lean text of side ``i``: ``diagram`` is the diagram's name, its form in the theorem
     (empty for a plain one, else the expansion) and its copy counts; ``boxed``: whether it has
     boxes; ``doubled``: whether the pair and this side hold a discard; ``tactic`` proves its
     scalar; ``linked``: the side when its boxes have links; ``well``: whether a plain diagram has
-    the theorem ``_ok``; ``traced``: the side when its discards are open."""
+    the theorem ``_ok``; ``traced``: the side when its discards are open; ``open_chain``: the same
+    of a side whose box has links."""
     name, form, counts = diagram
     whole = env
     if linked is not None:
@@ -130,6 +133,9 @@ def side(
     mode = both
     if traced is not None:
         name, mode = traced.name, "opened"
+    if open_chain is not None:
+        name, mode = open_chain.base, "opened"
+        env = f"{{ {env} with mult := fun _ => {open_chain.count} }}"
     t = f"T{i}"
     vs = " ".join(free.bound)
     at = " ".join(free.shifted())
@@ -158,13 +164,14 @@ def side(
 
     src = f"({t}_src {vs})"
     up = f"({src}.up {both})"
-    dia = f"{up}.dia" if traced is None else f"{src}.opened"
+    dia = f"{up}.dia" if traced is None and open_chain is None else f"{src}.opened"
     k, dl = f"{t}_pairs", f"{t}_dims"
     ways = f"{src}.outs.all (·.out) && {src}.ins.all (!·.out)"
     far = f"{src}.links.map (fun l => {src}.dia.portDim l.2.{{}})"
     out = [
         linked.defined if linked is not None else "",
         traced.defined if traced is not None else "",
+        open_chain.defined if open_chain is not None else "",
         f"\n/-- The text of side {i}. -/\ndef {t} : String := {quoted}\n",
         f"theorem {t}_chars : {t} = String.ofList (chars% {t}) := krfl\n",
         (
@@ -215,7 +222,7 @@ def side(
                     f"  ends_of ({t}_bound {vs}) ({t}_even {vs})\n"
                 ),
             ]
-            if linked is not None
+            if linked is not None or open_chain is not None
             else [fact("ends", f"({ways} && {src}.fit) = true")]
         ),
         fact("sc", f"{src}.scalar = {t}_scalars {vs}"),
@@ -275,6 +282,30 @@ def side(
             none = f"chkSB ({k} {vs}) ({dl} {vs}) {linked.ends} ({t}_dia {vs}) {name} = true"
             out.append(fact("none", none))
             out.append(fact("some", f"decide ({src}.links ≠ []) = true"))
+    elif open_chain is not None:
+        g = f"{src}.nodes.filter (·.kind = .G)"
+        fam, pairs = open_chain.family, open_chain.links
+        out += [
+            fact("links", f"{src}.links.map (·.2) = {pairs}"),
+            fact("loops", f"{src}.loops = []"),
+            fact("zero", f"{src}.phases.lookup 0 = none"),
+            fact("cut", f"({g}).map (fun n => (n.outs, n.ins)) = ({g}).map fun n => ([], [n.dim])"),
+            fact("wide", f"{src}.outs.length = {open_chain.outs}"),
+            fact("slots", f"{src}.slots = {open_chain.slots}"),
+            fact(
+                "fit",
+                f"(chkSD ({k} {vs}) ({dl} {vs}) ({t}_dia {vs}) {name} {pairs} {fam}"
+                f" {open_chain.added} && copied ({t}_dia {vs}) {name} {pairs} {fam}"
+                f" {open_chain.added}) = true",
+            ),
+            open_chain.proved,
+        ]
+        proof = (
+            f"sideL_ok ({t}_codes {vs}) ({t}_fit {at}) {fam}_shut ({fam}_flat {at}) {t}_chars\n    "
+            f"({t}_read {vs}) ⟨{own_}⟩\n"
+            f"    ({t}_shape {at}) ({t}_links {at}) ({t}_loops {at}) ({t}_zero {at})\n"
+            f"    ({t}_cut {at}) ({t}_wide {at}) ({t}_slots {at})\n"
+        )
     elif traced is not None:
         g = f"{src}.nodes.filter (·.kind = .G)"
         cut = f"{src}.opened"
@@ -344,6 +375,14 @@ def side(
     if traced is not None:
         said = f"SideCh [{named}] {own} {traced.outs} {traced.slots} {t} ({_at(whole, free)})\n"
         said += f"    ({_at(total, free)}) {name}"
+    if open_chain is not None:
+        n, fam, m = _at(open_chain.count, free), open_chain.family, open_chain.slots
+        said = (
+            f"SideV [{named}] {own} {open_chain.outs} {t} ({_at(total, free)})\n"
+            f"    ({fam}.base.shapeTo ({_at(env, free)}) (fun _ => {n}) {m})\n"
+            f"    fun u u' => {fam}.base.famTraced {fam}.links {n} ({_at(env, free)})\n"
+            f"      ({fam}.base.bnd.drop {m}) {m} u u'"
+        )
     if linked is not None and linked.ring and not linked.bare:
         out.append(_by_cases(t, vs, said, proof, linked.ring, pos))
     else:
@@ -401,6 +440,24 @@ theorem main_text {free.binder}{hyps} : SameAt {free.values} T0 T1 := by
     ({proof}) rfl (T0_side {vs}) (T1_side {vs})
     (T0_total {at}{pos}) (T1_total {at}{pos})
 """
+
+
+def closing_chain(free: Open, proof: str, sides: Sequence[Chained], env: str) -> str:
+    """The Lean text of ``main_text`` for texts with discards in a chain."""
+    whole = closing_traced(free, "", ("", ""), True).split("  exact sameChannel_of", 1)[0]
+    vs = " ".join(free.bound)
+    at = " ".join(free.shifted())
+    pos = "".join(f" (Nat.succ_pos {bound(x)})" for x in free.positive)
+    a, b = (x.family for x in sides)
+    return (
+        f"{whole.replace(' : SameChannel ', ' : SameChain ')}"
+        f"  exact sameChain_of (c := 1) (E := {_at(env, free)}) {used_names(free.names)} rfl\n"
+        f"    (T0_side {vs}) (T1_side {vs}) (by decide +kernel)\n"
+        f"    (D := {sides[0].over}.base) (D' := {sides[1].over}.base)\n"
+        f"    (by decide +kernel) (by decide +kernel) ({proof})\n"
+        f"    ({a}_holds {at}) ({b}_holds {at})\n"
+        f"    (T0_total {at}{pos}) (T1_total {at}{pos})\n"
+    )
 
 
 def closing_traced(free: Open, proof: str, names: tuple[str, str], keyed: bool) -> str:

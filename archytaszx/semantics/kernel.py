@@ -4315,7 +4315,7 @@ def diagram_level(source: str) -> bool:
     stmt = source[starts[-1] : end if end >= 0 else None]
     if ": GFam where" in source and len(re.findall(r"\(F\d+ .*?\)\.ev σ", stmt)) == 2:
         return True
-    return re.search(r"\bDEqual\w*\b|\b(?:Same|Differ)(?:At|By|Channel|G)?\b", stmt) is not None
+    return re.search(r"\bDEqual\w*\b|\b(?:Same|Differ)(?:At|By|Channel|Chain|G)?\b", stmt) is not None
 
 
 CHAIN_STEPS = 12

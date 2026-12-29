@@ -225,10 +225,13 @@ import ArchytasZX.ReadSymFam
 import ArchytasZX.ReadCal
 import ArchytasZX.ReadCopy
 import ArchytasZX.ReadTrace
+import ArchytasZX.ReadTraceFam
+import ArchytasZX.ReadTraceSum
 import ArchytasZX.ReadConj
 import ArchytasZX.ReadBend
 import ArchytasZX.ReadDiscard
 import ArchytasZX.ReadFitDim
+import ArchytasZX.ReadDiscardFam
 import ArchytasZX.ReadTest
 import ArchytasZX.ReadChainEnd
 import ArchytasZX.RadixChain

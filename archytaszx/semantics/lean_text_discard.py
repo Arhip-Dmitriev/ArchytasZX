@@ -50,19 +50,19 @@ class Traced:
     slots: int
 
 
-def _lean(p: Port) -> str:
+def port_of(p: Port) -> str:
     return f"⟨{p[0]}, {str(p[1]).lower()}, {p[2]}⟩"
 
 
-def _pair(w: tuple[Port, Port]) -> str:
-    return f"({_lean(w[0])}, {_lean(w[1])})"
+def pair_of(w: tuple[Port, Port]) -> str:
+    return f"({port_of(w[0])}, {port_of(w[1])})"
 
 
-def _node(n: RawNode) -> str:
+def node_of(n: RawNode) -> str:
     return f"⟨{n[0]}, .{n[1]}, {n[2]}, {n[3]}, {n[4]}, {n[5]}⟩"
 
 
-def _list(items: Sequence[str]) -> str:
+def listed(items: Sequence[str]) -> str:
     return "[" + ", ".join(items) + "]"
 
 
@@ -76,16 +76,16 @@ def _diagram(
 ) -> str:
     return (
         f"\n/-- {said} -/\ndef {name} : Diagram :=\n"
-        f"  {{ nodes := {_list([_node(n) for n in nodes])},\n"
-        f"    wires := {_list([_pair(w) for w in wires])},\n"
-        f"    outs := {_list([_lean(p) for p in ends[0]])},\n"
-        f"    ins := {_list([_lean(p) for p in ends[1]])},\n"
-        f"    boxes := {_list(boxes)} }}\n"
+        f"  {{ nodes := {listed([node_of(n) for n in nodes])},\n"
+        f"    wires := {listed([pair_of(w) for w in wires])},\n"
+        f"    outs := {listed([port_of(p) for p in ends[0]])},\n"
+        f"    ins := {listed([port_of(p) for p in ends[1]])},\n"
+        f"    boxes := {listed(boxes)} }}\n"
         f"\ntheorem {name}_ok : {name}.WFb ∧ True := ⟨by decide +kernel, trivial⟩\n"
     )
 
 
-def _roles(
+def roles_of(
     raw: Sequence[tuple[Port, Port]], first: dict[int, int], twins: dict[int, list[int]]
 ) -> dict[int, tuple[int, int, int, int]]:
     """For each node its copy, its conjugate's node and the two more nodes of a conjugate ``F``."""
@@ -107,7 +107,29 @@ def _roles(
     return out
 
 
-def _rows(
+def halves(
+    read: Diagram,
+) -> tuple[dict[NodeId, int], set[int], dict[int, int], dict[int, list[int]], dict[int, int]]:
+    """The places of the nodes of ``read``, its discards among them, and in the doubled diagram the
+    place of each node, those of its conjugate and those of the discards inside the boxes."""
+    rank = {n: j for j, n in enumerate(sorted(read.nodes))}
+    both = double_with_origin(read)
+    place = {n: j for j, n in enumerate(sorted(both.diagram.nodes))}
+    first: dict[int, int] = {}
+    twins: dict[int, list[int]] = {}
+    caps: dict[int, int] = {}
+    for n, back in both.origin.items():
+        j = rank[back.node]
+        if back.sheet.name == "PLAIN":
+            first[j] = place[n]
+        elif back.sheet.name == "CONJUGATE":
+            twins.setdefault(j, []).append(place[n])
+        else:
+            caps[j] = place[n]
+    return rank, {rank[g] for g in discards(read)}, first, twins, caps
+
+
+def rows_of(
     read: Diagram,
     rank: dict[NodeId, int],
     roles: dict[int, tuple[int, int, int, int]],
@@ -142,24 +164,10 @@ def traced(
     """Side ``i``: ``read`` the text's diagram, ``raw`` the nodes, wires, boundary and boxes of the
     export's diagram ``name``, ``binder`` the open names with and without their type."""
     nodes, wires, (raw_outs, raw_ins), raw_boxes = raw
-    rank = {n: j for j, n in enumerate(sorted(read.nodes))}
-    gs = {rank[g] for g in discards(read)}
-    both = double_with_origin(read)
-    place = {n: j for j, n in enumerate(sorted(both.diagram.nodes))}
-    first: dict[int, int] = {}
-    twins: dict[int, list[int]] = {}
-    caps: dict[int, int] = {}
-    for n, back in both.origin.items():
-        j = rank[back.node]
-        if back.sheet.name == "PLAIN":
-            first[j] = place[n]
-        elif back.sheet.name == "CONJUGATE":
-            twins.setdefault(j, []).append(place[n])
-        else:
-            caps[j] = place[n]
-    roles = _roles(wires, first, twins)
+    rank, gs, first, twins, caps = halves(read)
+    roles = roles_of(wires, first, twins)
     held = {n[0]: n for n in nodes}
-    rows = _rows(read, rank, roles, held)
+    rows = rows_of(read, rank, roles, held)
 
     def port(ref: PortRef) -> Port:
         return rank[ref.node_id], ref.direction is Direction.OUTPUT, ref.index
@@ -243,8 +251,8 @@ def traced(
         )
         checks = ", ".join(["by decide +kernel"] * 8)
         defined += (
-            f"\ntheorem {new}_cut : Diagram.Bent {last} {new} {x} {d} {_lean(p)} {_lean(q)}\n"
-            f"    {_list([_pair(w) for w in rest])} :=\n  ⟨{checks}⟩\n"
+            f"\ntheorem {new}_cut : Diagram.Bent {last} {new} {x} {d} {port_of(p)} {port_of(q)}\n"
+            f"    {listed([pair_of(w) for w in rest])} :=\n  ⟨{checks}⟩\n"
         )
         steps.append((last, new))
         last = new
@@ -265,18 +273,10 @@ def traced(
     names = f"{a}_c"
     slots = len(outs) + len(ins)
     parts = " ".join(
-        _list([_node(n) for n in part]) for part in (os, fs, [n for n in opened if n[0] in gs])
+        listed([node_of(n) for n in part]) for part in (os, fs, [n for n in opened if n[0] in gs])
     )
     facts = ", ".join(["by decide +kernel"] * 18)
     conj = [held[roles[j][1]][3] if j in roles else 0 for j in range(len(rank))]
-    listed = _list([f"(.{kind}, {d}, {x}, {y})" for kind, d, x, y in rows])
-    split = "List.forall_mem_cons.2 ⟨?_, " * len(rows)
-    split += "fun _ h => absurd h List.not_mem_nil" + "⟩" * len(rows)
-    each = "".join(
-        f"  · exact .of{kind}{' rfl' if kind == 'X' else ''} fun k => by\n"
-        f"      simp only [{unfold}]\n      conj_phase\n"
-        for kind, *_ in rows
-    )
     defined += (
         f"\n/-- The nodes of {last} by their role and the node of {a}. -/\n"
         f"def {names} (r x : ℕ) : ℕ := (({table} : List (List ℕ)).getD r []).getD x 0\n"
@@ -287,11 +287,8 @@ def traced(
         f"    {parts}\n    {names} {a}_p :=\n  ⟨{facts}⟩\n"
     )
     proved = (
-        f"\ntheorem {a}_flat {bind} (j : ℕ) : ({env}).phase 0 j = 0 := by\n"
-        f"  first | rfl | simp [{unfold}]\n"
-        f"\ntheorem {a}_conj {bind} : ∀ r ∈ ({listed} : List (Kind × ℕ × ℕ × ℕ)),\n"
-        f"    ConjRow ({env}) r.1 r.2.1 r.2.2.1 r.2.2.2 := by\n  refine {split}\n{each}"
-        f"\n/-- {name} has the value of {a} with the ends of its discards traced out. -/\n"
+        conjugates(a, bind, env, unfold, rows)
+        + f"\n/-- {name} has the value of {a} with the ends of its discards traced out. -/\n"
         f"theorem {a}_traces {bind} : Diagram.Traces {a} {name} ({env}) {len(outs)} {slots} :=\n"
         f"  Diagram.traces_of {a}_dbl (Diagram.WF_of_WFb {a}_ok.1)"
         f" (Diagram.WF_of_WFb {last}_ok.1)\n"
@@ -299,6 +296,26 @@ def traced(
         f"      (by decide +kernel))\n"
     )
     return Traced(a, defined, proved, len(outs), slots)
+
+
+def conjugates(
+    a: str, bind: str, env: str, unfold: str, rows: Sequence[tuple[str, int, int, int]]
+) -> str:
+    """The theorems that phase row 0 is zero and that the phase rows ``rows`` are conjugate."""
+    table = listed([f"(.{kind}, {d}, {x}, {y})" for kind, d, x, y in rows])
+    split = "List.forall_mem_cons.2 ⟨?_, " * len(rows)
+    split += "fun _ h => absurd h List.not_mem_nil" + "⟩" * len(rows)
+    each = "".join(
+        f"  · exact .of{kind}{' rfl' if kind == 'X' else ''} fun k => by\n"
+        f"      simp only [{unfold}]\n      conj_phase\n"
+        for kind, *_ in rows
+    )
+    return (
+        f"\ntheorem {a}_flat {bind} (j : ℕ) : ({env}).phase 0 j = 0 := by\n"
+        f"  first | rfl | simp [{unfold}]\n"
+        f"\ntheorem {a}_conj {bind} : ∀ r ∈ ({table} : List (Kind × ℕ × ℕ × ℕ)),\n"
+        f"    ConjRow ({env}) r.1 r.2.1 r.2.2.1 r.2.2.2 := by\n  refine {split}\n{each}"
+    )
 
 
 def _own_boxes(
@@ -324,8 +341,20 @@ def _own_boxes(
         mult = {m for m, xs, ps in found if (seen and seen <= xs) or (legs and legs <= ps)}
         if len(mult) != 1:
             raise Undoubled("the proof is over other boxes than the text's")
-        out.append(f"⟨{k}, {mult.pop()}, none, {nodes}, {_list([_lean(p) for p in ports])}⟩")
+        out.append(f"⟨{k}, {mult.pop()}, none, {nodes}, {listed([port_of(p) for p in ports])}⟩")
     return out
 
 
-__all__ = ["Traced", "Undoubled", "traced"]
+__all__ = [
+    "Traced",
+    "Undoubled",
+    "conjugates",
+    "halves",
+    "listed",
+    "node_of",
+    "pair_of",
+    "port_of",
+    "roles_of",
+    "rows_of",
+    "traced",
+]

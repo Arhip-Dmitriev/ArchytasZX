@@ -59,7 +59,7 @@ class Unlinked(Exception):
     """A copied diagram of a form that :func:`linked` does not read."""
 
 
-def _held(source: str, name: str, kind: str) -> str:
+def held_definition(source: str, name: str, kind: str) -> str:
     """The definition ``name`` of type ``kind``."""
     at = source.rfind(f"\ndef {name} : {kind} ")
     if at < 0:
@@ -67,7 +67,7 @@ def _held(source: str, name: str, kind: str) -> str:
     return source[at : source.index("\n\n", at + 1)]
 
 
-def _field(body: str, name: str) -> str:
+def list_field(body: str, name: str) -> str:
     """The list in the field ``name`` of ``body``."""
     at = body.find(f"{name} := [")
     if at < 0:
@@ -158,7 +158,7 @@ def linked(
     name, form, thin, times, ring = held.name, held.form, held.thin, held.count, held.ring
     if form == "expandOpen":
         return _open(source, i, name, held.chain, times, text_ends)
-    body = _held(source, name, "FamDiagram")
+    body = held_definition(source, name, "FamDiagram")
     if re.search(r"^  (?:pairs|dim|legs) := ", body, re.MULTILINE):
         raise Unlinked("the copies are linked in pairs or differ in their legs or dimensions")
     if (ph := re.search(r"^  ph := (\w+)", body, re.MULTILINE)) and not re.search(
@@ -168,22 +168,22 @@ def linked(
     indexed = "\n  ph := [(" in body
     if indexed and (rows is None or ring):
         raise Unlinked("a phase that depends on the copy")
-    nodes = [m[0] for m in _NODE.finditer(_field(body, "nodes")) if int(m[1]) < count]
+    nodes = [m[0] for m in _NODE.finditer(list_field(body, "nodes")) if int(m[1]) < count]
     base = f"Q{i}"
-    links = re.findall(rf"⟨({_PORT.pattern}), ({_PORT.pattern}), ", _field(body, "links"))
+    links = re.findall(rf"⟨({_PORT.pattern}), ({_PORT.pattern}), ", list_field(body, "links"))
     pairs = ", ".join(f"({m[0]}, {m[4]})" for m in links)
     _same_links(tied, pairs)
-    boxes = _BOX.findall(_field(body, "boxes"))
+    boxes = _BOX.findall(list_field(body, "boxes"))
     defined = _diagram(i, nodes, _ordered(wires), outs, ins, boxes)
     if not boxes:
-        if len(nodes) != len(_NODE.findall(_field(body, "nodes"))):
+        if len(nodes) != len(_NODE.findall(list_field(body, "nodes"))):
             raise Unlinked("a side without copies that has added nodes")
         return Linked(base, defined, "[]", times, term, "", "", f"{base}.outs.length", ring, True)
-    added = {int(m[1]) for m in _NODE.finditer(_field(body, "nodes"))} - set(range(count))
+    added = {int(m[1]) for m in _NODE.finditer(list_field(body, "nodes"))} - set(range(count))
     if added != {int(x) for x in re.findall(r"\d+", thin)}:
         raise Unlinked("a statement that keeps nodes added at chain ends")
     joined = {q for ab in tied for q in ab}
-    listed_wires = _ports(_field(body, "wires"))
+    listed_wires = _ports(list_field(body, "wires"))
     free = [w for w in _ordered(wires) if not joined & {*w}]
     if list(zip(listed_wires[::2], listed_wires[1::2], strict=True)) != free:
         raise Unlinked("the proof lists the wires in another order")
@@ -255,11 +255,11 @@ def _open(
 ) -> Linked:
     """Side ``i`` stated as ``name.expandOpen chain count``."""
     wires = text_ends[0]
-    body = _held(source, name, "Diagram")
-    held = _ports(_field(body, "wires"))
+    body = held_definition(source, name, "Diagram")
+    held = _ports(list_field(body, "wires"))
     if list(zip(held[::2], held[1::2], strict=True)) != _ordered(wires):
         raise Unlinked("the proof lists the wires in another order")
-    _same_links(text_ends[4], _held(source, chain, "DChain"))
+    _same_links(text_ends[4], held_definition(source, chain, "DChain"))
     return Linked(
         name,
         "",
@@ -296,4 +296,12 @@ def _diagram(
     )
 
 
-__all__ = ["Copies", "Linked", "Unlinked", "copies", "linked"]
+__all__ = [
+    "Copies",
+    "Linked",
+    "Unlinked",
+    "copies",
+    "held_definition",
+    "linked",
+    "list_field",
+]

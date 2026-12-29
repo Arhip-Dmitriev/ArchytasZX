@@ -53,14 +53,23 @@ from archytaszx.semantics.lean_text_copy import (
     with_index,
 )
 from archytaszx.semantics.lean_text_discard import Undoubled, traced
+from archytaszx.semantics.lean_text_discard_chain import Chained, chained
 from archytaszx.semantics.lean_text_form import form_tactic, weight_order
-from archytaszx.semantics.lean_text_linked import Linked, Unlinked, copies, linked
+from archytaszx.semantics.lean_text_linked import (
+    Linked,
+    Unlinked,
+    copies,
+    held_definition,
+    linked,
+    list_field,
+)
 from archytaszx.semantics.lean_text_open import (
     MOST,
     SMALL,
     Open,
     bound,
     closing,
+    closing_chain,
     closing_traced,
     opened,
     side,
@@ -103,9 +112,13 @@ CHANNEL = (
     "conjugate (SameChannel of ArchytasZX/ReadDiscard.lean)"
 )
 
+CHAIN = CHANNEL.replace(
+    "SameChannel of ArchytasZX/ReadDiscard", "SameChain of ArchytasZX/ReadDiscardFam"
+)
+
 _MAIN = re.compile(
     r"^theorem main_text(?P<given>(?: \([^()]*\))*) : "
-    r"(?P<kind>Same|Differ)(?:(?:At|By|Channel) \[(?P<at>[^\]]*)\])? T0 T1 :=",
+    r"(?P<kind>Same|Differ)(?:(?:At|By|Channel|Chain) \[(?P<at>[^\]]*)\])? T0 T1 :=",
     re.MULTILINE,
 )
 
@@ -162,9 +175,10 @@ def stated(source: str) -> str | None:
     if typed is not None:
         read = " and ".join(re.findall(r"\bU[01]\b", typed[1]))
         texts += f"; main_typed states the same of the whole typed text, {read}"
-    traced = main["kind"] == "Same" and " : SameChannel [" in main[0]
+    in_chain = " : SameChain [" in main[0]
+    traced = in_chain or " : SameChannel [" in main[0]
     mixed = traced or re.search(r"\bcls% true T0 |\bsym% \w+ T0 true ", source) is not None
-    texts += f"; {CHANNEL}" if traced else ""
+    texts += f"; {CHAIN if in_chain else CHANNEL}" if traced else ""
     what = "channel" if mixed else "tensor"
     same = f"different {what}s" if main["kind"] == "Differ" else f"the same {what}"
     return (
@@ -1418,6 +1432,8 @@ def _open(
     whole_free = free
     copied_mix = any(held) and any(re.search(r"\.expandKs?\b", x) for x in ending.diagrams)
     keyed = False
+    open_chains: list[Chained] = []
+    linked_mix = any(held) and all(re.search(_LINKED, x) for x in ending.diagrams)
     for i, typed in enumerate(texts):
         text, free, name_of = typed, whole_free, indices(typed) if by_copy is not None else []
         if name_of:
@@ -1439,9 +1455,33 @@ def _open(
         name, _, form = parts[0].partition(".")
         chain = None
         if re.search(_LINKED, ending.diagrams[i]):
-            if any(held):
-                raise TextUnread("a chain in a text with discards")
+            if any(held) and not linked_mix:
+                raise TextUnread("a chain against a side without one in a text with discards")
+            if linked_mix and by_copy is not None:
+                raise TextUnread("a phase by copy in a text with discards")
             rows = (by_copy.shared, by_copy.own) if by_copy is not None and name_of else None
+            if linked_mix:
+                open_chains.append(_open_chain(source, i, ending, read, free, unfold))
+                said = _written(
+                    source, ending.scalars[i], [used := _args(_bare(ending.scalars[i]))[0]]
+                )
+                opened = f"unfold {used}\n  " if said != ending.scalars[i] else ""
+                out.append(
+                    side(
+                        i,
+                        _quote(text),
+                        free,
+                        ending.env,
+                        (open_chains[-1].base, "", ""),
+                        True,
+                        (True, held[i]),
+                        unfold,
+                        ending.scalars[i],
+                        opened + _scalar_tactic(text, said, free, True),
+                        open_chain=open_chains[-1],
+                    )
+                )
+                continue
             chain = _chain(source, i, _bare(ending.diagrams[i]), read, rows)
             name, form = chain.base, ""
             modules += ["ReadSymFam", "ReadFitDim"]
@@ -1501,7 +1541,10 @@ def _open(
             )
         )
     _marked(out, origins)
-    if "ReadDiscard" in modules:
+    if open_chains:
+        out.append(closing_chain(whole_free, ending.proof, open_chains, ending.env))
+        modules += ["ReadDiscardFam", "ReadFitDim"]
+    elif "ReadDiscard" in modules:
         two = [_args(_bare(x))[0].partition(".")[0] for x in ending.diagrams]
         out.append(closing_traced(whole_free, ending.proof, (two[0], two[1]), keyed))
     elif by_copy is None:
@@ -1520,7 +1563,29 @@ def _open(
         whole = _imported(whole, f"ArchytasZX.{module}")
     if "ReadDiscard" in modules:
         whole = header(whole, f"main_text: {CHANNEL}")
+    if open_chains:
+        whole = header(whole, f"main_text: {CHAIN}")
     return whole
+
+
+def _open_chain(
+    source: str, i: int, ending: _Ending, read: Diagram, free: Open, unfold: str
+) -> Chained:
+    """Side ``i``, stated as linked copies, its discards open."""
+    try:
+        whole = copies(source, _bare(ending.diagrams[i]), _args)
+        if whole.form != "famExpand" or whole.ring:
+            raise TextUnread("discards in a ring or in a chain of another form")
+        body = held_definition(source, whole.name, "FamDiagram")
+        if re.search(r"^  (?:pairs|dim|legs|ph) := ", body, re.MULTILINE):
+            raise TextUnread("discards in copies that differ or are linked in pairs")
+        fields = {x: list_field(body, x) for x in ("nodes", "wires", "outs", "ins", "boxes")}
+        fields["links"] = list_field(body, "links")
+        over = (whole.name, whole.thin, whole.count)
+        binder = (" ".join(free.bound), free.binder)
+        return chained(i, read, fields, over, binder, ending.env, unfold)
+    except (Unlinked, Undoubled) as why:
+        raise TextUnread(str(why)) from None
 
 
 _LINKED = r"\.(?:famExpand|expandOpen)\b|\bside[LR]\b"
