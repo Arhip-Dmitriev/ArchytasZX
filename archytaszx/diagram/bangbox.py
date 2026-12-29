@@ -53,8 +53,8 @@ from types import MappingProxyType
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.dimension import Dim
-from archytaszx.algebra.phase import PhaseVector
-from archytaszx.algebra.scalar import Scalar
+from archytaszx.algebra.phase import PhaseVector, undefined_text
+from archytaszx.algebra.scalar import Scalar, ScalarUndefinedError
 from archytaszx.diagram.generators import PhaseSchema
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef, Wire
 
@@ -1863,7 +1863,11 @@ def _scalar_at(scalar: Scalar, name: str, value: int | sp.Expr) -> Scalar:
     symbols = [x for x in scalar.to_sympy().free_symbols if str(x) == name]
     if not symbols:
         return scalar
-    return Scalar(scalar.to_sympy().xreplace({symbols[0]: sp.sympify(value)}))
+    at = {symbols[0]: sp.sympify(value)}
+    out = scalar.to_sympy().xreplace(at)
+    if out.has(sp.zoo, sp.nan):
+        raise ScalarUndefinedError(undefined_text("scalar", scalar.to_sympy(), at))
+    return Scalar(out)
 
 
 @dataclass(frozen=True, slots=True)

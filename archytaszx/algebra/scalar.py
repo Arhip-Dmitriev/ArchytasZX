@@ -77,7 +77,7 @@ from archytaszx.algebra.branch import (
     to_complex,
 )
 from archytaszx.algebra.dimension import Dim, DimensionError
-from archytaszx.algebra.phase import Phase
+from archytaszx.algebra.phase import Phase, undefined_text
 
 
 class ScalarError(Exception):
@@ -99,6 +99,10 @@ class ScalarGrammarError(ScalarError):
     Raised for non-exact numeric input (e.g. floats where an exact rational is
     required) and other malformed constructor arguments.
     """
+
+
+class ScalarUndefinedError(ScalarGrammarError):
+    """A scalar has no value at the numbers put in."""
 
 
 class ScalarSumError(ScalarError):
@@ -3448,8 +3452,11 @@ class Scalar:
         def put(expr: sp.Expr) -> sp.Expr:
             return cast(sp.Expr, expr.subs(subs_dict))
 
+        out = put(self._expr)
+        if out.has(sp.zoo, sp.nan):
+            raise ScalarUndefinedError(undefined_text("scalar", self._expr, subs_dict))
         try:
-            return Scalar(put(self._expr))
+            return Scalar(out)
         except ScalarGrammarError:
             return Scalar(_unsettled(retaken, self._expr, put))
 

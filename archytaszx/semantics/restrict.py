@@ -65,7 +65,7 @@ from archytaszx.diagram.bangbox import (
     peel_one,
 )
 from archytaszx.diagram.graph import Diagram
-from archytaszx.semantics.decide import DecideGrammarError, _free_symbols
+from archytaszx.semantics.decide import ClauseError, DecideGrammarError, _free_symbols
 
 MULTIPLICITY = "multiplicity"
 DIMENSION = "dimension"
@@ -1317,13 +1317,13 @@ def _fresh_symbol(clause: Clause) -> sp.Symbol:
 
 def subst_one(diagram: Diagram, restriction: Restriction) -> Diagram:
     """``diagram`` with every clause of ``restriction`` substituted in order;
-    DecideGrammarError where a phase, scalar or dimension does not take one."""
+    ClauseError where a box, phase, scalar or dimension does not take one."""
     out = diagram
     for clause in restriction.clauses:
         try:
             out = apply_clause(out, clause)
         except (BangBoxError, DimensionError, PhaseError, ScalarError) as exc:
-            raise DecideGrammarError(f"clause {clause.text()!r} cannot be put in: {exc}") from exc
+            raise ClauseError(f"clause {clause.text()!r} cannot be put in: {exc}") from exc
     return out
 
 

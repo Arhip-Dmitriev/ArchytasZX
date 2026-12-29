@@ -222,6 +222,16 @@ def test_a_pair_port_outside_the_paired_box_is_refused(left: str, right: str) ->
             parse_dsl(text)
 
 
+def test_a_pair_box_wired_past_its_ports_is_refused() -> None:
+    text = (
+        "dim d; count n; v = Z(0 -> 2, d); f = F(d); wire v.out0 -- f.in0, f.out0 -- v.out1; "
+        "repeat n as V index j: v; pairs P of V index m: f; left P: {}; right P: v.out1"
+    )
+    assert parse_dsl(text.format("v.out0")).bang_boxes
+    with pytest.raises(ParseDomainError, match="is not one of its left or right ports"):
+        parse_dsl(text.format("v.out1"))
+
+
 CLAUSES = [
     (
         "w = Z(1 -> 1, d) phase{4: 1/3}",
@@ -243,21 +253,62 @@ CLAUSES = [
         "",
     ),
     (
+        (
+            "dim d; count n; v0 = X(0 -> 3, d^2) phase{k: k*2^j/d}; v1 = Zp(2 -> 0, d^2) "
+            "phase{x, y: x*y/2^(m-j+1)}; wire v0.out1 -- v1.in0, v0.out2 -- v1.in1; repeat n as V "
+            "index j: v0; pairs P of V index m: v1; left P: v0.out1; right P: v0.out2; copy "
+            "scalar V: 1/(j-1); scalar -1*((1+I)^n)"
+        ),
+        (
+            "dim d; count n; v0 = X(0 -> 3, d^2) phase{k: k*2^j/d}; v1 = Zp(2 -> 0, d^2) "
+            "phase{x, y: x*y/2^(m-j+1)}; wire v0.out1 -- v1.in0, v0.out2 -- v1.in1; repeat n as V "
+            "index j: v0; pairs P of V index m: v1; left P: v0.out1; right P: v0.out2; copy "
+            "scalar V: 1/(j-1); scalar d^(-n/2)"
+        ),
+        " for n = 3",
+        "",
+    ),
+    (
+        (
+            "dim d; count n; a = Z(1 -> 1, d) phase{k: k/j}; repeat n as V index j: a; "
+            "tree V: a.in0 <- a.out0; inputs a.in0; outputs a.out0"
+        ),
+        "dim d; count n; a = Z(1 -> 1, d); repeat n: a; inputs a.in0; outputs a.out0",
+        " for n = 2",
+        "",
+    ),
+    (
+        (
+            "count n; repeat n as A: u = Z(1 -> 1, literal 2); repeat 2*n as B: v = Z(1 -> 1, "
+            "literal 2) phase{1: -1/8}; wire u.out0 -- v.in0; chain B: v.out0 -> v.in0; inputs "
+            "u.in0; outputs v.out0"
+        ),
+        (
+            "count n = 2; repeat n as A: u = Z(1 -> 1, literal 2); repeat 2*n as B: v = Z(1 -> "
+            "1, literal 2) phase{1: -1/8}; wire u.out0 -- v.in0; chain B: v.out0 -> v.in0; "
+            "inputs u.in0; outputs v.out0"
+        ),
+        "",
+        "",
+    ),
+    (
         "count n >= 40; v = Z(1 -> 1); repeat x in 2^n as V: v; inputs v.in0[x]; outputs v.out0[x]",
         "count n >= 40; v = Z(1 -> 1); repeat x in 2^n as V: v; inputs v.in0[x]; outputs v.out0[x]",
         " for n = 2",
         "",
     ),
 ]
-"""A clause that a phase, a pair box or a general box does not take: left, right, clause, answer."""
+"""A number at which a side has no expansion: left, right, clause, answer."""
 
 
 @pytest.mark.parametrize(("left", "right", "clause", "head"), CLAUSES)
-def test_a_clause_that_cannot_be_put_in_is_refused(
+def test_a_clause_that_cannot_be_put_in_is_unknown(
     left: str, right: str, clause: str, head: str, tmp_path: Path
 ) -> None:
     said_ = answered(left, right, clause, tmp_path)[0]
-    assert said_.startswith("error: clause "), said_
+    assert said_.startswith("decide: unknown"), said_
+    assert "cannot be put in: " in said_ and "so there is no diagram" in said_, said_
+    assert not re.search(r"\b(zoo|nan|counterexample)\b", said_), said_
 
 
 CHANNELS = [
@@ -295,6 +346,46 @@ def test_a_pair_that_has_no_doubling(
 ) -> None:
     said_ = answered(left, right, clause, tmp_path)[0]
     assert said_.startswith(f"decide: {head}"), said_
+
+
+DECLARED = [
+    (
+        (
+            "dim d = 2; count m; v0 = Z(1 -> 1, d^2) phase{k: k/j}; repeat m as V index j: v0; "
+            "tree V: v0.in0 <- v0.out0 position p; inputs v0.in0; outputs v0.out0"
+        ),
+        (
+            "count n; count m = 3; v0 = Z(1 -> 2, 2^n); v1 = X(1 -> 1, 2^n); wire v0.out1 -- "
+            "v1.in0; repeat n as V index j: v0; repeat literal 1 as U index j: v1; inputs v0.in0; "
+            "outputs v0.out0, v1.out0; copy scalar V: j/n; scalar 1/(n-m)"
+        ),
+        (
+            "unknown for m = 3 by none: clause 'm = 3' cannot be put in: the phase k/j is "
+            "undefined at j = 0, so there is no diagram"
+        ),
+    ),
+    (
+        (
+            "dim d; count n = 1; v0 = F(2); v1 = G(0 -> 1, 2); v2 = B(2, d); wire v1.out0 -- "
+            "v0.in0; repeat n as V: v0, v1; scalar exp(I*pi/4)"
+        ),
+        (
+            "dim d; count n; v0 = X(0 -> 3, d); v1 = Zp(1 -> 1, d) phase{x, y: x*y/2^(m-j+1)}; "
+            "v2 = Z(2 -> 1, d); wire v0.out1 -- v1.in0, v1.out0 -- v2.in0; repeat n-1 as V index "
+            "j: v0, v2; pairs P of V index m: v1; left P: v0.out1; right P: v2.in0; inputs "
+            "v2.in1; outputs v0.out0, v0.out2, v2.out0"
+        ),
+        "unequal for n = 1 by doubled: doubled, interface: boundary input count 4 != 0",
+    ),
+]
+"""A value that one side declares, where a phase has no value or the family no doubling."""
+
+
+@pytest.mark.parametrize(("left", "right", "text"), DECLARED)
+def test_a_declared_value_put_into_the_other_side(
+    left: str, right: str, text: str, tmp_path: Path
+) -> None:
+    assert answered(left, right, "", tmp_path)[0].startswith(f"decide: {text}")
 
 
 COPIES = [

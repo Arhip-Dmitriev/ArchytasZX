@@ -64,6 +64,7 @@ written with (:mod:`~archytaszx.semantics.as_written`).
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import enum
 import itertools
@@ -82,8 +83,8 @@ from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import DimensionError
 from archytaszx.algebra.laurent import LaurentError
 from archytaszx.algebra.pathsum import PathSumError
-from archytaszx.algebra.phase import PhaseError
-from archytaszx.algebra.scalar import Scalar, ScalarError
+from archytaszx.algebra.phase import PhaseError, PhaseUndefinedError
+from archytaszx.algebra.scalar import Scalar, ScalarError, ScalarUndefinedError
 from archytaszx.diagram.bangbox import (
     BangBoxError,
     expand_concrete_boxes,
@@ -160,6 +161,10 @@ class DecideError(Exception):
 
 class DecideGrammarError(DecideError):
     """A request is malformed: a wrong argument type or an out-of-range bound."""
+
+
+class ClauseError(DecideGrammarError):
+    """A diagram has no expansion with a clause put in."""
 
 
 class EqualityVerdict(enum.Enum):
@@ -1666,6 +1671,8 @@ def decide_general(
     except (BangBoxError, DecideGrammarError) as exc:
         counts = isinstance(exc, BangBoxError) or isinstance(exc.__cause__, BangBoxError)
         refused = count_not_allowed(left, right, restrict) if counts else None
+        if refused is None and isinstance(exc, ClauseError):
+            refused = _no_diagram(str(exc), restrict)
         if refused is None:
             raise
         return refused
@@ -1786,7 +1793,7 @@ def _refuted_at_least_counts(
             continue
         try:
             pair = left.substitute(at), right.substitute(at)
-        except (BangBoxDomainError, ScalarGrammarError):
+        except (BangBoxDomainError, PhaseUndefinedError, ScalarGrammarError):
             continue
         if any(d.family is not None or len(d.nodes) > _FEW_NODES for d in pair):
             continue
@@ -1890,7 +1897,10 @@ def _decide_general_boxes(
     while a side keeps a general box."""
     from archytaszx.semantics.decision_check import checked
 
-    pair, at, rest = numbers_put_in(left, right, restrict)
+    try:
+        pair, at, rest = numbers_put_in(left, right, restrict)
+    except ClauseError as exc:
+        return _no_diagram(str(exc), restrict)
     if any(side.family is not None for side in pair):
         found = _where_defined(_decide_open_counts(*pair, at, rest, again), *pair)
         return checked(found, *pair)
@@ -2000,6 +2010,18 @@ def _extended(diagram: Diagram) -> bool:
     return any(box.is_extended for box in diagram.bang_boxes.values())
 
 
+def _no_diagram(why: str, restrict: Restriction | str | Mapping[str, str] | None) -> Decision:
+    """UNKNOWN for a pair with a side that is no diagram at the numbers put in."""
+    from archytaszx.semantics.restrict import parse_restriction
+
+    return Decision(
+        EqualityVerdict.UNKNOWN,
+        DecisionMethod.NONE,
+        f"{why}, so there is no diagram",
+        restriction=None if restrict is None else parse_restriction(restrict),
+    )
+
+
 def _no_expansion(why: str, restrict: Restriction | str | Mapping[str, str] | None) -> Decision:
     """UNKNOWN for a pair with a box whose written number of copies cannot be made."""
     from archytaszx.semantics.restrict import parse_restriction
@@ -2068,9 +2090,10 @@ def _decide_equal(
             left, right = expand_concrete_boxes(left), expand_concrete_boxes(right)
         except BangBoxError as exc:
             return _no_expansion(str(exc), restrict)
-        except (DimensionError, PhaseError, ScalarError):
-            why = "a phase, scalar or dimension has no value at one of the copies"
-            return _no_expansion(why, restrict)
+        except (PhaseUndefinedError, ScalarUndefinedError) as exc:
+            return _no_diagram(f"{exc} in one of the copies", restrict)
+        except (DimensionError, PhaseError, ScalarError) as exc:
+            return _no_expansion(f"{exc} at one of the copies", restrict)
     settled = _congruence_first(left, right) if restrict is None and not mixed else None
     if settled is not None:
         return _certify(settled, left, right, describe, prove_equal)
@@ -3175,17 +3198,12 @@ def _decide(
                 stops=withheld_stops,
             )
         point_family = _POINT_FAMILY.get()
+        family = None
+        if point_family is not None and left is point_family[3] and right is point_family[4]:
+            with contextlib.suppress(MixedDomainError):
+                family = (double(point_family[0]), double(point_family[1]))
         token = _POINT_FAMILY.set(
-            None
-            if point_family is None
-            else (
-                double(point_family[0]),
-                double(point_family[1]),
-                point_family[2],
-                *doubled,
-            )
-            if left is point_family[3] and right is point_family[4]
-            else None
+            None if family is None or point_family is None else (*family, point_family[2], *doubled)
         )
         try:
             inner = _decide(

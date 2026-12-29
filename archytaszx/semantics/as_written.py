@@ -114,12 +114,16 @@ def _left_free(
     side: Diagram, pair: tuple[Diagram, Diagram], clauses: Collection[Clause]
 ) -> set[str]:
     """The free symbols of ``side`` with every count and dimension that ``clauses`` fix put in."""
+    from archytaszx.semantics.decide import ClauseError
+
     if clauses:
         fixed = tuple(
             c for c in validate(Restriction(tuple(clauses)), *pair).clauses if c.form == EQ
         )
-        if fixed:
+        try:
             side = subst_one(side, Restriction(fixed))
+        except ClauseError:
+            return set(_all_symbols(side)) - {c.symbol for c in fixed}
     return set(_all_symbols(side))
 
 

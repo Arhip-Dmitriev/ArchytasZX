@@ -1460,8 +1460,9 @@ def _next_copy_dim(dim: Dim, index: str | None) -> Dim | None:
 def _check_bangbox_links(diagram: Diagram, issues: list[ValidationIssue]) -> None:
     """Every chain link joins two resolvable ports of equal dimension and opposite direction;
     an open chain's link ports are each wired outside the scope or a boundary slot, a cyclic
-    chain's ``p`` is wired to its ``q``; a pair box's left and right ports lie in the box it pairs;
-    an index symbol is read only inside the scope of some box binding it."""
+    chain's ``p`` is wired to its ``q``; a pair box is wired to its left and
+    right ports only, which lie in the box it pairs; an index symbol is read only inside the
+    scope of some box binding it."""
     if not diagram.bang_boxes:
         return
     partner: dict[PortRef, PortRef] = {}
@@ -1531,6 +1532,12 @@ def _check_bangbox_links(diagram: Diagram, issues: list[ValidationIssue]) -> Non
                             f"pair box {box_id!r}: {side} port {ref!r} is not in the box "
                             f"{box.pair_of!r} whose copies it pairs"
                         )
+            for _, outside in outside_crossings(diagram, box.node_scope):
+                if outside not in box.left_ports | box.right_ports:
+                    refuse(
+                        f"pair box {box_id!r} is wired to {outside!r}, which is not one of its "
+                        "left or right ports"
+                    )
         if box.tree_parent is not None:
             _check_tree(diagram, box, partner, boundary, refuse)
         if box.feed is not None:

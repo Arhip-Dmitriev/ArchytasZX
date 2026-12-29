@@ -85,8 +85,19 @@ class PhaseGrammarError(PhaseError):
     """
 
 
+class PhaseUndefinedError(PhaseGrammarError):
+    """A phase has no value at the numbers put in."""
+
+
 PhaseSymbolKey = Union[str, "Phase"]
 PhaseSubstituteValue = Union[int, "sp.Rational", "sp.Expr", "Phase"]
+
+
+def undefined_text(kind: str, expr: sp.Expr, values: Mapping[sp.Symbol, sp.Expr]) -> str:
+    """``the phase k/j is undefined at j = 0``."""
+    shown = str(expr.xreplace({INDEX: sp.Symbol("k"), INDEX2: sp.Symbol("k2")})).replace("**", "^")
+    at = ", ".join(f"{name} = {value}" for name, value in sorted(values.items(), key=str))
+    return f"the {kind} {shown} is undefined at {at}"
 
 
 def _check_symbol_name(name: str) -> None:
@@ -318,7 +329,7 @@ class Phase:
         turns = self._turns.xreplace({INDEX: sp.Integer(index)})
         if turns.has(sp.zoo, sp.nan):
             shown = str(self._turns.xreplace({INDEX: sp.Symbol("k")})).replace("**", "^")
-            raise PhaseGrammarError(f"the phase {shown} is undefined at k = {index}")
+            raise PhaseUndefinedError(f"the phase {shown} is undefined at k = {index}")
         return Phase(turns)
 
     def scale(self, factor: int) -> Phase:
@@ -364,7 +375,10 @@ class Phase:
                     f"substitution value for {name!r} must be int, sympy Rational, sympy "
                     f"expression or Phase, got {type(value).__name__}"
                 )
-        return Phase(self._turns.subs(subs_dict))
+        turns = self._turns.subs(subs_dict)
+        if turns.has(sp.zoo, sp.nan):
+            raise PhaseUndefinedError(undefined_text("phase", self._turns, subs_dict))
+        return Phase(turns)
 
     @staticmethod
     def _phase_symbol_name(key: Phase) -> str:

@@ -155,6 +155,7 @@ from archytaszx.semantics.contract_numeric import ContractError
 from archytaszx.semantics.contract_symbolic import SymbolicContractionError
 from archytaszx.semantics.decide import (
     DECIDE_SATURATION_LIMITS,
+    ClauseError,
     DecideError,
     Decision,
     DecisionMethod,
@@ -1344,7 +1345,10 @@ def _expanded(
     how it prints; None for a plain pair or one that keeps a general box."""
     if restriction is None or (left.family is None and right.family is None):
         return None
-    pair, _at, rest = numbers_put_in(left, right, restriction)
+    try:
+        pair, _at, rest = numbers_put_in(left, right, restriction)
+    except ClauseError:
+        return None
     if any(side.family is not None for side in pair):
         return None
     if said is None:
@@ -1453,7 +1457,8 @@ def _decide(
         point = decision.counterexample_original
     named = None if point else interface_point(left, right, decision)
     point = point or named
-    if restricted and not point and decision.restriction is not None:
+    apart = decision.verdict is not EqualityVerdict.UNKNOWN
+    if apart and restricted and not point and decision.restriction is not None:
         from archytaszx.semantics.restrict import to_original
 
         point = to_original(decision.restriction, {}) or None
