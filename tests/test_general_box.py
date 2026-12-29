@@ -429,6 +429,7 @@ SUPPORTED = {
     "family_moves": {"blocks_of", "tidy"},
     "family_parts": {"as_family", "names_in"},
     "family_proof": {"general_proof", "plain_proof"},
+    "family_split": {"same_places", "unit_pockets"},
     "family_steps": {"ends_of"},
     "induction": {"choose_index", "lemma_decision"},
     "kernel": {"as_families", "refl", "uncovered", "unscaled"},
