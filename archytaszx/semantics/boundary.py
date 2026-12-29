@@ -77,16 +77,22 @@ def _degree_bound(expr: sp.Expr, symbol: sp.Symbol) -> int:
         return 3
 
 
+def _vanishes(dim: Dim, name: str) -> bool:
+    """Whether ``dim`` is below 1 at ``name`` = 0 and every other symbol 1."""
+    expr = dim.to_sympy()
+    value = expr.subs({s: int(s.name != name) for s in expr.free_symbols})
+    return not (value.is_Integer and int(value) >= 1)
+
+
 def leg_dimensions(*diagrams: Diagram) -> frozenset[str]:
-    """The names in the dimensions of the legs and phases of ``diagrams``."""
-    out: set[str] = set()
+    """The names that no leg or phase dimension of ``diagrams`` they are in allows to be 0."""
+    dims: set[Dim] = set()
     for diagram in diagrams:
         for node in diagram.carrier.nodes.values():
-            for port in (*node.outputs, *node.inputs):
-                out |= port.dim.free_symbols
+            dims |= {port.dim for port in (*node.outputs, *node.inputs)}
             if node.phase is not None:
-                out |= node.phase.dim.free_symbols
-    return frozenset(out)
+                dims.add(node.phase.dim)
+    return frozenset(n for dim in dims for n in dim.free_symbols if _vanishes(dim, n))
 
 
 def _arity_witness(

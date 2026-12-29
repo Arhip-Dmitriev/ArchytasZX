@@ -22,7 +22,7 @@ import pytest
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import constructed
-from archytaszx.semantics.boundary import conflict_at
+from archytaszx.semantics.boundary import conflict_at, leg_dimensions
 from archytaszx.semantics.decide import DecisionMethod, EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_refute import _Refuter
 
@@ -158,3 +158,15 @@ def test_a_count_that_is_a_dimension_is_never_named_as_zero(swap: bool) -> None:
     assert decision.claims_unequal, decision.reason
     assert "d = 0" not in decision.reason, decision.reason
     assert "differing at d = 2" in decision.reason, decision.reason
+
+
+def test_a_count_in_an_exponent_of_a_dimension_starts_at_zero() -> None:
+    text = (
+        "dim d; dim e; count m; count n; a = Z(1 -> 1, 2^m); b = Z(1 -> 1, d^2); "
+        "c = Z(1 -> 1, e^n); inputs a.in0, b.in0, c.in0; outputs a.out0, b.out0, c.out0"
+    )
+    assert leg_dimensions(parse_dsl(text)) == {"d", "e"}
+    text = "count m; a = Z(1 -> 1, 2^m); repeat m: a; inputs a.in0; outputs a.out0"
+    decision = decide_equal(parse_dsl(text + "; scalar 1+0^m"), parse_dsl(text))
+    assert decision.claims_unequal, decision.reason
+    assert decision.counterexample == {"m": 0}, decision.reason
