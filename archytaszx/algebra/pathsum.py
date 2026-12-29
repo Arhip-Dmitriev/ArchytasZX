@@ -208,8 +208,14 @@ class Cyclo:
         return Cyclo(self.n, {-e: v for e, v in self.c.items()})
 
     def inverse(self) -> Cyclo:
-        """The inverse of this nonzero number: ``x`` over ``zeta_n^0 .. zeta_n^(phi(n)-1)``
-        solving ``self * x = 1`` by Gaussian elimination."""
+        """The inverse of this nonzero number: a root of unity apart, ``x`` over the powers of
+        the least ``zeta_m`` that carries the rest, solving ``rest * x = 1`` by Gaussian
+        elimination."""
+        first = min(self.c, default=0)
+        step = math.gcd(self.n, *(e - first for e in self.c))
+        if first or step > 1:
+            rest = Cyclo(self.n // step, {(e - first) // step: v for e, v in self.c.items()})
+            return rest.inverse() * Cyclo.root(Fraction(-first, self.n))
         deg = len(cyclotomic(self.n)) - 1
         cols = [(self * Cyclo(self.n, {i: Fraction(1)})).reduced() for i in range(deg)]
         rows = [[cols[i][r] for i in range(deg)] + [Fraction(int(r == 0))] for r in range(deg)]
@@ -4216,7 +4222,8 @@ def _canon_atoms(
             poly = ModPoly(p, alone)
             tab = [tab[t] * Cyclo.root(Fraction(poly.value({x: t}), p)) for t in range(p)]
         if all(not v.is_zero for v in tab):
-            exps = [_root_exponent(v * _inverse_or_none(tab[0]), p) for v in tab]
+            inv = _inverse_or_none(tab[0])
+            exps = [_root_exponent(v * inv, p) for v in tab]
             if all(e is not None for e in exps):
                 const = const * tab[0]
                 arg = ModPoly(p, dict(key))

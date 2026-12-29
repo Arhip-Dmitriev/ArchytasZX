@@ -1,0 +1,70 @@
+# Copyright 2026 Arkhip A. Dmitriev
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Tables over Z_p with cyclotomic values: Fourier transforms, inverses, roots of unity."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+
+import pytest
+
+from archytaszx.algebra import pathsum as P
+from archytaszx.algebra.pathsum import Cyclo
+
+ONE, ZERO = Cyclo.rational(1), Cyclo.rational(0)
+EIGHTH = Cyclo.root(Fraction(1, 8))
+FULL = Cyclo(15, {3 * e: Fraction(1) for e in range(5)})
+"""Zero, written as the sum of the fifth roots of unity."""
+HALVES = Cyclo(12, {1: Fraction(1, 2), 3: Fraction(-2)})
+"""A number that is no rational times a root of unity."""
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        [ONE, EIGHTH, ONE, ONE, ONE],
+        [ZERO, ZERO, HALVES, ZERO, ZERO],
+        [FULL, EIGHTH, HALVES, ONE, ZERO],
+        [Cyclo.root(Fraction(k * k, 5)) for k in range(5)],
+    ],
+    ids=["one label", "zeros", "mixed", "square"],
+)
+def test_a_table_and_its_fourier_transform(table: list[Cyclo]) -> None:
+    found = P.dft_table(table, 5)
+    assert found is not None
+    for t in range(5):
+        terms = [Cyclo.root(Fraction(u * t, 5)) * table[u] for u in range(5)]
+        assert found[t] == sum(terms, ZERO)
+
+
+def test_a_table_with_too_many_terms_is_not_transformed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(P, "TABLE_TERMS", 4)
+    assert P.dft_table([ONE, EIGHTH, ONE, ONE, ONE], 5) is None
+    assert P.dft_table([ONE] * 5, 5) is not None
+
+
+@pytest.mark.parametrize("x", [ONE, EIGHTH, HALVES, Cyclo(20, {5: Fraction(3)}), P.SQRT2])
+def test_the_inverse_of_a_number(x: Cyclo) -> None:
+    assert x * x.inverse() == ONE
+
+
+@pytest.mark.parametrize("x", [ZERO, FULL])
+def test_zero_has_no_inverse(x: Cyclo) -> None:
+    with pytest.raises(P.PathSumError):
+        x.inverse()
+
+
+def test_the_inverse_in_a_large_field_with_a_small_part() -> None:
+    x = Cyclo(8 * 4099, {5: Fraction(1), 5 + 4099: Fraction(1)})
+    assert x * x.inverse() == ONE
