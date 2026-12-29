@@ -4624,6 +4624,11 @@ def _lean_restricted(
     shifted = _lean_shift(plain, theorem, name, describe) if semantic else None
     if shifted is not None:
         return header(shifted, _pair_note(restriction) + f"; {_lifted_note(restriction)}")
+    if semantic and origin is not None and _OPAQUE_AXIOM.search(source):
+        whole = Theorem(_TOKEN, *origin, theorem.inference, theorem.assumptions, floors=False)
+        bound = _bound_export(whole, name, describe, theorem.domain)
+        if bound is not None:
+            return bound
     return header(source, _pair_note(restriction) + _substituted(restriction))
 
 
