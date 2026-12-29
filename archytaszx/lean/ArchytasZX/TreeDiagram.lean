@@ -67,7 +67,7 @@ theorem Fit.portDim_at (h : D.Fit) {t : ℕ} {x : DNode} (hx : D.nodes[t]? = som
   simp only [hf]
   cases o <;> rfl
 
-theorem locate_bnd (h : D.endsL.Nodup) {i : ℕ} (hi : i < D.bnd.length) :
+theorem locate_slot (h : D.endsL.Nodup) {i : ℕ} (hi : i < D.bnd.length) :
     D.locate D.bnd[i] = some (.inl i) := by
   have h1 : D.bnd.Nodup := (List.nodup_append.1 h).1
   have : D.bnd.idxOf? D.bnd[i] = some i := by
@@ -75,7 +75,7 @@ theorem locate_bnd (h : D.endsL.Nodup) {i : ℕ} (hi : i < D.bnd.length) :
     exact ⟨hi, rfl, fun j hj e => absurd ((List.Nodup.getElem_inj_iff h1).1 e) (by omega)⟩
   simp [locate, this]
 
-theorem locate_wire (h : D.endsL.Nodup) {j : ℕ} (hj : j < D.wires.length) {p : Port}
+theorem locate_link (h : D.endsL.Nodup) {j : ℕ} (hj : j < D.wires.length) {p : Port}
     (hp : D.wires[j].1 = p ∨ D.wires[j].2 = p) : D.locate p = some (.inr j) := by
   have h2 := (List.nodup_append.1 h).2.1
   have hm : p ∈ D.wires.flatMap fun w => [w.1, w.2] :=
@@ -99,7 +99,7 @@ theorem wire_ne (h : D.endsL.Nodup) {j : ℕ} (hj : j < D.wires.length) :
   have := h2.1 _ (List.getElem_mem hj)
   simpa using this
 
-theorem mem_ends {p : Port} : p ∈ D.endsL ↔ (∃ i, ∃ hi : i < D.bnd.length, D.bnd[i] = p) ∨
+theorem ends_iff {p : Port} : p ∈ D.endsL ↔ (∃ i, ∃ hi : i < D.bnd.length, D.bnd[i] = p) ∨
     ∃ j, ∃ hj : j < D.wires.length, D.wires[j].1 = p ∨ D.wires[j].2 = p := by
   unfold endsL
   rw [List.mem_append, List.mem_flatMap]
@@ -397,13 +397,13 @@ theorem legAt_r {p : Port} : legAt K R b M (rLeg K.nodes.length p) =
 
 theorem legAt_edge (j : ℕ) : legAt K R b M (edgeLeg K R b j) = edgeAt K R M j := by
   rcases h.edge_cases j with rfl | ⟨t, k, hk, rfl⟩
-  · rw [edgeLeg, if_pos rfl, h.legAt_r, h.root_at, locate_bnd h.state.once]
-  · rw [h.edge_kid t hk, h.legAt_k (h.out_mem hk), h.out_at hk, locate_bnd h.cell.once]
+  · rw [edgeLeg, if_pos rfl, h.legAt_r, h.root_at, locate_slot h.state.once]
+  · rw [h.edge_kid t hk, h.legAt_k (h.out_mem hk), h.out_at hk, locate_slot h.cell.once]
     simp only [if_pos hk]
 
 theorem legAt_in (c : ℕ) :
     legAt K R b M (inLeg K c) = .snd (K.wires.length + R.wires.length) [c] := by
-  rw [inLeg, h.legAt_k h.in_mem, h.in_at, locate_bnd h.cell.once]
+  rw [inLeg, h.legAt_k h.in_mem, h.in_at, locate_slot h.cell.once]
   simp
 
 theorem wire_k {j : ℕ} (hj : j < K.wires.length) : (treeD K R b M).wires[j]? =
@@ -443,11 +443,11 @@ theorem wire_cases {j : ℕ} {w : IWire} (hw : (treeD K R b M).wires[j]? = some 
 
 theorem kw_mem {j : ℕ} (hj : j < K.wires.length) :
     K.wires[j].1 ∈ K.endsL ∧ K.wires[j].2 ∈ K.endsL :=
-  ⟨mem_ends.2 (Or.inr ⟨j, hj, Or.inl rfl⟩), mem_ends.2 (Or.inr ⟨j, hj, Or.inr rfl⟩)⟩
+  ⟨ends_iff.2 (Or.inr ⟨j, hj, Or.inl rfl⟩), ends_iff.2 (Or.inr ⟨j, hj, Or.inr rfl⟩)⟩
 
 theorem rw_mem {j : ℕ} (hj : j < R.wires.length) :
     R.wires[j].1 ∈ R.endsL ∧ R.wires[j].2 ∈ R.endsL :=
-  ⟨mem_ends.2 (Or.inr ⟨j, hj, Or.inl rfl⟩), mem_ends.2 (Or.inr ⟨j, hj, Or.inr rfl⟩)⟩
+  ⟨ends_iff.2 (Or.inr ⟨j, hj, Or.inl rfl⟩), ends_iff.2 (Or.inr ⟨j, hj, Or.inr rfl⟩)⟩
 
 theorem good : (treeD K R b M).Good n := by
   have hb := h.pos
@@ -493,9 +493,9 @@ theorem good : (treeD K R b M).Good n := by
         simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj]
       simp only [List.getD_cons_zero]
       refine ⟨⟨h.leg_k hm.1 hc, ?_⟩, ⟨h.leg_k hm.2 hc, ?_⟩, ?_⟩
-      · rw [h.legAt_k hm.1, locate_wire h.cell.once hj (Or.inl rfl)]
+      · rw [h.legAt_k hm.1, locate_link h.cell.once hj (Or.inl rfl)]
         simp only [hg, if_true]
-      · rw [h.legAt_k hm.2, locate_wire h.cell.once hj (Or.inr rfl)]
+      · rw [h.legAt_k hm.2, locate_link h.cell.once hj (Or.inr rfl)]
         simp only [hg, if_neg (wire_ne h.cell.once hj)]
       · rw [h.dim_k hm.1, h.dim_k hm.2]
         exact h.cell.dims _ (List.getElem_mem hj)
@@ -506,9 +506,9 @@ theorem good : (treeD K R b M).Good n := by
       have hg : R.wires.getD i (Port.dflt, Port.dflt) = R.wires[i] := by
         simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi]
       refine ⟨⟨h.leg_r hm.1, ?_⟩, ⟨h.leg_r hm.2, ?_⟩, ?_⟩
-      · rw [h.legAt_r, locate_wire h.state.once hi (Or.inl rfl)]
+      · rw [h.legAt_r, locate_link h.state.once hi (Or.inl rfl)]
         simp only [hg, if_true]
-      · rw [h.legAt_r, locate_wire h.state.once hi (Or.inr rfl)]
+      · rw [h.legAt_r, locate_link h.state.once hi (Or.inr rfl)]
         simp only [hg, if_neg (wire_ne h.state.once hi)]
       · rw [h.dim_r hm.1, h.dim_r hm.2]
         exact h.state.dims _ (List.getElem_mem hi)
@@ -529,7 +529,7 @@ theorem good : (treeD K R b M).Good n := by
         simp only [List.getD_cons_zero]
         rw [show M + (j - M) = j by omega]
     rcases h.leg_cases he with ⟨c, hc, p, hp, rfl⟩ | ⟨p, hp, rfl⟩
-    · rcases mem_ends.1 hp with ⟨i, hi, rfl⟩ | ⟨j, hj, hw⟩
+    · rcases ends_iff.1 hp with ⟨i, hi, rfl⟩ | ⟨j, hj, hw⟩
       · have hi' := hi
         rw [h.kbnd] at hi'
         by_cases hib : i < b
@@ -546,13 +546,13 @@ theorem good : (treeD K R b M).Good n := by
           exact ⟨_, h.wire_e, IDiagram.mem_upto.2 ⟨c, hc, rfl⟩, rfl⟩
       · have hg : K.wires.getD j (Port.dflt, Port.dflt) = K.wires[j] := by
           simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj]
-        rw [h.legAt_k hp, locate_wire h.cell.once hj hw]
+        rw [h.legAt_k hp, locate_link h.cell.once hj hw]
         simp only [hg]
         split_ifs with h1
         · exact ⟨_, h.wire_k hj, IDiagram.mem_upto.2 ⟨c, hc, rfl⟩, congrArg (kLeg c) h1⟩
         · exact ⟨_, h.wire_k hj, IDiagram.mem_upto.2 ⟨c, hc, rfl⟩,
             congrArg (kLeg c) (hw.resolve_left h1)⟩
-    · rcases mem_ends.1 hp with ⟨i, hi, rfl⟩ | ⟨j, hj, hw⟩
+    · rcases ends_iff.1 hp with ⟨i, hi, rfl⟩ | ⟨j, hj, hw⟩
       · obtain rfl : i = 0 := by rw [h.rbnd] at hi; omega
         have e1 : rLeg K.nodes.length R.bnd[0] = edgeLeg K R b 0 := by
           rw [edgeLeg, if_pos rfl, h.root_at]
@@ -560,7 +560,7 @@ theorem good : (treeD K R b M).Good n := by
         exact hE 0 (Nat.zero_le _)
       · have hg : R.wires.getD j (Port.dflt, Port.dflt) = R.wires[j] := by
           simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj]
-        rw [h.legAt_r, locate_wire h.state.once hj hw]
+        rw [h.legAt_r, locate_link h.state.once hj hw]
         simp only [hg]
         split_ifs with h1
         · exact ⟨_, h.wire_r hj, IDiagram.mem_one.2 rfl, congrArg (rLeg _) h1⟩
@@ -614,7 +614,7 @@ theorem asg_in (c : ℕ) : asg K R b x p q (inLeg K c) = x c := by
 
 theorem asg_kw {c j : ℕ} (hj : j < K.wires.length) {r : Port}
     (hr : K.wires[j].1 = r ∨ K.wires[j].2 = r) : asg K R b x p q (kLeg c r) = p c j := by
-  rw [asg_k _ _ _ (h.cell.node_lt (mem_ends.2 (Or.inr ⟨j, hj, hr⟩))),
+  rw [asg_k _ _ _ (h.cell.node_lt (ends_iff.2 (Or.inr ⟨j, hj, hr⟩))),
     value_wire1 h.cell.once _ _ hj hr]
 
 theorem asg_rw {j : ℕ} (hj : j < R.wires.length) {r : Port}
@@ -779,7 +779,7 @@ theorem eval_treeD (E : Env) (σ : ℕ → ℕ) : ((treeD K R b M).expand n).eva
       intro e he
       simp only
       rcases h.leg_cases he with ⟨c, hc, r, hr, rfl⟩ | ⟨r, hr, rfl⟩
-      · rcases mem_ends.1 hr with ⟨i, hi, rfl⟩ | ⟨j, hj, hw⟩
+      · rcases ends_iff.1 hr with ⟨i, hi, rfl⟩ | ⟨j, hj, hw⟩
         · have hi' := hi
           rw [h.kbnd] at hi'
           by_cases hib : i < b
@@ -798,7 +798,7 @@ theorem eval_treeD (E : Env) (σ : ℕ → ℕ) : ((treeD K R b M).expand n).eva
           rcases hw with rfl | rfl
           · rfl
           · exact (hkw c hc j hj).1.symm
-      · rcases mem_ends.1 hr with ⟨i, hi, rfl⟩ | ⟨j, hj, hw⟩
+      · rcases ends_iff.1 hr with ⟨i, hi, rfl⟩ | ⟨j, hj, hw⟩
         · obtain rfl : i = 0 := by rw [h.rbnd] at hi; omega
           have e1 : rLeg K.nodes.length R.bnd[0] = edgeLeg K R b 0 := by
             rw [edgeLeg, if_pos rfl, h.root_at]

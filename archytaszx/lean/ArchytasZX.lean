@@ -242,5 +242,8 @@ import ArchytasZX.FamGhzEval
 import ArchytasZX.FamQram
 import ArchytasZX.FamQramEval
 import ArchytasZX.FamQramPhase
+import ArchytasZX.TreeW
+import ArchytasZX.TreeDiagram
+import ArchytasZX.TreePiece
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove

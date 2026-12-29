@@ -125,6 +125,7 @@ from archytaszx.semantics import (
     lean_open,
     lean_refute,
     lean_sym,
+    lean_tree,
     lean_values,
 )
 from archytaszx.semantics.boundary import mismatch
@@ -3776,6 +3777,7 @@ def _lean(
             family = lean_adder.export_family(theorem.lhs, theorem.rhs, counts, name)
         family = family or lean_family.export_family(theorem.lhs, theorem.rhs, counts, name)
         family = family or lean_idx_family.export_index(theorem.lhs, theorem.rhs, counts, name)
+        family = family or lean_tree.export_tree(theorem.lhs, theorem.rhs, counts, name)
         if family is not None:
             return family
         values = (
@@ -4182,6 +4184,7 @@ def _lean_restricted(
     if guards is not None and semantic and not theorem.assumptions and len(guards) == 1:
         ((symbol, floor),) = guards.items()
         found = lean_idx_family.export_index(theorem.lhs, theorem.rhs, (symbol,), name, floor)
+        found = found or lean_tree.export_tree(theorem.lhs, theorem.rhs, (symbol,), name)
         if found is not None:
             return found
     if guards is not None:
