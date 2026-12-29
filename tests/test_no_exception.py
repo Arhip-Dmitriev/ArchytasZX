@@ -87,3 +87,92 @@ PAIRS = (
 def test_a_pair_index_with_the_name_of_a_count(tmp_path: Path) -> None:
     clash = PAIRS.format("m")
     assert said(clash, clash, "", tmp_path)[0].startswith("decide: equal")
+
+
+_STATED = {
+    "CertificateDomainError",
+    "DecideGrammarError",
+    "KernelError",
+    "PrinterDomainError",
+}
+"""The causes of a refusal that names its reason."""
+
+
+def answered(left: str, right: str, clause: str, path: Path) -> list[str]:
+    """The outcomes of decide, certificate verify, certificate lean and check, each an answer or a
+    refusal with a stated reason."""
+    session = Session()
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
+    out = []
+    for line in (
+        f"decide against @r{clause}",
+        "certificate verify",
+        f"certificate lean {path / 'x.lean'}",
+        "check against @r",
+    ):
+        outcome = run(session, line)
+        if isinstance(outcome.detail, ErrorDetail):
+            types = outcome.detail.error_types
+            assert len(types) == 1 or types[1] in _STATED, (types, format_outcome(outcome))
+        out.append(format_outcome(outcome))
+    return out
+
+
+PEELED_PAIRS = [
+    (
+        (
+            "dim d; count n; v = Z(1 -> 5, d); p = Zp(2 -> 0, d) phase{x, y: x*y/d^(m-j+1)}; "
+            "q = Zp(2 -> 0, d) phase{x, y: -2*x*y/d^(m-j+1)}; repeat n as V index j: v; "
+            "pairs P of V index m: p; pairs Q of V index m: q; left P: v.out1; right P: "
+            "v.out2; left Q: v.out3; right Q: v.out4; wire v.out1 -- p.in0, v.out2 -- p.in1, "
+            "v.out3 -- q.in0, v.out4 -- q.in1; inputs v.in0; outputs v.out0; scalar I; copy "
+            "scalar V: (j+1)/(j+2)"
+        ),
+        (
+            "dim d; count n; v = Z(1 -> 5, d); q = Zp(2 -> 0, d) phase{x, y: "
+            "-2*x*y/d^(m-j+1)}; p = Zp(2 -> 0, d) phase{x, y: x*y/d^(m-j+1)}; repeat n as V "
+            "index j: v; pairs P of V index m: p; pairs Q of V index m: q; left P: v.out1; "
+            "right P: v.out2; left Q: v.out3; right Q: v.out4; wire v.out1 -- p.in0, v.out2 "
+            "-- p.in1, v.out3 -- q.in0, v.out4 -- q.in1; inputs v.in0; outputs v.out0; "
+            "scalar I; copy scalar V: (j+1)/(j+2)"
+        ),
+        " for n >= 2",
+        "equal for n >= 2 by normal_form",
+    ),
+]
+"""Two pair boxes on one box: left, right, clause and the start of the answer."""
+
+
+@pytest.mark.parametrize(("left", "right", "clause", "head"), PEELED_PAIRS)
+def test_a_peel_with_two_pair_boxes(
+    left: str, right: str, clause: str, head: str, tmp_path: Path
+) -> None:
+    said_ = answered(left, right, clause, tmp_path)[0]
+    assert said_.startswith(f"decide: {head}"), said_
+
+
+MATCHED = [
+    (
+        (
+            "dim d = 1; count n; count m; v0 = Z(1 -> 2, d^2); v1 = Z(1 -> 2, d^2); wire "
+            "v0.out1 -- v1.in0; repeat n+m as A: v0; repeat n+m as V: v1; align V with A; "
+            "chain A: v0.out0 -> v0.in0"
+        ),
+        (
+            "dim d = 1; count n; count m; v0 = Z(1 -> 2, d^2); v1 = Z(1 -> 2, d^2); wire "
+            "v0.out1 -- v1.in0; repeat n+m as A: v0; repeat n+m as V: v1; chain A: v0.out0 "
+            "-> v0.in0"
+        ),
+        "",
+        "unknown",
+    ),
+]
+"""Aligned boxes against unaligned ones: left, right, clause and the start of the answer."""
+
+
+@pytest.mark.parametrize(("left", "right", "clause", "head"), MATCHED)
+def test_aligned_boxes_against_others(
+    left: str, right: str, clause: str, head: str, tmp_path: Path
+) -> None:
+    said_ = answered(left, right, clause, tmp_path)[0]
+    assert said_.startswith(f"decide: {head}"), said_

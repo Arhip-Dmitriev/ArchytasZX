@@ -2623,19 +2623,59 @@ def _peel_extended(
         copy_scalar=shifted,
     )
     _drop_identities(diagram, temps)
+    tracked = _track_ports(templates, id_map)
     for template in templates:
         if first:
-            _peel_pairs_first(diagram, box, template, id_map)
+            _peel_pairs_first(diagram, box, template, id_map, tracked)
         else:
-            _peel_pairs(diagram, box.id, template, id_map, last)
+            _peel_pairs(diagram, box.id, template, id_map, tracked, last)
     return id_map
+
+
+_TrackedPorts = dict[tuple[str, PortRef], list[PortRef]]
+"""Where each port a detached pair box meets, on the residual and on the peeled copy, now is."""
+
+
+def _track_ports(
+    templates: Iterable[_PairTemplate], id_map: Mapping[NodeId, NodeId]
+) -> _TrackedPorts:
+    """The ports of ``templates`` on the residual and on the copy ``id_map`` gives."""
+    tracked: _TrackedPorts = {}
+    for template in templates:
+        for _, port, _ in template.attached:
+            tracked[("residual", port)] = [port]
+            tracked[("copy", port)] = [_moved(port, id_map)]
+    return tracked
+
+
+def _regrow_tracked(
+    diagram: Diagram,
+    tracked: _TrackedPorts,
+    id_map: dict[NodeId, NodeId],
+    key: tuple[str, PortRef],
+    k: int,
+) -> None:
+    """:func:`_regrow_port` at the tracked port ``key``, ``tracked`` and the copies in
+    ``id_map`` moved along."""
+    (ref,) = tracked[key]
+    new = _regrow_port(diagram, ref, k)
+    for other, refs in tracked.items():
+        tracked[other] = [
+            moved
+            for old in refs
+            for moved in _remap_grown_port(old, ref.node_id, new, ref.direction, ref.index, k)
+        ]
+    for old_id, copy_id in id_map.items():
+        if copy_id == ref.node_id:
+            id_map[old_id] = new
 
 
 def _peel_pairs(
     diagram: Diagram,
     box_id: BangBoxId,
     template: _PairTemplate,
-    id_map: Mapping[NodeId, NodeId],
+    id_map: dict[NodeId, NodeId],
+    tracked: _TrackedPorts,
     last: sp.Expr,
 ) -> None:
     """Put a detached pair box back over the residual box ``box_id`` and add, in that box's
@@ -2644,31 +2684,17 @@ def _peel_pairs(
     the peeled copy's right port; the peeled copy's left port loses its leg."""
     ports = [a[1] for a in template.attached]
     if len(set(ports)) != len(ports) or any(
-        diagram.nodes[r.node_id].generator_type.name not in ("Z", "X") for r in ports
+        diagram.nodes[tracked[("residual", r)][0].node_id].generator_type.name not in ("Z", "X")
+        for r in ports
     ):
         raise BangBoxGrammarError(
             f"pair box {template.box.id!r} meets a port twice or a port of a node other than "
             "a spider; no peel_one"
         )
-    tracked: dict[tuple[str, PortRef], list[PortRef]] = {}
-    for inside, port, side in template.attached:
-        tracked[("residual", port)] = [port]
-        tracked[("copy", port)] = [_moved(port, id_map)]
-
-    def regrow(key: tuple[str, PortRef], k: int) -> None:
-        (ref,) = tracked[key]
-        new = _regrow_port(diagram, ref, k)
-        for other, refs in tracked.items():
-            tracked[other] = [
-                moved
-                for old in refs
-                for moved in _remap_grown_port(old, ref.node_id, new, ref.direction, ref.index, k)
-            ]
-
     for _, port, side in template.attached:
         if side == "left":
-            regrow(("residual", port), 2)
-            regrow(("copy", port), 0)
+            _regrow_tracked(diagram, tracked, id_map, ("residual", port), 2)
+            _regrow_tracked(diagram, tracked, id_map, ("copy", port), 0)
 
     def place(ends: Mapping[PortRef, PortRef]) -> dict[NodeId, NodeId]:
         node_map: dict[NodeId, NodeId] = {}
@@ -2725,7 +2751,8 @@ def _peel_pairs_first(
     diagram: Diagram,
     box: BangBox,
     template: _PairTemplate,
-    id_map: Mapping[NodeId, NodeId],
+    id_map: dict[NodeId, NodeId],
+    tracked: _TrackedPorts,
 ) -> None:
     """Put a detached pair box back over the residual of a first-copy peel of ``box``, its
     index and pair index read one higher, and add, in the residual's scope, one template copy
@@ -2734,7 +2761,8 @@ def _peel_pairs_first(
     of the residual's right port; the peeled copy's right port loses its leg."""
     ports = [a[1] for a in template.attached]
     if len(set(ports)) != len(ports) or any(
-        diagram.nodes[r.node_id].generator_type.name not in ("Z", "X") for r in ports
+        diagram.nodes[tracked[("residual", r)][0].node_id].generator_type.name not in ("Z", "X")
+        for r in ports
     ):
         raise BangBoxGrammarError(
             f"pair box {template.box.id!r} meets a port twice or a port of a node other than "
@@ -2759,25 +2787,10 @@ def _peel_pairs_first(
     sym = None if name is None else _symbol_in(diagram, residual.node_scope, box.copy_scalar, name)
     if name is not None and sym is None:
         sym = sp.Symbol(name, integer=True, nonnegative=True)
-    tracked: dict[tuple[str, PortRef], list[PortRef]] = {}
-    for _, port, _ in template.attached:
-        tracked[("residual", port)] = [port]
-        tracked[("copy", port)] = [_moved(port, id_map)]
-
-    def regrow(key: tuple[str, PortRef], k: int) -> None:
-        (ref,) = tracked[key]
-        new = _regrow_port(diagram, ref, k)
-        for other, refs in tracked.items():
-            tracked[other] = [
-                moved
-                for old in refs
-                for moved in _remap_grown_port(old, ref.node_id, new, ref.direction, ref.index, k)
-            ]
-
     for _, port, side in template.attached:
         if side == "right":
-            regrow(("residual", port), 2)
-            regrow(("copy", port), 0)
+            _regrow_tracked(diagram, tracked, id_map, ("residual", port), 2)
+            _regrow_tracked(diagram, tracked, id_map, ("copy", port), 0)
 
     def place(ends: Mapping[PortRef, PortRef]) -> dict[NodeId, NodeId]:
         node_map: dict[NodeId, NodeId] = {}
@@ -3264,7 +3277,7 @@ def peel_owners(
         result = peel_one(working, box_id, last=box_id in last, first=box_id in first)
         working, copies = result.diagram, _joined_copies(working, copies, result)
         separable = separable and result.separable
-    return PeelResult(working, copies, separable)
+    return PeelResult(working, copies & frozenset(working.nodes), separable)
 
 
 def _joined_copies(
