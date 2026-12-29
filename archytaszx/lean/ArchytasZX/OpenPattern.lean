@@ -689,10 +689,208 @@ structure Tb where
   w : ℕ
   c : Cn
 
+section force
+
+variable {α γ β : Type}
+
+/-- `k n`, the kernel evaluating `n` first. -/
+def fNat (n : ℕ) (k : ℕ → β) : β :=
+  match n with
+  | 0 => k 0
+  | m + 1 => k (Nat.succ m)
+
+/-- `k i`, the kernel evaluating `i` first. -/
+def fInt (i : ℤ) (k : ℤ → β) : β :=
+  match i with
+  | .ofNat n => fNat n fun n => k (.ofNat n)
+  | .negSucc n => fNat n fun n => k (.negSucc n)
+
+/-- `k l`, the kernel evaluating the elements of `l` first by `f`. -/
+def fList (f : α → (α → β) → β) : List α → (List α → β) → β
+  | [], k => k []
+  | x :: l, k => f x fun x => fList f l fun l => k (x :: l)
+
+/-- `k p`, the kernel evaluating the parts of `p` first by `f` and `g`. -/
+def fPair (f : α → (α → β) → β) (g : γ → (γ → β) → β) (p : α × γ) (k : α × γ → β) : β :=
+  match p with
+  | (a, b) => f a fun a => g b fun b => k (a, b)
+
+/-- `k x`, the kernel evaluating `x` first. -/
+def fTm (x : Tm) (k : Tm → β) : β :=
+  match x with
+  | .v i => fNat i fun i => k (.v i)
+  | .c a => fNat a fun a => k (.c a)
+
+/-- `k a`, the kernel evaluating `a` first. -/
+def fEl : El → (El → β) → β := fList (fPair (fList fInt) (fList fInt))
+
+/-- `k T`, the kernel evaluating `T` first. -/
+def fTab : Tab → (Tab → β) → β := fList (fPair fEl (fList fTm))
+
+theorem fNat_eq (n : ℕ) (k : ℕ → β) : fNat n k = k n := by cases n <;> rfl
+
+theorem fInt_eq (i : ℤ) (k : ℤ → β) : fInt i k = k i := by
+  cases i <;> simp only [fInt, fNat_eq]
+
+theorem fList_eq {f : α → (α → β) → β} (hf : ∀ x k, f x k = k x) :
+    ∀ (l : List α) (k : List α → β), fList f l k = k l
+  | [], _ => rfl
+  | x :: l, k => by rw [fList, hf, fList_eq hf l]
+
+theorem fPair_eq {f : α → (α → β) → β} {g : γ → (γ → β) → β} (hf : ∀ x k, f x k = k x)
+    (hg : ∀ x k, g x k = k x) (p : α × γ) (k : α × γ → β) : fPair f g p k = k p := by
+  obtain ⟨a, b⟩ := p
+  rw [fPair, hf, hg]
+
+theorem fTm_eq (x : Tm) (k : Tm → β) : fTm x k = k x := by
+  cases x <;> simp only [fTm, fNat_eq]
+
+theorem fEl_eq (a : El) (k : El → β) : fEl a k = k a :=
+  fList_eq (fPair_eq (fList_eq fInt_eq) (fList_eq fInt_eq)) a k
+
+/-- `k N`, the kernel evaluating `N` first. -/
+def fNt : Nt → (Nt → β) → β := fList (fPair fEl (fList (fPair fTm fTm)))
+
+theorem fTab_eq (T : Tab) (k : Tab → β) : fTab T k = k T :=
+  fList_eq (fPair_eq fEl_eq (fList_eq fTm_eq)) T k
+
+theorem fNt_eq (N : Nt) (k : Nt → β) : fNt N k = k N :=
+  fList_eq (fPair_eq fEl_eq (fList_eq (fPair_eq fTm_eq fTm_eq))) N k
+
+/-- `k (ins r T)`. -/
+def insK (r : El × Pat) : Tab → (Tab → β) → β
+  | [], k => k [r]
+  | q :: T, k => if q.2 = r.2 then fEl (add r.1 q.1) fun c => k ((c, q.2) :: T)
+    else insK r T fun T => k (q :: T)
+
+theorem insK_eq (r : El × Pat) : ∀ (T : Tab) (k : Tab → β), insK r T k = k (ins r T)
+  | [], _ => rfl
+  | q :: T, k => by
+    rw [insK, ins]
+    split_ifs
+    · rw [fEl_eq]
+    · rw [insK_eq r T]
+
+/-- `k (unis p l)`. -/
+def unisK : Pat → List Eqn → (Option Pat → β) → β
+  | p, [], k => k (some p)
+  | p, e :: l, k => match uni p e.1 e.2 with
+    | none => k none
+    | some q => fList fTm q fun q => unisK q l k
+
+theorem unisK_eq : ∀ (l : List Eqn) (p : Pat) (k : Option Pat → β), unisK p l k = k (unis p l)
+  | [], _, _ => rfl
+  | e :: l, p, k => by
+    rw [unisK, unis]
+    cases uni p e.1 e.2 with
+    | none => rfl
+    | some q => exact (fList_eq fTm_eq q _).trans (unisK_eq l q k)
+
+/-- `k (insA S (mulR phi r N))`. -/
+def mulRK (phi : List ℤ) (r : El × Pat) : Nt → Tab → (Tab → β) → β
+  | [], S, k => k S
+  | q :: N, S, k => unisK r.2 q.2 fun o => match o with
+    | none => mulRK phi r N S k
+    | some p => fEl (mul phi r.1 q.1) fun c => insK (c, p) S fun S => mulRK phi r N S k
+
+theorem mulRK_eq (phi : List ℤ) (r : El × Pat) : ∀ (N : Nt) (S : Tab) (k : Tab → β),
+    mulRK phi r N S k = k (insA S (mulR phi r N))
+  | [], _, _ => rfl
+  | q :: N, S, k => by
+    rw [mulRK, unisK_eq]
+    cases h : unis r.2 q.2 with
+    | none =>
+      have : mulR phi r (q :: N) = mulR phi r N := by simp [mulR, h]
+      rw [this]; exact mulRK_eq phi r N S k
+    | some p =>
+      have : mulR phi r (q :: N) = (mul phi r.1 q.1, p) :: mulR phi r N := by simp [mulR, h]
+      rw [this, insA]
+      exact (fEl_eq _ _).trans ((insK_eq _ _ _).trans (mulRK_eq phi r N _ k))
+
+theorem insA_append (A B : Tab) : ∀ S : Tab, insA S (A ++ B) = insA (insA S A) B := by
+  induction A with
+  | nil => exact fun _ => rfl
+  | cons r A ih => exact fun S => ih _
+
+/-- `k (nonz (insA S (T.flatMap (mulR phi · N))))`. -/
+def mulNK (phi : List ℤ) (N : Nt) : Tab → Tab → (Tab → β) → β
+  | [], S, k => fTab (nonz S) k
+  | r :: T, S, k => mulRK phi r N S fun S => mulNK phi N T S k
+
+theorem mulNK_eq (phi : List ℤ) (N : Nt) : ∀ (T S : Tab) (k : Tab → β),
+    mulNK phi N T S k = k (nonz (insA S (T.flatMap fun r => mulR phi r N)))
+  | [], S, k => by rw [mulNK, fTab_eq]; rfl
+  | r :: T, S, k => by
+    rw [mulNK, mulRK_eq, mulNK_eq phi N T, List.flatMap_cons, insA_append]
+
+/-- `k (dropL phi dE T)`, `S` the terms before. -/
+def dropLK (phi : List ℤ) (e : El) : Tab → Tab → (Tab → β) → β
+  | [], S, k => fTab (nonz S) k
+  | r :: T, S, k => fPair fEl (fList fTm)
+      (if r.2.at (r.2.length - 1) = .v (r.2.length - 1) then mul phi r.1 e else r.1, r.2.dropLast)
+      fun r => insK r S fun S => dropLK phi e T S k
+
+theorem dropLK_eq (phi : List ℤ) (e : El) : ∀ (T S : Tab) (k : Tab → β),
+    dropLK phi e T S k = k (nonz (insA S (T.map fun r =>
+      (if r.2.at (r.2.length - 1) = .v (r.2.length - 1) then mul phi r.1 e else r.1,
+        r.2.dropLast))))
+  | [], S, k => by rw [dropLK, fTab_eq]; rfl
+  | r :: T, S, k => by
+    rw [dropLK, fPair_eq fEl_eq (fList_eq fTm_eq), insK_eq, dropLK_eq phi e T]; rfl
+
+/-- `k (dropN phi dE n T)`. -/
+def dropNK (phi : List ℤ) (e : El) : ℕ → Tab → (Tab → β) → β
+  | 0, T, k => k T
+  | n + 1, T, k => dropLK phi e T [] fun T => dropNK phi e n T k
+
+theorem dropNK_eq (phi : List ℤ) (e : El) : ∀ (n : ℕ) (T : Tab) (k : Tab → β),
+    dropNK phi e n T k = k (dropN phi e n T)
+  | 0, _, _ => rfl
+  | n + 1, T, k => by rw [dropNK, dropLK_eq, dropNK_eq phi e n]; rfl
+
+end force
+
+/-- The place among three cuts of the legs of the copies so far. -/
+def pre (w i : ℕ) : ℕ := if i < w then i else i + w
+
+/-- The place among three cuts of the legs of the next copy. -/
+def nxt (w i : ℕ) : ℕ := if i < w then 2 * w + i else i
+
+/-- The place of the legs of the outside before the cuts. -/
+def out (w nb i : ℕ) : ℕ := if i < 2 * w then nb + i else i - 2 * w
+
+/-- `k (grow phi w T M)`, `N` the table `T` as equations. -/
+def growK {β : Type} (phi : List ℤ) (w : ℕ) (N : Nt) (M : Tab) (k : Tab → β) : β :=
+  fNt (toNt (pre w) M) fun M => mulNK phi M [(cst 1, top (2 * w + w))] [] fun A =>
+    mulNK phi N A [] fun B => dropNK phi dE w B k
+
+/-- `k (close phi w nb O M)`, `N` the table `O` as equations. -/
+def closeK {β : Type} (phi : List ℤ) (w nb : ℕ) (N : Nt) (M : Tab) (k : Tab → β) : β :=
+  mulNK phi N [(cst 1, top (nb + (w + w)))] [] fun A =>
+    fNt (toNt (fun i => nb + i) M) fun M => mulNK phi M A [] fun B => dropNK phi dE (w + w) B k
+
+theorem growK_eq {β : Type} (phi : List ℤ) (w : ℕ) (T M : Tab) (k : Tab → β) :
+    growK phi w (toNt (nxt w) T) M k = k (grow phi w T M) := by
+  rw [growK, fNt_eq, mulNK_eq, mulNK_eq, dropNK_eq]; rfl
+
+theorem closeK_eq {β : Type} (phi : List ℤ) (w nb : ℕ) (O M : Tab) (k : Tab → β) :
+    closeK phi w nb (toNt (out w nb) O) M k = k (close phi w nb O M) := by
+  rw [closeK, mulNK_eq, fNt_eq, mulNK_eq, dropNK_eq]; rfl
+
 /-- `k` copies more. -/
 def growN (phi : List ℤ) (w : ℕ) (T : Tab) : ℕ → Tab → Tab
   | 0, M => M
   | k + 1, M => growN phi w T k (grow phi w T M)
+
+/-- `k (growN phi w T n M)`, `N` the table `T` as equations. -/
+def growNK {β : Type} (phi : List ℤ) (w : ℕ) (N : Nt) : ℕ → Tab → (Tab → β) → β
+  | 0, M, k => k M
+  | n + 1, M, k => growK phi w N M fun M => growNK phi w N n M k
+
+theorem growNK_eq {β : Type} (phi : List ℤ) (w : ℕ) (T : Tab) : ∀ (n : ℕ) (M : Tab) (k : Tab → β),
+    growNK phi w (toNt (nxt w) T) n M k = k (growN phi w T n M)
+  | 0, _, _ => rfl
+  | n + 1, M, k => by rw [growNK, growK_eq, growNK_eq phi w T n]; rfl
 
 /-- The patterns `b` hold no copy, and one copy more stays among them. -/
 def closed (phi : List ℤ) (lo : ℕ) (x : Tb) (b : List Pat) : Bool :=
@@ -702,21 +900,159 @@ def closed (phi : List ℤ) (lo : ℕ) (x : Tb) (b : List Pat) : Bool :=
 /-- `T` times the number `a`. -/
 def scT (phi : List ℤ) (a : El) (T : Tab) : Tab := T.map fun r => (mul phi a r.1, r.2)
 
+/-- The linear map with the values `f` of the patterns, at `M`. -/
+def lin (phi : List ℤ) (f : Pat → Tab) (M : Tab) : Tab :=
+  norm (M.flatMap fun r => scT phi r.1 (f r.2))
+
+/-- A pattern times the copies of one count. -/
+def Tb.g (phi : List ℤ) (x : Tb) (p : Pat) : Tab := growN phi x.w x.T x.c.a [(cst 1, p)]
+
+/-- The outside with a pattern for the copies. -/
+def Tb.h (phi : List ℤ) (nb : ℕ) (x : Tb) (p : Pat) : Tab := close phi x.w nb x.O [(cst 1, p)]
+
 /-- Two sides agree at the next `k` counts from the copies `M` and `N` and the scalars `s`, `t`. -/
 def runP (phi : List ℤ) (nb : ℕ) (l r : Tb) : ℕ → Tab → Tab → El × ℕ → El × ℕ → Bool
   | 0, _, _, _, _ => true
   | k + 1, M, N, s, t =>
-    ((norm (scT phi (scl t.2 s.1) (close phi l.w nb l.O M) ++
-      scT phi (scl (-(s.2 : ℤ)) t.1) (close phi r.w nb r.O N))).all fun x => isZ phi x.1) &&
-    runP phi nb l r k (growN phi l.w l.T l.c.a M) (growN phi r.w r.T r.c.a N)
+    ((norm (scT phi (scl t.2 s.1) (lin phi (l.h phi nb) M) ++
+      scT phi (scl (-(s.2 : ℤ)) t.1) (lin phi (r.h phi nb) N))).all fun x => isZ phi x.1) &&
+    runP phi nb l r k (lin phi (l.g phi) M) (lin phi (r.g phi) N)
       (mul phi s.1 l.c.g1.1, s.2 * l.c.g1.2) (mul phi t.1 r.c.g1.1, t.2 * r.c.g1.2)
 
 /-- Two sides agree at as many counts as both bases have patterns. -/
-def agreeT (phi : List ℤ) (lo nb : ℕ) (l r : Tb) (bl br : List Pat) : Bool :=
+def agreeU (phi : List ℤ) (lo nb : ℕ) (l r : Tb) (bl br : List Pat) : Bool :=
   closed phi lo l bl && closed phi lo r br &&
   decide (0 < l.c.g0.2 ∧ 0 < l.c.g1.2 ∧ 0 < r.c.g0.2 ∧ 0 < r.c.g1.2) &&
   runP phi nb l r (bl.length + br.length) (growN phi l.w l.T l.c.b [(cst 1, diag l.w)])
     (growN phi r.w r.T r.c.b [(cst 1, diag r.w)]) l.c.g0 r.c.g0
+
+/-- The equations of a copy and of the outside, and the wires of the cut. -/
+structure Ts where
+  T : Nt
+  O : Nt
+  w : ℕ
+  c : Cn
+
+/-- The tables of a side as equations. -/
+def Tb.ts (nb : ℕ) (x : Tb) : Ts := ⟨toNt (nxt x.w) x.T, toNt (out x.w nb) x.O, x.w, x.c⟩
+
+/-- `closed`, each table evaluated once. -/
+def closedK (phi : List ℤ) (lo : ℕ) (x : Ts) (b : List Pat) : Bool :=
+  decide (diag x.w ∈ b) && b.all fun p => decide (Inv lo (x.w + x.w) p) &&
+    growK phi x.w x.T [(cst 1, p)] fun M => M.all fun r => isZ phi r.1 || decide (r.2 ∈ b)
+
+/-- `k (insA S (scT phi a T))`. -/
+def scK {β : Type} (phi : List ℤ) (a : El) : Tab → Tab → (Tab → β) → β
+  | [], S, k => k S
+  | x :: T, S, k => fEl (mul phi a x.1) fun c => insK (c, x.2) S fun S => scK phi a T S k
+
+theorem scK_eq {β : Type} (phi : List ℤ) (a : El) : ∀ (T S : Tab) (k : Tab → β),
+    scK phi a T S k = k (insA S (scT phi a T))
+  | [], _, _ => rfl
+  | x :: T, S, k => by rw [scK, fEl_eq, insK_eq, scK_eq phi a T]; rfl
+
+/-- `f p`, read from the list `R` of values where `p` is there. -/
+def look (f : Pat → Tab) : List (Pat × Tab) → Pat → Tab
+  | [], p => f p
+  | q :: R, p => if q.1 = p then q.2 else look f R p
+
+theorem look_eq (f : Pat → Tab) (p : Pat) : ∀ b : List Pat,
+    look f (b.map fun q => (q, f q)) p = f p
+  | [] => rfl
+  | q :: b => by
+    rw [List.map_cons, look]
+    split_ifs with h
+    · exact congrArg f h
+    · exact look_eq f p b
+
+/-- `k (nonz (insA S (M.flatMap fun r => scT phi r.1 (f r.2))))`, `R` values of `f`. -/
+def linK {β : Type} (phi : List ℤ) (f : Pat → Tab) (R : List (Pat × Tab)) :
+    Tab → Tab → (Tab → β) → β
+  | [], S, k => fTab (nonz S) k
+  | r :: M, S, k => scK phi r.1 (look f R r.2) S fun S => linK phi f R M S k
+
+theorem linK_eq {β : Type} (phi : List ℤ) (f : Pat → Tab) (b : List Pat) :
+    ∀ (M S : Tab) (k : Tab → β), linK phi f (b.map fun q => (q, f q)) M S k =
+      k (nonz (insA S (M.flatMap fun r => scT phi r.1 (f r.2))))
+  | [], S, k => by rw [linK, fTab_eq]; rfl
+  | r :: M, S, k => by
+    rw [linK, scK_eq, look_eq, linK_eq phi f b M, List.flatMap_cons, insA_append]
+
+/-- `k (b.map fun p => (p, f p))`, `g p k` being `k (f p)`. -/
+def mapK {β : Type} (g : Pat → (Tab → β) → β) : List Pat → (List (Pat × Tab) → β) → β
+  | [], k => k []
+  | p :: b, k => g p fun T => mapK g b fun R => k ((p, T) :: R)
+
+theorem mapK_eq {β : Type} {g : Pat → (Tab → β) → β} {f : Pat → Tab}
+    (h : ∀ p k, g p k = k (f p)) : ∀ (b : List Pat) (k : List (Pat × Tab) → β),
+      mapK g b k = k (b.map fun p => (p, f p))
+  | [], _ => rfl
+  | p :: b, k => by rw [mapK, h, mapK_eq h b]; rfl
+
+/-- The values of a side at patterns: the copies `G` and the outside `H`. -/
+structure Act where
+  G : List (Pat × Tab)
+  H : List (Pat × Tab)
+
+/-- `k` of the values of a side at the patterns `b`. -/
+def actK {β : Type} (phi : List ℤ) (nb : ℕ) (x : Ts) (b : List Pat) (k : Act → β) : β :=
+  mapK (fun p k => growNK phi x.w x.T x.c.a [(cst 1, p)] k) b fun G =>
+    mapK (fun p k => closeK phi x.w nb x.O [(cst 1, p)] k) b fun H => k ⟨G, H⟩
+
+/-- The values of a side at the patterns `b`. -/
+def Tb.act (phi : List ℤ) (nb : ℕ) (x : Tb) (b : List Pat) : Act :=
+  ⟨b.map fun p => (p, x.g phi p), b.map fun p => (p, x.h phi nb p)⟩
+
+theorem actK_eq {β : Type} (phi : List ℤ) (nb : ℕ) (x : Tb) (b : List Pat) (k : Act → β) :
+    actK phi nb (x.ts nb) b k = k (x.act phi nb b) :=
+  (mapK_eq (f := x.g phi) (fun _ k => growNK_eq phi x.w x.T x.c.a _ k) b _).trans
+    (mapK_eq (f := x.h phi nb) (fun _ k => closeK_eq phi x.w nb x.O _ k) b _)
+
+/-- `runP` with the values `u` and `v` of the sides at patterns. -/
+def runK (phi : List ℤ) (nb : ℕ) (l r : Tb) (u v : Act) :
+    ℕ → Tab → Tab → El × ℕ → El × ℕ → Bool
+  | 0, _, _, _, _ => true
+  | k + 1, M, N, s, t =>
+    (linK phi (l.h phi nb) u.H M [] fun A => linK phi (r.h phi nb) v.H N [] fun B =>
+      fEl (scl t.2 s.1) fun a => fEl (scl (-(s.2 : ℤ)) t.1) fun b =>
+        scK phi a A [] fun S => scK phi b B S fun S => (nonz S).all fun x => isZ phi x.1) &&
+    linK phi (l.g phi) u.G M [] fun M => linK phi (r.g phi) v.G N [] fun N =>
+      fPair fEl fNat (mul phi s.1 l.c.g1.1, s.2 * l.c.g1.2) fun s =>
+        fPair fEl fNat (mul phi t.1 r.c.g1.1, t.2 * r.c.g1.2) fun t => runK phi nb l r u v k M N s t
+
+/-- `agreeU`, each table evaluated once. -/
+def agreeT (phi : List ℤ) (lo nb : ℕ) (l r : Tb) (bl br : List Pat) : Bool :=
+  fNat l.w fun w => fNat r.w fun w' => fTab l.T fun lT => fTab l.O fun lO =>
+    fTab r.T fun rT => fTab r.O fun rO => fNt (toNt (nxt w) lT) fun lT =>
+      fNt (toNt (out w nb) lO) fun lO => fNt (toNt (nxt w') rT) fun rT =>
+        fNt (toNt (out w' nb) rO) fun rO =>
+          closedK phi lo ⟨lT, lO, w, l.c⟩ bl && closedK phi lo ⟨rT, rO, w', r.c⟩ br &&
+          decide (0 < l.c.g0.2 ∧ 0 < l.c.g1.2 ∧ 0 < r.c.g0.2 ∧ 0 < r.c.g1.2) &&
+          growNK phi w lT l.c.b [(cst 1, diag w)] fun M =>
+            growNK phi w' rT r.c.b [(cst 1, diag w')] fun N =>
+              actK phi nb ⟨lT, lO, w, l.c⟩ bl fun u => actK phi nb ⟨rT, rO, w', r.c⟩ br fun v =>
+                runK phi nb l r u v (bl.length + br.length) M N l.c.g0 r.c.g0
+
+theorem closedK_eq (phi : List ℤ) (lo nb : ℕ) (x : Tb) (b : List Pat) :
+    closedK phi lo (x.ts nb) b = closed phi lo x b := by
+  simp only [closedK, closed, Tb.ts, growK_eq]
+  rfl
+
+theorem runK_eq (phi : List ℤ) (nb : ℕ) (l r : Tb) (bl br : List Pat) :
+    ∀ (k : ℕ) (M N : Tab) (s t : El × ℕ),
+      runK phi nb l r (l.act phi nb bl) (r.act phi nb br) k M N s t = runP phi nb l r k M N s t
+  | 0, _, _, _, _ => rfl
+  | k + 1, M, N, s, t => by
+    rw [runK, runP, ← runK_eq phi nb l r bl br k, norm, insA_append]
+    simp only [Tb.act, linK_eq, fEl_eq, scK_eq, fPair_eq fEl_eq fNat_eq]
+    rfl
+
+theorem agreeT_eq (phi : List ℤ) (lo nb : ℕ) (l r : Tb) (bl br : List Pat) :
+    agreeT phi lo nb l r bl br = agreeU phi lo nb l r bl br := by
+  rw [agreeU, ← closedK_eq phi lo nb l, ← closedK_eq phi lo nb r, ← runK_eq phi nb l r bl br]
+  simp only [agreeT, fNat_eq, fTab_eq, fNt_eq, growNK_eq]
+  exact congrArg₂ (· && ·) rfl
+    ((actK_eq phi nb l bl _).trans (actK_eq phi nb r br _))
 
 section sound
 
@@ -759,6 +1095,65 @@ theorem growN_spec {w : ℕ} {T : Tab} (hT : TInv lo (w + w) T) : ∀ (k : ℕ) 
     obtain ⟨i1, i2⟩ := growN_spec hT k g1
     exact ⟨i1, by rw [growN, i2, g2, pow_succ, Module.End.mul_apply]⟩
 
+omit [NeZero d] hx hd he hz in
+theorem vt_nil (w : ℕ) : vt w d z vs [] = 0 := by funext a c; simp [vt, cutf, tv]
+
+omit [NeZero d] hx hd he hz in
+theorem vt_cons (w : ℕ) (r : El × Pat) (M : Tab) : vt w d z vs (r :: M) =
+    ev z vs r.1 • vt w d z vs [(cst 1, r.2)] + vt w d z vs M := by
+  funext a c
+  simp only [vt, cutf, Pi.add_apply, Pi.smul_apply, smul_eq_mul]
+  split_ifs
+  · rw [tv_cons, tv_cons, ev_cst]; simp [tv]
+  · simp
+
+omit [NeZero d] hd he in
+theorem lin_cons (f : Pat → Tab) (r : El × Pat) (M : Tab) (ρ : List ℕ) :
+    tv z vs (lin phi f (r :: M)) ρ = ev z vs r.1 * tv z vs (f r.2) ρ + tv z vs (lin phi f M) ρ := by
+  rw [lin, lin, tv_norm, tv_norm, List.flatMap_cons, tv_append, tv_sc hz hx]
+
+omit [NeZero d] in
+theorem copy_spec {x : Tb} (hT : TInv lo (x.w + x.w) x.T) : ∀ {M : Tab},
+    TInv lo (x.w + x.w) M → TInv lo (x.w + x.w) (lin phi (x.g phi) M) ∧
+      vt x.w d z vs (lin phi (x.g phi) M) =
+        (fm x.w d (vt x.w d z vs x.T) ^ x.c.a) (vt x.w d z vs M) := by
+  have one : ∀ {M : Tab}, TInv lo (x.w + x.w) M → ∀ r ∈ M,
+      TInv lo (x.w + x.w) [((cst 1 : El), r.2)] := by
+    intro M hM r hr q hq
+    rw [List.mem_singleton] at hq; rw [hq]; exact hM r hr
+  intro M hM
+  constructor
+  · refine norm_inv fun q hq => ?_
+    obtain ⟨r, hr, hq⟩ := List.mem_flatMap.1 hq
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hq
+    exact (growN_spec hz hx hd he hT x.c.a (one hM r hr)).1 y hy
+  · induction M with
+    | nil => rw [vt_nil, map_zero]; exact vt_nil _
+    | cons r M ih =>
+      have e : vt x.w d z vs (lin phi (x.g phi) (r :: M)) =
+          ev z vs r.1 • vt x.w d z vs (x.g phi r.2) + vt x.w d z vs (lin phi (x.g phi) M) := by
+        funext a c
+        simp only [vt, cutf, Pi.add_apply, Pi.smul_apply, smul_eq_mul]
+        split_ifs
+        · exact lin_cons hz hx _ r M _
+        · simp
+      rw [e, vt_cons, map_add, map_smul, ih fun q hq => hM q (List.mem_cons_of_mem _ hq), Tb.g,
+        (growN_spec hz hx hd he hT x.c.a (one hM r List.mem_cons_self)).2]
+
+omit [NeZero d] in
+theorem end_spec {nb : ℕ} {x : Tb} (hO : TInv lo (2 * x.w + nb) x.O) {ρ : List ℕ}
+    (hρ : ρ ∈ Cs nb d) : ∀ {M : Tab}, TInv lo (x.w + x.w) M →
+      tv z vs (lin phi (x.h phi nb) M) ρ =
+        fo x.w nb d (fun a x_1 => tv z vs x.O (a ++ x_1)) (vt x.w d z vs M) ρ := by
+  intro M hM
+  induction M with
+  | nil => rw [vt_nil, map_zero]; simp [lin, norm, insA, nonz, tv]
+  | cons r M ih =>
+    have hi : TInv lo (x.w + x.w) [((cst 1 : El), r.2)] := fun q hq => by
+      rw [List.mem_singleton] at hq; rw [hq]; exact hM r List.mem_cons_self
+    rw [lin_cons hz hx, ih fun q hq => hM q (List.mem_cons_of_mem _ hq), vt_cons, map_add,
+      map_smul, Pi.add_apply, Pi.smul_apply, smul_eq_mul, Tb.h, close_spec hz hx hd he hO hi hρ]
+
 omit [NeZero d] in
 theorem run_sound {nb : ℕ} {l r : Tb} (lT : TInv lo (l.w + l.w) l.T) (rT : TInv lo (r.w + r.w) r.T)
     (lO : TInv lo (2 * l.w + nb) l.O) (rO : TInv lo (2 * r.w + nb) r.O) (l1 : 0 < l.c.g1.2)
@@ -777,7 +1172,7 @@ theorem run_sound {nb : ℕ} {l r : Tb} (lT : TInv lo (l.w + l.w) l.T) (rT : TIn
     | zero =>
       have e := tv_isZ (vs := vs) hz h.1 x
       rw [tv_norm, tv_append, tv_sc hz hx, tv_sc hz hx, ev_scl, ev_scl,
-        close_spec hz hx hd he lO hM xs', close_spec hz hx hd he rO hN xs'] at e
+        end_spec hz hx hd he lO xs' hM, end_spec hz hx hd he rO xs' hN] at e
       have hs' : (s.2 : ℂ) ≠ 0 := by exact_mod_cast hs.ne'
       have ht' : (t.2 : ℂ) ≠ 0 := by exact_mod_cast ht.ne'
       simp only [Nat.mul_zero, pow_zero, Module.End.one_apply, mul_one, qv]
@@ -785,8 +1180,8 @@ theorem run_sound {nb : ℕ} {l r : Tb} (lT : TInv lo (l.w + l.w) l.T) (rT : TIn
       rw [div_mul_eq_mul_div, div_mul_eq_mul_div, div_eq_div_iff hs' ht']
       linear_combination e
     | succ j =>
-      obtain ⟨m1, m2⟩ := growN_spec hz hx hd he lT l.c.a hM
-      obtain ⟨n1, n2⟩ := growN_spec hz hx hd he rT r.c.a hN
+      obtain ⟨m1, m2⟩ := copy_spec hz hx hd he lT hM
+      obtain ⟨n1, n2⟩ := copy_spec hz hx hd he rT hN
       have next := run_sound lT rT lO rO l1 r1 k _ _ _ _ m1 n1 (Nat.mul_pos hs l1)
         (Nat.mul_pos ht r1) h.2 j (by omega) x xs'
       rw [m2, n2, ← Module.End.mul_apply, ← Module.End.mul_apply, ← pow_add, ← pow_add] at next
@@ -900,7 +1295,7 @@ theorem agree_all {nb : ℕ} {l r : Tb} (lT : TInv lo (l.w + l.w) l.T)
       qv z vs r.c.g0 * qv z vs r.c.g1 ^ n * fo r.w nb d (fun a x => tv z vs r.O (a ++ x))
         ((fm r.w d (vt r.w d z vs r.T) ^ (r.c.a * n + r.c.b))
           (vt r.w d z vs [(cst 1, diag r.w)])) x := by
-  simp only [agreeT, Bool.and_eq_true, decide_eq_true_eq] at h
+  simp only [agreeT_eq, agreeU, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨hl, hr⟩, l0, l1, r0, r1⟩, hrun⟩ := h
   have start : ∀ {x : Tb} {b : List Pat}, closed phi lo x b = true →
       diag x.w ∈ b ∧ TInv lo (x.w + x.w) [((cst 1 : El), diag x.w)] := by

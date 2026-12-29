@@ -284,8 +284,16 @@ def ins (r : El × Pat) : Tab → Tab
   | [] => [r]
   | q :: T => if q.2 = r.2 then (add r.1 q.1, q.2) :: T else q :: ins r T
 
+/-- `S` with the terms of a table more. -/
+def insA (S : Tab) : Tab → Tab
+  | [] => S
+  | r :: T => insA (ins r S) T
+
+/-- `T` without its empty numbers. -/
+def nonz (T : Tab) : Tab := T.filter fun r => !r.1.isEmpty
+
 /-- `T` with one term per pattern. -/
-def norm (T : Tab) : Tab := T.foldr ins []
+def norm (T : Tab) : Tab := nonz (insA [] T)
 
 /-- Every pattern of the table over `K` legs. -/
 def TInv (lo K : ℕ) (T : Tab) : Prop := ∀ r ∈ T, Inv lo K r.2
@@ -309,12 +317,25 @@ theorem tv_ins (r : El × Pat) (T : Tab) (ρ : List ℕ) :
     · rw [ite_eq_left h, tv_cons, tv_cons, tv_cons, ev_add, h]; ring
     · rw [ite_eq_right h, tv_cons, ih, tv_cons, tv_cons, tv_cons]; ring
 
-theorem tv_norm (T : Tab) (ρ : List ℕ) : tv z xs (norm T) ρ = tv z xs T ρ := by
+theorem tv_insA (T : Tab) (ρ : List ℕ) : ∀ S : Tab,
+    tv z xs (insA S T) ρ = tv z xs S ρ + tv z xs T ρ := by
+  induction T with
+  | nil => intro S; simp [insA, tv]
+  | cons r T ih => intro S; rw [insA, ih, tv_ins, tv_cons, tv_cons]; ring
+
+theorem tv_nonz (T : Tab) (ρ : List ℕ) : tv z xs (nonz T) ρ = tv z xs T ρ := by
   induction T with
   | nil => rfl
   | cons r T ih =>
-    change tv z xs (ins r (norm T)) ρ = _
-    rw [tv_ins, tv_cons, tv_cons, ih]
+    unfold nonz at ih ⊢
+    rw [List.filter_cons]
+    split_ifs with h
+    · rw [tv_cons, tv_cons, ih]
+    · have : r.1 = [] := by simpa using h
+      rw [tv_cons, ih, this]; simp [ev]
+
+theorem tv_norm (T : Tab) (ρ : List ℕ) : tv z xs (norm T) ρ = tv z xs T ρ := by
+  rw [norm, tv_nonz, tv_insA]; simp [tv]
 
 theorem ins_inv {r : El × Pat} {T : Tab} (hr : Inv lo K r.2) (h : TInv lo K T) :
     TInv lo K (ins r T) := by
@@ -334,11 +355,16 @@ theorem ins_inv {r : El × Pat} {T : Tab} (hr : Inv lo K r.2) (h : TInv lo K T) 
       · exact h _ List.mem_cons_self
       · exact ih (fun y hy => h y (List.mem_cons_of_mem _ hy)) x hx
 
-theorem norm_inv {T : Tab} (h : TInv lo K T) : TInv lo K (norm T) := by
+theorem insA_inv {T : Tab} (h : TInv lo K T) : ∀ {S : Tab}, TInv lo K S →
+    TInv lo K (insA S T) := by
   induction T with
-  | nil => exact h
+  | nil => exact fun hS => hS
   | cons r T ih =>
-    exact ins_inv (h r List.mem_cons_self) (ih fun y hy => h y (List.mem_cons_of_mem _ hy))
+    exact fun hS => ih (fun y hy => h y (List.mem_cons_of_mem _ hy))
+      (ins_inv (h r List.mem_cons_self) hS)
+
+theorem norm_inv {T : Tab} (h : TInv lo K T) : TInv lo K (norm T) := fun r hr =>
+  insA_inv h (fun _ hx => by simp at hx) r (List.mem_filter.1 hr).1
 
 /-- One term times a table of equations. -/
 def mulR (phi : List ℤ) (r : El × Pat) (N : Nt) : Tab :=
