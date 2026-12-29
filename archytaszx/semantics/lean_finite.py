@@ -194,10 +194,14 @@ def combine(
         how = "the case split over its values"
         parts.append(split)
     else:
-        how = "the conjunction of the instance claims"
+        how = (
+            "the conjunction of the\n  instance claims; that these instances are all the clauses "
+            "allow is not stated in Lean"
+        )
         claims = " ∧ ".join(f"{ns}.finite_claim" for ns in spaces)
         holds = ", ".join(f"{ns}.finite_holds" for ns in spaces)
-        parts.append(f"theorem main_finite :\n    {claims} :=\n  ⟨{holds}⟩\n")
+        proof = f"⟨{holds}⟩" if len(spaces) > 1 else holds
+        parts.append(f"theorem main_finite :\n    {claims} :=\n  {proof}\n")
     parts += [f"end {spaces[0]}", ""]
     note = (
         f"/-\n  ArchytasZX proof export: restricted to {text}, decided instance by instance; "

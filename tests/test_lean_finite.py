@@ -49,3 +49,14 @@ def test_a_tampered_case_split_is_rejected() -> None:
     for bad in (dropped, swapped):
         with pytest.raises(kernel.KernelError):
             kernel.finite_symbolic(bad)
+
+
+def test_a_single_instance_is_its_own_claim() -> None:
+    left = "dim d\na = Z(1 -> 1, d) phase{1: x}\nb = Z(1 -> 1, d) phase{1: x}\nwire a.out0 -- b.in0"
+    right = "dim d\na = Z(1 -> 1, d) phase{1: 2*x}"
+    decision = decide_equal(parse_dsl(left), parse_dsl(right), restrict="x in Z")
+    assert isinstance(decision.proof, kernel.FiniteProof)
+    source = kernel.finite_symbolic(decision.proof).source
+    assert "\ntheorem main_finite :\n    ArchytasZX.Export.I1.finite_claim :=\n" in source
+    assert "\n  ArchytasZX.Export.I1.finite_holds\n" in source
+    assert "is not stated in Lean" in source[: source.index("-/")]
