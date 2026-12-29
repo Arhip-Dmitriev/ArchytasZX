@@ -28,6 +28,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import product
 
+from archytaszx.algebra.phase import PhaseError
+from archytaszx.algebra.scalar import ScalarError
 from archytaszx.diagram.bangbox import free_mult_symbols, instantiate_symbol, substitute_count
 from archytaszx.diagram.compare import isomorphic
 from archytaszx.diagram.general import _node_at
@@ -718,7 +720,7 @@ class Side:
                 return f"⟨{here}, rfl⟩"
             tag, dim = self.phase[i], self.tables.dims[self.dims[i]]
             index = self.phase_index(i, words.own())
-            same = f"phase{tag} {args}" + "".join(f" {v}" for v in digits)
+            same = f"phase{tag} {args}" + "".join(f" {v}" for v in digits if tag)
             body = "0"
             if tag:
                 body = self.w.printer(fam, fam.nodes[i]).phase_body(
@@ -983,16 +985,23 @@ def checked(side: Side, d: Diagram, ranges: Diagram) -> None:
     if names != sorted(side.counts):
         raise NetUnsupported("the templates have other counts than the diagram")
     for at in product(COUNTS, repeat=len(names)):
-        whole = d
-        for n, k in zip(names, at, strict=True):
-            if n in free_mult_symbols(whole):
-                whole = instantiate_symbol(whole, n, k)
-            whole = substitute_count(whole, n, k)
         values = dict(zip(names, at, strict=True))
-        now, whole = copies(side, values), whole.copy()
-        now.set_scalar(ranges.substitute(values).scalar)
+        try:
+            whole, now = _expanded(d, values), copies(side, values)
+            now.set_scalar(ranges.substitute(values).scalar)
+        except (ScalarError, PhaseError) as exc:
+            raise NetUnsupported(f"a scalar or a phase has no value at {names} = {at}") from exc
         if whole.scalar != now.scalar or not isomorphic(whole, now, symmetric_legs=True):
             raise NetUnsupported(f"the copies at {names} = {at} are not the engine's expansion")
+
+
+def _expanded(d: Diagram, values: Mapping[str, int]) -> Diagram:
+    """``d`` with its boxes expanded at these counts."""
+    for n, k in values.items():
+        if n in free_mult_symbols(d):
+            d = instantiate_symbol(d, n, k)
+        d = substitute_count(d, n, k)
+    return d.copy()
 
 
 __all__ = ["Side", "checked", "diagrams", "sides"]
