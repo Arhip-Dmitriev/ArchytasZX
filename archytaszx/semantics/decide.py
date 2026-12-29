@@ -2256,7 +2256,7 @@ def _over_ranges(decision: Decision, left: Diagram, right: Diagram) -> Decision:
     that."""
     from archytaszx.algebra.pathsum import PathSumUnsupported
     from archytaszx.semantics import kernel
-    from archytaszx.semantics.box_ranges import range_pair
+    from archytaszx.semantics.box_listed import range_pair
     from archytaszx.semantics.family_proof import general_proof
     from archytaszx.semantics.undecided import Limit
 
