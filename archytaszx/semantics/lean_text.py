@@ -1501,10 +1501,7 @@ def _chain(
     """Side ``i``, stated as the linked copies ``term``, with the wires and legs of ``read``;
     ``rows`` as for :func:`linked`."""
     rank = {int(n): j for j, n in enumerate(sorted(read.nodes))}
-    wires = []
-    for w in read.wires:
-        a, b = _port(w.a, rank), _port(w.b, rank)
-        wires.append((b, a) if b[1] and not a[1] else (a, b))
+    wires = [(_port(w.a, rank), _port(w.b, rank)) for w in read.wires]
     outs = [_port(p, rank) for p in read.boundary_outputs]
     ins = [_port(p, rank) for p in read.boundary_inputs]
     try:

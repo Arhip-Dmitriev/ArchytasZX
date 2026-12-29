@@ -52,7 +52,6 @@ STATED = [
     "dimension 3 undone",
     "2n against n doubled",
     "strip mirrored",
-    "strip mirrored, wires reversed",
     "ring turned",
     "ring of 2n",
     "period s_chain",
@@ -88,6 +87,7 @@ def test_the_texts_of_linked_boxes_are_stated(name: str) -> None:
         ("ring with scalars", "the scalars are read from a table by the residue of the count"),
         ("n + 1 against n and one", "the export rests on axioms"),
         ("link both ways", "the proof takes the links in another order or direction"),
+        ("strip mirrored, wires reversed", "the proof lists the wires in another order"),
         ("period shifts", "the proof writes it with phases that depend on the count"),
     ],
 )
