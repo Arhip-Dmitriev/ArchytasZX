@@ -888,13 +888,21 @@ class _Export:
         self.fpos_lemmas = ""
         self.in_table = False
         self.sc = Scalars(
-            nat=lambda sym: self.sym.name(self.table_sym(sym), "ℕ"),
+            nat=self.natural_name,
             other=lambda sym: (
                 self.sym.name(self.table_sym(sym), self.sym.kind_of(sym, "ℂ")),
                 self.sym.kind_of(sym, "ℂ"),
             ),
             positive=lambda text: _POSITIVE,
         )
+
+    def natural_name(self, sym: sp.Symbol) -> str:
+        """The name of a symbol of a natural exponent; ScalarUnsupported when it is bound over
+        another type."""
+        x = self.table_sym(sym)
+        if (kind := self.sym.kind_of(x, "ℕ")) != "ℕ":
+            raise ScalarUnsupported(f"{sym} over {kind} in an exponent")
+        return self.sym.name(x, "ℕ")
 
     # tables
 
