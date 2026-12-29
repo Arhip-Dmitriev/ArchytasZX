@@ -113,6 +113,51 @@ def weight_symbols(pv: PhaseVector) -> set[Any]:
     return set().union(*(e.free_symbols for e in exprs)) - {INDEX}
 
 
+def _whole_turns(
+    phase: PhaseVector, images: Names, other: PhaseVector | None, names: Names
+) -> list[str]:
+    """The whole turns, both signs, in the index ``k`` as Lean integers, by which ``phase`` at the
+    Lean terms ``images`` of its indices differs from ``other``, whose indices ``names`` gives;
+    none for a term that is no sum or product."""
+    if other is None:
+        return []
+    back = {text: name for name, text in names.items()}
+
+    def read(text: str) -> sp.Expr:
+        plain = re.sub(r"\((\w+) : [ℤℕ]\)", r"\1", text.replace("Int.toNat", ""))
+        held = {x: sp.Symbol(back.get(x, x)) for x in re.findall(r"[^\W\d]\w*", plain)}
+        return sp.sympify(plain, locals=held)
+
+    def turns(vector: PhaseVector) -> tuple[dict[int, sp.Expr], sp.Expr]:
+        rule = vector.stored_rule
+        listed = {k: e.to_sympy_turns() for k, e in vector.entries().items()}
+        return listed, sp.Integer(0) if rule is None else rule.to_sympy_turns()
+
+    def bare(e: sp.Expr, values: Mapping[str, sp.Expr]) -> sp.Expr:
+        return e.xreplace(
+            {x: values.get(x.name, sp.Symbol(x.name)) for x in e.free_symbols if x != INDEX}
+        )
+
+    here, there = turns(phase), turns(other)
+    try:
+        values = {n: read(t) for n, t in images.items()}
+    except (sp.SympifyError, SyntaxError, TypeError, AttributeError):
+        return []
+    k = sp.Symbol("k")
+    out: set[str] = set()
+    pairs = [(here[0].get(i, 0), there[0].get(i, 0)) for i in {*here[0], *there[0]}]
+    for one, two in (*pairs, (here[1], there[1])):
+        gap = sp.expand(bare(sp.sympify(one), values) - bare(sp.sympify(two), {}))
+        gap = gap.xreplace({INDEX: k})
+        if gap == 0 or gap.free_symbols - {k} or not gap.is_polynomial(k):
+            continue
+        cs = sp.Poly(gap, k).all_coeffs()[::-1]
+        if all(c.is_Integer for c in cs):
+            for sign in (1, -1):
+                out.add(" + ".join(f"({sign * c}) * (k : ℤ) ^ {e}" for e, c in enumerate(cs) if c))
+    return sorted(out)
+
+
 def same_phase(fam: _Fam, i: int) -> str:
     """A further way to prove the kind of node ``i``, when its phase reads an index or a count."""
     f, phase = fam.family, fam.family.nodes[i][1].phase
@@ -773,8 +818,15 @@ class FamWriter:
         ]
         if not moves:
             return [f"({SAME})"]
-        first, last = SAME.split("; ")
         move = f"simp only [{', '.join(moves)}]"
+        images = {n: back[to[0]][1][k] for k, n in enumerate(old.names) if n in numbers}
+        held = {**c.params, **new.names}
+        turns = _whole_turns(phase, images, c.family.nodes[to[0]][1].phase, held)
+        if turns:
+            ways = " | ".join(f"exact GFam.ex_turn ({z}) (by greal)" for z in turns)
+            split = f"split_ifs <;> first | exact congrArg ex (by greal) | {ways}"
+            return [f"(refine congrArg (_) (funext fun k => ?_); {move} <;> {split})"]
+        first, last = SAME.split("; ")
         return [f"({first}; {move} <;> {last})"]
 
     def named(self, params: Names, assumed: Cond, stem: str, cases: list[tuple[str, str]]) -> str:

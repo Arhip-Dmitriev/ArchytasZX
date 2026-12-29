@@ -21,8 +21,10 @@ import numpy as np
 import pytest
 
 from archytaszx.algebra.pathsum import PathSumUnsupported
+from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.bangbox import instantiate_symbol, substitute_count
 from archytaszx.diagram.graph import Diagram
+from archytaszx.repl.commands import Session, format_outcome, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
@@ -30,6 +32,7 @@ from archytaszx.semantics.box_ranges import as_ranges, export_ranges
 from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.lean_range import _whole_turns
 
 
 def _graph(
@@ -252,3 +255,68 @@ def test_lean_proves_one_scalar_on_both_sides(tmp_path: object) -> None:
     source = export_ranges(parse_dsl(TI.format("a")), parse_dsl(TI.format("b")))
     ok, output = L.check(source + "\n#print axioms General.main\n", f"{tmp_path}/one.lean")
     assert ok and "sorryAx" not in output, output
+
+
+TURNED = "dim d; count n; {0}; repeat j<n as V: v; repeat j<n as U: u; {1}"
+CASES = [
+    (
+        "v = Z(1 -> 1, d) phase{k: k*j/d}; u = Z(1 -> 1, d) phase{1: j/4}",
+        "link v.out0[j] -> u.in0[n-1-j]; inputs v.in0[j]; outputs u.out0[j]",
+    ),
+    (
+        "v = X(1 -> 1, literal 3); u = Z(1 -> 1, literal 3) phase{k: 2*k*j/3}",
+        "link v.out0[j] -> u.in0[n-1-j]; inputs v.in0[j]; outputs u.out0[j]",
+    ),
+]
+"""Copies linked in reverse, whose phases at n-1-j are kept up to a whole turn."""
+
+
+def _turned(nodes: str, wires: str, path: str) -> str:
+    """The Lean file of a pair and the same with the two nodes in the other order."""
+    v, u = nodes.split("; ")
+    left, right = (parse_dsl(TURNED.format(x, wires)) for x in (f"{v}; {u}", f"{u}; {v}"))
+    session = Session()
+    session.current = left
+    assert run(session, f"define @r = {TURNED.format(f'{u}; {v}', wires)}").ok
+    assert decide_equal(left, right).verdict is EqualityVerdict.EQUAL
+    assert run(session, "decide against @r").ok
+    outcome = run(session, f"certificate lean {path}")
+    assert outcome.ok, format_outcome(outcome)
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+@pytest.mark.parametrize(("nodes", "wires"), CASES)
+def test_a_phase_moved_by_a_whole_turn_names_the_turn(
+    nodes: str, wires: str, tmp_path: object
+) -> None:
+    assert "GFam.ex_turn (" in _turned(nodes, wires, f"{tmp_path}/turn.lean")
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize(("nodes", "wires"), CASES)
+def test_lean_proves_a_phase_moved_by_a_whole_turn(
+    nodes: str, wires: str, tmp_path: object
+) -> None:
+    """Also with another phase in one side, which Lean refuses."""
+    source = _turned(nodes, wires, f"{tmp_path}/turn.lean")
+    ok, output = L.check(source, f"{tmp_path}/turn.lean")
+    assert ok and "sorryAx" not in output, output
+    old = "(1 : ℝ) / 4" if "/4" in nodes else "(2 : ℝ) / 3"
+    assert old in source
+    ok, _ = L.check(source.replace(old, "(1 : ℝ) / 5", 1), f"{tmp_path}/turn_bad.lean")
+    assert not ok
+
+
+def test_a_whole_turn_is_read_only_from_a_sum_or_product() -> None:
+    def phase(text: str) -> PhaseVector:
+        found = parse_dsl(f"dim d; {text}; outputs a.out0").nodes
+        ((_, node),) = found.items()
+        assert node.phase is not None
+        return node.phase
+
+    old, new = phase("a = Z(0 -> 1, d) phase{1: j/4}"), phase("a = Z(0 -> 1, d) phase{1: 3/4}")
+    names = {"j": "v0", "w": "w0"}
+    assert _whole_turns(old, {"j": "(Int.toNat ((-1) * (1 : ℤ)))"}, new, names)
+    for text in ("(rd w0 v0)", "(if v0 = 0 then 1 else 2)", "(v0 / 2)", "(v0 % 2)", "w0.length"):
+        assert _whole_turns(old, {"j": text}, new, names) == []
