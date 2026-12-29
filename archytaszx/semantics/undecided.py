@@ -49,6 +49,11 @@ GRID = (
     "such pairs, even at a fixed dimension, as they express the tilings of a rectangle by square "
     "tiles; this pair may still have a proof."
 )
+COUNTERS = (
+    "No method can decide all families over one count and every dimension whose copies are linked "
+    "by three or more wires, as they express the runs of machines with two counters; this pair may "
+    "still have a proof."
+)
 CHANNELS = (
     "The sides are equal as channels. At the sizes where neither side has a discard they are "
     "compared as diagrams, global phase included, and that comparison is not settled."
@@ -347,10 +352,15 @@ def _open_dimension(pair: _Pair, ran: _Ran) -> str:
         try:
             pw.patterns(pair.left, pair.right)
         except Outside as other:
+            linked = max(
+                len(box.links) for d in (pair.left, pair.right) for box in d.bang_boxes.values()
+            )
+            limit = f" {COUNTERS}" if linked >= 3 else ""
             return (
                 f"{text}, and for symbolic dimensions the program has a method only for one wire "
                 f"of dimension {dim} through Fourier boxes and spiders with phases at named labels "
-                f"({exc}) and for chains of Z, W, T and Ti nodes alone ({other}). {_advice(pair)}"
+                f"({exc}) and for chains of Z, W, T and Ti nodes alone ({other}).{limit} "
+                f"{_advice(pair)}"
             )
         except OverLimit as other:
             return f"{text}; a limit stopped the program's method: {other}. {_advice(pair)}"

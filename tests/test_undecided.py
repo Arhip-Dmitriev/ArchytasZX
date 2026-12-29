@@ -302,3 +302,21 @@ def test_the_shell_prints_the_sentences() -> None:
     outcome = run(session, f"prove against {right}")
     assert not outcome.ok
     assert "why: prove looks for" in format_outcome(outcome)
+
+
+def linked(count: int, dim: str = "d", kind: str = "X") -> Diagram:
+    """Copies of a node per wire, ``count`` wires from copy to copy."""
+    nodes = ", ".join(f"u{i} = {kind}(1 -> 1, {dim}) phase{{1: 1/3}}" for i in range(count))
+    links = ", ".join(f"u{i}.out0 -> u{i}.in0" for i in range(count))
+    ins, outs = (", ".join(f"u{i}.{x}" for i in range(count)) for x in ("in0", "out0"))
+    head = f"dim {dim}\n" if dim == "d" else ""
+    return parse_dsl(
+        f"{head}count n\nrepeat n as A: {nodes}\nchain A: {links}\ninputs {ins}\noutputs {outs}"
+    )
+
+
+def test_the_counter_sentence_is_said_of_three_linked_wires_at_every_dimension() -> None:
+    assert undecided.COUNTERS in why(linked(3))
+    assert undecided.COUNTERS not in why(linked(2))
+    assert undecided.COUNTERS not in why(linked(3, "literal 2"))
+    assert undecided.COUNTERS not in why(linked(3, kind="Z"))
