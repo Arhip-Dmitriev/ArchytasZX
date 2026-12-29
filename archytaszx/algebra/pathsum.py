@@ -28,7 +28,7 @@ import math
 import weakref
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -4183,9 +4183,21 @@ def _interp_mod(values: Sequence[int], var: int, p: int) -> ModPoly:
     return out
 
 
+def _normal_key(x: Cyclo) -> frozenset[tuple[int, frozenset[tuple[tuple[int, ...], Fraction]]]]:
+    """:meth:`Cyclo.sparse_reduced` as a key."""
+    return frozenset((s, frozenset(g.items())) for s, g in x.sparse_reduced().items())
+
+
+@lru_cache(maxsize=16)
+def _root_keys(p: int, n: int) -> dict[Hashable, int]:
+    """The exponent of each p-th root of unity by its normal form over zeta_n."""
+    return {_normal_key(Cyclo.root(Fraction(e, p)).lift(n)): e for e in range(p)}
+
+
 def _root_exponent(ratio: Cyclo, p: int) -> int | None:
     """The e with ratio = zeta_p^e, or None."""
-    return next((e for e in range(p) if ratio == Cyclo.root(Fraction(e, p))), None)
+    n = math.lcm(ratio.n, p)
+    return _root_keys(p, n).get(_normal_key(ratio.lift(n)))
 
 
 def _canon_atoms(

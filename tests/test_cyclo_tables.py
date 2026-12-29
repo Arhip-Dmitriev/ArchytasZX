@@ -68,3 +68,15 @@ def test_zero_has_no_inverse(x: Cyclo) -> None:
 def test_the_inverse_in_a_large_field_with_a_small_part() -> None:
     x = Cyclo(8 * 4099, {5: Fraction(1), 5 + 4099: Fraction(1)})
     assert x * x.inverse() == ONE
+
+
+@pytest.mark.parametrize("p", [3, 5, 7])
+def test_the_exponent_of_a_root_of_unity(p: int) -> None:
+    for e in range(p):
+        x = Cyclo.root(Fraction(e, p))
+        assert P._root_exponent(x, p) == e
+        assert P._root_exponent(x.lift(12 * p), p) == e
+        others = Cyclo(p, {k: Fraction(-1) for k in range(p) if k != e})
+        assert P._root_exponent(others, p) == e
+    for x in (ZERO, FULL, EIGHTH, HALVES, Cyclo.rational(-1), Cyclo.root(Fraction(1, p)).scale(2)):
+        assert P._root_exponent(x, p) is None
