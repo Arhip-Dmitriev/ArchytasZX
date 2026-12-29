@@ -462,9 +462,15 @@ def planned(restriction: Restriction, left: Diagram, right: Diagram) -> Restrict
         c.symbol for c in restriction.clauses if c.form in _NEW_FORMS or c.symbol in exps | phases
     }
     seen: set[str] = set()
-    taken: set[str] = set(free)
+    read = {s for d in (left, right) for s, role in d.written_roles if role == "dimension"}
+    taken: set[str] = {*free, *read}
     for clause in restriction.clauses:
         if clause.form == AFFINE:
+            if clause.fresh in read - free:
+                raise DecideGrammarError(
+                    f"clause {clause.text()!r}: {clause.fresh} is not fresh, a side reads it as a "
+                    "dimension"
+                )
             taken.add(clause.fresh)
     out: list[Clause] = []
     fresh_used: set[str] = set()

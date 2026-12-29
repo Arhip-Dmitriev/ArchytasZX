@@ -32,7 +32,7 @@ from archytaszx.repl import parser as PR
 from archytaszx.repl.printer import render_graph
 from archytaszx.rewrite.engine import RewriteResult, apply
 from archytaszx.rewrite.rules_library import RULES, SPIDER_FUSION
-from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.decide import DecideGrammarError, EqualityVerdict, decide_equal
 from archytaszx.semantics.prove import prove, prove_exhaustive
 
 from .helpers import bounded, build_ghz_with_copy
@@ -1451,3 +1451,12 @@ def test_a_substitution_of_another_name_leaves_the_clash(scope: str) -> None:
     assert pickle.loads(pickle.dumps(left)).written_roles == left.written_roles
     with pytest.raises(RoleClashError):
         decide_equal(left.substitute({"n": 2}), right.substitute({"n": 2}))
+
+
+@pytest.mark.parametrize("clause", ["n = 2*d", "n = 2*d, n != 4"])
+def test_a_clause_names_no_dimension_that_a_text_reads(clause: str) -> None:
+    left = _BOX.format("count n; ", ", literal 2", "repeat n: a; ", "")
+    sides = PR.parse_dsl(left), PR.parse_dsl(left + "; scalar 0^n+0^d+1")
+    for one, other in (sides, sides[::-1]):
+        with pytest.raises(DecideGrammarError, match="d is not fresh"):
+            decide_equal(one, other, restrict=clause)

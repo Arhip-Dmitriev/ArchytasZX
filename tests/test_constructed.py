@@ -20,7 +20,8 @@ from dataclasses import replace
 import pytest
 
 from archytaszx.diagram.graph import Diagram
-from archytaszx.repl.parser import parse_dsl
+from archytaszx.diagram.validate import RoleClashError
+from archytaszx.repl.parser import ParseError, parse_dsl
 from archytaszx.semantics import constructed
 from archytaszx.semantics.boundary import conflict_at, leg_dimensions
 from archytaszx.semantics.decide import DecisionMethod, EqualityVerdict, decide_equal
@@ -146,18 +147,15 @@ def test_dimensions_of_a_box_without_copies_do_not_conflict() -> None:
     assert not conflict_at(row, {"d": 3, "n": 0}) and not conflict_at(row, {"d": 2, "n": 1})
 
 
-@pytest.mark.parametrize("swap", [False, True])
-def test_a_count_that_is_a_dimension_is_never_named_as_zero(swap: bool) -> None:
+def test_a_count_that_is_a_dimension_is_refused() -> None:
     ends = "inputs a.in0; outputs a.out0"
-    sides = [
-        parse_dsl(f"dim d; a = Z(1 -> 1, literal 2); repeat d: a; {ends}"),
-        parse_dsl(f"dim d; a = Z(1 -> 1, d); {ends}"),
-    ]
-    left, right = reversed(sides) if swap else sides
-    decision = decide_equal(left, right)
-    assert decision.claims_unequal, decision.reason
-    assert "d = 0" not in decision.reason, decision.reason
-    assert "differing at d = 2" in decision.reason, decision.reason
+    with pytest.raises(ParseError, match="declared a dimension and used as a count"):
+        parse_dsl(f"dim d; a = Z(1 -> 1, literal 2); repeat d: a; {ends}")
+    count = parse_dsl(f"count d; a = Z(1 -> 1, literal 2); repeat d: a; {ends}")
+    leg = parse_dsl(f"dim d; a = Z(1 -> 1, d); {ends}")
+    for left, right in ((count, leg), (leg, count)):
+        with pytest.raises(RoleClashError):
+            decide_equal(left, right)
 
 
 def test_a_count_in_an_exponent_of_a_dimension_starts_at_zero() -> None:
