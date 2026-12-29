@@ -2692,6 +2692,12 @@ def _verify_refutation(artefact: kernel.Refutation, blocks: list[Block]) -> Outc
     try:
         comparison = compare(artefact.lhs, artefact.rhs, dict(artefact.point))
     except _ORACLE_ERRORS as exc:
+        if differ_at(artefact.lhs, artefact.rhs, artefact.point):
+            text = (
+                f"verify: verified: the boundaries of the diagrams differ at {point}; "
+                "certificate lean proves it"
+            )
+            return _ok("certificate", [*blocks, Text(text)], Text(text))
         text = f"verify: no evaluation at {point}: {_one_line(exc)}"
         return _fail("certificate", [*blocks, Text(text)], Text(text))
     if comparison.matched:

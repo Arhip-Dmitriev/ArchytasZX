@@ -957,3 +957,24 @@ def test_the_left_over_pairs_are_answered(
 ) -> None:
     text = answered(left, right, clause, tmp_path)[0]
     assert re.match(r"decide: (equal|unequal|unknown|not equal)", text), text
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (
+            "count n; a = Z(1 -> 1, literal 2); repeat n: a; inputs a.in0; outputs a.out0",
+            "count n; a = Z(1 -> 1, literal 2); repeat n+1: a; inputs a.in0; outputs a.out0",
+        ),
+        (
+            "count n; a = Z(1 -> 1, d) phase{k: b*k}; repeat n: a; inputs a.in0; outputs a.out0",
+            "count n; a = Z(2 -> 1, d); repeat n: a; inputs a.in0, a.in1; outputs a.out0",
+        ),
+    ],
+)
+def test_boundaries_that_differ_are_verified_where_no_value_is(
+    left: str, right: str, tmp_path: Path
+) -> None:
+    text = answered(left, right, " for n = 30", tmp_path)
+    assert text[0].startswith("decide: unequal for n = 30 by interface"), text[0]
+    assert "verified: the boundaries of the diagrams differ" in text[1], text[1]
