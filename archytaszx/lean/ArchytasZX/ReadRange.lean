@@ -299,11 +299,18 @@ def entries (ks ds : List ℕ) (m : ℕ) : ℕ → List Tok → Option (List (To
     | _ => none
   | _, _ => none
 
+/-- The arguments `r` with the first dimension of `ds` where they name none. -/
+def sized (ds : List ℕ) (r : List Tok) : List Tok := match ds, r with
+  | d :: _, .p 41 :: r => .w d d 0 :: .p 41 :: r
+  | d :: _, .w a s n :: .p 45 :: .p 62 :: .w b t m :: .p 41 :: r =>
+    .w a s n :: .p 45 :: .p 62 :: .w b t m :: .p 44 :: .w d d 0 :: .p 41 :: r
+  | _, r => r
+
 /-- The generator called `k` with its arguments, as the node `g`; the names in its phases are
 checked by `fin`. -/
 def gen (ks ds : List ℕ) (g k : ℕ) (r : List Tok) : Option GN :=
   let sz (r : List Tok) := (expr (2 * r.length + 2) 0 none r).filter fun e => size ks ds e.1
-  match r with
+  match sized ds r with
   | .w _ 0 a :: .p 45 :: .p 62 :: .w _ 0 b :: .p 44 :: r => (sz r).bind fun
     | (d, [.p 41]) => if Nat.beq (a + b) 0 then none
       else if Nat.beq k (code ['Z']) then some ⟨g, .Z, a, b, d, []⟩
@@ -501,7 +508,7 @@ def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
       (s.nodes.all fun n => n.ph.all fun e =>
         (vars e.2).all fun c => ((near n.id).xs ++ ks).any (Nat.beq c) || match e.1 with | .w l _ _ => Nat.beq l c | _ => false) = true ∧
       (s.nodes.all fun n => n.ph.all fun e => match e.1 with
-        | .w l s _ => Nat.beq s 0 || !(ks.any (Nat.beq l)) && !(near n.id).xs.any (Nat.beq l)
+        | .w l s _ => Nat.beq s 0 || !ks.any (Nat.beq l)
         | _ => false) = true then
     let whole (p : Port) : Option Fam := (legs.lookup p).map fun g => ⟨g.xs, g.cd, [(p, g.xs.map .var)]⟩
     (all (fun w : Port × Port => (legs.lookup w.1).bind fun g => (legs.lookup w.2).bind fun h =>
@@ -700,5 +707,17 @@ theorem Like.val {k l : NK} (h : Like k l) (O I : Set Lab) (ν : Lab → ℕ) :
     refine Finset.sum_congr rfl fun j hj => ?_
     rw [h j (Finset.mem_range.1 hj)]
   · rw [h]
+
+/-- The codes of a list of names, one name at a time. -/
+theorem codes_cons {s : String} {n c : ℕ} {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)}
+    (h : isName s = true) (e : code s.toList = c) (k : codes vs = some cs) :
+    codes ((s, n) :: vs) = some ((c, n) :: cs) := by
+  unfold codes at k ⊢
+  split at k
+  · next q => rw [ite_eq_left (by simp [h, List.all_cons, q]), List.map_cons, e]; simpa using k
+  · cases k
+
+/-- Phases that differ by the whole turns `z`. -/
+theorem ex_turn {a b : ℝ} (z : ℤ) (h : a = b + z) : ex a = ex b := by rw [h, ex_int]
 
 end ArchytasZX.ReadG

@@ -174,6 +174,8 @@ def _cond(toks: Toks, known: Collection[str], level: int = 0) -> tuple[Cd, Toks]
 
 
 def _whole(toks: Toks, known: Collection[str]) -> Cd:
+    if "%" in toks:
+        raise RangeUnread("a remainder is not read in Lean")
     c, rest = _cond(toks, known)
     if rest:
         raise RangeUnread(f"{' '.join(toks)!r} is no condition on sums of indices")
@@ -285,7 +287,12 @@ class _Text:
 
     def node(self, name: str, kind: str, toks: Toks) -> None:
         """The node ``name = kind(toks``."""
-        legs, rest = (1, 1), toks
+        legs = 1, 1
+        if self.dims and toks[:1] == [")"]:
+            toks = [self.dims[0], *toks]
+        elif self.dims and toks[1:3] == ["-", ">"] and toks[4:5] == [")"]:
+            toks = [*toks[:4], ",", self.dims[0], *toks[4:]]
+        rest = toks
         spider = toks[1:3] == ["-", ">"] and toks[4:5] == [","]
         if spider and toks[0].isdigit() and toks[3].isdigit():
             legs, rest = (int(toks[0]), int(toks[3])), toks[5:]
@@ -573,23 +580,31 @@ class _Text:
             for level, e in n.phases:
                 if lost := sorted({*names_in(e)} - {*near, *self.known, level}):
                     raise RangeUnread(f"node {n.name}: the phase names {lost[0]}, not a count")
-                if level in (*near, *self.known):
-                    raise RangeUnread(f"node {n.name}: a level named as an index or a count")
+                if level in self.known:
+                    raise RangeUnread(f"node {n.name}: a level named as a count")
+
+
+def _lines(text: str) -> list[Toks]:
+    return [R._WORD.findall(row) for row in text.replace(";", "\n").split("\n")]
+
+
+def read_values(text: str) -> list[tuple[str, int]]:
+    """The names that lines ``NAME = NUMBER`` give a value."""
+    return [
+        (item[0], int(item[2]))
+        for row in _lines(text)
+        if row[:1] and row[0] in ("dim", "count", "let")
+        for item in _split(row[1:])
+        if len(item) == 3 and item[1] == "=" and item[2].isdigit()
+    ]
 
 
 def read_ranges(text: str, names: Sequence[str]) -> Source:
     """``text`` read as Lean reads it, ``names`` having values from outside."""
     if R._GAP.search(text):
         raise RangeUnread("a blank inside a mark or beside a dot")
-    lines = [R._WORD.findall(row) for row in text.replace(";", "\n").split("\n")]
-    values = [
-        item[0]
-        for row in lines
-        if row[:1] and row[0] in ("dim", "count", "let")
-        for item in _split(row[1:])
-        if len(item) == 3 and item[1] == "=" and item[2].isdigit()
-    ]
-    known = [*values, *names]
+    lines = _lines(text)
+    known = [*(x for x, _ in read_values(text)), *names]
     if len({*known}) != len(known) or not all(map(R._is_name, known)):
         raise RangeUnread("a name with two values")
     dims = [x[0] for row in lines if row[:1] == ["dim"] for x in _split(row[1:]) if x]
@@ -599,4 +614,16 @@ def read_ranges(text: str, names: Sequence[str]) -> Source:
     return out.places()
 
 
-__all__ = ["Cd", "Ex", "Fam", "Nd", "Port", "RangeUnread", "Rg", "Source", "names_in", "read_ranges"]
+__all__ = [
+    "Cd",
+    "Ex",
+    "Fam",
+    "Nd",
+    "Port",
+    "RangeUnread",
+    "Rg",
+    "Source",
+    "names_in",
+    "read_ranges",
+    "read_values",
+]
