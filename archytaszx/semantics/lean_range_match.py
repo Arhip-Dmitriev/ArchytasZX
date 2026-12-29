@@ -109,7 +109,7 @@ def _value(name: str, ways: int = 1, likely: Sequence[int] = ()) -> str:
     at ``likely`` tried first."""
     if ways < 2:
         return f"by {LAB}"
-    cases = f"split_ifs <;> ({LAB} | (exfalso; gom))"
+    cases = "split_ifs <;> (first | rfl | (exfalso; gom) | glab)"
     each = [f"({_reached(i, ways)})" for i in range(ways)]
     first = "".join(f"{each[i]} | " for i in likely)
     rest = " | ".join(x for i, x in enumerate(each) if i not in likely)

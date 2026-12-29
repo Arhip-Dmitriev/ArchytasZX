@@ -116,6 +116,14 @@ theorem snoc_last {w : List ℕ} {x : ℕ} (hn : 0 < w.length) (hx : rd w (w.len
     simp [rd, List.getLast_eq_getElem, List.getD, List.getElem?_eq_getElem h3]
   rw [← hx, h2, List.dropLast_append_getLast]
 
+theorem cons_tail {w : List ℕ} {x : ℕ} (hn : 0 < w.length) (hx : rd w 0 = x) :
+    x :: w.tail = w := by
+  cases w with
+  | nil => exact absurd hn (Nat.lt_irrefl 0)
+  | cons y w =>
+    have h : y = x := hx
+    rw [h, List.tail_cons]
+
 namespace GBelow
 
 variable {b x i : ℕ} {w : List ℕ}
@@ -294,15 +302,23 @@ macro_rules
 macro "gsnoc" : tactic =>
   `(tactic| first
     | exact snoc_last (by gwords; omega) (by gwords; omega)
-    | exact (snoc_last (by gwords; omega) (by gwords; omega)).symm)
+    | exact Eq.symm (snoc_last (by gwords; omega) (by gwords; omega)))
 
-/-- Proves that two words are equal: as they are, by the last digit, or digit by digit. -/
+/-- Puts the first digit of a word back. -/
+macro "gcons" : tactic =>
+  `(tactic| first
+    | exact cons_tail (by gwords; omega) (by gwords; omega)
+    | exact Eq.symm (cons_tail (by gwords; omega) (by gwords; omega)))
+
+/-- Proves that two words are equal: as they are, by the last or first digit, or digit by digit. -/
 macro "gwext" : tactic =>
   `(tactic| first
     | rfl
     | (simp only [List.dropLast_concat]; done)
     | (simp only [List.dropLast_concat]; gsnoc)
     | gsnoc
+    | gcons
+    | (simp only [List.tail_cons]; gcons)
     | (refine w_ext ?_ ?_ <;> [skip; intro i hi] <;> (gwords; omega)))
 
 /-- Linear arithmetic, with what is known of the words when it is needed. -/
