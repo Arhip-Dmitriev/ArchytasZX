@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-import sympy as sp
+import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.diagram.bangbox import BangBox
 from archytaszx.diagram.graph import Diagram, Direction, PortRef

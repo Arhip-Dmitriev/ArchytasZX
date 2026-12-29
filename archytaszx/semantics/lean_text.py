@@ -1692,7 +1692,10 @@ def _nested(
                 whole = with_index(whole, name, held)
             goal = _bare(ending.diagrams[i])
             names.append(goal.partition(".")[0])
-            spec = term_space(source, names[-1]), phases[1]
+            space = term_space(source, names[-1])
+            if space is None:
+                raise TextUnread("the proof is not over one of the fixed families of index words")
+            spec = space, phases[1]
             scalars = " * ".join(x for x, _ in _said_scalars(typed, {}))
             tactic = tower_tactic(scalars, ending.scalars[i]) or _scalar_tactic(
                 typed, ending.scalars[i], free, False
