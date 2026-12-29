@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 import weakref
 from bisect import bisect_left
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -3669,12 +3670,31 @@ def _q_try_hh_constraint(ps: QuditPathSum) -> bool:
     return False
 
 
-def dft_table(table: Sequence[Cyclo], p: int) -> tuple[Cyclo, ...]:
-    """``t -> Sum_u zeta_p^(u t) f(u)``."""
-    return tuple(
-        sum((Cyclo.root(Fraction(u * t, p)) * table[u] for u in range(p)), Cyclo.rational(0))
-        for t in range(p)
-    )
+TABLE_TERMS = 1 << 21
+"""The most terms of a table that :func:`dft_table` writes."""
+
+
+def dft_table(table: Sequence[Cyclo], p: int) -> tuple[Cyclo, ...] | None:
+    """``t -> Sum_u zeta_p^(u t) f(u)``: ``p c`` at 0 for the most frequent value c of f plus one
+    root of unity per term of ``f(u) - c`` elsewhere; None over :data:`TABLE_TERMS` terms."""
+    counts = Counter(entries := [(x.n, frozenset(x.c.items())) for x in table])
+    top = max(counts.values())
+    base = table[next(u for u, e in enumerate(entries) if counts[e] == top)]
+    same = (base.n, frozenset(base.c.items()))
+    odd = [(u, x - base) for u, x in enumerate(table) if entries[u] != same]
+    m = math.lcm(p, *(x.n for x in table))
+    terms = [(e * (m // x.n), u * (m // p), v) for u, x in odd for e, v in x.c.items()]
+    if p * len(terms) > TABLE_TERMS:
+        return None
+    out = []
+    for t in range(p):
+        entry: dict[int, Fraction] = {}
+        for e, step, v in terms:
+            k = (e + step * t) % m
+            entry[k] = entry[k] + v if k in entry else v
+        out.append(Cyclo(m, entry))
+    out[0] = out[0] + base.scale(p)
+    return tuple(out)
 
 
 def _q_try_fourier(ps: QuditPathSum) -> bool:
@@ -3694,12 +3714,15 @@ def _q_try_fourier(ps: QuditPathSum) -> bool:
         lin = arg.coefficient(y, 1)
         if set(lin.terms) != {ONE_Q}:
             continue
+        image = dft_table(table, ps.p)
+        if image is None:
+            continue
         inv = pow(lin.terms[ONE_Q], -1, ps.p)
         q = ps.phase.coefficient(y, 1)
         c = arg.without(y)
         ps.phase = ps.phase.without(y) + (q * c).scale(-inv)
         ps.atoms = [t for i, t in enumerate(ps.atoms) if i != hits[0]]
-        ps.atoms.append((q.scale(inv), dft_table(table, ps.p)))
+        ps.atoms.append((q.scale(inv), image))
         ps.path.discard(y)
         _q_fold_atoms(ps)
         ps.trace.append(_q_step("q_fourier", y, lin.terms[ONE_Q], arg))
