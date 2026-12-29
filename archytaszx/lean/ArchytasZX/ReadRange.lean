@@ -9,8 +9,8 @@ import ArchytasZX.RangeFam
 # Texts with general boxes
 
 `readG ns t` reads a text of the diagram language with ranges, `link`, `when` and `[..]`, where `ns`
-are the names that have a value from outside. `GSrc.Means ρ A s` states that the diagram `A` and the
-scalar `s` are what the text says when each such name `c` has the value `ρ c`. `SameG vs L R` states
+are the names that have a value from outside. `GSrc.Means ρ A` states that `A` is the diagram of
+the text when each such name `c` has the value `ρ c`. `SameG vs L R` states
 that the texts `L` and `R` are read and mean the same tensor.
 
 A port copy is the label `(i, xs, [])`: `i` counts the legs of the nodes in the order of the text,
@@ -692,13 +692,19 @@ def Fam.sound (ρ : ℕ → ℤ) (f : Fam) : Prop :=
   every f.xs.length fun vs => f.cd.holds (up ρ f.xs vs) →
     (∀ v ∈ vs, 0 ≤ v) ∧ ∀ e ∈ f.ends, ∀ t ∈ e.2, 0 ≤ int (up ρ f.xs vs) t
 
+/-- The level that an entry of a phase names by its number, 0 for a name. -/
+def level : Tok → ℕ
+  | .w _ 0 k => k
+  | _ => 0
+
 /-- `A` is the diagram of the text at the values `ρ`: the names have the values and meet the
-conditions that the text gives, dimensions are positive, no index is negative, `A` has the port
-copies, links, boundary places and nodes of the text, and every port copy is met once. -/
+conditions that the text gives, dimensions are positive and above the levels written, no index is
+negative, `A` has the port copies, links, boundary places and nodes of the text, and every port copy is met once. -/
 structure GSrc.Means (A : GFam) : Prop where
   given : ∀ c ∈ G.given, c.holds ρ
   vals : ∀ v ∈ G.vals, ρ v.1 = v.2
   dims : ∀ c ∈ G.dims, 1 ≤ ρ c
+  levels : ∀ n ∈ G.nodes, ∀ e ∈ n.ph, level e.1 = 0 ∨ (level e.1 : ℤ) < int ρ n.dim
   legs : ∀ g ∈ G.legs, g.2.sound ρ
   fams : ∀ f ∈ G.links ++ G.slots, f.sound ρ
   port : ∀ p d n o, G.leg ρ 0 G.legs p d n o ↔ A.S p ∧ A.dim p = d ∧ A.own p = n ∧ A.out p = o
@@ -718,12 +724,14 @@ def uses (t : String) (c : ℕ) : Bool := (lex t.toList 0 0 0).any fun a => matc
   | _ => false
 
 /-- At the values `vs` of the names left open, each in one of the texts, both texts are read, and
-their diagrams have the same boundary places, with the same dimensions, and the same tensor. -/
+their diagrams have the same boundary places, on the same sides, with the same dimensions, and the
+same tensor. -/
 def SameG (vs : List (String × ℕ)) (L R : String) : Prop :=
   ∃ cs, codes vs = some cs ∧ (∀ c ∈ cs, (uses L c.1 || uses R c.1) = true) ∧
     ∃ a b : GSrc, readG (cs.map (·.1)) L.toList = some a ∧ readG (cs.map (·.1)) R.toList = some b ∧
       ∃ A C : GFam, a.Means (env (cs ++ a.vals)) A ∧ b.Means (env (cs ++ b.vals)) C ∧
         (∀ x, A.B x ↔ C.B x) ∧ (∀ x, A.B x → A.dim (A.slot x) = C.dim (C.slot x)) ∧
+        (∀ x, A.B x → A.out (A.slot x) = C.out (C.slot x)) ∧
         ∀ σ, A.ev σ = C.ev σ
 
 /-! ## The meaning is one tensor -/

@@ -11,7 +11,8 @@ from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import decide_equal
-from archytaszx.semantics.lean_range_bridge import STATED, with_ranges_text
+from archytaszx.semantics.lean_range_bridge import STATED, text_theorem, with_ranges_text
+from archytaszx.semantics.lean_range_steps import RangeExport
 from archytaszx.semantics.lean_range_text import RangeUnread, read_ranges
 from tests.test_as_written import compared
 
@@ -79,6 +80,31 @@ def test_the_export_is_tied_to_the_texts_it_was_made_from() -> None:
             with_ranges_text(source, a, b, (CHAIN.replace(old, new), RIGHT))
     with pytest.raises(RangeUnread):
         with_ranges_text(source, a, b, (RIGHT, CHAIN))
+
+
+def test_a_level_past_the_dimension_is_refused() -> None:
+    """Level 2 has no phase at d = 2; with d>=3 the theorem says that it is below d."""
+    texts = [t.replace("{k: k/d}", "{1: 1/4, 2: 3/2}") for t in (CHAIN, RIGHT)]
+    texts[1] = texts[1].replace("k: k/(2*d)", "1: 1/8, 2: 3/4")
+    for size, why in (("dim d", "level 2 can be past d"), ("dim d>=3", "")):
+        pair = [t.replace("dim d", size) for t in texts]
+        a, b = map(parse_dsl, pair)
+        proof = decide_equal(a, b).proof
+        assert isinstance(proof, kernel.Theorem)
+        source = kernel.lean(proof)
+        if why:
+            with pytest.raises(RangeUnread, match=why):
+                with_ranges_text(source, a, b, pair)
+        else:
+            assert "(2 : ℤ) < (p_d : ℤ)" in with_ranges_text(source, a, b, pair)
+
+
+def test_inputs_are_not_taken_for_outputs() -> None:
+    text = "dim d\ncount n\nv = Z(0 -> 1)\nrepeat j<n as A: v\noutputs v.out0[j]\n"
+    texts = [text, text.replace("0 -> 1", "1 -> 0").replace("outputs v.out0", "inputs v.in0")]
+    out = RangeExport()
+    with pytest.raises(RangeUnread, match="on other sides"):
+        text_theorem(out, [out.fam(parse_dsl(t)) for t in texts], texts)
 
 
 def test_certificate_lean_ends_in_the_texts() -> None:

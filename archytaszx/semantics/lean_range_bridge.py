@@ -387,6 +387,7 @@ class _Side:
                 ("given", self.given()),
                 ("vals", self.vals()),
                 ("dims", self.dims()),
+                ("levels", self.levels()),
                 ("legs", self.legs()),
                 ("fams", self.fams()),
                 ("port", self.port()),
@@ -418,6 +419,25 @@ class _Side:
     def dims(self) -> str:
         rows = "".join(f"    · exact {_by(f'1 ≤ {self.counts[x]}')}\n" for x in self.source.dims)
         return f"    intro c h; fin_cases h\n{rows}" if rows else "    intro c h; cases h\n"
+
+    def levels(self) -> str:
+        """Every level written is below the dimension of its node."""
+        rows = _NONE
+        for n in reversed(self.source.nodes):
+            row = _NONE
+            for level, _ in reversed(n.phases):
+                shown = "Or.inl rfl"
+                if level.isdigit() and int(level):
+                    size = _symbolic(n.dim, _Symbols())
+                    if not (n.dim[0] in ("num", "var")) or satisfiable(
+                        self.assumed, below(_lin(n.dim), num(int(level) + 1))
+                    ):
+                        raise RangeUnread(f"node {n.name}: level {level} can be past {size}")
+                    stated = f"({level} : ℤ) < {_int(n.dim, self.counts)}"
+                    shown = f"Or.inr (show {stated} by omega)"
+                row = f"List.forall_mem_cons.2 ⟨{shown}, {row}⟩"
+            rows = f"List.forall_mem_cons.2 ⟨{row}, {rows}⟩"
+        return f"    exact {rows}\n"
 
     def least(self, terms: Sequence[str]) -> str:
         out = _NONE
@@ -828,6 +848,9 @@ def text_theorem(
         for i, (s, fam) in enumerate(zip(sources, pair, strict=True))
     ]
     dims = [[_slot_dims(fam) for fam in pair]]
+    ways = [[w.ends[0][0].direction for w in fam.items] for fam in pair]
+    if ways[0] != ways[1]:
+        raise RangeUnread("boundary legs on other sides")
     if any(x != y for x, y in dims):
         raise RangeUnread("boundary legs of other dimensions on the two sides")
     if [len(x.names) for x in a.slots] != [len(x.names) for x in c.slots]:
@@ -851,6 +874,7 @@ def text_theorem(
     if a.slots:
         rows = "".join("\n      · rfl" for _ in a.slots)
         equal_dims = f"by\n      rintro x {_cases(a.slots)}{rows}"
+    equal_sides = equal_dims
     heads = [f"def T{i} : String := {_string(t)}" for i, t in enumerate(texts)]
     used = "".join(
         f"\n    · show (uses T0 {code(n)} || uses T1 {code(n)}) = true; decide +kernel"
@@ -862,9 +886,10 @@ def text_theorem(
         f"theorem {name}_text {binders} :\n    SameG {named} T0 T1 := by\n"
         f"  refine ⟨{_pairs(a.params, held)}, {codes}, ?_,\n"
         f"    G0, G1, read0, read1, {a.name} {args}, {c.name} {args},\n"
-        f"    means0 {own}, means1 {own}, fun x => ⟨?_, ?_⟩, ?_, fun σ => {name} {args} σ⟩\n"
+        f"    means0 {own}, means1 {own}, fun x => ⟨?_, ?_⟩, ?_, ?_, fun σ => {name} {args} σ⟩\n"
         f"  · intro c h; fin_cases h{used}\n"
-        f"  · exact {slots(a, c)}\n  · exact {slots(c, a)}\n  · exact {equal_dims}"
+        f"  · exact {slots(a, c)}\n  · exact {slots(c, a)}\n  · exact {equal_dims}\n"
+        f"  · exact {equal_sides}"
     )
     return ["open Read ReadG", *heads, *(side.text() for side in sides), stated]
 
