@@ -23,6 +23,7 @@ import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.algebra.scalar import Scalar, ScalarGrammarError
 from archytaszx.diagram.graph import Diagram
+from archytaszx.diagram.mixed import purify
 from archytaszx.repl.parser import ParseError, parse_diagram
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
@@ -470,3 +471,13 @@ def test_check_still_finds_a_mismatch_where_the_scalar_is_defined() -> None:
 def test_a_scalar_is_a_number(value: sp.Expr) -> None:
     with pytest.raises(ScalarGrammarError, match="no number"):
         Scalar(value)
+
+
+@pytest.mark.parametrize(
+    "ends", ["wire a.out1 -- g.in0", "outputs a.out0, a.out1\ninputs g.in0, a.in0"]
+)
+def test_the_purified_diagram_keeps_the_cancelled_divisors(ends: str) -> None:
+    text = "dim d\ncount n\na = Z(1 -> 2, d)\ng = G(1 -> 0, d)\n" + ends + "\nscalar "
+    whole, plain = parse_diagram(text + "n/n"), parse_diagram(text + "1")
+    assert defined_text(whole) == defined_text(purify(whole).diagram) == "n != 0"
+    assert defined_text(purify(plain).diagram) == ""

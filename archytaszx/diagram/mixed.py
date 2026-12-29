@@ -583,6 +583,7 @@ def purify(diagram: Diagram) -> Purified:
     out.set_boundary_inputs(side(diagram.boundary_inputs))
     out.set_scalar(diagram.scalar)
     out.set_parameters(dict(diagram.parameters))
+    out.set_divisors(diagram.divisors)
     _copy_boxes(diagram, out, (ids,), extra)
     return Purified(out, tuple(range(len(outputs), len(outputs) + len(env))), origin)
 
