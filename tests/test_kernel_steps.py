@@ -82,7 +82,14 @@ def test_every_step_of_a_decision_holds(name: str) -> None:
             if len(sides) == 2 and sides[0] is not None and sides[1] is not None:
                 decide_equal(sides[0], sides[1], samples=[])
     assert not steps.false, [(k, at) for k, at, _, _ in steps.false]
-    assert steps.held
+    assert steps.held and not steps.open, steps.open
+
+
+def test_a_step_with_no_value_is_named() -> None:
+    huge = parse_dsl("h = F(literal 200)\ninputs h.in0\noutputs h.out0\n")
+    with Steps() as steps:
+        kernel.refl(huge)
+    assert dict(steps.open) == {"refl": 1} and not steps.held
 
 
 def test_a_wrong_step_is_found() -> None:

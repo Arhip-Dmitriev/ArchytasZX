@@ -50,10 +50,13 @@ def value(d: Diagram, point: _Point) -> Any:
     return np.asarray(contract(plain, max_elements=LARGEST).tensor)
 
 
-def points(*sides: Diagram, floors: dict[str, int] | None = None) -> Iterator[_Point]:
-    """Small values of every symbol of ``sides``, the counts from ``floors``."""
+def points(
+    *sides: Diagram, floors: dict[str, int] | None = None, more: tuple[str, ...] = ()
+) -> Iterator[_Point]:
+    """Small values of every symbol of ``sides`` and of the counts ``more``, the counts from
+    ``floors``."""
     groups = [[g - index_symbols(d) for g in _free_symbols(d)] for d in sides]
-    counts = sorted({n for g in groups for n in g[1]})
+    counts = sorted({n for g in groups for n in g[1]} | set(more))
     dims = sorted({n for g in groups for n in g[0]} - set(counts))
     others = sorted({n for g in groups for n in g[2]} - set(counts) - set(dims))
     whole = {n for n, found in _symbol_table(*sides).items() if any(s.is_integer for s in found)}
@@ -138,12 +141,10 @@ class Steps:
         self.seen.add(key)
         self.kept += [x, y]
         held, began = 0, time.monotonic()
-        for at in points(x, y, floors=floors):
+        for at in points(x, y, floors=floors, more=() if shift is None else (shift[1],)):
             left = at
             if shift is not None:
                 a, b, c = shift
-                if b not in at:
-                    break
                 left = {**at, a: at[b] + c}
             try:
                 u, v = value(x, left), value(y, at)
