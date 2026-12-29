@@ -74,7 +74,7 @@ from archytaszx.semantics.lean_range_match import bypass_lemma, match_lemma
 from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_recur import recursion_body, within_lemma
 from archytaszx.semantics.lean_range_remove import Data, removal_body
-from archytaszx.semantics.lean_range_unroll import Unrolled, unroll_lemma, unrolled
+from archytaszx.semantics.lean_range_unroll import Unrolled, _texts, unroll_lemma, unrolled
 
 if TYPE_CHECKING:
     from archytaszx.semantics.kernel import Cuts, Pair, Theorem
@@ -704,10 +704,7 @@ class RangeExport(FamWriter):
 
     def slots_back(self, u: Unrolled, x: _Fam) -> str:
         """The slot of ``x`` at each slot of the family it unrolls."""
-        ways = [
-            (_label(i, [str(v) for v in values]), _label(k, []))
-            for k, (i, values) in enumerate(u.items)
-        ]
+        ways = [(_label(i, _texts(values)), _label(k, [])) for k, (i, values) in enumerate(u.items)]
         return self.named(x.params, x.family.assumed, "s", ways)
 
     def net_lemma(
@@ -770,7 +767,8 @@ class RangeExport(FamWriter):
             if node.generator_type not in (Z_SPIDER, X_SPIDER):
                 fork = node.generator_type == W_NODE
                 rule, once = ("val_W", " (by decide)") if fork else ("val_M", "")
-                ends = "" if fork else f"(o := {lists[0][1:-1]}) (i := {lists[1][1:-1]}) "
+                outs = f"os := {lists[0]}" if fork else f"o := {lists[0][1:-1]}"
+                ends = f"({outs}) (i := {lists[1][1:-1]}) "
                 own = f"{ends}({proofs[0]})\n        ({proofs[1]})"
                 return f"intro τ\n      exact GFam.{rule} {own}{once} _"
             kind = "Z" if node.generator_type == Z_SPIDER else "X"

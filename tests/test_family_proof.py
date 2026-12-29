@@ -18,7 +18,7 @@ from archytaszx.diagram.mixed import double
 from archytaszx.diagram.ranges import at_most, both, num, var
 from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import kernel
+from archytaszx.semantics import kernel, lean_range_unroll
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.decision_check import least_counts
 from archytaszx.semantics.family_proof import general_proof
@@ -876,9 +876,14 @@ def test_a_refuted_pair_of_general_boxes_is_stated_for_every_count(name: str) ->
     assert "¬ ∀ (p_n p_d : ℕ)" in commands.format_outcome(commands.run(session, "certificate lean"))
 
 
-def test_a_refutation_without_a_general_export_is_one_at_its_counts() -> None:
+def test_a_refutation_without_a_general_export_is_one_at_its_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     left, right, old, new = EQUATIONS["tree"][:4]
     session, text = compared(left.replace(old, new), right.replace(old, new))
+    said = commands.format_outcome(commands.run(session, "certificate lean"))
+    assert "GFam.net_equal" in said and "[0, ()]" not in said
+    monkeypatch.setattr(lean_range_unroll, "WORDS", 0)
     assert "disproof: re-checkable; certificate lean" in text
     said = commands.format_outcome(commands.run(session, "certificate lean"))
     assert "Equal (E d) 1 N0 1 N1" in said and "GFam" not in said

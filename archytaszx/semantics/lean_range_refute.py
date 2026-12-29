@@ -35,7 +35,7 @@ from archytaszx.semantics.lean_net import NetUnsupported, _Export, _net_def
 from archytaszx.semantics.lean_range import LISTED, WEIGHTS, _cases, _label, own_dim
 from archytaszx.semantics.lean_range_read import ReadBackError, read_back
 from archytaszx.semantics.lean_range_steps import RangeExport, _same_slots, lean_text
-from archytaszx.semantics.lean_range_unroll import Unrolled, unroll_lemma, unrolled
+from archytaszx.semantics.lean_range_unroll import Unrolled, _texts, unroll_lemma, unrolled
 
 
 def _values(left: Diagram, right: Diagram, point: Mapping[str, object]) -> dict[str, int]:
@@ -52,7 +52,7 @@ def _values(left: Diagram, right: Diagram, point: Mapping[str, object]) -> dict[
 
 def _kinds(call: str, u: Unrolled) -> list[str]:
     """The kind of each node of the unrolled ``call``, as the kind of the copy it was."""
-    olds = [_label(i, [str(v) for v in values]) for i, values in u.nodes]
+    olds = [_label(i, _texts(values)) for i, values in u.nodes]
     nodes = u.diagram.family.nodes
     return [
         "" if node.generator_type in LISTED else f"{call}.kind {old}"
