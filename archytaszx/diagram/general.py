@@ -473,6 +473,12 @@ class Family:
         return out, scalar
 
 
+def _node_names(node: Node) -> set[str]:
+    """The free names of the dimensions and the phase of ``node``."""
+    dims = (p.dim.free_symbols for p in (*node.inputs, *node.outputs))
+    return set[str]().union(*dims, () if node.phase is None else node.phase.free_symbols)
+
+
 def _dims(node: Node) -> tuple[list[Dim], list[Dim]]:
     return [p.dim for p in node.inputs], [p.dim for p in node.outputs]
 
@@ -550,7 +556,8 @@ class GeneralDiagram(Diagram):
             return self._with(family, scalar, numbers)
         out, factor = family.expand()
         out.set_scalar(scalar * factor)
-        out.set_parameters({n: v for n, v in self._parameters.items() if n not in numbers})
+        left = {*out.scalar.free_symbols}.union(*(_node_names(n) for n in out.nodes.values()))
+        out.set_parameters({n: v for n, v in self._parameters.items() if n in left - {*numbers}})
         out._divisors = self.divisors
         return out
 

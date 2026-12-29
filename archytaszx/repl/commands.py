@@ -56,7 +56,13 @@ from archytaszx import trace as _trace
 from archytaszx.algebra.dimension import DimensionError
 from archytaszx.algebra.phase import PhaseError
 from archytaszx.algebra.scalar import ScalarError
-from archytaszx.diagram.bangbox import BangBoxError, Mult, free_mult_symbols, instantiate_symbol
+from archytaszx.diagram.bangbox import (
+    BangBoxError,
+    Mult,
+    free_mult_symbols,
+    index_symbols,
+    instantiate_symbol,
+)
 from archytaszx.diagram.general import GeneralDiagram
 from archytaszx.diagram.generators import GeneratorError
 from archytaszx.diagram.graph import Diagram, Direction, GraphError, NodeId, PortRef, Wire
@@ -207,6 +213,7 @@ from archytaszx.semantics.prove import (
     prove_exhaustive_general,
     prove_general,
 )
+from archytaszx.semantics.refute_check import recheck_interface
 from archytaszx.semantics.restrict import EQ, Clause, Restriction, parse_restriction
 
 
@@ -497,7 +504,11 @@ def _free_symbols(diagram: Diagram) -> tuple[frozenset[str], frozenset[str], fro
             others |= node.phase.free_symbols
     mults = set(free_mult_symbols(diagram))
     dims -= mults
-    return frozenset(dims | others | mults), frozenset(dims), frozenset(mults)
+    bound = index_symbols(diagram)
+    if diagram.family is not None:
+        bound |= diagram.family.indices
+    everything = (dims | others | mults) - bound
+    return frozenset(everything), frozenset(dims - bound), frozenset(mults)
 
 
 def _require_current(session: Session) -> Diagram:
@@ -2621,6 +2632,9 @@ def _proof_blocks(artefact: ProofArtefact) -> list[Block]:
 
 def _verify_refutation(artefact: kernel.Refutation, blocks: list[Block]) -> Outcome:
     point = _assignment_text(artefact.point) if artefact.point else "no parameters"
+    if not artefact.point and recheck_interface(artefact.lhs, artefact.rhs) is None:
+        text = "verify: verified: the boundaries of the diagrams differ; certificate lean proves it"
+        return _ok("certificate", [*blocks, Text(text)], Text(text))
     try:
         comparison = compare(artefact.lhs, artefact.rhs, dict(artefact.point))
     except _ORACLE_ERRORS as exc:

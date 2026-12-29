@@ -1135,6 +1135,12 @@ def to_restricted(
     return out
 
 
+def _exact(value: int | Fraction) -> int | sp.Rational:
+    """``value`` as an int, or as a sympy rational."""
+    v = Fraction(value)
+    return int(v) if v.denominator == 1 else sp.Rational(v.numerator, v.denominator)
+
+
 def to_original(restriction: Restriction, assignment: Mapping[str, object]) -> dict[str, object]:
     """``assignment`` over the restricted pair read in the original symbols: ``n = a*m + c``,
     ``n = v`` and ``d = v`` added, each fresh symbol dropped."""
@@ -1143,13 +1149,12 @@ def to_original(restriction: Restriction, assignment: Mapping[str, object]) -> d
         if not clause.substitutes:
             continue
         if clause.form == EQ:
-            out[clause.symbol] = clause.c
+            out[clause.symbol] = _exact(clause.c)
             continue
         if clause.form == SHIFT and clause.fresh in out:
             step = _as_fraction(out.pop(clause.fresh))
             assert step is not None
-            value = Fraction(clause.c) + Fraction(clause.a) * step
-            out[clause.symbol] = int(value) if value.denominator == 1 else value
+            out[clause.symbol] = _exact(Fraction(clause.c) + Fraction(clause.a) * step)
             continue
         if clause.fresh in out:
             m = out.pop(clause.fresh)
