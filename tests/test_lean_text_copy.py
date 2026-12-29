@@ -24,6 +24,7 @@ import pytest
 from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.kernel import diagram_level
 
 STEPS = (
     "count n\nrepeat n as B index j: a, b\na = Z(1 -> 1, 2) phase{1: j/8}\nb = X(1 -> 1, 2)\n"
@@ -81,6 +82,7 @@ def _export(name: str) -> str:
 def test_the_texts_with_a_copy_index_are_stated(name: str) -> None:
     source = _export(name)
     assert 'theorem main_text (u_n : ℕ) : SameBy [("n", u_n)] T0 T1' in source
+    assert diagram_level(source)
     texts = [source[source.index(f"def T{i} : String") :].split("\n", 1)[0] for i in (0, 1)]
     assert ["index j" in text for text in texts] == ["index j" in text for text in PAIRS[name]]
 

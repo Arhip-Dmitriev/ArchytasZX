@@ -24,6 +24,7 @@ import pytest
 from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.kernel import ENCODING_ONLY_LINE
 
 BELL = (
     "count n\nrepeat n as B: a, b, g\na = Z(0 -> 2, literal 2)\nb = X(1 -> 1, literal 2)\n"
@@ -73,6 +74,7 @@ def test_the_texts_are_stated_as_one_channel(name: str) -> None:
     for said in (lines, head):
         assert "SameChannel of ArchytasZX/ReadDiscard.lean" in said
     assert "are the same channel" in lines and "T0 is as typed;" in lines
+    assert ENCODING_ONLY_LINE not in lines
 
 
 def _mathlib() -> bool:
