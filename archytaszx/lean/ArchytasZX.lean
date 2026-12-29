@@ -239,5 +239,8 @@ import ArchytasZX.FamWalkEval
 import ArchytasZX.FamWalkShift
 import ArchytasZX.FamGhz
 import ArchytasZX.FamGhzEval
+import ArchytasZX.FamQram
+import ArchytasZX.FamQramEval
+import ArchytasZX.FamQramPhase
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
