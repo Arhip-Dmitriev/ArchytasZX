@@ -528,8 +528,8 @@ VALUES = [
     (
         "a = Z(1 -> 1, d) phase {1: 1/3, 2: theta}",
         (
-            "dim d; count n; v0 = X(1 -> 2, e); v1 = Z(1 -> 1, e); wire v0.out1 -- v1.in0; "
-            "repeat 2*n as V index j: v0, v1; repeat d as U in V: v1; inputs v0.in0; outputs "
+            "count n, c; v0 = X(1 -> 2, e); v1 = Z(1 -> 1, e); wire v0.out1 -- v1.in0; "
+            "repeat 2*n as V index j: v0, v1; repeat c as U in V: v1; inputs v0.in0; outputs "
             "v0.out0, v1.out0; scalar n^n"
         ),
         "",
@@ -586,8 +586,11 @@ EXPORTS = [
         "equal",
     ),
     (
-        "dim d; v0 = Ti(literal 4); repeat d as V index j: v0; inputs v0.in0; outputs v0.out0",
-        "dim d; qv0 = Ti(literal 4); repeat d as V index j: qv0; inputs qv0.in0; outputs qv0.out0",
+        "count d; v0 = Ti(literal 4); repeat d as V index j: v0; inputs v0.in0; outputs v0.out0",
+        (
+            "count d; qv0 = Ti(literal 4); repeat d as V index j: qv0; inputs qv0.in0; "
+            "outputs qv0.out0"
+        ),
         "",
         "equal",
     ),
@@ -903,9 +906,9 @@ LEFT_OVER = [
     ),
     (
         (
-            "dim d; dim e; count n; v0 = Z(0 -> 3, e) phase{1: 1/3}; v1 = Zp(1 -> 1, e) phase{x, "
+            "dim e; count n, c; v0 = Z(0 -> 3, e) phase{1: 1/3}; v1 = Zp(1 -> 1, e) phase{x, "
             "y: x*y/(j+1)}; v2 = Z(2 -> 1, e) phase{1: j/n}; wire v0.out1 -- v1.in0, v1.out0 -- "
-            "v2.in0; repeat d as V index j: v0, v2; pairs P of V index m: v1; left P: v0.out1; "
+            "v2.in0; repeat c as V index j: v0, v2; pairs P of V index m: v1; left P: v0.out1; "
             "right P: v2.in0; inputs v2.in1; outputs v0.out0, v0.out2, v2.out0"
         ),
         (
