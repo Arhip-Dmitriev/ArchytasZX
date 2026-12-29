@@ -111,6 +111,9 @@ class _Reader:
             raise PathSumUnsupported("an aligned or fed box is not read as a range")
         if any(n in self.homes for n in box.node_scope):
             raise PathSumUnsupported("a node lies in two boxes")
+        counts = {x for b in self.d.bang_boxes.values() for x in b.multiplicity.free_symbols}
+        if {str(box.index), str(box.pair_index)} & counts:
+            raise PathSumUnsupported("a box index has the name of a count")
         if box.pair_of is not None:
             self.pair(bid, box, box.pair_of)
             return

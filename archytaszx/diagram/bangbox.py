@@ -227,6 +227,10 @@ class Mult:
         new_expr = self._expr.subs(subs_dict)
         return Mult._from_expr(new_expr)
 
+    def renamed(self, name: str, new: str) -> Mult:
+        """This expression with the symbol ``name`` called ``new``."""
+        return Mult._from_expr(self._expr.xreplace({_mult_symbol(name): _mult_symbol(new)}))
+
     def abstract(
         self, *, avoid: Iterable[str] = (), stem: str = "n"
     ) -> tuple[Mult, Mapping[str, int]]:

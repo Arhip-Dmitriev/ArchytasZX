@@ -1868,6 +1868,21 @@ class _DslBox:
     position: str | None = None
     align: str | None = None
 
+    def names(self) -> set[str]:
+        """The index names of the box."""
+        return {x for x in (self.index, self.pair_index, self.level, self.position) if x}
+
+
+def _reading(dim: Dim, name: str, new: str) -> Dim:
+    """``dim`` with the symbol ``name`` called ``new``."""
+    expr = dim.to_sympy()
+    swap = {
+        s: (Dim.symbol(new) if s.is_positive else Mult.symbol(new)).to_sympy()
+        for s in expr.free_symbols
+        if s.name == name
+    }
+    return Dim.from_sympy(expr.xreplace(swap)) if swap else dim
+
 
 @dataclass
 class _Dsl:
@@ -2276,8 +2291,65 @@ class _Dsl:
             pairs.append((ends[0], ends[1]))
         return pairs
 
+    def _under(self, box: _DslBox, name: str) -> bool:
+        """Whether a box around ``box`` has the index ``name``."""
+        while box.parent in self.boxes:
+            box = self.boxes[box.parent]
+            if name in box.names():
+                return True
+        return False
+
+    def _words(self) -> set[str]:
+        """Every name the program uses."""
+        texts = [self.scalar, *self.nodes, *self.declared_dims, *self.declared_counts]
+        for node in self.nodes.values():
+            texts += [node.phase_entries, node.weight_entries]
+            texts += [str(d) for d in (*node.inputs, *node.outputs, node.phase_dim)]
+        for box in self.boxes.values():
+            texts += [*box.names(), str(box.multiplicity), box.copy_scalar]
+        return {w for text in texts if text for w in re.findall(r"\w+", text)}
+
+    def part_indices(self) -> None:
+        """Rename each index that has the name of a count in the multiplicity of its own box or
+        of a box outside."""
+        for name in sorted({n for b in self.boxes.values() for n in b.names()}):
+            if not any(
+                name in b.multiplicity.free_symbols and not self._under(b, name)
+                for b in self.boxes.values()
+            ):
+                continue
+            used = self._words()
+            new = next(n for i in itertools.count(1) if (n := f"{name}{i}") not in used)
+            word = re.compile(rf"\b{re.escape(name)}\b")
+
+            def read(text: str | None, word: re.Pattern[str] = word, new: str = new) -> str | None:
+                return text and word.sub(new, text)
+
+            held = {k for k, b in self.boxes.items() if name in b.names() or self._under(b, name)}
+            held |= {k for k, b in self.boxes.items() if b.pair_of in held}
+            nodes = {n for k in held for n in _expand(_split_top(self.boxes[k].scope))}
+            for box in self.boxes.values():
+                if self._under(box, name):
+                    box.multiplicity = box.multiplicity.renamed(name, new)
+            for k in held:
+                box = self.boxes[k]
+                box.copy_scalar = read(box.copy_scalar)
+                box.index, box.pair_index = read(box.index), read(box.pair_index)
+                box.level, box.position = read(box.level), read(box.position)
+            for n in nodes & set(self.nodes):
+                node = self.nodes[n]
+                self.nodes[n] = replace(
+                    node,
+                    inputs=tuple(_reading(d, name, new) for d in node.inputs),
+                    outputs=tuple(_reading(d, name, new) for d in node.outputs),
+                    phase_dim=node.phase_dim and _reading(node.phase_dim, name, new),
+                    phase_entries=read(node.phase_entries),
+                    weight_entries=read(node.weight_entries),
+                )
+
     def build(self) -> Diagram:
         self.orient()
+        self.part_indices()
         diagram = Diagram()
         drafts = dict(enumerate(self.nodes.values()))
         _place_nodes(diagram, drafts)

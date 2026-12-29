@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pytest
 
 from archytaszx.algebra.pathsum import PathSumUnsupported
@@ -26,6 +27,8 @@ from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.box_ranges import as_ranges, export_ranges
+from archytaszx.semantics.check import instantiate
+from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 
@@ -153,6 +156,70 @@ def test_an_altered_pair_is_not_exported(name: str) -> None:
 
 def _mathlib() -> bool:
     return os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib"))
+
+
+CLASH = """dim d
+count n, m
+v = Z(0 -> 3, d) phase{{1: ({j} + 1)/5}}
+p = Zp(2 -> 0, d) phase{{x, y: {t}*x*y*({i} + 2*{j} + 1)/7}}
+w = X(0 -> 1, d)
+wire v.out1 -- p.in0, v.out2 -- p.in1
+repeat {count} as V index {j}: v
+pairs P of V index {i}: p
+left P: v.out1
+right P: v.out2
+repeat m as W: w
+outputs v.out0, w.out0
+"""
+
+
+@pytest.mark.parametrize("count", ["n", "m", "m + 1", "n + m"])
+@pytest.mark.parametrize(("j", "i"), [("j", "m"), ("m", "i"), ("n", "m")])
+def test_an_index_with_the_name_of_a_count_is_another_name(count: str, j: str, i: str) -> None:
+    """The same values as with names of its own, equal to itself and not to another phase."""
+    clash = parse_dsl(CLASH.format(count=count, j=j, i=i, t=1))
+    plain = parse_dsl(CLASH.format(count=count, j="a", i="b", t=1))
+    other = parse_dsl(CLASH.format(count=count, j="a", i="b", t=2))
+    for n, m in ((0, 0), (1, 2), (2, 1), (2, 2)):
+        values = []
+        for side in (clash, plain):
+            for name, value in (("n", n), ("m", m)):
+                side = instantiate_symbol(side, name, value) if name in _counts(side) else side
+            side = side.substitute({"d": 2})
+            values.append(np.asarray(contract(side).tensor))
+        assert values[0].shape == values[1].shape and np.allclose(values[0], values[1])
+    decision = decide_equal(clash, parse_dsl(CLASH.format(count=count, j=j, i=i, t=1)))
+    assert decision.verdict is EqualityVerdict.EQUAL
+    assert isinstance(decision.proof, K.Theorem)
+    assert "theorem main" in K.lean(decision.proof, "main")
+    assert not decide_equal(clash, other).claims_equal
+
+
+NESTED = """dim d
+count n, j
+v = Z(0 -> 1, d) phase{{1: ({i} + 1)/5}}
+w = X(0 -> 1, d)
+u = X(0 -> 1, d)
+repeat n as V index {i}: v, w
+repeat {i} as W in V: w
+repeat j as U: u
+outputs v.out0, w.out0, u.out0
+"""
+
+
+def test_a_number_of_copies_given_by_an_index_follows_its_new_name() -> None:
+    """A nested box with as many copies as the index of the box around it."""
+    clash, plain = (parse_dsl(NESTED.format(i=i)) for i in ("j", "a"))
+    for n, j in ((0, 1), (2, 1), (3, 0), (3, 2)):
+        left, right = (
+            np.asarray(contract(instantiate(x, {"n": n, "j": j, "d": 2})).tensor)
+            for x in (clash, plain)
+        )
+        assert left.shape == right.shape and np.allclose(left, right)
+
+
+def _counts(diagram: Diagram) -> set[str]:
+    return {x for b in diagram.bang_boxes.values() for x in b.multiplicity.free_symbols}
 
 
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
