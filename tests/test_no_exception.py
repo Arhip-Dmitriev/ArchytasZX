@@ -290,3 +290,42 @@ def test_a_pair_that_has_no_doubling(
 ) -> None:
     said_ = answered(left, right, clause, tmp_path)[0]
     assert said_.startswith(f"decide: {head}"), said_
+
+
+COPIES = [
+    (
+        (
+            "dim d; count n; s = Z(1 -> 1, d); g = Z(1 -> 1, m); repeat n as B index j: s; "
+            "pairs P of B index m: g; inputs s.in0, g.in0; outputs s.out0, g.out0"
+        ),
+        (
+            "dim d; count n; s = Z(1 -> 1, d); g = Z(1 -> 1, m); repeat literal 1 as B index "
+            "j: s; pairs P of B index m: g; inputs s.in0, g.in0; outputs s.out0, g.out0"
+        ),
+        "",
+        "unknown",
+    ),
+    (
+        (
+            "count n = 3; v0 = Z(1 -> 2, 2^n) phase{k: k/j}; v1 = X(1 -> 1, 2^n); wire "
+            "v0.out1 -- v1.in0; repeat literal 1 as V index j: v0; repeat literal 0 as U "
+            "index j: v1; inputs v0.in0; outputs v0.out0, v1.out0"
+        ),
+        (
+            "count n = 3; qv1 = X(1 -> 1, 2^n); qv0 = Z(1 -> 2, 2^n) phase{k: k/j}; wire "
+            "qv0.out1 -- qv1.in0; repeat literal 1 as V index j: qv0; repeat literal 0 as U "
+            "index j: qv1; inputs qv0.in0; outputs qv0.out0, qv1.out0"
+        ),
+        "",
+        "unknown",
+    ),
+]
+"""A written number of copies that cannot be made: left, right, clause, start of the answer."""
+
+
+@pytest.mark.parametrize(("left", "right", "clause", "head"), COPIES)
+def test_a_box_without_an_expansion_is_unknown(
+    left: str, right: str, clause: str, head: str, tmp_path: Path
+) -> None:
+    said_ = answered(left, right, clause, tmp_path)[0]
+    assert said_.startswith(f"decide: {head}"), said_

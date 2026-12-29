@@ -81,7 +81,8 @@ from archytaszx import trace as _trace
 from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import DimensionError
 from archytaszx.algebra.pathsum import PathSumError
-from archytaszx.algebra.scalar import Scalar
+from archytaszx.algebra.phase import PhaseError
+from archytaszx.algebra.scalar import Scalar, ScalarError
 from archytaszx.diagram.bangbox import (
     BangBoxError,
     expand_concrete_boxes,
@@ -1994,6 +1995,18 @@ def _extended(diagram: Diagram) -> bool:
     return any(box.is_extended for box in diagram.bang_boxes.values())
 
 
+def _no_expansion(why: str, restrict: Restriction | str | Mapping[str, str] | None) -> Decision:
+    """UNKNOWN for a pair with a box whose written number of copies cannot be made."""
+    from archytaszx.semantics.restrict import parse_restriction
+
+    return Decision(
+        EqualityVerdict.UNKNOWN,
+        DecisionMethod.NONE,
+        f"a box with a written number of copies has no expansion: {why}",
+        restriction=None if restrict is None else parse_restriction(restrict),
+    )
+
+
 def _decide_equal(
     left: Diagram,
     right: Diagram,
@@ -2046,7 +2059,13 @@ def _decide_equal(
         "mixed": mixed,
     }
     if _extended(left) or _extended(right):
-        left, right = expand_concrete_boxes(left), expand_concrete_boxes(right)
+        try:
+            left, right = expand_concrete_boxes(left), expand_concrete_boxes(right)
+        except BangBoxError as exc:
+            return _no_expansion(str(exc), restrict)
+        except (DimensionError, PhaseError, ScalarError):
+            why = "a phase, scalar or dimension has no value at one of the copies"
+            return _no_expansion(why, restrict)
     settled = _congruence_first(left, right) if restrict is None and not mixed else None
     if settled is not None:
         return _certify(settled, left, right, describe, prove_equal)
