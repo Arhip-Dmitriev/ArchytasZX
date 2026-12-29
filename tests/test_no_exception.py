@@ -20,7 +20,11 @@ from pathlib import Path
 
 import pytest
 
+from archytaszx.diagram.bangbox import instantiate_symbol
+from archytaszx.diagram.validate import validate
 from archytaszx.repl.commands import ErrorDetail, Session, format_outcome, run
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 
 RING = (
     "count n; v = X(1 -> 2, {0}); repeat j<n as V: v; link v.out0[j] -> v.in0[j+1] when j+1<n; "
@@ -176,3 +180,20 @@ def test_aligned_boxes_against_others(
 ) -> None:
     said_ = answered(left, right, clause, tmp_path)[0]
     assert said_.startswith(f"decide: {head}"), said_
+
+
+@pytest.mark.parametrize("copies", [0, 1, 2, 3])
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_a_tree_box_follows_its_node_when_a_box_in_it_is_copied(copies: int, depth: int) -> None:
+    diagram = parse_dsl(
+        "count m, k; b = Z(1 -> 3, literal 2); c = X(1 -> 1, literal 2) phase{1: 1/3}; "
+        "wire b.out2 -- c.in0; repeat m as B: b, c; repeat k as C in B: c; "
+        "tree B: b.in0 <- b.out0, b.out1; inputs b.in0; outputs b.out0, b.out1, c.out0"
+    )
+    inner = instantiate_symbol(diagram, "k", copies)
+    assert not [issue for issue in validate(inner).issues if not issue.deferred]
+    one = instantiate_symbol(inner, "m", depth)
+    two = instantiate_symbol(diagram, "m", depth)
+    two = instantiate_symbol(two, "k", copies) if depth else two
+    assert len(one.nodes) == len(two.nodes) == max((2**depth - 1) * (1 + copies), 1)
+    assert decide_equal(one, two).verdict is EqualityVerdict.EQUAL

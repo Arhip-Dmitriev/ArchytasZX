@@ -723,6 +723,12 @@ def _grow_port(
     return _regrow_port(diagram, ref, k, owner_box_id=owner_box_id)
 
 
+def _refs_of(box: BangBox) -> list[PortRef]:
+    """The link, tree and feed ports ``box`` names."""
+    ends = [r for r in (box.tree_parent, box.feed_port) if r is not None]
+    return [*(r for link in box.links for r in link), *box.tree, *ends]
+
+
 def _regrow_port(
     diagram: Diagram, ref: PortRef, k: int, *, owner_box_id: BangBoxId | None = None
 ) -> NodeId:
@@ -789,38 +795,32 @@ def _regrow_port(
     for other_id, other in sorted(diagram.bang_boxes.items()):
         if other_id == owner_box_id or other_id not in diagram.bang_boxes:
             continue
+        fields: dict[str, object] = {}
         if ref.node_id in other.node_scope:
-            moved_groups = tuple(
-                frozenset(new_node_id if n == ref.node_id else n for n in g) for g in other.groups
+            fields["node_scope"] = other.node_scope - {ref.node_id} | {new_node_id}
+            fields["groups"] = tuple(
+                g - {ref.node_id} | {new_node_id} if ref.node_id in g else g for g in other.groups
             )
-            if any(r.node_id == ref.node_id for link in other.links for r in link):
-                moved_links = []
-                for link in other.links:
-                    ends = []
-                    for r in link:
-                        image = remap(r) if r.node_id == ref.node_id else [r]
-                        if len(image) != 1:
-                            raise BangBoxGrammarError(
-                                f"chain box {other_id!r}: link port {r!r} grew to {len(image)} legs"
-                            )
-                        ends.append(image[0])
-                    moved_links.append((ends[0], ends[1]))
-                diagram.set_bang_box_extension(
-                    other_id,
-                    node_scope=frozenset(
-                        new_node_id if n == ref.node_id else n for n in other.node_scope
-                    ),
-                    links=tuple(moved_links),
-                    groups=moved_groups,
-                )
-            else:
-                diagram.set_bang_box_extension(
-                    other_id,
-                    node_scope=frozenset(
-                        new_node_id if n == ref.node_id else n for n in other.node_scope
-                    ),
-                    groups=moved_groups,
-                )
+        if any(r.node_id == ref.node_id for r in _refs_of(other)):
+
+            def moved(r: PortRef, box_id: BangBoxId = other_id) -> PortRef:
+                image = remap(r)
+                if len(image) != 1:
+                    raise BangBoxGrammarError(
+                        f"box {box_id!r}: port {r!r} it names grew to {len(image)} legs"
+                    )
+                return image[0]
+
+            fields["links"] = tuple((moved(p), moved(q)) for p, q in other.links)
+            fields["tree"] = tuple(moved(r) for r in other.tree)
+            fields["tree_parent"] = other.tree_parent and moved(other.tree_parent)
+            fields["feed_port"] = other.feed_port and moved(other.feed_port)
+        for side in ("left_ports", "right_ports"):
+            ports: frozenset[PortRef] = getattr(other, side)
+            if any(r.node_id == ref.node_id for r in ports):
+                fields[side] = frozenset(new for old in ports for new in remap(old))
+        if fields:
+            diagram.set_bang_box_extension(other_id, **fields)
         if any(p.node_id == ref.node_id for p in other.port_scope):
             new_port_scope = frozenset(
                 new_ref
