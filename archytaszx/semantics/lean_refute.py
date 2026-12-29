@@ -346,9 +346,12 @@ def export_refutation(
                 hint, refuter = refuter.hint, _Refuter(left, right, candidate, describe)
                 refuter.hint = hint
                 src = refuter.run(name)
-            src, refuter = summed(src, refuter, candidate)
-            entries = getattr(refuter, "entries", 0)
             other_text = refuter.__dict__.get("_other_text", 0)
+            run = refuter
+            src, refuter = summed(src, refuter, candidate)
+            if refuter is not run and _plain_length(src) * SUMMED_RATIO <= other_text:
+                other_text = 0
+            entries = getattr(refuter, "entries", 0)
             return refutation_imports(
                 checked_residue(src, left, right, candidate, describe, refuter)
             )

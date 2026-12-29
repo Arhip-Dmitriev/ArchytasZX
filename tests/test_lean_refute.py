@@ -1110,6 +1110,41 @@ def test_a_longer_plan_with_less_table_work_is_not_taken(monkeypatch: pytest.Mon
     assert decide_equal(*pair).refutation == first
 
 
+def test_a_second_plan_is_taken_when_the_first_does_not_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = lean_subst._capped_plan
+
+    def capped(refuter: Any, net: LNet, sigma: dict[int, int]) -> lean_subst.Plan:
+        if "_sq_cap" not in refuter.__dict__:
+            raise L.NetUnsupported("too large")
+        return real(refuter, net, sigma)
+
+    monkeypatch.setattr(lean_subst, "_capped_plan", capped)
+    monkeypatch.setattr(lean_subst, "TEXT_ENTRIES", -1)
+    monkeypatch.setattr(lean_subst, "TABLE_WORK_MIN", 0)
+    assert "theorem" in _Refuter(*_steps_pair(), {}, None).run("main")
+
+
+def test_the_length_of_a_plan_leaves_the_plan_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = lean_subst.sym_decls
+    kept: list[lean_subst.Plan] = []
+
+    def written(
+        refuter: Any, tag: str, net: LNet, plan: lean_subst.Plan, env: str, unbnd: str
+    ) -> tuple[list[str], str]:
+        out = real(refuter, tag, net, plan, env, unbnd)
+        if (env, unbnd) == ("E", "N0U"):
+            kept.append(plan)
+            for part in (plan.states, plan.steps, plan.frees):
+                part.clear()
+        return out
+
+    monkeypatch.setattr(lean_subst, "sym_decls", written)
+    assert "theorem" in _Refuter(*_steps_pair(), {}, None).run("main")
+    assert len(kept) >= 2
+
+
 def test_a_recheck_writes_no_plan(monkeypatch: pytest.MonkeyPatch) -> None:
     pair = _steps_pair()
     refuter = _Refuter(*pair, {}, None)

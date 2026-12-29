@@ -818,6 +818,7 @@ def _text_length(refuter: Any, net: LNet, sigma: Mapping[int, int], plan: Plan) 
     for key in ("_res_dim", "_res_ms", "_res_idx"):
         refuter.__dict__.pop(key, None)
     refuter.sigma = sigma
+    plan = replace(plan, states=list(plan.states), steps=list(plan.steps), frees=list(plan.frees))
     try:
         with _own_packs():
             return _plain_length("\n".join(sym_decls(refuter, "N0", net, plan, "E", "N0U")[0]))
@@ -831,11 +832,11 @@ def _text_length(refuter: Any, net: LNet, sigma: Mapping[int, int], plan: Plan) 
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """:func:`_capped_plan` with X steps from dimension squared `SQ_TABLE`; when it does not
     build or its :func:`_table_work` exceeds `TABLE_WORK_MIN`, the one with X steps for every
-    phase-free X node instead if its work and its :func:`_text_length` are smaller; with
-    ``refuter.value_only`` the first that builds. The second is given up once the leaves of its
-    attempt with symbolic tables hold more than `RESIDUES_MAX` entries; when it is taken,
-    ``refuter._other_entries`` and ``refuter._other_text`` are the first one's residue entries
-    and length."""
+    phase-free X node instead if the first did not build or its work and its
+    :func:`_text_length` are smaller; with ``refuter.value_only`` the first that builds. The
+    second is given up once the leaves of its attempt with symbolic tables hold more than
+    `RESIDUES_MAX` entries; when it is taken, ``refuter._other_entries`` and
+    ``refuter._other_text`` are the first one's residue entries and length."""
     before = dict(refuter.__dict__)
     plan: Plan | None = None
     failure: NetUnsupported | None = None
@@ -858,7 +859,7 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         refuter.__dict__["_entry_cap"] = RESIDUES_MAX
         with contextlib.suppress(NetUnsupported, EntryCap):
             low = _capped_plan(refuter, net, sigma)
-            if refuter.__dict__.get("value_only") or (
+            if plan is None or (
                 _table_work(refuter, low) < work and _text_length(refuter, net, sigma, low) < size
             ):
                 refuter.__dict__.pop("_sq_cap", None)
