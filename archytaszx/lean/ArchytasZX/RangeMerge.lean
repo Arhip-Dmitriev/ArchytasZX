@@ -65,6 +65,13 @@ theorem NK.kind_mul {d : ℕ} {u v w : ℕ → ℝ} (h : ∀ k, u k = v k + w k)
   refine congrArg (NK.Z d) (funext fun k => ?_)
   rw [h k, ex_add]
 
+/-- The coefficients of two phases on one spider, up to whole turns. -/
+theorem NK.kind_mul_turns {d : ℕ} {u v w : ℕ → ℝ} (h : ∀ k, ∃ z : ℤ, u k = v k + w k + z) :
+    NK.Z d (fun k => ex (u k)) = NK.Z d (fun k => ex (v k) * ex (w k)) := by
+  refine congrArg (NK.Z d) (funext fun k => ?_)
+  obtain ⟨z, hz⟩ := h k
+  rw [hz, ex_int, ex_add]
+
 namespace GFam
 
 /-! ## Phases -/

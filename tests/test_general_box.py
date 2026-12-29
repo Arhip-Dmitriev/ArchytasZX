@@ -867,6 +867,24 @@ outputs v.out0[j]"""
     assert "p_d" not in second.split(":=")[0]
 
 
+def test_listed_phases_that_add_up_to_a_turn_are_exported() -> None:
+    row = """count n
+v = Z(1 -> 1, 3) phase{1: %s}; w = Z(1 -> 1, 3) phase{1: %s}
+repeat j<n as V: v,w
+link v.out0[j] -> w.in0[j]
+inputs v.in0[j]
+outputs w.out0[j]"""
+    one = """count n
+v = Z(1 -> 1, 3) phase{1: %s}
+repeat j<n as V: v
+inputs v.in0[j]
+outputs v.out0[j]"""
+    for part, total, whole in (("2/3", "1/3", True), ("1/3", "2/3", False)):
+        proof = decide_equal(parse_dsl(row % (part, part)), parse_dsl(one % total)).proof
+        assert isinstance(proof, kernel.Theorem)
+        assert ("NK.kind_mul_turns" in kernel.lean(proof)) is whole
+
+
 def test_a_copy_scalar_without_a_value_at_some_index_names_it() -> None:
     row = "count n\nv = Z(1 -> 1)\nrepeat j<n as V: v\ninputs v.in0[j]\noutputs v.out0[j]\n"
     a, b = (parse_dsl(row + f"copy scalar V: {x}") for x in ("1/j", "2/j"))

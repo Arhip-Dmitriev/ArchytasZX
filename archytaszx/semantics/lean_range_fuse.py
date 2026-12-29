@@ -22,6 +22,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import NamedTuple
 
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
+
+from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.family_fuse import Joint, fusion, with_phase_moved
 from archytaszx.diagram.graph import Diagram, NodeId, PortRef
 from archytaszx.diagram.links import member
@@ -144,6 +147,21 @@ class _Writer:
         return f"⟨{own[0]}, {own[1]}, {joined}, by {LAB}, rfl⟩"
 
 
+def _turns(fused: PhaseVector | None, parts: Sequence[PhaseVector | None]) -> list[int]:
+    """The whole turns by which the listed phases of ``fused`` differ from the sum of ``parts``,
+    none for a rule in the index."""
+    if any(pv is not None and pv.stored_rule is not None for pv in (fused, *parts)):
+        return []
+    listed = [{} if pv is None else pv.entries() for pv in (fused, *parts)]
+    out: set[int] = set()
+    for k in set[int]().union(*listed):
+        one, *rest = (e[k].to_sympy_turns() if k in e else sp.Integer(0) for e in listed)
+        z = one - sum(rest)
+        if z.is_Integer:
+            out.add(int(z))
+    return sorted(out - {0})
+
+
 def slide_lemma(out: FamWriter, a: _Fam, c: _Fam, joint: Joint) -> str:
     """``GFam.Slide`` of ``a`` and ``c``, which has the phase of the guest at the hub: its name."""
     s = _Writer(out, a, joint)
@@ -163,7 +181,16 @@ def slide_lemma(out: FamWriter, a: _Fam, c: _Fam, joint: Joint) -> str:
     def guest(i: int) -> str:
         if i != j.guest:
             return f"exact fun e => absurd e {s.off(i, j.guest)}"
-        kinds = "rfl, NK.kind_one _, rfl, NK.kind_mul (fun k => by gphase)"
+        f, g = a.family.nodes, c.family.nodes
+        turns = _turns(g[j.hub][1].phase, [f[j.hub][1].phase, f[j.guest][1].phase])
+        same = "NK.kind_mul (fun k => by gphase)"
+        if turns:
+            ways = " | ".join(f"exact ⟨{z}, by norm_num⟩" for z in turns)
+            same = (
+                "NK.kind_mul_turns (fun k => by\n"
+                f"{PAD}    split_ifs <;> first | exact ⟨0, by push_cast; greal⟩ | {ways})"
+            )
+        kinds = f"rfl, NK.kind_one _, rfl, {same}"
         return (
             f"intro _\n{PAD}exact ⟨⟨{s.off(j.hub, j.guest)}, by {LAB}⟩, {s.met(j.near[0])},\n"
             f"{PAD}  _, _, _, {kinds}⟩"
