@@ -327,6 +327,11 @@ def shown_values(values: Sequence[int]) -> str:
     return f"at the boundary values ({text}), outputs then inputs"
 
 
+def _point_text(point: Mapping[str, object]) -> str:
+    """``point`` in words."""
+    return ", ".join(f"{k} = {v}" for k, v in sorted(point.items()))
+
+
 def refuted(
     left: Diagram,
     right: Diagram,
@@ -334,9 +339,11 @@ def refuted(
     describe: Callable[[Diagram], str] | None = None,
 ) -> Decision | None:
     """The UNEQUAL decision, with its Lean refutation, of the undecided ``decision`` of
-    ``left = right`` at the first of its :func:`sizes` that has one; else None."""
+    ``left = right`` at the first of its :func:`sizes` that has one; else ``decision`` with the
+    first size at which a side has no diagram, or None."""
     from archytaszx.diagram.mixed import is_pure
     from archytaszx.semantics import decide as dec
+    from archytaszx.semantics.boundary import conflict_at
     from archytaszx.semantics.check import DEFAULT_TOLERANCE
     from archytaszx.semantics.lean_net import NetUnsupported
     from archytaszx.semantics.lean_refute import ONLY_POINT, _instantiated_refutation
@@ -368,7 +375,11 @@ def refuted(
         *_shift_points(left, right, restriction),
         *((p, f"the {source_text}") for p in sizes(one, two, difference, entries, floors)),
     ]
+    conflict = ""
     for at, read_from in points:
+        for side, name in ((one, "left"), (two, "right")):
+            if not conflict and (why := conflict_at(side, at)):
+                conflict = f"the {name} side has no diagram at {_point_text(at)}: {why}"
         inside = dec._witness_assignments(one, two, (at,), floors)
         point = dict(at) if restriction is None else to_original(restriction, at)
         if not inside or (restriction is not None and not in_domain(restriction, point)):
@@ -396,7 +407,7 @@ def refuted(
             ONLY_POINT.reset(tokens[0])
             WITNESS.reset(tokens[1])
         values = found[-1] if found else None if witness is None else witness.index
-        where = ", ".join(f"{k} = {v}" for k, v in sorted(point.items()))
+        where = _point_text(point)
         return replace(
             decision,
             verdict=dec.EqualityVerdict.UNEQUAL,
@@ -412,4 +423,10 @@ def refuted(
             refutation=source,
             stops=(*decision.stops, ("constructed_size", "differ")),
         )
-    return None
+    if not conflict:
+        return None
+    return replace(
+        decision,
+        reason=f"{decision.reason}; no size was found at which both sides are diagrams and "
+        f"differ ({conflict})",
+    )

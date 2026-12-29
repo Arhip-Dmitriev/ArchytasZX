@@ -108,6 +108,7 @@ from archytaszx.rewrite.normal_form import (
 from archytaszx.rewrite.rule import DimensionConstraint, RewriteError, Rule, assumed
 from archytaszx.semantics.boundary import (
     DOMAIN_ERRORS,
+    conflict_at,
     differ_at,
     never_agree,
     symbolic_mismatch,
@@ -995,7 +996,9 @@ def interface_point(
     grid = [to_original(rr, s) for s in sample_grid(_family(pair[0]), _family(pair[1]))]
     at_written = [{s: written.get(s, v) for s, v in point.items()} for point in grid]
     for point in (*at_written, *(grid if decision.restriction is not None else ())):
-        if in_domain(rr, point) and differ_at(left, right, point):
+        if not (in_domain(rr, point) and differ_at(left, right, point)):
+            continue
+        if not any(conflict_at(side, point) for side in (left, right)):
             return dict(point)
     return None
 
@@ -1240,7 +1243,8 @@ def _witness_assignments(
     restricted: Mapping[str, int] | None = None,
 ) -> tuple[Mapping[str, CheckAssignmentValue], ...]:
     """``candidates`` that meet every symbol's assumptions, every dimension floor and every
-    floor in ``restricted``, and at which every scalar is defined."""
+    floor in ``restricted``, and at which every scalar is defined and no dimensions conflict
+    (:func:`~archytaszx.semantics.boundary.conflict_at`)."""
     from archytaszx.semantics.defined import defined_conditions
 
     table = _symbol_table(left, right)
@@ -1255,6 +1259,7 @@ def _witness_assignments(
             for name, low in floors.items()
         )
         and all(c.holds(candidate) for c in conditions)
+        and not any(conflict_at(side, candidate) for side in (left, right))
     )
 
 
@@ -2231,8 +2236,9 @@ def _finished(
     ):
         with _trace.span("decide.constructed_size"):
             found = refuted(left, right, decision, describe)
-        if found is not None:
+        if found is not None and found.verdict is EqualityVerdict.UNEQUAL:
             return found
+        decision = found or decision
     return _certify(decision, left, right, describe, prove_equal)
 
 

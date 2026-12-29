@@ -22,6 +22,7 @@ import pytest
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import constructed
+from archytaszx.semantics.boundary import conflict_at
 from archytaszx.semantics.decide import DecisionMethod, EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_refute import _Refuter
 
@@ -98,20 +99,48 @@ def test_a_scalar_that_first_changes_at_count_four_gives_that_size() -> None:
     assert constructed.sizes(parse_dsl(body), parse_dsl(body), None, []) == ()
 
 
-def _shaped(dim: str) -> Diagram:
-    return parse_dsl(
-        f"dim d; count n; v0 = X(2 -> 1, literal 4); v1 = T(d^2); v2 = S({dim}, literal 2); "
-        "wire v2.out0 -- v1.in0; repeat n+1 as V: v0, v1, v2; inputs v0.in0, v0.in1, v2.in0; "
-        "outputs v0.out0, v1.out0, v2.out1; copy scalar V: n; scalar sqrt(n-1)*(n+1)"
-    )
+OPEN = (
+    "dim d; count n; v2 = S({}, literal 2); repeat n+1 as V: v2; inputs v2.in0; "
+    "outputs v2.out0, v2.out1; copy scalar V: n; scalar sqrt(n-1)*(n+1)"
+)
+WIRED = (
+    "dim d; count n; v0 = X(2 -> 1, literal 4); v1 = T(d^2); v2 = S({}, literal 2); "
+    "wire v2.out0 -- v1.in0; repeat n+1 as V: v0, v1, v2; inputs v0.in0, v0.in1, v2.in0; "
+    "outputs v0.out0, v1.out0, v2.out1; copy scalar V: n; scalar sqrt(n-1)*(n+1)"
+)
+"""Sides of the same legs at d = 1 alone; with d^0 the second is a diagram at d = 1 alone."""
 
 
 @pytest.mark.parametrize("swap", [False, True])
 def test_the_named_point_is_one_where_the_leg_dimensions_differ(swap: bool) -> None:
-    """At d = 1 both sides have the same legs, and at n = 1 both are 0."""
-    sides = [_shaped("d^2"), _shaped("d^0")]
+    sides = [parse_dsl(OPEN.format(dim)) for dim in ("d^2", "d^0")]
     left, right = reversed(sides) if swap else sides
     decision = decide_equal(left, right)
     assert decision.verdict is EqualityVerdict.UNEQUAL, decision.reason
-    assert dict(decision.counterexample or {})["d"] != 1, decision.reason
+    point = dict(decision.counterexample or {})
+    assert point["d"] != 1 and not conflict_at(left, point), decision.reason
     assert not decide_equal(left, right, restrict="d = 1, n = 1").claims_unequal
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_no_point_is_named_where_a_side_has_no_diagram(swap: bool) -> None:
+    """The sides agree at d = 1 and one of them joins 4 and 1 at d = 2."""
+    sides = [parse_dsl(WIRED.format(dim)) for dim in ("d^2", "d^0")]
+    left, right = reversed(sides) if swap else sides
+    side = left if swap else right
+    assert conflict_at(side, {"d": 2, "n": 1}) and not conflict_at(side, {"d": 1, "n": 1})
+    decision = decide_equal(left, right)
+    assert decision.verdict is EqualityVerdict.UNKNOWN, decision.reason
+    assert decision.counterexample is None
+    name = "left" if swap else "right"
+    assert "no size was found at which both sides are diagrams" in decision.reason
+    assert f"the {name} side has no diagram at d = 2" in decision.reason, decision.reason
+
+
+def test_dimensions_of_a_box_without_copies_do_not_conflict() -> None:
+    row = parse_dsl(
+        "dim d; count n; a = Z(1 -> 1, d); b = Z(1 -> 1, literal 2); repeat n: a, b; "
+        "wire a.out0 -- b.in0; inputs a.in0; outputs b.out0"
+    )
+    assert conflict_at(row, {"d": 3, "n": 1})
+    assert not conflict_at(row, {"d": 3, "n": 0}) and not conflict_at(row, {"d": 2, "n": 1})

@@ -631,12 +631,16 @@ def export_interface_refutation(
     are not equal there, a family's boxes expanded at that point; the first theorem alone when
     a diagram has no literal, or above :data:`INTERFACE_LEGS` for a family or a scalar without
     an exact Lean form."""
+    from archytaszx.semantics.boundary import conflict_at
     from archytaszx.semantics.decide import sample_grid
 
     ll, lr = _legs(left), _legs(right)
     syms = sorted({s for dim, n in (*ll, *lr) for e in (dim, n) for s in e.free_symbols}, key=str)
     grid = [] if ONLY_POINT.get() else sample_grid(left, right)[:MAX_POINTS]
-    grid = sorted(grid, key=lambda p: 0 in p.values())
+    grid = sorted(
+        grid,
+        key=lambda p: (any(conflict_at(d, p) for d in (left, right)), 0 in p.values()),
+    )
     candidates = [dict(point)] + [dict(p) for p in grid]
     for cand in candidates:
         vals = {s: point_value(cand[str(s)]) for s in syms if str(s) in cand}

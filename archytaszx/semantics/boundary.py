@@ -21,10 +21,10 @@ from archytaszx.diagram.bangbox import (
     port_multiplicity,
 )
 from archytaszx.diagram.generators import GeneratorError
-from archytaszx.diagram.graph import Diagram, GraphError, PortRef
+from archytaszx.diagram.graph import BangBoxId, Diagram, GraphError, PortRef
 from archytaszx.diagram.mixed import MixedError
 from archytaszx.diagram.ranges import TRUE
-from archytaszx.diagram.validate import ValidateError
+from archytaszx.diagram.validate import ValidateError, dimension_conflicts
 
 DOMAIN_ERRORS: tuple[type[Exception], ...] = (
     BangBoxError,
@@ -228,6 +228,36 @@ def differ_at(left: Diagram, right: Diagram, point: Mapping[str, object]) -> boo
         if gap.is_number and gap != 0:
             return True
     return False
+
+
+def conflict_at(diagram: Diagram, point: Mapping[str, object]) -> str | None:
+    """Two dimensions that a wire or a node with a copy at ``point`` takes as equal and that are
+    different numbers there, in words, or None."""
+    held = dimension_conflicts(diagram)
+    if not held:
+        return None
+
+    def at(value: Any) -> Any:
+        value = sp.sympify(value)
+        names = {s: point[s.name] for s in value.free_symbols if s.name in point}
+        return sp.simplify(value.subs(names)) if names else value
+
+    boxes = diagram.bang_boxes
+    counts = {bid: at(box.multiplicity.to_sympy()) for bid, box in boxes.items()}
+
+    def absent(bid: BangBoxId | None) -> bool:
+        """Whether the box has no copy."""
+        if bid is None:
+            return False
+        few = (0,) if boxes[bid].pair_of is None else (0, 1)
+        return counts[bid] in few or absent(boxes[bid].parent) or absent(boxes[bid].pair_of)
+
+    gone = {n for bid in boxes if absent(bid) for n in boxes[bid].node_scope}
+    for nodes, one, two in held:
+        a, b = at(one.to_sympy()), at(two.to_sympy())
+        if a.is_number and b.is_number and a != b and not nodes & gone:
+            return f"dimensions {a} and {b} on one wire or node"
+    return None
 
 
 SIZES_TRIED = 8

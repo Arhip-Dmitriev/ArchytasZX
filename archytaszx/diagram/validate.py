@@ -1223,6 +1223,19 @@ def _gather_dimension_constraints(
     return count, differing
 
 
+def dimension_conflicts(diagram: Diagram) -> list[tuple[frozenset[NodeId], Dim, Dim]]:
+    """The dimension equalities the diagram asserts whose two sides are written differently, each
+    with the nodes it is about."""
+    out = [
+        (frozenset({wire.a.node_id, wire.b.node_id}), one.dim, two.dim)
+        for wire, one, two in _wired_state(diagram).wired
+        if one is not None and two is not None and one.dim != two.dim
+    ]
+    for nid, node in sorted(diagram.nodes.items()):
+        out += [(frozenset({nid}), *pair) for pair in _node_constraint_split(node)[1]]
+    return out
+
+
 @dataclass(slots=True)
 class _NodePart:
     """The node constraints of one node snapshot: their count and the differing ones by id."""
