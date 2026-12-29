@@ -112,6 +112,26 @@ def test_no_gate_gives_another_scalar() -> None:
         export_gated_refutation(left, _copy())
 
 
+def test_two_equal_sides_without_nodes_have_no_refutation() -> None:
+    from archytaszx.semantics.lean_refute import export_refutation
+
+    assert gated(Diagram(), Diagram()) is None
+    with pytest.raises(NetUnsupported):
+        export_refutation(Diagram(), Diagram(), {})
+
+
+def test_gates_that_change_nothing_give_no_refutation() -> None:
+    wire = Diagram()
+    z = wire.add_node(Z_SPIDER, [Dim(D)], [Dim(D)])
+    wire.set_boundary_inputs([PortRef(z, Direction.INPUT, 0)])
+    wire.set_boundary_outputs([PortRef(z, Direction.OUTPUT, 0)])
+    found = gated(wire, wire)
+    assert found is not None
+    assert found[1] == ((None, 0, -1), (None, 1, -1))
+    with pytest.raises(NetUnsupported):
+        export_gated_refutation(wire, wire)
+
+
 def test_a_phase_on_every_leg_is_read_off_the_ratio() -> None:
     ramp = PhaseVector(Dim(D), {i: Phase(sp.Rational(i, D)) for i in range(1, D)})
     left = right = _copy()
