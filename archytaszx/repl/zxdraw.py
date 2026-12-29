@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 import sympy  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.branch import simplify
+from archytaszx.diagram.bangbox import BangBox
 from archytaszx.diagram.general import GeneralDiagram
 from archytaszx.diagram.graph import Diagram, Direction, Node, NodeId, PortRef
 from archytaszx.diagram.links import range_text, wires_text
@@ -130,7 +131,7 @@ class Wire:
 class Frame:
     """A bang box: its multiplicity, nesting depth, and the items (node box) or ports (port box)
     it holds; ``span`` is the column range of a node box, ``title`` a range written on it instead
-    of the multiplicity."""
+    of the multiplicity, ``name`` what is written before the multiplicity."""
 
     key: int
     mult: sympy.Expr
@@ -139,6 +140,7 @@ class Frame:
     ports: list[str] = field(default_factory=list)
     span: tuple[int, int] = (0, 0)
     title: str = ""
+    name: str = ""
 
 
 Tree = list["str | tuple[int, Tree]"]
@@ -527,6 +529,53 @@ def _template(diagram: GeneralDiagram, notes: list[str]) -> Layout:
     return Layout(items, ports, wires, [], frames, diagram.scalar.to_sympy(), notes, False)
 
 
+_SHOWN_FIELDS = frozenset(
+    {"id", "multiplicity", "node_scope", "port_scope", "parent", "sheets", "groups"}
+)
+"""The fields of a bang box that the drawing shows by itself."""
+
+
+def _box_notes(box: BangBox) -> list[str]:
+    """What the drawing of ``box`` leaves out, one line per property."""
+    names, me = set(box.beyond(_SHOWN_FIELDS)), f"box !{int(box.id)}"
+    out = []
+
+    def say(text: str, *used: str) -> None:
+        if names & set(used):
+            out.append(f"{me}: {text}")
+            names.difference_update(used)
+
+    say(
+        "a chain, each copy wired to the next" + (", the last to the first" if box.cyclic else ""),
+        "links",
+        "cyclic",
+    )
+    levels = [f"{w} {n}" for w, n in (("level", box.level), ("position", box.position)) if n]
+    say(
+        ", ".join(["a tree, each copy wired to its children", *levels]),
+        "tree",
+        "tree_parent",
+        "level",
+        "position",
+    )
+    if box.pair_of is not None:
+        say(
+            f"one copy per pair of copies of !{int(box.pair_of)}, the later one {box.pair_index}",
+            "pair_of",
+            "pair_index",
+            "left_ports",
+            "right_ports",
+        )
+    if box.feed is not None:
+        say(f"each copy wired to a leaf of !{int(box.feed)}", "feed", "feed_port")
+    if box.align is not None:
+        say(f"copy k wired to copy k of !{int(box.align)}", "align")
+    say(f"copy index {box.index}", "index")
+    if box.copy_scalar is not None:
+        say(f"scalar {_text(box.copy_scalar.to_sympy(), False)} per copy", "copy_scalar")
+    return out + [f"{me}: {name} not drawn" for name in sorted(names)]
+
+
 def _extract(view: View, max_nodes: int) -> Layout:
     """Items, ports, wires and boxes of ``view``; wires inside a merged chain or a summarised
     term are dropped, a node's self-loop kept."""
@@ -605,12 +654,15 @@ def _extract(view: View, max_nodes: int) -> Layout:
         else:
             items[item].right = keys
     boxes = sorted(g.bang_boxes.items())
+    left_out = [line for _, box in boxes for line in _box_notes(box)]
     frames = []
     for i, (_, box) in enumerate(boxes):
         depth, up = 0, box
         while up.parent is not None and up.parent in g.bang_boxes:
             depth, up = depth + 1, g.bang_boxes[up.parent]
         frame = Frame(i, box.multiplicity.to_sympy(), depth)
+        if left_out:
+            frame.name = f"!{int(box.id)}: "
         if box.node_scope:
             frame.items = {owner[n] for n in box.node_scope if n in owner}
         else:
@@ -625,7 +677,8 @@ def _extract(view: View, max_nodes: int) -> Layout:
         it.boxes.sort(key=lambda f: (frames[f].depth, -len(frames[f].items)))
     for p in ports.values():
         p.boxes.sort(key=lambda f: -frames[f].depth)
-    return Layout(items, ports, wires, [], frames, g.scalar.to_sympy(), list(view.notes), summary)
+    notes = [*view.notes, *left_out]
+    return Layout(items, ports, wires, [], frames, g.scalar.to_sympy(), notes, summary)
 
 
 def _merge_chains(g: Diagram, owner: dict[NodeId, str], items: dict[str, Item]) -> None:
@@ -1627,7 +1680,7 @@ def grid(lay: Layout, unicode: bool = True) -> str:
         lambda it: 0,
         len,
         lambda w: _text(w.dim, unicode) if shown else "",
-        lambda f: f.title or _text(f.mult, unicode),
+        lambda f: f.title or f.name + _text(f.mult, unicode),
     )
     pl = plan(lay, metrics)
     cells = {k: _cell(it, unicode) for k, it in items.items()}
@@ -1941,7 +1994,7 @@ def _figure(
         lambda it: math.ceil(len(lines[it.key]) * line_h / py) if lines[it.key] else 0,
         lambda text: math.ceil(measure(text, fs_dim)[0] / sx) + 1,
         lambda w: f"${_tex(w.dim)}$" if shown else "",
-        lambda f: f.title or f"${_tex(f.mult)}$",
+        lambda f: f.title or f"{f.name}${_tex(f.mult)}$",
         1,
     )
     pl = plan(lay, metrics)

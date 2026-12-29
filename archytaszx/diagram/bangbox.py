@@ -46,8 +46,8 @@ dimension's exponent, which shares the same two real assumptions.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Container, Iterable, Mapping
+from dataclasses import dataclass, fields, replace
 from types import MappingProxyType
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
@@ -466,6 +466,14 @@ class BangBox:
             or self.pair_of is not None
             or bool(self.tree)
             or self.feed is not None
+        )
+
+    def beyond(self, plain: Container[str]) -> tuple[str, ...]:
+        """The names of the fields that differ from their default, those in ``plain`` left out."""
+        return tuple(
+            f.name
+            for f in fields(self)
+            if f.name not in plain and getattr(self, f.name) != f.default
         )
 
     @property

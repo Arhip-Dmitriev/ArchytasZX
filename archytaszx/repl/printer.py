@@ -640,13 +640,41 @@ class _TermBuilder:
         )
 
 
+_PLAIN_FIELDS = frozenset({"id", "multiplicity", "node_scope", "port_scope", "parent"})
+"""The fields of a bang box that a formula expresses."""
+
+_FIELD_WORDS = {
+    "links": "chain links",
+    "tree": "tree ports",
+    "pair_of": "a copy per pair of copies",
+    "index": "a copy index",
+    "copy_scalar": "a copy scalar",
+    "feed": "a tree that feeds it",
+    "align": "copies wired to the copies of another box",
+    "groups": "several blocks of boundary slots",
+    "sheets": "a plain and a conjugate sheet",
+}
+
+
+def _beyond_plain(box: BangBox) -> str | None:
+    """The first set field of ``box`` outside :data:`_PLAIN_FIELDS`, in words; None for a plain
+    box."""
+    names = box.beyond(_PLAIN_FIELDS)
+    known = [name for name in _FIELD_WORDS if name in names]
+    if known:
+        return _FIELD_WORDS[known[0]]
+    return f"the field {names[0]}" if names else None
+
+
 def dirac_term(diagram: Diagram) -> DiracTerm:
     """The structural index-sum form of ``diagram``, one bound index per spider."""
     checked = _require_diagram(diagram)
-    if any(box.is_extended for box in checked.bang_boxes.values()):
-        raise PrinterDomainError(
-            "diagram has no Dirac form: a chain, indexed or copy-scalar bang box"
-        )
+    for box in checked.bang_boxes.values():
+        what = _beyond_plain(box)
+        if what is not None:
+            raise PrinterDomainError(
+                f"diagram has no Dirac form: bang box {int(box.id)} has {what}"
+            )
     try:
         _require_valid(checked)
         return _TermBuilder(checked).build()
@@ -1083,8 +1111,26 @@ def to_dirac_source(diagram: Diagram) -> str | None:
         raise PrinterDomainError(f"cannot emit parser source: {exc}") from exc
 
 
+def _written_places(diagram: Diagram) -> list[int]:
+    """The place (from 0) of each boundary output among the outputs as the formula writes them."""
+    structure = _Structure(diagram)
+    chains = {n: tuple(ScaleId(int(b)) for b in c) for n, c in structure.chains.items()}
+    order: list[PortRef] = []
+
+    def walk(items: Sequence[BoundaryItem]) -> None:
+        for item in items:
+            if isinstance(item, Bundle):
+                walk(item.items)
+            else:
+                order.append(item)
+
+    walk(group_boundary(diagram.boundary_outputs, chains))
+    return [order.index(ref) for ref in diagram.boundary_outputs]
+
+
 def _traced(text: str, env: Sequence[int]) -> str:
-    """``text`` inside the partial trace over the environment outputs ``env`` (from 1)."""
+    """``text`` inside the partial trace over the environment outputs ``env`` (from 1), counted
+    as ``text`` writes them."""
     where = ", ".join(str(i + 1) for i in env)
     noun = "output" if len(env) == 1 else "outputs"
     return f"Tr_env[ {text} ], env = {noun} {where}"
@@ -1105,6 +1151,8 @@ def dirac(diagram: Diagram, *, unicode: bool = False, bound: bool = True) -> Dir
         except MixedError as exc:
             raise PrinterDomainError(str(exc)) from exc
         inner = dirac(pure, unicode=unicode, bound=bound)
+        places = _written_places(pure)
+        env = tuple(sorted(places[i] for i in env))
         instance = inner.instance_text
         if instance is not None:
             instance = _traced(instance, env)
