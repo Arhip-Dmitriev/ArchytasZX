@@ -551,3 +551,14 @@ def test_a_clause_on_a_symbol_without_a_binder_is_refused() -> None:
     side = parse_dsl("dim d\ncount n\na = Z(1 -> 1, d)\nrepeat n: a\n")
     with pytest.raises(RestrictUnsupported, match="no binder of m"):
         corollary(export_ranges(side, side), parse_restriction("m >= 2").clauses)
+
+
+def test_the_value_that_holds_is_tried_first() -> None:
+    from archytaszx.semantics.lean_range_match import _reached, _value
+
+    plain, likely = _value("f1", 3), _value("f1", 3, [1])
+    assert likely.startswith(f"by first | ({_reached(1, 3)}) | (simp only [f1")
+    assert sorted(plain.removeprefix("by first | ").split(" | ")) == sorted(
+        likely.removeprefix("by first | ").split(" | ")
+    )
+    assert _value("f1", 1, [0]) == _value("f1")

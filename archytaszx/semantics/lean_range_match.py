@@ -104,13 +104,17 @@ def _reached(i: int, ways: int) -> str:
     return f"refine {term} <;> [{'gd; ' * guards}({LAB})]" if guards else LAB
 
 
-def _value(name: str, ways: int = 1) -> str:
-    """The proof that a function on labels has a value, one of ``ways`` in its table there."""
+def _value(name: str, ways: int = 1, likely: Sequence[int] = ()) -> str:
+    """The proof that a function on labels has a value, one of ``ways`` in its table there, those
+    at ``likely`` tried first."""
     if ways < 2:
         return f"by {LAB}"
     cases = f"split_ifs <;> ({LAB} | (exfalso; gom))"
-    each = " | ".join(f"({_reached(i, ways)})" for i in range(ways))
-    return f"by first | (simp only [{name}, {PLAIN}]; {cases}) | {each} | rfl | glab"
+    each = [f"({_reached(i, ways)})" for i in range(ways)]
+    first = "".join(f"{each[i]} | " for i in likely)
+    rest = " | ".join(x for i, x in enumerate(each) if i not in likely)
+    tail = f" | {rest}" if rest else ""
+    return f"by first | {first}(simp only [{name}, {PLAIN}]; {cases}){tail} | rfl | glab"
 
 
 def _own(rng: Range) -> Cond:
@@ -233,6 +237,18 @@ class _Side:
             for w in self.ports[self.a.refs.index(ref)]
         ]
 
+    def taken(self, i: int, terms: Sequence[Term], *given: Cond, node: bool = False) -> list[int]:
+        """The ways of the port (or node) family ``i`` that its copy ``terms`` can take where
+        ``given`` holds."""
+        f = self.a.family
+        rng = f.range_of(f.homes[i]) if node else f.ports[self.a.refs[i]]
+        ways = self.nodes[i] if node else self.ports[i]
+        if len(ways) < 2:
+            return []
+        own = rng.bind(terms)
+        held = both(self.assumed, *given)
+        return [k for k, w in enumerate(ways) if satisfiable(held, subst_cond(w.cond, own))]
+
     def links(self, w: Wires[PortRef]) -> list[_Image]:
         """The images of a link, one per case."""
         out = []
@@ -293,25 +309,32 @@ def match_lemma(
         slots = f" {args}"
     name = out.fresh("m")
 
-    def value(h: str, x: str, y: str, e: str, ways: Sequence[_Way]) -> str:
-        return f"have {e} : {h} {args} {x} = {y} := {_value(h, len(ways))}\n"
+    def value(
+        h: str, x: str, y: str, e: str, ways: Sequence[_Way], likely: Sequence[int] = ()
+    ) -> str:
+        return f"have {e} : {h} {args} {x} = {y} := {_value(h, len(ways), likely)}\n"
 
     def port(side: _Side, other: _Side, h: str, k: str, forward: bool) -> Callable[[int], str]:
         def one(i: int) -> str:
             x, ways = side.a.ports[i], side.ports[i]
+            rng = side.a.family.ports[side.a.refs[i]]
             bodies = []
-            for w in ways:
+            for n, w in enumerate(ways):
+                here_is = _own(rng), w.cond
                 terms = side.a.terms(x, w.terms)
                 here = _pick(w.to, len(side.c.ports), _proof(terms))
-                body = value(h, x.label, side.label(w, x), "e1", ways)
+                body = value(h, x.label, side.label(w, x), "e1", ways, [n])
                 rest = ""
                 if forward:
                     node, far = int(side.a.refs[i].node_id), int(side.c.refs[w.to].node_id)
                     own = _label(node, x.binders[: len(side.a.nodes[node].names)])
                     top = _label(far, terms[: len(side.c.nodes[far].names)])
-                    body += value(fn, own, top, "e2", side.nodes[node])
+                    size = len(side.a.nodes[node].names)
+                    likely = side.taken(node, rng.vars[:size], *here_is, node=True)
+                    body += value(fn, own, top, "e2", side.nodes[node], likely)
                     rest = f", by {LAB}, e2.symm, rfl"
-                again = _value(k, len(other.ports[w.to]))
+                likely = other.taken(w.to, w.terms, *here_is)
+                again = _value(k, len(other.ports[w.to]), likely)
                 bodies.append(f"{body}rw [e1]\nexact ⟨{here}, ({again}){rest}⟩")
             return _split([side.text(w.cond, x) for w in ways], bodies)
 
@@ -320,12 +343,14 @@ def match_lemma(
     def node(side: _Side, other: _Side, h: str, k: str, forward: bool) -> Callable[[int], str]:
         def one(i: int) -> str:
             x, ways = side.a.nodes[i], side.nodes[i]
+            rng = side.a.family.range_of(side.a.family.homes[i])
             bodies = []
-            for w in ways:
+            for n, w in enumerate(ways):
                 here = _pick(w.to, len(side.c.nodes), _proof(side.a.terms(x, w.terms)))
                 last = f", by first | rfl | ({SAME})" if forward else ""
-                body = value(h, x.label, side.label(w, x), "e1", ways)
-                again = _value(k, len(other.nodes[w.to]))
+                body = value(h, x.label, side.label(w, x), "e1", ways, [n])
+                likely = other.taken(w.to, w.terms, _own(rng), w.cond, node=True)
+                again = _value(k, len(other.nodes[w.to]), likely)
                 bodies.append(f"{body}rw [e1]\nexact ⟨{here}, ({again}){last}⟩")
             return _split([side.text(w.cond, x) for w in ways], bodies)
 
@@ -340,9 +365,15 @@ def match_lemma(
             bodies = []
             for way in side.joins[i]:
                 here = f"⟨{', '.join([*side.a.terms(x, way.at), PAIR, 'by gd'])}⟩"
+                one_is, two_is = (
+                    side.taken(k, t, _own(w.range), way.cond)
+                    for k, (_, t) in zip(refs, w.ends, strict=True)
+                )
                 bodies.append(
-                    value(h, ends[0], side.label(way.ends[0], x), "e1", side.ports[refs[0]])
-                    + value(h, ends[1], side.label(way.ends[1], x), "e2", side.ports[refs[1]])
+                    value(h, ends[0], side.label(way.ends[0], x), "e1", side.ports[refs[0]], one_is)
+                    + value(
+                        h, ends[1], side.label(way.ends[1], x), "e2", side.ports[refs[1]], two_is
+                    )
                     + f"refine GFam.joined_of {to} (by {LAB}) (by {LAB}) ?_\nrw [e1, e2]\n"
                     + f"exact Or.{'inr' if way.first else 'inl'} "
                     + _pick(way.link, len(side.c.joins), here)
