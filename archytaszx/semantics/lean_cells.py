@@ -116,6 +116,11 @@ class _Fam:
     back: bool = False
     """Whether the cut's chains run from the last copy to the first."""
 
+    def entered(self) -> bool:
+        """Whether a wire off the links joins a boxed node to one outside its boxes."""
+        sets = [set(xs) for xs in self.boxes]
+        return any((p[0] in xs) != (q[0] in xs) for p, q in self.wires for xs in sets)
+
     def part(self, inside: bool) -> _PNet:
         """Lean's ``cell`` or ``rest`` as a network, its slots first."""
         first, second = self.ends(inside)
@@ -306,7 +311,8 @@ def claim(
     binders and environment, ``ends`` the scalars, ``proof`` the proof with these nodes."""
     name, bind, env = head
     written = [expansion("A", a, times), expansion("B", b, times)]
-    added = [(s if s.whole is None else s.whole).held for s in (a, b)]
+    sides = [s if s.whole is None else s.whole for s in (a, b)]
+    added = [[] if s.entered() else s.held for s in sides]
     held = f"{name}_held" if any(added) else name
     lines = [
         "/-- The two sides equal at every index. -/",
