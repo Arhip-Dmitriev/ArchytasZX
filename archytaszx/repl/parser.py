@@ -47,7 +47,7 @@ import functools
 import itertools
 import math
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, ParamSpec, TypeAlias, TypeVar
 
@@ -392,7 +392,12 @@ def _finish(diagram: Diagram) -> Diagram:
 def _dimension_count(message: str) -> str:
     """The range of a box with a dimension as its count, for a message that refuses it."""
     match = re.fullmatch(r"symbol '(\w+)' .*\['dimension', 'multiplicity'\]", message)
-    return f"; the range 'repeat j<{match[1]}' reads a dimension as a count" if match else ""
+    return _dimension_range(match[1]) if match else ""
+
+
+def _dimension_range(name: str) -> str:
+    """The range that repeats a box once per value of the dimension ``name``."""
+    return f"; the range 'repeat j<{name}' reads a dimension as a count"
 
 
 def _phase_dims(node: Node) -> tuple[Dim, ...]:
@@ -1035,12 +1040,17 @@ class _TwoRoles(sp.Symbol):  # type: ignore[misc]  # sympy is untyped
     """A name of a dimension and of a count or exponent; refused where it is read."""
 
 
+class _BoxRoles(_TwoRoles):
+    """A dimension that is also the whole count of a box."""
+
+
 def _one_role(name: str, symbol: sp.Symbol) -> sp.Symbol:
     """``symbol``, or a :exc:`ParseDomainError` when it is a :class:`_TwoRoles`."""
     if isinstance(symbol, _TwoRoles):
         raise ParseDomainError(
             f"symbol {name!r} is used as more than one role in this diagram: "
             "a dimension and a count or exponent"
+            + (_dimension_range(name) if isinstance(symbol, _BoxRoles) else "")
         )
     if (found := _READ.get()) is not None:
         found.add(symbol)
@@ -1052,9 +1062,11 @@ def _role_table(
     mults: Iterable[Mult],
     phases: Iterable[Phase] = (),
     seeds: Mapping[str, sp.Symbol] | None = None,
+    boxes: Container[str] = (),
 ) -> dict[str, sp.Symbol]:
     """Symbol per name, first role wins: ``seeds``, dimension, multiplicity, exponent,
-    phase; a dimension that is also a multiplicity or exponent is a :class:`_TwoRoles`."""
+    phase; a dimension that is also a multiplicity or exponent is a :class:`_TwoRoles`,
+    a :class:`_BoxRoles` when it is in ``boxes``."""
     dim_symbols = [s for dim in dims for s in dim.to_sympy().free_symbols]
     groups = [
         [s for s in dim_symbols if s.is_positive],
@@ -1068,7 +1080,7 @@ def _role_table(
             table.setdefault(str(symbol.name), symbol)
     for name in {str(s.name) for s in (*groups[1], *groups[2])}:
         if table[name].is_positive:
-            table[name] = _TwoRoles(name)
+            table[name] = _BoxRoles(name) if name in boxes else _TwoRoles(name)
     return table
 
 
@@ -2546,22 +2558,26 @@ class _Dsl:
         counted = {n for m in mults for n in m.free_symbols}
         powers = [s for d in dims for s in d.to_sympy().free_symbols if not s.is_positive]
         counted |= {str(s.name) for s in powers}
+        whole = {
+            str(m) for box in self.boxes.values() if (m := box.multiplicity.to_sympy()).is_Symbol
+        }
         if clash := sorted(self.declared_dims & counted):
             raise ParseDomainError(
                 f"symbol {clash[0]!r} is used as more than one role in this diagram: declared a "
                 f"dimension and used as a count or exponent; declare it with 'count {clash[0]}'"
+                + (_dimension_range(clash[0]) if clash[0] in whole else "")
             )
         exprs = [*(d.to_sympy() for d in dims), *(m.to_sympy() for m in mults)]
         held = {str(s.name) for expr in exprs for s in expr.free_symbols}
         if self.default_dim.isidentifier() and self.default_dim not in held:
             dims.append(Dim.symbol(self.default_dim))
-        _set_phases(diagram, drafts, _role_table(dims, mults), list(self.nodes))
+        _set_phases(diagram, drafts, _role_table(dims, mults, boxes=whole), list(self.nodes))
         if self.scalar is not None:
-            table = _role_table(dims, mults, _phases(diagram))
+            table = _role_table(dims, mults, _phases(diagram), boxes=whole)
             diagram.set_scalar(_diagram_scalar(diagram, self.scalar, table))
         for box_id, box in zip(box_ids.values(), self.boxes.values(), strict=True):
             if box.copy_scalar is not None:
-                table = _role_table(dims, mults, _phases(diagram))
+                table = _role_table(dims, mults, _phases(diagram), boxes=whole)
                 diagram.set_bang_box_extension(
                     box_id, copy_scalar=_diagram_scalar(diagram, box.copy_scalar, table)
                 )

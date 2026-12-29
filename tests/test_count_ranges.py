@@ -107,6 +107,17 @@ def test_dimension_as_a_count_names_the_range() -> None:
     assert len(parse_dsl(_text("j<d")).substitute({"d": 3}).nodes) == 3
 
 
+def test_a_declared_dimension_as_a_count_names_the_range() -> None:
+    declared = _text("d").replace("count n, m", "dim d")
+    assert "'count d'; the range 'repeat j<d' reads a dimension as a count" in _refusal(declared)
+
+
+@pytest.mark.parametrize("head", ["count n, m", "dim d"])
+def test_a_dimension_in_an_exponent_names_no_range(head: str) -> None:
+    refusal = _refusal(_text("2^d").replace("count n, m", head))
+    assert "more than one role" in refusal and "repeat j<d" not in refusal
+
+
 def test_product_beside_links_names_the_range() -> None:
     text = f"count n, m\n{_NODE}\nw = Z(1 -> 1)\nrepeat n*m as V: v\nrepeat j<n: w\n{_ENDS}"
     assert "'repeat n*m': no bound of one index; the range 'repeat i<m, j<n'" in _refusal(text)
