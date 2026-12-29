@@ -32,11 +32,10 @@ from archytaszx.semantics.lean_cells import (
     Open,
     _Fam,
     _reads,
-    expansion,
+    claim,
     family,
     orders,
     sides_note,
-    uncut,
 )
 from archytaszx.semantics.lean_chainfam import LPort, _lnat
 from archytaszx.semantics.lean_meet import (
@@ -341,13 +340,12 @@ def _written(
             *["    (by unfold Diagram.portsOK; decide +kernel)"] * 6,
             f"    (cell{hyp}) (split{hyp}) (join{hyp}) {times}",
         ]
+    ends = (
+        f"({join.left} * ({cell.left}) ^ {times})",
+        f"({join.right} * ({cell.right}) ^ {times})",
+    )
     lines += [
-        "/-- The two sides equal at every index. -/",
-        f"theorem {name}{bind} ({nv} : ℕ) :",
-        f"    DEqual {env} ({join.left} * ({cell.left}) ^ {times}) {expansion('A', a, times)}",
-        f"      ({join.right} * ({cell.right}) ^ {times}) {expansion('B', b, times)} :=",
-        *uncut(a, b, times, proof),
-        "",
+        *claim((name, f"{bind} ({nv} : ℕ)", env), ends, a, b, times, proof),
         "end ArchytasZX.Export",
         "",
     ]

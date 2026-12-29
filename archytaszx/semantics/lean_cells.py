@@ -105,7 +105,8 @@ class _Fam:
     ins: list[LPort]
     boxes: list[list[int]]
     links: list[tuple[LPort, LPort, LPort, LPort]]
-    held: bool
+    held: list[int]
+    """The nodes added at chain ends."""
     a: sp.Expr
     r: sp.Expr
     cut: int = 0
@@ -225,7 +226,7 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
         ins,
         [sorted(int(x) for x in box.node_scope) for box in boxes],
         [(a, b, ends[a], ends[b]) for a, b in links],
-        len(nodes) > size,
+        [x for x, *_ in nodes[size:]],
         simplify(scalar.subs(index, 0) / ratio**r),
         simplify(ratio * per),
         cut,
@@ -291,6 +292,47 @@ def expansion(tag: str, s: _Fam, times: str) -> str:
     if s.whole.links:
         return f"((D{tag}.linked L{tag}).famExpand {times})"
     return f"(D{tag}.expandK fun _ => {times})"
+
+
+def claim(
+    head: tuple[str, str, str],
+    ends: tuple[str, str],
+    a: _Fam,
+    b: _Fam,
+    times: str,
+    proof: Sequence[str],
+) -> list[str]:
+    """The theorem over the two sides, the nodes added at chain ends taken away: ``head`` its name,
+    binders and environment, ``ends`` the scalars, ``proof`` the proof with these nodes."""
+    name, bind, env = head
+    written = [expansion("A", a, times), expansion("B", b, times)]
+    added = [(s if s.whole is None else s.whole).held for s in (a, b)]
+    held = f"{name}_held" if any(added) else name
+    lines = [
+        "/-- The two sides equal at every index. -/",
+        f"theorem {held}{bind} :",
+        f"    DEqual {env} {ends[0]} {written[0]}",
+        f"      {ends[1]} {written[1]} :=",
+        *uncut(a, b, times, proof),
+        "",
+    ]
+    if not any(added):
+        return lines
+    thin = [f"({x}.thinAll {_lnat(xs)})" if xs else x for x, xs in zip(written, added, strict=True)]
+    given = " ".join([held, *(m[1] for m in _BINDER.finditer(bind))])
+    steps = [side for side, xs in zip(("left", "right"), added, strict=True) if xs]
+    for side in steps:
+        checks = " ".join(["(by decide +kernel)"] * 3)
+        given = f"FamDiagram.thin_{side} {checks} (fun _ => rfl)\n    ({given})"
+    return [
+        *lines,
+        "/-- The two sides equal at every index, the added nodes taken away. -/",
+        f"theorem {name}{bind} :",
+        f"    DEqual {env} {ends[0]} {thin[0]}",
+        f"      {ends[1]} {thin[1]} :=",
+        f"  {given}",
+        "",
+    ]
 
 
 def _bool(s: _Fam) -> str:
@@ -371,7 +413,8 @@ def sides_note(a: _Fam, b: _Fam) -> list[str]:
             "any; `FA` and `FB` have the wires into a box on",
             "chains of spiders (`Diagram.cut`)"
             + (
-                " and a phaseless Z(1 -> 1) node on each chain end that is open."
+                " and a phaseless Z(1 -> 1) node on each chain end that is open, "
+                "taken away again in `main` (`thinAll`)."
                 if a.held or b.held
                 else "."
             ),
@@ -380,7 +423,8 @@ def sides_note(a: _Fam, b: _Fam) -> list[str]:
         return ["`FA` and `FB` are the two sides with their boxes, as written."]
     return [
         "`FA` and `FB` are the two sides with their boxes, as written but for",
-        "a phaseless Z(1 -> 1) node on each chain end that is open or meets a chain end.",
+        "a phaseless Z(1 -> 1) node on each chain end that is open or meets a chain end; `main`",
+        "takes these nodes away again (`thinAll`).",
     ]
 
 
@@ -467,13 +511,12 @@ def _plain(a: _Fam, b: _Fam, dim: Dim, nv: str, times: str, name: str) -> str:
             *ports,
             f"    (cell{hyp}) (rest{hyp}) {times}",
         ]
+    ends = (
+        f"({rest.left} * ({cell.left}) ^ {times})",
+        f"({rest.right} * ({cell.right}) ^ {times})",
+    )
     lines += [
-        "/-- The two sides equal at every index. -/",
-        f"theorem {name}{bind} ({nv} : ℕ) :",
-        f"    DEqual {whole} ({rest.left} * ({cell.left}) ^ {times}) {expansion('A', a, times)}",
-        f"      ({rest.right} * ({cell.right}) ^ {times}) {expansion('B', b, times)} :=",
-        *uncut(a, b, times, proof),
-        "",
+        *claim((name, f"{bind} ({nv} : ℕ)", whole), ends, a, b, times, proof),
         "end ArchytasZX.Export",
         "",
     ]
@@ -509,4 +552,4 @@ def export_cells(left: Diagram, right: Diagram, index: sp.Symbol, name: str) -> 
             raise PathSumUnsupported(f"{exc}; {other}") from other
 
 
-__all__ = ["Open", "expansion", "export_cells", "family", "orders", "sides_note", "uncut"]
+__all__ = ["Open", "claim", "expansion", "export_cells", "family", "orders", "sides_note", "uncut"]
