@@ -207,7 +207,7 @@ from archytaszx.semantics.lean_net import (
 from archytaszx.semantics.lean_range_bridge import with_ranges
 from archytaszx.semantics.lean_range_text import RangeUnread
 from archytaszx.semantics.lean_restrict import header
-from archytaszx.semantics.lean_text import UNREAD, TextUnread, stated, with_text
+from archytaszx.semantics.lean_text import GENERAL_TEXT, UNREAD, TextUnread, stated, with_text
 from archytaszx.semantics.prove import (
     InductionProof,
     ProofCertificate,
@@ -2389,11 +2389,13 @@ def _texted(
         sides = session.certified
         if sides is None or sides.proof is not session.certificate:
             raise TextUnread("the certificate is not of a compared pair")
-        if sides.left.family is None and sides.right.family is None:
+        if sides.left.family is not None and sides.right.family is not None:
+            said, texted = with_ranges(source, sides.left, sides.right)
+        elif sides.general:
+            raise TextUnread(GENERAL_TEXT)
+        else:
             texted = with_text(source, sides.left, sides.right, point)
             said = stated(texted) or "the export has a main_text"
-        else:
-            said, texted = with_ranges(source, sides.left, sides.right)
     except (TextUnread, RangeUnread) as exc:
         blocks.append(Text(f"lean: {UNREAD}: {_one_line(exc)}"))
         return source
