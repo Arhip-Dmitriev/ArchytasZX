@@ -215,3 +215,41 @@ def test_a_pair_port_outside_the_paired_box_is_refused(left: str, right: str) ->
     else:
         with pytest.raises(ParseDomainError, match="is not in the box"):
             parse_dsl(text)
+
+
+CLAUSES = [
+    (
+        "w = Z(1 -> 1, d) phase{4: 1/3}",
+        "w = Z(1 -> 1, d) phase{4: 1/1}",
+        " for d = 2",
+        "",
+    ),
+    (
+        (
+            "dim d; count n; s = X(1 -> 1, d); g = Z(1 -> 1, m); repeat n as B index j: s; "
+            "pairs P of B index m: g; inputs s.in0, g.in0; outputs s.out0, g.out0"
+        ),
+        (
+            "dim d; count n; s = X(1 -> 1, d); g = Z(1 -> 1, m); repeat n as B index j: s; "
+            "pairs P of B index m: g; inputs s.in0, g.in0; outputs s.out0, g.out0; copy "
+            "scalar B: 1/(j+2)"
+        ),
+        " for n = 2",
+        "",
+    ),
+    (
+        "count n >= 40; v = Z(1 -> 1); repeat x in 2^n as V: v; inputs v.in0[x]; outputs v.out0[x]",
+        "count n >= 40; v = Z(1 -> 1); repeat x in 2^n as V: v; inputs v.in0[x]; outputs v.out0[x]",
+        " for n = 2",
+        "",
+    ),
+]
+"""A clause that a phase, a pair box or a general box does not take: left, right, clause, answer."""
+
+
+@pytest.mark.parametrize(("left", "right", "clause", "head"), CLAUSES)
+def test_a_clause_that_cannot_be_put_in_is_refused(
+    left: str, right: str, clause: str, head: str, tmp_path: Path
+) -> None:
+    said_ = answered(left, right, clause, tmp_path)[0]
+    assert said_.startswith("error: clause "), said_

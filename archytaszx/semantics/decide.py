@@ -1657,8 +1657,9 @@ def decide_general(
                 prove_equal=prove_equal,
                 family_first=family_first,
             )
-    except BangBoxError:
-        refused = count_not_allowed(left, right, restrict)
+    except (BangBoxError, DecideGrammarError) as exc:
+        counts = isinstance(exc, BangBoxError) or isinstance(exc.__cause__, BangBoxError)
+        refused = count_not_allowed(left, right, restrict) if counts else None
         if refused is None:
             raise
         return refused

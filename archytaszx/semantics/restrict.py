@@ -52,8 +52,11 @@ from typing import cast
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.branch import simplify
-from archytaszx.algebra.scalar import Scalar, ScalarGrammarError, poly_coeffs
+from archytaszx.algebra.dimension import DimensionError
+from archytaszx.algebra.phase import PhaseError
+from archytaszx.algebra.scalar import Scalar, ScalarError, ScalarGrammarError, poly_coeffs
 from archytaszx.diagram.bangbox import (
+    BangBoxError,
     BangBoxGrammarError,
     Mult,
     expand_concrete_boxes,
@@ -1313,10 +1316,14 @@ def _fresh_symbol(clause: Clause) -> sp.Symbol:
 
 
 def subst_one(diagram: Diagram, restriction: Restriction) -> Diagram:
-    """``diagram`` with every clause of ``restriction`` substituted in order."""
+    """``diagram`` with every clause of ``restriction`` substituted in order;
+    DecideGrammarError where a phase, scalar or dimension does not take one."""
     out = diagram
     for clause in restriction.clauses:
-        out = apply_clause(out, clause)
+        try:
+            out = apply_clause(out, clause)
+        except (BangBoxError, DimensionError, PhaseError, ScalarError) as exc:
+            raise DecideGrammarError(f"clause {clause.text()!r} cannot be put in: {exc}") from exc
     return out
 
 
