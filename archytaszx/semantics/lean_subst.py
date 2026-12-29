@@ -53,6 +53,8 @@ RESIDUES_MAX = 1 << 24
 SQ_TABLE = 1 << 16
 # Table work of a plan above which one with X steps for every phase-free X node is compared.
 TABLE_WORK_MIN = 1 << 18
+# Leaf entries above which a plan is not written to compare its length.
+TEXT_ENTRIES = 1 << 20
 # Residue elimination entry sums above which a plan with shift steps on every shift X node is tried.
 XA_WORK_MIN = 2_000_000
 RUN_STEPS = 64
@@ -805,11 +807,35 @@ def _table_work(refuter: Any, plan: Plan) -> int:
     return total
 
 
+def _text_length(refuter: Any, net: LNet, sigma: Mapping[int, int], plan: Plan) -> float:
+    """The length of ``plan``'s declarations, a packed elimination at the length of its chunks;
+    infinite when its leaves hold more than `TEXT_ENTRIES` entries or it has none."""
+    from archytaszx.semantics.lean_refute import _own_packs, _plain_length
+
+    if sum(len(tab) for _scope, tab in plan.final[0]) > TEXT_ENTRIES:
+        return math.inf
+    before = dict(refuter.__dict__)
+    for key in ("_res_dim", "_res_ms", "_res_idx"):
+        refuter.__dict__.pop(key, None)
+    refuter.sigma = sigma
+    try:
+        with _own_packs():
+            return _plain_length("\n".join(sym_decls(refuter, "N0", net, plan, "E", "N0U")[0]))
+    except NetUnsupported:
+        return math.inf
+    finally:
+        refuter.__dict__.clear()
+        refuter.__dict__.update(before)
+
+
 def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
     """:func:`_capped_plan` with X steps from dimension squared `SQ_TABLE`; when it does not
     build or its :func:`_table_work` exceeds `TABLE_WORK_MIN`, the one with X steps for every
-    phase-free X node instead if its work is smaller. The second is given up once the leaves
-    of its attempt with symbolic tables hold more than `RESIDUES_MAX` entries."""
+    phase-free X node instead if its work and its :func:`_text_length` are smaller; with
+    ``refuter.value_only`` the first that builds. The second is given up once the leaves of its
+    attempt with symbolic tables hold more than `RESIDUES_MAX` entries; when it is taken,
+    ``refuter._other_entries`` and ``refuter._other_text`` are the first one's residue entries
+    and length."""
     before = dict(refuter.__dict__)
     plan: Plan | None = None
     failure: NetUnsupported | None = None
@@ -817,9 +843,14 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         plan = _capped_plan(refuter, net, sigma)
     except NetUnsupported as exc:
         failure = exc
+    if plan is not None and refuter.__dict__.get("value_only"):
+        return plan
     work = math.inf if plan is None else _table_work(refuter, plan)
+    size = math.inf
     dims = {refuter.dimv(n.dim) for n in net.nodes if _head(n.kind) == "X"}
     if work > TABLE_WORK_MIN and any(dn * dn <= SQ_TABLE for dn in dims):
+        if plan is not None:
+            size = _text_length(refuter, net, sigma, plan)
         after = dict(refuter.__dict__)
         refuter.__dict__.clear()
         refuter.__dict__.update(before)
@@ -827,9 +858,18 @@ def sym_plan(refuter: Any, net: LNet, sigma: Mapping[int, int]) -> Plan:
         refuter.__dict__["_entry_cap"] = RESIDUES_MAX
         with contextlib.suppress(NetUnsupported, EntryCap):
             low = _capped_plan(refuter, net, sigma)
-            if _table_work(refuter, low) < work:
+            if refuter.__dict__.get("value_only") or (
+                _table_work(refuter, low) < work and _text_length(refuter, net, sigma, low) < size
+            ):
                 refuter.__dict__.pop("_sq_cap", None)
                 refuter.__dict__.pop("_entry_cap", None)
+                if plan is not None:
+                    most = max(
+                        refuter.__dict__.get("_other_entries", 0), after.get("_res_entries", 0)
+                    )
+                    refuter.__dict__["_other_entries"] = most
+                    most = max(refuter.__dict__.get("_other_text", 0), size)
+                    refuter.__dict__["_other_text"] = most
                 return low
         refuter.__dict__.clear()
         refuter.__dict__.update(after)

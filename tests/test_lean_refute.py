@@ -54,6 +54,7 @@ from archytaszx.semantics.lean_subst import (
     residues,
     vars_,
 )
+from archytaszx.semantics.refute_check import checked_residue
 
 CASES: dict[str, tuple[str, str]] = {
     "colour": ("a = Z(0 -> 1, d)", "a = X(0 -> 1, d)"),
@@ -1088,6 +1089,54 @@ def test_the_plan_with_less_table_work_is_taken(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(lean_subst, "_table_work", recorded)
     assert decide_equal(left, right).refutation is not None
     assert work[1] < lean_subst.TABLE_WORK_MIN < work[0]
+
+
+def _steps_pair() -> tuple[Diagram, Diagram]:
+    """Two networks whose first substitution plan has work above `TABLE_WORK_MIN`."""
+    text = "a = X(0 -> 1, literal 101)\nb = X(2 -> 1, literal 101)\nc = Z(0 -> 1, literal 101)"
+    wires = "\nwire a.out0 -- b.in0, c.out0 -- b.in1\noutputs b.out0"
+    return parse_diagram(text + wires), parse_diagram(text + " phase{k: k/101}" + wires)
+
+
+def test_a_longer_plan_with_less_table_work_is_not_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    pair = _steps_pair()
+    short = decide_equal(*pair).refutation
+    monkeypatch.setattr(lean_subst, "TABLE_WORK_MIN", 1 << 60)
+    first = decide_equal(*pair).refutation
+    monkeypatch.undo()
+    assert short is not None and first is not None and len(short) < len(first)
+    sizes = itertools.count()
+    monkeypatch.setattr(lean_subst, "_text_length", lambda *_: next(sizes))
+    assert decide_equal(*pair).refutation == first
+
+
+def test_a_recheck_writes_no_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    pair = _steps_pair()
+    refuter = _Refuter(*pair, {}, None)
+    source = refuter.run("main")
+    monkeypatch.setattr(lean_subst, "_text_length", lambda *_: pytest.fail("a plan is written"))
+    assert checked_residue(source, *pair, {}, None, refuter) == source
+
+
+def test_a_second_plan_is_compared_with_the_routes_of_the_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runs: list[tuple[bool, int]] = []
+    real = _Refuter.run
+
+    def recorded(self: _Refuter, name: str) -> str:
+        src = real(self, name)
+        runs.append((self.summed_at is not None, len(src)))
+        return src
+
+    monkeypatch.setattr(_Refuter, "run", recorded)
+    monkeypatch.setattr(lean_refute, "SUMMED_ENTRIES", 100)
+    refuter = _Refuter(*_steps_pair(), {}, None)
+    real(refuter, "main")
+    first = refuter.__dict__["_other_entries"]
+    assert refuter.__dict__.get("_res_entries", 0) <= 100 < first
+    assert decide_equal(*_steps_pair()).refutation is not None
+    assert {summed for summed, _ in runs} == {False, True}
 
 
 def _split_leaves(monkeypatch: pytest.MonkeyPatch) -> str:

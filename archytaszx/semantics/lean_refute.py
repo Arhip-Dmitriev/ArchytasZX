@@ -261,7 +261,7 @@ def export_refutation(
     :func:`~archytaszx.semantics.lean_sumrefute.export_sum_refutation` first. The candidate
     points whose :func:`_lean_cost` is at most :data:`RESIDUE_BUDGET` take the first
     refuter in turn, :func:`_rooted` before it above :data:`ROOT_DEGREE`, a source above
-    :func:`_gated_min` characters replaced by a shorter one of
+    :func:`_gated_min` characters, or whose first substitution plan is, replaced by a shorter one of
     :func:`~archytaszx.semantics.lean_gated.export_gated_refutation` without its search, one of
     more than :data:`SUM_MIN` table entries and :data:`OTHER_TEXT` characters by
     :func:`~archytaszx.semantics.lean_sumrefute.export_sum_refutation`; then a concrete pair takes
@@ -309,12 +309,14 @@ def export_refutation(
     costs = [_lean_cost(left, right, c, describe) for c in seen]
     wide: list[tuple[dict[str, object], _Refuter]] = []
     entries = 0
+    other_text = 0
 
     def summed(src: str, refuter: _Refuter, at: dict[str, object]) -> tuple[str, _Refuter]:
         """``src`` and ``refuter``, or those of :func:`sum_plan` at the same boundary values when
         the tables take over :data:`SUMMED_ENTRIES` entries and it is :data:`SUMMED_RATIO` times
-        shorter."""
-        if refuter.__dict__.get("_res_entries", 0) <= SUMMED_ENTRIES:
+        shorter, or shorter at all than a second plan of :func:`sym_plan`."""
+        second = refuter.__dict__.get("_other_entries", 0)
+        if max(refuter.__dict__.get("_res_entries", 0), second) <= SUMMED_ENTRIES:
             return src, refuter
         other = _Refuter(left, right, at, describe)
         other.summed_at = refuter.sigma
@@ -322,11 +324,12 @@ def export_refutation(
             out = other.run(name)
         except (ScalarUnsupported, NetUnsupported, MemoryError):
             return src, refuter
-        shorter = _plain_length(out) * SUMMED_RATIO <= _plain_length(src)
+        ratio = 1 if second else SUMMED_RATIO
+        shorter = _plain_length(out) * ratio <= _plain_length(src)
         return (out, other) if shorter else (src, refuter)
 
     def residue(i: int) -> str | None:
-        nonlocal first, failed, entries
+        nonlocal first, failed, entries, other_text
         candidate = seen[i]
         refuter: _Refuter | None = None
         try:
@@ -345,6 +348,7 @@ def export_refutation(
                 src = refuter.run(name)
             src, refuter = summed(src, refuter, candidate)
             entries = getattr(refuter, "entries", 0)
+            other_text = refuter.__dict__.get("_other_text", 0)
             return refutation_imports(
                 checked_residue(src, left, right, candidate, describe, refuter)
             )
@@ -383,7 +387,8 @@ def export_refutation(
             size = _plain_length(src)
             if entries > SUM_MIN and size > OTHER_TEXT and (sums := through_sums()) is not None:
                 return sums
-            short = through_gates(False) if size > _gated_min(right) else None
+            tried = max(size, other_text) > _gated_min(right)
+            short = through_gates(False) if tried else None
             return short if short is not None and len(short) < size else src
 
     def without_sums() -> str:

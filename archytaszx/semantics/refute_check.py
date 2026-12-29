@@ -71,7 +71,7 @@ def _net_residue(
     from archytaszx.semantics.lean_refute import SYM_FIRST
     from archytaszx.semantics.lean_subst import sym_plan
 
-    r.order = order
+    r.order, r.value_only = order, True
     widest = max(
         (
             math.prod(r.labdim(x) for x in dict.fromkeys((*n.outs, *n.ins)) if x not in sigma)
