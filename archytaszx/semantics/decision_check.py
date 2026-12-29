@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx import trace as _trace
-from archytaszx.diagram.bangbox import index_symbols
+from archytaszx.diagram.bangbox import free_mult_symbols, index_symbols
 from archytaszx.diagram.graph import Diagram
 from archytaszx.diagram.ranges import (
     Cond,
@@ -105,6 +105,7 @@ class ValueCheck:
     points: tuple[tuple[Mapping[str, int], ResidueCheck], ...] = ()
     """The values and the outcome of each check run to its end."""
     reason: str = ""
+    """Why no check ran, or for a pass at counts below 2 only, none at larger ones."""
 
     def where(self) -> str:
         """The values of every point, ``no free count`` when there are none."""
@@ -385,7 +386,9 @@ def _check_pair(
             break
     if not points:
         return ValueCheck(what, "not run", (), reason), used
-    return ValueCheck(what, "pass", tuple(points)), used
+    counts = free_mult_symbols(left) | free_mult_symbols(right)
+    copied = any(all(at.get(n, 2) >= 2 for n in counts) for at, _ in points)
+    return ValueCheck(what, "pass", tuple(points), "" if copied else reason), used
 
 
 # -- proofs and decisions -------------------------------------------------------------------
@@ -473,6 +476,25 @@ def _leaf_checks(
     return out
 
 
+def rests_on(pair: ValueCheck, proof: object) -> str:
+    """What a claim rests on when its ``pair`` was compared at no value or only at counts below
+    2, else empty."""
+    from archytaszx.semantics.kernel import RestrictedProof, Theorem
+
+    if not pair.reason or pair.status == "mismatch":
+        return ""
+    held = proof.proof if isinstance(proof, RestrictedProof) else proof
+    if isinstance(held, Theorem):
+        basis = "the kernel proof"
+    else:
+        basis = "the method" if proof is None else "the proof"
+    if pair.status == "pass":
+        ran = f"value check only at {pair.where()}, not at larger counts"
+    else:
+        ran = "no value check"
+    return f"{ran} ({pair.reason}): the answer rests on {basis} alone"
+
+
 def theorem_checks(theorem: Theorem | Symbolic, work: int = WORK_LIMIT) -> tuple[ValueCheck, ...]:
     """The checks of a theorem's own pair, then of the leaves of a kernel theorem; none when the
     check is off."""
@@ -518,7 +540,9 @@ def checked(
             checks += _leaf_checks(decision.proof, work - used, (left, right, first))
     bad = mismatch_of(checks)
     if bad is None:
-        return replace(decision, checks=tuple(checks))
+        rests = rests_on(first, decision.proof)
+        reason = f"{decision.reason}; {rests}" if rests else decision.reason
+        return replace(decision, reason=reason, checks=tuple(checks))
     return replace(
         decision,
         verdict=EqualityVerdict.UNKNOWN,

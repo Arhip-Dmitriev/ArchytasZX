@@ -24,11 +24,15 @@ import sympy as sp  # type: ignore[import-untyped]
 from archytaszx.algebra import pathsum
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
+from archytaszx.repl.commands import Session, run
 from archytaszx.semantics import decide as decide_module
 from archytaszx.semantics import decision_check, kernel, pathsum_diagram
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.decision_check import _choices, theorem_checks
 from archytaszx.semantics.restrict import parse_restriction, validate
+from tests.test_aligned_peel import UP
+from tests.test_aligned_peel import _chain as _row
+from tests.test_commands import ok, texts
 from tests.test_discard_sizes import PHASE, _chain, _traced, _wires
 from tests.test_discard_sizes import _pair as _mixed_pair
 from tests.test_pathsum_exact import _fourier, _merged, _qubit
@@ -154,3 +158,39 @@ def test_a_claim_names_its_integer_symbols() -> None:
     left.set_scalar(Scalar(sp.exp(2 * sp.pi * sp.I * k / 3)))
     assert kernel.contraction(left, left).statement() == "for every integer k >= 0"
     assert kernel.contraction(_qubit([1, 1]), _qubit([1, 1])).statement() == ""
+
+
+@pytest.mark.parametrize(
+    ("dim", "said"),
+    [
+        (2, ""),
+        (4099, "value check only at n = 0, not at larger counts (a node with "),
+        (1000003, "no value check (a node with more than "),
+    ],
+)
+def test_an_equal_says_when_no_value_was_compared(dim: int, said: str) -> None:
+    left, right = _row("chain", UP, dim, False), _row("one", UP, dim, False)
+    decision = decide_equal(left, right)
+    assert decision.verdict is EqualityVerdict.EQUAL
+    end = "): the answer rests on the kernel proof alone"
+    assert said in decision.reason and decision.reason.endswith(end) == bool(said)
+    session = Session()
+    session.names |= {"l": left, "r": right}
+    ok(session, "load @l")
+    ok(session, "decide against @r")
+    verified = texts(ok(session, "certificate verify"))[-1]
+    assert verified.startswith("verify: verified: ") and said in verified
+    assert verified.endswith(end) == bool(said)
+
+
+def test_a_certificate_with_unequal_sides_is_not_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Session()
+    session.names |= {"l": _merged([1, 2, 2, 1], 16), "r": _qubit([1, 1], 16)}
+    ok(session, "load @l")
+    ok(session, "decide against @r")
+    ok(session, "certificate emit")
+    assert isinstance(session.certificate, kernel.Theorem)
+    monkeypatch.setattr(pathsum_diagram, "f2_sum", frozenset)
+    session.certificate = kernel.path_sum(_merged([1, 2, 2, 1]), _qubit([1, 2]))
+    outcome = run(session, "certificate verify")
+    assert not outcome.ok and "value check" in texts(outcome)[-1]

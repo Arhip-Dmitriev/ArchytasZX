@@ -155,7 +155,12 @@ from archytaszx.semantics.decide import (
     refuted_pair,
     sample_grid,
 )
-from archytaszx.semantics.decision_check import ValueCheck
+from archytaszx.semantics.decision_check import (
+    ValueCheck,
+    mismatch_of,
+    rests_on,
+    theorem_checks,
+)
 from archytaszx.semantics.defined import counts_where, defined_text, holds_where
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.discard_sizes import size_restrictions
@@ -1191,6 +1196,7 @@ def _check_line(checks: Sequence[ValueCheck]) -> str:
         where = pair.where()
         line = "residue check: the sides agree at random values modulo two primes"
         line += f" for {where}" if where else ""
+        line += f", larger counts not run ({_one_line(pair.reason)})" if pair.reason else ""
     else:
         line = f"residue check: the pair was not run ({_one_line(pair.reason)})"
     if leaves:
@@ -2529,6 +2535,20 @@ def _verify_refutation(artefact: kernel.Refutation, blocks: list[Block]) -> Outc
     return _ok("certificate", [*blocks, Text(text)], comparison)
 
 
+def _verified_values(
+    artefact: object, claim: kernel.Theorem | kernel.Symbolic, said: str, blocks: list[Block]
+) -> Outcome:
+    """The verified outcome of ``claim`` with its value check, failed when the sides differ."""
+    checks = theorem_checks(claim)
+    bad = mismatch_of(checks)
+    if bad is not None:
+        text = f"verify: failed: value check, {bad.text()}"
+        return _fail("certificate", [*blocks, Text(text)], Text(text))
+    rests = rests_on(checks[0], claim) if checks else ""
+    text = f"verify: verified: {said}" + (f"; {rests}" if rests else "")
+    return _ok("certificate", [*blocks, Text(text)], artefact)
+
+
 def _verify(session: Session, args: str) -> Outcome:
     _on, supplied = _options(args, allow_on=False)
     blocks: list[Block] = []
@@ -2538,10 +2558,8 @@ def _verify(session: Session, args: str) -> Outcome:
         blocks.append(Text(f"emitted {_artefact_line(artefact)}"))
     blocks.append(Text(f"verifying {_artefact_line(artefact)}"))
     if isinstance(artefact, kernel.Theorem):
-        text = "verify: verified: the proof kernel built it"
-        text += _unexported(artefact) or "; certificate lean exports it"
-        blocks.append(Text(text))
-        return _ok("certificate", blocks, artefact)
+        said = _unexported(artefact) or "; certificate lean exports it"
+        return _verified_values(artefact, artefact, f"the proof kernel built it{said}", blocks)
     if isinstance(artefact, kernel.Refutation):
         return _verify_refutation(artefact, blocks)
     if isinstance(artefact, kernel.Symbolic):
@@ -2566,14 +2584,14 @@ def _verify(session: Session, args: str) -> Outcome:
     if isinstance(artefact, kernel.RestrictedProof):
         try:
             if isinstance(artefact.proof, kernel.Symbolic):
-                kernel.restricted_symbolic(artefact)
+                held: kernel.Theorem | kernel.Symbolic = kernel.restricted_symbolic(artefact)
             else:
-                kernel.check(artefact)
+                held = kernel.check(artefact)
         except (kernel.KernelError, *_ORACLE_ERRORS) as exc:  # type: ignore[misc]
             text = f"verify: failed: {_one_line(exc)}"
             return _fail("certificate", [*blocks, Text(text)], Text(text))
-        text = "verify: verified: the proof kernel built it; certificate lean exports it"
-        return _ok("certificate", [*blocks, Text(text)], artefact)
+        said = "the proof kernel built it; certificate lean exports it"
+        return _verified_values(artefact, held, said, blocks)
     if isinstance(artefact, Certificate):
         left, right = artefact.initial, artefact.final
         _check_supplied(supplied, (left, right))
