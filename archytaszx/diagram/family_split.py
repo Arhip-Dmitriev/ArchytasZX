@@ -94,14 +94,19 @@ def _unit_links(f: Family) -> Iterator[tuple[int, int]]:
 
 def split_conditions(diagram: Diagram, units: bool) -> Iterator[tuple[int | None, Cond]]:
     """A node and a condition its copies differ in, per link: that they meet a unit, or a spider
-    of :func:`hubs` without ``units``; no node for a condition without indices."""
+    of :func:`hubs` without ``units``; no node for a condition without indices. Nodes whose
+    copies are linked to each other are left out."""
     f = _family(diagram)
     legs = dict(f.legs)
+    ends = ({int(p.node_id) for p, _ in w.ends} for w in f.wires if w.kind == "link")
+    chained = set[int]().union(*(x for x in ends if len(x) == 1))
     for k, e in _unit_links(f) if units else hub_links(f):
         w = f.wires[k]
         if w.ends[e][0] in legs:
             continue
         i = int(w.ends[e][0].node_id)
+        if i in chained:
+            continue
         rng = f.range_of(f.homes[i])
         for part in conjuncts(member(w, e, rng.vars)[0]):
             if satisfiable(f.assumed, _own(rng), negated(part)):

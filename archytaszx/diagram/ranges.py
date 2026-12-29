@@ -30,6 +30,7 @@ import itertools
 from collections.abc import Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import lru_cache
 from math import gcd
 from typing import Literal, TypeAlias
 
@@ -781,7 +782,14 @@ def _put(row: _Row, key: str, image: _Row) -> _Row:
     return {k: v for k, v in table.items() if v}, const
 
 
+@lru_cache(maxsize=1 << 15)
+def _satisfied(conds: tuple[Cond, ...], limit: int) -> bool:
+    """:func:`satisfiable` with ``limit`` as the step limit in force."""
+    del limit
+    return _Search().run(conds)
+
+
 def satisfiable(*conds: Cond) -> bool:
     """Whether some integers and words satisfy every condition; :class:`Undecided` past the
     step limit."""
-    return _Search().run(conds)
+    return _satisfied(conds, STEP_LIMIT.get())
