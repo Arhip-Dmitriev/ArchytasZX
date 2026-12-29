@@ -4607,6 +4607,7 @@ def _decide_bounded_width(
     fam = bw.family(left, right)
     if isinstance(fam, bw.Outside):
         opened = _decide_open_width(left, right) or _decide_patterns(left, right)
+        opened = opened or _decide_affine(left, right)
         return opened or _Unbounded(str(fam), "outside")
     size = f"cuts of dimension {fam.left.width} and {fam.right.width}"
     size += f", copies of period {fam.p}" if fam.p > 1 else ""
@@ -4711,7 +4712,6 @@ def _decide_patterns(
     from archytaszx.semantics import kernel
     from archytaszx.semantics import pattern_width as pw
     from archytaszx.semantics.bounded_width import Outside, OverLimit
-    from archytaszx.semantics.restrict import parse_restriction, subst_pair, validate
 
     size = "patterns of equal legs"
     try:
@@ -4731,18 +4731,68 @@ def _decide_patterns(
         return _Unbounded(f"{size}: {exc}", "over_limit")
     except kernel.KernelError as exc:
         return _Unbounded(f"{size}: {exc}", "error")
+    found = _unequal_at(left, right, pair.dim, pair.floor)
+    if isinstance(found, str):
+        why = found or "the sides differ only as combinations of patterns"
+        return _Unbounded(f"{size}: {why}", "undecided")
+    return found
+
+
+def _unequal_at(
+    left: Diagram, right: Diagram, dim: str, least: int
+) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | str:
+    """UNEQUAL at one of the five dimensions from ``least`` by :func:`_decide_bounded_width`; else
+    the dimension that it does not settle, empty when the sides are equal at each."""
+    from archytaszx.semantics.restrict import parse_restriction, subst_pair, validate
+
     table = _symbol_table(left, right)
-    for d in range(pair.floor, pair.floor + 5):
-        if not _admissible({pair.dim: d}, table):
+    for d in range(least, least + 5):
+        if not _admissible({dim: d}, table):
             continue
-        clause = validate(parse_restriction({pair.dim: f"= {d}"}), left, right)
-        settled = _decide_bounded_width(*subst_pair(left, right, clause), {pair.dim: d})
+        clause = validate(parse_restriction({dim: f"= {d}"}), left, right)
+        settled = _decide_bounded_width(*subst_pair(left, right, clause), {dim: d})
         if isinstance(settled, _Unbounded):
-            return _Unbounded(f"{size}: not settled at {pair.dim} = {d}: {settled}", "undecided")
+            return f"not settled at {dim} = {d}: {settled}"
         verdict, method, reason, evidence = settled
         if verdict is EqualityVerdict.UNEQUAL:
-            return verdict, method, f"at {pair.dim} = {d}: {reason}", evidence
-    return _Unbounded(f"{size}: the sides differ only as combinations of patterns", "undecided")
+            return verdict, method, f"at {dim} = {d}: {reason}", evidence
+    return ""
+
+
+@_trace.traced("decide.affine")
+def _decide_affine(
+    left: Diagram, right: Diagram
+) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | _Unbounded | None:
+    """EQUAL or UNEQUAL for a pair over one count and one symbolic dimension whose copies are
+    integer maps of the labels (:mod:`~archytaszx.semantics.affine_width`): its kernel
+    theorem, or :func:`_unequal_at`; else why not, None for a pair of another shape."""
+    from archytaszx.semantics import kernel
+    from archytaszx.semantics.affine_width import affine
+    from archytaszx.semantics.bounded_width import Outside, OverLimit
+
+    size = "integer maps of labels"
+    try:
+        pair = affine(left, right)
+        if not pair.differ:
+            theorem = kernel.affine_width(left, right)
+            reason = (
+                f"{size}: the maps of the sides are the same integer matrix at every {pair.index}, "
+                f"by a recurrence of {len(pair.terms)} terms, and so the sides agree at every "
+                f"{pair.dim}; kernel proof built"
+            )
+            evidence: dict[str, object] = {"induction_proof": theorem}
+            return EqualityVerdict.EQUAL, DecisionMethod.INDUCTION, reason, evidence
+    except Outside:
+        return None
+    except OverLimit as exc:
+        return _Unbounded(f"{size}: {exc}", "over_limit")
+    except kernel.KernelError as exc:
+        return _Unbounded(f"{size}: {exc}", "error")
+    found = _unequal_at(left, right, pair.dim, 2)
+    if isinstance(found, str):
+        why = f"{pair.differ}, {found}" if found else pair.differ
+        return _Unbounded(f"{size}: {why}", "undecided")
+    return found
 
 
 def _admissible_point(

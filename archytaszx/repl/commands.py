@@ -1514,7 +1514,8 @@ def _unexported(proof: object) -> str:
     if not isinstance(proof, kernel.Theorem):
         return ""
     general = proof.lhs.family is not None or proof.rhs.family is not None
-    if not general and not {"open_width", "pattern_width"} & set(proof.leaves()):
+    open_dim = {"open_width", "pattern_width", "affine_width"}
+    if not general and not open_dim & set(proof.leaves()):
         return ""
     try:
         kernel.lean(proof)

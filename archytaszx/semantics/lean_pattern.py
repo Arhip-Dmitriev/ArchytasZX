@@ -224,7 +224,8 @@ def export_pattern(left: Diagram, right: Diagram, name: str = "main") -> str:
         "",
     ]
     text = "\n".join(lines)
-    compare(text, left, right, pair)
+    given = ((read[0].start, read[0].ratio), (read[1].start, read[1].ratio))
+    compare(text, (left, right), given, pair.floor)
     return text
 
 

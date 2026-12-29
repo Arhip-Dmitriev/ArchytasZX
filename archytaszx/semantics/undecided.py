@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -65,6 +65,7 @@ SEARCH = (
 _TRIED = range(66)
 _WIRE_NOTE = re.compile(r"bounded width: one wire of (?:symbolic )?dimension[^:]*: (.*?)(?:; |$)")
 _PATTERN_NOTE = re.compile(r"bounded width: patterns of equal legs: (.*?)(?:; |$)")
+_AFFINE_NOTE = re.compile(r"bounded width: integer maps of labels: (.*?)(?:; |$)")
 _WIDTH_NOTE = re.compile(r"bounded width: (cuts of .*?)(?:; |$)")
 
 
@@ -339,39 +340,54 @@ def _finite(pair: _Pair, ran: _Ran) -> str:
 
 
 def _open_dimension(pair: _Pair, ran: _Ran) -> str:
+    from archytaszx.semantics import affine_width as aw
     from archytaszx.semantics import open_width as ow
     from archytaszx.semantics import pattern_width as pw
     from archytaszx.semantics.bounded_width import Outside, OverLimit
 
     (dim,), (count,) = pair.dims, pair.counts
     text = f"The pair is a family over the count {count} at every dimension {dim}"
-    try:
-        ow.line(pair.left, pair.right)
-        shape, note = " on one wire", _WIRE_NOTE.search(ran.text)
-    except Outside as exc:
+    classes: tuple[tuple[Callable[[Diagram, Diagram], object], str, str, re.Pattern[str]], ...] = (
+        (
+            ow.line,
+            f"one wire of dimension {dim} through Fourier boxes and spiders with phases at "
+            + "named labels",
+            " on one wire",
+            _WIRE_NOTE,
+        ),
+        (
+            pw.patterns,
+            "chains of Z, W, T and Ti nodes alone",
+            " whose nodes treat all labels alike but the named ones",
+            _PATTERN_NOTE,
+        ),
+        (
+            aw.affine,
+            "copies of Z and X spiders and Fourier boxes that map labels by an integer matrix",
+            " whose copies are integer maps of the labels",
+            _AFFINE_NOTE,
+        ),
+    )
+    outside = []
+    for read, only, shape, noted in classes:
         try:
-            pw.patterns(pair.left, pair.right)
-        except Outside as other:
-            linked = max(
-                len(box.links) for d in (pair.left, pair.right) for box in d.bang_boxes.values()
-            )
-            limit = f" {COUNTERS}" if linked >= 3 else ""
-            return (
-                f"{text}, and for symbolic dimensions the program has a method only for one wire "
-                f"of dimension {dim} through Fourier boxes and spiders with phases at named labels "
-                f"({exc}) and for chains of Z, W, T and Ti nodes alone ({other}).{limit} "
-                f"{_advice(pair)}"
-            )
-        except OverLimit as other:
-            return f"{text}; a limit stopped the program's method: {other}. {_advice(pair)}"
-        shape = " whose nodes treat all labels alike but the named ones"
-        note = _PATTERN_NOTE.search(ran.text)
-    except OverLimit as exc:
-        return f"{text} on one wire; a limit stopped the program's method: {exc}. {_advice(pair)}"
-    text = f"{text}{shape}, and the program has a method for this class"
-    if note is None:
-        return f"{text}{'.' if ran.search else '; it did not run in this comparison.'}"
-    return f"{text}, which did not settle it: {note[1]}. {_advice(pair)}"
+            read(pair.left, pair.right)
+        except Outside as exc:
+            outside.append(f"{only} ({exc})")
+            continue
+        except OverLimit as exc:
+            return f"{text}{shape}; a limit stopped the program's method: {exc}. {_advice(pair)}"
+        text = f"{text}{shape}, and the program has a method for this class"
+        note = noted.search(ran.text)
+        if note is None:
+            return f"{text}{'.' if ran.search else '; it did not run in this comparison.'}"
+        return f"{text}, which did not settle it: {note[1]}. {_advice(pair)}"
+    linked = max(len(box.links) for d in (pair.left, pair.right) for box in d.bang_boxes.values())
+    limit = f" {COUNTERS}" if linked >= 3 else ""
+    return (
+        f"{text}, and for symbolic dimensions the program has a method only for {outside[0]}, for "
+        f"{outside[1]} and for {outside[2]}.{limit} {_advice(pair)}"
+    )
 
 
 def _one_count(pair: _Pair, ran: _Ran) -> str:

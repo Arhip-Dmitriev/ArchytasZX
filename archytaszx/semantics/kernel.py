@@ -43,7 +43,7 @@ and :func:`subst` refuse a premise restricted on a symbol they quantify or subst
   every ``s``, the hypothesis at ``s + 1`` (inference kind ``induction_offset``);
 * :func:`periodic` -- ``start = goal`` from theorems at ``index = 0 .. p - 1`` when both sides
   scale by one constant from ``index`` to ``index + p``;
-* ``bounded_width``, ``open_width``, ``pattern_width`` -- ``start = goal`` over one count, finitely.
+* ``bounded_width``, ``open_width``, ``pattern_width``, ``affine_width`` -- one count, finitely.
 
 :func:`check` turns a step-sequence :class:`~archytaszx.semantics.certificate.Certificate`, a
 :class:`~archytaszx.semantics.prove.ProofCertificate` or an
@@ -119,6 +119,7 @@ from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
 from archytaszx.semantics import (
     lean_adder,
+    lean_affine,
     lean_bounded,
     lean_family,
     lean_idx_family,
@@ -188,10 +189,10 @@ class Inference:
     """The rule that built a theorem: ``kind`` is refl, rule, iso, algebraic, contraction,
     path_sum, peel, repeel, identity_slide, align_merge, power_split, box_split, chain_split,
     leg_move, regroup, w_fusion, phase_table, congr, symm, trans, instance, periodic,
-    bounded_width, open_width, pattern_width, induction, induction_offset, induction_param,
-    induction_offset_param, phase_instance, subst, shift, or for general boxes relabel, tidy,
-    removal, cut, parts, copies, join_items, wires, as_family, identities, renamed_copies, fused,
-    within, recursion, cases, no_values, without_boxes and scaled."""
+    bounded_width, open_width, pattern_width, affine_width, induction, induction_offset,
+    induction_param, induction_offset_param, phase_instance, subst, shift, or for general boxes
+    relabel, tidy, removal, cut, parts, copies, join_items, wires, as_family, identities,
+    renamed_copies, fused, within, recursion, cases, no_values, without_boxes and scaled."""
 
     kind: str
     premises: tuple[Theorem, ...] = ()
@@ -293,10 +294,10 @@ def statement(
 
 
 def _open_floors(theorem: Theorem) -> dict[str, int]:
-    """The least value of each dimension over which the steps ``open_width`` and
-    ``pattern_width`` of the proof hold."""
+    """The least value of each dimension over which the steps ``open_width``, ``pattern_width``
+    and ``affine_width`` of the proof hold."""
     out: dict[str, int] = {}
-    if theorem.inference.kind in ("open_width", "pattern_width"):
+    if theorem.inference.kind in ("open_width", "pattern_width", "affine_width"):
         out[str(theorem.inference.data["dim"])] = int(str(theorem.inference.data["floor"]))
     for premise in theorem.inference.premises:
         for d, low in _open_floors(premise).items():
@@ -2083,6 +2084,24 @@ def pattern_width(start: Diagram, goal: Diagram) -> Theorem:
     data: dict[str, object] = {"index": pair.index, "dim": pair.dim, "floor": pair.floor}
     data["steps"] = pair.steps
     return Theorem(_TOKEN, start, goal, Inference("pattern_width", data=data))
+
+
+@_trace.traced("kernel.affine_width")
+def affine_width(start: Diagram, goal: Diagram) -> Theorem:
+    """``start = goal`` for every value of their one count and one dimension, by
+    :func:`~archytaszx.semantics.affine_width.affine`: both sides as the same integer rows."""
+    from archytaszx.semantics.affine_width import affine
+    from archytaszx.semantics.bounded_width import Outside, OverLimit
+
+    try:
+        pair = affine(start, goal)
+    except (Outside, OverLimit) as exc:
+        raise KernelError(f"integer maps: {exc}") from exc
+    if pair.differ:
+        raise KernelError(f"integer maps: {pair.differ}")
+    data: dict[str, object] = {"index": pair.index, "dim": pair.dim, "floor": 1}
+    data["steps"] = len(pair.terms)
+    return Theorem(_TOKEN, start, goal, Inference("affine_width", data=data))
 
 
 def _parameter_checked(start: Diagram, goal: Diagram, name: str, value: object) -> sp.Expr:
@@ -3885,7 +3904,11 @@ def _lean(
         raise KernelError(f"lean takes a Theorem, got {type(theorem).__name__}")
     if theorem.domain:
         return _lean_restricted(theorem, name, describe, semantic)
-    wide = {"open_width": lean_open.export_open, "pattern_width": lean_pattern.export_pattern}
+    wide = {
+        "affine_width": lean_affine.export_affine,
+        "open_width": lean_open.export_open,
+        "pattern_width": lean_pattern.export_pattern,
+    }
     for rule in sorted(wide.keys() & set(theorem.leaves())):
         try:
             return wide[rule](theorem.lhs, theorem.rhs, name)

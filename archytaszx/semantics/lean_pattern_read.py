@@ -11,7 +11,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The text of a :mod:`~archytaszx.semantics.lean_pattern` export compared with its two diagrams.
+"""The text of a :mod:`~archytaszx.semantics.lean_pattern` or
+:mod:`~archytaszx.semantics.lean_affine` export compared with its two diagrams.
 
 :func:`compare` reads the definitions and the statement back out of the text: nodes by their number,
 phases as turns per label, wires, open legs, boxes, links, counts and scalars. A node of the text
@@ -29,7 +30,6 @@ from archytaszx.algebra.laurent import Laurent, LaurentRing, split_turns
 from archytaszx.algebra.pathsum import Cyclo
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.semantics import bounded_width as bw
-from archytaszx.semantics import pattern_width as pw
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.open_width import S, W
 
@@ -139,7 +139,7 @@ def _side(
     found: Sequence[str],
     copies: Sequence[str],
     diagram: Diagram,
-    side: pw.Side,
+    numbers: tuple[Laurent, Laurent],
     tab: Sequence[Phase],
 ) -> None:
     """One side of the text compared with ``diagram``."""
@@ -168,14 +168,20 @@ def _side(
     for box in kept:
         name = _one(sorted(box.multiplicity.free_symbols), "its count")
         _need(bw._linear(box.multiplicity.to_sympy(), name) == (int(a), int(b)), "its count")
-    ring = side.start.ring
-    _need(_number(start or None, ring) == side.start, "its scalar")
-    _need(_number(ratio or None, ring) == side.ratio, "its scalar per count")
+    ring = numbers[0].ring
+    _need(_number(start or None, ring) == numbers[0], "its scalar")
+    _need(_number(ratio or None, ring) == numbers[1], "its scalar per count")
 
 
-def compare(source: str, left: Diagram, right: Diagram, pair: pw.Patterns) -> None:
-    """:class:`NetUnsupported` naming the first place where ``source`` is not about the pair."""
-    ring = pair.left.start.ring
+def compare(
+    source: str,
+    diagrams: tuple[Diagram, Diagram],
+    numbers: tuple[tuple[Laurent, Laurent], tuple[Laurent, Laurent]],
+    least: int,
+) -> None:
+    """:class:`NetUnsupported` naming the first place where ``source`` is not about the pair
+    with the scalars ``numbers`` at 0 and per count from the dimension ``least`` on."""
+    ring = numbers[0][0].ring
     symbols = [x for x in ring.names if x not in (W, S)]
     table, order = _one(_CAL.findall(source), "its phases")
     _need(int(order) == ring.m, "the order of its root of unity")
@@ -193,12 +199,12 @@ def compare(source: str, left: Diagram, right: Diagram, pair: pw.Patterns) -> No
     sides = {x[0]: x[1:] for x in _SIDE.findall(source)}
     copies = {x[0]: x[1:] for x in _COPIES.findall(source)}
     _need(sorted(sides) == sorted(copies) == ["L", "R"], "its sides")
-    for tag, diagram, side in (("L", left, pair.left), ("R", right, pair.right)):
-        _side(sides[tag], copies[tag], diagram, side, tab)
+    for tag, diagram, two_numbers in zip("LR", diagrams, numbers, strict=True):
+        _side(sides[tag], copies[tag], diagram, two_numbers, tab)
     _name, bound, floor, given, one, count, two, counted = _one(
         _MAIN.findall(source), "its statement"
     )
-    _need(int(floor) == pair.floor, "the least dimension")
+    _need(int(floor) == least, "the least dimension")
     names = bound.split()
     over = "" if ring.scale == 1 else f" / {ring.scale}"
     _need(len(names) == len(set(names)) == len(symbols), "its symbols")
@@ -206,7 +212,8 @@ def compare(source: str, left: Diagram, right: Diagram, pair: pw.Patterns) -> No
     for tag, unit, said in (("L", one, count), ("R", two, counted)):
         a, b, start, ratio = copies[tag]
         many = _COUNT.match(said)
-        _need(many is not None and (many[1] or "1", many[2] or "0") == (a, b), "its counts")
+        held = many and (many[1] or "1", many[2] or "0")
+        _need((("0", said) if said.isdecimal() else held) == (a, b), "its counts")
         plain = _number(start or None, ring) == ring.one == _number(ratio or None, ring)
         _need(unit == ("1" if plain else f"(sca cal d {given} c{tag} n)"), "its scalars")
 

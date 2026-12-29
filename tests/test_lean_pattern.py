@@ -20,6 +20,8 @@ from collections.abc import Iterator
 
 import pytest
 
+from archytaszx.algebra.laurent import Laurent
+from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics import lean_net as L
@@ -29,6 +31,9 @@ from archytaszx.semantics.lean_pattern import export_pattern
 from archytaszx.semantics.lean_pattern_read import compare
 from tests.test_lean_bounded import _mathlib
 from tests.test_pattern_width import EQUAL, GROWING, UNEQUAL, turned
+
+Numbers = tuple[tuple[Laurent, Laurent], tuple[Laurent, Laurent]]
+"""The scalars of both sides at 0 and per count."""
 
 
 def source(name: str) -> str:
@@ -94,14 +99,14 @@ def test_a_check_over_the_limit_is_refused_and_the_verdict_stays() -> None:
         kernel.lean(theorem)
 
 
-def _altered(text: str) -> Iterator[str]:
+def altered(text: str) -> Iterator[str]:
     """``text`` with one number, kind of node or side of a port changed, at every place of the
     phases, the diagrams, the counts and the statement."""
     other = {"true": "false", "false": "true", ".T": ".Ti", ".Ti": ".T", ".W": ".Z", ".Z": ".W"}
     for first, last in (
         ("def cal", "phi :="),
-        ("def FL", "theorem fitL"),
-        ("def FR", "theorem fitR"),
+        ("def FL", " }\n\n"),
+        ("def FR", " }\n\n"),
         ("theorem main", ":= by"),
     ):
         i = text.index(first)
@@ -111,20 +116,26 @@ def _altered(text: str) -> Iterator[str]:
             yield text[: i + m.start()] + new + text[i + m.end() :]
 
 
+def _read(name: str) -> tuple[tuple[Diagram, Diagram], Numbers, int]:
+    """The pair ``name`` as :func:`compare` takes it."""
+    left, right = (parse_dsl(x) for x in EQUAL[name])
+    pair = pw.patterns(left, right)
+    numbers = ((pair.left.start, pair.left.ratio), (pair.right.start, pair.right.ratio))
+    return (left, right), numbers, pair.floor
+
+
 @pytest.mark.parametrize("name", ["loops give d", "2n + 1 against 3n + 2", "W and Z meet"])
 def test_the_text_is_compared_with_the_pair(name: str) -> None:
-    left, right = (parse_dsl(x) for x in EQUAL[name])
-    text, pair = export_pattern(left, right), pw.patterns(left, right)
-    compare(text, left, right, pair)
-    texts = list(_altered(text))
+    text, pair = source(name), _read(name)
+    compare(text, *pair)
+    texts = list(altered(text))
     assert len(texts) > 100
     for other in texts:
         with pytest.raises(L.NetUnsupported, match="the written text differs from the pair"):
-            compare(other, left, right, pair)
+            compare(other, *pair)
 
 
 def test_the_text_of_another_pair_is_refused() -> None:
-    left, right = (parse_dsl(x) for x in EQUAL["two wires"])
-    text, pair = export_pattern(left, right), pw.patterns(left, right)
+    (left, right), numbers, least = _read("two wires")
     with pytest.raises(L.NetUnsupported, match="the written text differs"):
-        compare(text, right, left, pair)
+        compare(source("two wires"), (right, left), numbers, least)

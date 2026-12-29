@@ -24,9 +24,11 @@ as both bases have elements (:attr:`Patterns.steps`) agree at every count and ev
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from types import MappingProxyType
+from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -145,11 +147,11 @@ def _node(node: Node, dim: sp.Expr) -> tuple[Raw, int]:
 
 
 @dataclass(frozen=True)
-class _Part:
+class Part:
     """The nodes of one copy or those outside: their patterns with their legs as places among
     the ``kept`` and then the ``summed`` legs."""
 
-    nodes: list[tuple[Raw, list[int]]]
+    nodes: list[tuple[Any, list[int]]]
     kept: int
     summed: int
 
@@ -176,8 +178,8 @@ class Shape:
     """A side: one copy over the cut before and the cut after it, the outside over the first cut,
     the last cut and the open legs, ``a n + b`` copies, the scalar at 0 and its ratio."""
 
-    copy: _Part
-    outside: _Part
+    copy: Part
+    outside: Part
     cut: int
     a: int
     b: int
@@ -185,8 +187,16 @@ class Shape:
     ratio: Terms
 
 
-def _shape(d: Diagram, index: str, dim: sp.Expr) -> Shape:
-    """``d`` as a :class:`Shape`."""
+def read_side(
+    d: Diagram,
+    index: str,
+    dim: sp.Expr,
+    read_node: Callable[[Node, sp.Expr], tuple[Any, int]] = _node,
+    through: Any = MappingProxyType({(0, 0): ONE}),
+    boxless: bool = False,
+) -> Shape:
+    """``d`` as a :class:`Shape` of the values of ``read_node``, ``through`` that of a wire;
+    without a box, with ``boxless``, 0 copies."""
     owner: dict[NodeId, BangBoxId] = {}
     counts: set[tuple[int, int]] = set()
     links: list[tuple[PortRef, PortRef]] = []
@@ -199,6 +209,8 @@ def _shape(d: Diagram, index: str, dim: sp.Expr) -> Shape:
         counts.add(_linear(box.multiplicity.to_sympy(), index))
         owner.update(dict.fromkeys(box.node_scope, bid))
         links += box.links
+    if boxless and not counts:
+        counts.add((0, 0))
     if len(counts) != 1:
         raise Outside("the boxes of a side differ in their count")
     read = {index, *index_symbols(d)}
@@ -243,21 +255,21 @@ def _shape(d: Diagram, index: str, dim: sp.Expr) -> Shape:
             outside.update(dict.fromkeys(two, kept + summed[1]))
             summed[1] += 1
 
-    nodes: tuple[list[tuple[Raw, list[int]]], list[tuple[Raw, list[int]]]] = ([], [])
+    nodes: tuple[list[tuple[Any, list[int]]], list[tuple[Any, list[int]]]] = ([], [])
     for nid, node in sorted(d.nodes.items()):
-        raw, _legs = _node(node, dim)
+        raw, _legs = read_node(node, dim)
         refs = [PortRef(nid, Direction.OUTPUT, i) for i in range(len(node.outputs))]
         refs += [PortRef(nid, Direction.INPUT, i) for i in range(len(node.inputs))]
         inner = nid in owner
         places = copy if inner else outside
         nodes[0 if inner else 1].append((raw, [places[r] for r in refs]))
-    nodes[1].extend(({(0, 0): ONE}, list(pair)) for pair in ends)
+    nodes[1].extend((through, list(pair)) for pair in ends)
     scalar = d.scalar.to_sympy()
     zero = {x: sp.Integer(0) for x in scalar.free_symbols if str(x) == index}
     ((a, b),) = counts
     return Shape(
-        _Part(nodes[0], 2 * cut, summed[0]),
-        _Part(nodes[1], kept, summed[1]),
+        Part(nodes[0], 2 * cut, summed[0]),
+        Part(nodes[1], kept, summed[1]),
         cut,
         a,
         b,
@@ -332,8 +344,8 @@ class Patterns:
         return sum(map(len, self.bases))
 
 
-def patterns(left: Diagram, right: Diagram) -> Patterns:
-    """The pair as :class:`Patterns`; :class:`Outside` names what is not read."""
+def read_pair(left: Diagram, right: Diagram) -> tuple[str, sp.Symbol]:
+    """The one count and the one dimension of a pair with the same number of open legs."""
     for d in (left, right):
         if d.family is not None:
             raise Outside("a side holds a general box")
@@ -354,8 +366,14 @@ def patterns(left: Diagram, right: Diagram) -> Patterns:
         len(right.boundary_inputs),
     ):
         raise Outside("the sides differ in their open legs")
+    return index, dim
+
+
+def patterns(left: Diagram, right: Diagram) -> Patterns:
+    """The pair as :class:`Patterns`; :class:`Outside` names what is not read."""
+    index, dim = read_pair(left, right)
     try:
-        shapes = [_shape(d, index, dim) for d in (left, right)]
+        shapes = [read_side(d, index, dim) for d in (left, right)]
         return _patterns(index, dim, shapes)
     except (LaurentError, PeriodicError) as exc:
         raise Outside(str(exc)) from exc
@@ -420,4 +438,14 @@ def first_difference(pair: Patterns) -> int | None:
     return None
 
 
-__all__ = ["Pattern", "Patterns", "Shape", "Side", "first_difference", "patterns"]
+__all__ = [
+    "Part",
+    "Pattern",
+    "Patterns",
+    "Shape",
+    "Side",
+    "first_difference",
+    "patterns",
+    "read_pair",
+    "read_side",
+]

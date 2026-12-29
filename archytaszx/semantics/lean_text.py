@@ -499,7 +499,7 @@ def _ending(
     small = source.find("\nnamespace ArchytasZX.Export.Size0\n")
     held = source if small < 0 else source[:small].rstrip() + "\n"
     at, name = max((held.rfind(f"\ntheorem {n} "), n) for n in _ENDINGS)
-    if re.search(r"import ArchytasZX\.Open(Width|Pattern)\b", source):
+    if re.search(r"import ArchytasZX\.(OpenWidth|OpenPattern|Affine)\b", source):
         raise TextUnread("the theorem is over templates and their copies, at every dimension")
     if re.search(r"\ndef idxL\b|\(treeD ", source):
         raise TextUnread("the theorem is over templates and their copies, at every count")
