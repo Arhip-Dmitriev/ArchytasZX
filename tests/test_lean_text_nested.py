@@ -224,7 +224,7 @@ def test_the_conditions_hold_and_say_what_fails() -> None:
         phases_covered("g = X(1 -> 1, 2) phase{1: 1/4}")
     with pytest.raises(Unworded, match="copy scalar"):
         fits(parse_dsl(f"{STEPS}\ncopy scalar C0: 2"))
-    with pytest.raises(Unworded, match="the size 3"):
+    with pytest.raises(Unworded, match="the size literal 3"):
         sizes_covered("g = F(literal 3)")
 
 
