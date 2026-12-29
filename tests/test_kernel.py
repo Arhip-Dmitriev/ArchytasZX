@@ -720,7 +720,12 @@ scalar d^(((n)^2 - 2*(n))/2)
 
 
 @pytest.mark.parametrize(
-    ("pair", "clause", "stated"), [(_RING, "n = 3", "DEqual"), (_GRID, "d = 2", "1 ≤ p_n")]
+    ("pair", "clause", "stated"),
+    [
+        (_RING, "n = 3", "DEqual"),
+        (_GRID, "d = 2", "1 ≤ p_n"),
+        (_GRID, "n = 2*m", "1 ≤ (2 * m + 0)"),
+    ],
 )
 def test_a_restricted_chain_family_exports(pair: tuple[str, str], clause: str, stated: str) -> None:
     """A chain family at one length with d free, and a family with a floor on n at one d."""
@@ -789,6 +794,36 @@ def test_a_shift_range_discharges_only_values_inside_it() -> None:
     assert _discharged(shift, parse_restriction("n >= 3"))
     assert not _discharged(shift, parse_restriction("n = 0"))
     assert not _discharged(shift, parse_restriction("m = 5"))
+
+
+@pytest.mark.parametrize(
+    ("count", "clause", "covered"),
+    [
+        ("s", "n = 2*m", True),
+        ("s", "n = 2*m + 1", True),
+        ("s", "n != 3", True),
+        ("s + 1", "n = 2*m", False),
+        ("s + 1", "n = 2*m + 1", True),
+        ("s + 1", "n != 3", False),
+    ],
+)
+def test_a_proof_from_a_least_count_is_used_where_it_holds(
+    count: str, clause: str, covered: bool
+) -> None:
+    """A proof for n >= 1 under a clause: refused when both diagrams exist at n = 0 too."""
+    from archytaszx.semantics.restrict import Clause, parse_restriction, validate
+
+    head = f"dim d\ncount s\na = Z(1 -> 1, d)\nrepeat {count}: a"
+    fused = head.replace("repeat", "b = Z(1 -> 1, d)\nwire a.out0 -- b.in0\nrepeat") + ", b\n"
+    shift = Clause("s", "multiplicity", "shift", 1, -1, "n")
+    theorem = K.subst(K.contraction(_parsed(fused), _parsed(head + "\n")), shift)
+    restriction = validate(parse_restriction(clause), theorem.lhs, theorem.rhs)
+    proof = K.RestrictedProof(theorem, restriction, theorem.lhs, theorem.rhs, True)
+    if covered:
+        assert K.check(proof).domain
+        return
+    with pytest.raises(K.KernelError, match="only under a restriction"):
+        K.check(proof)
 
 
 def _wire_line(*types: GeneratorType) -> Diagram:
