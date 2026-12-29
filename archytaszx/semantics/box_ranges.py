@@ -501,7 +501,7 @@ def export_ranges(
     from archytaszx.semantics.family_proof import GATHER, general_proof
     from archytaszx.semantics.kernel import KernelError, lean
     from archytaszx.semantics.lean_net import NetUnsupported
-    from archytaszx.semantics.lean_stated import LeanText, held, hypotheses, typed
+    from archytaszx.semantics.lean_stated import LeanText, held, hypotheses, top_binders, typed
 
     a, b = ranges_of(left, right)
     assert a.family is not None
@@ -526,7 +526,7 @@ def export_ranges(
     end = source.rfind("\nend ")
     if stated is None or "\naxiom " in source or "\n-/\n" not in source or end < 0:
         raise PathSumUnsupported("the proof over the ranges has no export")
-    bound = _top_binders(stated[1])
+    bound = top_binders(stated[1])
     nats = {x: x for names, kind in bound if kind == "ℕ" for x in names.split()}
     reals = {x.removeprefix("r_"): x for names, kind in bound if kind == "ℝ" for x in names.split()}
     given = held(source)
@@ -549,21 +549,6 @@ def export_ranges(
         main = main[: main.rindex("\n  first") + 1]
     text = source[:end].rstrip() + "\n" + main + source[end:]
     return LeanText(text.replace("\n-/\n", f"\n{_NOTE}-/\n", 1), [*given, *more])
-
-
-def _top_binders(text: str) -> list[tuple[str, str]]:
-    """The names and the type of each binder ``(x y : type)`` of ``text``, nested ones left out."""
-    out, depth, start = [], 0, 0
-    for i, ch in enumerate(text):
-        if ch == "(":
-            depth += 1
-            start = i + 1 if depth == 1 else start
-        elif ch == ")":
-            depth -= 1
-            if not depth:
-                names, _, kind = text[start:i].partition(" : ")
-                out.append((names, kind))
-    return out
 
 
 __all__ = ["as_ranges", "export_ranges", "ranges_of"]

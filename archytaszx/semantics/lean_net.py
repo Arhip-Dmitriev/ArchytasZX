@@ -4014,12 +4014,24 @@ class _Export:
 
     def set_range(self, *sides: Diagram) -> None:
         """Sets `from_zero`, `where` and `where_mults` for the pair ``sides``."""
+        from archytaszx.semantics.check import _diagram_free_symbols
         from archytaszx.semantics.decide import counts_from_zero
 
         if not sides:
             return
         self.from_zero |= counts_from_zero(*sides)
-        for c in defined_conditions(*sides):
+        conditions = defined_conditions(*sides)
+        seen = frozenset[str]().union(*map(_diagram_free_symbols, sides))
+        read = {x for c in conditions for e in (c.base, c.exponent) if e for x in e.free_symbols}
+        for x in sorted(read, key=str):
+            raw = str(x.name)
+            if raw in seen | self.sym.params.keys() | self.mults or x in (INDEX, INDEX2):
+                continue
+            if x.is_integer and x.is_nonnegative:
+                self.from_zero.add(raw)
+            if not x.is_integer or x.is_nonnegative:
+                self.sym.name(x, "ℕ" if x.is_integer else "ℝ" if x.is_real else "ℂ")
+        for c in conditions:
             if not c.free_symbols <= self.sym.params.keys() | self.mults:
                 continue
             point = c.excluded
@@ -4355,7 +4367,11 @@ class _Export:
 
     def handed(self, text: str) -> str:
         """``text`` with the hypotheses of the theorems when a scalar is undefined somewhere."""
-        return LeanText(text, self.assumed) if self.where or self.nonzero_counts else text
+        return (
+            LeanText(text, self.assumed)
+            if self.where or self.where_mults or self.nonzero_counts
+            else text
+        )
 
 
 READ_CHUNK = 1 << 22

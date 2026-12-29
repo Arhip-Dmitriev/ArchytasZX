@@ -321,8 +321,11 @@ def _prop(cond: Cond, names: Names) -> str:
 
 def where_stated(assumed: Cond, names: Collection[str], left: Diagram, right: Diagram) -> Cond:
     """``assumed`` without the single values of the counts and dimensions ``names`` at which a
-    side is undefined."""
-    points = [c.excluded for c in needed_conditions(left, right)]
+    side is undefined, those below a least value of ``assumed`` left out."""
+    low = [b for b in _least(assumed) if b.relation == "≤"]
+    points = [
+        c.excluded for c in needed_conditions(left, right) if not any(b.implies(c) for b in low)
+    ]
     parts = [
         at_most(num(1), var(x.name)) if v == 0 else negated(equal(var(x.name), num(int(v))))
         for x, v in (p for p in points if p is not None)

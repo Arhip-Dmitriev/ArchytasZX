@@ -57,8 +57,12 @@ from . import test_lean_family_qubit as qubit
 from . import test_lean_hub as hub
 from . import test_lean_idx as idx
 from . import test_lean_open as line
+from . import test_lean_periodic as periodic
+from . import test_lean_text_sizes as sizes
+from . import test_meeting as meeting
 from . import test_open_width as open_width
 from . import test_pattern_width as pattern
+from . import test_qft_fourier as shifts
 from . import test_tree_w_fusion as tree
 from .test_general_box import DOUBLE
 from .test_lean_net import needs_lean
@@ -75,6 +79,7 @@ UNITS: dict[str, tuple[str, str]] = {
 """The two sides of each unit but dqc1."""
 
 STATED = {
+    "ripple_increment": {"n/n": "(h_def0 : n ≠ 0)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
     "coined_quantum_walk": {"n/n": "(hn : 1 ≤ n)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
     "ghz_log_depth": {"n/n": "(h_def0 : n ≠ 0)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
     "qram": {"n/n": "(h_def0 : n ≠ 0)", "(n - 2)/(n - 2)": "(h_def0 : n ≠ 2)"},
@@ -144,7 +149,7 @@ WIDE = {
 FACTORS = {
     "(n - 2)/(n - 2)": "n ≠ 2",
     "(2^n - n - 2)/(2^n - n - 2)": "((2 : ℂ) ^ n)",
-    "(n*s - 1)/(n*s - 1)": "((n : ℂ) * ",
+    "(n*s - 1)/(n*s - 1)": "* (n : ℂ))",
 }
 """A cancelled factor and a part of the hypothesis it gives."""
 
@@ -266,6 +271,41 @@ def test_a_phase_per_copy_states_the_condition_at_every_copy(place: str) -> None
 @pytest.mark.parametrize("place", ["j-1", "n-j", "j-s", "n+d-3"])
 def test_lean_proves_a_phase_per_copy_with_the_condition(place: str, tmp_path: Path) -> None:
     ok, output = check(_copies(place)[0], str(tmp_path / "copies.lean"))
+    assert ok and "sorry" not in output, output
+
+
+OTHERS = {
+    "ripple increment": UNITS["ripple_increment"],
+    "family of shifts": shifts.EQUAL["shifts s and t"],
+    "two boxes": shifts.EQUAL["inverse then qft, two boxes"],
+    "legs of a spider": sizes.CASES["dim d, scalar d^(-n/2)"],
+    "periodic": periodic.PERIODIC["shifts"],
+    "copies regrouped": line.CASES["two copies in one"],
+    "equal copies": line.CASES["one Fourier box and five"],
+    "a box moved": line.CASES["a Fourier box moved through a chain"],
+    "chains that meet": meeting.OTHER["two_wires"],
+}
+"""A pair of each other export of a family with a box."""
+
+
+def _other(name: str, factor: str) -> tuple[str, tuple[Diagram, Diagram]]:
+    left, right = OTHERS[name][:2]
+    pair = parse_dsl(_with_factor(left, factor)), parse_dsl(right)
+    theorem = decide_equal(*pair).proof
+    assert isinstance(theorem, kernel.Theorem)
+    return kernel.lean(theorem), pair
+
+
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("factor", ["s/s", *FACTORS])
+@pytest.mark.parametrize("name", OTHERS)
+def test_lean_proves_the_other_families_with_the_condition(
+    name: str, factor: str, tmp_path: Path
+) -> None:
+    source, pair = _other(name, factor)
+    assert "\naxiom " not in source and unstated(source, "main", pair) == ""
+    ok, output = check(source, str(tmp_path / "other.lean"))
     assert ok and "sorry" not in output, output
 
 

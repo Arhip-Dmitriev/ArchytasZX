@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, Self
 
 import sympy as sp  # type: ignore[import-untyped]
@@ -40,6 +40,8 @@ __all__ = [
     "held",
     "hypotheses",
     "own_symbols",
+    "restated",
+    "top_binders",
     "typed",
     "unstated",
     "with_left_out",
@@ -150,7 +152,7 @@ def written(c: Defined, names: Names) -> str:
 
 def hypotheses(conditions: Iterable[Defined], names: Names, start: int = 0) -> list[Hypothesis]:
     """The ``conditions`` as hypotheses ``h_def`` numbered from ``start``, those :func:`written`
-    has no text for left out."""
+    has no text for left out and those of one text joined."""
     out: list[Hypothesis] = []
     for c in conditions:
         name, point = f"h_def{start + len(out)}", c.excluded
@@ -159,7 +161,11 @@ def hypotheses(conditions: Iterable[Defined], names: Names, start: int = 0) -> l
             if point[1] >= 0:
                 out.append(bound(name, lean, point[0], "≠", int(point[1])))
         elif text := written(c, names):
-            out.append(Hypothesis(name, text, (c,)))
+            same = next((i for i, h in enumerate(out) if h.text == text), None)
+            if same is None:
+                out.append(Hypothesis(name, text, (c,)))
+            else:
+                out[same] = replace(out[same], facts=(*out[same].facts, c))
     return out
 
 
@@ -216,6 +222,102 @@ def binders(names: Names) -> str:
     return "".join(f" ({x} : {kind})" for x, kind in names.values())
 
 
+def top_binders(text: str) -> list[tuple[str, str]]:
+    """The names and the type of each binder ``(x y : type)`` of ``text``, nested ones left out."""
+    out, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+            start = i + 1 if depth == 1 else start
+        elif ch == ")":
+            depth -= 1
+            if not depth:
+                names, _, kind = text[start:i].partition(" : ")
+                out.append((names, kind))
+    return out
+
+
+_BOUND = re.compile(r"(?: \((?:[^()]|\([^()]*\))*\))*(?=\s*:)")
+_FORALL = re.compile(r" : [^\n]*∀ \([^()]* : ℕ\),(?=\n)")
+
+
+def restated(source: str, name: str, pair: tuple[Diagram, Diagram]) -> str:
+    """``source`` with the conditions of ``pair`` as hypotheses of its final theorems, which bind
+    the symbols of ``pair``; unchanged when a symbol has no binder or another theorem reads
+    them."""
+    if held(source) or not (conditions := needed_conditions(*pair)):
+        return source
+    given: list[Hypothesis] = []
+    text, passed = source, ""
+    for m in reversed(_theorems(source, name)):
+        every = _FORALL.match(m[3])
+        head = every or _BOUND.match(m[3])
+        if head is None:
+            return source
+        end, bound = head.end(), top_binders(head[0])
+        names = _bound_names(bound, pair)
+        if names is None or (every and any(kind != "ℕ" for _, kind in names.values())):
+            return source
+        more = own_symbols(pair, names, {x for xs, _ in bound for x in xs.split()})
+        given = hypotheses(conditions, {**names, **more})
+        said = binders(more) + "".join(f" {h.printed()}" for h in given)
+        passed = "".join(f" {t}" for t, _ in more.values()) + "".join(f" {h.name}" for h in given)
+        at = m.start(3) + end
+        rest = text[at:]
+        if every:
+            said = f" ∀{said},"
+            opened = re.search(r":=\n  fun ([\w ']+) =>", rest)
+            if opened is None:
+                return source
+            took = " _" * (len(more) + len(given))
+            rest = rest[: opened.end(1)] + took + rest[opened.end(1) :]
+        if m[0].startswith(f"theorem {name}_diagrams"):
+            rest = re.sub(rf"\({name}((?: [\w']+)+)\)", rf"({name}\1{passed})", rest)
+        text = text[:at] + said + rest
+    calls = re.findall(rf"(?<![\w'.])(?<!theorem ){name}(?![\w'.])[^\n]*", _bare(text))
+    if not given or any(f"{passed})" not in c for c in calls):
+        return source
+    return LeanText(text, given)
+
+
+def _bound_names(
+    bound: Sequence[tuple[str, str]], pair: tuple[Diagram, Diagram]
+) -> dict[str, tuple[str, str]] | None:
+    """The binders of the symbols that the conditions and the sides of ``pair`` read, None when one
+    has none; a lone count may be bound as ``n``."""
+    from archytaszx.diagram.bangbox import free_mult_symbols
+    from archytaszx.semantics.check import _diagram_free_symbols
+    from archytaszx.semantics.kernel import _var
+    from archytaszx.semantics.lean_net import parameter_name
+
+    if any(d.family is not None for d in pair):
+        return None
+    kinds = {x: kind for names, kind in bound for x in names.split()}
+    seen = _diagram_free_symbols(pair[0]) | _diagram_free_symbols(pair[1])
+    counts = free_mult_symbols(pair[0]) | free_mult_symbols(pair[1])
+    ports = [p for d in pair for v in d.nodes.values() for p in (*v.outputs, *v.inputs)]
+    dims = frozenset[str]().union(*(p.dim.free_symbols for p in ports))
+
+    def way(raw: str, kind: str) -> str:
+        ways = {t for t in (parameter_name(raw), _var(raw)) if kinds.get(t) == kind}
+        if not ways and counts & seen == {raw} and "n" not in seen and kinds.get("n") == "ℕ":
+            return "n"
+        return ways.pop() if len(ways) == 1 else ""
+
+    if not all(way(raw, "ℕ") for raw in (counts | dims) & seen):
+        return None
+    out: dict[str, tuple[str, str]] = {}
+    exprs = [e for c in needed_conditions(*pair) for e in (c.base, c.exponent) if e is not None]
+    for x in {x for e in exprs for x in e.free_symbols if str(x.name) in seen}:
+        raw = str(x.name)
+        for kind in ("ℕ",) if x.is_integer else ("ℝ", "ℂ"):
+            if lean := way(raw, kind):
+                out[raw] = (lean, kind)
+        if raw not in out:
+            return None
+    return out if len({t for t, _ in out.values()}) == len(out) else None
+
+
 def unstated(
     source: str, name: str, pair: tuple[Diagram, Diagram], clauses: Sequence[Clause] = ()
 ) -> str:
@@ -247,12 +349,22 @@ def _printed(source: str, name: str, given: Sequence[Hypothesis]) -> bool:
     )
 
 
+def _bare(source: str) -> str:
+    """``source`` with blank comments."""
+    return re.sub(r"/-.*?-/", lambda m: " " * len(m[0]), source, flags=re.DOTALL)
+
+
 def _statements(source: str, name: str) -> list[str]:
-    """The statements of the theorems ``name`` and ``name_diagrams`` of ``source`` that stand in
-    the fewest namespaces, comments left out."""
-    source = re.sub(r"/-.*?-/", "", source, flags=re.DOTALL)
+    """The statements of :func:`_theorems`."""
+    return [m[3] for m in _theorems(source, name)]
+
+
+def _theorems(source: str, name: str) -> list[re.Match[str]]:
+    """The theorems ``name`` and ``name_diagrams`` of ``source`` that stand in the fewest
+    namespaces, comments blank, the statement as group 3."""
+    source = _bare(source)
     theorem = rf"theorem {re.escape(name)}(?:_diagrams)?(?![\w'.])(.*?)(?::=|\n  \| )"
-    found: dict[int, list[str]] = {}
+    found: dict[int, list[re.Match[str]]] = {}
     spaces: list[str] = []
     for m in re.finditer(
         rf"^(?:namespace (\S+)|end (\S+)|{theorem})", source, re.MULTILINE | re.DOTALL
@@ -263,7 +375,7 @@ def _statements(source: str, name: str) -> list[str]:
             if spaces and spaces[-1] == m[2]:
                 spaces.pop()
         else:
-            found.setdefault(sum(s.count(".") + 1 for s in spaces), []).append(m[3])
+            found.setdefault(sum(s.count(".") + 1 for s in spaces), []).append(m)
     return found[min(found)] if found else []
 
 

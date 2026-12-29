@@ -154,7 +154,7 @@ from archytaszx.semantics.induction import (
 )
 from archytaszx.semantics.lean_fraction import export_fraction
 from archytaszx.semantics.lean_scalar import ScalarUnsupported
-from archytaszx.semantics.lean_stated import Hypothesis, LeanText, carry, unstated
+from archytaszx.semantics.lean_stated import Hypothesis, LeanText, carry, restated, unstated
 from archytaszx.semantics.prove import (
     _INDUCTION_ERRORS,
     InductionProof,
@@ -4147,6 +4147,9 @@ def _lean(
             raise KernelError(f"no Lean export of a family of bounded width: {exc}") from exc
     if semantic and not guards:
         for source in _semantic_sources(theorem, name, describe):
+            if not _unstated(source, name, theorem):
+                return source
+            source = restated(source, name, (theorem.lhs, theorem.rhs))
             if not _unstated(source, name, theorem):
                 return source
     out = _Lean(describe or _summary, semantic)
