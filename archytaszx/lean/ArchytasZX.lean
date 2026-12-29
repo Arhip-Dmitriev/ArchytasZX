@@ -259,6 +259,7 @@ import ArchytasZX.TreePiece
 import ArchytasZX.IdxHub
 import ArchytasZX.IdxHubNum
 import ArchytasZX.IdxHubClose
+import ArchytasZX.RangeIdx
 import ArchytasZX.RangeMore
 import ArchytasZX.RangeRemove
 import ArchytasZX.RangeScalar
