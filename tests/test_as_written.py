@@ -785,3 +785,15 @@ def test_a_value_without_a_form_leaves_the_pair_as_it_is() -> None:
     left, right = parse_dsl(_PLAIN.format("sqrt(s^2)")), parse_dsl(_PHASED.format("s", "s"))
     a, b = joined(left, right)
     assert a is left and b is right
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("head", ["e = Z(0 -> 1, 2^x); f = Z(1 -> 0, 2^x); e -> f", None])
+def test_no_refutation_where_a_scalar_is_undefined(head: str | None, swap: bool) -> None:
+    box = "g = Z(0 -> 1, literal 2); h = Z(1 -> 0, literal 2); g -> h; repeat x: g, h"
+    sides = [
+        parse_dsl(f"count x; {head or box}; scalar x/x"),
+        parse_dsl(f"count x; {box}; scalar 0^x+1"),
+    ]
+    decision = decide_equal(*(reversed(sides) if swap else sides))
+    assert not decision.claims_unequal, decision.reason

@@ -770,7 +770,9 @@ def _oracle_compare(
 ) -> tuple[str | None, ComparisonResult | None]:
     """(refusal, mismatch): why the oracle could not evaluate ``assignment`` (None when it did),
     and its EXACT comparison's mismatch above ``tolerance * max(1, largest entry modulus)``, which
-    :func:`~archytaszx.semantics.check.compare` confirms."""
+    :func:`~archytaszx.semantics.check.compare` confirms, where both sides are defined."""
+    from archytaszx.semantics.defined import undefined_expression
+
     if not _admissible(assignment, table):
         return "breaks a symbol's assumptions", None
     try:
@@ -785,7 +787,12 @@ def _oracle_compare(
         )
     except _SAMPLE_ERRORS as exc:
         return f"{type(exc).__name__}: {exc}", None
-    return None, None if result.matched else result
+    if result.matched:
+        return None, None
+    for side in (left, right):
+        if undefined := undefined_expression(side, assignment):
+            return undefined, None
+    return None, result
 
 
 _SIZE_GROWTH = 16
