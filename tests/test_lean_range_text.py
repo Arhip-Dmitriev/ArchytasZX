@@ -1,0 +1,76 @@
+"""Texts with general boxes read as Lean reads them, and tied to their export."""
+
+from __future__ import annotations
+
+import pytest
+
+from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import kernel
+from archytaszx.semantics.decide import decide_equal
+from archytaszx.semantics.lean_range_bridge import with_ranges_text
+from archytaszx.semantics.lean_range_text import RangeUnread, read_ranges
+
+CHAIN = """dim d
+count n
+v = Z(1 -> 1) phase{k: k/d}
+repeat j<n as A: v
+link v.out0[j] -> v.in0[j+1] when j+1<n
+inputs v.in0[0] when n>=1
+outputs v.out0[n-1] when n>=1"""
+SPLIT = CHAIN.replace("k/d}", "k/(2*d)}\nw = Z(1 -> 1) phase{k: k/(2*d)}").replace(
+    "A: v\nlink v.out0[j] -> v.in0[j+1]",
+    "A: v, w\nwire v.out0 -- w.in0\nlink w.out0[j] -> v.in0[j+1]",
+)
+RIGHT = SPLIT.replace("outputs v", "outputs w")
+
+
+def test_a_chain_is_read_with_its_ranges() -> None:
+    s = read_ranges(CHAIN, ["n", "d"])
+    below = ("and", ("le", ("num", 0), ("var", "j")), ("lt", ("var", "j"), ("var", "n")))
+    assert [g.names for g in s.home] == [("j",)] and s.home[0].cond == below
+    ((port, out), (other, into)) = s.links[0].ends
+    assert (port, out) == (("v", True, 0), (("var", "j"),))
+    assert (other, into) == (("v", False, 0), (("+", ("var", "j"), ("num", 1)),))
+    assert [f.ends[0][1] for f in s.slots] == [(("num", 0),), (("-", ("var", "n"), ("num", 1)),)]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [
+        ("j+1<n", "j%2=0", "remainder"),
+        ("j<n as", "w in 2^n as", "words of digits"),
+        ("phase{k: k/d}", "phase{k: k/(n-4)}", "not surely positive"),
+        ("phase{k: k/d}", "phase{k: k*z/d}", "names z"),
+        ("v.in0[j+1]", "v.in0[j*n]", "no sum of indices"),
+        ("v.in0[j+1]", "v.in0[j, 1]", "another number of indices"),
+        ("count n", "count n\nscalar 2", "begins with scalar"),
+    ],
+)
+def test_a_form_without_a_reading_is_named(old: str, new: str, why: str) -> None:
+    assert old in CHAIN
+    with pytest.raises(RangeUnread, match=why):
+        read_ranges(CHAIN.replace(old, new), ["n", "d"])
+
+
+def test_the_export_is_tied_to_the_texts_it_was_made_from() -> None:
+    a, b = parse_dsl(CHAIN), parse_dsl(RIGHT)
+    proof = decide_equal(a, b).proof
+    assert proof is not None
+    source = kernel.lean(proof)
+    full = with_ranges_text(source, a, b, (CHAIN, RIGHT))
+    assert "theorem main_text" in full and "SameG" in full and "sorry" not in full
+    assert "import ArchytasZX.ReadRange" in full
+    for old, new in (
+        ("phase{k: k/d}", "phase{k: 2*k/d}"),
+        ("j+1<n", "j+2<n"),
+        ("[j+1]", "[j+2]"),
+        ("j<n as", "j<n+1 as"),
+        ("[n-1]", "[0]"),
+        ("in0[0] when n>=1", "in0[0]"),
+        ("Z(", "X("),
+    ):
+        assert old in CHAIN
+        with pytest.raises(RangeUnread):
+            with_ranges_text(source, a, b, (CHAIN.replace(old, new), RIGHT))
+    with pytest.raises(RangeUnread):
+        with_ranges_text(source, a, b, (RIGHT, CHAIN))

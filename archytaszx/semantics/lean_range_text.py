@@ -485,8 +485,11 @@ class _Text:
         a, b = body[:at], body[at + 2 :]
         try:
             return self.family([a, b], when, legs)
-        except RangeUnread:
-            f = self.family([b, a], when, legs)
+        except RangeUnread as first:
+            try:
+                f = self.family([b, a], when, legs)
+            except RangeUnread:
+                raise first from None
             return replace(f, ends=f.ends[::-1])
 
     def places(self) -> Source:
