@@ -270,7 +270,17 @@ def corollary(
     fresh: dict[str, str] = {}
     integral: set[str] = set()
     naturals = {n for b in binders if b.type in ("ℕ", "Nat") for n in b.names}
+    reals = {n for b in binders if b.type == "ℝ" for n in b.names}
     whole: list[str] = []
+
+    def cast(text: str, v: str, value: str) -> str:
+        """``text`` with each cast of ``v`` a cast of ``value`` from the type of ``v``."""
+        if v in reals:
+            return re.sub(rf"\({re.escape(v)} : ℂ\)", f"(({value} : ℝ) : ℂ)", text)
+        if v in fresh and fresh[v] not in integral and v in naturals:
+            return re.sub(rf"\({re.escape(v)} : ([ℂℝ])\)", rf"(({value} : ℕ) : \1)", text)
+        return text
+
     for clause in clauses:
         v = bound(clause.symbol)
         if v in naturals:
@@ -313,7 +323,7 @@ def corollary(
     for b in binders:
         kind = b.type
         for v, value in values.items():
-            kind = _sub(kind, v, value)
+            kind = _sub(cast(kind, v, value), v, value)
         bare = re.sub(r"\(\s*-?\d+\s*:\s*(?:ℕ|Nat)\s*\)", "0", kind)
         closed = b.open == "(" and kind != b.type and not re.search(r"[A-Za-z_]", bare)
         kept: list[str] = []
@@ -343,9 +353,7 @@ def corollary(
             if len(kept_hyps) < len(hyps):
                 lost.add(n)
     for v, value in values.items():
-        if v in fresh and fresh[v] not in integral and v in naturals:
-            body = re.sub(rf"\({re.escape(v)} : ([ℂℝ])\)", rf"(({value} : ℕ) : \1)", body)
-        body = _sub(body, v, value)
+        body = _sub(cast(body, v, value), v, value)
     label = "at" if all(c.form == EQ for c in clauses if c.substitutes) else "restricted"
     named = [c for c in clauses if c.text()]
     text = ", ".join(c.text() for c in named if bound(c.symbol) in held - lost)

@@ -203,3 +203,26 @@ def test_an_exponent_over_the_naturals_is_named_once() -> None:
     assert isinstance(proof, kernel.Theorem | kernel.Symbolic)
     source = kernel.lean(proof)
     assert source.count("s can be any number, the last theorem is for whole numbers s >= 1") == 1
+
+
+_REAL = """namespace ArchytasZX.Export
+
+theorem main_diagrams (d : ℕ) (s : ℝ) (h_d : 0 < d) :
+    DEqual (E d s) (Complex.exp (Complex.I * (s : ℂ))) D0 (Complex.exp (Complex.I * (s : ℂ))) D1 :=
+  sorry
+
+end ArchytasZX.Export
+"""
+
+
+@pytest.mark.parametrize(
+    ("clause", "value"),
+    [
+        (parse_restriction("s = 1/2").clauses[0], "(1/2)"),
+        (Clause("s", PHASE, SHIFT, a=1, c=2, fresh="s1", source="s >= 2"), "(2 + 1 * s1)"),
+    ],
+)
+def test_a_value_of_a_real_symbol_is_cast_from_the_reals(clause: Clause, value: str) -> None:
+    last = corollary(_REAL, [clause])
+    last = last[last.rindex("\ntheorem ") :]
+    assert last.count(f"(Complex.I * (({value} : ℝ) : ℂ))") == 2 and "(s : ℂ)" not in last
