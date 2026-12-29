@@ -26,6 +26,8 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from archytaszx.semantics.lean_text_linked import Linked
+
 NUMBERS = (10007, 10163, 10429, 10711, 11003, 11393, 11789, 12227, 12689, 13177, 13681, 14221)
 """The numbers that can stand for the open names while a text is read by the elaborator."""
 
@@ -110,12 +112,18 @@ def side(
     unfold: str,
     scalar: str,
     tactic: str,
+    linked: Linked | None = None,
+    well: bool = False,
 ) -> str:
     """The Lean text of side ``i``: ``diagram`` is the diagram's name, its form in the theorem
     (empty for a plain one, else the expansion) and its copy counts; ``boxed``: whether it has
     boxes; ``doubled``: whether the pair and this side hold a discard; ``tactic`` proves its
-    scalar."""
+    scalar; ``linked``: the side when its boxes have links; ``well``: whether a plain diagram has
+    the theorem ``_ok``."""
     name, form, counts = diagram
+    whole = env
+    if linked is not None:
+        name, env = linked.base, f"{{ {env} with mult := fun _ => {linked.count} }}"
     both, own = (str(x).lower() for x in doubled)
     t = f"T{i}"
     vs = " ".join(free.bound)
@@ -147,6 +155,7 @@ def side(
     up = f"({src}.up {both})"
     k, dl = f"{t}_pairs", f"{t}_dims"
     out = [
+        linked.defined if linked is not None else "",
         f"\n/-- The text of side {i}. -/\ndef {t} : String := {quoted}\n",
         f"theorem {t}_chars : {t} = String.ofList (chars% {t}) := krfl\n",
         (
@@ -208,9 +217,13 @@ def side(
         f"theorem {t}_pos {free.binder}{hyps} : ∀ i ∈ {dl} {vs}, 0 < ({env}).dimv i := by\n"
         f"  unfold {dl}\n  text_dims\n"
     )
+    ruled = f"by\n  unfold {t}_classes\n  text_rules [{unfold}]"
+    if "cal.env []" in env:
+        out.append(fact("ruled", f"({t}_classes {vs}).all (calOK cal) = true"))
+        ruled = f"\n  cal_rules ({t}_ruled {vs})"
     out.append(
-        f"theorem {t}_phases {free.binder}{hyps} : ∀ c ∈ {t}_classes {vs}, PhC.OK ({env}) c := by\n"
-        f"  unfold {t}_classes\n  text_rules [{unfold}]\n"
+        f"theorem {t}_phases {free.binder}{hyps} : "
+        f"∀ c ∈ {t}_classes {vs}, PhC.OK ({env}) c := {ruled}\n"
     )
     outs = f"(outN {counts} ({sym('outs')}))" if form else f"{name}.outs.length"
     target = f"({name}.{form} {counts})" if form else name
@@ -218,7 +231,34 @@ def side(
     value = f"({total} * (starRingEnd ℂ) ({total}))" if doubled[0] else f"({total})"
     pos = " ".join(f"(Nat.succ_pos {bound(x)})" for x in free.positive)
     own_ = ", ".join(f"{t}_{x} {at}" for x in ("once", "mixed", "typed", "ends", "sc", "ec"))
-    if boxed:
+    if linked is not None and not linked.bare:
+        outs = linked.outs
+        target = f"({linked.goal})"
+        fit = linked.fit.format(pairs=f"({k} {vs})", dims=f"({dl} {vs})", dia=f"({t}_dia {vs})")
+        out.append(fact("links", f"{src}.links.map (·.2) = {linked.links}"))
+        rings = f"{src}.links.all ({src}.loops.contains ·.1)"
+        out.append(
+            fact("loops", f"(decide ({src}.loops ≠ []) && {rings}) = true")
+            if linked.ring
+            else fact("loops", f"{src}.loops = []")
+        )
+        out.append(fact("zero", f"{src}.phases.lookup 0 = none"))
+        out.append(fact("fit", f"{fit} = true"))
+        proof = (
+            f"{linked.lemma} ({t}_codes {vs}) ({t}_fit {at}) {t}_flat {t}_chars\n    "
+            f"({t}_read {vs}) ⟨{own_}⟩\n"
+            f"    ({t}_shape {at}) ({t}_links {at}) ({t}_loops {at})"
+            f"{' (Nat.succ_pos _)' if linked.ring else ''} ({t}_zero {at})\n"
+        )
+        out.append(
+            f"theorem {t}_flat (j : ℕ) : ({whole}).phase 0 j = 0 := by\n"
+            f"  first | rfl | simp [{unfold}]\n"
+        )
+        if linked.ring == "none":
+            none = f"chkSB ({k} {vs}) ({dl} {vs}) {linked.ends} ({t}_dia {vs}) {name} = true"
+            out.append(fact("none", none))
+            out.append(fact("some", f"decide ({src}.links ≠ []) = true"))
+    elif boxed:
         out.append(fact("links", f"{up}.links = []"))
         out.append(
             fact(
@@ -234,10 +274,18 @@ def side(
         out.append(
             fact("fit", f"chkSP ({sym('tab')}) ({k} {vs}) ({dl} {vs}) ({t}_dia {vs}) {name} = true")
         )
-        if form:
-            out.append(fact("plain", f"{target} = {name}"))
-            well = f"(Diagram.WF_of_WFb {name}_ok.1)"
-            proof = f"sideSP_ok ({t}_codes {vs}) (wired_of_WF {well}) {well}.wdim ({t}_plain {at})"
+        if linked is not None:
+            target = f"({linked.goal})"
+            cases = "cases u <;> exact krfl" if linked.ring else "exact krfl"
+            out.append(
+                f"theorem {t}_plain : ∀ {vs} : ℕ, {target} = {name} := by\n  intro u\n  {cases}\n"
+            )
+        if form or linked is not None or well:
+            if form:
+                out.append(fact("plain", f"{target} = {name}"))
+            shaped = f"(Diagram.WF_of_WFb {name}_ok.1)"
+            same = f"({t}_plain {at})" if form or linked is not None else "rfl"
+            proof = f"sideSP_ok ({t}_codes {vs}) (wired_of_WF {shaped}) {shaped}.wdim {same}"
         else:
             proof = f"sideSP_ok ({t}_codes {vs}) (wired_of_fit {name}_chk ({t}_fit {at}))"
             proof += f" (dims_of_check {name}_chk) rfl"
@@ -246,16 +294,41 @@ def side(
     said = f"SideAt [{named}] {both} {own} {{outs}} {t} {{env}}\n    {{value}} {{target}}"
     said = said.format(
         outs=_at(outs, free),
-        env=f"({_at(env, free)})",
+        env=f"({_at(whole, free)})",
         value=_at(value, free),
         target=_at(target, free),
     )
-    out.append(f"theorem {t}_side {free.binder} :\n    {said} :=\n  {proof}")
+    if linked is not None and linked.ring and not linked.bare:
+        out.append(_by_cases(t, vs, said, proof, linked.ring, pos))
+    else:
+        out.append(f"theorem {t}_side {free.binder} :\n    {said} :=\n  {proof}")
     out.append(
         f"theorem {t}_total {free.binder}{hyps} :\n    {value} = 1 * {scalar} := by\n"
         f"  unfold {t}_scalars {t}_copies\n  {tactic}\n"
     )
     return "\n".join(out)
+
+
+def _by_cases(t: str, x: str, said: str, proof: str, ring: str, pos: str) -> str:
+    """The theorem of a ring's side by cases of its count ``x``."""
+
+    def at(term: str, value: str) -> str:
+        return re.sub(rf"\b{re.escape(x)}\b", value, term)
+
+    zero = proof
+    own = ", ".join(f"{t}_{part} {x}" for part in ("once", "mixed", "typed", "ends", "sc", "ec"))
+    if ring == "none":
+        zero = (
+            f"sideSZ_ok ({t}_codes {x}) (Diagram.WF_of_WFb (by decide +kernel))\n"
+            f"    (by decide +kernel) rfl {t}_chars ({t}_read {x}) ⟨{own}⟩\n"
+            f"    ({t}_shape {x}) (of_decide_eq_true ({t}_some {x}))\n"
+            f"    ({t}_loops {x}) ({t}_none {x})\n"
+            f"    ({t}_pos {x} {pos}) ({t}_cls {x}) ({t}_dimS {x}) ({t}_phases {x} {pos})\n"
+        )
+    return (
+        f"theorem {t}_side : ∀ {x} : ℕ,\n    {said}\n"
+        f"  | 0 => {at(zero, '0')}  | {x} + 1 => {at(proof, f'({x} + 1)')}"
+    )
 
 
 def used_names(names: Sequence[str]) -> str:

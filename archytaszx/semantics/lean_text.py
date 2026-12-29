@@ -22,6 +22,7 @@ writes out from the diagram (``ArchytasZX/ReadPage.lean``).
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -42,6 +43,7 @@ from archytaszx.semantics.lean_net import (
 )
 from archytaszx.semantics.lean_read import TOO_LARGE, unread, used_in
 from archytaszx.semantics.lean_text_form import form_tactic, weight_order
+from archytaszx.semantics.lean_text_linked import Linked, Unlinked, copies, linked
 from archytaszx.semantics.lean_text_open import (
     MOST,
     SMALL,
@@ -503,14 +505,14 @@ def _ending(
         raise TextUnread("the theorem is over templates and their copies, at every dimension")
     if re.search(r"\ndef idxL\b|\(treeD ", source):
         raise TextUnread("the theorem is over templates and their copies, at every count")
+    if at < 0 and re.search(r"\ndef (F[AL] : FamDiagram|LA : Diagram)", source):
+        at, name = held.rfind("\ntheorem main "), "main"
     if at < 0 and "import ArchytasZX.BoundedWidth" in source:
         raise TextUnread("the theorem is over templates and their copies, at every count")
     if at < 0 and "\nnamespace General\n" in source:
         raise TextUnread(
             "the theorem is over ranges of indices that the program made from the boxes"
         )
-    if at < 0 and re.search(r"\ndef (FA : FamDiagram|LA : Diagram)", source):
-        raise TextUnread("the theorem is over the boxed diagram at every count")
     if at < 0:
         raise TextUnread("the export does not end in a theorem over the diagrams")
     said = _said(source, at + len(f"\ntheorem {name} "))
@@ -1368,8 +1370,15 @@ def _open(
     assert free is not None
     if ending.differ:
         raise TextUnread("a refutation at open names")
-    _, _, unfold = _phases(source, ending)
-    unfold = f"{unfold.removesuffix(', ΦQ')}, Δ"
+    chained = any(re.search(_LINKED, x) for x in ending.diagrams)
+    if any("scal cal " in x for x in ending.scalars):
+        raise TextUnread("the scalars are read from a table by the residue of the count")
+    if chained:
+        unfold = _args(_bare(ending.env))[0]
+        if unfold == "cal.env":
+            unfold = "Cal.env, Cal.at_, cal"
+    else:
+        unfold = f"{_phases(source, ending)[2].removesuffix(', ΦQ')}, Δ"
     if "Fam.env" in unfold:
         unfold += ", Fam.dimv"
     if "\ndef bundL " in source:
@@ -1378,7 +1387,8 @@ def _open(
     _unsaid(texts, free.names)
     _named(texts, free.names)
     free = _with_numbers(free, texts)
-    proved = _proof_sizes(source, ending)
+    proved = _linked_sizes(source, ending) if chained else _proof_sizes(source, ending)
+    modules = ["ReadSym", "ReadCal"] if "cal.env []" in ending.env else ["ReadSym"]
     for i, text in enumerate(texts):
         _sizes_covered(text)
         for values in (dict(zip(free.names, free.numbers, strict=True)), free.least):
@@ -1392,11 +1402,24 @@ def _open(
             raise TextUnread("a repeat or chain in a text with discards")
         parts = _args(_bare(ending.diagrams[i]))
         name, _, form = parts[0].partition(".")
+        chain = None
+        if re.search(_LINKED, ending.diagrams[i]):
+            if any(held):
+                raise TextUnread("a chain in a text with discards")
+            chain = _chain(source, i, _bare(ending.diagrams[i]), read)
+            name, form = chain.base, ""
+            modules.append("ReadSymFam")
         if form not in ("", "expandK"):
             raise TextUnread(f"the proof expands a diagram by {form} at open names")
-        raw = _raw(source[ending.start :], name)
+        raw = _raw(chain.defined if chain and chain.defined else source[ending.start :], name)
         _agree(double(read) if any(held) else read, raw)
+        if chained and (chain is None or chain.bare):
+            if f"\ntheorem {name}_ok " in source:
+                raise TextUnread("the proof has a side of another form")
+            out.append(f"\ntheorem {name}_ok : {name}.WFb ∧ True := ⟨by decide +kernel, trivial⟩\n")
         shape = (name, form, " ".join(parts[1:]))
+        said = _written(source, ending.scalars[i], [used := _args(_bare(ending.scalars[i]))[0]])
+        opened = f"unfold {used}\n  " if said != ending.scalars[i] else ""
         out.append(
             side(
                 i,
@@ -1408,7 +1431,9 @@ def _open(
                 (any(held), held[i]),
                 unfold,
                 ending.scalars[i],
-                _scalar_tactic(text, ending.scalars[i], free, any(held)),
+                opened + _scalar_tactic(text, said, free, any(held)),
+                chain,
+                chained,
             )
         )
     _marked(out, origins)
@@ -1419,7 +1444,58 @@ def _open(
         body = body[: -len(end)]
     else:
         body += f"\n\nnamespace {ending.space}\n\nopen ArchytasZX\n"
-    return _imported(f"{body}\n{''.join(out)}{end}\n", "ArchytasZX.ReadSym")
+    whole = f"{body}\n{''.join(out)}{end}\n"
+    for module in dict.fromkeys(modules):
+        whole = _imported(whole, f"ArchytasZX.{module}")
+    return whole
+
+
+_LINKED = r"\.(?:famExpand|expandOpen)\b|\bside[LR]\b"
+"""The copies of a side with links."""
+
+
+def _chain(source: str, i: int, term: str, read: Diagram) -> Linked:
+    """Side ``i``, stated as the linked copies ``term``, with the wires and legs of ``read``."""
+    rank = {int(n): j for j, n in enumerate(sorted(read.nodes))}
+    wires = []
+    for w in read.wires:
+        a, b = _port(w.a, rank), _port(w.b, rank)
+        wires.append((b, a) if b[1] and not a[1] else (a, b))
+    outs = [_port(p, rank) for p in read.boundary_outputs]
+    ins = [_port(p, rank) for p in read.boundary_inputs]
+    try:
+        ring = any(box.cyclic for box in read.bang_boxes.values())
+        return linked(source, i, term, (wires, outs, ins, len(rank)), _args, ring)
+    except Unlinked as exc:
+        raise TextUnread(str(exc)) from exc
+
+
+def _linked_sizes(source: str, ending: _Ending) -> list[str]:
+    """The sizes of the environment of ``ending`` and its copy counts as Lean terms."""
+    head = _args(_bare(ending.env))
+    counts = []
+    for x in ending.diagrams:
+        with contextlib.suppress(Unlinked):
+            counts.append(copies(source, _bare(x), _args).count)
+    if head[0] == "cal.env":
+        listed = re.search(r"\n  dims := \[([\d, ]*)\]\n", source)
+        if listed is None:
+            raise TextUnread("no table of sizes")
+        sizes = [x.strip() for x in listed[1].split(",") if x.strip()]
+        return [*sizes, *counts, *(f"({a}) ^ ({b})" for a in sizes for b in counts)]
+    at = source.find(f"\nnoncomputable def {head[0]} ", ending.start)
+    if at < 0:
+        raise TextUnread("no table of sizes")
+    body = source[at : source.index("\n\n", at + 1)]
+    names = re.findall(r"\((\w+) : [ℕℝ]\)", body.partition(" : Env")[0])
+    table = re.search(r"dimv := fun([\s\S]*?),\n    phase", body)
+    if table is None:
+        raise TextUnread("no table of sizes")
+    values = dict(zip(names, head[1:], strict=False))
+    rows = [x.strip() for x in re.findall(r"=>([^|]*)", table[1])]
+    sizes = [re.sub(r"\b[A-Za-z_]\w*\b", lambda m: values.get(m[0], m[0]), x) for x in rows]
+    sizes = [re.sub(r"^\((.*) : ℕ\)$", r"\1", x) for x in sizes]
+    return [*sizes, *counts, *(f"({a}) ^ ({b})" for a in sizes for b in counts)]
 
 
 _TREE = {"+": "add", "*": "mul", "^": "pow", "-": "sub", "var": "name", "/": "div"}

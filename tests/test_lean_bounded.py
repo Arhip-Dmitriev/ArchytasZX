@@ -64,7 +64,7 @@ def test_the_export_is_a_theorem_about_the_diagrams(name: str) -> None:
     statement = text[text.index("theorem main") :]
     assert "DEqual" in statement and "FL.famExpand" in statement and "FR.famExpand" in statement
     closed = "ring" in name
-    assert ("theorem main : ∀ n : ℕ," in text or "ℝ) : ∀ n : ℕ," in text) == closed
+    assert ("\n  cases n with\n  | zero => exact main_zero" in text) == closed
     assert ("(FL0.famExpand 0)" in text) == closed
 
 

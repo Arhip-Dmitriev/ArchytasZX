@@ -524,10 +524,10 @@ def test_long_texts_w_nodes_and_chains_that_differ_are_stated(left: str, right: 
     assert any("at the sizes they give, are different tensors;" in line for line in lines)
 
 
-def test_a_chain_proof_over_axioms_says_that_no_text_is_read() -> None:
-    source, lines = _export(_decided(CHAIN, "dim d = 2\nb = Z(1 -> 1, d)"), CERT)
-    assert "main_text" not in source
-    assert any(line.startswith(f"lean: {lean_text.UNREAD}: ") for line in lines)
+def test_a_chain_of_a_fixed_count_is_stated() -> None:
+    source, _lines = _export(_decided(CHAIN, "dim d = 2\nb = Z(1 -> 1, d)"), CERT)
+    assert _stated(source) == ": Same T0 T1"
+    assert lean_text.UNREAD not in source
 
 
 def test_saved_and_loaded_sides_keep_their_texts() -> None:

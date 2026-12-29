@@ -198,7 +198,8 @@ def _fam(d: Diagram, index: sp.Symbol, count: sp.Expr) -> _Fam:
             out.append((hold(q), q[1], 0) if q in ports else q)
         return out
 
-    outs, ins = slots(d.boundary_outputs), slots(d.boundary_inputs)
+    ins = slots(d.boundary_inputs)
+    outs = slots(d.boundary_outputs)
     if set(ends) != ports:
         raise PathSumUnsupported("a link port on no wire")
     scalar = sp.sympify(d.scalar.to_sympy())

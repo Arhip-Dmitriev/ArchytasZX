@@ -202,23 +202,23 @@ def _read(side: bw.Side, p: int, q: int, ratio: Terms) -> _Side:
     ends: dict[PortRef, Port] = {}
     taken: set[frozenset[PortRef]] = set()
     boundary = {}
-    for link in side.links:
-        for ref in (link.p, link.q):
-            other = side.partner.get(ref)
-            if other is not None and other not in side.link:
-                ends[ref] = _port(other)
-                taken.add(frozenset((ref, other)))
-            if other is not None and other in side.link and ref not in ends:
-                x = held(side._dim(ref))
-                towards = not _port(ref)[1]
-                ends[ref], ends[other] = (x, towards, 0), (x, not towards, 0)
-                taken.add(frozenset((ref, other)))
-        for ref in (link.p, link.q):
-            if ref not in ends:
-                x = held(side._dim(ref))
-                towards = not _port(ref)[1]
-                ends[ref] = (x, towards, 0)
-                boundary[ref] = (x, not towards, 0)
+    for a, b in wires:
+        if a in side.link and b in side.link:
+            x = held(side._dim(a))
+            for ref in (a, b):
+                ends[ref] = (x, not _port(ref)[1], 0)
+            taken.add(frozenset((a, b)))
+    for ref in (r for link in side.links for r in (link.p, link.q)):
+        other = side.partner.get(ref)
+        if other is not None and other not in side.link:
+            ends[ref] = _port(other)
+            taken.add(frozenset((ref, other)))
+    for ref in (*d.boundary_inputs, *d.boundary_outputs):
+        if ref in side.link:
+            x = held(side._dim(ref))
+            towards = not _port(ref)[1]
+            ends[ref] = (x, towards, 0)
+            boundary[ref] = (x, not towards, 0)
     out.links = [(_port(x.p), _port(x.q), ends[x.p], ends[x.q]) for x in side.links]
     out.wires = [(_port(a), _port(b)) for a, b in wires if frozenset((a, b)) not in taken]
     out.outs = [boundary.get(r) or _port(r) for r in d.boundary_outputs]
@@ -924,7 +924,8 @@ import ArchytasZX.StdWireFam
 count `n` and all real parameters. Each side is one template with its copies linked in a
 chain: `FamDiagram.famExpand n` is the diagram with `n` copies. An open link end, and the closing
 wire of a ring, stands behind a phaseless `Z(1 -> 1)`; `{name}` takes these nodes away again
-(`thinAll`: the two wires at each made one).{ring}
+(`thinAll`: the two wires at each made one; a node between two ends of the diagram or wired to
+itself stays, which happens only at the count 0).{ring}
 
 `cert` lists rows that span every pair of matrices that `m` copies can give, per residue of `n` and
 of `m`; the theorems `shape_ok` to `stop_ok` check by exact arithmetic in `ℚ(ζ)`, one variable per
@@ -1232,11 +1233,12 @@ def _at_every_count(
         f"  | n + 1 => {_written(sides[1], 'FR', _next(sides[1]))}",
         "",
         "/-- The two sides equal at every count. -/",
-        f"theorem {name} {bind}: ∀ n : ℕ,",
+        f"theorem {name} {bind}(n : ℕ) :",
         f"    DEqual (cal.env {params}) {goal[0]} (sideL n)",
-        f"      {goal[1]} (sideR n)",
-        f"  | 0 => {' '.join([f'{name}_zero', *names])}",
-        f"  | n + 1 => {' '.join([f'{name}_pos', *names])} (n + 1) (Nat.succ_pos n)",
+        f"      {goal[1]} (sideR n) := by",
+        "  cases n with",
+        f"  | zero => exact {' '.join([f'{name}_zero', *names])}",
+        f"  | succ n => exact {' '.join([f'{name}_pos', *names])} (n + 1) (Nat.succ_pos n)",
         "",
     ]
 

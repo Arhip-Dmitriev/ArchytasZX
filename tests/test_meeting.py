@@ -227,7 +227,7 @@ def test_the_shell_calls_the_export_with_joins_proved() -> None:
         assert run(session, line).ok
     texts = [b.text for b in run(session, "certificate lean").blocks if isinstance(b, Text)]
     assert "lean: tensor-network semantics, every step proved" in texts
-    assert any("not read by Lean" in x for x in texts)
+    assert any(x.startswith("lean: main_text") for x in texts)
     assert not any(WIRE_NODES in x for x in texts if "theorem main" not in x)
 
 

@@ -112,6 +112,8 @@ class _Parser:
             return ("num", int(tok))
         if not re.match(r"[A-Za-z_]", tok):
             self.take("a value")
+        if self.lean and tok == "ex":
+            raise Uncovered("the proof writes it with phases that depend on the count")
         if self.lean and tok in ("rt", "om", "Complex.exp"):
             return ({"rt": "sqrt", "om": "om"}.get(tok, "exp"), self.atom())
         if not self.lean and tok in ("sqrt", "exp"):

@@ -168,11 +168,11 @@ def chkSB (K : List PhI) (dl : List ℕ) (cl : List (List ℕ)) (X D : Diagram) 
     decide (X.boxes ≠ []) && (idxs X.nodes).all (dl.contains ·) && decide (Facing D) &&
     decide (D.outs.map D.legChain = cl)
 
-theorem sideSB_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs) {S : Src}
+theorem sideSB_of {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs) {S : Src}
     {X₀ D : Diagram} {E : Env} {K : List PhI} {dl : List ℕ} {cl : List (List ℕ)} {g : Bool}
     {sc : List Ex} {ec : List (Ex × ℕ)} {C : List PhC} {t : String} {l : List Char}
     (hW : WF D) (ht : t = String.ofList l) (hr : readC cs l = some S) (ho : OwnS S false g sc ec)
-    (hX : S.dia = subD E.dimv E.mult X₀) (hl : S.links = [])
+    (hX : S.dia = subD E.dimv E.mult X₀) (hl : S.boxes ≠ [] → S.flat = some (S.dia.expandK id))
     (hc : chkSB K dl cl X₀ D = true)
     (hpos : ∀ i ∈ dl, 0 < E.dimv i) (hK : K.map (PhI.cls S) = C)
     (hD : K.map (PhI.dimS E S) = K.map fun p => E.dimv p.2.1) (hC : ∀ c ∈ C, c.OK E) :
@@ -195,7 +195,7 @@ theorem sideSB_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : cod
     rw [this]
     simpa using h8
   refine ⟨S, _, (readAt_ofList hv l).trans hr, once_ok ho.once, ho.good, ho.mixed,
-    (if_neg hbx).trans (if_pos hl),
+    hl hbx,
     placed_of (Diagram.good_expandK (Rel.wf R hN hd') id), ?_, hb, ho.upt, he⟩
   rw [outs_expandK (Rel.wf R hN hd') ⟨by rw [R.outs]; exact h10.1, by rw [R.ins]; exact h10.2⟩]
   unfold outN
@@ -204,6 +204,19 @@ theorem sideSB_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : cod
   rw [R.outs]
   show ((D.outs.map _).map _).sum = _
   simp only [List.map_map, Function.comp_def, hc, cidx_map]
+
+/-- `sideSB_of` for a text without links. -/
+theorem sideSB_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : codes vs = some cs) {S : Src}
+    {X₀ D : Diagram} {E : Env} {K : List PhI} {dl : List ℕ} {cl : List (List ℕ)} {g : Bool}
+    {sc : List Ex} {ec : List (Ex × ℕ)} {C : List PhC} {t : String} {l : List Char}
+    (hW : WF D) (ht : t = String.ofList l) (hr : readC cs l = some S) (ho : OwnS S false g sc ec)
+    (hX : S.dia = subD E.dimv E.mult X₀) (hl : S.links = [])
+    (hc : chkSB K dl cl X₀ D = true)
+    (hpos : ∀ i ∈ dl, 0 < E.dimv i) (hK : K.map (PhI.cls S) = C)
+    (hD : K.map (PhI.dimS E S) = K.map fun p => E.dimv p.2.1) (hC : ∀ c ∈ C, c.OK E) :
+    SideAt vs false g (outN E.mult cl) t E
+      (totL sc ec) (D.expandK E.mult) :=
+  sideSB_of hv hW ht hr ho hX (fun hb => (if_neg hb).trans (if_pos hl)) hc hpos hK hD hC
 
 /-- The environment of dimensions 1 without phases, and one that reads a dimension as itself. -/
 noncomputable def E1 (f : ℕ → ℕ) : Env := ⟨f, fun _ _ => 0, [], fun _ => 0, fun _ _ => 1⟩
@@ -740,7 +753,8 @@ elab "sym% " what:ident t:ident m:ident d:ident e:term:max " [" ns:symName,* "]"
       toExpr S.wires, toExpr S.outs, toExpr S.ins, list exT (S.scalar.map ex), toExpr S.io,
       list (.const ``DBox []) boxes, toExpr S.links,
       list (pairTy nat exT) (S.each.map fun q => pair nat exT (mkNatLit q.1) (ex q.2)),
-      list (pairTy nat nat) (S.dims.map fun q => pair nat nat (mkNatLit q.1) (termOf (dt ++ nt) q.2))]
+      list (pairTy nat nat) (S.dims.map fun q => pair nat nat (mkNatLit q.1) (termOf (dt ++ nt) q.2)),
+      toExpr S.loops]
   | `text =>
     let ls := lines (lex (← strOf t).toList 0 0 0)
     let own := ls.flatMap param
@@ -775,7 +789,7 @@ elab "sym% " what:ident t:ident m:ident d:ident e:term:max " [" ns:symName,* "]"
       toExpr S.wires, toExpr S.outs, toExpr S.ins, list exT (S.scalar.map ex), toExpr S.io,
       list (.const ``DBox []) boxes, toExpr S.links,
       list (pairTy nat exT) (S.each.map fun q => pair nat exT (mkNatLit q.1) (ex q.2)),
-      list (pairTy nat nat) dims]
+      list (pairTy nat nat) dims, toExpr S.loops]
   | w => throwError "no part {w}"
 
 /-! ## The text's form of a size and the proof's -/

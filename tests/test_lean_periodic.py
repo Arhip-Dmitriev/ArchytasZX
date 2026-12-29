@@ -192,7 +192,7 @@ def test_the_shell_calls_every_step_proved() -> None:
         assert run(session, line).ok
     texts = [b.text for b in run(session, "certificate lean").blocks if isinstance(b, Text)]
     assert "lean: tensor-network semantics, every step proved" in texts
-    assert any(x.endswith("the theorem is over the boxed diagram at every count") for x in texts)
+    assert any("depend on the count" in x for x in texts)
 
 
 @pytest.mark.parametrize("name", ALTERED)

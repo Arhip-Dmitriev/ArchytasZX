@@ -3,7 +3,8 @@ Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.ChainOpen
-import ArchytasZX.OrderK
+import ArchytasZX.FamDiagram
+import ArchytasZX.StdWire
 import Mathlib.Analysis.SpecialFunctions.Pow.Complex
 
 /-!
@@ -212,7 +213,7 @@ def Ex.close (ps : List (ℕ × ℕ)) (lv : ℕ) (e : Ex) : Option Ex := (e.put 
 /-- What a text says. `phases` holds entries by node name, each a level or a name with its value, and
 `dims` the dimension of each node that has some;
 `io` which of `outputs` and `inputs` are given; `links` and `each` the chain links and copy scalars
-by box. Until `Src.fin` the ids are names. -/
+by box, `loops` the boxes whose chain closes to a ring. Until `Src.fin` the ids are names. -/
 structure Src where
   nodes : List DNode := []
   phases : List (ℕ × List (Tok × Ex)) := []
@@ -225,12 +226,13 @@ structure Src where
   links : List (ℕ × Port × Port) := []
   each : List (ℕ × Ex) := []
   dims : List (ℕ × ℕ) := []
+  loops : List ℕ := []
   deriving DecidableEq, Repr
 
 def Src.app (a b : Src) : Src :=
   ⟨a.nodes ++ b.nodes, a.phases ++ b.phases, a.wires ++ b.wires, a.outs ++ b.outs, a.ins ++ b.ins,
     a.scalar ++ b.scalar, a.io ++ b.io, a.boxes ++ b.boxes, a.links ++ b.links, a.each ++ b.each,
-    a.dims ++ b.dims⟩
+    a.dims ++ b.dims, a.loops ++ b.loops⟩
 
 /-- `f` at every entry, if it is defined at all of them. -/
 def all {α β : Type} (f : α → Option β) : List α → Option (List β)
@@ -414,6 +416,11 @@ def arrow : List Tok → Option (List Tok)
   | .p 62 :: _ => none
   | a :: r => (arrow r).map (a :: ·)
 
+/-- Whether the last word is `cyclic`. -/
+def round (l : List Tok) : Bool := match l.getLast? with
+  | some (.w c _ _) => Nat.beq c (code ['c', 'y', 'c', 'l', 'i', 'c'])
+  | _ => false
+
 /-- `d = 3, n, …`, names, each with a whole number or left open, and nothing else. -/
 def binds : List Tok → Option (List (ℕ × Option ℕ))
   | [.w x _ _] => if name x then some [(x, none)] else none
@@ -441,8 +448,9 @@ def line (ps : List (ℕ × ℕ)) : List Tok → Option Src
       (whole true ps r).bind fun (k, r) => (head ps ⟨0, k, none, [], []⟩ r).bind fun (b, r) =>
         items ps b {} (parts 44 0 r)
     else if Nat.beq c (code ['c', 'h', 'a', 'i', 'n']) then match r with
-      | .w b _ _ :: .p 58 :: r => ((arrow r).bind wires).map fun ws =>
-          { links := ws.map (b, ·) }
+      | .w b _ _ :: .p 58 :: r =>
+        ((arrow (if round r = true then r.dropLast else r)).bind wires).map fun ws =>
+          { links := ws.map (b, ·), loops := if round r = true then [b] else [] }
       | _ => none
     else if Nat.beq c (code ['c', 'o', 'p', 'y']) then match r with
       | .w 126870673449330 _ _ :: .w b _ _ :: .p 58 :: r => match expr (2 * r.length + 2) 0 none r with
@@ -499,6 +507,7 @@ def Src.fin (s : Src) : Option Src :=
     let used := O ++ I ++ W.flatMap fun w => [w.1, w.2]
     let free (o : Bool) := (N.flatMap (legsOn o)).filter (· ∉ used)
     { s with nodes := N, wires := W, boxes := B, links := K, each := e,
+             loops := if s.boxes = [] then s.loops else s.loops.filterMap (bs.idxOf? ·),
              outs := if true ∈ s.io then O else free true,
              ins := if false ∈ s.io then I else free false }
   else none
@@ -725,14 +734,79 @@ def wireLe (v w : Port × Port) : Bool :=
   let lo (w : Port × Port) := if Diagram.keyLe w.1 w.2 then w.1 else w.2
   Diagram.keyLe (lo v) (lo w)
 
-/-- The diagram without boxes: every box copied as often as it says. -/
+end Read
+
+namespace Diagram
+
+variable (D : Diagram) (L : List (Port × Port))
+
+/-- The wires that join two ports of the links `L`. -/
+def joints : List (Port × Port) :=
+  let on (p : Port) := L.any fun l => decide (l.1 = p ∨ l.2 = p)
+  D.wires.filter fun w => on w.1 && on w.2
+
+/-- The ports of the links `L` on the boundary, inputs first. -/
+def opens : List Port := (D.ins ++ D.outs).filter fun p => L.any fun l => decide (l.1 = p ∨ l.2 = p)
+
+/-- What the end of a chain at `p` is wired to outside the box: the spider on its joint or its open end,
+else its partner. -/
+def nearOf (p : Port) : Port :=
+  match (D.joints L).findIdx? fun w => decide (w.1 = p ∨ w.2 = p) with
+  | some i => ⟨D.fresh + i, !p.out, 0⟩
+  | none => match (D.opens L).idxOf? p with
+    | some i => ⟨D.fresh + ((D.joints L).length + i), !p.out, 0⟩
+    | none => (D.partner p).getD Port.dflt
+
+/-- The boundary port `p`, that of its spider if a link has `p`. -/
+def farOf (p : Port) : Port :=
+  match (D.opens L).idxOf? p with
+  | some i => ⟨D.fresh + ((D.joints L).length + i), p.out, 0⟩
+  | none => p
+
+/-- A box with its count left to `FamDiagram.famExpand`. -/
+def noMult (b : DBox) : DBox := { b with mult := 0 }
+
+/-- `D` with a phaseless Z(1 -> 1) on each joint and each open end of the links `L`, copy `j`'s first
+port of a link wired to copy `j + 1`'s second, and the ids of these spiders. -/
+def famOf : FamDiagram × List ℕ :=
+  let on (p : Port) := L.any fun l => decide (l.1 = p ∨ l.2 = p)
+  let N := ((D.joints L).map (·.1) ++ D.opens L).map D.portDim
+  ({ base := {
+      nodes := D.nodes ++ N.zipIdx.map fun q => ⟨D.fresh + q.2, .Z, q.1, 0, [q.1], [q.1]⟩
+      wires := D.wires.filter fun w => !(on w.1 || on w.2)
+      outs := D.outs.map (D.farOf L)
+      ins := D.ins.map (D.farOf L)
+      boxes := D.boxes.map noMult }
+     links := L.map fun l => ⟨l.1, l.2, D.nearOf L l.1, D.nearOf L l.2⟩ },
+    (List.range ((D.joints L).length + (D.opens L).length)).map (D.fresh + ·))
+
+end Diagram
+
+namespace Read
+
+open Diagram
+
+/-- The text's diagram with its wires in the engine's order. -/
+def Src.srt (s : Src) : Diagram := { s.dia with wires := s.wires.insertionSort (wireLe · ·) }
+
+/-- The diagram without boxes: every box copied as often as it says. Several boxes with links have one
+count; the spiders that `famOf` adds are taken away from the copies. A ring of no copies is nothing. -/
 def Src.flat (s : Src) : Option Diagram :=
   if s.boxes = [] then some s.dia
   else if s.links = [] then some (s.dia.expandK id)
+  else if s.loops ≠ [] then match s.boxes with
+    | b :: bs => if (bs.all fun c => Nat.beq c.mult b.mult) && s.links.all (s.loops.contains ·.1) then
+        if b.mult = 0 then some (s.dia.expandK id) else
+        let F := s.srt.famOf (s.links.map (·.2))
+        some ((F.1.famExpand b.mult).thinAll F.2) else none
+    | [] => none
   else match s.boxes with
     | [b] => some (({ s.dia with wires := s.wires.insertionSort (wireLe · ·) } : Diagram).expandOpen
         ⟨b, s.links.map (·.2)⟩ b.mult)
-    | _ => none
+    | b :: bs => if bs.all (fun c => Nat.beq c.mult b.mult) = true then
+        let F := s.srt.famOf (s.links.map (·.2))
+        some ((F.1.famExpand b.mult).thinAll F.2) else none
+    | [] => none
 
 /-- The diagram the text means, for `m` the doubled one; a text with boxes is not doubled. -/
 def Src.meant (m : Bool) (s : Src) : Option Diagram :=
@@ -745,8 +819,8 @@ noncomputable def Src.tot (s : Src) : ℂ :=
 
 /-- The boxes share no node and no leg and have one copy scalar each, a box of legs none. A leg that a
 box copies alone is on no wire. A leg that a box copies, alone or by a wire that leaves the box, is on a spider or is an output of `W`, except at the ends of the
-links. A link joins an output and an input of the same dimension, both on nodes of its box and not wired
-inside it, and no leg is on two links. -/
+links. A link joins an output and an input of the same dimension, both on nodes of its box, wired to
+each other in a ring and else not wired inside the box, and no leg is on two links. -/
 def Src.fit (s : Src) : Bool :=
   let copies (p : Port) : Bool := match (s.nodes.find? (·.id = p.node)).map (fun n : DNode => n.kind) with
     | some .Z | some .X | some .ZW => true
@@ -764,8 +838,10 @@ def Src.fit (s : Src) : Bool :=
     (s.boxes.all fun b => s.wires.all fun w => leaves b w.1 w.2 && leaves b w.2 w.1) &&
     s.links.all fun l => (l.2.1.out != l.2.2.out) && legs.contains l.2.1 && legs.contains l.2.2 &&
       Nat.beq (s.dia.portDim l.2.1) (s.dia.portDim l.2.2) && match s.boxes[l.1]? with
-      | some b => within b l.2.1 && within b l.2.2 && s.wires.all fun w =>
-        !(within b w.1 && within b w.2) || [w.1, w.2].all fun p => p ≠ l.2.1 ∧ p ≠ l.2.2
+      | some b => within b l.2.1 && within b l.2.2 && if s.loops.contains l.1 then
+          s.wires.contains l.2 || s.wires.contains l.2.swap
+        else s.wires.all fun w =>
+          !(within b w.1 && within b w.2) || [w.1, w.2].all fun p => p ≠ l.2.1 ∧ p ≠ l.2.2
       | none => false
 
 /-- Wires join legs of one dimension, outputs and inputs are such legs, and the boxes are in order. -/

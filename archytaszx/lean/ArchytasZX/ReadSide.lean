@@ -33,16 +33,13 @@ theorem simB_ok {c : ℕ} {E' E : Env} {phb : Bool → ℕ → ℕ → ℕ → B
   obtain ⟨h1, ⟨h2, h3⟩, h4⟩ := h
   exact ⟨(goN_ok rfl hg hp _ _ _ _ _ h1).all, h2, h3, h4⟩
 
-/-- The text's diagram with its wires in the engine's order. -/
-def Src.srt (s : Src) : Diagram := { s.dia with wires := s.wires.insertionSort (wireLe · ·) }
-
 /-- A text with one `chain` box, copied `k` times, against `D` with the chain `cD`. -/
 noncomputable def chkO (c o k : ℕ) (E : Env) (PL : List PhC) (sc : List Ex) (ec : List (Ex × ℕ))
     (m g : Bool) (D : Diagram) (cD : DChain) (r : Option Src) : Bool :=
   Option.rec false (fun S => andK (ownB S.phases sc ec g S) (andK S.onceb
     (andK (decide (m = false ∧ (S.up m).links ≠ [] ∧
         (S.up m).boxes.map (fun b => (b.mult, b.nodes)) = [(k, cD.box.nodes)] ∧
-        (S.up m).links.map (·.2) = cD.links ∧ S.phases.lookup 0 = none))
+        (S.up m).links.map (·.2) = cD.links ∧ S.phases.lookup 0 = none ∧ (S.up m).loops = []))
       (andK (Nat.beq (S.env.dimv 0) (E.dimv 0)) (andK (Nat.beq (D.expandOpen cD k).outs.length o)
         (simB c E (phbL PL E.dimv S) (S.up m).srt D)))))) r
 
@@ -61,11 +58,11 @@ theorem sideO_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : code
     have h' : andK (ownB S.phases sc ec g S) (andK S.onceb
       (andK (decide (m = false ∧ (S.up m).links ≠ [] ∧
         (S.up m).boxes.map (fun b => (b.mult, b.nodes)) = [(k, cD.box.nodes)] ∧
-        (S.up m).links.map (·.2) = cD.links ∧ S.phases.lookup 0 = none))
+        (S.up m).links.map (·.2) = cD.links ∧ S.phases.lookup 0 = none ∧ (S.up m).loops = []))
       (andK (Nat.beq (S.env.dimv 0) (E.dimv 0)) (andK (Nat.beq (D.expandOpen cD k).outs.length o)
         (simB c E (phbL PL E.dimv S) (S.up m).srt D))))) = true := h
     simp only [andK_eq, Bool.and_eq_true, decide_eq_true_eq, Nat.beq_eq] at h'
-    obtain ⟨h1, h2, ⟨hm, h3, h4, h5, h6⟩, h7, h8, h9⟩ := h'
+    obtain ⟨h1, h2, ⟨hm, h3, h4, h5, h6, h6'⟩, h7, h8, h9⟩ := h'
     subst hm
     obtain ⟨o1, o2, o3⟩ := own_ok (m := false) h1
     obtain ⟨b, hb, e⟩ := List.map_eq_singleton_iff.1 h4
@@ -87,9 +84,10 @@ theorem sideO_ok {vs : List (String × ℕ)} {cs : List (ℕ × ℕ)} (hv : code
       fun σ _ => r3 σ⟩
     have hb' : S.boxes = [b] := hb
     have h3' : S.links ≠ [] := h3
+    have h6'' : S.loops = [] := h6'
     show S.flat = _
     unfold Src.flat
-    rw [if_neg (by rw [hb']; simp), if_neg h3', hb']
+    rw [if_neg (by rw [hb']; simp), if_neg h3', if_neg (fun h => h h6''), hb']
     simp only [e.1]
     rfl
 

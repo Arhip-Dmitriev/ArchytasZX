@@ -547,8 +547,9 @@ def lineG (G : ℕ → ℕ → List Tok → Option Src) (W : List Tok → Option
       (W r).bind fun (k, r) => (head ps ⟨0, k, none, [], []⟩ r).bind fun (b, r) =>
         itemsG G b {} (parts 44 0 r)
     else if Nat.beq c (code ['c', 'h', 'a', 'i', 'n']) then match r with
-      | .w b _ _ :: .p 58 :: r => ((arrow r).bind wires).map fun ws =>
-          { links := ws.map (b, ·) }
+      | .w b _ _ :: .p 58 :: r =>
+        ((arrow (if round r = true then r.dropLast else r)).bind wires).map fun ws =>
+          { links := ws.map (b, ·), loops := if round r = true then [b] else [] }
       | _ => none
     else if Nat.beq c (code ['c', 'o', 'p', 'y']) then match r with
       | .w 126870673449330 _ _ :: .w b _ _ :: .p 58 :: r => match expr (2 * r.length + 2) 0 none r with

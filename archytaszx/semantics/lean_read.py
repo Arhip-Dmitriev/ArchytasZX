@@ -405,8 +405,10 @@ class _Text:
         self.sides: dict[str, list[_Port]] = {}
         self.scalars = 0
         self.boxes: list[tuple[str | None, list[str], list[_Port]]] = []
+        self.counts: list[tuple[int, _Ex]] = []
         self.links: list[tuple[str, _Port, _Port]] = []
         self.each: list[str] = []
+        self.loops: list[str] = []
 
     def entries(self, held: _Toks, kind: str, word: str, dim: int) -> None:
         """The entries of a phase or weight list."""
@@ -476,7 +478,8 @@ class _Text:
 
     def repeat(self, toks: _Toks) -> None:
         """A ``repeat`` line after its first word."""
-        _, rest = self.whole(toks, True)
+        copies, rest = self.whole(toks, True)
+        count = copies, self.sizes[-1]
         head = rest[: rest.index(":")] if ":" in rest else []
         items = rest[len(head) + 1 :]
         name = None
@@ -506,6 +509,7 @@ class _Text:
         if ports and index:
             raise _Refused("an index on repeated legs")
         self.boxes.append((name, nodes, ports))
+        self.counts.append(count)
 
     def steps(self, toks: _Toks) -> None:
         """``a -> b -> ...``."""
@@ -560,7 +564,9 @@ class _Text:
             self.repeat(rest)
         elif word == "chain" and rest[1:2] == [":"]:
             self.known(rest[0])
-            self.links += [(rest[0], a, b) for a, b in _wires(rest[2:], ["-", ">"])]
+            ring = rest[-1] == "cyclic"
+            self.loops += [rest[0]] * ring
+            self.links += [(rest[0], a, b) for a, b in _wires(rest[2 : -ring or None], ["-", ">"])]
         elif word == "copy" and rest[:1] == ["scalar"] and rest[2:3] == [":"]:
             self.known(rest[1])
             self.each.append(rest[1])
@@ -635,11 +641,16 @@ class _Text:
                 leaves = p[0] in held and held.get(q[0]) != held[p[0]]
                 if leaves and not copied(q) and p not in linked:
                     raise _Refused("a repeated part wired to a leg that has no copies")
-        if self.links and len(self.boxes) != 1:
-            raise _Refused("a chain next to another repeated part")
+        if self.links and any(c != self.counts[0] for c in self.counts):
+            raise _Refused("a chain next to a repeated part of another count")
         if any(p[0] not in held for p in linked):
             raise _Refused("a chain link outside its box")
-        if any(p in linked for w in self.wires if w[0][0] in held and w[1][0] in held for p in w):
+        if self.loops and any(x[0] not in self.loops for x in self.links):
+            raise _Refused("a ring next to a chain with open ends")
+        if self.loops and any({p, q} not in [set(w) for w in self.wires] for _, p, q in self.links):
+            raise _Refused("a cyclic chain whose link is on no wire")
+        inner = [w for w in self.wires if w[0][0] in held and held[w[0][0]] == held.get(w[1][0])]
+        if not self.loops and any(p in linked for w in inner for p in w):
             raise _Refused("a chain link at a leg wired in its box")
 
 

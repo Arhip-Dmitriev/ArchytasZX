@@ -840,9 +840,10 @@ def _meet(s: _Side, flat: Diagram, index: sp.Symbol, name: str, turned: bool) ->
             "`FA` is the side with its chain boxes and",
             f"{WIRE_NODES};",
             f"`{name}` gives its expansion at the copy count, these nodes taken away again",
-            "(`thinAll`: the two wires at each made one), equal to `G` at every index.",
-            "`DA` is `FA` with the boxes as one box `cA`, whose copies hold one copy of each,",
-            "counted from the end where they meet; `meet_split` proves the two equal at every",
+            "(`thinAll`: the two wires at each made one; a node between two ends of the diagram",
+            "or wired to itself stays, which happens only at the count 0), equal to `G` at every",
+            "index. `DA` is `FA` with the boxes as one box `cA`, whose copies hold one copy of",
+            "each, counted from the end where they meet; `meet_split` proves both equal at every",
             "count (`split_chFam`). `PS` proves the block of copies of one step against the head",
             "equal to the head, `PB` the two sides at the fewest copies, both by the normaliser.",
         ]

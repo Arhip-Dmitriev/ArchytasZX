@@ -44,6 +44,7 @@ import copy
 import difflib
 import os
 import re
+import textwrap
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -2378,6 +2379,17 @@ def _rederive(session: Session) -> kernel.Theorem | None:
         return None
 
 
+def _unread(source: str, blocks: list[Block], reason: str) -> str:
+    """``source`` with ``reason`` in its header, why its texts were not read; ``blocks`` gets it."""
+    blocks.append(Text(f"lean: {UNREAD}: {reason}"))
+    note = f"{UNREAD}: {reason}".replace("/-", "/ -").replace("-/", "- /")
+    doc, end = source.find("/-!"), source.find("-/")
+    if not 0 <= doc < end:
+        return header(source, note)
+    said = textwrap.fill(f"{note[0].upper()}{note[1:]}.", 98)
+    return f"{source[:end].rstrip()}\n\n{said}\n{source[end:]}"
+
+
 def _texted(
     session: Session,
     source: str,
@@ -2401,11 +2413,9 @@ def _texted(
             texted = with_text(source, sides.left, sides.right, point)
             said = stated(texted) or "the export has a main_text"
     except (TextUnread, RangeUnread) as exc:
-        blocks.append(Text(f"lean: {UNREAD}: {_one_line(exc)}"))
-        return source
+        return _unread(source, blocks, _one_line(exc))
     except (LookupError, ValueError, RecursionError, ParseError) as exc:
-        blocks.append(Text(f"lean: {UNREAD}: no match of text and proof ({type(exc).__name__})"))
-        return source
+        return _unread(source, blocks, f"no match of text and proof ({type(exc).__name__})")
     blocks.append(Text(f"lean: {said}"))
     closed = re.search(r"^theorem main_diagrams :\s+DEqual ", source, re.MULTILINE) is not None
     if closed and all(c.form == EQ for c in domain if c.substitutes):

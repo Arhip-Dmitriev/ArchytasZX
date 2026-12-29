@@ -218,6 +218,10 @@ import ArchytasZX.ReadTyped
 import ArchytasZX.ReadPerm
 import ArchytasZX.ReadSize
 import ArchytasZX.ReadSym
+import ArchytasZX.ReadFam
+import ArchytasZX.ReadFold
+import ArchytasZX.ReadSymFam
+import ArchytasZX.ReadCal
 import ArchytasZX.ReadTest
 import ArchytasZX.ReadChainEnd
 import ArchytasZX.RadixChain

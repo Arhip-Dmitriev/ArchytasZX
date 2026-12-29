@@ -3,6 +3,7 @@ Copyright 2026 Arkhip A. Dmitriev
 Licensed under the Apache License, Version 2.0.
 -/
 import ArchytasZX.ReadSide
+import ArchytasZX.StdFamForm
 
 /-!
 # The outputs of an expansion
@@ -176,5 +177,92 @@ theorem outs_expandK {D : Diagram} (hW : WF D) (h : Facing D) (ks : ℕ → ℕ)
     List.map_congr_left (l := D.outs) (g := fun p => (cidx ks (D.legChain p)).length)
       (fun p hp => by simp [h.1 p hp])]
   simp [outN, Function.comp_def]
+
+/-- The state of a flat diagram before its first box is expanded. -/
+theorem stage_start (B : Diagram) (n : ℕ) : Stage B B n (fun _ => false) (fun x _ => x) id := by
+  refine ⟨?_, ?_, fun y hy => ⟨hy, fun _ _ => rfl⟩, fun y hy => .inl hy, fun x hx => by simp at hx,
+    fun _ _ => rfl, fun x _ x' _ j hj j' hj' e => ?_, fun _ _ => rfl, fun x hx => ?_,
+    fun x _ => ⟨rfl, rfl⟩⟩
+  · simp [cps, nodeCopy]
+  · simp [cps, onCopy]
+  · simp only [cps, Bool.false_eq_true, ite_false, List.mem_singleton] at hj hj'
+    exact ⟨e, hj.trans hj'.symm⟩
+  · obtain ⟨hi, -⟩ := (mem_SDom B _ x).1 hx
+    simp only [id, List.getD_eq_getElem _ _ hi]
+    exact List.getElem_mem hi
+
+/-- Without wires that cross `b`, copying `b` changes nodes, legs and boxes whatever the wires. -/
+theorem copy_same {N : List DNode} {W W' : List (Port × Port)} {o i : List Port} {bx : List DBox}
+    {b : DBox} {n : ℕ} (h : crossP ⟨N, W, o, i, bx⟩ b = fun _ => false)
+    (h' : crossP ⟨N, W', o, i, bx⟩ b = fun _ => false) :
+    copyNodes ⟨N, W', o, i, bx⟩ b n = { copyNodes ⟨N, W, o, i, bx⟩ b n with
+      wires := (copyNodes ⟨N, W', o, i, bx⟩ b n).wires } := by
+  have e : nimg ⟨N, W, o, i, bx⟩ b n = nimg ⟨N, W', o, i, bx⟩ b n := by
+    funext p
+    simp only [nimg, h, h']
+    rfl
+  simp only [copyNodes, spliceN, e, h, h']
+  rfl
+
+/-- The outputs of two flat diagrams that differ in their wires only. -/
+theorem outs_same {B B' : Diagram} (hF : B.Flat) (hF' : B'.Flat) {n : ℕ} : ∀ (fu : ℕ)
+    {N : List DNode} {W W' : List (Port × Port)} {o i : List Port} {bx : List DBox}
+    {S S' : ℕ → Bool} {f f' : ℕ → ℕ → ℕ} {g g' : ℕ × List ℕ → ℕ × List ℕ},
+    Stage B ⟨N, W, o, i, bx⟩ n S f g → Stage B' ⟨N, W', o, i, bx⟩ n S' f' g' →
+    (expandFuel (fun _ => n) fu ⟨N, W, o, i, bx⟩).outs =
+      (expandFuel (fun _ => n) fu ⟨N, W', o, i, bx⟩).outs
+  | 0, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => rfl
+  | fu + 1, N, W, W', o, i, bx, S, S', f, f', g, g', h, h' => by
+    rw [expandFuel_succ, expandFuel_succ]
+    have hq : Diagram.pick ⟨N, W', o, i, bx⟩ = Diagram.pick ⟨N, W, o, i, bx⟩ := rfl
+    rw [hq]
+    cases hp : Diagram.pick ⟨N, W, o, i, bx⟩ with
+    | none => rfl
+    | some b =>
+      obtain ⟨hb, -⟩ := pick_some hp
+      have hb' : b ∈ (⟨N, W', o, i, bx⟩ : Diagram).boxes := hb
+      obtain ⟨⟨hbp, hbq, -⟩, -⟩ := hF.1 b (h.boxes b hb).1
+      have st : ∀ Y : Diagram, Y.step (fun _ => n) b = Y.copyNodes b n := fun Y => by
+        unfold Diagram.step
+        rw [ite_eq_left hbq, expandNode_none Y b hbp]
+      have s := h.step hF hb
+      have s' := h'.step hF' hb'
+      have e' := copy_same (n := n) (funext (h.cross hF hb)) (funext (h'.cross hF' hb'))
+      generalize (copyNodes ⟨N, W', o, i, bx⟩ b n).wires = W₁' at e'
+      rcases e : copyNodes ⟨N, W, o, i, bx⟩ b n with ⟨N₁, W₁, o₁, i₁, b₁⟩
+      rw [e] at e'
+      simp only [st]
+      rw [e, e']
+      rw [e] at s
+      rw [e'] at s'
+      exact outs_same hF hF' fu s s'
+
+/-- The template of `F` with each link's inner and outer ends wired to each other. -/
+def closed (F : FamDiagram) : Diagram :=
+  { F.base with wires := F.base.wires ++ F.links.flatMap fun l => [(l.l1, l.l2), (l.e1, l.e2)] }
+
+/-- Every leg of `F` is in one place, its boxes side by side. -/
+def FamWired (F : FamDiagram) : Prop := (closed F).WFb ∧ (closed F).Flat
+
+instance (F : FamDiagram) : Decidable (FamWired F) := by unfold FamWired; infer_instance
+
+theorem outs_family {F : FamDiagram} (hW : FamWired F) (hF : F.base.Flat) (h : Facing F.base) (n : ℕ) :
+    (F.base.expandK fun _ => n).outs.length = outN (fun _ => n) (F.base.outs.map F.base.legChain) := by
+  have c : ∀ q ∈ F.base.bnd, (closed F).legChain q = F.base.legChain q := fun q hq => by
+    rw [hF.legChain_bnd hq, hW.2.legChain_bnd (p := q) hq]
+    exact nodeChain_congr (D := F.base) (D' := closed F) rfl _
+  have e : ((closed F).expandK fun _ => n).outs.length =
+      outN (fun _ => n) (F.base.outs.map F.base.legChain) :=
+    (outs_expandK (WF_of_WFb hW.1) (show Facing (closed F) from h) fun _ => n).trans <|
+      congrArg (outN _) (List.map_congr_left fun q hq => c q (List.mem_append_left _ hq))
+  refine Eq.trans ?_ e
+  have o : (F.base.expand fun _ => n).outs = ((closed F).expand fun _ => n).outs :=
+    outs_same hF hW.2 _ (stage_start F.base n) (stage_start (closed F) n)
+  have d : (F.base.SDom fun _ => n) = (closed F).SDom fun _ => n := by
+    refine List.flatMap_congr fun i hi => ?_
+    have hi : i < F.base.bnd.length := List.mem_range.1 hi
+    show _ = (cidx _ ((closed F).legChain (F.base.bnd.getD i Port.dflt))).map (i, ·)
+    rw [c _ (by rw [List.getD_eq_getElem _ _ hi]; exact List.getElem_mem hi)]
+  simp only [expandK, List.length_take, List.length_map, o, (SL_perm _).length_eq, d]
 
 end ArchytasZX.Read
