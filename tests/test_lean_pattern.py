@@ -15,11 +15,16 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterator
+
 import pytest
 
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics import pattern_width as pw
 from archytaszx.semantics.lean_pattern import export_pattern
+from archytaszx.semantics.lean_pattern_read import compare
 from tests.test_lean_bounded import _mathlib
 from tests.test_pattern_width import EQUAL, UNEQUAL
 
@@ -75,3 +80,39 @@ def test_lean_refuses_an_altered_copy(name: str, old: str, new: str, tmp_path: o
 @pytest.mark.parametrize(("name", "old", "new"), ALTERED)
 def test_the_altered_text_is_in_the_export(name: str, old: str, new: str) -> None:
     assert source(name).replace(old, new, 1) != source(name)
+
+
+def _altered(text: str) -> Iterator[str]:
+    """``text`` with one number, kind of node or side of a port changed, at every place of the
+    phases, the diagrams, the counts and the statement."""
+    other = {"true": "false", "false": "true", ".T": ".Ti", ".Ti": ".T", ".W": ".Z", ".Z": ".W"}
+    for first, last in (
+        ("def cal", "phi :="),
+        ("def FL", "theorem fitL"),
+        ("def FR", "theorem fitR"),
+        ("theorem main", ":= by"),
+    ):
+        i = text.index(first)
+        part = text[i : text.index(last, i)]
+        for m in re.finditer(r"(?<![\w.])\d+(?!\w)|true|false|\.(?:Ti|T|W|Z)\b", part):
+            new = other.get(m[0]) or str(int(m[0]) + 1)
+            yield text[: i + m.start()] + new + text[i + m.end() :]
+
+
+@pytest.mark.parametrize("name", ["loops give d", "2n + 1 against 3n + 2", "W and Z meet"])
+def test_the_text_is_compared_with_the_pair(name: str) -> None:
+    left, right = (parse_dsl(x) for x in EQUAL[name])
+    text, pair = export_pattern(left, right), pw.patterns(left, right)
+    compare(text, left, right, pair)
+    texts = list(_altered(text))
+    assert len(texts) > 100
+    for other in texts:
+        with pytest.raises(L.NetUnsupported, match="the written text differs from the pair"):
+            compare(other, left, right, pair)
+
+
+def test_the_text_of_another_pair_is_refused() -> None:
+    left, right = (parse_dsl(x) for x in EQUAL["two wires"])
+    text, pair = export_pattern(left, right), pw.patterns(left, right)
+    with pytest.raises(L.NetUnsupported, match="the written text differs"):
+        compare(text, right, left, pair)

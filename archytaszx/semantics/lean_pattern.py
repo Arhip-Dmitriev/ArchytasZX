@@ -39,6 +39,7 @@ from archytaszx.semantics.lean_bounded import (
 )
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_open import _coefficient
+from archytaszx.semantics.lean_pattern_read import compare
 from archytaszx.semantics.open_width import ONE, S, W
 
 _HEADER = """import ArchytasZX.OpenPattern
@@ -55,6 +56,9 @@ Every node is a sum of patterns of equal legs and named labels (`PW.nN_val`), so
 outside of a side are tables of patterns that do not depend on `d` (`PW.eval_tab`). `big` compares
 the tables at as many counts as the bases `bL` and `bR` have patterns, and `PW.open_pattern` turns
 this into the equality at every count (Cayley-Hamilton, `OW.all_powers`).
+
+Lean proves the statement about `FL` and `FR` as they are written here. That these are the two
+diagrams of the comparison was checked by the program that wrote this file, not by Lean.
 -/
 
 namespace ArchytasZX.Export
@@ -183,7 +187,9 @@ def export_pattern(left: Diagram, right: Diagram, name: str = "main") -> str:
         "end ArchytasZX.Export",
         "",
     ]
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    compare(text, left, right, pair)
+    return text
 
 
 __all__ = ["export_pattern"]
