@@ -865,3 +865,12 @@ outputs v.out0[j]"""
     )
     assert first.startswith("(p_n p_d : ℕ)")
     assert "p_d" not in second.split(":=")[0]
+
+
+def test_a_copy_scalar_without_a_value_at_some_index_names_it() -> None:
+    row = "count n\nv = Z(1 -> 1)\nrepeat j<n as V: v\ninputs v.in0[j]\noutputs v.out0[j]\n"
+    a, b = (parse_dsl(row + f"copy scalar V: {x}") for x in ("1/j", "2/j"))
+    found = decide_equal(a, a.copy())
+    assert found.claims_equal
+    assert found.reason.endswith("holds where the scalars are defined: j != 0")
+    assert not decide_equal(a, b).claims_equal

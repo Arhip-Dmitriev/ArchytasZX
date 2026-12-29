@@ -315,18 +315,19 @@ def _at_small_counts(
     left: Diagram, right: Diagram
 ) -> tuple[dict[str, int], Diagram, Diagram] | None:
     """The counts of the general boxes of a pair, all 2, 1 or 3, else :func:`least_counts`, and
-    the pair expanded there."""
+    the pair expanded there; counts at which a scalar has no value are passed over."""
+    from archytaszx.algebra.scalar import ScalarGrammarError
     from archytaszx.diagram.bangbox import BangBoxDomainError
 
     names = {n for d in (left, right) if d.family is not None for n in d.family.open}
     for value in (2, 1, 3):
         at = dict.fromkeys(sorted(names), value)
-        with contextlib.suppress(BangBoxDomainError):
+        with contextlib.suppress(BangBoxDomainError, ScalarGrammarError):
             return at, left.substitute(at), right.substitute(at)
     least = least_counts(left, right)
     if least is not None:
         at = {n: least.get(n, 2) for n in sorted(names)}
-        with contextlib.suppress(BangBoxDomainError):
+        with contextlib.suppress(BangBoxDomainError, ScalarGrammarError):
             return at, left.substitute(at), right.substitute(at)
     return None
 
@@ -348,7 +349,10 @@ def _check_pair(
         expanded = _at_small_counts(left, right)
         if expanded is None:
             return ValueCheck(
-                what, "not run", (), "no allowed counts with few enough copies to expand"
+                what,
+                "not run",
+                (),
+                "no allowed counts with few copies and a value for every scalar",
             ), 0
         at, a, b = expanded
         clauses = [c for c in clauses if c.symbol not in at]

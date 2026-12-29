@@ -1869,7 +1869,8 @@ def _decide_general_boxes(
 
     pair, at, rest = numbers_put_in(left, right, restrict)
     if any(side.family is not None for side in pair):
-        return checked(_decide_open_counts(*pair, at, rest, again), *pair)
+        found = _where_defined(_decide_open_counts(*pair, at, rest, again), *pair)
+        return checked(found, *pair)
     found = again(*pair, None if rest.empty else rest)
     point = found.counterexample_original or found.counterexample
     return replace(
