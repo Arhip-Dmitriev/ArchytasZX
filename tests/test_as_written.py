@@ -452,3 +452,27 @@ def test_text_theorem_refuses_an_exponential_weight() -> None:
     session, _ = compared(left, right)
     out = format_outcome(run(session, "certificate lean"), NotationMode.DIRAC)
     assert "a weight has an exponential" in out and "theorem main_text" not in out
+
+
+LAYERS = "count {}; v0 = S(d^n, d); v1 = T(d^n); repeat {} as V: v0, v1; scalar sqrt(d-2)"
+WIRES = "count k; v = Z(1 -> 1, 2); repeat {} as V: v; inputs v.in0; outputs v.out0"
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "clause", "head"),
+    [
+        (LAYERS.format("n", "n"), LAYERS.format("n", "2"), " for d = 2, n = 2", "equal"),
+        (LAYERS.format("n", "n"), LAYERS.format("n", "2"), " for d = 2, n = 3", "unequal"),
+        (LAYERS.format("n", "n"), LAYERS.format("n", "3"), " for d = 2, n = 2", "unequal"),
+        (WIRES.format("k"), WIRES.format("2"), " for k = 2", "equal"),
+        (WIRES.format("k"), WIRES.format("2"), " for k = 3", "unequal"),
+        (WIRES.format("k"), WIRES.format("2"), " for k >= 3", "unequal"),
+    ],
+)
+def test_a_clause_holds_where_the_boundaries_are_compared_at_the_written_size(
+    left: str, right: str, clause: str, head: str
+) -> None:
+    session = Session()
+    assert run(session, f"define @r = {right}").ok and run(session, f"load {left}").ok
+    said = format_outcome(run(session, f"decide against @r{clause}"), NotationMode.DIRAC)
+    assert re.match(rf"decide: {head}\b", said), said

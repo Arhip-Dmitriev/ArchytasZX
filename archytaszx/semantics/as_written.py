@@ -33,10 +33,14 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.restrict import (
+    FINITE,
+    SIDE,
+    Clause,
     Restriction,
     _all_symbols,
     parse_restriction,
     subst_one,
+    subst_pair,
     validate,
 )
 
@@ -138,6 +142,23 @@ def at_written(left: Diagram, right: Diagram, sizes: Written) -> tuple[Diagram, 
         _at(a, {s: v for s, v in sizes.shared.items() if s in free_a}),
         _at(b, {s: v for s, v in sizes.shared.items() if s in free_b}),
     )
+
+
+def _apart(
+    left: Diagram, right: Diagram, sizes: Written, clauses: Collection[Clause]
+) -> str | None:
+    """Why the interfaces differ at every written value under ``clauses``; None also under a
+    side condition or a clause of finitely many values."""
+    from archytaszx.semantics.decide import interface_reason
+
+    pair = at_written(left, right, sizes)
+    free = _all_symbols(*pair)
+    held = tuple(c for c in clauses if c.symbol in free)
+    if any(c.form in (SIDE, FINITE) for c in held):
+        return None
+    if held:
+        pair = subst_pair(*pair, validate(Restriction(held), *pair))
+    return interface_reason(*pair)
 
 
 def bound(left: Diagram, right: Diagram, sizes: Written) -> tuple[Diagram, Diagram]:
@@ -267,8 +288,6 @@ def answer(
     """The first run ``again`` of :func:`tries` that settles the pair at its written sizes, else
     the last one; None when ``general`` answers for them. Without ``counts_open`` every run is
     at all of them."""
-    from archytaszx.semantics.decide import interface_reason
-
     clauses = restriction.clauses if restriction is not None else ()
     sizes = written(left, right, given, {c.symbol for c in clauses})
     equal, point = general
@@ -276,14 +295,14 @@ def answer(
         equal is True or not sizes.fixed or (equal is False and sizes.holds_at(point or {}))
     ):
         return None
+    kept = tuple(c for c in clauses if c.symbol not in sizes.differing)
     small = sum(_load(left, right, sizes)) <= INTERFACE_LIMIT
     try:
-        apart = interface_reason(*at_written(left, right, sizes)) if small else None
+        apart = _apart(left, right, sizes, kept) if small else None
     except errors as exc:
         return Answer(sizes, sizes, None, None, None, _why(exc))
     if not sizes.differing and equal is False and point is None and apart is not None:
         return None
-    kept = tuple(c for c in clauses if c.symbol not in sizes.differing)
     found = Answer[T](sizes, sizes, None, None, apart, heavy(left, right, sizes))
     runs = (sizes,) if apart is not None else tries(left, right, sizes)
     for at in runs if counts_open else [at for at in runs if at is sizes]:
