@@ -320,3 +320,27 @@ def test_a_whole_turn_is_read_only_from_a_sum_or_product() -> None:
     assert _whole_turns(old, {"j": "(Int.toNat ((-1) * (1 : ℤ)))"}, new, names)
     for text in ("(rd w0 v0)", "(if v0 = 0 then 1 else 2)", "(v0 / 2)", "(v0 % 2)", "w0.length"):
         assert _whole_turns(old, {"j": text}, new, names) == []
+@pytest.mark.parametrize(
+    ("clause", "stated"),
+    [
+        ("n = 3, d = 2", "F1 (3 : ℕ) (2 : ℕ) "),
+        ("n >= 2", "(h_p_n_ge : 2 ≤ p_n)"),
+        ("n = 2*r + 1", "F1 (2 * r + 1) p_d "),
+    ],
+)
+def test_the_corollary_of_an_export_over_ranges_states_the_clause(clause: str, stated: str) -> None:
+    from archytaszx.semantics.lean_restrict import corollary
+    from archytaszx.semantics.restrict import parse_restriction
+
+    side = parse_dsl("dim d\ncount n\na = Z(1 -> 1, d)\nrepeat n: a\n")
+    source = corollary(export_ranges(side, side), parse_restriction(clause).clauses)
+    assert stated in source[source.rindex("/--") :]
+
+
+def test_a_clause_on_a_symbol_without_a_binder_is_refused() -> None:
+    from archytaszx.semantics.lean_restrict import RestrictUnsupported, corollary
+    from archytaszx.semantics.restrict import parse_restriction
+
+    side = parse_dsl("dim d\ncount n\na = Z(1 -> 1, d)\nrepeat n: a\n")
+    with pytest.raises(RestrictUnsupported, match="no binder of m"):
+        corollary(export_ranges(side, side), parse_restriction("m >= 2").clauses)

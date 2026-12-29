@@ -199,14 +199,26 @@ def corollary(
     note: str | None = None,
 ) -> str:
     """``source``, with ``note`` added by :func:`header`, followed by the final theorem
-    stated at ``clauses`` (see the module docstring)."""
+    stated at ``clauses`` (see the module docstring); a symbol ``n`` is read as the binder
+    ``p_n`` of an export over index ranges, refused when there is none."""
     final, binders, body = _final(source, name)
+    held = {n for b in binders for n in b.names}
+    ranged = "\nnamespace General\n" in source
+
+    def bound(symbol: str) -> str:
+        if not ranged:
+            return var(symbol)
+        plain = "p_" + re.sub(r"\W", "_", symbol.replace("·", ""))
+        if plain not in held:
+            raise RestrictUnsupported(f"the export over index ranges has no binder of {symbol}")
+        return plain
+
     values: dict[str, str] = {}
     after: dict[str, list[_Binder]] = {}
     fresh: dict[str, str] = {}
     integral: set[str] = set()
     for clause in clauses:
-        v = var(clause.symbol)
+        v = bound(clause.symbol)
         if clause.form == SIDE and clause.domain is not None:
             after.setdefault(v, []).extend(_hypotheses(v, v, clause.domain, "side"))
             continue
@@ -237,7 +249,7 @@ def corollary(
             values[v] = f"({clause.a} * {m} + {clause.c})"
     naturals = {n for b in binders if b.type in ("ℕ", "Nat") for n in b.names}
     for clause in clauses:
-        if clause.form == SHIFT and clause.c < 0 and var(clause.symbol) in naturals:
+        if clause.form == SHIFT and clause.c < 0 and bound(clause.symbol) in naturals:
             raise RestrictUnsupported("a natural number shifted below 0")
     stated: list[_Binder] = []
     args: list[str] = []
