@@ -27,6 +27,7 @@ from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_diagram
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from archytaszx.semantics.defined import defined_text
 from archytaszx.semantics.lean_hub import Hub, export_hub
 from archytaszx.semantics.lean_net import NetUnsupported
 
@@ -137,6 +138,39 @@ def test_the_export_is_over_the_diagrams_without_axioms(name: str) -> None:
     assert "(HL.toI.expand n)" in source and "(HR.toI.expand n)" in source
 
 
+UNDEFINED = "2^(n - 1/2)*(sqrt(2)/2)^n*(n/n)"
+"""The circuit's scalar with a cancelled divisor that is 0 at n = 0."""
+
+
+def test_the_doubled_diagram_keeps_the_cancelled_divisors() -> None:
+    whole = _circuit(scalar=UNDEFINED)
+    assert defined_text(whole) == defined_text(double(whole)) == "n != 0"
+    assert defined_text(double(_circuit())) == ""
+
+
+def test_the_theorem_leaves_out_a_count_without_a_scalar() -> None:
+    left, right = double(_circuit(scalar=UNDEFINED)), double(_state())
+    decision = decide_equal(left, right)
+    assert decision.verdict is EqualityVerdict.EQUAL
+    for source in (export_hub(left, right), export_hub(right, left)):
+        assert "theorem main (n : ℕ) (h_def0 : n ≠ 0) :" in source
+        assert "`n ≠ 0`" in source and "included" not in source
+    plain = export_hub(*_pair())
+    assert "theorem main (n : ℕ) :" in plain and "included" in plain
+
+
+def test_the_theorem_leaves_out_every_count_without_a_scalar() -> None:
+    whole = "2^(n - 1/2)*(sqrt(2)/2)^n*(n/n)*((n - 2)/(n - 2))"
+    source = export_hub(double(_circuit(scalar=whole)), double(_state()))
+    assert "theorem main (n : ℕ) (h_def0 : n ≠ 0) (h_def1 : n ≠ 2) :" in source
+
+
+def test_a_condition_on_another_expression_is_refused() -> None:
+    left = double(_circuit(scalar="2^(n - 1/2)*(sqrt(2)/2)^n*((2^n - n - 2)/(2^n - n - 2))"))
+    with pytest.raises(NetUnsupported, match="defined only where"):
+        export_hub(left, double(_state()))
+
+
 def test_the_certificate_of_a_decided_pair_is_this_export() -> None:
     session = Session()
     session.names["l"], session.names["r"] = _circuit(), _state()
@@ -176,6 +210,13 @@ def test_the_template_has_the_nodes_and_wires_of_the_copies(copies: int) -> None
 
 def _mathlib() -> bool:
     return os.path.isdir(os.path.join(L.lean_project(), ".lake", "packages", "mathlib"))
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_proves_the_export_without_a_count(tmp_path: object) -> None:
+    source = export_hub(double(_circuit(scalar=UNDEFINED)), double(_state()))
+    ok, output = L.check(source, f"{tmp_path}/undefined.lean")
+    assert ok and "sorry" not in output, output
 
 
 @pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")

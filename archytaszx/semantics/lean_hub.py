@@ -29,6 +29,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.generators import FOURIER_BOX, X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
+from archytaszx.semantics.defined import defined_conditions
 from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_scalar import _lift
 
@@ -504,11 +505,23 @@ def _end(p: End) -> str:
     return f"⟨{p[0]}, {_flag(p[1])}, {p[2]}⟩"
 
 
-class _Export:
-    """The Lean source of one pair."""
+def _excluded(left: Diagram, right: Diagram, count: sp.Symbol) -> list[int]:
+    """The values of ``count`` at which a scalar, weight or phase of the sides is undefined."""
+    out = set()
+    for c in defined_conditions(left, right):
+        point = c.excluded
+        if point is None or point[0].name != count.name:
+            raise NetUnsupported(f"a scalar is defined only where {c.text()}")
+        out.add(int(point[1]))
+    return sorted(x for x in out if x >= 0)
 
-    def __init__(self, left: Hub, right: Hub, var: str) -> None:
+
+class _Export:
+    """The Lean source of one pair, its theorem without the counts ``out``."""
+
+    def __init__(self, left: Hub, right: Hub, var: str, out: Sequence[int] = ()) -> None:
         self.hubs, self.var = {"L": left, "R": right}, var
+        self.held = [f"{var} ≠ {x}" for x in out]
         self.d = left.d
         _need(right.d == left.d and sp.isprime(left.d), "sides of other dimensions")
         _need(len(left.bnd) == len(right.bnd), "boundaries of different lengths")
@@ -1029,9 +1042,10 @@ class _Export:
                 f"  {self.plain()}\n  {tactic}"
             )
         self.out += cases
+        given = "".join(f" (h_def{i} : {x})" for i, x in enumerate(self.held))
         words = " ∨ ".join(f"τ = {_nats(s)}" for s in slots)
         self.out.append(
-            f"theorem {name} ({var} : ℕ) :\n"
+            f"theorem {name} ({var} : ℕ){given} :\n"
             f"    DEqual (En {var}) (scL {var}) (HL.toI.expand {var}) "
             f"(scR {var}) (HR.toI.expand {var}) := by\n"
             f"  refine hub_equal fitL fitR (okL {var}) (okR {var}) (b := {wide}) rfl rfl\n"
@@ -1040,14 +1054,18 @@ class _Export:
             f"  rcases h with {' | '.join('rfl' for _ in slots)}\n"
             + "\n".join(f"  · exact at{i} {var}" for i in range(len(slots)))
         )
+        where = ("`0`", "included")
+        if self.held:
+            where = "where the", f"scalars are defined: {', '.join(f'`{x}`' for x in self.held)}"
         head = [
             "import ArchytasZX",
             "",
             "/-!",
             "# Two diagrams with one box beside single nodes",
             "",
-            f"`{name}`: the two sides are equal for every number `{var}` of copies of the box, `0`",
-            "included. An entry is a sum over the values outside the box of their product times",
+            f"`{name}`: the two sides are equal for every number `{var}` of copies of the box, "
+            + where[0],
+            f"{where[1]}. An entry is a sum over the values outside the box of their product times",
             f"the `{var}`-th power of the sum over the values of one copy; `tabL`, `tabR` count.",
             "-/",
             "",
@@ -1077,7 +1095,8 @@ def export_hub(left: Diagram, right: Diagram, name: str = "main") -> str:
     }
     _need(len(symbols) == 1, "the box multiplicities have no single symbol")
     count = symbols.pop()
-    return _Export(Hub(left, count), Hub(right, count), _var(str(count))).source(name)
+    out = _excluded(left, right, count)
+    return _Export(Hub(left, count), Hub(right, count), _var(str(count)), out).source(name)
 
 
 __all__ = ["Hub", "export_hub"]
