@@ -52,7 +52,7 @@ _CLAIM = re.compile(
     re.MULTILINE,
 )
 _SIDE = re.compile(r"\(?(d\d+)((?: (?:\w+|\([^()]*\)))*)\)?")
-_HOLE = re.compile(r"\(\(?(hole\d+)((?: \w+)*)\)? (\(?d\d+.*)\)")
+_HOLE = re.compile(r"\(\(?((?:hole|slots)\d+)((?: \w+)*)\)? (\(?d\d+.*)\)")
 
 
 @dataclass
