@@ -175,7 +175,8 @@ def test_an_equation_with_other_names(name: str) -> None:
 
 
 def test_an_equation_at_a_fixed_dimension() -> None:
-    left, right = (t.replace("dim d", "").replace("d)", "3)") for t in SIDES["ghz"][:2])
+    left, right = (t.replace("dim d", "").replace(", d)", ", literal 3)") for t in SIDES["ghz"][:2])
+    left = left.replace("F(d)", "F(literal 3)").replace("sqrt(d)", "sqrt(3)")
     source = _export(left, right.replace("d^(-1/2)", "3^(-1/2)"), 0)
     assert source is not None and "(rt 3)⁻¹ (idxL.expand n)" in source
     assert "FamGhz.famGhz 3 (by decide) n" in source and "dimension 3" in source
