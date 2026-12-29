@@ -77,6 +77,9 @@ from archytaszx.semantics.lean_text_open import (
 )
 from archytaszx.semantics.lean_text_scalar import Uncovered, closing_tactic
 from archytaszx.semantics.lean_text_size import missing_size
+from archytaszx.semantics.lean_text_words import Unworded, as_links, open_names, term, without_trees
+from archytaszx.semantics.lean_text_words import closing as worded_closing
+from archytaszx.semantics.lean_text_words import side as worded_side
 from archytaszx.semantics.lean_typed import bare_text, full_text, with_typed
 
 GENERAL_TEXT = (
@@ -118,7 +121,7 @@ CHAIN = CHANNEL.replace(
 
 _MAIN = re.compile(
     r"^theorem main_text(?P<given>(?: \([^()]*\))*) : "
-    r"(?P<kind>Same|Differ)(?:(?:At|By|Channel|Chain) \[(?P<at>[^\]]*)\])? T0 T1 :=",
+    r"(?P<kind>Same|Differ)(?:(?:At|By|Tree|Channel|Chain) \[(?P<at>[^\]]*)\])? T0 T1 :=",
     re.MULTILINE,
 )
 
@@ -537,7 +540,9 @@ def _ending(
     at, name = max((held.rfind(f"\ntheorem {n} "), n) for n in _ENDINGS)
     if re.search(r"import ArchytasZX\.(OpenWidth|OpenPattern|Affine)\b", source):
         raise TextUnread("the theorem is over templates and their copies, at every dimension")
-    if re.search(r"\ndef idxL\b|\(treeD ", source):
+    if "\ndef idxL " in source:
+        at, name = max((held.rfind(f"\ntheorem {n} "), n) for n in ("main", "main_at"))
+    if "(treeD " in source:
         raise TextUnread("the theorem is over templates and their copies, at every count")
     if at < 0 and re.search(r"\ndef (F[AL] : FamDiagram|LA : Diagram)", source):
         at, name = held.rfind("\ntheorem main "), "main"
@@ -1274,10 +1279,18 @@ def with_text(
     spelt = _spelt(declared, parameter_name)
     source, point = at_point(source, spelt)
     source = _kept_names(source)
+    worded = "\ndef idxL " in source
+    if worded:
+        try:
+            spelt = open_names(texts)
+        except Unworded as exc:
+            raise TextUnread(str(exc)) from exc
     known = {x: v for x, v in (where or {}).items() if isinstance(v, int) and v >= 0}
     written = {int(x) for text in texts for x in re.findall(r"\d+", text)}
     ending = _ending(source, values, spelt, written)
     held = [bool(discards(pair_side)) for pair_side in (left, right)]
+    if worded:
+        return _with_typed(_worded(source, ending, texts, any(held), origins), typed_as)
     if ending.free is not None:
         return _with_typed(_open(source, ending, texts, (held[0], held[1]), origins), typed_as)
     only = "\ntheorem main_at" in source
@@ -1586,6 +1599,57 @@ def _open_chain(
         return chained(i, read, fields, over, binder, ending.env, unfold)
     except (Unlinked, Undoubled) as why:
         raise TextUnread(str(why)) from None
+
+
+def _worded(
+    source: str, ending: _Ending, texts: Sequence[str], mixed: bool, origins: Sequence[str]
+) -> str:
+    """:func:`with_text` for an export over ``IDiagram`` terms."""
+    from archytaszx.repl.parser import parse_dsl
+
+    free = ending.free
+    if free is None:
+        raise TextUnread("the theorem is over templates and their copies, at given sizes")
+    if mixed:
+        raise TextUnread("a tree in a text with discards")
+    _unsaid(texts, free.names)
+    _named(texts, free.names)
+    free = _with_numbers(free, [as_links(x) for x in texts])
+    out = [ending.head]
+    try:
+        for i, typed in enumerate(texts):
+            text = as_links(typed)
+            if re.search(r"(?:^|[\n;])\s*tree\b", typed) and "copy scalar" in typed:
+                raise TextUnread("a copy scalar in a text with a tree")
+            if indices(typed) or "phase" in typed or "weight" in typed:
+                raise TextUnread("phases in a text whose copies are named by index words")
+            _sizes_covered(text)
+            for values in (dict(zip(free.names, free.numbers, strict=True)), free.least):
+                _covered(without_trees(typed), values, free.positive)
+            goal = _bare(ending.diagrams[i])
+            of = term(source, goal.partition(".")[0])
+            tactic = _scalar_tactic(text, ending.scalars[i], free, False)
+            quoted = _quote(typed), _quote(text)
+            read = parse_dsl(typed)
+            scalar = ending.scalars[i]
+            out.append(worded_side(i, quoted, free, ending.env, goal, read, of, scalar, tactic))
+    except Unworded as exc:
+        raise TextUnread(str(exc)) from exc
+    _marked(out, origins)
+    out.append(worded_closing(free, ending.proof))
+    end = f"\nend {ending.space}"
+    body = source.rstrip()
+    if not body.endswith(end):
+        raise TextUnread("the export goes on after its theorem over the diagrams")
+    body = _UNPROVED.sub(_PROVED, body[: -len(end)], count=1)
+    return _imported(f"{body}\n{''.join(out)}{end}\n", "ArchytasZX.ReadTree")
+
+
+_UNPROVED = re.compile(
+    r"The step from the boxed diagrams to idxL and\n[^/]*?n = \d+, \.\.\., \d+\.\n"
+)
+_PROVED = "main_text at the end proves\n  them to be the copies of the diagram texts.\n"
+"""The header's note on idxL and idxR without and with :func:`_worded`."""
 
 
 _LINKED = r"\.(?:famExpand|expandOpen)\b|\bside[LR]\b"
