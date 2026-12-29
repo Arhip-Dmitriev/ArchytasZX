@@ -4450,6 +4450,61 @@ def _segments(n: LNode) -> list[tuple[tuple[int, ...], bool]]:
     return [(o, False), (i, False)]
 
 
+MATCH_STEPS = 2000
+"""The node pairs :func:`_match` aligns before it compares only nodes of one colour."""
+
+
+def _colours(
+    nets: Sequence[tuple[LNet, Callable[[int], int]]],
+    signature: Callable[[LNode], tuple[object, ...]],
+    fix_bnd: bool,
+) -> list[list[int]]:
+    """Per net a colour of each node, equal for nodes that a bijection of :func:`_match` can
+    pair: signatures refined by the colours met along each leg until no class splits."""
+    ids: dict[object, int] = {}
+
+    def number(key: object) -> int:
+        return ids.setdefault(key, len(ids))
+
+    legs = [
+        [
+            [
+                (x, (t, 0 if sym else k))
+                for t, (seg, sym) in enumerate(_segments(n))
+                for k, x in enumerate(seg)
+            ]
+            for n in net.nodes
+        ]
+        for net, _ in nets
+    ]
+    colours = [[number(signature(n)) for n in net.nodes] for net, _ in nets]
+    classes = 0
+    while classes != (classes := len({c for row in colours for c in row})):
+        refined = []
+        for (net, dims), row, ends in zip(nets, colours, legs, strict=True):
+            bnd = set(net.bnd)
+            met: dict[int, list[tuple[int, tuple[int, int]]]] = {}
+            for c, node in zip(row, ends, strict=True):
+                for x, place in node:
+                    met.setdefault(x, []).append((c, place))
+            seen = {
+                x: number((x if fix_bnd and x in bnd else x in bnd, dims(x), tuple(sorted(at))))
+                for x, at in met.items()
+            }
+            refined.append(
+                [
+                    number((c, tuple(sorted((place, seen[x]) for x, place in node))))
+                    for c, node in zip(row, ends, strict=True)
+                ]
+            )
+        colours = refined
+    return colours
+
+
+class _Steps(Exception):
+    """:func:`_match` aligned :data:`MATCH_STEPS` pairs."""
+
+
 def _match(
     a: LNet, b: LNet, dims_a: Callable[[int], int], dims_b: Callable[[int], int], fix_bnd: bool
 ) -> dict[int, int] | None:
@@ -4540,13 +4595,22 @@ def _match(
 
         yield from go(0)
 
+    steps = 0
+    colours: list[list[int]] | None = None
+
     def search(t: int) -> bool:
+        nonlocal steps
         if t == len(order):
             return True
         n = a.nodes[order[t]]
         for j, m in enumerate(b.nodes):
             if j in used or sig(m) != sig(n):
                 continue
+            if colours is not None and colours[0][order[t]] != colours[1][j]:
+                continue
+            steps += 1
+            if colours is None and steps > MATCH_STEPS:
+                raise _Steps
             used.add(j)
             for _added in node_align(n, m):
                 if search(t + 1):
@@ -4554,9 +4618,20 @@ def _match(
             used.discard(j)
         return False
 
-    if not search(0):
-        return None
-    return dict(fwd)
+    try:
+        found = search(0)
+    except _Steps:
+        colours = _colours(((a, dims_a), (b, dims_b)), sig, fix_bnd)
+        if sorted(colours[0]) != sorted(colours[1]):
+            return None
+        used.clear()
+        fwd.clear()
+        back.clear()
+        if fix_bnd:
+            fwd.update((x, x) for x in a.bnd)
+            back.update((x, x) for x in a.bnd)
+        found = search(0)
+    return dict(fwd) if found else None
 
 
 def _iface(l_nodes: Sequence[LNode], i_l: Sequence[int]) -> tuple[int, ...]:

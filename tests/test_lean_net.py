@@ -875,3 +875,32 @@ def test_a_refutation_binds_the_count_of_its_own_repeat() -> None:
 def test_lean_proves_a_size_with_the_count_of_its_repeat(name: str, tmp_path: object) -> None:
     ok, output = L.check(_own_count(name), f"{tmp_path}/own.lean")
     assert ok, output
+
+
+def _branched(at: int, turn: int) -> L.LNet:
+    """A ring of eight Z nodes with X caps at 0 and ``at``, listed from the node ``turn``."""
+    ring = [
+        L.LNode("Z", (k, *((8 + k,) if k in (0, at) else ())), ((k + 1) % 8,), 0, 0)
+        for k in range(8)
+    ]
+    caps = [L.LNode("X", (), (8 + k,), 0, 0) for k in (0, at)]
+    nodes = (*ring[turn:], *caps, *ring[:turn])
+    return L.LNet(nodes, tuple(sorted({x for n in nodes for x in n.labels()})), ())
+
+
+@pytest.mark.parametrize("steps", [0, 2000])
+def test_nets_are_matched_by_colour_past_a_number_of_steps(
+    steps: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(L, "MATCH_STEPS", steps)
+
+    def match(a: L.LNet, b: L.LNet) -> dict[int, int] | None:
+        return L._match(a, b, lambda _: 0, lambda _: 0, False)
+
+    for at in range(1, 8):
+        found = match(_branched(at, 0), _branched(at, 3))
+        assert found is not None and sorted(found) == sorted(found.values())
+        for other in range(1, 8):
+            assert (match(_branched(at, 0), _branched(other, 2)) is None) == (
+                other not in (at, 8 - at)
+            )
