@@ -663,6 +663,8 @@ class RangeExport(FamWriter):
         stated = re.search(r"^theorem leaf(.*?):\n", source, re.MULTILINE | re.DOTALL)
         if "sorry" in source or stated is None:
             raise NetUnsupported("no network export of a side without indices")
+        if out.unproved:
+            raise NetUnsupported("a step between sides without indices that has no Lean proof")
         space = self.leaf(source)
         given = {**a.params, **self.reals}
         for symbol, reading in _plain_readings(a.family, c.family).items():

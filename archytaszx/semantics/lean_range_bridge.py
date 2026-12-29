@@ -879,6 +879,8 @@ def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence
     stated = _MAIN.search(source)
     if stated is None or not source.endswith(_END) or left.family is None or right.family is None:
         raise RangeUnread("an export that does not state both sides over index ranges")
+    if re.search(r"^axiom ", source, re.MULTILINE):
+        raise RangeUnread("the export rests on axioms")
     if stated[1] or stated[3]:
         raise RangeUnread("a scalar next to general boxes")
     values = {str(x): v for d in (left, right) for x, v in d.parameters.items()}

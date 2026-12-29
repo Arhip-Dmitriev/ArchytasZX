@@ -88,3 +88,17 @@ def test_certificate_lean_ends_in_the_texts() -> None:
     session, _ = compared(CHAIN.replace("k/d}", "2*k/d}"), RIGHT)
     said = commands.format_outcome(commands.run(session, "certificate lean"))
     assert "theorem main_text" not in said and "not read by Lean" in said
+
+
+def test_a_phase_with_a_count_in_its_exponent_is_exported_without_axioms() -> None:
+    texts = [x.replace("d)}", "2^(j+2))}").replace("k/d}", "2*k/2^(j+2)}") for x in (CHAIN, RIGHT)]
+    texts[1] = texts[1].replace("k/(2*2^(j+2))", "k/2^(j+2)")
+    a, b = map(parse_dsl, texts)
+    proof = decide_equal(a, b).proof
+    assert isinstance(proof, kernel.Theorem)
+    source = with_ranges_text(kernel.lean(proof), a, b, texts)
+    assert "\naxiom " not in source and "theorem main_text" in source
+    with pytest.raises(RangeUnread, match="rests on axioms"):
+        with_ranges_text(
+            source.replace("\ntheorem main ", "\naxiom x : 0 = 1\n\ntheorem main "), a, b, texts
+        )

@@ -595,9 +595,13 @@ class Scalars:
         self, atoms: dict[sp.Expr, sp.Symbol], sym: Callable[[sp.Expr], sp.Symbol]
     ) -> list[tuple[sp.Expr, str]]:
         """``(p/q)^e q^e = p^e``, ``(p m)^e = p^e m^e`` for a prime ``p`` and ``((-1)^e)^2 = 1``
-        for the powers of rationals among ``atoms``."""
+        for the powers of rationals among ``atoms`` with exponents without a negative term."""
         out = []
-        queue = [a for a in atoms if a.is_Pow and a.args[0].is_Rational]
+        queue = [
+            a
+            for a in atoms
+            if a.is_Pow and a.args[0].is_Rational and signed_parts(a.args[1])[1] == 0
+        ]
 
         def power(b: sp.Expr, e: sp.Expr) -> tuple[sp.Expr, str]:
             if b == 1:
