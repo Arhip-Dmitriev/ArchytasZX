@@ -501,6 +501,8 @@ def _ending(
     at, name = max((held.rfind(f"\ntheorem {n} "), n) for n in _ENDINGS)
     if re.search(r"import ArchytasZX\.Open(Width|Pattern)\b", source):
         raise TextUnread("the theorem is over templates and their copies, at every dimension")
+    if re.search(r"\ndef idxL\b|\(treeD ", source):
+        raise TextUnread("the theorem is over templates and their copies, at every count")
     if at < 0 and "import ArchytasZX.BoundedWidth" in source:
         raise TextUnread("the theorem is over templates and their copies, at every count")
     if at < 0 and re.search(r"\ndef (FA : FamDiagram|LA : Diagram)", source):

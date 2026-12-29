@@ -32,6 +32,9 @@ from archytaszx.semantics import kernel, lean_text
 from archytaszx.semantics.lean_net import parameter_name
 from archytaszx.semantics.lean_read import unread
 
+from . import test_lean_idx
+from .test_tree_w_fusion import CIRCUIT, SPEC
+
 GHZ = """dim d = 2
 count n = 3
 g0 = X(0 -> 1, d)
@@ -713,3 +716,12 @@ def test_a_proof_at_a_given_size_names_the_open_size() -> None:
     source, lines = _export(session, "certificate lean")
     assert "main_text" not in source
     assert "the proof is only at given sizes, and a text leaves d open" in " ".join(lines)
+
+
+@pytest.mark.parametrize("name", ["ghz", "tree"])
+def test_a_theorem_over_index_words_or_trees_says_that_it_is_over_templates(name: str) -> None:
+    pair = test_lean_idx.SIDES[name][:2] if name == "ghz" else (CIRCUIT, SPEC)
+    source, lines = _export(_decided(*pair), CERT)
+    assert "main_text" not in source
+    said = "the theorem is over templates and their copies, at every count"
+    assert f"lean: {lean_text.UNREAD}: {said}" in lines
