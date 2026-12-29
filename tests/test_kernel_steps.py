@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import textwrap
 
 import pytest
 
@@ -28,10 +29,12 @@ from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.restrict import DIMENSION, EQ, GE, Clause
 from tests import test_align_merge as merge
 from tests import test_chain_split as split
+from tests import test_discard_sizes as discard
 from tests import test_meeting as meeting
 from tests import test_tree_w_fusion as tree
 from tests.kernel_steps import Steps
 from tests.test_aligned_peel import BOXES, DOWN, LINKS, UP, _chain
+from tests.test_decide import NO_FUSION, deferred_fusion_pair
 
 
 def _linked(boxes: str, link: str) -> str:
@@ -102,6 +105,24 @@ def test_a_step_under_a_condition_is_evaluated_where_it_holds() -> None:
             kernel.Theorem(kernel._TOKEN, turned, plain, kernel.Inference("subst"), (), domain)
     assert steps.held["subst, under a condition"] == 1 and not steps.open
     assert [(kind, at) for kind, at, *_ in steps.false] == [("subst", {"d": 4})]
+
+
+def test_a_step_about_channels_is_evaluated_as_a_channel() -> None:
+    left, right, twice = (
+        parse_dsl(textwrap.dedent(discard._chain(scalar=x))) for x in ("1", discard.PHASE, "2")
+    )
+    with Steps() as steps:
+        kernel.contraction(left, right)
+        kernel.Theorem(kernel._TOKEN, left, twice, kernel.Inference("peel"))
+    assert steps.held["contraction"] == 1 and [k for k, *_ in steps.false] == ["peel"]
+
+
+def test_a_step_under_an_equation_is_evaluated_where_it_holds() -> None:
+    left, right = deferred_fusion_pair()
+    with Steps() as steps:
+        decide_equal(left, right, guard=NO_FUSION, use_symbolic=False, use_induction=False)
+    assert steps.held["rule spider_fusion, under a condition"] and not steps.open
+    assert not steps.false
 
 
 def test_a_wrong_step_is_found() -> None:

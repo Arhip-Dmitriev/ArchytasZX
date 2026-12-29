@@ -30,6 +30,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.diagram.bangbox import index_symbols
 from archytaszx.diagram.graph import Diagram
+from archytaszx.diagram.mixed import double, is_pure
 from archytaszx.semantics import kernel
 from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.contract_numeric import contract
@@ -45,10 +46,11 @@ LARGEST = 1 << 14
 _Point = dict[str, Any]
 
 
-def value(d: Diagram, point: _Point) -> Any:
-    """The tensor of ``d`` at ``point``."""
+def value(d: Diagram, point: _Point, channel: bool = False) -> Any:
+    """The tensor of ``d`` at ``point``, of its double for a ``channel``."""
     names = frozenset().union(*_free_symbols(d)) - index_symbols(d)
     plain = instantiate(d, {n: v for n, v in point.items() if n in names})
+    plain = double(plain) if channel else plain
     return np.asarray(contract(plain, max_elements=LARGEST).tensor)
 
 
@@ -90,7 +92,12 @@ def _floors(t: kernel.Theorem) -> dict[str, int]:
 
 
 def _meets(t: kernel.Theorem, at: _Point) -> bool:
-    """Whether ``at`` lies in every condition of ``t`` on a symbol it holds."""
+    """Whether ``at`` lies in every condition of ``t`` on a symbol it holds and meets every
+    equation it assumes."""
+    for text in t.assumptions:
+        left, equal, right = text.partition(" = ")
+        if equal and sp.sympify(left, locals=at) != sp.sympify(right, locals=at):
+            return False
     return all(c.contains(at[c.symbol]) for c in t.domain if c.symbol in at) and all(
         c.fresh_domain.contains(at[c.fresh])
         for c in t.domain
@@ -132,7 +139,7 @@ class Steps:
         if kind == "rule":
             kind = f"rule {t.inference.rule}"
         floors = _floors(t)
-        if any(not re.fullmatch(r"\d+ <= \w+", text) for text in t.assumptions):
+        if any(not re.fullmatch(r"\d+ <= \w+|[^=<>]+ = [^=<>]+", x) for x in t.assumptions):
             self.open[f"{kind}, under {t.assumptions}"] += 1
             return
         if t.assumptions or any(c.form != "ge" for c in t.domain):
@@ -171,6 +178,7 @@ class Steps:
         self.seen.add(key)
         self.kept += [x, y]
         held, began = 0, time.monotonic()
+        channel = not (is_pure(x) and is_pure(y))
         for at in points(x, y, floors=floors, more=() if shift is None else (shift[1],)):
             left = at
             if shift is not None:
@@ -179,7 +187,7 @@ class Steps:
             try:
                 if not keep(at):
                     continue
-                u, v = value(x, left), value(y, at)
+                u, v = value(x, left, channel), value(y, at, channel)
             except Exception:  # noqa: BLE001
                 u = v = None
             if u is not None and v is not None:
