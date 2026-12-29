@@ -3818,7 +3818,8 @@ def _refuted_at(
     left: Diagram, right: Diagram, index: str, size: int, tolerance: float, max_elements: int
 ) -> tuple[EqualityVerdict, DecisionMethod, str, dict[str, object]] | None:
     """The UNEQUAL of both sides at ``index = size`` by path sums, or where they do not apply
-    by the ladder without induction and contraction, confirmed on the sides; else None."""
+    by the ladder without induction and contraction, confirmed on the sides or, where these are
+    too large, by the two exact entries of the path sums; else None."""
     try:
         pair = _instantiate_index(left, index, size), _instantiate_index(right, index, size)
     except DOMAIN_ERRORS:
@@ -3848,7 +3849,21 @@ def _refuted_at(
     lifted = MappingProxyType({**dict(point), index: size})
     confirmed = _confirm_mismatch(left, right, lifted, tolerance, max_elements)
     if confirmed is None:
-        return None
+        if isinstance(compared, str) or not _entries_differ(compared) or not _concrete_pure(*pair):
+            return None
+        exact = _entry_decision(compared, True)
+        assert exact.witness is not None
+        return (
+            exact.verdict,
+            exact.method,
+            f"the instance {index}={size} refuted: {exact.reason}",
+            {
+                "counterexample": lifted,
+                "comparison": exact.comparison,
+                "witness": replace(exact.witness, assignment=lifted),
+                "assumptions": (),
+            },
+        )
     return (
         EqualityVerdict.UNEQUAL,
         DecisionMethod.ORACLE_COUNTEREXAMPLE,

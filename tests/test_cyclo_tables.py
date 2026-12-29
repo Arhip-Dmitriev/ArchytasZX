@@ -15,12 +15,15 @@
 
 from __future__ import annotations
 
+import cmath
 from fractions import Fraction
 
 import pytest
 
 from archytaszx.algebra import pathsum as P
 from archytaszx.algebra.pathsum import Cyclo
+from archytaszx.semantics.decide import EqualityVerdict, decide_equal
+from tests.test_aligned_peel import DOWN, UP, _chain
 
 ONE, ZERO = Cyclo.rational(1), Cyclo.rational(0)
 EIGHTH = Cyclo.root(Fraction(1, 8))
@@ -80,3 +83,15 @@ def test_the_exponent_of_a_root_of_unity(p: int) -> None:
         assert P._root_exponent(others, p) == e
     for x in (ZERO, FULL, EIGHTH, HALVES, Cyclo.rational(-1), Cyclo.root(Fraction(1, p)).scale(2)):
         assert P._root_exponent(x, p) is None
+
+
+def test_a_false_pair_too_large_for_the_value_check_is_refuted() -> None:
+    left, right = _chain("chain", UP, 1031, False), _chain("one", DOWN, 1031, False)
+    found = decide_equal(left, right)
+    assert found.verdict is EqualityVerdict.UNEQUAL
+    assert found.witness is not None
+    assert dict(found.witness.assignment) == {"n": 2}
+    assert found.witness.index == (0, 0)
+    sides = [1 + (cmath.exp(2j * cmath.pi * k / 8) - 1) / 1031 for k in (1, 2)]
+    assert abs(found.witness.left - sides[0]) < 1e-12
+    assert abs(found.witness.right - sides[1]) < 1e-12
