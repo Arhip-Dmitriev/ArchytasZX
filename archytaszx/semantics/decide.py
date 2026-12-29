@@ -91,7 +91,7 @@ from archytaszx.diagram.bangbox import (
     substitute_count,
 )
 from archytaszx.diagram.graph import Diagram, Direction
-from archytaszx.diagram.mixed import double, is_pure
+from archytaszx.diagram.mixed import MixedDomainError, MixedError, double, is_pure
 from archytaszx.diagram.validate import validate_or_raise, zero_copy_dimension
 from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationReport, SaturationStop
 from archytaszx.rewrite.engine import DEFAULT_GUARD, TerminationGuard
@@ -2281,7 +2281,10 @@ def lean_refutation(
     from archytaszx.semantics.lean_net import NetUnsupported
     from archytaszx.semantics.lean_refute import export_refutation
 
-    left, right, point, sized = refuted_pair(left, right, point)
+    try:
+        left, right, point, sized = refuted_pair(left, right, point)
+    except MixedError as exc:
+        raise NetUnsupported(str(exc)) from exc
     if sized and index is not None:
         ports = len(left.boundary_inputs) + len(left.boundary_outputs)
         index = index if len(index) == ports else None
@@ -3105,9 +3108,13 @@ def _decide(
 ) -> Decision:
     """The ladder of :func:`decide_general`, sampling and contracting under ``floors``."""
     if mixed or not (is_pure(left) and is_pure(right)):
-        doubled = (double(left), double(right))
-        withheld = _doubled_order_withheld(*doubled)
-        if withheld is not None:
+        doubled: tuple[Diagram, Diagram] | None = None
+        try:
+            doubled = (double(left), double(right))
+            withheld = _doubled_order_withheld(*doubled)
+        except MixedDomainError as exc:
+            withheld = str(exc)
+        if doubled is None or withheld is not None:
             family_l, family_r = _family(left), _family(right)
             candidates = (
                 tuple(samples) if samples is not None else sample_grid(family_l, family_r, floors)

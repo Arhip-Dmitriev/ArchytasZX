@@ -369,6 +369,7 @@ def _errors() -> tuple[type[Exception], ...]:
     from archytaszx.algebra.scalar import ScalarError
     from archytaszx.diagram.generators import GeneratorError
     from archytaszx.diagram.graph import GraphError
+    from archytaszx.diagram.mixed import MixedError
     from archytaszx.rewrite.rule import RewriteError
     from archytaszx.semantics.certificate import CertificateError
     from archytaszx.semantics.check import CheckError
@@ -390,6 +391,7 @@ def _errors() -> tuple[type[Exception], ...]:
         GeneratorError,
         GraphError,
         InductionError,
+        MixedError,
         PhaseError,
         ProveError,
         RewriteError,

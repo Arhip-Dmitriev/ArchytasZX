@@ -22,6 +22,7 @@ from archytaszx.diagram.bangbox import (
 )
 from archytaszx.diagram.generators import GeneratorError
 from archytaszx.diagram.graph import Diagram, GraphError, PortRef
+from archytaszx.diagram.mixed import MixedError
 from archytaszx.diagram.ranges import TRUE
 from archytaszx.diagram.validate import ValidateError
 
@@ -30,6 +31,7 @@ DOMAIN_ERRORS: tuple[type[Exception], ...] = (
     DimensionError,
     GeneratorError,
     GraphError,
+    MixedError,
     PhaseError,
     ScalarError,
     ValidateError,

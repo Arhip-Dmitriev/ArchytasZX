@@ -84,7 +84,7 @@ from archytaszx.diagram.graph import (
     PortRef,
     Wire,
 )
-from archytaszx.diagram.mixed import is_pure, purify
+from archytaszx.diagram.mixed import MixedError, is_pure, purify
 from archytaszx.diagram.scalable import (
     BoundaryItem,
     Bundle,
@@ -1100,7 +1100,10 @@ def dirac(diagram: Diagram, *, unicode: bool = False, bound: bool = True) -> Dir
     if _require_diagram(diagram).family is not None:
         raise PrinterDomainError("general boxes have no formula; give their counts values")
     if not is_pure(diagram):
-        pure, env = purify(diagram)
+        try:
+            pure, env = purify(diagram)
+        except MixedError as exc:
+            raise PrinterDomainError(str(exc)) from exc
         inner = dirac(pure, unicode=unicode, bound=bound)
         instance = inner.instance_text
         if instance is not None:

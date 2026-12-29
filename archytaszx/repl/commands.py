@@ -66,7 +66,7 @@ from archytaszx.diagram.bangbox import (
 from archytaszx.diagram.general import GeneralDiagram
 from archytaszx.diagram.generators import GeneratorError
 from archytaszx.diagram.graph import Diagram, Direction, GraphError, NodeId, PortRef, Wire
-from archytaszx.diagram.mixed import Sheet, double, double_with_origin, is_pure, purify
+from archytaszx.diagram.mixed import MixedError, Sheet, double, double_with_origin, is_pure, purify
 from archytaszx.diagram.scalable import (
     ScalableDiagram,
     ScalableError,
@@ -242,6 +242,7 @@ _ENGINE_ERRORS: tuple[type[Exception], ...] = (
     GraphError,
     InductionError,
     InteropError,
+    MixedError,
     ParseError,
     PhaseError,
     PrinterError,
@@ -1461,7 +1462,8 @@ def _at_counts(diagram: Diagram, point: Mapping[str, CheckAssignmentValue]) -> D
     if isinstance(diagram, GeneralDiagram):
         return diagram.substitute({n: point[n] for n in diagram.family.open if n in point})
     for name in sorted(free_mult_symbols(diagram) & set(point)):
-        diagram = instantiate_symbol(diagram, name, int(point[name]))
+        if name in free_mult_symbols(diagram):
+            diagram = instantiate_symbol(diagram, name, int(point[name]))
     return diagram
 
 
@@ -1480,13 +1482,19 @@ def _refutation(
     whole = kernel.Refutation(left, right, dict(point or {}))
     general = left.family is not None or right.family is not None
     if general:
-        left, right = _at_counts(left, point or {}), _at_counts(right, point or {})
+        try:
+            left, right = _at_counts(left, point or {}), _at_counts(right, point or {})
+        except BangBoxError:
+            return None
         free = _free_symbols(left)[0] | _free_symbols(right)[0]
         point = {k: v for k, v in (point or {}).items() if k in free}
     note = ""
     if not (is_pure(left) and is_pure(right)):
         given = dict(point or {})
-        left, right, point, sized = refuted_pair(left, right, point)
+        try:
+            left, right, point, sized = refuted_pair(left, right, point)
+        except MixedError:
+            return None
         fixed = {k: v for k, v in given.items() if k not in (point or {})}
         note = kernel.CHANNELS_REFUTED
         if sized:
@@ -2416,7 +2424,7 @@ def _kernel(session: Session, action: str, path: str) -> Outcome:
             sym = kernel.symbolic(
                 double(theorem.lhs), double(theorem.rhs), describe=lambda d: _math(d, True)
             )
-        except kernel.KernelError:
+        except (kernel.KernelError, MixedError):
             sym = None
         if sym is not None:
             blocks.append(

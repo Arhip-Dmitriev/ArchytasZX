@@ -169,6 +169,7 @@ def general_boxes(
 def _sentences(asked: Asked, written: Written | None, ran: _Ran) -> str:
     from archytaszx.semantics.as_written import at_written
     from archytaszx.semantics.boundary import DOMAIN_ERRORS
+    from archytaszx.semantics.decide import DecideError
 
     try:
         if written is not None:
@@ -178,7 +179,7 @@ def _sentences(asked: Asked, written: Written | None, ran: _Ran) -> str:
             return general_boxes((asked.left, asked.right)).said
         pair = _Pair.of(asked)
         return f"{_classified(pair, ran)}{_stopped(pair, ran, written is not None)}"
-    except DOMAIN_ERRORS as exc:
+    except (DecideError, *DOMAIN_ERRORS) as exc:  # type: ignore[misc]
         return f"The class of the pair could not be read: {type(exc).__name__}: {exc}."
 
 

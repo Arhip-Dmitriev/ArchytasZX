@@ -253,3 +253,40 @@ def test_a_clause_that_cannot_be_put_in_is_refused(
 ) -> None:
     said_ = answered(left, right, clause, tmp_path)[0]
     assert said_.startswith("error: clause "), said_
+
+
+CHANNELS = [
+    (
+        (
+            "dim d; count n = 0; v0 = X(1 -> 2, d); v1 = X(0 -> 1, d) phase{}; wire v1.out0 "
+            "-- v0.in0; repeat n as V index j: v0; tree V: v0.in0 <- v0.out0, v0.out1 "
+            "position p; outputs v0.out0, v0.out1; copy scalar V: 1/sqrt(d)"
+        ),
+        "a = G(1 -> 0, 2); scalar sqrt(2+I)",
+        "",
+        "not equal for every",
+    ),
+    (
+        (
+            "count n; v0 = X(1 -> 2, literal 4); repeat 2*n as V index j: v0; tree V: v0.in0 "
+            "<- v0.out0, v0.out1; inputs v0.in0; outputs v0.out0, v0.out1"
+        ),
+        (
+            "dim d = 2; count n = 0; v0 = Z(1 -> 0, literal 4) phase{1: (j+1)/8}; v1 = G(1 "
+            "-> 0, literal 4); v2 = Z(1 -> 2, literal 4); v3 = X(1 -> 1, literal 4) phase{k: "
+            "k^2*n/(2*d)}; wire v2.out0 -- v2.in0; wire v2.out1 -- v3.in0; repeat n as V "
+            "index j: v0, v1, v2; inputs v0.in0, v1.in0; outputs v3.out0"
+        ),
+        "",
+        "unequal as written",
+    ),
+]
+"""A discard in or beside a tree box: left, right, clause and the start of the answer."""
+
+
+@pytest.mark.parametrize(("left", "right", "clause", "head"), CHANNELS)
+def test_a_pair_that_has_no_doubling(
+    left: str, right: str, clause: str, head: str, tmp_path: Path
+) -> None:
+    said_ = answered(left, right, clause, tmp_path)[0]
+    assert said_.startswith(f"decide: {head}"), said_
