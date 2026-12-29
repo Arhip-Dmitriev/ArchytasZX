@@ -179,6 +179,9 @@ def linked(
         if len(nodes) != len(_NODE.findall(_field(body, "nodes"))):
             raise Unlinked("a side without copies that has added nodes")
         return Linked(base, defined, "[]", times, term, "", "", f"{base}.outs.length", ring, True)
+    added = {int(m[1]) for m in _NODE.finditer(_field(body, "nodes"))} - set(range(count))
+    if added != {int(x) for x in re.findall(r"\d+", thin)}:
+        raise Unlinked("a statement that keeps nodes added at chain ends")
     if ring and not cyclic:
         raise Unlinked("a ring against a chain with open ends")
     if indexed and rows is not None:
