@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import BangBoxDomainError
-from archytaszx.diagram.family_fuse import Joint, fuse
+from archytaszx.diagram.family_fuse import Joint, fuse, one_spider
 from archytaszx.diagram.family_glue import Context, at_terms, glue
 from archytaszx.diagram.family_match import find_match, find_spiders, mirrors
 from archytaszx.diagram.family_moves import (
@@ -736,6 +736,42 @@ def _fusion(d: Diagram) -> tuple[Joint, Diagram] | None:
     return None
 
 
+def _through_spider(a: Diagram, b: Diagram, ways: Sequence[str]) -> kernel.Theorem | None:
+    """``a = b`` by the one spider that each of them is, when neither is written as one."""
+    if a.family is None or b.family is None or any(map(_written_as_spider, (a, b))):
+        return None
+    middle = one_spider(a)
+    if middle is None:
+        return None
+    first = _Search(ways).solve(a, middle)
+    second = None if first is None else _Search(ways).solve(middle, b)
+    if first is None or second is None:
+        return None
+    try:
+        return kernel.trans(first, second)
+    except kernel.KernelError:
+        return None
+
+
+def _written_as_spider(d: Diagram) -> bool:
+    """Whether at most one node, in no box, is left besides identity spiders, or some node has a
+    phase."""
+    try:
+        f = tidy(d).family
+    except (MoveError, RangeError, LinkError):
+        return True
+    assert f is not None
+    if any(n.phase is not None for _, n in f.nodes):
+        return True
+    ranged = {int(p.node_id) for p, _ in f.legs}
+    rest = [
+        i
+        for i, (_, n) in enumerate(f.nodes)
+        if i in ranged or (len(n.inputs), len(n.outputs)) != (1, 1)
+    ]
+    return not rest or (len(rest) == 1 and f.homes[rest[0]] is None)
+
+
 def _joinable(a: Diagram, b: Diagram) -> list[tuple[int, ...]]:
     """Groups of boundary items without indices that meet one port on both sides."""
     found: dict[tuple[PortRef, PortRef], list[int]] = {}
@@ -1187,8 +1223,9 @@ def general_proof(
             pair = left, right
     cut = ""
     for tried in filter(None, searches):
+        found = _through_spider(*pair, tried) if "recursion" in tried else None
         search = _Search(tried)
-        found = search.solve(*pair)
+        found = found or search.solve(*pair)
         if found is not None:
             try:
                 return kernel.scaled(found, left, right) if apart else found

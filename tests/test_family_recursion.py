@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from archytaszx.diagram.family_fuse import one_spider
 from archytaszx.diagram.family_glue import Context, at_terms, glue
 from archytaszx.diagram.family_moves import MoveError
 from archytaszx.diagram.graph import Diagram
@@ -148,6 +149,13 @@ def _with_w(text: str) -> str:
     return re.sub(r"\b([asvz]) = Z", r"\1 = W", text)
 
 
+def _with_x(text: str) -> str:
+    """``text`` with X spiders in place of Z spiders."""
+    return text.replace("= Z(", "= X(")
+
+
+FRONT = DOUBLED.replace("w++0", "0++w").replace("w++1", "1++w")
+
 EQUATIONS = {
     "a tree of spiders": (TREE, SPIDER, "(n-1)", "n"),
     "a tree over words": (LEVELS, LEAVES, "v = Z(1 -> 1)", "v = Z(1 -> 1) phase{k: k/d}"),
@@ -160,13 +168,20 @@ EQUATIONS = {
         "x = Z(1 -> 1)",
         "x = Z(1 -> 1) phase{k: k/d}",
     ),
+    "a tree of doublings with X": (
+        _with_x(DOUBLED),
+        _with_x(ONE),
+        "x = X(1 -> 1)",
+        "x = X(1 -> 1) phase{k: k/d}",
+    ),
+    "the new digit in front": (FRONT, ONE, "x = Z(1 -> 1)", "x = Z(1 -> 1) phase{k: k/d}"),
 }
 
 
 @pytest.mark.parametrize("name", EQUATIONS)
 def test_proved_by_recursion_and_not_when_altered(name: str) -> None:
     left, right, old, new = EQUATIONS[name]
-    ways = ALL if "W(" in left else WAYS
+    ways = ALL if "W(" in left or "X(1 -> 2)" in left else WAYS
     a, b = parse_dsl(left), parse_dsl(right)
     proof = general_proof(a, b, ways)
     assert proof is not None
@@ -178,14 +193,32 @@ def test_proved_by_recursion_and_not_when_altered(name: str) -> None:
     assert general_proof(a, b, ways) is None
 
 
-@pytest.mark.parametrize("given", [str, _with_w])
+def test_two_trees_by_the_spider_that_both_are() -> None:
+    a, b = parse_dsl(FRONT), parse_dsl(DOUBLED)
+    found = decide_equal(a, b)
+    assert found.verdict is EqualityVerdict.EQUAL
+    assert isinstance(found.proof, kernel.Theorem)
+    assert found.proof.inference.kind == "trans"
+    export_general(found.proof)
+    other = parse_dsl(FRONT.replace("x = Z(1 -> 1)", "x = Z(1 -> 1) phase{k: k/d}"))
+    assert decide_equal(other, b).verdict is EqualityVerdict.UNEQUAL
+    assert one_spider(other) is None
+
+
+def test_no_spider_of_two_colours() -> None:
+    assert one_spider(parse_dsl(DOUBLED.replace("x = Z", "x = X"))) is None
+
+
+@pytest.mark.parametrize("given", [str, _with_w, _with_x])
 def test_a_spider_with_twice_the_legs(given: Callable[[str], str]) -> None:
     text, b = given(STEP), parse_dsl(given(STEPPED))
     proof = general_proof(parse_dsl(text), b, ALL)
     assert proof is not None
     export_general(proof)
-    for old, new in (("t = Z(1 -> 1)", "t = Z(1 -> 1) phase{k: k/d}"), ("t = Z", "t = X")):
-        assert general_proof(parse_dsl(text.replace(old, new)), b, ALL) is None
+    t, other = ("t = X", "t = Z") if given is _with_x else ("t = Z", "t = X")
+    phased = text.replace(f"{t}(1 -> 1)", f"{t}(1 -> 1) phase{{k: k/d}}")
+    assert general_proof(parse_dsl(phased), b, ALL) is None
+    assert general_proof(parse_dsl(text.replace(t, other)), b, ALL) is not None
 
 
 def test_a_spider_of_z_with_legs_of_w() -> None:

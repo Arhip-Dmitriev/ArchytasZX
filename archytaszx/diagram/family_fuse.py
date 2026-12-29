@@ -76,6 +76,39 @@ def fuse(diagram: Diagram, joint: Joint) -> GeneralDiagram:
     return fusion(diagram, joint).diagram
 
 
+def one_spider(diagram: Diagram) -> GeneralDiagram | None:
+    """One phaseless spider with the boundary of ``diagram``, whose nodes are phaseless of one
+    generator and dimension; None for others."""
+    d = _draft(diagram)
+    kinds = {x.node.generator_type for x in d.pieces}
+    dims = {q.dim for x in d.pieces for q in x.ports}
+    if len(kinds) != 1 or len(dims) != 1 or not kinds <= set(KINDS):
+        return None
+    if any(x.node.phase is not None for x in d.pieces) or any(b.copy_scalar for b in d.boxes):
+        return None
+    f, (dim,) = _family(diagram), dims
+    if set(dim.free_symbols) & set(f.indices):
+        return None
+    hub = replace(d.pieces[0], name="s", home=None, ports=[])
+    d.pieces, d.boxes = [hub], []
+    items = [w for w in d.wires if w.kind != "link"]
+    d.wires = []
+    for k, w in enumerate(items):
+        side = Direction.INPUT if w.kind == "inputs" else Direction.OUTPUT
+        box = None
+        if w.range.vars or w.range.guard != TRUE:
+            d.boxes.append(Box(f"s_{k}", w.range))
+            box = len(d.boxes) - 1
+        hub.ports.append(_Port(("leg", k), side, dim, box))
+        d.wires.append(Wires(w.kind, w.range, ((("leg", k), w.range.vars),), w.text))
+    if not hub.ports:
+        return None
+    try:
+        return d.finish()
+    except (MoveError, BangBoxDomainError):
+        return None
+
+
 def with_phase_moved(diagram: Diagram, joint: Joint) -> GeneralDiagram:
     """``diagram`` with the phase of the spider at the far end of this link at the other one."""
     f = _family(diagram)
@@ -251,4 +284,4 @@ def _with_phase(
     return replace(node, phase=None if phase.is_zero else phase)
 
 
-__all__ = ["Fusion", "Joint", "fuse", "fusion", "with_phase_moved"]
+__all__ = ["Fusion", "Joint", "fuse", "fusion", "one_spider", "with_phase_moved"]

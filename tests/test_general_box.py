@@ -433,6 +433,7 @@ SUPPORTED = {
     "discard_sizes": {"discard_free", "size_restrictions"},
     "family_double": {"doubled"},
     "family_match": {"mirrors"},
+    "family_fuse": {"one_spider"},
     "family_moves": {"blocks_of", "tidy"},
     "family_parts": {"as_family", "names_in"},
     "family_split": {"same_places", "unit_pockets"},
