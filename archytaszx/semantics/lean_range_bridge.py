@@ -154,7 +154,7 @@ def literal(s: Source) -> str:
         f"{_list([f'({_token(k)}, {_ex(e)})' for k, e in n.phases])}⟩"
         for n in s.nodes
     ]
-    rows = {
+    rows: dict[str, Sequence[Any]] = {
         "nodes": nodes,
         "home": [_rg(g) for g in s.home],
         "legs": [f"({_port(p)}, {_rg(g)})" for p, g in s.legs],
@@ -591,11 +591,11 @@ class _Side:
                 at = {int(k): read(p.to_sympy_turns()) for k, p in its.phase.entries().items()}
                 said = _real(first, {**names, level: "((k : ℕ) : ℤ)"})
                 turns = "0"
-                for k in range(size.to_int()):
-                    gap = sp.simplify(mine.subs(INDEX, k) - at.get(k, 0))
+                for at_level in range(size.to_int()):
+                    gap = sp.simplify(mine.subs(INDEX, at_level) - at.get(at_level, 0))
                     if not gap.is_integer or not gap.is_number:
-                        raise RangeUnread(f"node {name}: another phase at level {k}")
-                    turns = f"if k = {k} then {gap} else {turns}" if gap else turns
+                        raise RangeUnread(f"node {name}: another phase at level {at_level}")
+                    turns = f"if k = {at_level} then {gap} else {turns}" if gap else turns
                 return (
                     f"      refine ex_turn ({turns}) (show {said} = _ from ?_)\n{first_step}"
                     f"      have hk : k < {size.to_int()} := by assumption\n"
@@ -711,7 +711,9 @@ class _Side:
     def once(self) -> str:
         if not self.families:
             return "    intro p y z h; exact h.elim\n"
-        stated, first, second = [], [], []
+        stated: list[str] = []
+        first: list[str] = []
+        second: list[str] = []
         for i, f in enumerate(self.families):
             over = self.over(f.names)
             ends = [
@@ -884,11 +886,12 @@ def with_ranges_text(source: str, left: Diagram, right: Diagram, texts: Sequence
         out = RangeExport()
         out.name_reals(sides)
         out.name_sizes(sides)
-        pair = [
+        found = [
             _stated(out, d, name, source)
             for d, name in zip(sides, (stated[2], stated[4]), strict=True)
         ]
-        if None not in pair:
+        pair = [fam for fam in found if fam is not None]
+        if len(pair) == 2:
             break
     else:
         raise RangeUnread("the export states another form of the diagram than its text")

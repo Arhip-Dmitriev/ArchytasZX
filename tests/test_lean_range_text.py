@@ -57,7 +57,7 @@ def test_a_form_without_a_reading_is_named(old: str, new: str, why: str) -> None
 def test_the_export_is_tied_to_the_texts_it_was_made_from() -> None:
     a, b = parse_dsl(CHAIN), parse_dsl(RIGHT)
     proof = decide_equal(a, b).proof
-    assert proof is not None
+    assert isinstance(proof, kernel.Theorem)
     source = kernel.lean(proof)
     full = with_ranges_text(source, a, b, (CHAIN, RIGHT))
     assert "theorem main_text" in full and "SameG" in full and "sorry" not in full

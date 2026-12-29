@@ -522,10 +522,10 @@ class _Text:
             return Fam(rg.names, rg.cond, ((p, tuple(("var", x) for x in rg.names)),))
 
         links = []
-        for a, b in self.wires:
-            if a not in legs or b not in legs or legs[a] != legs[b]:
+        for p, q in self.wires:
+            if p not in legs or q not in legs or legs[p] != legs[q]:
                 raise RangeUnread("a wire between legs of other ranges")
-            links.append(replace(every(a), ends=(*every(a).ends, *every(b).ends)))
+            links.append(replace(every(p), ends=(*every(p).ends, *every(q).ends)))
         links += [self.link(t, legs) for t in self.links]
         slots = {
             side: [self.family([t], when, legs) for t, when in self.items.get(side, [])]
