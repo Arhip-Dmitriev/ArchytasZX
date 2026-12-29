@@ -15,8 +15,25 @@
 
 from __future__ import annotations
 
-from archytaszx.semantics.lean_restrict import corollary, shift_corollary
-from archytaszx.semantics.restrict import parse_restriction
+from dataclasses import replace
+from fractions import Fraction
+from typing import cast
+
+import pytest
+
+from archytaszx.semantics.lean_restrict import RestrictUnsupported, corollary, shift_corollary
+from archytaszx.semantics.restrict import (
+    AFFINE,
+    DIMENSION,
+    EXPONENT,
+    MULTIPLICITY,
+    PHASE,
+    SHIFT,
+    SIDE,
+    Clause,
+    Domain,
+    parse_restriction,
+)
 
 _OPAQUE = """namespace ArchytasZX.Export.C1
 
@@ -99,3 +116,61 @@ def test_the_header_lists_the_clauses_that_the_theorem_does_not_state() -> None:
     assert "/-- The final theorem, unchanged. -/" in out
     assert "not stated" not in corollary(_OPAQUE, parse_restriction("n = 3").clauses)
     assert "not stated" not in corollary(_FAMILY, parse_restriction("d = 2, n >= 2").clauses)
+
+
+_NATURAL = """namespace ArchytasZX.Export.S
+
+theorem main (d : ℕ) (s : ℕ) (x : ℝ) (h_d : 0 < d) : DEqual (E d s x) 1 D0 1 D1 := sorry
+
+end ArchytasZX.Export.S
+"""
+
+
+def _planned(text: str) -> list[Clause]:
+    kinds = {"d": DIMENSION, "s": EXPONENT, "x": PHASE}
+    return [replace(c, kind=kinds[c.symbol]) for c in parse_restriction(text).clauses]
+
+
+def test_a_floor_of_a_dimension_is_a_hypothesis() -> None:
+    out = corollary(_NATURAL, _planned("d >= 3"))
+    assert "(d : ℕ) (h_d_ge : 3 ≤ d) (s : ℕ)" in out and "not stated" not in out
+
+
+def test_a_rational_value_is_bracketed() -> None:
+    assert "DEqual (E d s (1/3)) 1 D0" in corollary(_NATURAL, _planned("x = 1/3"))
+    assert "DEqual (E d s (-2)) 1 D0" in corollary(_NATURAL, _planned("x = -2"))
+
+
+@pytest.mark.parametrize("value", ["1/2", "-1"])
+def test_a_natural_binder_takes_no_other_value(value: str) -> None:
+    with pytest.raises(RestrictUnsupported, match="no natural number"):
+        corollary(_NATURAL, _planned(f"s = {value}"))
+
+
+@pytest.mark.parametrize(("a", "c"), [(-1, 0), (1, Fraction(1, 2)), (1, -1)])
+def test_a_natural_binder_takes_no_shift_out_of_its_type(a: int, c: Fraction) -> None:
+    clause = Clause("s", EXPONENT, SHIFT, a=a, c=cast(int, c), fresh="s1", source="s > c")
+    with pytest.raises(RestrictUnsupported, match="no natural numbers"):
+        corollary(_NATURAL, [clause])
+
+
+def test_a_real_symbol_over_the_naturals_is_named_in_the_header() -> None:
+    clause = Clause("s", EXPONENT, SHIFT, a=1, c=1, fresh="s1", source="s >= 1")
+    assert "stated in Lean at whole numbers only: s >= 1" in corollary(_NATURAL, [clause])
+
+
+def test_a_side_condition_is_stated_about_the_value() -> None:
+    base = Clause("d", MULTIPLICITY, AFFINE, 2, 1, "r", source="d = 2*r + 1, d != 3")
+    side = Clause("d", MULTIPLICITY, SIDE, domain=Domain(excluded=(Fraction(3),)))
+    out = corollary(_NATURAL, [base, side])
+    assert "(r : ℕ) (h_d_side_ne0 : (2 * r + 1) ≠ 3)" in out and "not stated" not in out
+
+
+def test_a_condition_over_the_naturals_is_written_with_natural_numbers() -> None:
+    domain = Domain(lo=Fraction(-1, 2), hi=Fraction(7, 2), excluded=(Fraction(1, 2), Fraction(2)))
+    out = corollary(_NATURAL, [Clause("s", EXPONENT, SIDE, domain=domain, source="s != 1/2")])
+    stated = "(s : ℕ) (h_s_side_lo : 0 ≤ s) (h_s_side_hi : s ≤ 3) (h_s_side_ne0 : s ≠ 2) (x : ℝ)"
+    assert stated in out
+    empty = Domain(hi=Fraction(0), hi_strict=True)
+    with pytest.raises(RestrictUnsupported, match="no natural number meets"):
+        corollary(_NATURAL, [Clause("s", EXPONENT, SIDE, domain=empty, source="s < 0")])

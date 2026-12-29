@@ -4428,7 +4428,7 @@ def _lean_restricted(
             _TOKEN, theorem.lhs, theorem.rhs, theorem.inference, theorem.assumptions, floors=False
         )
         held = ", ".join(f"{v} >= {lo}" for v, lo in guards.items())
-        text = ", ".join(c.text() for c in theorem.domain)
+        text = ", ".join(c.text() for c in theorem.domain if c.text())
         note = f"for {held}: {text} by instantiation axioms under the hypotheses {held}"
         if all(c.fresh not in guards for c in theorem.domain):
             note = (
@@ -4457,7 +4457,7 @@ def _lean_restricted(
     )
     on_origin = origin is not None and family_base.lhs is origin[0] and family_base.rhs is origin[1]
     if on_origin and ranged and own and _guards(unpaired):
-        held = ", ".join(c.text() for c in own)
+        held = ", ".join(c.text() for c in own if c.text())
         source = lean(unpaired, name, describe, semantic=semantic)
         if semantic and _OPAQUE_AXIOM.search(source):
             concrete = _point_export(theorem, held)
@@ -4476,7 +4476,7 @@ def _lean_restricted(
     while base.inference.kind == "subst":
         base = base.inference.premises[0]
     plain = Theorem(_TOKEN, base.lhs, base.rhs, base.inference, base.assumptions, floors=False)
-    text = ", ".join(c.text() for c in theorem.domain)
+    text = ", ".join(c.text() for c in theorem.domain if c.text())
     family = origin is not None and base.lhs is origin[0] and base.rhs is origin[1]
     try:
         source = lean(plain, name, describe, semantic=semantic)

@@ -26,11 +26,22 @@ applies the final theorem.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 
-from archytaszx.semantics.restrict import DIMENSION, EQ, GE, SHIFT, SIDE, Clause, Domain
+from archytaszx.semantics.restrict import (
+    DIMENSION,
+    EQ,
+    GE,
+    MULTIPLICITY,
+    SHIFT,
+    SIDE,
+    Clause,
+    Domain,
+)
 
 _OPEN = "([{⟨"
 _CLOSE = ")]}⟩"
@@ -141,8 +152,28 @@ def _num(value: object) -> str:
     return f"({text})" if "/" in text or text.startswith("-") else text
 
 
-def _hypotheses(name: str, expr: str, domain: Domain, tag: str) -> list[_Binder]:
-    """The hypotheses a Domain puts on ``expr``, named after ``name`` and ``tag``."""
+def _natural(domain: Domain) -> Domain:
+    """The bounds and excluded values of ``domain`` among the natural numbers;
+    :class:`RestrictUnsupported` when it holds none."""
+    lo, hi = domain.lo, domain.hi
+    if lo is not None:
+        whole = math.floor(lo) + 1 if domain.lo_strict else math.ceil(lo)
+        lo = Fraction(max(whole, 0))
+    if hi is not None:
+        hi = Fraction(math.ceil(hi) - 1 if domain.hi_strict else math.floor(hi))
+        if hi < (lo or 0):
+            raise RestrictUnsupported("no natural number meets the clause")
+    excluded = tuple(v for v in domain.excluded if v.denominator == 1 and v >= 0)
+    return Domain(lo, False, hi, False, excluded=excluded)
+
+
+def _hypotheses(
+    name: str, expr: str, domain: Domain, tag: str, natural: bool = False
+) -> list[_Binder]:
+    """The hypotheses a Domain puts on ``expr``, over the natural numbers if ``natural``, named
+    after ``name`` and ``tag``."""
+    if natural:
+        domain = _natural(domain)
     out: list[_Binder] = []
     if domain.lo is not None:
         op = "<" if domain.lo_strict else "≤"
@@ -153,6 +184,24 @@ def _hypotheses(name: str, expr: str, domain: Domain, tag: str) -> list[_Binder]
     for k, v in enumerate(domain.excluded):
         out.append(_Binder("(", (f"h_{name}_{tag}_ne{k}",), f"{expr} ≠ {_num(v)}"))
     return out
+
+
+def _whole(clause: Clause) -> list[str]:
+    """The text of ``clause`` when its symbol, a real number, has a binder over ``ℕ``;
+    :class:`RestrictUnsupported` when a value it allows by a substitution is no natural number."""
+    if clause.form == EQ:
+        if Fraction(clause.c).denominator != 1 or clause.c < 0:
+            raise RestrictUnsupported(f"{clause.symbol} = {clause.c} is no natural number")
+        return []
+    if clause.form == SHIFT:
+        parts = [Fraction(clause.a), Fraction(clause.c)]
+        if clause.q or any(x.denominator != 1 or x < 0 for x in parts):
+            raise RestrictUnsupported(
+                f"{clause.symbol} = {clause.expression()} takes values that are no natural numbers"
+            )
+    if clause.kind in ("", MULTIPLICITY, DIMENSION):
+        return []
+    return [clause.text() or f"a condition on {clause.symbol}"]
 
 
 JOIN_CHUNK = 1 << 22
@@ -218,10 +267,17 @@ def corollary(
     after: dict[str, list[_Binder]] = {}
     fresh: dict[str, str] = {}
     integral: set[str] = set()
+    naturals = {n for b in binders if b.type in ("ℕ", "Nat") for n in b.names}
+    whole: list[str] = []
     for clause in clauses:
         v = bound(clause.symbol)
+        if v in naturals:
+            whole += _whole(clause)
         if clause.form == SIDE and clause.domain is not None:
-            after.setdefault(v, []).extend(_hypotheses(v, v, clause.domain, "side"))
+            after.setdefault(v, []).extend(_hypotheses(v, v, clause.domain, "side", v in naturals))
+            continue
+        if clause.form == GE:
+            after.setdefault(v, []).append(_Binder("(", (f"h_{v}_ge",), f"{clause.c} ≤ {v}"))
             continue
         if not clause.substitutes:
             continue
@@ -234,24 +290,21 @@ def corollary(
                 integral.add(m)
             hyps: list[_Binder] = []
             if clause.fresh_domain is not None:
-                hyps += _hypotheses(m, m, clause.fresh_domain, "fresh")
+                hyps += _hypotheses(m, m, clause.fresh_domain, "fresh", v in naturals)
             if clause.domain is not None and clause.domain.excluded:
-                hyps += _hypotheses(v, values[v], Domain(excluded=clause.domain.excluded), "ne")
+                excluded = Domain(excluded=clause.domain.excluded)
+                hyps += _hypotheses(v, values[v], excluded, "ne", v in naturals)
             after.setdefault(v, []).extend(hyps)
             continue
         if clause.form == EQ:
             nat = next((b.type for b in binders if v in b.names and b.type in ("ℕ", "Nat")), None)
-            values[v] = f"({clause.c} : {nat})" if nat else str(clause.c)
-        elif clause.kind != DIMENSION and clause.form == GE:
-            after[v] = [_Binder("(", (f"h_{v}_ge",), f"{clause.c} ≤ {v}")]
+            values[v] = f"({clause.c} : {nat})" if nat else _num(clause.c)
         else:
             m = var(clause.fresh)
             fresh[v] = m
             values[v] = f"({clause.a} * {m} + {clause.c})"
-    naturals = {n for b in binders if b.type in ("ℕ", "Nat") for n in b.names}
-    for clause in clauses:
-        if clause.form == SHIFT and clause.c < 0 and bound(clause.symbol) in naturals:
-            raise RestrictUnsupported("a natural number shifted below 0")
+    for v, value in values.items():
+        after[v] = [_Binder(h.open, h.names, _sub(h.type, v, value)) for h in after.get(v, [])]
     lost: set[str] = set()
     stated: list[_Binder] = []
     args: list[str] = []
@@ -294,11 +347,20 @@ def corollary(
     label = "at" if all(c.form == EQ for c in clauses if c.substitutes) else "restricted"
     named = [c for c in clauses if c.text()]
     text = ", ".join(c.text() for c in named if bound(c.symbol) in held - lost)
-    free = [c for c in named if bound(c.symbol) not in held - lost]
+    free = [c.text() for c in named if bound(c.symbol) not in held - lost]
+    known = {c.symbol for c in named}
+    free += [
+        f"a condition on {c.symbol}"
+        for c in clauses
+        if not c.text() and bound(c.symbol) not in held - lost and c.symbol not in known
+    ]
+    notes = [] if note is None else [note]
     if free:
-        left = f"not stated in Lean: {', '.join(c.text() for c in free)}; the last theorem has no "
-        left += "such hypothesis"
-        note = left if note is None else f"{note}\n{left}"
+        left = ", ".join(free)
+        notes.append(f"not stated in Lean: {left}; the last theorem has no such hypothesis")
+    if whole:
+        notes.append(f"stated in Lean at whole numbers only: {', '.join(whole)}")
+    note = "\n".join(notes) if notes else None
     sig = " ".join(b.text() for b in stated)
     decl = (
         f"/-- The final theorem{f' at {text}' if text else ', unchanged'}. -/\n"
