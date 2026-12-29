@@ -89,3 +89,13 @@ def test_a_guard_before_a_second_forall_is_read_with_its_binders() -> None:
     stated = "Equal (E (2 : ℕ) (3 : ℕ)) s (L (3 : ℕ)) s (R (3 : ℕ))"
     assert f"theorem main_at (s : ℂ) :\n    {stated} :=" in out
     assert "main (2 : ℕ) (by norm_num) (3 : ℕ) s" in out
+
+
+def test_the_header_lists_the_clauses_that_the_theorem_does_not_state() -> None:
+    out = corollary(_OPAQUE, parse_restriction("n = 3, d = 2").clauses)
+    assert "not stated in Lean: d = 2; the last theorem has no such hypothesis" in out
+    assert "/-- The final theorem at n = 3. -/" in out
+    out = corollary(_OPAQUE, parse_restriction("d = 2").clauses)
+    assert "/-- The final theorem, unchanged. -/" in out
+    assert "not stated" not in corollary(_OPAQUE, parse_restriction("n = 3").clauses)
+    assert "not stated" not in corollary(_FAMILY, parse_restriction("d = 2, n >= 2").clauses)

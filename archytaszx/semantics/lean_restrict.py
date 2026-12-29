@@ -200,7 +200,8 @@ def corollary(
 ) -> str:
     """``source``, with ``note`` added by :func:`header`, followed by the final theorem
     stated at ``clauses`` (see the module docstring); a symbol ``n`` is read as the binder
-    ``p_n`` of an export over index ranges, refused when there is none."""
+    ``p_n`` of an export over index ranges, refused when there is none; the header lists the
+    clauses that the theorem does not state."""
     final, binders, body = _final(source, name)
     held = {n for b in binders for n in b.names}
     ranged = "\nnamespace General\n" in source
@@ -251,6 +252,7 @@ def corollary(
     for clause in clauses:
         if clause.form == SHIFT and clause.c < 0 and bound(clause.symbol) in naturals:
             raise RestrictUnsupported("a natural number shifted below 0")
+    lost: set[str] = set()
     stated: list[_Binder] = []
     args: list[str] = []
     for b in binders:
@@ -281,16 +283,25 @@ def corollary(
             stated.append(_Binder(b.open, tuple(kept), kind))
         for n in b.names:
             hyps = after.get(n, [])
-            stated.extend(h for h in hyps if b.type != "ℂ" or not re.search("[≤<]", h.type))
+            kept_hyps = [h for h in hyps if b.type != "ℂ" or not re.search("[≤<]", h.type)]
+            stated.extend(kept_hyps)
+            if len(kept_hyps) < len(hyps):
+                lost.add(n)
     for v, value in values.items():
         if v in fresh and fresh[v] not in integral and v in naturals:
             body = re.sub(rf"\({re.escape(v)} : ([ℂℝ])\)", rf"(({value} : ℕ) : \1)", body)
         body = _sub(body, v, value)
     label = "at" if all(c.form == EQ for c in clauses if c.substitutes) else "restricted"
-    text = ", ".join(t for t in (c.text() for c in clauses) if t)
+    named = [c for c in clauses if c.text()]
+    text = ", ".join(c.text() for c in named if bound(c.symbol) in held - lost)
+    free = [c for c in named if bound(c.symbol) not in held - lost]
+    if free:
+        left = f"not stated in Lean: {', '.join(c.text() for c in free)}; the last theorem has no "
+        left += "such hypothesis"
+        note = left if note is None else f"{note}\n{left}"
     sig = " ".join(b.text() for b in stated)
     decl = (
-        f"/-- The final theorem at {text}. -/\n"
+        f"/-- The final theorem{f' at {text}' if text else ', unchanged'}. -/\n"
         f"theorem {name}_{label}{' ' + sig if sig else ''} :\n    {body} :=\n"
         f"  {final}{' ' + ' '.join(args) if args else ''}\n"
     )
