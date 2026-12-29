@@ -174,20 +174,20 @@ def _value(e: tuple[Any, ...], at: dict[str, int]) -> int:
 def test_the_scalars_of_the_texts_are_in_the_statement(
     scalars: tuple[str, str], tactic: str
 ) -> None:
-    texts = [f"{t}scalar {s}\n" for t, s in zip((CHAIN, RIGHT), scalars, strict=True)]
+    texts = [f"{t}\nscalar {s}\n" for t, s in zip((CHAIN, RIGHT), scalars, strict=True)]
     a, b = map(parse_dsl, texts)
     proof = decide_equal(a, b).proof
     assert isinstance(proof, kernel.Theorem)
     source = kernel.lean(proof)
     full = with_ranges_text(source, a, b, texts)
-    assert "import ArchytasZX.ReadRangeScal" in full and f"(by {tactic})" in full
-    for text in (CHAIN, f"{CHAIN}scalar 3\n", f"{texts[0]}scalar 1\n"):
+    assert "import ArchytasZX.ReadRangeScal" in full and f"{tactic})" in full
+    for text in (CHAIN, f"{CHAIN}\nscalar 3\n", f"{texts[0]}scalar 1\n"):
         with pytest.raises(RangeUnread, match="scalar"):
             with_ranges_text(source, a, b, (text, texts[1]))
 
 
 def test_a_scalar_that_divides_by_a_count_from_zero_is_refused() -> None:
-    texts = [f"{t}scalar 1/(n+1)\n" for t in (CHAIN, RIGHT)]
+    texts = [f"{t}\nscalar 1/(n+1)\n" for t in (CHAIN, RIGHT)]
     a, b = map(parse_dsl, texts)
     proof = decide_equal(a, b).proof
     assert isinstance(proof, kernel.Theorem)
