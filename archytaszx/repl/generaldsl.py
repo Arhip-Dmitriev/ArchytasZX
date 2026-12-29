@@ -592,7 +592,7 @@ class GeneralDsl(_Dsl):
         known = (*self.counts(), *sorted(self.dims()))
         family = Family(
             counts=self.counts(),
-            dims=tuple(sorted(self.dims())),
+            dims=tuple(sorted(self.dims() | self._port_dims() - names)),
             stated=tuple(read_cond(text, {}, known) for text in self.stated),
             nodes=tuple(zip(self.nodes, held.nodes.values(), strict=True)),
             boxes=tuple(boxes),
@@ -613,6 +613,13 @@ class GeneralDsl(_Dsl):
         held.set_parameters(diagram.parameters)
         _check_bound_phases(held, list(self.nodes))
         return diagram
+
+    def _port_dims(self) -> set[str]:
+        """The names other than counts in the dimensions of the ports and phases."""
+        used = {
+            x for dim in _draft_dims(dict(enumerate(self.nodes.values()))) for x in dim.free_symbols
+        }
+        return used - set(self.counts())
 
     def _scoped(self, used: Collection[str], rng: Range, what: str) -> None:
         """Refuse an index read outside its box."""
