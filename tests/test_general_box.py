@@ -845,3 +845,23 @@ def test_key_keeps_counts_apart_from_made_index_names() -> None:
     assert _counted("index_0", "i") == _counted("index_0", "index_1")
     assert _counted("index_0", "i") != _counted("n", "i")
     assert _counted("index_0", "i") != _counted("index_0", "i", "1<=")
+
+
+def test_a_size_and_a_discard_in_one_export() -> None:
+    """The diagrams without a discard have no nodes, so no size."""
+    row = """count n
+v = Z(1 -> 2, 2); g = G(1 -> 0, 2)
+repeat j<n as V: v,g
+link v.out1[j] -> g.in0[j]
+inputs v.in0[j]
+outputs v.out0[j]"""
+    pair = parse_dsl(row), parse_dsl(row.replace("[j]", "[i]").replace("j<n", "i<n"))
+    proof = decide_equal(*pair).proof
+    assert isinstance(proof, kernel.Theorem)
+    source = kernel.lean(proof)
+    first, second = (
+        source.split("theorem main ")[1],
+        source.split("theorem main_without_discard ")[1],
+    )
+    assert first.startswith("(p_n p_d : ℕ)")
+    assert "p_d" not in second.split(":=")[0]

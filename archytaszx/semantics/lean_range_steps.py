@@ -834,18 +834,22 @@ class RangeExport(FamWriter):
 
     # -- the file --------------------------------------------------------------------------------
 
-    def named(self, theorems: Sequence[Theorem]) -> None:
-        """Names the sizes and the phase parameters of ``theorems``."""
-        families = [d.family for t in theorems for d in _diagrams(t) if d.family is not None]
-        self.sizes = tuple(sorted(set[str]().union(*map(sizes, families))))
+    def name_reals(self, t: Theorem) -> None:
+        """Names the phase parameters of ``t``."""
+        families = [d.family for d in _diagrams(t) if d.family is not None]
+        numbers = set[str]().union(*map(sizes, families))
         for f in families:
-            known = {*f.counts, *f.dims, *f.indices, *(n for n, _ in f.readings), *self.sizes}
+            known = {*f.counts, *f.dims, *f.indices, *(n for n, _ in f.readings), *numbers}
             for _, node in f.nodes:
                 for x in sorted(() if node.phase is None else node.phase.free_symbols - known):
                     self.reals.setdefault(x, "r_" + re.sub(r"\W", "_", x))
 
-    def state(self, t: Theorem, name: str) -> None:
-        """Adds the theorem ``name``, its parameters given by :meth:`named`."""
+    def state(self, t: Theorem, name: str) -> dict[str, str]:
+        """Adds the theorem ``name`` over the sizes of ``t`` and the phase parameters of
+        :meth:`name_reals`; the Lean names of its counts, dimensions and sizes."""
+        families = [d.family for d in _diagrams(t) if d.family is not None]
+        self.sizes = tuple(sorted(set[str]().union(*map(sizes, families))))
+        self.rates.clear()
         whole = t
         t = _without_scalar(t)
         last = self.theorem(t)
@@ -861,6 +865,7 @@ class RangeExport(FamWriter):
             f"theorem {name} {self.binders(a.params, a.family.assumed)} (σ : Lab → ℕ) :\n"
             f"    {one}{a.call}.ev σ = {two}{c.call}.ev σ :=\n  {proof}"
         )
+        return a.params
 
     def factors(self, t: Theorem, a: _Fam) -> tuple[str, str, str]:
         """The factors of both sides, and the tactics that join them once the values are one."""
@@ -1033,13 +1038,12 @@ def export_general(t: Theorem, name: str = "main") -> str:
     stated = {name: t}
     if t.inference.kind == "channels":
         stated = dict(zip((name, f"{name}_without_discard"), t.inference.premises, strict=False))
-    out.named(list(stated.values()))
-    for title, one in stated.items():
-        out.state(one, title)
+    for one in stated.values():
+        out.name_reals(one)
+    params = {title: out.state(one, title) for title, one in stated.items()}
     text = lean_text(out, DOUBLED if t.inference.kind == "channels" else "")
     for title, one in stated.items():
-        params = out.fam(_without_scalar(one).lhs).params
-        named = {lean: n for n, lean in (*params.items(), *out.reals.items())}
+        named = {lean: n for n, lean in (*params[title].items(), *out.reals.items())}
         try:
             read_back(text, title, (one.lhs, one.rhs), named)
         except ReadBackError as exc:
