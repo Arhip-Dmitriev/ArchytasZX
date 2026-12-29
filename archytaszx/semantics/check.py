@@ -39,8 +39,8 @@ discard at ``assignment``; there ``UP_TO_GLOBAL_PHASE`` is run as ``EXACT``, the
 on CPMs.
 
 Tolerance is a single explicit parameter defaulting to ``1e-9``, an absolute entrywise
-bound, or a relative one on request. :func:`compare` reports an ``EXACT`` mismatch only when the
-exact values differ modulo a random prime, or by more than the rounding error where they have
+bound, or a relative one on request. :func:`compare` reports a mismatch in any mode only when
+the exact values differ modulo a random prime, or by more than the rounding error where they have
 no such residue.
 
 :class:`ComparisonResult` carries the mode, a matched flag, a reason, the max absolute
@@ -65,11 +65,11 @@ from __future__ import annotations
 import enum
 import functools
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from types import MappingProxyType
-from typing import TypeAlias, cast
+from typing import NoReturn, TypeAlias, cast
 
 import numpy as np
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
@@ -476,8 +476,8 @@ def compare(
     checked to correspond (same boundary output/input split, same per-axis dimensions);
     an interface mismatch is reported as its own non-match result rather than surfacing as
     a numeric deviation. With ``relative`` the EXACT tolerance is ``tolerance`` times the largest
-    entry modulus (at least 1). An EXACT mismatch is settled by :func:`_confirmed` unless
-    ``confirm`` is False. See the module docstring.
+    entry modulus (at least 1). A mismatch is settled by :func:`_confirmed`, or up to a
+    factor by :func:`_factor_confirmed`, unless ``confirm`` is False. See the module docstring.
     """
     from archytaszx.diagram.mixed import double, is_pure  # local: mixed imports bangbox
 
@@ -522,7 +522,12 @@ def compare(
         sizes = [float(np.max(np.abs(r.tensor))) for r in (result_a, result_b)]
         tolerance *= max(1.0, *sizes)
     found = compare_tensors(result_a.tensor, result_b.tensor, mode=mode, tolerance=tolerance)
-    if found.matched or found.index is None or not confirm:
+    if found.matched or not confirm or not result_a.tensor.size:
+        return found
+    if mode is not EqualityMode.EXACT:
+        tensors = (result_a.tensor, result_b.tensor)
+        return _factor_confirmed(instantiated_a, instantiated_b, tensors, found, max_elements)
+    if found.index is None:
         return found
     gap = np.abs(result_a.tensor - result_b.tensor)
     return _confirmed(instantiated_a, instantiated_b, gap, found, max_elements)
@@ -558,6 +563,129 @@ def _confirmed(
         f"max abs deviation {found.max_abs_deviation} is no larger than the rounding error, and "
         f"the exact comparison did not run: {checked.reason}"
     )
+
+
+class _FactorCheck:
+    """Exact comparisons of the entries of two concrete diagrams with tensors ``values``."""
+
+    def __init__(
+        self, a: Diagram, b: Diagram, values: tuple[np.ndarray, np.ndarray], max_elements: int
+    ) -> None:
+        self.sides, self.values, self.max_elements = (a, b), values, max_elements
+        self.outs = len(a.boundary_outputs)
+
+    @functools.cached_property
+    def errors(self) -> tuple[np.ndarray, np.ndarray]:
+        """The rounding error of each side, per entry."""
+        one, two = (rounding(side, max_elements=self.max_elements) for side in self.sides)
+        return one, two
+
+    def pair(self, i: tuple[int, ...], j: tuple[int, ...]) -> tuple[int, ...]:
+        """The entry of a tensor product at ``i`` of its first and ``j`` of its second factor."""
+        return (*i[: self.outs], *j[: self.outs], *i[self.outs :], *j[self.outs :])
+
+    def differ(
+        self,
+        one: Diagram,
+        two: Diagram,
+        at: tuple[int, ...],
+        far: Callable[[], bool],
+    ) -> bool:
+        """Whether entry ``at`` differs; where the exact check does not run, True when ``far``
+        and else ContractPrecisionError."""
+        checked = residue_check(one, two, {}, entry=at, work=_ENTRY_WORK)
+        if checked.status == "not run":
+            if far():
+                return True
+            _undecided(checked.reason)
+        return checked.status == "mismatch"
+
+    def same(self, one: Diagram, two: Diagram) -> bool:
+        """Whether all entries are equal; ContractPrecisionError where the check does not run."""
+        checked = residue_check(one, two, {})
+        if checked.status == "not run":
+            _undecided(checked.reason)
+        return checked.status == "pass"
+
+    def nonzero(self, side: int, at: tuple[int, ...]) -> bool:
+        """Whether a side is not the zero tensor, shown at ``at``."""
+        zero = self.sides[side].copy()
+        zero.set_scalar(Scalar(0))
+        size = abs(self.values[side][at])
+        if self.differ(self.sides[side], zero, at, lambda: bool(size > self.errors[side][at])):
+            return True
+        if not self.same(self.sides[side], zero):
+            _undecided("the largest entry is 0 and another is not")
+        return False
+
+
+def _undecided(reason: str) -> NoReturn:
+    raise ContractPrecisionError(f"the comparison up to a factor is not settled: {reason}")
+
+
+def _factor_confirmed(
+    a: Diagram,
+    b: Diagram,
+    values: tuple[np.ndarray, np.ndarray],
+    found: ComparisonResult,
+    max_elements: int,
+) -> ComparisonResult:
+    """The mismatch ``found`` up to a factor of the concrete diagrams ``a`` and ``b`` settled
+    exactly: ``b = lambda a`` by the entries ``a_i b_j - b_i a_j`` of ``a x b`` against ``b x a``,
+    then ``|lambda| = 1`` by ``|a_i|^2 - |b_i|^2``, or ``lambda > 0`` by ``b_i conj(a_i)``."""
+    from archytaszx.diagram.mixed import conj, tensor  # local: mixed imports bangbox
+
+    check = _FactorCheck(a, b, values, max_elements)
+    va, vb = values
+    i = tuple(int(v) for v in np.unravel_index(int(np.argmax(np.abs(va))), va.shape))
+    top = tuple(int(v) for v in np.unravel_index(int(np.argmax(np.abs(vb))), vb.shape))
+    full = (check.nonzero(0, i), check.nonzero(1, top))
+    if not any(full):
+        return replace(found, matched=True, reason="both tensors are zero")
+    if not all(full):
+        return replace(found, reason="one tensor is zero and the other is not")
+    x, y = complex(va[i]), complex(vb[i])
+    minors = np.abs(x * vb - y * va)
+    j = tuple(int(v) for v in np.unravel_index(int(np.argmax(minors)), va.shape))
+
+    def spread(p: complex, e: float, q: complex, f: float) -> float:
+        return abs(p) * f + abs(q) * e + e * f + 2.0**-50 * abs(p * q)
+
+    def far_minor() -> bool:
+        ea, eb = check.errors
+        reach = spread(x, ea[i], complex(vb[j]), eb[j]) + spread(y, eb[i], complex(va[j]), ea[j])
+        return bool(minors[j] > reach)
+
+    one, two = tensor(a, b), tensor(b, a)
+    if check.differ(one, two, check.pair(i, j), far_minor) or not check.same(one, two):
+        return replace(found, reason=f"the tensors are not proportional ({found.reason})")
+    twice = check.pair(i, i)
+    if found.mode is EqualityMode.UP_TO_GLOBAL_PHASE:
+
+        def far_modulus() -> bool:
+            ea, eb = check.errors
+            reach = spread(x, ea[i], x, ea[i]) + spread(y, eb[i], y, eb[i])
+            return bool(abs(abs(x) ** 2 - abs(y) ** 2) > reach)
+
+        if check.differ(tensor(a, conj(a)), tensor(b, conj(b)), twice, far_modulus):
+            return found
+        return replace(found, matched=True, reason="the exact values agree up to a global phase")
+
+    product = y * x.conjugate()
+
+    def reach() -> float:
+        return spread(x, check.errors[0][i], y, check.errors[1][i])
+
+    def far_real() -> bool:
+        return bool(abs(product.imag) > reach())
+
+    if check.differ(tensor(b, conj(a)), tensor(conj(b), a), twice, far_real):
+        return found
+    if abs(product.real) <= reach():
+        _undecided("the sign of the factor is below the rounding error")
+    if product.real < 0:
+        return found
+    return replace(found, matched=True, reason="the exact values agree up to a positive scalar")
 
 
 def _group_ranges(t: SymbolicTensor, group: int) -> dict[str, Dim]:

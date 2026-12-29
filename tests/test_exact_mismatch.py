@@ -196,3 +196,42 @@ def test_a_base_that_differs_below_the_tolerance_is_no_base() -> None:
     right = parse_diagram(text + "\nscalar 1 + 10^(-12)")
     obligation = build_obligation(left, right, index="n")
     assert not discharge_base(obligation, mode=EqualityMode.EXACT).matched
+
+
+PHASE, POSITIVE = EqualityMode.UP_TO_GLOBAL_PHASE, EqualityMode.UP_TO_POSITIVE_SCALAR
+MAP = "a = Z(1 -> 2, literal 3) phase{1: 1/3, 2: 1/7}\nscalar "
+
+
+@pytest.mark.parametrize(
+    ("one", "two", "phase", "positive"),
+    [
+        (MAP + "10^20", MAP + "10^20*exp(2*pi*I/5)", True, False),
+        (MAP + "10^20", MAP + "2*10^20", False, True),
+        (MAP + "10^20", MAP + "-10^20", True, False),
+        (MAP + "1", MAP + "1 + 10^(-6)", False, True),
+        (MAP + "10^20", MAP.replace("1/7", "1/7 + 1/1000") + "10^20", False, False),
+        (Z3 + "\nscalar 10^20", Z5 + "\nscalar 10^20", True, True),
+        (Z3 + "\nscalar 10^20", "scalar 1", False, False),
+        (Z3 + "\nscalar 10^20", "scalar 10^20", False, False),
+    ],
+)
+def test_the_modes_up_to_a_factor_are_settled_exactly(
+    one: str, two: str, phase: bool, positive: bool
+) -> None:
+    left, right = parse_diagram(one), parse_diagram(two)
+    for a, b in ((left, right), (right, left)):
+        assert compare(a, b, {}, mode=PHASE).matched is phase
+        assert compare(a, b, {}, mode=POSITIVE).matched is positive
+
+
+def test_a_factor_with_no_exact_comparison_rests_on_the_rounding_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(check, "residue_check", lambda *_, **__: ResidueCheck("not run", "off"))
+    left = parse_diagram(MAP + "10^20")
+    apart = parse_diagram(MAP.replace("1/7", "1/7 + 1/1000") + "10^20")
+    for mode in (PHASE, POSITIVE):
+        assert not compare(left, apart, {}, mode=mode).matched
+        one, two = (parse_diagram(f"{z}\nscalar 10^20") for z in (Z3, Z5))
+        with pytest.raises(ContractPrecisionError, match="off"):
+            compare(one, two, {}, mode=mode)
