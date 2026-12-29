@@ -1082,7 +1082,7 @@ def dimension_floors(*diagrams: Diagram) -> dict[str, int]:
     ``diagrams`` to be defined: one above its largest stored index."""
     floors: dict[str, int] = {}
     for diagram in diagrams:
-        for node in diagram.nodes.values():
+        for node in diagram.carrier.nodes.values():
             if node.phase is None:
                 continue
             indices = [*node.phase.entries(), *node.phase.weights()]
@@ -1790,19 +1790,19 @@ def _refuted_at_least_counts(
     again: Callable[[Diagram, Diagram, Restriction | None], Decision],
 ) -> tuple[Mapping[str, int], Decision] | None:
     """The point and the UNEQUAL decision of ``again`` at one of the :func:`_least_points` and
-    every dimension 2 or 3, for sides of at most :data:`_FEW_NODES` nodes."""
-    from archytaszx.algebra.scalar import ScalarGrammarError
-    from archytaszx.diagram.bangbox import BangBoxDomainError
+    every dimension 2 or 3, or the least two its phases take, for sides of at most
+    :data:`_FEW_NODES` nodes."""
     from archytaszx.semantics.restrict import Restriction
 
     dims = {n for d in (left, right) if d.family is not None for n in d.family.dims}
-    for least, dim in itertools.product(_least_points(left, right), (2, 3)):
-        at = {**least, **dict.fromkeys(sorted(dims), dim)}
+    low = dimension_floors(left, right)
+    for least, more in itertools.product(_least_points(left, right), (0, 1)):
+        at = {**least, **{n: max(low.get(n, 1), 2) + more for n in sorted(dims)}}
         if not all(c.contains(at[c.symbol]) for c in rest.clauses if c.symbol in at):
             continue
         try:
             pair = left.substitute(at), right.substitute(at)
-        except (BangBoxDomainError, PhaseUndefinedError, ScalarGrammarError):
+        except DOMAIN_ERRORS:
             continue
         if any(d.family is not None or len(d.nodes) > _FEW_NODES for d in pair):
             continue

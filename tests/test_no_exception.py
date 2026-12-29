@@ -978,3 +978,46 @@ def test_boundaries_that_differ_are_verified_where_no_value_is(
     text = answered(left, right, " for n = 30", tmp_path)
     assert text[0].startswith("decide: unequal for n = 30 by interface"), text[0]
     assert "verified: the boundaries of the diagrams differ" in text[1], text[1]
+
+
+REVERSED = [
+    (
+        "count n; v = Z(1 -> 1, d) phase{k: k*j/d}; u = Z(1 -> 1, d) phase{1: j/4}; "
+        "repeat j<n as V: v; repeat j<n as U: u; link v.out0[j] -> u.in0[n-1-j]; "
+        "inputs v.in0[j]; outputs u.out0[j]"
+    ),
+    (
+        "count n; v = Z(1 -> 1, literal 2) phase{k: k/d}; u = X(1 -> 1, literal 2) "
+        "phase{k: k*j/d}; repeat j<n as V: v; repeat j<n as U: u; "
+        "link v.out0[j] -> u.in0[n-1-j]; inputs v.in0[j]; outputs u.out0[j]; scalar a"
+    ),
+]
+"""Copies linked in the reverse order, a phase over the index of one of them."""
+
+
+@pytest.mark.parametrize("text", REVERSED)
+def test_a_phase_over_a_reversed_index_is_read(text: str) -> None:
+    left, same = parse_dsl(text), parse_dsl(text.replace("link v", "link  v"))
+    assert decide_equal(left, same).verdict is EqualityVerdict.EQUAL
+    altered = parse_dsl(text.replace("1: j/4", "1: (n-1-j)/4").replace("k: k/d", "k: -k/d"))
+    for pair in ((left, altered), (altered, left)):
+        assert decide_equal(*pair).verdict is not EqualityVerdict.EQUAL
+
+
+def test_a_dimension_too_small_for_a_phase_is_passed_over() -> None:
+    text = (
+        "dim d; count n; h = X(0 -> 1, d); t = Z(1 -> 0, d); v = Z(1 -> 2, d) phase{1: 1/2^j}; "
+        "repeat j<n+1 as V: v; link v.out0[j] -> v.in0[j+1] when j+1<n+1; "
+        "link h.out0 -> v.in0[0]; link v.out0[n] -> t.in0; outputs v.out1[j]"
+    )
+    pair = parse_dsl(text), parse_dsl(text.replace("phase{1", "phase{4"))
+    assert decide_equal(*pair).verdict is EqualityVerdict.UNKNOWN
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_a_written_count_without_a_diagram_is_unknown(swap: bool, tmp_path: Path) -> None:
+    free = "count n; v = X(1 -> 1, 2); repeat 2*n as V index j: v; inputs v.in0; outputs v.out0"
+    one = "v = X(1 -> 1, 2) phase{k: k/j}; repeat 1 as V index j: v; inputs v.in0; outputs v.out0"
+    said_ = answered(*((one, free) if swap else (free, one)), "", tmp_path)[0]
+    assert said_.startswith("decide: unknown"), said_
+    assert "the phase k/j is undefined at j = 0" in said_, said_

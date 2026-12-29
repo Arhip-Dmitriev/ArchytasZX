@@ -24,6 +24,7 @@ those sizes when its answer for the general forms does not settle them, by the r
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import re
 from collections.abc import Callable, Collection, Mapping
@@ -159,11 +160,14 @@ def _expands(side: Diagram, name: str) -> bool:
 
 
 def _put_in(side: Diagram, name: str, other: Diagram) -> Diagram:
-    """``side`` with the value it binds ``name`` to put in; where that does not :func:`_expands`,
-    with ``name`` renamed."""
+    """``side`` with the value it binds ``name`` to put in; where that does not :func:`_expands` or
+    has no diagram, with ``name`` renamed."""
+    from archytaszx.semantics.decide import ClauseError
+
     value = side.parameters[name]
     if _expands(side, name):
-        return _at(side, {name: value})
+        with contextlib.suppress(ClauseError):
+            return _at(side, {name: value})
     taken = {*_all_symbols(side, other), *side.parameters, *other.parameters}
     new = _fresh(name, taken)
     out = apply_clause(side, Clause(name, MULTIPLICITY, AFFINE, fresh=new))
@@ -332,14 +336,19 @@ def heavy(left: Diagram, right: Diagram, sizes: Written) -> str:
     return ""
 
 
-def large_number(left: Diagram, right: Diagram, sizes: Written) -> bool:
-    """Whether the pair is above a limit and a symbol of one side alone stands for a number."""
+def own_number(left: Diagram, right: Diagram, sizes: Written) -> bool:
+    """Whether a symbol of one side alone stands for a number."""
     pairs = ((left, right), (right, left))
-    return bool(heavy(left, right, sizes)) and any(
+    return any(
         isinstance(side.parameters.get(s), Numeral) and s not in _all_symbols(other)
         for side, other in pairs
         for s in sizes.fixed
     )
+
+
+def large_number(left: Diagram, right: Diagram, sizes: Written) -> bool:
+    """Whether the pair is above a limit and has an :func:`own_number`."""
+    return bool(heavy(left, right, sizes)) and own_number(left, right, sizes)
 
 
 def tries(left: Diagram, right: Diagram, sizes: Written) -> tuple[Written, ...]:

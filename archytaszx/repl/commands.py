@@ -126,7 +126,7 @@ from archytaszx.semantics.as_written import (
     decision_claim,
     heavy,
     kept_apart,
-    large_number,
+    own_number,
     proof_claim,
     searchable,
     written,
@@ -1217,7 +1217,8 @@ def _at_written_sizes(
     line = _general_line(left, right, restriction, general)
     one, holds, failed = found.result, found.equal, found.failed
     elsewhere = equal is False and holds is None and not sizes.differing
-    if elsewhere and (clauses or large_number(left, right, sizes)):
+    alone = own_number(left, right, sizes) and (failed or heavy(left, right, sizes))
+    if elsewhere and (clauses or alone):
         failed = failed or ("" if one is None else _claim(one)[2])
         one = None
     elif not sizes.differing and (holds is None or (holds and sizes.loose)):
