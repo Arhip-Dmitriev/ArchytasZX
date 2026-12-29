@@ -85,7 +85,36 @@ def plain(phase: str, more: str = "") -> str:
 UNDONE = chain("u = T(d), v = Ti(d)", "u.out0 -- v.in0", "v.out0 -> u.in0", ("u.in0", "v.out0"))
 """Copies of T and its inverse."""
 
+TWO_CHAINS = """dim d
+count n
+repeat n as A: a0 = Z(0 -> 2, d) phase{{3: s}}, a1 = Z(2 -> 0, d) phase{{1: s}}, a2 = Ti(d){more}
+repeat n as B: b0 = Z(1 -> 1, d) phase{{1: s}}
+o0 = Ti(d)
+o1 = T(d)
+wire {inner}, a2.out0 -- a1.in0, o0.out0 -- a2.in0, o1.out0 -- b0.in0
+chain A: a0.out0 -> a2.in0
+chain B: b0.out0 -> b0.in0
+inputs o1.in0, o0.in0
+outputs a0.out0, b0.out0"""
+GROWING = """dim d
+count n
+repeat n + 1 as A: a0 = Z(1 -> 0, d) phase{{2: 3/5}}, a1 = Z(1 -> 2, d) phase{{1: s, 2: t/2}}{more}
+wire {inner}
+chain A: a1.out0 -> a0.in0
+inputs a0.in0
+outputs a1.out0
+scalar 2^n*d"""
+
+
+def turned(text: str, one: str, two: str) -> tuple[str, str]:
+    """``text`` with the wire ``one -- two``, and with T and then Ti on it."""
+    more = ", y = T(d), z = Ti(d)"
+    long = f"{one} -- y.in0, y.out0 -- z.in0, z.out0 -- {two}"
+    return text.format(more="", inner=f"{one} -- {two}"), text.format(more=more, inner=long)
+
+
 EQUAL = {
+    "28 counts": turned(TWO_CHAINS, "a0.out1", "a1.in1"),
     "patterns that cancel": (UNDONE, plain("0")),
     "symbols named as Lean words": (meet("1: theorem + 2*hd"), before("1: FL + cal - open")),
     "W and Z meet": (meet("1: 1/8"), meet("1: 1/4")),

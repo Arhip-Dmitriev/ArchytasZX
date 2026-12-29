@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 
-from archytaszx.algebra.laurent import LaurentError, LaurentRing
+from archytaszx.algebra.laurent import Laurent, LaurentError, LaurentRing
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics import bounded_width as bw
 from archytaszx.semantics import pattern_width as pw
@@ -41,6 +41,9 @@ from archytaszx.semantics.lean_net import NetUnsupported
 from archytaszx.semantics.lean_open import _coefficient
 from archytaszx.semantics.lean_pattern_read import compare
 from archytaszx.semantics.open_width import ONE, S, W
+
+MAX_WORK = 33_500
+"""The most of :func:`_work` in an export: Lean needs about 13 GB there."""
 
 _HEADER = """import ArchytasZX.OpenPattern
 
@@ -101,6 +104,34 @@ def _pattern(p: pw.Pattern) -> str:
     return _list(f".v {t}" if t >= 0 else f".c {-1 - t}" for t in p)
 
 
+def _size(run: Mapping[pw.Pattern, Laurent]) -> tuple[int, int]:
+    """The terms of the numbers of ``run`` and their integers up to the last that is not zero."""
+    vectors = [v for c in run.values() for v in c.terms.values()]
+    return len(vectors), sum(max(i for i, x in enumerate(v, 1) if x) for v in vectors)
+
+
+def _work(pair: pw.Patterns, most: int) -> int:
+    """The products of terms in ``agreeT``, 40 of integers of a copy or 10 of the outside as one,
+    counted until they are more than ``most``."""
+    total = Fraction(0)
+    for side, basis in zip((pair.left, pair.right), pair.bases, strict=True):
+        one = side.start.ring.one
+        total += len(basis) * (side.shape.a * _size(side.step)[0] + _size(side.outer)[0])
+        grown = {p: _size(side.grow({p: one}, side.shape.a)) for p in basis}
+        ends = {p: _size(side.closed({p: one}, one)) for p in basis}
+        run, scalar = side.grow(side.none(), side.shape.b), side.start
+        for _count in range(pair.steps):
+            for p, c in run.items():
+                terms, integers = _size({p: c})
+                total += terms * (grown[p][0] + ends[p][0])
+                total += Fraction(integers * (grown[p][1] + 4 * ends[p][1]), 40)
+            total += len(scalar.terms) * _size(side.closed(run, one))[0]
+            if total > most:
+                return int(total)
+            run, scalar = side.grow(run, side.shape.a), scalar * side.ratio
+    return int(total)
+
+
 def export_pattern(left: Diagram, right: Diagram, name: str = "main") -> str:
     """Lean source proving ``left = right`` at every dimension and count; :class:`NetUnsupported`
     when the pair is outside the Lean model."""
@@ -109,6 +140,11 @@ def export_pattern(left: Diagram, right: Diagram, name: str = "main") -> str:
         sides = [_template(d, pair) for d in (left, right)]
     except (bw.Outside, bw.OverLimit, LaurentError) as exc:
         raise NetUnsupported(str(exc)) from exc
+    if _work(pair, MAX_WORK) > MAX_WORK:
+        raise NetUnsupported(
+            f"its check at {pair.steps} counts takes more than {MAX_WORK} products of terms, and "
+            "Lean needs more than about 13 GB of memory there"
+        )
     ring = pair.left.start.ring
     symbols = [x for x in ring.names if x not in (W, S)]
     names = _names(symbols)

@@ -21,12 +21,14 @@ from collections.abc import Iterator
 import pytest
 
 from archytaszx.repl.parser import parse_dsl
+from archytaszx.semantics import kernel
 from archytaszx.semantics import lean_net as L
 from archytaszx.semantics import pattern_width as pw
+from archytaszx.semantics.decide import EqualityVerdict, _decide_patterns, _Unbounded
 from archytaszx.semantics.lean_pattern import export_pattern
 from archytaszx.semantics.lean_pattern_read import compare
 from tests.test_lean_bounded import _mathlib
-from tests.test_pattern_width import EQUAL, UNEQUAL
+from tests.test_pattern_width import EQUAL, GROWING, UNEQUAL, turned
 
 
 def source(name: str) -> str:
@@ -80,6 +82,16 @@ def test_lean_refuses_an_altered_copy(name: str, old: str, new: str, tmp_path: o
 @pytest.mark.parametrize(("name", "old", "new"), ALTERED)
 def test_the_altered_text_is_in_the_export(name: str, old: str, new: str) -> None:
     assert source(name).replace(old, new, 1) != source(name)
+
+
+def test_a_check_over_the_limit_is_refused_and_the_verdict_stays() -> None:
+    left, right = (parse_dsl(x) for x in turned(GROWING, "a1.out1", "a1.in0"))
+    settled = _decide_patterns(left, right)
+    assert settled is not None and not isinstance(settled, _Unbounded)
+    assert settled[0] is EqualityVerdict.EQUAL
+    theorem = kernel.pattern_width(left, right)
+    with pytest.raises(kernel.KernelError, match="more than 33500 products of terms.* 13 GB"):
+        kernel.lean(theorem)
 
 
 def _altered(text: str) -> Iterator[str]:
