@@ -985,7 +985,9 @@ def checked(side: Side, d: Diagram, ranges: Diagram) -> None:
     for at in product(COUNTS, repeat=len(names)):
         whole = d
         for n, k in zip(names, at, strict=True):
-            whole = substitute_count(instantiate_symbol(whole, n, k), n, k)
+            if n in free_mult_symbols(whole):
+                whole = instantiate_symbol(whole, n, k)
+            whole = substitute_count(whole, n, k)
         values = dict(zip(names, at, strict=True))
         now, whole = copies(side, values), whole.copy()
         now.set_scalar(ranges.substitute(values).scalar)

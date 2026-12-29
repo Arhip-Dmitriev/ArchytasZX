@@ -230,7 +230,8 @@ def limits(name: str, **options: object) -> dict[str, str]:
 
 def test_each_method_names_what_stopped_it() -> None:
     real = limits("shift s, s real")
-    assert list(real) == ["rewriting", "closed form", "path sums", "induction", "bounded width"]
+    methods = ["rewriting", "closed form", "path sums", "induction", "bounded width"]
+    assert list(real) == [*methods, "index ranges"]
     assert "left side: a pair box meets output 1 of node 2" in real["closed form"]
     assert "node 0 has a symbolic dimension d" in real["path sums"]
     assert "from n to n + 1" in real["induction"] and "neither side" in real["induction"]

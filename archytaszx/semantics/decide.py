@@ -2244,30 +2244,37 @@ def _finished(
             return found
         decision = found or decision
         with _trace.span("decide.ranges"):
-            found = _over_ranges(decision, left, right)
-        if found is not None:
-            return found
+            decision = _over_ranges(decision, left, right)
+        if decision.claims_equal:
+            return decision
     return _certify(decision, left, right, describe, prove_equal)
 
 
-def _over_ranges(decision: Decision, left: Diagram, right: Diagram) -> Decision | None:
+def _over_ranges(decision: Decision, left: Diagram, right: Diagram) -> Decision:
     """EQUAL when both sides of the UNKNOWN ``decision`` with their boxes read as index ranges
-    have a proof (:func:`~archytaszx.semantics.kernel.ranged`), else None."""
+    have a proof (:func:`~archytaszx.semantics.kernel.ranged`), else ``decision`` with what stopped
+    that."""
     from archytaszx.algebra.pathsum import PathSumUnsupported
     from archytaszx.semantics import kernel
     from archytaszx.semantics.box_ranges import range_pair
     from archytaszx.semantics.family_proof import general_proof
+    from archytaszx.semantics.undecided import Limit
+
+    def stopped(cause: str) -> Decision:
+        return replace(decision, limits=(*decision.limits, Limit("index ranges", cause)))
 
     restricted = decision.restriction is not None and not decision.restriction.empty
     if restricted or not (left.bang_boxes and right.bang_boxes):
-        return None
+        return decision
+    cut: list[str] = []
     try:
-        found = general_proof(*range_pair(left, right))
-        proof = None if found is None else kernel.ranged(found, left, right)
-    except (PathSumUnsupported, kernel.KernelError):
-        return None
-    if proof is None:
-        return None
+        found = general_proof(*range_pair(left, right), stopped=cut)
+        if found is None:
+            where = f" (the search was cut off at {cut[0]})" if cut else ""
+            return stopped(f"the rules for general boxes give no proof{where}")
+        proof = kernel.ranged(found, left, right)
+    except (PathSumUnsupported, kernel.KernelError) as exc:
+        return stopped(f"the boxes have no such reading with a Lean proof: {exc}")
     names = ", ".join(proof.variables)
     return Decision(
         EqualityVerdict.EQUAL,
