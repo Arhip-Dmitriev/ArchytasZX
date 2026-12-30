@@ -39,11 +39,12 @@ from typing import cast
 import pytest
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.diagram import bangbox
 from archytaszx.diagram.bangbox import Mult
 from archytaszx.diagram.graph import Diagram, Direction, NodeId
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import kernel, lean_linked
+from archytaszx.semantics import box_ranges, kernel, lean_linked
 from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.induction import rename_multiplicity
 from archytaszx.semantics.lean_net import check, lean_project
@@ -67,6 +68,17 @@ def _cluster() -> kernel.Theorem:
     return kernel.from_decision(decide_equal(left, right, samples=[]), left, right)
 
 
+@pytest.fixture
+def no_range_proof(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exports without the proof over index ranges: the kernel's steps are written."""
+
+    def refuse(*_: object, **__: object) -> str:
+        raise PathSumUnsupported("the range proof is off")
+
+    monkeypatch.setattr(box_ranges, "export_ranges", refuse)
+
+
+@pytest.mark.usefixtures("no_range_proof")
 def test_the_cluster_state_2d_peel_exports_through_evalL_peel() -> None:
     theorem = _cluster()
     peels = list(_peels(theorem))
@@ -171,6 +183,7 @@ def _slides(t: kernel.Theorem) -> list[kernel.Theorem]:
     return out
 
 
+@pytest.mark.usefixtures("no_range_proof")
 def test_the_cluster_state_2d_identity_slide_exports_through_one_dropped_diagram() -> None:
     theorem = _cluster()
     slides = _slides(theorem)

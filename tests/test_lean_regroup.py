@@ -23,9 +23,10 @@ import os
 
 import pytest
 
+from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import kernel, lean_regroup
+from archytaszx.semantics import box_ranges, kernel, lean_regroup
 from archytaszx.semantics.decide import decide_equal
 from archytaszx.semantics.lean_net import check, lean_project
 from tests.test_columns import ROW
@@ -66,6 +67,17 @@ def test_a_row_regroup_with_a_wire_between_sibling_boxes_is_not_exported() -> No
     assert "axiom lay" in kernel.lean(step, "main", guards={"m": 0})
 
 
+@pytest.fixture
+def no_range_proof(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exports without the proof over index ranges: the kernel's steps are written."""
+
+    def refuse(*_: object, **__: object) -> str:
+        raise PathSumUnsupported("the range proof is off")
+
+    monkeypatch.setattr(box_ranges, "export_ranges", refuse)
+
+
+@pytest.mark.usefixtures("no_range_proof")
 def test_the_cluster_state_2d_regroup_exports_through_regroup_layout() -> None:
     left, right = _grid_pair(1)
     theorem = kernel.from_decision(decide_equal(left, right, samples=[]), left, right)

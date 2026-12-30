@@ -22,15 +22,27 @@ import re
 
 import pytest
 
+from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.diagram.bangbox import instantiate_symbol
 from archytaszx.repl.parser import parse_dsl
-from archytaszx.semantics import kernel
+from archytaszx.semantics import box_ranges, kernel
 from archytaszx.semantics.check import EqualityMode, compare
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_net import check, lean_project
 from tests.test_nested_chain import _grid_pair
 
 
+@pytest.fixture
+def no_range_proof(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exports without the proof over index ranges: the kernel's steps are written."""
+
+    def refuse(*_: object, **__: object) -> str:
+        raise PathSumUnsupported("the range proof is off")
+
+    monkeypatch.setattr(box_ranges, "export_ranges", refuse)
+
+
+@pytest.mark.usefixtures("no_range_proof")
 def test_cluster_state_2d_is_equal_with_a_kernel_proof() -> None:
     left, right = _grid_pair(1)
     decision = decide_equal(left, right, samples=[])
@@ -61,9 +73,17 @@ def _cluster_state_2d_source(semantic: bool) -> str:
 )
 def test_lean_checks_the_cluster_state_2d_export(tmp_path: object) -> None:
     for semantic in (False, True):
-        ok, output = check(_cluster_state_2d_source(semantic), f"{tmp_path}/cluster{semantic}.lean")
+        source = _cluster_state_2d_source(semantic)
+        assert ("\naxiom " in source) is not semantic
+        source += "\n#print axioms General.main\n" if semantic else ""
+        ok, output = check(source, f"{tmp_path}/cluster{semantic}.lean")
         assert ok, output
         assert ": error" not in output and "sorry" not in output, output
+        if semantic:
+            found = re.search(r"'General.main' depends on axioms: \[([^\]]*)\]", output)
+            assert found is not None, output
+            names = {x.strip() for x in found[1].split(",")}
+            assert names <= {"propext", "Classical.choice", "Quot.sound"}, output
 
 
 def test_the_inverse_cz_grid_is_not_proved() -> None:
