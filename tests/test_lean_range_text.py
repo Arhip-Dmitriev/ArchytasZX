@@ -117,6 +117,19 @@ def test_inputs_are_not_taken_for_outputs() -> None:
         text_theorem(out, [out.fam(parse_dsl(t)) for t in texts], texts)
 
 
+def test_an_export_over_words_says_what_it_leaves_out() -> None:
+    text = "dim d; count n; {x} = Z(1 -> 1, d); repeat w in 2^n as V: {x}; "
+    text += "inputs {x}.in0[w]; outputs {x}.out0[w]"
+    session, said = compared(text.replace("{x}", "v"), text.replace("{x}", "u"))
+    assert "equal" in said
+    said = " ".join(commands.format_outcome(commands.run(session, "certificate lean")).split())
+    reason = "outside the Lean reader of texts; the theorem is about the two families that the "
+    reason += (
+        "program wrote out, and that they are the diagrams of the texts is not checked by Lean"
+    )
+    assert said.count(reason) == 2 and "theorem main_text" not in said
+
+
 def test_certificate_lean_ends_in_the_texts() -> None:
     bare = CHAIN.removeprefix("dim d\n"), RIGHT.removeprefix("dim d\n")
     for pair, added in (((CHAIN, RIGHT), False), (bare, True)):

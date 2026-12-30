@@ -66,6 +66,7 @@ from archytaszx.semantics.box_ranges import as_ranges
 from archytaszx.semantics.lean_range import _Alt, _cases, _Fam, _pick, nat, own_dim, prop
 from archytaszx.semantics.lean_range_steps import RangeExport
 from archytaszx.semantics.lean_range_text import (
+    WORDS,
     Cd,
     Ex,
     Port,
@@ -950,8 +951,10 @@ def text_theorem(
     a, c = pair
     if out.reals:
         raise RangeUnread(f"the real parameter {next(iter(out.reals))} next to general boxes")
-    if out.fixed or a.params != c.params:
-        raise RangeUnread("indices that are words of digits are not read in Lean")
+    if out.fixed:
+        raise RangeUnread(WORDS)
+    if a.params != c.params:
+        raise RangeUnread("the two families have different parameters")
     sources, held = _read(a, texts)
     open_ = [n for n in a.params if n not in held]
     pair = a, c = (

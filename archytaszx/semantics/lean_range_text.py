@@ -35,7 +35,11 @@ Port = tuple[str, bool, int]
 """The node, whether the leg is an output, and its number."""
 
 RESERVED = frozenset({"and", "or", "not", "in", "when", "as", "rev", "init", "tail", "val"})
-WORDS = "indices that are words of digits are not read in Lean"
+WORDS = (
+    "copy indices that are words of digits are outside the Lean reader of texts; the theorem is "
+    "about the two families that the program wrote out, and that they are the diagrams of the "
+    "texts is not checked by Lean"
+)
 _RELATIONS: tuple[tuple[str, Callable[[Ex, Ex], Cd]], ...] = (
     ("<=", lambda a, b: ("le", a, b)),
     ("<", lambda a, b: ("lt", a, b)),
