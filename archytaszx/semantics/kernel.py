@@ -4638,7 +4638,7 @@ def _lean_restricted(
         concrete = None
         if family and semantic:
             bound = _bound_export(plain, name, describe, theorem.domain)
-            if bound is not None:
+            if bound is not None and not _unstated(bound, name, theorem):
                 return _shorter(theorem, bound, text)
             concrete = _concrete_export(theorem, text, most=None) or _concrete_export(
                 theorem, text, most=None, stuck=True
