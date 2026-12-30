@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from archytaszx.semantics import kernel as K
+from archytaszx.semantics import lean_idx_family
 from archytaszx.semantics import lean_net as L
 from benchmarks import stages, subject
 
@@ -58,6 +59,7 @@ def test_the_family_and_the_instance_are_both_in_the_file(tmp_path: object) -> N
 def test_the_instance_past_the_factor_limit_is_opaque(
     tmp_path: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(lean_idx_family, "export_index", lambda *_, **__: None)
     insts = subject.instances([s for s in subject.catalogue() if s.id == "ghz_log_depth"])
     inst = next(i for i in insts if i.id == "ghz_log_depth/main")
     run = stages.new_run()
