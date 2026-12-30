@@ -20,7 +20,8 @@ with its Lean refutation (:func:`~archytaszx.semantics.decide.lean_refutation`),
 ``NOT_FOUND``;
 a :func:`~archytaszx.rewrite.tactics.search` that finds no path is ``NOT_FOUND``; a found path
 is certified by :func:`certify_proof` and checked by :func:`check_proof`, giving ``PROVED`` or
-``CHECK_FAILED``.
+``CHECK_FAILED``. A ``PROVED`` outcome whose sides differ at random values
+(:mod:`~archytaszx.semantics.decision_check`) becomes ``CHECK_FAILED``.
 
 A :class:`ProofCertificate` holds two ``STEP_SEQUENCE`` certificates: ``forward`` from
 ``start`` and ``backward`` from ``goal``. :func:`check_proof` checks, stopping at the first
@@ -717,11 +718,24 @@ def check_proof(
     _check_oracle_args(samples, max_samples, tolerance, max_elements)
     if not isinstance(rediscover, bool):
         raise ProveGrammarError(f"rediscover must be a bool, got {rediscover!r}")
+    options = (rediscover, None, samples, max_samples, tolerance, max_elements)
     if isinstance(certificate, InductionProof):
-        return _check_whole_induction(
-            certificate, rediscover, None, samples, max_samples, tolerance, max_elements
-        )
-    return _check(certificate, rediscover, None, samples, max_samples, tolerance, max_elements)
+        return _values_held(certificate, _check_whole_induction(certificate, *options))
+    return _values_held(certificate, _check(certificate, *options))
+
+
+def _values_held(certificate: Proof, check: ProofCheck) -> ProofCheck:
+    """``check``, not verified when the two ends differ at random values."""
+    from archytaszx.semantics import decision_check
+
+    if not check.verified or not decision_check.ENABLED.get():
+        return check
+    found = decision_check.claim_check(
+        certificate.start, certificate.goal, (), certificate.assumptions
+    )
+    if found.status != "mismatch":
+        return check
+    return replace(check, verified=False, reason=f"{check.reason}; value check, {found.text()}")
 
 
 def _check_whole_induction(
@@ -1610,9 +1624,50 @@ def _asking(run: Callable[P, ProofOutcome]) -> Callable[P, ProofOutcome]:
     return asking
 
 
+def _value_checked(run: Callable[P, ProofOutcome]) -> Callable[P, ProofOutcome]:
+    """``run`` with a PROVED outcome CHECK_FAILED, without its proof, when the sides differ at
+    random values (:mod:`~archytaszx.semantics.decision_check`), and saying so when no value was
+    compared; the family's pair is checked too when the proof is the family's, doubled when it
+    has discards."""
+
+    @functools.wraps(run)
+    def checking(*args: P.args, **options: P.kwargs) -> ProofOutcome:
+        from archytaszx.semantics import decision_check
+
+        if not decision_check.ENABLED.get():
+            return run(*args, **options)
+        with decision_check.suspended():
+            outcome = run(*args, **options)
+        if not outcome.proved:
+            return outcome
+        named = inspect.signature(run).bind(*args, **options).arguments
+        start, goal = named["start"], named["goal"]
+        channels = bool(named.get("channels", False))
+        clauses = () if outcome.restriction is None else outcome.restriction.clauses
+        found = decision_check.claim_check(start, goal, clauses, outcome.assumptions, channels)
+        checks = [found]
+        if outcome.family_holds and found.status != "mismatch":
+            doubled = channels or not (is_pure(start) and is_pure(goal))
+            checks.append(decision_check.claim_check(start, goal, (), outcome.assumptions, doubled))
+        bad = decision_check.mismatch_of(checks)
+        if bad is not None:
+            return ProofOutcome(
+                ProofStatus.CHECK_FAILED,
+                f"{outcome.reason}; withdrawn by the value check, {bad.text()}",
+                search=outcome.search,
+                restriction=outcome.restriction,
+                restricted_pair=outcome.restricted_pair,
+            )
+        rests = decision_check.rests_on(found, outcome)
+        return replace(outcome, reason=f"{outcome.reason}; {rests}") if rests else outcome
+
+    return checking
+
+
 @memory_errors
 @_expanding
 @_asking
+@_value_checked
 def prove_general(
     start: Diagram,
     goal: Diagram,
@@ -1835,6 +1890,7 @@ def prove_general(
 @memory_errors
 @_expanding
 @_asking
+@_value_checked
 def prove_exhaustive_general(
     start: Diagram,
     goal: Diagram,

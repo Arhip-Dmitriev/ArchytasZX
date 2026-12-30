@@ -9,14 +9,18 @@ from collections.abc import Iterator
 import numpy as np
 import pytest
 
+from archytaszx.diagram import compare
 from archytaszx.diagram.compare import canonical_form, canonical_key, isomorphic
 from archytaszx.diagram.graph import Diagram, Direction, PortRef
 from archytaszx.diagram.validate import validate
+from archytaszx.repl import commands
 from archytaszx.repl.parser import parse_dsl, parse_listing
-from archytaszx.semantics import kernel
+from archytaszx.semantics import induction, kernel
 from archytaszx.semantics.check import score
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
-from archytaszx.semantics.prove import prove
+from archytaszx.semantics.decision_check import suspended
+from archytaszx.semantics.induction import Verdict, prove_by_induction
+from archytaszx.semantics.prove import ProofStatus, check_proof, prove, prove_exhaustive
 
 PAIR = """count n
 a = {a}(1 -> 3, literal {d}) phase{{1: 1/7}}
@@ -209,3 +213,55 @@ def test_a_fed_leg_is_swapped_in_no_valid_diagram() -> None:
     diagram = parse_listing(FED)
     for other in _swapped(diagram):
         assert isomorphic(diagram, other, symmetric_legs=True)
+
+
+@pytest.mark.parametrize("clauses", [None, "n = 2", "n >= 2"])
+def test_a_wrong_comparison_gives_no_proof(
+    clauses: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    diagram = parse_dsl(PAIR.format(a="Z", g="X", d=60))
+    (other,) = _swapped(diagram)
+    monkeypatch.setattr(compare, "named_ports", lambda _: frozenset())
+    assert isomorphic(diagram, other, symmetric_legs=True)
+    with suspended():
+        wrong = prove(diagram, other, restrict=clauses)
+    assert wrong.proved and wrong.certificate is not None
+    for run in (prove, prove_exhaustive) if clauses is None else (prove,):
+        found = run(diagram, other, restrict=clauses)
+        assert found.status is ProofStatus.CHECK_FAILED
+        assert found.certificate is None and found.induction is None and not found.family_holds
+        assert "withdrawn by the value check, pair: the sides differ" in found.reason
+        assert "contradict each other" in found.why
+    checked = check_proof(wrong.certificate)
+    assert not checked.verified and "value check" in checked.reason
+    with pytest.raises(kernel.KernelError, match="value check"):
+        kernel.check(wrong.certificate)
+
+
+def test_no_command_prints_a_proof_of_a_wrong_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = PAIR.format(a="Z", g="X", d=60)
+    swapped = text.replace("a.out0 -- g.in0, g.out0 -- a.out1", "a.out1 -- g.in0, g.out0 -- a.out0")
+    monkeypatch.setattr(compare, "named_ports", lambda _: frozenset())
+    session = commands.Session()
+    commands.run(session, f"define @r = {swapped}")
+    commands.run(session, f"load {text}")
+    for line in ("prove against @r", "prove against @r for n = 2", "decide against @r"):
+        outcome = commands.execute(session, line)
+        said = commands.format_outcome(outcome)
+        assert not outcome.ok and "withdrawn by the value check" in said
+        assert "holds for every" not in said and "certificate emits it" not in said
+        assert not commands.run(session, "certificate lean").ok
+
+
+def test_a_wrong_induction_step_gives_no_proof(monkeypatch: pytest.MonkeyPatch) -> None:
+    spider = "count n; a = Z(1 -> 1, literal 3) phase{{1: {}}}"
+    text = f"{spider}; repeat n as A: a; inputs a.in0; outputs a.out0"
+    left, right = (parse_dsl(text.format(p)) for p in ("1/3", "2/3"))
+    tier = induction.TierOutcome(induction.StepDischarge.CHAIN_WINDOW, True, "settled")
+    monkeypatch.setattr(induction, "_run_tier", lambda *_, **__: tier)
+    with suspended():
+        assert prove_by_induction(left, right, certify_proof=False).proved
+    for clauses in (None, "n >= 2"):
+        found = prove_by_induction(left, right, certify_proof=False, restrict=clauses)
+        assert found.verdict is Verdict.INCONCLUSIVE and not found.family_holds
+        assert "withdrawn by the value check, pair: the sides differ" in found.reason

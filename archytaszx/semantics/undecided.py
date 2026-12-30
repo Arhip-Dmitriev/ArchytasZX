@@ -116,6 +116,8 @@ def of_proof(outcome: ProofOutcome) -> str:
     """The sentences for ``outcome``, empty when it is settled or holds no pair."""
     from archytaszx.semantics.prove import ProofStatus
 
+    if outcome.status is ProofStatus.CHECK_FAILED and outcome.check is None:
+        return FAULT
     if outcome.status is not ProofStatus.NOT_FOUND or outcome.asked is None:
         return ""
     if outcome.asked.said:

@@ -21,13 +21,15 @@ window, or a symbolic contraction) until one settles or all decline.
 from __future__ import annotations
 
 import enum
+import functools
+import inspect
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ParamSpec, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
@@ -98,6 +100,8 @@ from archytaszx.semantics.residue_check import residue_check
 
 if TYPE_CHECKING:
     from archytaszx.semantics.decide import Decision
+
+P = ParamSpec("P")
 
 
 class InductionError(Exception):
@@ -3829,6 +3833,43 @@ def _undivided(obligation: InductionObligation) -> str:
     return ""
 
 
+def _value_checked(run: Callable[P, InductionResult]) -> Callable[P, InductionResult]:
+    """``run`` with a proved result INCONCLUSIVE, without its certificate, when the sides differ
+    one, two or three copies above the base at the result's witness."""
+
+    @functools.wraps(run)
+    def checking(*args: P.args, **options: P.kwargs) -> InductionResult:
+        from archytaszx.semantics import decision_check
+
+        if not decision_check.ENABLED.get():
+            return run(*args, **options)
+        with decision_check.suspended():
+            result = run(*args, **options)
+        named = inspect.signature(run).bind(*args, **options).arguments
+        exact = named.get("mode", EqualityMode.EXACT) is EqualityMode.EXACT
+        if not result.proved or not exact or named.get("formal", False):
+            return result
+        pair = result.restricted_pair or (named["left"], named["right"])
+        whole = {k: v for k, v in result.witness.items() if isinstance(v, int)}
+        points = []
+        for value in range(result.base_value + 1, result.base_value + 4):
+            a, b = (_at_base(side, result.index, value, result.witness, False) for side in pair)
+            points.append(({**whole, result.index: value}, a, b))
+        found = decision_check.point_check(points)
+        if found.status != "mismatch":
+            return result
+        return replace(
+            result,
+            verdict=Verdict.INCONCLUSIVE,
+            reason=f"{result.reason}; withdrawn by the value check, {found.text()}",
+            derivation=None,
+            family_holds=False,
+        )
+
+    return checking
+
+
+@_value_checked
 def prove_by_induction(
     left: Diagram,
     right: Diagram,

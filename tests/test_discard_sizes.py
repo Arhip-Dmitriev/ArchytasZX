@@ -18,7 +18,7 @@ import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.diagram.graph import Diagram
 from archytaszx.diagram.mixed import is_pure
-from archytaszx.repl.commands import Session, Text, run
+from archytaszx.repl.commands import Session, Text, format_outcome, run
 from archytaszx.semantics import kernel
 from archytaszx.semantics.check import compare
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
@@ -191,3 +191,20 @@ def test_the_commands_refuse_the_phase_at_the_size_without_a_discard() -> None:
     assert not ok and "at n = 0, without a discard" in text
     ok, text = _said(session, "prove against @rhs")
     assert not ok
+
+
+@pytest.mark.parametrize(
+    "sides", [(_chain(), _chain("n", PHASE)), (_traced("d^(-n/2)*" + PHASE), _wires())]
+)
+def test_a_clause_without_the_size_zero_keeps_the_proof(sides: tuple[str, str]) -> None:
+    session = _session(*sides)
+    for clause in ("n >= 1", "n >= 2", "n = 2, d = 2", "d >= 3, n >= 1"):
+        said = format_outcome(run(session, f"prove against @rhs for {clause}"))
+        assert said.startswith("prove: proved"), said
+    assert "holds for every n for the doubled diagrams" in format_outcome(
+        run(session, "decide against @rhs for n >= 2")
+    )
+    for clause in ("n >= 0", "n != 1"):
+        said = format_outcome(run(session, f"prove against @rhs for {clause}"))
+        assert said.startswith("prove: refuted"), said
+        assert "n = 0" in said, said

@@ -1371,6 +1371,7 @@ def _family_line(
     except kernel.KernelError:
         counts = "only at sizes where no box has a negative count"
     at += f"{counts}, " if counts else ""
+    at += "" if is_pure(left) and is_pure(right) else "for the doubled diagrams "
     return f"{command}{_EVERY}{_every(restriction)} {at}(family proof specialised)"  # type: ignore[arg-type]
 
 
@@ -1850,6 +1851,8 @@ def _prove(
         blocks.append(line)
     elif outcome.status is ProofStatus.CHECK_FAILED and outcome.check is not None:
         blocks.append(Text(f"check failed: {outcome.check.reason}"))
+    elif outcome.status is ProofStatus.CHECK_FAILED:
+        blocks += _why(outcome.why)
     elif outcome.status is not ProofStatus.REFUTED:
         blocks += _why(outcome.why)
         blocks += _simplified(*(outcome.restricted_pair or (left, right)))
@@ -1937,8 +1940,14 @@ def _induct_general(
         raise CommandDomainError(f"{index} is no count of a general box ({', '.join(counts)})")
     chosen = index if index is not None else counts[0]
     proof = count_proof(left, right, chosen)
+    text = f"induct: no induction over {chosen} found; decide:"
+    if proof is not None:
+        try:
+            kernel.check_values(proof)
+        except kernel.KernelError as exc:
+            text = f"induct: the induction over {chosen} is withdrawn by the {exc}; decide:"
+            proof = None
     if proof is None:
-        text = f"induct: no induction over {chosen} found; decide:"
         settled = _decide(session, left, right, None, False, None, "induct")
         return replace(settled, blocks=(Text(text), *settled.blocks))
     decision = Decision(

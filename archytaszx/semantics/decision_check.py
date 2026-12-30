@@ -55,11 +55,20 @@ from archytaszx.diagram.ranges import (
 from archytaszx.semantics.residue_check import WORK_LIMIT, ResidueCheck, residue_check
 
 if TYPE_CHECKING:
+    from archytaszx.rewrite.rule import DimensionConstraint
     from archytaszx.semantics.decide import Decision
     from archytaszx.semantics.kernel import Symbolic, Theorem
     from archytaszx.semantics.restrict import Clause
 
-__all__ = ["ValueCheck", "checked", "mismatch_of", "suspended", "theorem_checks"]
+__all__ = [
+    "ValueCheck",
+    "checked",
+    "claim_check",
+    "mismatch_of",
+    "point_check",
+    "suspended",
+    "theorem_checks",
+]
 
 LEAF_KINDS = ("contraction", "path_sum")
 """The inference kinds the kernel accepts on a recomputation of its own."""
@@ -516,6 +525,41 @@ def theorem_checks(theorem: Theorem | Symbolic, work: int = WORK_LIMIT) -> tuple
 def mismatch_of(checks: Iterable[ValueCheck]) -> ValueCheck | None:
     """The first mismatch among ``checks``."""
     return next((c for c in checks if c.status == "mismatch"), None)
+
+
+def claim_check(
+    left: Diagram,
+    right: Diagram,
+    clauses: Sequence[Clause] = (),
+    assumptions: Iterable[DimensionConstraint] = (),
+    channels: bool = False,
+) -> ValueCheck:
+    """The check of the claim ``left = right`` under ``clauses`` and assumed equations."""
+    equations = [c.assumed.to_sympy() - c.equal_to.to_sympy() for c in assumptions]
+    with _trace.span("prove.value_check"):
+        return _check_pair("pair", left, right, clauses, WORK_LIMIT, None, equations, channels)[0]
+
+
+def point_check(
+    pairs: Sequence[tuple[Mapping[str, int], Diagram, Diagram]], channels: bool = False
+) -> ValueCheck:
+    """The check of each pair of diagrams, given with the values it stands for."""
+    points: list[tuple[Mapping[str, int], ResidueCheck]] = []
+    reason = ""
+    with _trace.span("prove.value_check"):
+        for at, left, right in pairs:
+            found = residue_check(
+                left, right, {}, seed=SEED.get(), work=WORK_LIMIT // len(pairs), channels=channels
+            )
+            if found.status == "not run":
+                reason = reason or found.reason
+                continue
+            points.append((at, found))
+            if found.status == "mismatch":
+                return ValueCheck("pair", "mismatch", tuple(points))
+    if not points:
+        return ValueCheck("pair", "not run", (), reason)
+    return ValueCheck("pair", "pass", tuple(points))
 
 
 def checked(
