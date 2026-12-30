@@ -116,7 +116,7 @@ def _succ_peels(t: kernel.Theorem) -> Iterator[tuple[Diagram, Diagram]]:
 def test_successor_peels_with_boundary_link_ports_export() -> None:
     theorem = _cluster()
     pairs = list(_succ_peels(theorem))
-    assert len(pairs) == 4
+    assert len(pairs) == 2
     for before, peeled in pairs:
         source = lean_linked.export_peel(before, peeled)
         assert source is not None and "evalL_peel_flat ok flat" in source

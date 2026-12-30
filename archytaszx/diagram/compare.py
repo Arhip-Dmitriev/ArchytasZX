@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -24,10 +25,18 @@ from archytaszx import trace as _trace
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.bangbox import BangBox
-from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
+from archytaszx.diagram.generators import (
+    X_SPIDER,
+    Z_SPIDER,
+    DimensionPolicy,
+    GeneratorType,
+    LegPolicy,
+    PhaseSchema,
+)
 from archytaszx.diagram.graph import (
     BangBoxId,
     Diagram,
+    Direction,
     GeneralBoxError,
     Node,
     NodeId,
@@ -41,6 +50,13 @@ _SYMMETRIC_GENERATORS = frozenset((Z_SPIDER.name, X_SPIDER.name))
 _FLEXSYMMETRIC_GENERATORS = frozenset((Z_SPIDER.name,))
 """The generators whose legs are interchangeable across both directions."""
 _TWO = Dim(2)
+_LEG = GeneratorType(
+    name="leg a box names",
+    leg_policy=LegPolicy(),
+    phase_schema=PhaseSchema.NONE,
+    dimension_policy=DimensionPolicy.ALL_LEGS_EQUAL,
+)
+"""The node :func:`_with_legs` puts on a leg."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,24 +358,94 @@ def named_ports(diagram: Diagram) -> frozenset[PortRef]:
     return frozenset(out)
 
 
+def _plain_sheets(diagram: Diagram, box: BangBox) -> bool:
+    """Whether ``box`` shares no node with another box and has at most one slot on each side of
+    the boundary, so that doubled sheets lay out its copies as one block does."""
+    own = box.node_scope | {r.node_id for r in box.port_scope}
+    for other in diagram.bang_boxes.values():
+        if other.id != box.id and own & (other.node_scope | {r.node_id for r in other.port_scope}):
+            return False
+    return all(
+        sum(r in box.port_scope or r.node_id in box.node_scope for r in side) < 2
+        for side in (diagram.boundary_inputs, diagram.boundary_outputs)
+    )
+
+
+def _set_box(diagram: Diagram, box: BangBox, **changes: object) -> None:
+    """Replace ``box`` in ``diagram`` by itself with ``changes``, unvalidated."""
+    new = copy.copy(box)
+    for name, value in changes.items():
+        object.__setattr__(new, name, value)
+    diagram._bang_boxes[box.id] = new
+
+
+def _one_sheet(diagram: Diagram) -> Diagram:
+    """``diagram`` with the sheets of its :func:`_plain_sheets` boxes dropped."""
+    plain = [x for x in diagram.bang_boxes.values() if x.sheets and _plain_sheets(diagram, x)]
+    if not plain:
+        return diagram
+    out = diagram.copy()
+    for box in plain:
+        _set_box(out, box, sheets=False)
+    return out
+
+
+def _with_legs(diagram: Diagram) -> Diagram:
+    """``diagram`` with a node of its own on each Z or X spider leg that a box names, the boxes
+    naming that node instead."""
+    nodes = diagram.nodes
+    named = [
+        r
+        for r in sorted(named_ports(diagram), key=PortRef.sort_key)
+        if r.node_id in nodes and nodes[r.node_id].generator_type.name in _SYMMETRIC_GENERATORS
+    ]
+    if not named:
+        return diagram
+    out = diagram.copy()
+    to: dict[PortRef, PortRef] = {}
+    for ref in named:
+        dim = nodes[ref.node_id].legs(ref.direction)[ref.index].dim
+        to[ref] = PortRef(out.add_node(_LEG, [dim], [dim]), Direction.OUTPUT, 0)
+    for wire in diagram.sorted_wires():
+        if wire.a in to or wire.b in to:
+            out.remove_wire(wire.a, wire.b)
+            out.add_wire(to.get(wire.a, wire.a), to.get(wire.b, wire.b))
+    for ref, end in to.items():
+        out.add_wire(ref, PortRef(end.node_id, Direction.INPUT, 0))
+    out.set_boundary_inputs([to.get(r, r) for r in diagram.boundary_inputs])
+    out.set_boundary_outputs([to.get(r, r) for r in diagram.boundary_outputs])
+    for box in diagram.bang_boxes.values():
+        sets = {
+            name: frozenset(to.get(r, r) for r in getattr(box, name))
+            for name in ("port_scope", "left_ports", "right_ports")
+        }
+        _set_box(
+            out,
+            box,
+            **sets,
+            links=tuple((to.get(p, p), to.get(q, q)) for p, q in box.links),
+            tree=tuple(to.get(r, r) for r in box.tree),
+            tree_parent=box.tree_parent and to.get(box.tree_parent, box.tree_parent),
+            feed_port=box.feed_port and to.get(box.feed_port, box.feed_port),
+        )
+    return out
+
+
 def _ends(diagram: Diagram, symmetric: bool) -> Callable[[PortRef], tuple[str, int]]:
-    """A port's direction and index; when ``symmetric``, a leg no box names has index -1 at a
-    symmetric generator and direction ``*`` at a flexsymmetric one, and beside named legs also
-    at an X spider of dimension 2."""
+    """A port's direction and index; when ``symmetric``, index -1 at a symmetric generator and
+    direction ``*`` at a flexsymmetric one, and beside legs that boxes name also at an X spider
+    of dimension 2."""
     if not symmetric:
         return lambda ref: (ref.direction.value, ref.index)
-    named = named_ports(diagram)
     nodes = diagram.nodes
     loose = {n for n, x in nodes.items() if x.generator_type.name in _SYMMETRIC_GENERATORS}
     flex = {n for n in loose if nodes[n].generator_type.name in _FLEXSYMMETRIC_GENERATORS}
-    if named:
+    if named_ports(diagram):
         flex |= {
             n for n in loose if all(p.dim == _TWO for p in (*nodes[n].inputs, *nodes[n].outputs))
         }
 
     def end(ref: PortRef) -> tuple[str, int]:
-        if ref in named:
-            return ref.direction.value, ref.index
         way = "*" if ref.node_id in flex else ref.direction.value
         return way, -1 if ref.node_id in loose else ref.index
 
@@ -615,7 +701,8 @@ def _profile(
 def canonical_key(diagram: Diagram, *, symmetric_legs: bool = False) -> str:
     """A hashable key for ``diagram`` up to node-id and bang-box-id renaming, from colour
     refinement over the graph's invariants; up to each Z spider's leg order and leg directions
-    and each X spider's leg order per direction too when ``symmetric_legs``.
+    and each X spider's leg order per direction too when ``symmetric_legs``, the ports that
+    boxes name carried along.
 
     Isomorphic diagrams always share a key; distinct diagrams may collide, so a key match is
     a candidate that :func:`isomorphic` decides.
@@ -625,6 +712,10 @@ def canonical_key(diagram: Diagram, *, symmetric_legs: bool = False) -> str:
     if diagram.family is not None:
         return _digest(_general_key(diagram))
     symmetric = _symmetric(diagram, symmetric_legs)
+    if symmetric_legs:
+        diagram = _one_sheet(diagram)
+    if symmetric:
+        diagram = _with_legs(diagram)
     return _digest(_profile(diagram, _refine(diagram, symmetric), symmetric))
 
 
@@ -639,6 +730,10 @@ def canonical_form(
     if diagram.family is not None:
         return _digest(_general_key(diagram)), None
     symmetric = _symmetric(diagram, symmetric_legs)
+    if symmetric_legs:
+        diagram = _one_sheet(diagram)
+    if symmetric:
+        diagram = _with_legs(diagram)
     colours = _refine(diagram, symmetric)
     profile = _profile(diagram, colours, symmetric)
     discrete = len(set(colours.values())) == len(colours)
@@ -714,7 +809,8 @@ def _extend(
 def isomorphic(a: Diagram, b: Diagram, *, symmetric_legs: bool = False) -> bool:
     """Whether a node-id and bang-box-id renaming carries ``a`` onto ``b`` exactly, scalar
     and parameter environment included; up to each Z spider's leg order and leg directions and
-    each X spider's leg order per direction too when ``symmetric_legs``."""
+    each X spider's leg order per direction too when ``symmetric_legs``, the ports that boxes
+    name carried along."""
     return isomorphism(a, b, symmetric_legs=symmetric_legs) is not None
 
 
@@ -746,6 +842,13 @@ def isomorphism(
     ):
         return None
     symmetric = _symmetric(a, symmetric_legs) and _symmetric(b, symmetric_legs)
+    own = a.nodes.keys()
+    if symmetric_legs:
+        a, b = _one_sheet(a), _one_sheet(b)
+    if symmetric:
+        a, b = _with_legs(a), _with_legs(b)
+        if len(a.nodes) != len(b.nodes):
+            return None
 
     colours_a, colours_b = _refine_jointly(((a, symmetric), (b, symmetric)))
     by_colour: dict[str, list[NodeId]] = {}
@@ -765,5 +868,5 @@ def isomorphism(
     for _ in _extend(order, 0, mapping, set(), candidates, incidence_a, incidence_b):
         label = {nid: str(int(mapping[nid])) for nid in mapping}
         if _profile(a, label, symmetric) == target:
-            return dict(mapping)
+            return {nid: to for nid, to in mapping.items() if nid in own}
     return None
