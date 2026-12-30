@@ -876,8 +876,10 @@ class TemplateAxiom:
 
 
 def _inverse(value: Scalar) -> Scalar:
-    if value.is_zero:
-        raise RewriteDomainError("a template rule scalar of 0 has no converse")
+    from archytaszx.semantics.defined import can_vanish
+
+    if can_vanish(value):
+        raise RewriteDomainError(f"a template rule scalar that can be 0 ({value}) has no converse")
     return value**-1
 
 

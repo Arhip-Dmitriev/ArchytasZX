@@ -2,11 +2,14 @@
 
 import numpy as np
 import pytest
+import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Session, format_outcome, run
 from archytaszx.repl.parser import parse_dsl
+from archytaszx.rewrite.match_template import _inverse
+from archytaszx.rewrite.rule import RewriteDomainError
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal, decide_general
 from archytaszx.semantics.defined import can_vanish
@@ -19,7 +22,14 @@ from archytaszx.semantics.induction import (
     replace_region,
     scalar_ratio,
 )
-from archytaszx.semantics.prove import ProofStatus, prove
+from archytaszx.semantics.prove import (
+    InductionSide,
+    ProofStatus,
+    induction_base,
+    induction_hypothesis,
+    induction_successor,
+    prove,
+)
 from tests.kernel_steps import value
 
 BOX = """
@@ -96,14 +106,14 @@ def test_the_reason_names_a_hypothesis_scalar_that_can_be_0() -> None:
 
 def test_the_kernel_replaces_no_region_under_a_scalar_that_can_be_0() -> None:
     a, b = _pair(BOX, "n", "2*n")
-    hypothesis, other = (kernel.induction_hypothesis(d, "n", "k") for d in (a, b))
-    peeled = kernel.induction_successor(a, "n", "k")
+    hypothesis, other = (induction_hypothesis(d, "n", "k") for d in (a, b))
+    peeled = induction_successor(a, "n", "k")
     assert peeled is not None
     region = frozenset(next(iter(peeled.bang_boxes.values())).node_scope)
     with pytest.raises(InductionDomainError, match="can be 0"):
         replace_region(peeled, region, hypothesis, other)
-    base = kernel.contraction(kernel.induction_base(a, "n"), kernel.induction_base(b, "n"))
-    side, expose = kernel.InductionSide.START, kernel.refl(peeled)
+    base = kernel.contraction(induction_base(a, "n"), induction_base(b, "n"))
+    side, expose = InductionSide.START, kernel.refl(peeled)
     with pytest.raises(kernel.KernelError, match="can be 0"):
         kernel.induction(a, b, "n", "k", base, side, expose, region, expose)
 
@@ -135,8 +145,13 @@ def test_a_scalar_without_a_zero_divides(text: str) -> None:
     assert scalar_ratio(scalar, scalar) == Scalar.one()
 
 
+def test_a_rule_scalar_with_a_zero_has_no_converse() -> None:
+    with pytest.raises(RewriteDomainError, match="can be 0"):
+        _inverse(_scalar("n"))
+    assert _inverse(_scalar("2^n")) * _scalar("2^n") == Scalar.one()
+
+
 def _scalar(text: str) -> Scalar:
-    import sympy as sp
 
     names = {
         "n": sp.Symbol("n", integer=True, nonnegative=True),
