@@ -537,7 +537,7 @@ def export_ranges(
         raise PathSumUnsupported("the scalars of the two sides are not proved equal")
     found = general_proof(a, b, GATHER)
     boxes = [*left.bang_boxes.values(), *right.bang_boxes.values()]
-    if found is None and not any(x.links or x.parent is not None for x in boxes):
+    if found is None and not any(x.parent is not None for x in boxes):
         found = general_proof(a, b)
     if found is None:
         raise PathSumUnsupported("no proof over the ranges of the boxes")

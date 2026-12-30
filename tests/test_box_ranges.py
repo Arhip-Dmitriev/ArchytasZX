@@ -673,3 +673,59 @@ def test_a_wire_between_two_boxes_is_not_read_copy_by_copy(apart: str, together:
         ranges_of(left, right)
     ranges_of(right, right)
     assert decide_equal(left, right).verdict is not EqualityVerdict.EQUAL
+
+
+CHAIN = """dim d
+count n
+s = Z(0 -> 1, d)
+a = Z(1 -> 2, d)
+e = Z(1 -> 1, d)
+wire s.out0 -- a.in0, a.out0 -- e.in0
+repeat n as C: a
+chain C: a.out0 -> a.in0
+outputs e.out0, a.out1
+"""
+FUSED = """dim d
+count n
+z = Z(0 -> 2, d)
+repeat n: z.out1
+outputs z.out0, z.out1
+"""
+
+
+def test_a_chain_of_spiders_is_one_spider_at_every_count() -> None:
+    source = export_ranges(parse_dsl(CHAIN), parse_dsl(FUSED))
+    assert "\naxiom " not in source and "theorem main (p_n p_d : ℕ)" in source
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("e = Z(", "e = X("), ("a = Z(1 -> 2, d)", "a = Z(1 -> 2, d) phase{1: 1/3}")]
+)
+def test_an_altered_chain_is_not_exported(old: str, new: str) -> None:
+    assert old in CHAIN
+    with pytest.raises(PathSumUnsupported):
+        export_ranges(parse_dsl(CHAIN.replace(old, new)), parse_dsl(FUSED))
+
+
+def test_a_chain_at_a_count_keeps_the_file_over_its_networks() -> None:
+    session = Session()
+    session.current = parse_dsl(CHAIN)
+    session.names["b"] = parse_dsl(FUSED)
+    for clause, ranged in (("n = 2", False), ("n = 2*m", True)):
+        assert run(session, f"decide against @b for {clause}").ok
+        source = format_outcome(run(session, "certificate lean notexts"))
+        assert "\naxiom " not in source
+        assert ("namespace General" in source) is ranged
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_proves_a_chain_of_spiders(tmp_path: object) -> None:
+    """Also with another kind of spider at the end of the chain, which Lean refuses."""
+    source = export_ranges(parse_dsl(CHAIN), parse_dsl(FUSED))
+    ok, output = L.check(source + "\n#print axioms General.main\n", f"{tmp_path}/chain.lean")
+    assert ok and "[propext, Classical.choice, Quot.sound]" in output, output
+    kind = source.index("  kind n := ")
+    at = source.index("NK.Z", kind)
+    assert at < source.index("\n", kind)
+    ok, _ = L.check(source[:at] + "NK.X" + source[at + 4 :], f"{tmp_path}/chain_bad.lean")
+    assert not ok

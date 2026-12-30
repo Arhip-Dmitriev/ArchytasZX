@@ -4665,7 +4665,8 @@ def _lean_restricted(
             raise KernelError(f"no corollary: {exc}") from exc
         if semantic and not diagram_level(source) and theorem.origin is not None:
             source = _with_concrete(source, *theorem.origin, theorem.domain)
-        return source
+        over_ranges = semantic and "\nnamespace General\n" in source
+        return _shorter(theorem, source, text) if over_ranges else source
     restriction = Restriction(theorem.domain)
     shifted = _lean_shift(plain, theorem, name, describe) if semantic else None
     if shifted is not None:
