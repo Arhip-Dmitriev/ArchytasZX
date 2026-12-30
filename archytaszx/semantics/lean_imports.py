@@ -68,7 +68,17 @@ def named_imports(source: str) -> str:
     """``source`` with a line ``import ArchytasZX.M`` above its line ``import ArchytasZX`` for
     each module ``M`` whose names (:data:`_NAMES`) occur after it, its long literals by
     `literal_defs`."""
-    source = literal_defs(source)
+    return _with_named(literal_defs(source))
+
+
+def light_imports(source: str) -> str:
+    """``source`` over ArchytasZX.Light and the modules whose names it uses instead of the whole
+    library."""
+    return _with_named(source).replace(FULL, "\nimport ArchytasZX.Light\n", 1)
+
+
+def _with_named(source: str) -> str:
+    """:func:`named_imports` with the literals as they are."""
     at = source.find(FULL, 0, source.find("\nnamespace ") + 1)
     if at < 0:
         return source
@@ -79,4 +89,4 @@ def named_imports(source: str) -> str:
     return "".join([source[:at], *new, source[at:]]) if new else source
 
 
-__all__ = ["FULL", "OUTSIDE_LIGHT", "named_imports"]
+__all__ = ["FULL", "OUTSIDE_LIGHT", "light_imports", "named_imports"]

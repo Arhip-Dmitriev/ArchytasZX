@@ -52,6 +52,7 @@ from archytaszx.diagram.ranges import (
     subst_cond,
     var,
 )
+from archytaszx.semantics.lean_imports import light_imports
 from archytaszx.semantics.lean_net import NetUnsupported, _Export
 from archytaszx.semantics.lean_range import (
     LISTED,
@@ -721,6 +722,7 @@ class RangeExport(FamWriter):
         """The file ``source`` in a namespace of its own: its name."""
         self.leaves += 1
         space = f"Leaf{self.leaves}"
+        source = light_imports(source)
         self.heads |= set(re.findall(r"^import .*$", source, re.MULTILINE))
         body = re.sub(r"^import .*$", "", source, flags=re.MULTILINE)
         self.decls.append(f"namespace {space}\n{body}\nend {space}")

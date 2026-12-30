@@ -16,8 +16,9 @@
 import re
 from pathlib import Path
 
+from archytaszx.repl.commands import Session, run
 from archytaszx.semantics import lean_net as L
-from archytaszx.semantics.lean_imports import OUTSIDE_LIGHT, named_imports
+from archytaszx.semantics.lean_imports import OUTSIDE_LIGHT, light_imports, named_imports
 
 HEAD = "/-\n  import ArchytasZX\n-/\n\nimport ArchytasZX\n\nnamespace ArchytasZX.Export\n\n"
 
@@ -29,6 +30,32 @@ def test_a_used_module_is_imported_by_name_once() -> None:
         "\nimport ArchytasZX\n", "\nimport ArchytasZX.SymRange\nimport ArchytasZX\n", 1
     )
     assert named_imports(out) == out
+
+
+def test_light_imports_replace_the_whole_library() -> None:
+    light = "\nimport ArchytasZX.Light\n"
+    source = HEAD + "theorem main : True := equal_symSR (RgCert.mk)\n"
+    named = "\nimport ArchytasZX.SymRange" + light
+    assert light_imports(source) == source.replace("\nimport ArchytasZX\n", named, 1)
+    assert light_imports(HEAD) == HEAD.replace("\nimport ArchytasZX\n", light, 1)
+    assert light_imports(light_imports(source)) == light_imports(source)
+
+
+def test_a_range_export_over_a_network_does_not_import_the_whole_library(tmp_path: Path) -> None:
+    v = "v = Z(1 -> 1, d) phase{k: k*j/d}; "
+    u = "u = Z(1 -> 1, d) phase{1: j/4}; "
+    rest = (
+        "repeat j<n as V: v; repeat j<n as U: u; link v.out0[j] -> u.in0[n-1-j]; "
+        "inputs v.in0[j]; outputs u.out0[j]"
+    )
+    session = Session()
+    run(session, f"define @r = count n; {u}{v}{rest}")
+    run(session, f"load count n; {v}{u}{rest}")
+    run(session, "decide against @r")
+    assert run(session, f"certificate lean {tmp_path / 'x.lean'}").ok
+    source = (tmp_path / "x.lean").read_text(encoding="utf-8")
+    assert "namespace Leaf1" in source
+    assert "import ArchytasZX.Light\n" in source and "import ArchytasZX\n" not in source
 
 
 def test_other_sources_keep_their_imports() -> None:
