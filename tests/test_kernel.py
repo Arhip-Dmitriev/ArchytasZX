@@ -604,10 +604,10 @@ _REPEATS = {
 @pytest.mark.parametrize(
     ("clause", "hypothesis"),
     [
-        ("n >= 2", "1 ≤ n"),
+        ("n >= 2", "1 ≤ p_n"),
         ("n = 2*r", "1 ≤ (2 * r + 0)"),
         ("n = 2*r + 1", "1 ≤ (2 * r + 1)"),
-        ("d = 2", "1 ≤ n"),
+        ("d = 2", "1 ≤ p_n"),
         ("n = 3", ""),
     ],
 )
@@ -621,6 +621,7 @@ def test_a_restricted_repeat_of_n_minus_one_exports(
     out = run(session, "certificate lean notexts")
     assert out.ok
     source = _texts(out)[-1]
+    assert "\naxiom " not in source
     assert hypothesis in source.rsplit("theorem main", 1)[1]
 
 
