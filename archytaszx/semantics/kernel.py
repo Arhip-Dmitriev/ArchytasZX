@@ -4702,10 +4702,14 @@ def _clause_export(
     its clauses, or that of ``family`` with its corollary at ``given``; None without either."""
     if not (family.lhs.parameters or family.rhs.parameters):
         point = _point_export(theorem, text)
-        if point is not None and not _OPAQUE_AXIOM.search(point):
+        if point is not None and not (
+            _OPAQUE_AXIOM.search(point) or _unstated(point, name, theorem)
+        ):
             return point
     bound = _bound_export(family, name, describe, given)
-    return None if bound is None else _shorter(theorem, bound, text)
+    if bound is None or _unstated(bound, name, theorem):
+        return None
+    return _shorter(theorem, bound, text)
 
 
 def _shorter(theorem: Theorem, source: str, text: str) -> str:
@@ -4714,7 +4718,7 @@ def _shorter(theorem: Theorem, source: str, text: str) -> str:
     point = _point_export(theorem, text)
     if point is None or len(point) >= len(source) or _OPAQUE_AXIOM.search(point):
         return source
-    return point
+    return source if _unstated(point, "main", theorem) else point
 
 
 def _bound_export(
