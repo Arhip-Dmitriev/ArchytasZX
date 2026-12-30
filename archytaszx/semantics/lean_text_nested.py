@@ -274,7 +274,7 @@ def nested_side(
     good = f"{spec[0]}.good{idx[-1]}"
     ok = f"{good} _"
     pos = " (Nat.succ_pos _)" * len(free.positive)
-    hyps = "".join(f" ({h} : {x})" for h, x in free.hyps)
+    hyps = free.above_zero
     outs, ins = f"{words}.base.outs", f"{words}.base.ins"
     facts = " ".join(f"({t}_{x} {vs})" for x in ("nodes", "wires", "outs", "ins", "sc", "each"))
 

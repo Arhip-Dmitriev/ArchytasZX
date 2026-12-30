@@ -84,6 +84,13 @@ class Open:
         """The least values the theorem speaks of."""
         return {x: int(x in self.positive) for x in self.names}
 
+    @property
+    def above_zero(self) -> str:
+        """The hypotheses as binders of the form ``0 < x``."""
+        return "".join(
+            f" ({h} : 0 < {bound(x)})" for (h, _), x in zip(self.hyps, self.positive, strict=True)
+        )
+
     def shifted(self) -> list[str]:
         """The names, ``x + 1`` for a positive one."""
         return [f"({bound(x)} + 1)" if x in self.positive else bound(x) for x in self.names]
@@ -234,9 +241,7 @@ def side(
             f"({k} {vs}).map (PhI.dimS ({env}) {src}) = ({k} {vs}).map fun p => ({env}).dimv p.2.1",
         ),
     ]
-    hyps = "".join(
-        f" ({h} : 0 < {bound(x)})" for (h, _), x in zip(free.hyps, free.positive, strict=True)
-    )
+    hyps = free.above_zero
     out.append(
         f"theorem {t}_pos {free.binder}{hyps} : ∀ i ∈ {dl} {vs}, 0 < ({env}).dimv i := by\n"
         f"  unfold {dl}\n  text_dims\n"

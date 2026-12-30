@@ -245,7 +245,7 @@ def side(
     same = " ".join(f"({t}_{x} {vs})" for x in ("nodes", "wires", "outs", "ins"))
     ends = f"{src}.outs.all (·.out) && {src}.ins.all (!·.out) && {src}.fitT"
     form = shifted(goal)
-    hyps = "".join(f" ({h} : {said})" for h, said in free.hyps)
+    hyps = free.above_zero
     good = f"{of.space}.good{of.name[-1]}"
     out += [
         (
