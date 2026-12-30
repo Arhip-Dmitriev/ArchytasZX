@@ -491,3 +491,22 @@ def test_a_symbolic_proof_without_the_condition_is_refused() -> None:
         kernel.Symbolic(*PAIR, source)
     stated = LeanText(source.replace("(n : ℕ)", "(n : ℕ) (h_def0 : n ≠ 0)"), [NOT])
     assert kernel.Symbolic(*PAIR, stated).source == stated
+
+
+@pytest.mark.parametrize("d", [2, 3])
+def test_a_named_dimension_with_a_value_keeps_the_condition_in_both_theorems(d: int) -> None:
+    left, right = (t.replace("dim d", f"dim d = {d}") for t in idx.SIDES["ghz"][:2])
+    pair = parse_dsl(_with_factor(left, "(n - 2)/(n - 2)")), parse_dsl(right)
+    source = kernel.lean(kernel.from_decision(decide_equal(*pair, value_check=False), *pair))
+    assert "\naxiom " not in source
+    assert "theorem main (d : ℕ) (hd : 0 < d) (n : ℕ) (h_def0 : n ≠ 2) :" in source
+    assert "theorem main_at (n : ℕ) (h_def0 : n ≠ 2) :" in source
+
+
+def test_a_kept_induction_is_of_the_same_cancelled_divisors() -> None:
+    left, right = idx.SIDES["ghz"][:2]
+    one, other = (parse_dsl(_with_factor(left, f"(n - {k})/(n - {k})")) for k in (2, 5))
+    side = parse_dsl(right)
+    kernel._remember_induction(None, one, side)
+    assert kernel._recalled_induction(one, side) == (True, None)
+    assert kernel._recalled_induction(other, side) == (False, None)

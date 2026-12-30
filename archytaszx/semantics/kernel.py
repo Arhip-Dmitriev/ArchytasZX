@@ -3923,16 +3923,24 @@ def lean(
     inner = _EXPORTING.get()
     token = _EXPORTING.set(True)
     try:
-        source = _stated(theorem, name, describe, semantic, guards)
+        source, refused = "", None
+        try:
+            source = _stated(theorem, name, describe, semantic, guards)
+        except KernelError as exc:
+            refused = exc
         if (
             isinstance(theorem, Theorem)
             and semantic
             and not guards
             and (not theorem.domain or _guards(theorem) is not None)
             and (theorem.lhs.parameters or theorem.rhs.parameters)
-            and _OPAQUE_AXIOM.search(source)
+            and (refused is not None or _OPAQUE_AXIOM.search(source))
         ):
-            source = _bound_export(theorem, name, describe) or source
+            bound = _bound_export(theorem, name, describe)
+            if bound is not None and not _unstated(bound, name, theorem):
+                source, refused = bound, None
+        if refused is not None:
+            raise refused
     finally:
         _EXPORTING.reset(token)
     if inner or isinstance(theorem, Refutation):
@@ -4293,8 +4301,11 @@ def _remember_induction(
 
 
 def _recalled_induction(x: Diagram, y: Diagram) -> tuple[bool, Theorem | None]:
-    """Whether an induction theorem of ``x = y`` (or its failure) is kept, and that theorem."""
+    """Whether an induction theorem of ``x = y`` (or its failure) with the same cancelled divisors
+    is kept, and that theorem."""
     for a, b, proof in reversed(_INDUCTED):
+        if (a.divisors, b.divisors) != (x.divisors, y.divisors):
+            continue
         if _same(a, x) and _same(b, y):
             return True, proof
     return False, None
@@ -4626,6 +4637,9 @@ def _lean_restricted(
     except KernelError:
         concrete = None
         if family and semantic:
+            bound = _bound_export(plain, name, describe, theorem.domain)
+            if bound is not None:
+                return _shorter(theorem, bound, text)
             concrete = _concrete_export(theorem, text, most=None) or _concrete_export(
                 theorem, text, most=None, stuck=True
             )
