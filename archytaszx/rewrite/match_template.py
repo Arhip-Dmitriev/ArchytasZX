@@ -57,6 +57,7 @@ from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
+from archytaszx.algebra.zeros import can_vanish
 from archytaszx.diagram.generators import (
     DISCARD,
     MIXED_ONLY,
@@ -876,8 +877,6 @@ class TemplateAxiom:
 
 
 def _inverse(value: Scalar) -> Scalar:
-    from archytaszx.semantics.defined import can_vanish
-
     if can_vanish(value):
         raise RewriteDomainError(f"a template rule scalar that can be 0 ({value}) has no converse")
     return value**-1

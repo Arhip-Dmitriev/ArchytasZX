@@ -30,6 +30,7 @@ from dataclasses import dataclass, field, replace
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.dimension import Dim
+from archytaszx.algebra.zeros import can_vanish
 from archytaszx.diagram.bangbox import BangBox, BangBoxError, add_box_image, peel_owners
 from archytaszx.diagram.generators import X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
@@ -455,8 +456,6 @@ class HypothesisPattern(Pattern):
 def apply_hypothesis(match: HypothesisMatch, hypothesis: Diagram, replacement: Diagram) -> Diagram:
     """``match.host`` with the image of ``hypothesis`` replaced by ``replacement``, its scalar
     times ``replacement.scalar / hypothesis.scalar``."""
-    from archytaszx.semantics.defined import can_vanish
-
     if can_vanish(hypothesis.scalar):
         raise RewriteDomainError(f"a division by the scalar {hypothesis.scalar}, which can be 0")
     host = match.host
