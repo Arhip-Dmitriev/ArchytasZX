@@ -115,7 +115,7 @@ from archytaszx.diagram.ranges import (
     subst_cond,
     var,
 )
-from archytaszx.diagram.validate import zero_copy_dimension
+from archytaszx.diagram.validate import undoubled, zero_copy_dimension
 from archytaszx.memory import is_memory_error
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
@@ -2692,10 +2692,13 @@ def check(artefact: object) -> Theorem:
 
 
 def check_values(claim: Theorem | Symbolic) -> None:
-    """KernelError when the sides of ``claim``, or of a recomputed leaf below it, differ at random
-    values."""
-    from archytaszx.semantics.decision_check import mismatch_of, theorem_checks
+    """KernelError when a side of ``claim`` is :func:`~archytaszx.diagram.validate.undoubled` or
+    its sides, or those of a recomputed leaf below it, differ at random values."""
+    from archytaszx.semantics.decision_check import ENABLED, mismatch_of, theorem_checks
 
+    fault = (undoubled(claim.lhs) or undoubled(claim.rhs)) if ENABLED.get() else None
+    if fault is not None:
+        raise KernelError(f"a side has {fault}")
     bad = mismatch_of(theorem_checks(claim))
     if bad is not None:
         raise KernelError(f"value check, {bad.text()}")

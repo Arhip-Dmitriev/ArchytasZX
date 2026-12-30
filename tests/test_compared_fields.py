@@ -30,10 +30,16 @@ from archytaszx.diagram.graph import (
     PortRef,
     Wire,
 )
+from archytaszx.diagram.mixed import double
+from archytaszx.diagram.validate import undoubled
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.rewrite.cache import fingerprint
 from archytaszx.semantics import kernel
 from archytaszx.semantics.check import score
+from archytaszx.semantics.decide import DecisionMethod, EqualityVerdict, decide_equal
+from archytaszx.semantics.decision_check import suspended
+from archytaszx.semantics.induction import prove_by_induction
+from archytaszx.semantics.prove import ProofStatus, prove
 
 TEXT = """count n, k
 a = Z(2 -> 3, literal 3) phase{1: 1/7}
@@ -140,7 +146,7 @@ COMPARED = {
 }
 
 
-def held(kind: type) -> set[str]:
+def held(kind: Any) -> set[str]:
     """The fields of ``kind``: its slots, or its dataclass fields."""
     if issubclass(kind, Diagram):
         return set(kind.__slots__) - {"__weakref__"}
@@ -251,3 +257,53 @@ outputs a.out2, b.out2"""
     for make in (kernel.iso, kernel.algebraic):
         with pytest.raises(kernel.KernelError):
             make(plain, doubled)
+
+
+def test_doubled_sheets_on_a_boundary_that_is_not_doubled_give_no_claim() -> None:
+    text = """count n; count m
+a = X(1 -> 1, literal 2) phase{1: 1/3}
+b = X(1 -> 1, literal 2) phase{1: 1/5}
+c = X(1 -> 1, literal 2) phase{1: 1/7}
+repeat m as A: a
+repeat n as B: b, c
+inputs a.in0, b.in0, c.in0
+outputs a.out0, b.out0, c.out0"""
+    plain, marked = parse_dsl(text), parse_dsl(text)
+    marked.set_bang_box_sheets(max(marked.bang_boxes), True)
+    for n, same in ((1, True), (2, False)):
+        x, y = (score(d, {"m": 0, "n": n}).tensor for d in (plain, marked))
+        assert np.allclose(x, y) is same
+    assert undoubled(plain) is None and undoubled(double(plain)) is None
+    assert undoubled(marked) is not None
+    far = [parse_dsl(text.replace("literal 2", "literal 97")) for _ in range(2)]
+    far[1].set_bang_box_sheets(max(far[1].bang_boxes), True)
+    found = decide_equal(*far)
+    assert found.verdict is EqualityVerdict.UNKNOWN
+    assert "doubled sheets" in found.reason
+    refused = prove(*far)
+    assert refused.status is ProofStatus.NOT_FOUND and "doubled sheets" in refused.reason
+    with suspended():
+        wrong = prove(*far)
+    assert wrong.proved
+    with pytest.raises(kernel.KernelError, match="doubled sheets"):
+        kernel.check(wrong.certificate or wrong.induction)
+    inducted = prove_by_induction(*far, index="n", witness={"m": 1})
+    assert not inducted.proved and "doubled sheets" in inducted.reason
+
+
+def test_a_doubled_chain_keeps_its_normal_form() -> None:
+    text = """count n
+a = Z(1 -> 1, literal 3) phase{{1: 1/3}}
+e = Z(1 -> 1, literal 3)
+g = G(1 -> 0, literal 3)
+{}wire e.out0 -- g.in0{}
+repeat n as A: a
+chain A: a.out0 -> a.in0
+inputs a.in0, e.in0
+outputs {}"""
+    left = parse_dsl(text.format("", "", "a.out0"))
+    behind = ("p = Z(1 -> 1, literal 3)\n", ", a.out0 -- p.in0", "p.out0")
+    right = parse_dsl(text.format(*behind))
+    found = decide_equal(left, right)
+    assert found.verdict is EqualityVerdict.EQUAL
+    assert found.inner_method is DecisionMethod.NORMAL_FORM

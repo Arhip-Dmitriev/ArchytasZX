@@ -57,7 +57,7 @@ from archytaszx.diagram.bangbox import (
 from archytaszx.diagram.compare import isomorphic
 from archytaszx.diagram.generators import W_NODE, X_SPIDER, Z_SPIDER
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
-from archytaszx.diagram.validate import ValidateError, validate_or_raise
+from archytaszx.diagram.validate import ValidateError, undoubled, validate_or_raise
 from archytaszx.rewrite.engine import RewriteStep, apply
 from archytaszx.rewrite.match_hypothesis import (
     HYPOTHESIS_SIDE_CONDITIONS,
@@ -3849,6 +3849,15 @@ def _value_checked(run: Callable[P, InductionResult]) -> Callable[P, InductionRe
         exact = named.get("mode", EqualityMode.EXACT) is EqualityMode.EXACT
         if not result.proved or not exact or named.get("formal", False):
             return result
+        fault = undoubled(named["left"]) or undoubled(named["right"])
+        if fault is not None:
+            return replace(
+                result,
+                verdict=Verdict.INCONCLUSIVE,
+                reason=f"a side has {fault}",
+                derivation=None,
+                family_holds=False,
+            )
         pair = result.restricted_pair or (named["left"], named["right"])
         whole = {k: v for k, v in result.witness.items() if isinstance(v, int)}
         points = []

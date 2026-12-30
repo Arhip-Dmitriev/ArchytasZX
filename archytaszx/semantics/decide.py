@@ -100,6 +100,7 @@ from archytaszx.diagram.mixed import MixedDomainError, MixedError, double, is_pu
 from archytaszx.diagram.validate import (
     ValidationReport,
     require_one_role,
+    undoubled,
     validate_or_raise,
     zero_copy_dimension,
 )
@@ -1762,6 +1763,8 @@ def decide_general(
     for name, side in (("left", left), ("right", right)):
         if isinstance(side, Diagram) and (fault := _fault(side)):
             return _refused(f"the {name} side is not a well-formed diagram: {fault}", restrict)
+        if value_check and isinstance(side, Diagram) and (fault := undoubled(side)):
+            return _refused(f"the {name} side has {fault}", restrict)
     token = _USE_PATH_SUM.set(use_path_sum)
     residual = _RESIDUAL_PATHS.set(max_residual_paths if enumerate_residual else None)
     try:

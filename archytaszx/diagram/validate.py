@@ -1741,6 +1741,40 @@ def _check_bangbox_alignment(diagram: Diagram, issues: list[ValidationIssue]) ->
             )
 
 
+def undoubled(diagram: Diagram) -> str | None:
+    """Why the copies of a box with doubled sheets have no fixed order on a side of the boundary,
+    or None: there every node-scope box needs doubled sheets and, link ports aside, half of its
+    slots in each half, port-scope boxes of one count as many slots in each half."""
+    if diagram.family is not None:
+        return None
+    boxes = [box for _, box in sorted(diagram.bang_boxes.items())]
+    if not any(box.sheets for box in boxes):
+        return None
+    for refs in (diagram.boundary_outputs, diagram.boundary_inputs):
+        half = len(refs) // 2
+        ports: dict[str, int] = {}
+        marked, bad = False, len(refs) % 2 == 1
+        for box in boxes:
+            ends = {r for link in box.links for r in link}
+            own = [
+                i
+                for i, r in enumerate(refs)
+                if r in box.port_scope or r.node_id in box.node_scope and r not in ends
+            ]
+            if not own:
+                continue
+            marked |= box.sheets
+            excess = 2 * sum(i < half for i in own) - len(own)
+            if box.is_node_scope:
+                bad |= not box.sheets or excess != 0
+            else:
+                count = str(box.multiplicity)
+                ports[count] = ports.get(count, 0) + excess
+        if marked and (bad or any(ports.values())):
+            return "doubled sheets on a boundary that is not a doubled one"
+    return None
+
+
 def _broken_bangbox_ids(issues: list[ValidationIssue]) -> frozenset[BangBoxId]:
     return frozenset(
         issue.bang_box_id

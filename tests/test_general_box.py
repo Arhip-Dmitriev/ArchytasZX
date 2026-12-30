@@ -54,6 +54,7 @@ from archytaszx.rewrite.cache import diagram_key
 from archytaszx.semantics import family_proof, kernel
 from archytaszx.semantics.certificate import CertificateError, certify
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal, refute_by_oracle
+from archytaszx.semantics.decision_check import claim_check
 from archytaszx.semantics.induction import InductionError, prove_by_induction
 from archytaszx.semantics.prove import ProofStatus, prove, prove_exhaustive
 
@@ -428,7 +429,7 @@ SUPPORTED = {
         "refute_by_oracle",
         "sample_grid",
     },
-    "decision_check": {"least_counts"},
+    "decision_check": {"claim_check", "least_counts"},
     "defined": {
         "copy_conditions",
         "counts_where",
@@ -457,7 +458,7 @@ SUPPORTED = {
     "prove": {"prove", "prove_exhaustive", "prove_exhaustive_general", "prove_general"},
     "radix_window": {"shift_of"},
     "residue_check": {"residue_check"},
-    "validate": {"require_one_role", "validate", "validate_or_raise"},
+    "validate": {"require_one_role", "undoubled", "validate", "validate_or_raise"},
 }
 """Per module the functions of one or two diagrams that answer for a general box."""
 
@@ -504,6 +505,11 @@ def test_the_oracle_refutes_general_boxes_only_where_they_differ(swap: bool) -> 
         pair = [parse_dsl(CHAIN), parse_dsl(text)]
         found = refute_by_oracle(*(reversed(pair) if swap else pair))
         assert found.evaluated and (found.counterexample is not None) == differs
+
+
+def test_the_value_check_of_a_claim_reads_general_boxes() -> None:
+    for text, status in ((CLOSED, "pass"), (OTHER, "mismatch")):
+        assert claim_check(parse_dsl(CHAIN), parse_dsl(text)).status == status
 
 
 def _distinct(a: str, b: str) -> None:

@@ -90,7 +90,7 @@ from archytaszx.diagram.compare import isomorphic
 from archytaszx.diagram.generators import GeneratorError
 from archytaszx.diagram.graph import Diagram, GraphError, NodeId
 from archytaszx.diagram.mixed import Origin, double_with_origin, is_pure
-from archytaszx.diagram.validate import ValidateError, require_one_role, validate
+from archytaszx.diagram.validate import ValidateError, require_one_role, undoubled, validate
 from archytaszx.memory import memory_errors
 from archytaszx.rewrite.cache import RewriteCache
 from archytaszx.rewrite.exhaustive import (
@@ -1636,12 +1636,15 @@ def _value_checked(run: Callable[P, ProofOutcome]) -> Callable[P, ProofOutcome]:
 
         if not decision_check.ENABLED.get():
             return run(*args, **options)
+        named = inspect.signature(run).bind(*args, **options).arguments
+        start, goal = named["start"], named["goal"]
+        for name, side in (("start", start), ("goal", goal)):
+            if isinstance(side, Diagram) and (fault := undoubled(side)):
+                return ProofOutcome(ProofStatus.NOT_FOUND, f"the {name} has {fault}")
         with decision_check.suspended():
             outcome = run(*args, **options)
         if not outcome.proved:
             return outcome
-        named = inspect.signature(run).bind(*args, **options).arguments
-        start, goal = named["start"], named["goal"]
         channels = bool(named.get("channels", False))
         clauses = () if outcome.restriction is None else outcome.restriction.clauses
         found = decision_check.claim_check(start, goal, clauses, outcome.assumptions, channels)
