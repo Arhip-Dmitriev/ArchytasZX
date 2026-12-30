@@ -503,6 +503,25 @@ def test_a_named_dimension_with_a_value_keeps_the_condition_in_both_theorems(d: 
     assert "theorem main_at (n : ℕ) (h_def0 : n ≠ 2) :" in source
 
 
+@pytest.mark.slow
+@needs_lean
+@pytest.mark.parametrize("clause", ["", " for n = 3", " for n >= 3"])
+def test_lean_proves_a_pair_at_a_named_dimension_with_the_condition(
+    clause: str, tmp_path: Path
+) -> None:
+    left, right = (t.replace("dim d", "dim d = 2") for t in idx.SIDES["ghz"][:2])
+    session = Session()
+    path = tmp_path / "at.lean"
+    given = f"load\n{_with_factor(left, '(n - 2)/(n - 2)')}"
+    for text in (f"@rhs =\n{right}", given, f"decide against @rhs{clause}"):
+        assert run(session, text).ok
+    assert run(session, f"certificate lean notexts {path}").ok
+    source = path.read_text()
+    assert "theorem main_" in source and "\naxiom " not in source
+    ok, output = check(source, str(tmp_path / "again.lean"))
+    assert ok and "sorry" not in output, output
+
+
 def test_a_kept_induction_is_of_the_same_cancelled_divisors() -> None:
     left, right = idx.SIDES["ghz"][:2]
     one, other = (parse_dsl(_with_factor(left, f"(n - {k})/(n - {k})")) for k in (2, 5))
