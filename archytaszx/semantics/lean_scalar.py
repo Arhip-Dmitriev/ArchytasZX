@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.scalar import ModDelta, ModGcd
 
 if TYPE_CHECKING:
@@ -274,7 +275,7 @@ class Scalars:
             f = expr.function
             if lo == 0 and isinstance(f, sp.exp):
                 arg = sp.expand(f.args[0] / (2 * sp.pi * sp.I))
-                theta = sp.simplify(arg / k)
+                theta = simplify(arg / k)
                 if theta.free_symbols.isdisjoint({k}) and sp.expand(theta * k - arg) == 0:
                     out = GS(sp.expand(hi + 1), theta)
                     self.text(out)

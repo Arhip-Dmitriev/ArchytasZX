@@ -732,7 +732,7 @@ class _Side:
                 said = _real(first, {**names, level: "((k : ℕ) : ℤ)"})
                 turns = "0"
                 for at_level in range(size.to_int()):
-                    gap = sp.simplify(mine.subs(INDEX, at_level) - at.get(at_level, 0))
+                    gap = simplify(mine.subs(INDEX, at_level) - at.get(at_level, 0))
                     if not gap.is_integer or not gap.is_number:
                         raise RangeUnread(f"node {name}: another phase at level {at_level}")
                     turns = f"if k = {at_level} then {gap} else {turns}" if gap else turns
@@ -756,7 +756,7 @@ class _Side:
         there = {int(k): read(p.to_sympy_turns()) for k, p in its.phase.entries().items()}
         turns, said = "0", "0"
         for k, e in reversed(node.phases):
-            gap = sp.simplify(
+            gap = simplify(
                 _symbolic(e, _Symbols()).subs(self.given_values) - there.pop(int(k), sp.Integer(0))
             )
             if not gap.is_integer or not gap.is_number:

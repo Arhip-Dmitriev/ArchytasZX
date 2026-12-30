@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import (
@@ -747,7 +748,7 @@ def shift_of(d: Diagram) -> tuple[sp.Expr, sp.Expr] | None:
     if node.generator_type.name != "X" or not len(node.inputs) == len(node.outputs) == 1:
         return None
     size = node.inputs[0].dim.to_sympy()
-    amount = sp.expand(sp.powsimp(sp.expand(-rule.to_sympy_turns() * size / INDEX)))
+    amount = sp.expand(powsimp(sp.expand(-rule.to_sympy_turns() * size / INDEX)))
     return None if INDEX in amount.free_symbols else (amount, size)
 
 

@@ -28,8 +28,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
-
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.phase import INDEX
 from archytaszx.diagram.graph import BangBoxId, Diagram
 from archytaszx.diagram.mixed import double, is_pure
@@ -311,7 +310,7 @@ def _real_shift(pair: _Pair) -> str:
             rule = getattr(node.phase, "rule", None)
             if rule is None:
                 continue
-            amount = sp.simplify(rule.to_sympy_turns() * node.phase.dim.to_sympy() / INDEX)
+            amount = simplify(rule.to_sympy_turns() * node.phase.dim.to_sympy() / INDEX)
             names = sorted({s.name for s in amount.free_symbols} & set(pair.others))
             if names and INDEX not in amount.free_symbols and not amount.is_integer:
                 kind = "is a real parameter" if len(names) == 1 else "are real parameters"

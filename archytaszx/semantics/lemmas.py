@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp, simplify
 from archytaszx.algebra.dimension import Dim, DimensionError
 from archytaszx.algebra.phase import INDEX, Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
@@ -514,7 +515,7 @@ def _shift_amount(phase: PhaseVector | None, whole: sp.Expr) -> int | None:
         return None
     if phase.rule is None:
         return 0
-    amount = sp.simplify(-phase.rule.to_sympy_turns() * whole / INDEX)
+    amount = simplify(-phase.rule.to_sympy_turns() * whole / INDEX)
     return int(amount) if amount.is_Integer else None
 
 
@@ -1391,7 +1392,7 @@ def _unary_turns(node: Node) -> sp.Expr | None:
     if node.generator_type is not Z_SPIDER or len(node.inputs) != 1 or len(node.outputs) != 1:
         return None
     rule = None if node.phase is None else getattr(node.phase, "rule", None)
-    return None if rule is None else sp.powsimp(rule.to_sympy_turns())
+    return None if rule is None else powsimp(rule.to_sympy_turns())
 
 
 def _factored_sides(factor: sp.Expr, expand: bool, p: sp.Expr) -> tuple[Diagram, Diagram]:
@@ -1420,7 +1421,7 @@ def _digit_phases(diagram: Diagram) -> Iterator[Lemma]:
         at = next((s for s in turns.free_symbols if s.name == box.index), None)
         if at is None:
             continue
-        written = sp.powsimp(turns / (node.inputs[0].dim.to_sympy() ** at * INDEX))
+        written = powsimp(turns / (node.inputs[0].dim.to_sympy() ** at * INDEX))
         for factor, expand in ((sp.expand(written), True), (written, False)):
             if factor.free_symbols & {at, INDEX}:
                 continue
@@ -1455,7 +1456,7 @@ def _fourier_phase_sides(dim: Dim, factor: sp.Expr, _value: sp.Expr) -> tuple[Di
             kind,
             [dim],
             [dim],
-            phase=PhaseVector(dim, rule=Phase(sp.powsimp(sp.expand(sign * factor * INDEX)))),
+            phase=PhaseVector(dim, rule=Phase(powsimp(sp.expand(sign * factor * INDEX)))),
         )
 
     row = [left.add_node(FOURIER_BOX, [dim], [dim]), spider(left, Z_SPIDER, 1)]
@@ -1522,7 +1523,7 @@ def _expanded_phases(diagram: Diagram) -> Iterator[Lemma]:
         if node.generator_type not in (Z_SPIDER, X_SPIDER):
             continue
         dim, turns = node.inputs[0].dim, rule.to_sympy_turns()
-        expanded = sp.powsimp(sp.expand(turns))
+        expanded = powsimp(sp.expand(turns))
         if Phase(expanded) == rule:
             continue
         yield Lemma(

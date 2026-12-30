@@ -14,6 +14,7 @@ import archytaszx
 from archytaszx.algebra import branch
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.graph import Diagram
+from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
@@ -44,14 +45,10 @@ RAW_CALLS = {
     "semantics/lean_chainfam.py": 1,
     "semantics/lean_net.py": 2,
     "semantics/lean_pairs.py": 1,
-    # turns and exponents, without the ``exp``, and in lean_range_bridge.py one dimension
-    "semantics/lean_range_bridge.py": 3,
-    "semantics/lean_scalar.py": 1,
+    "semantics/lean_range_bridge.py": 1,
+    # exponents, without the ``exp``
     "semantics/lean_text_scalar.py": 2,
-    "semantics/lemmas.py": 5,
-    "semantics/radix_window.py": 1,
-    "semantics/undecided.py": 1,
-    # numbers without a free symbol
+    # numbers without a free symbol, in lean_hub.py a positive one to a power
     "semantics/defined.py": 1,
     "semantics/lean_hub.py": 1,
     "semantics/lean_meet.py": 1,
@@ -134,6 +131,54 @@ def test_a_false_pair_is_refused(d: int, each: str, whole: str) -> None:
     with pytest.raises(kernel.KernelError):
         kernel.contraction(left, right)
     assert decide_equal(left, right).verdict is EqualityVerdict.UNEQUAL
+
+
+def _falling(factors: int, order: int) -> str:
+    product = "*".join(["2*j", *(f"(j-{i})" for i in range(1, factors))])
+    return f"({product}+1)/{order}"
+
+
+@pytest.mark.parametrize(("factors", "order", "first"), [(4, 32, 5), (6, 128, 7)])
+def test_a_pair_that_first_differs_at_a_large_count_is_not_equal(
+    factors: int, order: int, first: int
+) -> None:
+    open_dim = "\ndim d" + CHAIN.replace("literal {d}", "d")
+    left, right = (
+        parse_dsl(open_dim.format(turns=turns))
+        for turns in (_falling(factors, order), f"1/{order}")
+    )
+    assert isinstance(left, Diagram) and isinstance(right, Diagram)
+    total = sum(sp.sympify(_falling(factors, order)).subs("j", at) for at in range(first))
+    assert (total - sp.Rational(1, order) * first) % 1 != 0
+    with pytest.raises(kernel.KernelError):
+        kernel.contraction(left, right)
+    assert decide_equal(left, right).verdict is not EqualityVerdict.EQUAL
+
+
+@pytest.mark.parametrize("command", ["induct", "prove", "decide"])
+@pytest.mark.parametrize(
+    ("each", "whole", "clause"),
+    [
+        ("(2*j+1)/7", "1/7", " for n >= 9"),
+        ("(2*j+1)/7", "1/7", " for n >= 40"),
+        (_falling(4, 32), "1/32", ""),
+        (_falling(4, 32), "1/32", " for n >= 4"),
+        (_falling(6, 128), "1/128", ""),
+        (_falling(6, 128), "1/128", " for n >= 2"),
+    ],
+)
+def test_a_false_pair_is_not_proved_for_a_range_of_counts(
+    command: str, each: str, whole: str, clause: str
+) -> None:
+    session = Session()
+    session.names["l"], session.names["r"] = _chain(3, each), _chain(3, whole)
+    assert run(session, "load @l").ok
+    outcome = run(session, f"{command} against @r{clause}")
+    said = " ".join(b.text for b in outcome.blocks if isinstance(b, Text))
+    assert said.startswith(f"{command}: ")
+    assert not re.match(r"\w+: (equal|proved)", said), said
+    if command == "decide":
+        assert said.startswith("decide: unequal"), said
 
 
 def test_the_direct_sympy_calls_are_the_listed_ones() -> None:
