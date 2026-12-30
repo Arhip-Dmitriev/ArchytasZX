@@ -24,7 +24,7 @@ namespace Diagram
 variable (A : Diagram) (E : Env) (ks : ℕ → ℕ)
 
 /-- The entry of `A` at the counts `ks`, copy `t` of slot `i` at the value `v i t`. -/
-noncomputable def entry (v : ℕ → List ℕ → ℕ) : ℂ :=
+noncomputable def openEntry (v : ℕ → List ℕ → ℕ) : ℂ :=
   (A.expandK ks).eval E fun p => v ((A.SL ks).getD p (0, [])).1 ((A.SL ks).getD p (0, [])).2
 
 /-- One index for each copy of each open end in `env`. -/
@@ -40,14 +40,14 @@ def join (env : List Port) (k : ℕ) (s : ℕ → List ℕ → ℕ) {b : A.EnvCo
 /-- The value of `A`, the ends `env` behind slot `k` traced out, at the slot values `s` and `s'`. -/
 noncomputable def traced (env : List Port) (k : ℕ) (s s' : ℕ → List ℕ → ℕ) : ℂ :=
   ∑ e : (q : A.EnvCopy ks env) → Fin (E.dimv (A.portDim env[q.1])),
-    A.entry E ks (A.join ks env k s e) * (starRingEnd ℂ) (A.entry E ks (A.join ks env k s' e))
+    A.openEntry E ks (A.join ks env k s e) * (starRingEnd ℂ) (A.openEntry E ks (A.join ks env k s' e))
 
 variable {A E ks}
 
 theorem entry_evalD (hW : WF A) (v : ℕ → List ℕ → ℕ)
     (hv : ∀ i (hi : i < A.bnd.length), ∀ t ∈ cidx E.mult (A.legChain A.bnd[i]),
-      v i t < E.dimv (A.portDim A.bnd[i])) : A.entry E E.mult v = A.evalD E E.mult v := by
-  unfold entry
+      v i t < E.dimv (A.portDim A.bnd[i])) : A.openEntry E E.mult v = A.evalD E E.mult v := by
+  unfold openEntry
   have hlen : (A.expandK E.mult).bnd.length = (A.SL E.mult).length := by
     simpa [bdims] using congrArg List.length (bdims_expandK hW E.mult)
   rw [eval_expandK_evalD hW E _ ?_]
@@ -469,7 +469,7 @@ theorem Doubled.val_G (H : Doubled A DD a k env Os Fs Gs c cp) {V V' : Port → 
 /-! ## The doubled sum -/
 
 /-- The product over the copies of the nodes `ns` at the slot values `s` and the wire values `x`. -/
-noncomputable def part (A : Diagram) (E : Env) {ks : ℕ → ℕ} (k : ℕ) (ns : List DNode)
+noncomputable def nodesProd (A : Diagram) (E : Env) {ks : ℕ → ℕ} (k : ℕ) (ns : List DNode)
     (s : ℕ → List ℕ → ℕ) {b : A.WireCopy ks → ℕ} (x : (w : A.WireCopy ks) → Fin (b w)) : ℂ :=
   ∏ q : A.NodeCopy ks ns, val E id (A.copyNode ks ns[q.1] q.2.1 (A.seen k s x))
 
@@ -542,8 +542,8 @@ theorem Doubled.sum (H : Doubled A DD a k env Os Fs Gs c cp) (hW : WF A) (hD : W
     DD.evalD E ks (beside a k s s') =
       ∑ x : (w : A.WireCopy ks) → Fin (E.dimv (A.wireDim w.1)),
       ∑ x' : (w : A.WireCopy ks) → Fin (E.dimv (A.wireDim w.1)),
-        A.part E k Os s x * A.part E k Fs s x *
-          (starRingEnd ℂ) (A.part E k Os s' x' * A.part E k Fs s' x') * A.caps E k Gs s s' x x' := by
+        A.nodesProd E k Os s x * A.nodesProd E k Fs s x *
+          (starRingEnd ℂ) (A.nodesProd E k Os s' x' * A.nodesProd E k Fs s' x') * A.caps E k Gs s s' x x' := by
   have hwd : ∀ j (hj : j < A.wires.length), A.wireDim j = A.portDim A.wires[j].1 := fun j hj => by
     simp [wireDim, List.getElem?_eq_getElem hj]
   have hFA : ∀ n ∈ Fs, n ∈ A.nodes := fun n hn => H.nodes.mem_iff.2 (by simp [hn])
@@ -656,7 +656,7 @@ theorem Doubled.sum (H : Doubled A DD a k env Os Fs Gs c cp) (hW : WF A) (hD : W
   -- the summand
   let T : ((w : A.WireCopy ks) → Fin (bw w)) → ((w : A.WireCopy ks) → Fin (bw w)) →
       ((q : A.NodeCopy ks Fs) → Fin (bf q)) → ((q : A.NodeCopy ks Fs) → Fin (bf q)) → ℂ :=
-    fun x x' y y' => A.part E k Os s x * ((starRingEnd ℂ) (A.part E k Os s' x') * (A.part E k Fs s x *
+    fun x x' y y' => A.nodesProd E k Os s x * ((starRingEnd ℂ) (A.nodesProd E k Os s' x') * (A.nodesProd E k Fs s x *
       ((∏ q : A.NodeCopy ks Fs, fou (bf q) (y q) (A.seen k s' x' ⟨Fs[q.1].id, false, 0⟩ q.2.1)) *
       ((∏ q : A.NodeCopy ks Fs, fou (bf q) (y' q) (y q)) *
       ((∏ q : A.NodeCopy ks Fs, fou (bf q) (A.seen k s' x' ⟨Fs[q.1].id, true, 0⟩ q.2.1) (y' q)) *
@@ -754,8 +754,8 @@ theorem Doubled.sum (H : Doubled A DD a k env Os Fs Gs c cp) (hW : WF A) (hD : W
   have hF : ∑ y : (q : A.NodeCopy ks Fs) → Fin (bf q), ∑ y' : (q : A.NodeCopy ks Fs) → Fin (bf q),
       (∏ q, fou (bf q) (y q) (A.seen k s' x' ⟨Fs[q.1].id, false, 0⟩ q.2.1)) *
       ((∏ q, fou (bf q) (y' q) (y q)) * ∏ q, fou (bf q) (A.seen k s' x' ⟨Fs[q.1].id, true, 0⟩ q.2.1) (y' q)) =
-      (starRingEnd ℂ) (A.part E k Fs s' x') := by
-    unfold part
+      (starRingEnd ℂ) (A.nodesProd E k Fs s' x') := by
+    unfold nodesProd
     rw [map_prod]
     have e1 : ∀ q : A.NodeCopy ks Fs, (starRingEnd ℂ) (val E id (A.copyNode ks Fs[q.1] q.2.1 (A.seen k s' x'))) =
         ∑ v : Fin (bf q), ∑ v' : Fin (bf q), fou (bf q) v (A.seen k s' x' ⟨Fs[q.1].id, false, 0⟩ q.2.1) *
@@ -799,7 +799,7 @@ theorem Doubled.sum (H : Doubled A DD a k env Os Fs Gs c cp) (hW : WF A) (hD : W
 
 /-! ## The trace -/
 
-theorem prod_nodes (A : Diagram) (ks : ℕ → ℕ) (ns : List DNode) (f g : DNode → List ℕ → ℂ)
+theorem prod_nodes_at (A : Diagram) (ks : ℕ → ℕ) (ns : List DNode) (f g : DNode → List ℕ → ℂ)
     (h : ∀ n ∈ ns, ∀ t ∈ cidx ks (A.nodeChain n.id), f n t = g n t) :
     (ns.map fun n => ((cidx ks (A.nodeChain n.id)).map (f n)).prod).prod =
       ∏ q : A.NodeCopy ks ns, g ns[q.1] q.2.1 := by
@@ -849,9 +849,9 @@ theorem Doubled.entry_sum (H : Doubled A DD a k env Os Fs Gs c cp) (hW : WF A) (
     (hs : ∀ i (hi : i < A.bnd.length), i < k → ∀ t ∈ cidx E.mult (A.legChain A.bnd[i]),
       s i t < E.dimv (A.portDim A.bnd[i]))
     (e : (q : A.EnvCopy E.mult env) → Fin (E.dimv (A.portDim env[q.1]))) :
-    A.entry E E.mult (A.join E.mult env k s e) =
+    A.openEntry E E.mult (A.join E.mult env k s e) =
       ∑ x : (w : A.WireCopy E.mult) → Fin (E.dimv (A.wireDim w.1)),
-        A.part E k Os s x * A.part E k Fs s x *
+        A.nodesProd E k Os s x * A.nodesProd E k Fs s x *
           ∏ q : A.NodeCopy E.mult Gs, tZ (E.dimv Gs[q.1].dim) (E.phase 0)
             [A.join E.mult env k s e (k + q.1) q.2.1, A.seen k s x ⟨Gs[q.1].id, false, 0⟩ q.2.1] := by
   have hj := H.join_lt s hs e
@@ -887,11 +887,11 @@ theorem Doubled.entry_sum (H : Doubled A DD a k env Os Fs Gs c cp) (hW : WF A) (
     rw [h1, h2]
   rw [mul_assoc]
   refine congrArg₂ _ ?_ (congrArg₂ _ ?_ ?_)
-  · exact prod_nodes A E.mult Os _ (fun n t => val E id (A.copyNode E.mult n t (A.seen k s x)))
+  · exact prod_nodes_at A E.mult Os _ (fun n t => val E id (A.copyNode E.mult n t (A.seen k s x)))
       fun n hn t ht => pure_ n (H.nodes.mem_iff.2 (by simp [hn])) (H.kO n hn).2 t ht
-  · exact prod_nodes A E.mult Fs _ (fun n t => val E id (A.copyNode E.mult n t (A.seen k s x)))
+  · exact prod_nodes_at A E.mult Fs _ (fun n t => val E id (A.copyNode E.mult n t (A.seen k s x)))
       fun n hn t ht => pure_ n (H.nodes.mem_iff.2 (by simp [hn])) (H.kF n hn).1 t ht
-  · refine (prod_nodes A E.mult Gs _ (fun n t => tZ (E.dimv n.dim) (E.phase 0)
+  · refine (prod_nodes_at A E.mult Gs _ (fun n t => tZ (E.dimv n.dim) (E.phase 0)
       [A.copyVal (A.join E.mult env k s e) (A.wireVals x) ⟨n.id, true, 0⟩ t,
         A.seen k s x ⟨n.id, false, 0⟩ t]) fun n hn t ht => ?_).trans (Finset.prod_congr rfl fun q _ => ?_)
     · obtain ⟨k1, k2, k3, k4⟩ := H.kG n hn
@@ -928,8 +928,8 @@ theorem Doubled.traced_sum (H : Doubled A DD a k env Os Fs Gs c cp) (hW : WF A) 
     A.traced E E.mult env k s s' =
       ∑ x : (w : A.WireCopy E.mult) → Fin (E.dimv (A.wireDim w.1)),
       ∑ x' : (w : A.WireCopy E.mult) → Fin (E.dimv (A.wireDim w.1)),
-        A.part E k Os s x * A.part E k Fs s x *
-          (starRingEnd ℂ) (A.part E k Os s' x' * A.part E k Fs s' x') * A.caps E k Gs s s' x x' := by
+        A.nodesProd E k Os s x * A.nodesProd E k Fs s x *
+          (starRingEnd ℂ) (A.nodesProd E k Os s' x' * A.nodesProd E k Fs s' x') * A.caps E k Gs s s' x x' := by
   have hlen : env.length = Gs.length := by rw [H.envs, List.length_map]
   have hget : ∀ (j : ℕ) (h : j < Gs.length), env[j]'(hlen ▸ h) = ⟨Gs[j].id, true, 0⟩ := fun j h => by
     simp only [H.envs, List.getElem_map]
@@ -997,12 +997,12 @@ theorem Doubled.traced_sum (H : Doubled A DD a k env Os Fs Gs c cp) (hW : WF A) 
     exact trace_Z _ _ h0 _ _ hlt
   unfold traced
   have h2 : ∀ e : (q : A.EnvCopy E.mult env) → Fin (E.dimv (A.portDim env[q.1])),
-      A.entry E E.mult (A.join E.mult env k s e) *
-        (starRingEnd ℂ) (A.entry E E.mult (A.join E.mult env k s' e)) =
+      A.openEntry E E.mult (A.join E.mult env k s e) *
+        (starRingEnd ℂ) (A.openEntry E E.mult (A.join E.mult env k s' e)) =
       ∑ x : (w : A.WireCopy E.mult) → Fin (E.dimv (A.wireDim w.1)),
       ∑ x' : (w : A.WireCopy E.mult) → Fin (E.dimv (A.wireDim w.1)),
-        A.part E k Os s x * A.part E k Fs s x *
-          (starRingEnd ℂ) (A.part E k Os s' x' * A.part E k Fs s' x') *
+        A.nodesProd E k Os s x * A.nodesProd E k Fs s x *
+          (starRingEnd ℂ) (A.nodesProd E k Os s' x' * A.nodesProd E k Fs s' x') *
         ∏ q : A.NodeCopy E.mult Gs, (tZ (E.dimv Gs[q.1].dim) (E.phase 0)
             [(e (φ q) : ℕ), A.seen k s x ⟨Gs[q.1].id, false, 0⟩ q.2.1] *
           (starRingEnd ℂ) (tZ (E.dimv Gs[q.1].dim) (E.phase 0)

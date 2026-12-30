@@ -51,7 +51,7 @@ def joinW (k : ℕ) (s w : ℕ → List ℕ → ℕ) (i : ℕ) (t : List ℕ) : 
 theorem traced_ends (E : Env) (ks : ℕ → ℕ) (env : List Port) (k : ℕ) (s s' : ℕ → List ℕ → ℕ) :
     A.traced E ks env k s s' = sumEnds env.length (fun j => cidx ks (A.legChain env[j]))
       (fun j => E.dimv (A.portDim env[j])) fun w =>
-        A.entry E ks (joinW k s w) * (starRingEnd ℂ) (A.entry E ks (joinW k s' w)) := by
+        A.openEntry E ks (joinW k s w) * (starRingEnd ℂ) (A.openEntry E ks (joinW k s' w)) := by
   unfold traced sumEnds
   refine Fintype.sum_equiv (Equiv.refl _) _ _ fun e => ?_
   rfl
@@ -63,7 +63,7 @@ def Within (A : Diagram) (E : Env) (ks : ℕ → ℕ) (k : ℕ) (s : ℕ → Lis
 theorem entry_rel {E' E : Env} {X D : Diagram} (R : Read.Rel E' E X (Read.numb E.mult D)) (hW : WF D)
     (hd : ∀ w ∈ X.wires, X.portDim w.1 = X.portDim w.2) (hm : E'.mult = id) (v : ℕ → List ℕ → ℕ)
     (hv : ∀ i (hi : i < D.bnd.length), ∀ t ∈ cidx E.mult (D.legChain D.bnd[i]),
-      v i t < E.dimv (D.portDim D.bnd[i])) : X.entry E' id v = D.entry E E.mult v := by
+      v i t < E.dimv (D.portDim D.bnd[i])) : X.openEntry E' id v = D.openEntry E E.mult v := by
   have hN := Read.WF_numb E.mult D hW
   have hX := Read.Rel.wf R hN hd
   have hv' : ∀ i (hi : i < X.bnd.length), ∀ t ∈ cidx E'.mult (X.legChain X.bnd[i]),

@@ -40,7 +40,7 @@ theorem famTraced_over (C : Diagram) (L : List FLink) (n : ℕ) (E : Env) (env :
 
 theorem traced_over (A : Diagram) (E : Env) (ks : ℕ → ℕ) (env : List Port) (k : ℕ) (s s' : ℕ → List ℕ → ℕ) :
     A.traced E ks env k s s' =
-      trOver ks A.legChain (fun p => E.dimv (A.portDim p)) env k (A.entry E ks) s s' := rfl
+      trOver ks A.legChain (fun p => E.dimv (A.portDim p)) env k (A.openEntry E ks) s s' := rfl
 
 /-- The ends of the links in a row. -/
 def ends4 (L : List FLink) : List Port := L.flatMap FLink.legs
@@ -210,7 +210,7 @@ theorem FamDoubled.entry_sum (hE : E.mult = fun _ => n) {s : ℕ → List ℕ �
     (e : (q : Σ j : Fin env.length, Copies (fun _ => n) (C.legChain env[j])) → Fin (E.dimv (C.portDim env[q.1]))) :
     C.famEntry L n E (tjoin (fun _ => n) C.legChain env k s e) =
       ∑ x : (k : {k // k ∈ FamDiagram.pieces n L}) → Fin (lenv C E k),
-        ({ C.opn L with ins := i } : Diagram).entry E (fun _ => n)
+        ({ C.opn L with ins := i } : Diagram).openEntry E (fun _ => n)
           (tjoin (fun _ => n) C.legChain env (k + (ends4 L).length)
             (before L n k s (FamDiagram.onPieces n x)) e) := by
   have hkl := H.klen
