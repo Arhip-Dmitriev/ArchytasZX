@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp
 from archytaszx.algebra.phase import INDEX, INDEX2
 
 if TYPE_CHECKING:
@@ -78,7 +79,7 @@ def _exponential_zeros(e: sp.Expr, x: sp.Symbol) -> list[int] | None:
     form is another or no term outgrows the others."""
     terms = []
     for term in sp.Add.make_args(sp.expand(e)):
-        ratio = sp.powsimp(sp.expand(term.xreplace({x: x + 1}) / term, power_exp=True))
+        ratio = powsimp(sp.expand(term.xreplace({x: x + 1}) / term, power_exp=True))
         first = term.subs(x, 0)
         if ratio.free_symbols or first.free_symbols:
             return None

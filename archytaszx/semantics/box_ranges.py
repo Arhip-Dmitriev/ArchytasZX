@@ -28,6 +28,7 @@ from typing import Literal
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp, simplify
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import BangBox, Mult, existing_names, free_mult_symbols
@@ -467,7 +468,7 @@ def _same_scalars(left: Diagram, right: Diagram) -> bool:
     names = sorted({str(x) for e in sides for x in e.free_symbols})
     known = {sp.Symbol(x): sp.Symbol(x, positive=True, integer=True) for x in names}
     one, two = (e.subs({x: known[sp.Symbol(str(x))] for x in e.free_symbols}) for e in sides)
-    return bool(sp.simplify(sp.expand(sp.powsimp(one / two))) == 1)
+    return bool(simplify(sp.expand(powsimp(one / two))) == 1)
 
 
 def _scalar_text(d: Diagram) -> str:

@@ -28,6 +28,7 @@ from itertools import permutations
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.diagram.graph import Diagram
 from archytaszx.semantics.boundary import same_boundary
 from archytaszx.semantics.lean_adder import (
@@ -542,7 +543,7 @@ def _scaled(family: Family, sides: tuple[Diagram, Diagram], symbol: str) -> bool
     for side, (text, _) in zip(sides, family.scalars, strict=True):
         own = side.scalar.to_sympy()
         count = next((s for s in own.free_symbols if s.name == symbol), sp.Symbol(symbol))
-        if sp.simplify(own - sp.sympify(text, {"n": count})) != 0:
+        if simplify(own - sp.sympify(text, {"n": count})) != 0:
             return False
     return True
 

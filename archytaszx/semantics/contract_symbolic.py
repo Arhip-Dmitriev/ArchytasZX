@@ -1605,9 +1605,9 @@ def chain_period(diagram: Diagram, box_id: BangBoxId, max_steps: int = 64) -> tu
     )
     power = sp.eye(size)
     for p in range(1, MAX_PERIOD + 1):
-        power = (power * transfer).applyfunc(sp.simplify)
+        power = (power * transfer).applyfunc(simplify)
         c = power[0, 0]
-        if c != 0 and (power - c * sp.eye(size)).applyfunc(sp.simplify).is_zero_matrix:
+        if c != 0 and (power - c * sp.eye(size)).applyfunc(simplify).is_zero_matrix:
             return p, c
     raise SymbolicContractionUnsupportedError(
         f"chain box {box_id}: no power up to {MAX_PERIOD} of the transfer matrix is scalar"

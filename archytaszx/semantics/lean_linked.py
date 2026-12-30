@@ -46,6 +46,7 @@ from dataclasses import dataclass, field
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.phase import PhaseVector
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
 from archytaszx.semantics.boundary import same_boundary
@@ -253,7 +254,7 @@ def _readings(d: Diagram) -> tuple[list[Cph], list[CDim]]:
 
 
 def _equal(a: sp.Expr, b: sp.Expr) -> bool:
-    return bool(sp.simplify(a - b) == 0)
+    return bool(simplify(a - b) == 0)
 
 
 def _value_key(tables: _Tables, value: sp.Expr, names: set[str]) -> str:

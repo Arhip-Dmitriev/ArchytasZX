@@ -244,7 +244,7 @@ def _excess(left: sp.Expr, right: sp.Expr) -> sp.Expr | None:
 
 
 _POWER_BITS = 1 << 17
-"""The largest size of a number ``b^c`` that :func:`_held` lets sympy write out for ``b^(c x)``."""
+"""The largest size of a ``b^c`` that :func:`_held_powers` lets sympy write out for ``b^(c x)``."""
 
 
 def _bits(value: sp.Rational) -> int:
@@ -252,7 +252,42 @@ def _bits(value: sp.Rational) -> int:
     return max(abs(int(value.p)), int(value.q)).bit_length()
 
 
+def _open_angles(expr: sp.Expr) -> tuple[sp.Expr, dict[sp.Expr, sp.Expr]]:
+    """``expr`` with each integer symbol in the exponent of an ``exp`` with ``I`` as a real one,
+    in all of a sum that binds it, and the way back. ``sympy.powsimp`` reads
+    ``exp(r pi I m)`` as ``exp(pi I m)^r``, a power of -1 for an odd ``m``."""
+    angles = [e for e in expr.atoms(sp.exp) if e.args[0].has(sp.I)]
+    whole = {s for e in angles for s in e.args[0].free_symbols if s.is_integer}
+    if not whole:
+        return expr, {}
+    signs = ("positive", "negative", "nonnegative", "nonpositive", "nonzero")
+    real = {
+        s: sp.Dummy(str(s), real=True, **{k: True for k in signs if getattr(s, f"is_{k}")})
+        for s in whole
+    }
+
+    def opened(node: sp.Basic) -> sp.Basic:
+        if isinstance(node, sp.exp) and node.args[0].has(sp.I):
+            return node.xreplace(real)
+        if not node.args or not node.has(sp.exp):
+            return node
+        if isinstance(node, sp.concrete.expr_with_limits.ExprWithLimits):
+            node = node.xreplace({x: real[x] for x in node.bound_symbols if x in real})
+        return node.func(*(opened(a) for a in node.args))
+
+    return cast(sp.Expr, opened(expr)), {dummy: symbol for symbol, dummy in real.items()}
+
+
 def _held(expr: sp.Expr, rewrite: Callable[[sp.Expr], sp.Expr]) -> sp.Expr:
+    """:func:`_held_powers` with the angles of ``expr`` open (:func:`_open_angles`)."""
+    opened, back = _open_angles(expr)
+    if not back:
+        return _held_powers(expr, rewrite)
+    found = _held_powers(opened, rewrite)
+    return expr if found == opened else cast(sp.Expr, found.xreplace(back))
+
+
+def _held_powers(expr: sp.Expr, rewrite: Callable[[sp.Expr], sp.Expr]) -> sp.Expr:
     """``rewrite(expr)``, with the rational bases of powers ``b^(c x)`` whose ``b^c`` is above
     `_POWER_BITS` held as symbols; ``expr`` itself when the result holds such a ``b^c``."""
     held: dict[sp.Expr, sp.Dummy] = {}
@@ -405,7 +440,7 @@ def simplify(expr: sp.Expr) -> sp.Expr:
     encoded = roots.encode(expr)
     if sp.cancel(sp.together(roots.encode(found) - encoded)) == 0:
         return cast(sp.Expr, found)
-    return roots.decode(sp.simplify(encoded))
+    return roots.decode(_held(encoded, sp.simplify))
 
 
 def radsimp(expr: sp.Expr) -> sp.Expr:
@@ -413,7 +448,7 @@ def radsimp(expr: sp.Expr) -> sp.Expr:
     only where the values agree to 40 digits, else ``expr``."""
     expr = sp.sympify(expr)
     if all(_principal(p.base, p.exp) for p in expr.atoms(sp.Pow)):
-        return cast(sp.Expr, sp.radsimp(expr))
+        return _held(expr, sp.radsimp)
     if not expr.free_symbols:
         found = sp.radsimp(expr)
         if agrees(found, expr):

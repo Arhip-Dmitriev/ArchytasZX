@@ -9,6 +9,7 @@ from typing import Any, TypeVar, cast
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.dimension import Dim, DimensionError, UnifyStatus
 from archytaszx.algebra.phase import PhaseError
 from archytaszx.algebra.scalar import ScalarError
@@ -264,7 +265,7 @@ def conflict_at(diagram: Diagram, point: Mapping[str, object]) -> str | None:
     def at(value: Any) -> Any:
         value = sp.sympify(value)
         names = {s: point[s.name] for s in value.free_symbols if s.name in point}
-        return sp.simplify(value.subs(names)) if names else value
+        return simplify(value.subs(names)) if names else value
 
     boxes = diagram.bang_boxes
     counts = {bid: at(box.multiplicity.to_sympy()) for bid, box in boxes.items()}

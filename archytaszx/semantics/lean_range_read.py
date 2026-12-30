@@ -27,6 +27,7 @@ from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.phase import INDEX, PhaseVector
 from archytaszx.diagram.general import Box, DigitSum, Family, reading_text
 from archytaszx.diagram.generators import (
@@ -635,7 +636,7 @@ class _Reader:
     def equal(self, a: sp.Expr, b: sp.Expr, what: str) -> None:
         """``a`` and ``b`` are equal; an inverse of a number that may be 0 is compared as a term."""
         plain = {s: s if s == PHASE_K else self.symbol(str(s.name)) for s in b.free_symbols}
-        if sp.simplify(sp.expand(a - _inverses(b.xreplace(plain)))) != 0:
+        if simplify(sp.expand(a - _inverses(b.xreplace(plain)))) != 0:
             self.fail(what)
 
     def symbol(self, name: str) -> sp.Symbol:

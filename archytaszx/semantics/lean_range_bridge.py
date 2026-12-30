@@ -29,6 +29,7 @@ from typing import Any
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.phase import INDEX
 from archytaszx.algebra.scalar import Scalar
@@ -924,7 +925,7 @@ _PLAIN = _Plain()
 
 
 def _zero(e: Any) -> bool:
-    return bool(sp.simplify(sp.expand(e)) == 0)
+    return bool(simplify(sp.expand(e)) == 0)
 
 
 def _exact(statement: str) -> str:

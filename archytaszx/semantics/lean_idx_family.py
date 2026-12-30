@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.diagram.bangbox import BangBoxError, free_mult_symbols
 from archytaszx.diagram.graph import Diagram, GraphError
 from archytaszx.semantics.boundary import same_boundary
@@ -281,7 +282,7 @@ def _scalar_is(side: Diagram, text: str, base: sp.Expr, symbol: str) -> bool:
     own = side.scalar.to_sympy()
     names = {x.name: x for x in own.free_symbols}
     want = sp.sympify(text, {"n": names.get(symbol, sp.Symbol(symbol)), "d": base})
-    return bool(sp.simplify(own - want) == 0)
+    return bool(simplify(own - want) == 0)
 
 
 @same_boundary(None)

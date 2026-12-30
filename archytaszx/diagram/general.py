@@ -33,6 +33,7 @@ from typing import Any, NoReturn, TypeAlias
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp, simplify
 from archytaszx.algebra.dimension import Dim
 from archytaszx.algebra.phase import PhaseError, PhaseVector
 from archytaszx.algebra.scalar import Scalar
@@ -820,8 +821,8 @@ def _dims_differ(diagram: GeneralDiagram, wires: Wires[PortRef]) -> str | None:
                 images[symbol] = image
             elif str(symbol) in diagram.parameters:
                 images[symbol] = sp.Integer(diagram.parameters[str(symbol)])
-        found.append(sp.powsimp(sp.expand(expr.xreplace(images))))
-    return None if sp.simplify(found[0] - found[1]) == 0 else f"{found[0]} and {found[1]}"
+        found.append(powsimp(sp.expand(expr.xreplace(images))))
+    return None if simplify(found[0] - found[1]) == 0 else f"{found[0]} and {found[1]}"
 
 
 def general_issues(diagram: GeneralDiagram) -> list[str]:

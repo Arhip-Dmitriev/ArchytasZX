@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterator, Sequence
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp
 from archytaszx.algebra.phase import INDEX, Phase, PhaseDomainError, PhaseVector
 from archytaszx.algebra.scalar import ModDelta, Scalar
 from archytaszx.diagram.generators import FOURIER_BOX, Z_SPIDER, GeneratorType
@@ -129,7 +130,7 @@ def _ratio_gates(left: Diagram, target: SymbolicTensor, right: SymbolicTensor) -
     """The gates of ``target`` over ``right`` when it is a product of phases of one index each
     and of `ω^(±i j)` over two indices, one per leg or pair of legs, those with a phase of
     ``left``'s spiders first in their order; empty otherwise."""
-    quotient = sp.powsimp(target.entry.to_sympy() / right.entry.to_sympy())
+    quotient = powsimp(target.entry.to_sympy() / right.entry.to_sympy())
     exponents = [f.exp if isinstance(f, sp.exp) else None for f in sp.Mul.make_args(quotient)]
     slots = {axis.index: i for i, axis in enumerate(target.axes)}
     if None in exponents or quotient == 1:

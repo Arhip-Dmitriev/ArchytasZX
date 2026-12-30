@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 
 import sympy as sp  # type: ignore[import-untyped]
 
+from archytaszx.algebra.branch import simplify
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram.bangbox import Mult
 from archytaszx.diagram.general import _scalar_read
@@ -135,7 +136,7 @@ def _flipped(a: tuple[Range, Scalar], b: tuple[Range, Scalar]) -> bool:
     j = Mult.symbol(a[0].names[0]).to_sympy()
     n = Mult.symbol(str(count.coeffs[0][0])).to_sympy()
     back = b[1].to_sympy().subs(j, n - 1 - j)
-    return bool(sp.simplify(a[1].to_sympy() - back) == 0)
+    return bool(simplify(a[1].to_sympy() - back) == 0)
 
 
 def _product(scalars: Sequence[Scalar]) -> Scalar:

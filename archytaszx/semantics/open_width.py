@@ -37,6 +37,7 @@ from typing import Any, Self
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
+from archytaszx.algebra.branch import powsimp
 from archytaszx.algebra.laurent import (
     Laurent,
     LaurentError,
@@ -221,7 +222,7 @@ def _node(node: Node, dim: sp.Expr) -> Raw:
 def powers_of(expr: sp.Expr, dim: sp.Expr) -> Terms:
     """The scalar ``expr`` with the powers of ``dim`` as powers of ``s``."""
     out: Terms = []
-    for term in sp.Add.make_args(sp.expand(sp.powsimp(expr), power_base=True)):
+    for term in sp.Add.make_args(sp.expand(powsimp(expr), power_base=True)):
         power, rest = Fraction(0), sp.Integer(1)
         for factor in sp.Mul.make_args(term):
             base, e = factor.as_base_exp()
