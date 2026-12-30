@@ -57,10 +57,9 @@ def _powers(diagram: Diagram) -> set[sp.Expr]:
 
 def _fresh(left: Diagram, right: Diagram) -> str:
     """``N``, ``N1``, ... named nowhere in ``left`` or ``right``."""
-    from archytaszx.semantics.induction import _all_free_symbols
+    from archytaszx.semantics.induction import _all_names
 
-    taken = _all_free_symbols(left) | _all_free_symbols(right)
-    taken |= {b.index for d in (left, right) for b in d.bang_boxes.values() if b.index}
+    taken = _all_names(left, right)
     return next(name for i in range(len(taken) + 1) if (name := f"N{i or ''}") not in taken)
 
 

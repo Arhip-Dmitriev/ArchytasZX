@@ -44,10 +44,12 @@ from archytaszx.diagram.bangbox import (
     _dim_at,
     add_box_image,
     aligned_members,
+    existing_names,
     fed_box,
     free_mult_symbols,
     index_owners,
     index_symbols,
+    indices_off,
     peel_one,
     peel_owners,
     peels_first,
@@ -262,6 +264,11 @@ def _all_free_symbols(diagram: Diagram) -> frozenset[str]:
     return frozenset(symbols - index_symbols(diagram))
 
 
+def _all_names(*diagrams: Diagram) -> frozenset[str]:
+    """Every name in ``diagrams``, those of box indices with it."""
+    return frozenset().union(*(existing_names(d.carrier) for d in diagrams))
+
+
 def _fresh_symbol_name(stem: str, avoid: frozenset[str]) -> str:
     """The first of ``stem``, ``stem1``, ``stem2``, ... not in ``avoid``."""
     name = stem
@@ -273,10 +280,9 @@ def _fresh_symbol_name(stem: str, avoid: frozenset[str]) -> str:
 
 
 def _fresh_step_symbol(left: Diagram, right: Diagram, index: str, step_symbol: str) -> str:
-    """``step_symbol`` itself, or a freshening of it against both diagrams' free symbols and
+    """``step_symbol`` itself, or a freshening of it against both diagrams' names and
     ``index``."""
-    avoid = _all_free_symbols(left) | _all_free_symbols(right) | {index}
-    return _fresh_symbol_name(step_symbol, avoid)
+    return _fresh_symbol_name(step_symbol, _all_names(left, right) | {index})
 
 
 def choose_index(left: Diagram, right: Diagram, *, index: str | None = None) -> str:
@@ -336,8 +342,9 @@ def _least_offset(left: Diagram, right: Diagram, index: str) -> int:
 
 def rename_multiplicity(diagram: Diagram, index: str, replacement: Mult) -> Diagram:
     """Replace every live bang box's multiplicity ``index`` with ``replacement``, together, and
-    ``index`` in the scalar and node phases, dropping any parameter binding for ``index``."""
-    working = diagram.copy()
+    ``index`` in the scalar and node phases, dropping any parameter binding for ``index``; a box
+    index with a name of ``replacement`` gets another."""
+    working = indices_off(diagram, replacement.free_symbols).copy()
     for box_id, box in sorted(working.bang_boxes.items()):
         if index not in box.multiplicity.free_symbols:
             continue
@@ -2570,7 +2577,7 @@ def generalized_constant(
     c = next(iter(magnitudes))
     if not c.is_Rational or c in (0, 1):
         return None
-    name = _fresh_symbol_name("a", _all_free_symbols(left) | _all_free_symbols(right) | {index})
+    name = _fresh_symbol_name("a", _all_names(left, right) | {index})
     a = parameter_symbol(name)
 
     def lift(e: sp.Expr) -> sp.Expr:

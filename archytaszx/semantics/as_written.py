@@ -176,6 +176,7 @@ def _put_in(side: Diagram, name: str, other: Diagram) -> Diagram:
         with contextlib.suppress(ClauseError):
             return _at(side, {name: value})
     taken = {*_all_symbols(side, other), *side.parameters, *other.parameters}
+    taken |= _index_names(side) | _index_names(other)
     new = _fresh(name, taken)
     out = apply_clause(side, Clause(name, MULTIPLICITY, AFFINE, fresh=new))
     out.bind_parameter(new, value)

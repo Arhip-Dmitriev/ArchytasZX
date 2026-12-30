@@ -31,7 +31,7 @@ from itertools import pairwise
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.phase import Phase, PhaseVector
-from archytaszx.diagram.bangbox import Mult, _existing_symbol_names, expand_concrete_boxes
+from archytaszx.diagram.bangbox import Mult, existing_names, expand_concrete_boxes
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef
 
 __all__ = ["Fold", "FoldResult", "fold_repeats", "iso_map", "isomorphic"]
@@ -370,7 +370,7 @@ def fold_repeats(diagram: Diagram, min_copies: int = 3) -> FoldResult:
                         best = found
     if best is None:
         return none
-    names = _existing_symbol_names(diagram)
+    names = existing_names(diagram)
     index = next(f"r{i}" for i in range(len(names) + 1) if f"r{i}" not in names)
     folded = diagram.copy()
     g, links = best

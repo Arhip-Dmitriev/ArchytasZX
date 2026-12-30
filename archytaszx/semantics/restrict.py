@@ -61,6 +61,8 @@ from archytaszx.diagram.bangbox import (
     Mult,
     expand_concrete_boxes,
     free_mult_symbols,
+    index_symbols,
+    indices_off,
     instantiate_symbol,
     peel_one,
 )
@@ -463,7 +465,7 @@ def planned(restriction: Restriction, left: Diagram, right: Diagram) -> Restrict
     }
     seen: set[str] = set()
     read = {s for d in (left, right) for s, role in d.written_roles if role == "dimension"}
-    taken: set[str] = {*free, *read}
+    taken: set[str] = {*free, *read, *index_symbols(left), *index_symbols(right)}
     for clause in restriction.clauses:
         if clause.form == AFFINE:
             if clause.fresh in read - free:
@@ -1213,7 +1215,8 @@ def _drop_parameter(diagram: Diagram, name: str) -> Diagram:
 
 
 def apply_clause(diagram: Diagram, clause: Clause) -> Diagram:
-    """``diagram`` with one clause substituted (see the module docstring); a new Diagram."""
+    """``diagram`` with one clause substituted (see the module docstring); a new Diagram. A box
+    index with the name of the clause's fresh symbol gets another name first."""
     if clause.form == FINITE:
         raise DecideGrammarError(
             f"clause {clause.text()!r}: {clause.symbol} takes finitely many values; the claim is "
@@ -1221,6 +1224,7 @@ def apply_clause(diagram: Diagram, clause: Clause) -> Diagram:
         )
     if not clause.substitutes:
         return diagram.copy()
+    diagram = indices_off(diagram, {clause.fresh})
     if clause.kind in (PHASE, EXPONENT):
         return _apply_real(diagram, clause)
     if clause.kind == DIMENSION:

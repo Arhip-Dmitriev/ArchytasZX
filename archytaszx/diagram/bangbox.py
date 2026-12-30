@@ -46,7 +46,7 @@ dimension's exponent, which shares the same two real assumptions.
 
 from __future__ import annotations
 
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Callable, Collection, Container, Iterable, Mapping
 from dataclasses import dataclass, fields, replace
 from types import MappingProxyType
 
@@ -534,10 +534,9 @@ def outside_crossings(
 # -- abstraction ------------------------------------------------------------------------
 
 
-def _existing_symbol_names(diagram: Diagram) -> set[str]:
-    """Every dimension/phase/scalar symbol name and every multiplicity symbol name
-    already present in ``diagram``, plus every key already in its parameter environment.
-    """
+def existing_names(diagram: Diagram) -> set[str]:
+    """Every name in ``diagram``: of a dimension, phase, scalar, copy scalar, multiplicity, box
+    index or parameter."""
     names: set[str] = set(diagram.parameters)
     for node in diagram.nodes.values():
         for port in (*node.inputs, *node.outputs):
@@ -547,7 +546,8 @@ def _existing_symbol_names(diagram: Diagram) -> set[str]:
     names |= diagram.scalar.free_symbols
     for box in diagram.bang_boxes.values():
         names |= box.multiplicity.free_symbols
-    return names
+        names |= set() if box.copy_scalar is None else box.copy_scalar.free_symbols
+    return names | index_symbols(diagram)
 
 
 def abstract_port_count(
@@ -562,7 +562,7 @@ def abstract_port_count(
     returns the mutated (copied) diagram, the new box's id, and the symbol as a ``Mult``.
     """
     working = diagram.copy()
-    avoid = _existing_symbol_names(working)
+    avoid = existing_names(working)
     symbol, binding = Mult(concrete_k).abstract(avoid=avoid, stem=stem)
     box_id = working.add_bang_box(symbol, port_scope=frozenset({ref}), parent=None)
     for name, value in binding.items():
@@ -583,7 +583,7 @@ def abstract_subgraph_count(
     See :func:`abstract_port_count`; identical contract, node-scope instead of port-scope.
     """
     working = diagram.copy()
-    avoid = _existing_symbol_names(working)
+    avoid = existing_names(working)
     symbol, binding = Mult(concrete_k).abstract(avoid=avoid, stem=stem)
     box_id = working.add_bang_box(symbol, node_scope=frozenset(node_scope), parent=parent)
     for name, value in binding.items():
@@ -974,6 +974,100 @@ def index_symbols(diagram: Diagram) -> frozenset[str]:
     for box in diagram.carrier.bang_boxes.values():
         names |= {x for x in (box.index, box.pair_index, box.level, box.position) if x is not None}
     return frozenset(names)
+
+
+def bound_names(box: BangBox) -> tuple[str, ...]:
+    """The index names that ``box`` binds."""
+    return tuple(n for n in (box.index, box.pair_index, box.level, box.position) if n is not None)
+
+
+def with_indices(diagram: Diagram, name: Callable[[str, str, int], str]) -> Diagram:
+    """``diagram`` with each box index read as ``name(role, index, boxes around)``, inner boxes
+    first; ``diagram`` itself when no box has an index."""
+    boxes = diagram.bang_boxes
+    if not any(bound_names(b) for b in boxes.values()):
+        return diagram
+    out = diagram.copy()
+    pairs: dict[BangBoxId, list[BangBoxId]] = {}
+    for box_id, box in boxes.items():
+        if box.pair_of is not None:
+            pairs.setdefault(box.pair_of, []).append(box_id)
+
+    def around(box: BangBox) -> int:
+        seen = {box.id}
+        while box.parent is not None and box.parent in boxes and box.parent not in seen:
+            seen.add(box.parent)
+            box = boxes[box.parent]
+        return len(seen) - 1
+
+    for box_id in sorted(boxes, key=lambda b: (-around(boxes[b]), boxes[b].pair_of is None, b)):
+        box = boxes[box_id]
+        inner = [
+            d.id for b in (box_id, *pairs.get(box_id, ())) for d in _descendants_of(diagram, b)
+        ]
+        inner += pairs.get(box_id, ())
+        nodes = frozenset(n for b in (box_id, *inner) for n in boxes[b].node_scope)
+        for role in ("index", "pair_index", "level", "position"):
+            old = getattr(box, role)
+            if old is None or (new := name(role, old, around(box))) == old:
+                continue
+            _rename_bound(out, box_id, inner, nodes, old, new)
+            out.set_bang_box_extension(box_id, **{role: new})
+    return out
+
+
+def indices_off(diagram: Diagram, names: Collection[str]) -> Diagram:
+    """``diagram`` with each box index whose name is in ``names`` under a name read nowhere;
+    ``diagram`` itself when there is none, and for a general form."""
+    if diagram.family is not None or not index_symbols(diagram) & set(names):
+        return diagram
+    used = existing_names(diagram) | set(names)
+    new: dict[str, str] = {}
+    for old in sorted(index_symbols(diagram) & set(names)):
+        new[old] = _fresh_name(old, used)
+        used.add(new[old])
+    out = with_indices(diagram, lambda _role, old, _depth: new.get(old, old))
+    out.set_written_roles((new.get(n, n), role) for n, role in diagram.written_roles)
+    return out
+
+
+def _rename_bound(
+    diagram: Diagram,
+    box_id: BangBoxId,
+    inner: list[BangBoxId],
+    nodes: frozenset[NodeId],
+    old: str,
+    new: str,
+) -> bool:
+    """Read ``old`` as ``new`` in the phases and dimensions of ``nodes``, the copy scalars of
+    ``box_id`` and ``inner`` and the multiplicities of ``inner``, in place; whether any
+    of them had it."""
+    read = False
+    symbol = sp.Symbol(new, integer=True, nonnegative=True)
+    for node_id in sorted(nodes):
+        node = diagram.nodes[node_id]
+        if any(old in p.dim.free_symbols for p in (*node.inputs, *node.outputs)):
+            read = True
+            diagram.set_port_dims(
+                node_id,
+                [_dim_at(p.dim, old, symbol) for p in node.inputs],
+                [_dim_at(p.dim, old, symbol) for p in node.outputs],
+            )
+        if node.phase is not None and old in node.phase.free_symbols:
+            read = True
+            diagram.set_phase(node_id, node.phase.substitute({old: symbol}))
+    for b in dict.fromkeys((box_id, *inner)):
+        box = diagram.bang_boxes[b]
+        if box.copy_scalar is not None and old in box.copy_scalar.free_symbols:
+            read = True
+            scalar = _scalar_at(box.copy_scalar, old, symbol)
+            diagram.set_bang_box_extension(b, copy_scalar=scalar)
+        if b != box_id and old in box.multiplicity.free_symbols:
+            read = True
+            expr = box.multiplicity.to_sympy()
+            at = {s: _mult_symbol(new) for s in expr.free_symbols if str(s) == old}
+            diagram.set_bang_box_multiplicity(b, Mult._from_expr(expr.xreplace(at)))
+    return read
 
 
 def add_box_image(
@@ -3050,7 +3144,7 @@ def _peel_tree(diagram: Diagram, box: BangBox, last: Mult) -> dict[NodeId, NodeI
     if box.position is not None:
         position_sym = _symbol_in(diagram, scope, box.copy_scalar, box.position)
         if position_sym is not None:
-            taken = _existing_symbol_names(diagram) | set(index_symbols(diagram))
+            taken = existing_names(diagram)
             fresh = _fresh_name(box.position, taken)
     new_sym = None if position_sym is None else sp.Symbol(fresh, **position_sym.assumptions0)
     for new_id in sorted(id_map.values()):
@@ -3240,7 +3334,7 @@ def split_power(diagram: Diagram, box_id: BangBoxId) -> tuple[Diagram, tuple[Ban
     sym = None
     if box.index is not None:
         sym = _symbol_in(working, box.node_scope, None, box.index)
-    taken = _existing_symbol_names(working) | set(index_symbols(working))
+    taken = existing_names(working)
     made: list[BangBoxId] = []
     for c in range(base - 1, 0, -1):
         before = set(working.bang_boxes)
@@ -3440,7 +3534,7 @@ def copy_box(diagram: Diagram, box_id: BangBoxId) -> tuple[Diagram, BangBoxId]:
         else:
             working.set_boundary_outputs([*working.boundary_outputs, new_ref])
 
-    avoid = _existing_symbol_names(working)
+    avoid = existing_names(working)
     stem = box.multiplicity.bare_symbol_name() if box.multiplicity.is_bare_symbol else "n"
     fresh_symbol = Mult.symbol(_fresh_name(stem, avoid))
     new_box_id = working.add_bang_box(

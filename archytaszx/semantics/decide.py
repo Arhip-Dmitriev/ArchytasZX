@@ -4508,7 +4508,7 @@ def _decide_column_count(
     from archytaszx.semantics import kernel
     from archytaszx.semantics.columns import ColumnsError, generalise, induct_rows, specialised
     from archytaszx.semantics.induction import (
-        _all_free_symbols,
+        _all_names,
         _fresh_symbol_name,
         rename_multiplicity,
     )
@@ -4528,7 +4528,7 @@ def _decide_column_count(
     with _trace.span("decide.induction.columns"):
         try:
             if c:
-                taken = _all_free_symbols(found.left) | _all_free_symbols(found.right)
+                taken = _all_names(found.left, found.right)
                 s = _fresh_symbol_name("s", taken | {found.symbol})
                 pair = [
                     rename_multiplicity(d, index, Mult(s) + c) for d in (found.left, found.right)
@@ -4691,13 +4691,13 @@ def _decide_shifted(
     from archytaszx.diagram.bangbox import Mult
     from archytaszx.semantics import kernel
     from archytaszx.semantics.induction import (
-        _all_free_symbols,
+        _all_names,
         _fresh_symbol_name,
         rename_multiplicity,
     )
     from archytaszx.semantics.restrict import MULTIPLICITY, SHIFT, Clause
 
-    s = _fresh_symbol_name("s", _all_free_symbols(left) | _all_free_symbols(right))
+    s = _fresh_symbol_name("s", _all_names(left, right))
 
     def moved(
         points: Sequence[Mapping[str, CheckAssignmentValue]],

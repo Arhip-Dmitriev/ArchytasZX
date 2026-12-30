@@ -30,7 +30,7 @@ import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed ma
 
 from archytaszx.algebra.pathsum import PathSumUnsupported
 from archytaszx.algebra.scalar import Scalar
-from archytaszx.diagram.bangbox import BangBox, Mult, free_mult_symbols
+from archytaszx.diagram.bangbox import BangBox, Mult, existing_names, free_mult_symbols
 from archytaszx.diagram.general import Box, Family, GeneralDiagram, general_issues, port_text
 from archytaszx.diagram.graph import BangBoxId, Diagram, Node, NodeId, PortRef
 from archytaszx.diagram.links import Range, Wires
@@ -91,10 +91,7 @@ class _Reader:
     def __init__(self, d: Diagram) -> None:
         self.d = d
         self.ids = {n: NodeId(i) for i, n in enumerate(sorted(d.nodes))}
-        used = {str(b.index) for b in d.bang_boxes.values()} | free_mult_symbols(d)
-        used |= {str(b.pair_index) for b in d.bang_boxes.values()}
-        for node in d.nodes.values():
-            used |= _dims(node) | (set() if node.phase is None else node.phase.free_symbols)
+        used = existing_names(d)
         self.fresh = (n for i in itertools.count() if (n := f"i{i}") not in used)
         self.boxes: list[Box] = []
         self.of: dict[BangBoxId, int] = {}

@@ -77,6 +77,7 @@ from archytaszx.algebra.scalar import Scalar, ScalarError
 from archytaszx.diagram.bangbox import (
     BangBoxError,
     Mult,
+    existing_names,
     free_mult_symbols,
     index_owners,
     instantiate_symbol,
@@ -130,7 +131,6 @@ from archytaszx.semantics.decide import (
 )
 from archytaszx.semantics.induction import (
     InductionError,
-    _all_free_symbols,
     _bare,
     _extract,
     find_hypothesis_region,
@@ -355,10 +355,7 @@ def offset_symbol(*diagrams: Diagram) -> sp.Symbol:
     """A natural-number symbol named in none of ``diagrams``."""
     taken: set[str] = set()
     for d in diagrams:
-        taken |= _all_free_symbols(d)
-        for box in d.bang_boxes.values():
-            if box.index is not None:
-                taken.add(box.index)
+        taken |= existing_names(d)
     name, suffix = "s", 0
     while name in taken:
         suffix += 1
@@ -367,9 +364,8 @@ def offset_symbol(*diagrams: Diagram) -> sp.Symbol:
 
 
 def _step_symbol(start: Diagram, goal: Diagram, index: str) -> str:
-    """A multiplicity name free in neither diagram."""
-    taken = free_mult_symbols(start) | free_mult_symbols(goal)
-    taken |= start.scalar.free_symbols | goal.scalar.free_symbols
+    """A multiplicity name that is in neither diagram."""
+    taken = existing_names(start) | existing_names(goal)
     name, suffix = "k", 0
     while name in taken or name == index:
         suffix += 1

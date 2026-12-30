@@ -91,7 +91,12 @@ from archytaszx.algebra.pathsum import PathSumError
 from archytaszx.algebra.phase import Phase, PhaseVector
 from archytaszx.algebra.scalar import Scalar
 from archytaszx.diagram import family_moves, family_parts
-from archytaszx.diagram.bangbox import BangBoxDomainError, free_mult_symbols, index_symbols
+from archytaszx.diagram.bangbox import (
+    BangBoxDomainError,
+    existing_names,
+    free_mult_symbols,
+    index_symbols,
+)
 from archytaszx.diagram.compare import isomorphic, isomorphism
 from archytaszx.diagram.family_fuse import Joint, fuse
 from archytaszx.diagram.family_glue import Context, at_terms, glue
@@ -1953,7 +1958,7 @@ def induction(
     ``(a, v)`` (``a`` a real symbol read only in node phases) the claim is for every real ``a``
     and the hypothesis diagrams read ``a = v``."""
     live = free_mult_symbols(start) | free_mult_symbols(goal)
-    if index not in live or step_symbol in live:
+    if index not in live or step_symbol in existing_names(start) | existing_names(goal):
         raise KernelError(f"{index!r} is not a free multiplicity or {step_symbol!r} is not fresh")
     k = step_symbol
     bound = frozenset(s for s in (index, k, offset) if s)
@@ -2216,14 +2221,11 @@ def _offset_shift(
     """None without ``offset``; else, once ``offset`` is checked fresh and both sides at
     ``index = 0`` are unchanged by it, a function taking a diagram, the multiplicity its box
     carries and ``c`` to that diagram reading ``copy index + offset + c``."""
-    from archytaszx.semantics.induction import _all_free_symbols
     from archytaszx.semantics.prove import induction_offset
 
     if offset is None:
         return None
-    names = _all_free_symbols(start) | _all_free_symbols(goal) | {index, step_symbol}
-    names |= {b.index for d in (start, goal) for b in d.bang_boxes.values() if b.index}
-    if offset in names:
+    if offset in existing_names(start) | existing_names(goal) | {index, step_symbol}:
         raise KernelError(f"the offset {offset!r} is not fresh")
     sym = sp.Symbol(offset, integer=True, nonnegative=True)
     for d in (start, goal):
@@ -2454,6 +2456,7 @@ def lift(t: Theorem, left: Diagram, right: Diagram, clauses: Sequence[Clause]) -
             raise KernelError(f"{clause.symbol!r} is not a free multiplicity")
         if clause.form != EQ and (not clause.fresh or clause.fresh in taken):
             raise KernelError(f"lift: {clause.text()} has no fresh symbol")
+        taken |= {clause.fresh}
     if len({c.symbol for c in clauses}) != len(clauses) or not clauses:
         raise KernelError("lift: one clause per multiplicity")
     try:
@@ -4241,14 +4244,14 @@ def _contraction_induction(
     ``n`` is ``n + c`` (one integer ``c >= 1``), that rung's theorem over both sides at
     ``n = m - c`` (``m`` fresh) and the shift ``(n, m, c)``; None when neither gives a
     theorem."""
-    from archytaszx.semantics.restrict import MULTIPLICITY, SHIFT, _all_symbols, apply_clause
+    from archytaszx.semantics.restrict import MULTIPLICITY, SHIFT, apply_clause
 
     shifted = _offset_index(x, y)
     if shifted is None:
         proof = _induction_rung(x, y)
         return None if proof is None else (proof, None)
     index, c = shifted
-    taken = _all_symbols(x, y)
+    taken = existing_names(x) | existing_names(y)
     fresh = next(f"m{i}" for i in range(len(taken) + 1) if f"m{i}" not in taken)
     back = Clause(index, MULTIPLICITY, SHIFT, a=1, c=-c, fresh=fresh)
     try:
