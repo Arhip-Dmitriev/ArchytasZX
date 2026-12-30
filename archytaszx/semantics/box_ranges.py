@@ -96,6 +96,7 @@ class _Reader:
         self.legs: dict[PortRef, int] = {}
         self.pairs: set[int] = set()
         self.right: dict[PortRef, int] = {}
+        self.later: dict[int, int] = {}
         self.wires: list[Wires[PortRef]] = []
         self.path: dict[int, tuple[tuple[str, BangBoxId], ...]] = {}
         self.first: dict[PortRef, BangBoxId] = {}
@@ -119,6 +120,11 @@ class _Reader:
         """The range of a port."""
         at = self.legs.get(p, self.homes.get(p.node_id))
         return Range() if at is None else self.boxes[at].range
+
+    def box_of(self, p: PortRef) -> int | None:
+        """The box of the copies of a port; a leg for the later partners is of the pair box."""
+        at = self.legs.get(p, self.homes.get(p.node_id))
+        return at if at is None else self.later.get(at, at)
 
     def put(self, rng: Range, parent: int | None = None) -> int:
         """A new range and its place."""
@@ -189,6 +195,8 @@ class _Reader:
                 if p in self.legs or self.homes.get(p.node_id) != self.of[of]:
                     raise PathSumUnsupported("a port of a pair box lies outside its box")
                 self.legs[p] = self.put(legs, self.of[of])
+                if name == k:
+                    self.later[self.legs[p]] = self.of[bid]
 
     def end(self, p: PortRef) -> tuple[dict[str, Lin], list[tuple[str, Lin]], list[Lin]]:
         """The index of each box around a port on an outside wire: the first or last copy where
@@ -207,6 +215,19 @@ class _Reader:
                 free.append((name, count))
         return at, free, fixed
 
+    def beside(self, a: PortRef, b: PortRef) -> bool:
+        """The free copies at both ends go together: they are of the same boxes, or the last ones
+        are of a box in the one that links the port and of a box beside that."""
+        found = []
+        for p in (a, b):
+            path = [bid for _, bid in self.path.get(self.homes.get(p.node_id, -1), ())]
+            tied = [bid in (self.first.get(p), self.last.get(p)) for bid in path]
+            ids = [bid for bid, t in zip(path, tied, strict=True) if not t]
+            found.append((ids, tied[-2:] == [True, False], any(tied)))
+        (x, deep, tied_a), (y, below_, tied_b) = found
+        inner = (deep and not tied_b) or (below_ and not tied_a)
+        return x == y or (inner and x[:-1] == y[:-1])
+
     def joined(
         self, a: PortRef, b: PortRef
     ) -> tuple[Range, list[Lin], tuple[Lin, ...], tuple[Lin, ...]]:
@@ -217,6 +238,8 @@ class _Reader:
         y, other, more = self.end(b)
         if [c for _, c in free] != [c for _, c in other]:
             raise PathSumUnsupported("a wire joins boxes of different counts")
+        if not self.beside(a, b):
+            raise PathSumUnsupported("a wire joins two boxes")
         same = {m: var(n) for (n, _), (m, _) in zip(free, other, strict=True)}
         if any(m in x and n != m for (n, _), (m, _) in zip(free, other, strict=True)):
             raise PathSumUnsupported("a wire joins two copies of one box")
@@ -286,7 +309,7 @@ class _Reader:
                 self.grow(x, self.homes[y.node_id])
         own_a, own_b = self.ports_of(a), self.ports_of(b)
         text = f"link {self.shown(a)} -> {self.shown(b)}"
-        if own_a.vars == own_b.vars:
+        if own_a.vars == own_b.vars and self.box_of(a) == self.box_of(b):
             return Wires(
                 "link", own_a, ((self.ref(a), own_a.vars), (self.ref(b), own_b.vars)), text
             )

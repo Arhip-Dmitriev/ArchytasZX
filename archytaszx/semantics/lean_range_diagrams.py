@@ -30,7 +30,12 @@ from itertools import product
 
 from archytaszx.algebra.phase import PhaseError
 from archytaszx.algebra.scalar import ScalarError
-from archytaszx.diagram.bangbox import free_mult_symbols, instantiate_symbol, substitute_count
+from archytaszx.diagram.bangbox import (
+    BangBoxDomainError,
+    free_mult_symbols,
+    instantiate_symbol,
+    substitute_count,
+)
 from archytaszx.diagram.compare import isomorphic
 from archytaszx.diagram.general import _node_at
 from archytaszx.diagram.generators import (
@@ -991,6 +996,8 @@ def checked(side: Side, d: Diagram, ranges: Diagram) -> None:
             now.set_scalar(ranges.substitute(values).scalar)
         except (ScalarError, PhaseError) as exc:
             raise NetUnsupported(f"a scalar or a phase has no value at {names} = {at}") from exc
+        except BangBoxDomainError as exc:
+            raise NetUnsupported(f"no expansion at {names} = {at}: {exc}") from exc
         if whole.scalar != now.scalar or not isomorphic(whole, now, symmetric_legs=True):
             raise NetUnsupported(f"the copies at {names} = {at} are not the engine's expansion")
 

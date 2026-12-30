@@ -644,3 +644,32 @@ def test_lean_proves_a_crossed_chain_and_refuses_a_straight_one(tmp_path: object
     assert left is not None and wrong is not None and left[0] != wrong[0]
     ok, _ = L.check(source.replace(left[0], wrong[0]), f"{tmp_path}/crossed_bad.lean")
     assert not ok
+
+
+TWO = "dim d\ncount n\na = Z(0 -> 1, d)\nb = X(1 -> 0, d)\nwire a.out0 -- b.in0\n"
+WITHIN = """dim d
+count n, m
+a = Z(0 -> 1, d)
+b = X(1 -> 0, d)
+c = Z(0 -> 1, d)
+e = X(1 -> 0, d)
+wire a.out0 -- b.in0, c.out0 -- e.in0
+repeat m as R: a, b, c, e
+"""
+
+
+@pytest.mark.parametrize(
+    ("apart", "together"),
+    [
+        ("repeat 60*n as A index j: a\nrepeat 60*n as B index j: b\n", "repeat 60*n as A: a, b\n"),
+        ("repeat n as C in R: a\nrepeat n as D in R: b\n", "repeat n as C in R: a, b\n"),
+    ],
+)
+def test_a_wire_between_two_boxes_is_not_read_copy_by_copy(apart: str, together: str) -> None:
+    """Every copy of the one box is wired to every copy of the other."""
+    head = WITHIN if " in R" in apart else TWO
+    left, right = parse_dsl(head + apart), parse_dsl(head + together)
+    with pytest.raises(PathSumUnsupported, match="two boxes"):
+        ranges_of(left, right)
+    ranges_of(right, right)
+    assert decide_equal(left, right).verdict is not EqualityVerdict.EQUAL

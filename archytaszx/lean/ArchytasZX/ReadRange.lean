@@ -264,7 +264,8 @@ structure Fam where
 
 /-- A box as written: its name, indices, nodes or ports, and the box around it; `num` is its number of
 copies where the text has one, `ruled` says that it has ranges, `pair` that it holds pairs or their
-legs, and `twin` is the pair box whose second partners the ports face. -/
+legs, `twin` is the pair box whose second partners the ports face, and `base` the one whose first
+partners they are. -/
 structure BoxT where
   id : ℕ
   rg : Rg
@@ -275,6 +276,7 @@ structure BoxT where
   ruled : Bool := false
   pair : Bool := false
   twin : Option ℕ := none
+  base : Option ℕ := none
   deriving DecidableEq, Repr
 
 /-- The statements of a text; `links`, `outs` and `ins` hold unread items. -/
@@ -463,7 +465,8 @@ def side2 (bs : List BoxT) (right : Bool) : List Tok → Option Txt
           let cd := (b.rg.cd.both (b.rg.cd.put [(j, .var m)])).both
             (if right then .lt (.var m) (.var j) else .lt (.var j) (.var m))
           some { boxes := [{ id := 256 * (bs.length + 1), rg := ⟨[j, m], cd⟩, ports := ps,
-                             up := some b.id, pair := true, twin := if right then some q.id else none }] }
+                             up := some b.id, pair := true, twin := if right then some q.id else none,
+                             base := if right then none else some q.id }] }
         else none
       | _, _, _ => none
   | _ => none
@@ -606,6 +609,10 @@ def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
     (List.range n.a).map (⟨n.id, false, ·⟩) ++ (List.range n.b).map (⟨n.id, true, ·⟩)
   let legs : List (Port × Rg) := ports.map fun p => (p, grow bs own s.wires p)
   let twin (p : Port) : Option ℕ := (bs.find? fun b => b.ports.contains p).bind (·.twin)
+  let together (p q : Port) : Bool := match own p, own q with
+    | some a, some b => under bs (some a) (bs.length + 1) b || under bs (some b) (bs.length + 1) a ||
+        Nat.beq (a.base.getD a.id) (b.base.getD b.id) || (a.ruled && b.ruled)
+    | _, _ => true
   let facing (p q : Port) : Bool := (twin q).isSome && decide ((home p.node).map (·.id) = twin q)
   let plain := s.links.isEmpty && bs.all (!·.ruled) &&
     (s.ins ++ s.outs).all fun i => i.2.isNone && !i.1.any (· = .p 91)
@@ -622,7 +629,8 @@ def fin (ks ds : List ℕ) (s : Txt) : Option GSrc :=
         | _ => false) = true then
     let whole (p : Port) : Option Fam := (legs.lookup p).map fun g => ⟨g.xs, g.cd, [(p, g.xs.map .var)]⟩
     (all (fun w : Port × Port => (legs.lookup w.1).bind fun g => (legs.lookup w.2).bind fun h =>
-      if g = h then some (⟨g.xs, g.cd, [(w.1, g.xs.map .var), (w.2, g.xs.map .var)]⟩ : Fam)
+      if g = h ∧ together w.1 w.2 = true then
+        some (⟨g.xs, g.cd, [(w.1, g.xs.map .var), (w.2, g.xs.map .var)]⟩ : Fam)
       else if facing w.1 w.2 then
         some ⟨g.xs, g.cd, [(w.1, g.xs.map .var), (w.2, g.xs.reverse.map .var)]⟩
       else if facing w.2 w.1 then

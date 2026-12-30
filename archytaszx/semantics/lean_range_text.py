@@ -305,6 +305,7 @@ class _Box:
     pair: bool = False
     """Whether it holds pairs of copies or their legs."""
     twin: str | None = None
+    base: str | None = None
     """The pair box whose second partners the ports face."""
 
 
@@ -510,7 +511,10 @@ class _Text:
         cond = self.partners(of, m, ("lt", b, a) if right else ("lt", a, b))
         name = f"#{256 * (len(self.boxes) + 1)}"
         twin = pair.name if right else None
-        self.boxes.append(_Box(name, Rg((j, m), cond), of.name, ports=ports, pair=True, twin=twin))
+        base = None if right else pair.name
+        self.boxes.append(
+            _Box(name, Rg((j, m), cond), of.name, ports=ports, pair=True, twin=twin, base=base)
+        )
 
     def copy_scalar(self, toks: Toks) -> None:
         if toks[:1] != ["scalar"] or toks[2:3] != [":"] or toks[1] in self.copied:
@@ -669,7 +673,7 @@ class _Text:
             if p not in legs or q not in legs:
                 raise RangeUnread("a wire between legs of other ranges")
             near, far = every(p), every(q)
-            if legs[p] != legs[q]:
+            if legs[p] != legs[q] or not self.together(p, q, homes):
                 if self.facing(p, q, homes):
                     far = replace(near, ends=((q, near.ends[0][1][::-1]),))
                 elif self.facing(q, p, homes):
@@ -708,6 +712,14 @@ class _Text:
             self.scalars,
             copies,
         )
+
+    def together(self, p: Port, q: Port, homes: Mapping[str, _Box]) -> bool:
+        """The copies of ``p`` and ``q`` are those of one box, one leg grows into the box of the
+        other, or both are over written ranges."""
+        a, b = (next((x for x in self.boxes if z in x.ports), homes.get(z[0])) for z in (p, q))
+        if a is None or b is None or self.under(a, b) or self.under(b, a):
+            return True
+        return (a.base or a.name) == (b.base or b.name) or (a.ruled and b.ruled)
 
     def facing(self, p: Port, q: Port, homes: Mapping[str, _Box]) -> bool:
         """The leg ``q`` faces the second partners of the pair box of ``p``."""

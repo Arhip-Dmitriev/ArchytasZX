@@ -276,3 +276,29 @@ def test_the_texts_of_plain_boxes_are_in_the_statement() -> None:
     assert "equal" in said
     said = commands.format_outcome(commands.run(session, "certificate lean"))
     assert STATED in said and "copied_cons" in said
+
+
+NAMED = """dim d
+count n
+scalar 2
+a = Z(0 -> 1, d)
+b = X(1 -> 0, d)
+wire a.out0 -- b.in0
+repeat n as A index j: a
+"""
+
+
+def test_a_wire_between_two_boxes_with_one_index_name_is_refused(tmp_path: Any) -> None:
+    """Every copy of the one box is wired to every copy of the other."""
+    apart = NAMED + "repeat n as B index j: b\n"
+    with pytest.raises(RangeUnread, match="other ranges"):
+        read_ranges(apart, ["d", "n"])
+    assert len(read_ranges(NAMED.replace("j: a", "j: a, b"), ["d", "n"]).links) == 1
+    session = commands.Session()
+    session.names["r"] = parse_dsl(apart.replace("a.out0 -- b.in0", "b.in0 -- a.out0"))
+    session.names["l"] = parse_dsl(apart)
+    commands.run(session, "load @l")
+    commands.run(session, "decide against @r")
+    commands.run(session, f"certificate lean {tmp_path / 'x.lean'}")
+    file = tmp_path / "x.lean"
+    assert not file.exists() or "main_text" not in file.read_text(encoding="utf-8")
