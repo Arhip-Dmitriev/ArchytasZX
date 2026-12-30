@@ -204,7 +204,7 @@ def _ring(name: str, factor: str) -> str:
 def test_lean_proves_a_ring_by_cases_on_its_count(name: str, factor: str, tmp_path: Path) -> None:
     source = _ring(name, factor)
     main = source.split("theorem main ", 1)[1]
-    assert FACTORS.get(factor, "n ≠ 0") in main.split("(h_def0 : ")[1] and "\n  | 0, _ =>" in main
+    assert FACTORS.get(factor, "n ≠ 0") in main.split("(h_def0 : ")[1] and "\n  | zero =>" in main
     ok, output = check(source, str(tmp_path / "ring.lean"))
     assert ok and "sorry" not in output, output
 
@@ -518,6 +518,21 @@ def test_lean_proves_a_pair_at_a_named_dimension_with_the_condition(
     assert run(session, f"certificate lean notexts {path}").ok
     source = path.read_text()
     assert "theorem main_" in source and "\naxiom " not in source
+    ok, output = check(source, str(tmp_path / "again.lean"))
+    assert ok and "sorry" not in output, output
+
+
+@pytest.mark.slow
+@needs_lean
+def test_lean_reads_the_texts_of_a_pair_under_its_condition(tmp_path: Path) -> None:
+    left, right = UNITS["coined_quantum_walk"]
+    session, path = Session(), tmp_path / "walk.lean"
+    for text in (f"@rhs =\n{right}", f"load\n{_with_factor(left, 'n/n')}", "decide against @rhs"):
+        assert run(session, text).ok
+    assert run(session, f"certificate lean {path}").ok
+    source = path.read_text()
+    [given] = re.findall(r"^theorem main_text(.*) : SameWords", source, re.MULTILINE)
+    assert "1 ≤ " in given or "0 < " in given
     ok, output = check(source, str(tmp_path / "again.lean"))
     assert ok and "sorry" not in output, output
 
