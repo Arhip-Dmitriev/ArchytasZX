@@ -419,6 +419,7 @@ SUPPORTED = {
     "cache": {"diagram_key"},
     "certify_decision": {"path_sum_proof"},
     "certificate": {"compare_structure"},
+    "columns": {"generalise"},
     "compare": {"canonical_form", "canonical_key", "compare_structure"},
     "cuccaro_cell": {"cell_difference"},
     "constructed": {"shift_sizes"},
