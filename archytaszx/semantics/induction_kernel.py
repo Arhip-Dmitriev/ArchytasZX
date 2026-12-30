@@ -68,6 +68,7 @@ from archytaszx.semantics.induction import (
     replace_cut_region,
     replace_region,
     rest_cut,
+    scalar_ratio,
     substitute_parameter,
     unfed,
 )
@@ -687,8 +688,8 @@ def _local_lemma(
     cuts = [find_cut_region(d, region, hypothesis) for d, region in pairs]
     if cuts[0] is None or cuts[1] is None:
         raise NoInductionTheorem("a region is not the hypothesis through cut wires")
-    part, _ = _copy_side(replaced, cuts[0], replaced.scalar * hypothesis.scalar**-1)
-    other_part, _ = _copy_side(target, cuts[1], target.scalar * hypothesis.scalar**-1)
+    part, _ = _copy_side(replaced, cuts[0], scalar_ratio(replaced.scalar, hypothesis.scalar))
+    other_part, _ = _copy_side(target, cuts[1], scalar_ratio(target.scalar, hypothesis.scalar))
     return _lemma_congr(replaced, rest_cut(replaced, cuts[0]), part, other_part, target)
 
 

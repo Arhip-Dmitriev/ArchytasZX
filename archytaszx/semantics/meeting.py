@@ -53,6 +53,7 @@ from archytaszx.semantics.induction import (
     find_cut_region,
     replace_cut_region,
     rest_cut,
+    scalar_ratio,
 )
 from archytaszx.semantics.prove import (
     _INDUCTION_ERRORS,
@@ -492,9 +493,8 @@ def _by_rest(
     cuts = [find_cut_region(d, r, hypothesis) for d, r in ((a, region_a), (b, region_b))]
     if cuts[0] is None or cuts[1] is None:
         raise MeetingError("a region is not the hypothesis through cut wires")
-    whole = hypothesis.scalar**-1
-    part_a, _ = _copy_side(a, cuts[0], a.scalar * whole)
-    part_b, _ = _copy_side(b, cuts[1], b.scalar * whole)
+    part_a, _ = _copy_side(a, cuts[0], scalar_ratio(a.scalar, hypothesis.scalar))
+    part_b, _ = _copy_side(b, cuts[1], scalar_ratio(b.scalar, hypothesis.scalar))
     if _interface(part_a) != _interface(part_b):
         raise MeetingError("the parts off the hypothesis have different interfaces")
     plugged = kernel.congr(decided(part_a, part_b, contract), a, rest_cut(a, cuts[0]))

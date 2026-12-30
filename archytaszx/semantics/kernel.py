@@ -140,7 +140,7 @@ from archytaszx.semantics.certificate import (
     _replay_one,
     compare_structure,
 )
-from archytaszx.semantics.defined import Defined, defined_conditions, holds_where
+from archytaszx.semantics.defined import Defined, can_vanish, defined_conditions, holds_where
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.induction import (
     CutRegion,
@@ -1796,13 +1796,13 @@ def phase_tables(d: Diagram) -> Theorem:
 def _plugged(d: Diagram, region: frozenset[NodeId], hypothesis: Diagram) -> tuple[Diagram, object]:
     """The part of ``d`` off ``region`` with its cut ends open, ``region`` read as
     ``hypothesis`` through cut wires; and where the region sits in ``d``'s boundary lists."""
-    from archytaszx.semantics.induction import _copy_side, find_cut_region
+    from archytaszx.semantics.induction import _copy_side, find_cut_region, scalar_ratio
 
     cut = find_cut_region(d, region, hypothesis)
     if cut is None:
         raise KernelError("the region is not the hypothesis diagram through cut wires")
     try:
-        copy, held = _copy_side(d, cut, d.scalar * hypothesis.scalar**-1)
+        copy, held = _copy_side(d, cut, scalar_ratio(d.scalar, hypothesis.scalar))
     except _INDUCTION_ERRORS as exc:
         raise KernelError(f"the part off the region: {exc}") from exc
     place = {r: (0, i) for i, r in enumerate(cut.inputs)}
@@ -1866,8 +1866,8 @@ def congr(t: Theorem, context: Diagram, cut: CutRegion) -> Theorem:
         wanted += [r for r in cuts if r.direction is direction]
         if len(refs) != len(wanted) or set(refs) != set(wanted):
             raise KernelError("congr: the region's boundary is not its slots and cut ends")
-    if t.lhs.scalar.is_zero:
-        raise KernelError("congr: the theorem's left side has scalar zero")
+    if can_vanish(t.lhs.scalar):
+        raise KernelError("congr: the theorem's left side has a scalar that can be 0")
     try:
         if not isomorphic(_bare(_cut_extract(context, cut)), _bare(t.lhs)):
             raise KernelError("congr: the region is not the theorem's left side")

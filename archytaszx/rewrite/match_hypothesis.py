@@ -37,6 +37,7 @@ from archytaszx.rewrite.rule import (
     DimensionConstraint,
     Match,
     Pattern,
+    RewriteDomainError,
     SideCondition,
     SideConditionOutcome,
 )
@@ -454,6 +455,10 @@ class HypothesisPattern(Pattern):
 def apply_hypothesis(match: HypothesisMatch, hypothesis: Diagram, replacement: Diagram) -> Diagram:
     """``match.host`` with the image of ``hypothesis`` replaced by ``replacement``, its scalar
     times ``replacement.scalar / hypothesis.scalar``."""
+    from archytaszx.semantics.defined import can_vanish
+
+    if can_vanish(hypothesis.scalar):
+        raise RewriteDomainError(f"a division by the scalar {hypothesis.scalar}, which can be 0")
     host = match.host
     working = host.copy()
     partner = _partners(host)

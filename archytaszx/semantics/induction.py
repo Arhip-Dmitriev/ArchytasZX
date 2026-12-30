@@ -92,6 +92,7 @@ from archytaszx.semantics.contract_symbolic import (
     SymbolicContractionUnsupportedError,
     contract_symbolic_pair,
 )
+from archytaszx.semantics.defined import can_vanish
 from archytaszx.semantics.denote import DenoteError
 from archytaszx.semantics.residue_check import residue_check
 
@@ -816,6 +817,13 @@ def find_hypothesis_region(
     return None
 
 
+def scalar_ratio(scalar: Scalar, divisor: Scalar) -> Scalar:
+    """``scalar / divisor``; InductionDomainError when ``divisor`` can be 0."""
+    if can_vanish(divisor):
+        raise InductionDomainError(f"a division by the scalar {divisor}, which can be 0")
+    return scalar * divisor**-1
+
+
 def replace_region(
     diagram: Diagram, region: frozenset[NodeId], hypothesis: Diagram, replacement: Diagram
 ) -> Diagram:
@@ -851,7 +859,7 @@ def replace_region(
 
     working.set_boundary_inputs(refill(inputs, replacement.boundary_inputs))
     working.set_boundary_outputs(refill(outputs, replacement.boundary_outputs))
-    working.multiply_scalar(replacement.scalar * hypothesis.scalar**-1)
+    working.multiply_scalar(scalar_ratio(replacement.scalar, hypothesis.scalar))
     return working
 
 
@@ -922,7 +930,7 @@ def hypothesis_rule(obligation: InductionObligation) -> Rule | None:
         obligation.step_symbol in box.multiplicity.free_symbols for box in left.bang_boxes.values()
     ):
         return None
-    if _interface(left) != _interface(right) or left.scalar.is_zero:
+    if _interface(left) != _interface(right) or can_vanish(left.scalar):
         return None
     ratio = right.scalar * left.scalar**-1
     if ratio.free_symbols:
@@ -936,7 +944,7 @@ def hypothesis_rule(obligation: InductionObligation) -> Rule | None:
         builder=_hypothesis_builder,
         side_conditions=HYPOTHESIS_SIDE_CONDITIONS,
         quantifiers=Quantifiers(),
-        scalar_introduced=right.scalar * left.scalar**-1,
+        scalar_introduced=ratio,
         automatic=False,
     )
 
@@ -1505,7 +1513,7 @@ def replace_cut_region(
         _realign(working, members, root, cut, slot_of, grafted, shape)
     working.set_boundary_inputs(inputs)
     working.set_boundary_outputs(outputs)
-    working.multiply_scalar(replacement.scalar * hypothesis.scalar**-1)
+    working.multiply_scalar(scalar_ratio(replacement.scalar, hypothesis.scalar))
     return working
 
 
@@ -3178,7 +3186,7 @@ def fed_replacement(
         working.set_bang_box_extension(
             image, feed=feed, feed_port=_moved_ref(fed.feed_port, id_map)
         )
-    working.multiply_scalar(exposed.scalar * residual.scalar**-1)
+    working.multiply_scalar(scalar_ratio(exposed.scalar, residual.scalar))
     validate_or_raise(working)
     return working
 
@@ -3459,10 +3467,10 @@ def _compare_chain_copies(obligation: InductionObligation, max_steps: int) -> tu
     if boundary_layout(obligation.left_at_k) != boundary_layout(obligation.right_at_k):
         return False, "the two hypothesis diagrams lay out their boundaries differently"
     left_copy, left_held = _copy_side(
-        left[0], left[1], left[0].scalar * obligation.left_at_k.scalar**-1
+        left[0], left[1], scalar_ratio(left[0].scalar, obligation.left_at_k.scalar)
     )
     right_copy, right_held = _copy_side(
-        right[0], right[1], right[0].scalar * obligation.right_at_k.scalar**-1
+        right[0], right[1], scalar_ratio(right[0].scalar, obligation.right_at_k.scalar)
     )
     if left_held != right_held:
         return False, "the residuals sit in different boundary places on the two sides"
@@ -3863,6 +3871,14 @@ def settles_step(
     return "no discharge tier settled the step case"
 
 
+def _undivided(obligation: InductionObligation) -> str:
+    """The hypothesis scalar no step divides by, as a clause of a reason."""
+    for d in (obligation.left_at_k, obligation.right_at_k):
+        if can_vanish(d.scalar):
+            return f": the hypothesis has the scalar {d.scalar}, which can be 0"
+    return ""
+
+
 def prove_by_induction(
     left: Diagram,
     right: Diagram,
@@ -4045,7 +4061,7 @@ def prove_by_induction(
         verdict=Verdict.INCONCLUSIVE,
         index=obligation.index,
         base_value=obligation.base_value,
-        reason="no discharge tier settled the step case",
+        reason="no discharge tier settled the step case" + _undivided(obligation),
         obligation=obligation,
         witness=obligation.witness,
         base=base_comparison,

@@ -171,7 +171,7 @@ def close_rows(replaced: Diagram, target: Diagram, index: str) -> Theorem:
     chain cores (:func:`_core`), scalars one and ``target``'s over ``replaced``'s, placed in
     ``replaced`` by :func:`~archytaszx.semantics.kernel.congr`."""
     from archytaszx.semantics import kernel
-    from archytaszx.semantics.induction import _open_region, find_cut_region
+    from archytaszx.semantics.induction import _open_region, find_cut_region, scalar_ratio
 
     try:
         return kernel.iso(replaced, target)
@@ -181,7 +181,7 @@ def close_rows(replaced: Diagram, target: Diagram, index: str) -> Theorem:
     rest_b = frozenset(target.nodes) - _core(target, index)
     a, b = _open_region(replaced, rest_a), _open_region(target, rest_b)
     a.set_scalar(Scalar.one())
-    b.set_scalar(target.scalar * replaced.scalar**-1)
+    b.set_scalar(scalar_ratio(target.scalar, replaced.scalar))
     rests = _rests(a, b)
     placed = find_cut_region(replaced, rest_a, rests.lhs)
     if placed is None:

@@ -27,10 +27,12 @@ from archytaszx.algebra.phase import INDEX, INDEX2, PairPhase
 from archytaszx.diagram.graph import Diagram
 
 if TYPE_CHECKING:
+    from archytaszx.algebra.scalar import Scalar
     from archytaszx.semantics.restrict import Clause, Restriction
 
 __all__ = [
     "Defined",
+    "can_vanish",
     "cancelled",
     "counts_where",
     "defined_conditions",
@@ -182,6 +184,14 @@ def _factors(base: sp.Expr) -> list[sp.Expr]:
                 continue
         out.append(-f if f.could_extract_minus_sign() else f)
     return out
+
+
+def can_vanish(scalar: Scalar) -> bool:
+    """Whether ``scalar`` can be 0 where its symbols' assumptions hold."""
+    value = scalar.to_sympy()
+    if value.is_zero is None and not value.free_symbols:
+        return value.equals(0) is not False
+    return bool(_factors(value))
 
 
 _ZERO_SEARCH = 32
