@@ -198,8 +198,8 @@ def chained(
             d = held[caps[j]][2]
             opened.append((j, "Z", d, 0, [d], [d]))
         else:
-            own = held[roles[j][0]]
-            opened.append((j, own[1], own[2], own[3], own[4], own[5]))
+            kept_node = held[roles[j][0]]
+            opened.append((j, *kept_node[1:]))
     outs = [port(p) for p in read.boundary_outputs]
     ins = [port(p) for p in read.boundary_inputs]
     ends = [(g, True, 0) for g in sorted(gs)]
