@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from archytaszx import trace as _trace
@@ -40,6 +40,7 @@ _SYMMETRIC_GENERATORS = frozenset((Z_SPIDER.name, X_SPIDER.name))
 
 _FLEXSYMMETRIC_GENERATORS = frozenset((Z_SPIDER.name,))
 """The generators whose legs are interchangeable across both directions."""
+_TWO = Dim(2)
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +302,16 @@ def _feed_descriptor(
     return (("feed", label[ref.node_id], ref.direction.value, ref.index, scope),)
 
 
+def _pair_descriptor(
+    diagram: Diagram, box: BangBox, label: dict[NodeId, str]
+) -> tuple[tuple[object, ...], ...]:
+    """The scope of the box a pair box pairs in terms of ``label``."""
+    if box.pair_of is None or box.pair_of not in diagram.bang_boxes:
+        return ()
+    target = diagram.bang_boxes[box.pair_of]
+    return (("pairs", tuple(sorted(label[n] for n in target.node_scope if n in label))),)
+
+
 def _align_descriptor(
     diagram: Diagram, box: BangBox, label: dict[NodeId, str]
 ) -> tuple[tuple[object, ...], ...]:
@@ -329,20 +340,40 @@ def _symmetric(diagram: Diagram, symmetric_legs: bool) -> bool:
     return symmetric_legs and not any(box.port_scope for box in diagram.bang_boxes.values())
 
 
-def _leg(diagram: Diagram, ref: PortRef, symmetric: bool) -> int:
-    """``ref``'s index, or -1 for a leg of a symmetric generator when ``symmetric``."""
-    node = diagram.nodes.get(ref.node_id)
-    if symmetric and node is not None and node.generator_type.name in _SYMMETRIC_GENERATORS:
-        return -1
-    return ref.index
+def named_ports(diagram: Diagram) -> frozenset[PortRef]:
+    """The ports the boxes of ``diagram`` name: their port scopes, links, pair, tree and feed
+    ports."""
+    out: set[PortRef] = set()
+    for box in diagram.bang_boxes.values():
+        out |= box.port_scope | box.left_ports | box.right_ports
+        out.update(box.tree)
+        out.update(r for link in box.links for r in link)
+        out.update(r for r in (box.tree_parent, box.feed_port) if r is not None)
+    return frozenset(out)
 
 
-def _dir(diagram: Diagram, ref: PortRef, symmetric: bool) -> str:
-    """``ref``'s direction, or ``*`` for a leg of a flexsymmetric generator when ``symmetric``."""
-    node = diagram.nodes.get(ref.node_id)
-    if symmetric and node is not None and node.generator_type.name in _FLEXSYMMETRIC_GENERATORS:
-        return "*"
-    return ref.direction.value
+def _ends(diagram: Diagram, symmetric: bool) -> Callable[[PortRef], tuple[str, int]]:
+    """A port's direction and index; when ``symmetric``, a leg no box names has index -1 at a
+    symmetric generator and direction ``*`` at a flexsymmetric one, and beside named legs also
+    at an X spider of dimension 2."""
+    if not symmetric:
+        return lambda ref: (ref.direction.value, ref.index)
+    named = named_ports(diagram)
+    nodes = diagram.nodes
+    loose = {n for n, x in nodes.items() if x.generator_type.name in _SYMMETRIC_GENERATORS}
+    flex = {n for n in loose if nodes[n].generator_type.name in _FLEXSYMMETRIC_GENERATORS}
+    if named:
+        flex |= {
+            n for n in loose if all(p.dim == _TWO for p in (*nodes[n].inputs, *nodes[n].outputs))
+        }
+
+    def end(ref: PortRef) -> tuple[str, int]:
+        if ref in named:
+            return ref.direction.value, ref.index
+        way = "*" if ref.node_id in flex else ref.direction.value
+        return way, -1 if ref.node_id in loose else ref.index
+
+    return end
 
 
 _ZERO_PHASE_KEYS: dict[Dim, str] = {}
@@ -402,12 +433,12 @@ def _node_colour(node: Node, symmetric: bool) -> tuple[str, str]:
 def _initial_colours(diagram: Diagram, symmetric: bool = False) -> dict[NodeId, str]:
     """A colour per node from its own id-independent data: generator, port dims, phase,
     boundary positions and bang-box membership."""
+    end = _ends(diagram, symmetric)
     boundary: dict[NodeId, list[tuple[str, int, int]]] = {nid: [] for nid in diagram.nodes}
     for side, refs in (("in", diagram.boundary_inputs), ("out", diagram.boundary_outputs)):
         for position, ref in enumerate(refs):
             if ref.node_id in boundary:
-                index = _leg(diagram, ref, symmetric)
-                direction = _dir(diagram, ref, symmetric)
+                direction, index = end(ref)
                 boundary[ref.node_id].append((f"{side}:{direction}:{index}", position, 0))
 
     membership: dict[NodeId, list[tuple[str, ...]]] = {nid: [] for nid in diagram.nodes}
@@ -457,21 +488,11 @@ def _incidence(
     other index)``."""
     nodes = diagram.nodes
     incidence: dict[NodeId, list[tuple[str, int, NodeId, str, int]]] = {nid: [] for nid in nodes}
-    flex: set[NodeId] = set()
-    sym: set[NodeId] = set()
-    if symmetric:
-        for nid, node in nodes.items():
-            name = node.generator_type.name
-            if name in _FLEXSYMMETRIC_GENERATORS:
-                flex.add(nid)
-            if name in _SYMMETRIC_GENERATORS:
-                sym.add(nid)
+    end = _ends(diagram, symmetric)
     for wire in diagram.sorted_wires():
         a, b = wire.a, wire.b
-        a_dir = "*" if a.node_id in flex else a.direction.value
-        a_leg = -1 if a.node_id in sym else a.index
-        b_dir = "*" if b.node_id in flex else b.direction.value
-        b_leg = -1 if b.node_id in sym else b.index
+        a_dir, a_leg = end(a)
+        b_dir, b_leg = end(b)
         if a.node_id in incidence:
             incidence[a.node_id].append((a_dir, a_leg, b.node_id, b_dir, b_leg))
         if b.node_id in incidence:
@@ -554,6 +575,7 @@ def _box_descriptors(diagram: Diagram, label: dict[NodeId, str]) -> tuple[tuple[
                 )
                 if r.node_id in label
             )
+            + _pair_descriptor(diagram, box, label)
             + _feed_descriptor(diagram, box, label)
             + _align_descriptor(diagram, box, label)
             + tuple(("group", tuple(sorted(label[n] for n in g if n in label))) for g in box.groups)
@@ -580,17 +602,10 @@ def _profile(
     diagram: Diagram, label: dict[NodeId, str], symmetric: bool = False
 ) -> tuple[object, ...]:
     """The whole diagram rewritten in terms of ``label`` instead of node ids."""
-    names = {nid: node.generator_type.name for nid, node in diagram.nodes.items()}
-    flex = symmetric and any(n in _FLEXSYMMETRIC_GENERATORS for n in names.values())
-    sym = symmetric and any(n in _SYMMETRIC_GENERATORS for n in names.values())
+    place = _ends(diagram, symmetric)
 
     def end(ref: PortRef) -> tuple[str, str, int]:
-        name = names.get(ref.node_id)
-        return (
-            label[ref.node_id],
-            "*" if flex and name in _FLEXSYMMETRIC_GENERATORS else ref.direction.value,
-            -1 if sym and name in _SYMMETRIC_GENERATORS else ref.index,
-        )
+        return (label[ref.node_id], *place(ref))
 
     wires = sorted(
         tuple(sorted((end(wire.a), end(wire.b))))
