@@ -145,6 +145,38 @@ def test_a_scalar_without_a_zero_divides(text: str) -> None:
     assert scalar_ratio(scalar, scalar) == Scalar.one()
 
 
+ROOT = "(exp(2*pi*I/3)+1)*(1-1/(n+1))"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "0^n",
+        "3*0^n",
+        "2^n-0^n",
+        ROOT,
+        "(exp(2*pi*I/3)+1)*(d-2)/d",
+        "(1+exp(pi*I/4))*(1-1/(n+1))",
+        "(exp(2*pi*I/5)+2)*(1-1/(n+1))",
+    ],
+)
+def test_a_zero_under_a_constant_factor_is_seen(text: str) -> None:
+    assert can_vanish(_scalar(text))
+
+
+def test_a_zero_under_a_root_of_unity_divides_no_region() -> None:
+    a, b = _pair(BOX, "n", "2*n")
+    scalar = _scalar(ROOT)
+    a.set_scalar(scalar)
+    b.set_scalar(scalar * _scalar("2"))
+    with pytest.raises(InductionDomainError, match="can be 0"):
+        replace_region(a, frozenset(a.nodes), a, b)
+    cut = find_cut_region(a, frozenset(a.nodes), a)
+    assert cut is not None
+    with pytest.raises(kernel.KernelError, match="can be 0"):
+        kernel.congr(kernel.refl(a), a, cut)
+
+
 def test_a_rule_scalar_with_a_zero_has_no_converse() -> None:
     with pytest.raises(RewriteDomainError, match="can be 0"):
         _inverse(_scalar("n"))

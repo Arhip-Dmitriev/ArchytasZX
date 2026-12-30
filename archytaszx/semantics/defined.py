@@ -142,10 +142,15 @@ def _integer_zeros(base: sp.Expr, x: sp.Symbol) -> list[int] | None:
     """The integer zeros of ``base`` from 0 on, None when its form is another."""
     if base.is_polynomial(x):
         poly = sp.Poly(base, x)
-        if poly.is_zero or not poly.domain.is_Exact:
+        if poly.is_zero or not _rational(poly):
             return None
         return [int(r) for r in poly.ground_roots() if r.is_Integer and r >= 0]
     return _exponential_zeros(base, x)
+
+
+def _rational(poly: sp.Poly) -> bool:
+    """Whether the coefficients of ``poly`` are rational numbers."""
+    return bool(poly.domain.is_ZZ or poly.domain.is_QQ)
 
 
 def _index(x: sp.Symbol) -> str:
@@ -176,7 +181,7 @@ def _factors(base: sp.Expr) -> list[sp.Expr]:
             (x,) = found
             if x.is_integer and f.is_polynomial(x):
                 poly = sp.Poly(f, x)
-                if poly.domain.is_Exact and not any(_allowed(x, r) for r in poly.ground_roots()):
+                if _rational(poly) and not any(_allowed(x, r) for r in poly.ground_roots()):
                     continue
             zeros = _exponential_zeros(f, x) if x.is_integer and x.is_nonnegative else None
             if zeros is not None:
@@ -209,6 +214,8 @@ def _exponential_zeros(e: sp.Expr, x: sp.Symbol) -> list[int] | None:
         terms.append((abs(complex(ratio)), abs(complex(first))))
     terms.sort(reverse=True)
     (growth, size), rest = terms[0], terms[1:]
+    if not all(0 < b < math.inf for b, _ in terms):
+        return None
     for low in range(_ZERO_SEARCH):
         if size * growth**low > sum(c * b**low for b, c in rest) * (1 + 1e-9):
             values = [sp.expand_complex(e.subs(x, v)) for v in range(low)]
