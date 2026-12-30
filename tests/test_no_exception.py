@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import sympy as sp
+import sympy as sp  # type: ignore[import-untyped]
 
 from archytaszx.diagram.bangbox import instantiate_symbol
 from archytaszx.diagram.validate import validate
