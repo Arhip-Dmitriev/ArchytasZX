@@ -103,6 +103,7 @@ from archytaszx.diagram.validate import (
     validate_or_raise,
     zero_copy_dimension,
 )
+from archytaszx.memory import memory_errors
 from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationReport, SaturationStop
 from archytaszx.rewrite.engine import DEFAULT_GUARD, TerminationGuard
 from archytaszx.rewrite.normal_form import (
@@ -1655,6 +1656,7 @@ def _base_witness(
     return {}
 
 
+@memory_errors
 def decide_general(
     left: Diagram,
     right: Diagram,
@@ -2109,6 +2111,7 @@ def _where_defined(decision: Decision, left: Diagram, right: Diagram) -> Decisio
     return replace(decision, reason=decision.reason + note) if note else decision
 
 
+@memory_errors
 def decide_equal(
     left: Diagram,
     right: Diagram,

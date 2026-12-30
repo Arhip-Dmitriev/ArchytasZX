@@ -90,6 +90,7 @@ from archytaszx.diagram.generators import GeneratorError
 from archytaszx.diagram.graph import Diagram, GraphError, NodeId
 from archytaszx.diagram.mixed import Origin, double_with_origin, is_pure
 from archytaszx.diagram.validate import ValidateError, require_one_role, validate
+from archytaszx.memory import memory_errors
 from archytaszx.rewrite.cache import RewriteCache
 from archytaszx.rewrite.exhaustive import (
     ExhaustedError,
@@ -1609,6 +1610,7 @@ def _asking(run: Callable[P, ProofOutcome]) -> Callable[P, ProofOutcome]:
     return asking
 
 
+@memory_errors
 @_expanding
 @_asking
 def prove_general(
@@ -1830,6 +1832,7 @@ def prove_general(
     )
 
 
+@memory_errors
 @_expanding
 @_asking
 def prove_exhaustive_general(
@@ -1977,6 +1980,7 @@ def _settled(
     )
 
 
+@memory_errors
 def prove(
     start: Diagram,
     goal: Diagram,
@@ -2011,6 +2015,7 @@ def prove(
     return as_written.proved(start, goal, clauses, general, again)
 
 
+@memory_errors
 def prove_exhaustive(
     start: Diagram,
     goal: Diagram,

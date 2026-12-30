@@ -76,6 +76,7 @@ from archytaszx.diagram.scalable import (
     to_scalable,
 )
 from archytaszx.diagram.validate import ValidateError, require_one_role
+from archytaszx.memory import memory_errors
 from archytaszx.repl import zxdraw
 from archytaszx.repl.blocktext import BlockTextError, source_text
 from archytaszx.repl.parser import (
@@ -3244,7 +3245,7 @@ def execute(session: Session, line: str) -> Outcome:
     name, args = _split(line)
     snap = session._snapshot(_label(line)) if name in _STATE_CHANGING else None
     try:
-        outcome = COMMANDS[name](session, args)
+        outcome = memory_errors(COMMANDS[name])(session, args)
     except CommandError:
         if snap is not None:
             session._restore(snap)

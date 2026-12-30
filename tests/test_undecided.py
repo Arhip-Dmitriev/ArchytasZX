@@ -15,11 +15,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from archytaszx.diagram.bangbox import instantiate_symbol
 from archytaszx.diagram.graph import Diagram
-from archytaszx.repl.commands import Session, format_outcome, run
+from archytaszx.repl.commands import COMMANDS, Session, format_outcome, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.rewrite.egraph import SaturationLimits
 from archytaszx.semantics import family_proof, undecided
@@ -28,8 +30,9 @@ from archytaszx.semantics.decide import (
     DecisionMethod,
     EqualityVerdict,
     decide_equal,
+    decide_general,
 )
-from archytaszx.semantics.prove import ProofStatus, prove
+from archytaszx.semantics.prove import ProofStatus, prove, prove_general
 from archytaszx.semantics.restrict import parse_restriction
 from archytaszx.semantics.undecided import Asked
 from tests.test_bounded_width import EQUAL
@@ -321,3 +324,60 @@ def test_the_counter_sentence_is_said_of_three_linked_wires_at_every_dimension()
     assert undecided.COUNTERS not in why(linked(2))
     assert undecided.COUNTERS not in why(linked(3, "literal 2"))
     assert undecided.COUNTERS not in why(linked(3, kind="Z"))
+
+
+LOST = "error return without exception set"
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        MemoryError(),
+        SystemError(LOST),
+        SystemError("<f> returned NULL without setting an exception"),
+    ],
+)
+@pytest.mark.parametrize("compare", [decide_general, decide_equal, prove, prove_general])
+def test_a_comparison_out_of_memory_raises_a_memory_error(
+    monkeypatch: pytest.MonkeyPatch, compare: Any, exc: Exception
+) -> None:
+    def stop(*_args: object, **_kwargs: object) -> None:
+        raise exc
+
+    with monkeypatch.context() as patch:
+        patch.setattr("archytaszx.semantics.restrict.subst_pair", stop)
+        with pytest.raises(MemoryError):
+            compare(copies("1/8"), copies("1/4"), restrict="n = 3", family_first=False)
+        exc = SystemError("bad call")
+        with pytest.raises(SystemError, match="bad call"):
+            compare(copies("1/8"), copies("1/4"), restrict="n = 3", family_first=False)
+    found = decide_general(copies("1/8"), copies("1/4"), restrict="n = 3", family_first=False)
+    assert found.claims_unequal
+
+
+def test_a_text_read_out_of_memory_is_a_memory_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def stop(*_args: object) -> None:
+        raise SystemError(LOST)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("archytaszx.repl.parser._require_text", stop)
+        outcome = run(Session(), "a = Z(1 -> 1, 2); inputs a.in0; outputs a.out0")
+    assert format_outcome(outcome).splitlines()[0] == "error: MemoryError"
+
+
+@pytest.mark.parametrize("name", ["decide", "prove", "normalize"])
+def test_the_shell_prints_a_lost_memory_error_and_goes_on(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    def stop(*_args: object) -> None:
+        raise SystemError(LOST)
+
+    left, right = ("; ".join(text.splitlines()) for text in EQUAL["chain undone"])
+    session = Session()
+    assert run(session, left).ok
+    with monkeypatch.context() as patch:
+        patch.setattr("archytaszx.repl.commands.COMMANDS", {**COMMANDS, name: stop})
+        outcome = run(session, f"{name} against {right}")
+        assert not outcome.ok
+        assert format_outcome(outcome).splitlines()[0] == "error: MemoryError"
+    assert format_outcome(run(session, f"decide against {right}")).startswith("decide: equal")

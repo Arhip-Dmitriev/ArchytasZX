@@ -1892,9 +1892,10 @@ def _xidx(r: Sequence[tuple[int, int]], t: STm) -> _XIdx | None:
     rt = tuple(r)
     if not _XI or _XI[0].r != rt:
         _XI[:] = [_XIdx(rt)]
-    if _XI[0].update(t):
-        return _XI[0]
-    _XI.clear()
+    held = _XI.pop()
+    if held.update(t):
+        _XI.append(held)
+        return held
     return None
 
 

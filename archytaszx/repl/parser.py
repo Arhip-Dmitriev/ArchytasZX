@@ -76,6 +76,7 @@ from archytaszx.diagram.graph import (
     PortRef,
 )
 from archytaszx.diagram.validate import IssueKind, _symbol_role, _symbol_roles, validate
+from archytaszx.memory import is_memory_error
 from archytaszx.rewrite.engine import RewriteResult, apply
 from archytaszx.rewrite.match_template import TemplateMatch, TemplatePattern
 from archytaszx.rewrite.rule import Match, Rule
@@ -321,9 +322,9 @@ def _wrap(exc: Exception) -> ParseError:
         return exc
     if isinstance(exc, RecursionError):
         return ParseGrammarError("input nests too deeply")
-    limit = isinstance(exc, OverflowError | MemoryError) or (
-        type(exc) is ValueError and "limit" in str(exc)
-    )
+    if is_memory_error(exc):
+        return ParseDomainError("MemoryError")
+    limit = isinstance(exc, OverflowError) or (type(exc) is ValueError and "limit" in str(exc))
     kind = ParseDomainError if limit or "Domain" in type(exc).__name__ else ParseGrammarError
     return kind(f"{type(exc).__name__}: {exc}")
 

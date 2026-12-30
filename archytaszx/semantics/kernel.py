@@ -116,6 +116,7 @@ from archytaszx.diagram.ranges import (
     var,
 )
 from archytaszx.diagram.validate import zero_copy_dimension
+from archytaszx.memory import is_memory_error
 from archytaszx.rewrite.engine import RewriteStep
 from archytaszx.rewrite.normal_form import comparison_view, views_isomorphic
 from archytaszx.rewrite.rule import assumed
@@ -4316,11 +4317,15 @@ def _induction_rung(x: Diagram, y: Diagram) -> Theorem | None:
     induction rung of :func:`~archytaszx.semantics.decide.decide_equal` (base case decided,
     step case by its step ladder, the kernel theorem built from both, the other symbols held at
     the first of :data:`INDUCTED_SAMPLES` default samples the oracle evaluates); None when the
-    rung does not settle EQUAL with a kernel theorem of ``x = y``."""
+    rung does not settle EQUAL with a kernel theorem of ``x = y``. A run out of memory is not
+    kept."""
     kept, proof = _recalled_induction(x, y)
     if kept:
         return proof
-    proof = _induction_rung_run(x, y)
+    try:
+        proof = _induction_rung_run(x, y)
+    except (MemoryError, SystemError):
+        return None
     _remember_induction(proof, x, y)
     return proof
 
@@ -4348,7 +4353,9 @@ def _induction_rung_run(x: Diagram, y: Diagram) -> Theorem | None:
             use_saturation=True,
             saturation_limits=dec.DECIDE_SATURATION_LIMITS,
         )
-    except Exception:  # noqa: BLE001
+    except Exception as exc:
+        if is_memory_error(exc):
+            raise
         return None
     if isinstance(settled, str) or settled[0] is not dec.EqualityVerdict.EQUAL:
         return None
