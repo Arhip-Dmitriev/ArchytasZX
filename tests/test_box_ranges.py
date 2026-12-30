@@ -593,3 +593,54 @@ def test_a_condition_on_a_count_or_dimension_is_a_hypothesis(factor: str, stated
 def test_lean_proves_both_rows_with_a_condition(factor: str, tmp_path: object) -> None:
     ok, output = L.check(export_ranges(*_shared(factor)), f"{tmp_path}/shared.lean")
     assert ok and "sorry" not in output, output
+
+
+def _swapped(extra: bool, links: tuple[str, str] = ("v", "u")) -> str:
+    """Two spiders per copy, each linked to the one that ``links`` names in the next copy, the
+    first with a further unit when ``extra``."""
+    more = "s = X(0 -> 1, d)\nf = F(d)\nwire s.out0 -- f.in0, f.out0 -- u.in1" if extra else ""
+    return f"""dim d
+count n
+a = Z(1 -> 1, d)
+b = X(0 -> 1, d)
+c = X(1 -> 0, d)
+u = Z({2 if extra else 1} -> 2, d)
+v = F(d)
+e = F(d)
+{more}
+wire a.out0 -- u.in0, b.out0 -- v.in0, u.out0 -- c.in0, v.out0 -- e.in0
+repeat n as R: u, v{", s, f" if extra else ""}
+chain R: u.out0 -> {links[0]}.in0, v.out0 -> {links[1]}.in0
+inputs a.in0
+outputs e.out0, u.out1"""
+
+
+@pytest.mark.parametrize("copies", [1, 2, 3])
+def test_a_chain_from_one_port_to_the_other_and_back_is_read_as_ranges(copies: int) -> None:
+    def values(diagram: Diagram) -> np.ndarray:
+        return np.asarray(contract(instantiate(diagram, {"d": 3, "n": copies})).tensor)
+
+    crossed, straight = (parse_dsl(_swapped(False, x)) for x in (("v", "u"), ("u", "v")))
+    assert np.allclose(values(as_ranges(crossed)), values(crossed))
+    assert np.allclose(values(crossed), values(straight)) == (copies == 1)
+
+
+def test_a_crossed_chain_against_a_straight_one_has_no_export() -> None:
+    crossed, straight = parse_dsl(_swapped(True)), parse_dsl(_swapped(False, ("u", "v")))
+    assert decide_equal(crossed, straight).verdict is not EqualityVerdict.EQUAL
+    with pytest.raises(PathSumUnsupported, match="no proof over the ranges"):
+        export_ranges(crossed, straight)
+
+
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+def test_lean_proves_a_crossed_chain_and_refuses_a_straight_one(tmp_path: object) -> None:
+    source = export_ranges(parse_dsl(_swapped(True)), parse_dsl(_swapped(False)))
+    ok, output = L.check(source, f"{tmp_path}/crossed.lean")
+    assert ok and "sorry" not in output, output
+    one, two = (parse_dsl(_swapped(x, ("u", "v"))) for x in (True, False))
+    other = export_ranges(one, two)
+    left = re.search(r"def F1 [\s\S]*?(?=\n\n)", source)
+    wrong = re.search(r"def F1 [\s\S]*?(?=\n\n)", other)
+    assert left is not None and wrong is not None and left[0] != wrong[0]
+    ok, _ = L.check(source.replace(left[0], wrong[0]), f"{tmp_path}/crossed_bad.lean")
+    assert not ok

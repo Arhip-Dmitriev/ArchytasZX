@@ -19,6 +19,7 @@ import itertools
 import os
 import re
 
+import numpy as np
 import pytest
 
 from archytaszx.algebra.pathsum import PathSumUnsupported
@@ -26,6 +27,8 @@ from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_dsl
 from archytaszx.semantics import kernel as K
 from archytaszx.semantics import lean_net as L
+from archytaszx.semantics.check import instantiate
+from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_meet import export_meeting
 
@@ -157,6 +160,36 @@ PLUS, TURN, TURNED = (
     "Z(1 -> 1, literal 2) phase{1: 1/8}",
     "Z(0 -> 1, literal 2) phase{1: 1/8}",
 )
+
+
+def _crossed(gates: str = "", links: tuple[str, str] = ("v", "u")) -> str:
+    """Two spiders per copy, ``gates`` after the second, the first linked to ``links[0]`` of the
+    next copy and the second to ``links[1]``."""
+    names = ["v", *(f"g{i}" for i, g in enumerate(gates.split(";")) if g)]
+    rows = "".join(f"{n} = {g}\n" for n, g in zip(names[1:], gates.split(";"), strict=False))
+    wires = "".join(f"wire {a}.out0 -- {b}.in0\n" for a, b in itertools.pairwise(names))
+    return (
+        f"count n\ns = F(d)\nu = Z(1 -> 2, d) phase{{k: k/(2*d)}}\nv = X(1 -> 2, d)\ne = F(d)\n"
+        f"{rows}repeat n as C: u, {', '.join(names)}\n{wires}"
+        f"wire s.out0 -- u.in0, {names[-1]}.out0 -- e.in0\n"
+        f"chain C: u.out0 -> {links[0]}.in0, {names[-1]}.out0 -> {links[1]}.in0\n"
+        "inputs s.in0, v.in0\noutputs u.out0, e.out0, u.out1, v.out1"
+    )
+
+
+def _uncrossed(copies: int, links: tuple[str, str] = ("v", "u")) -> str:
+    """The copies of :func:`_crossed` written one by one."""
+    rows = [f"u{i} = Z(1 -> 2, d) phase{{k: k/(2*d)}}\nv{i} = X(1 -> 2, d)" for i in range(copies)]
+    wires = [
+        f"wire u{i}.out0 -- {links[0]}{i + 1}.in0, v{i}.out0 -- {links[1]}{i + 1}.in0"
+        for i in range(copies - 1)
+    ]
+    legs = ", ".join(f"u{i}.out1, v{i}.out1" for i in range(copies))
+    ends = f"wire s.out0 -- u0.in0, v{copies - 1}.out0 -- e.in0\ninputs s.in0, v0.in0"
+    outputs = f"outputs u{copies - 1}.out0, e.out0, {legs}"
+    return "\n".join(["s = F(d)", "e = F(d)", *rows, *wires, ends, outputs])
+
+
 WIRE, INVERSE = "Z(1 -> 1, d)", "F(d);F(d)"
 FOUR = "F(d);F(d);F(d);F(d)"
 TWO = ("x.out0 -> x.in0, y.out0 -> y.in1", "y.out0 -> y.in1, x.out0 -> x.in0")
@@ -180,6 +213,7 @@ EQUAL = {
     "hub_chain": (_fan(WIRE, WIRE), _hub(WIRE, "Z")),
     "hub_sum": (_fan("F(d)", "F(d)"), _hub(WIRE)),
     "syndrome": (_syndrome(), _read()),
+    "crossed": (_crossed(), _crossed(FOUR)),
 }
 """Chains equal copy by copy."""
 
@@ -210,6 +244,8 @@ ALTERED = {
     "hub_chain": (_fan(WIRE, WIRE), _hub(WIRE)),
     "hub_sum": (_fan("F(d)", "F(d)"), _hub(INVERSE)),
     "syndrome": (_syndrome("X(0 -> 1, d) phase{k: k/d}"), _read()),
+    "crossed": (_crossed(), _crossed(links=("u", "v"))),
+    "crossed_gate": (_crossed(), _crossed(INVERSE)),
     "syndrome_scalar": (_syndrome(), _read("d^n")),
     "hub_scalar": (_fan("F(d)", "F(d)"), _hub(WIRE, scalar="d^n")),
 }
@@ -220,6 +256,18 @@ spider changed."""
 def _export(name: str) -> str:
     left, right = map(parse_dsl, EQUAL[name])
     return export_meeting(left, right)
+
+
+@pytest.mark.parametrize("copies", [1, 2, 3])
+def test_a_chain_from_one_port_to_the_other_and_back_is_its_copies(copies: int) -> None:
+    def values(text: str) -> np.ndarray:
+        at = instantiate(parse_dsl(text), {"d": 2, "n": copies})
+        return np.asarray(contract(at).tensor)
+
+    family = values(_crossed())
+    assert np.allclose(family, values(_uncrossed(copies)))
+    straight = values(_uncrossed(copies, ("u", "v")))
+    assert np.allclose(family, straight) == (copies == 1)
 
 
 @pytest.mark.parametrize("name", EQUAL)
