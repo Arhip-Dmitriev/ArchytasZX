@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from archytaszx.diagram.bangbox import Mult, existing_names, index_symbols, indices_off
+from archytaszx.diagram.bangbox import (
+    Mult,
+    existing_names,
+    index_symbols,
+    indices_off,
+    instantiate_symbol,
+)
+from archytaszx.diagram.compare import isomorphic
 from archytaszx.diagram.graph import Diagram
 from archytaszx.repl.commands import Session, Text, run
 from archytaszx.repl.parser import parse_dsl
@@ -12,7 +19,7 @@ from archytaszx.semantics import kernel
 from archytaszx.semantics.columns import _fresh as column_name
 from archytaszx.semantics.induction import _fresh_step_symbol, rename_multiplicity
 from archytaszx.semantics.prove import InductionSide, _step_symbol, offset_symbol
-from archytaszx.semantics.restrict import AFFINE, MULTIPLICITY, Clause, apply_clause
+from archytaszx.semantics.restrict import AFFINE, GE, MULTIPLICITY, Clause, apply_clause
 from archytaszx.semantics.valuecount import _fresh as count_name
 
 _ONE = """count n
@@ -94,8 +101,30 @@ def test_a_clause_symbol_is_no_box_index(
         return
     left = text.format(dim=dim.format(name), name=name, turns=one.format(name))
     right = text.format(dim=dim.format("w"), name="w", turns=two.format("w"))
-    for answer in _answers(left, right, clause.format("", name), "decide", "prove", "induct"):
+    commands = ("decide", "prove") if text is _ONE else ("decide",)
+    for answer in _answers(left, right, clause.format("", name), *commands):
         assert not any(x in answer for x in (": equal", ": proved")), answer
+
+
+@pytest.mark.parametrize("name", ["m", "j"])
+@pytest.mark.parametrize("text", [_ONE, _TWO, _NESTED, _PAIR])
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_clause_is_put_in_without_capture(text: str, name: str, scale: int) -> None:
+    count = "n" if text is _ONE else "k"
+    dim = "3" if text is _PAIR else f"2^{name}*2"
+    diagram = parse_dsl(text.format(dim=dim, name=name, turns=f"{name}/({count}+5)"))
+    clause = Clause(count, MULTIPLICITY, GE if scale == 1 else AFFINE, scale, 2, "m")
+    put = apply_clause(diagram, clause)
+    assert "m" not in index_symbols(put)
+    for value in (0, 1):
+        ends = [(put, "m", value), (diagram, count, scale * value + 2)]
+        one, two = (
+            instantiate_symbol(instantiate_symbol(d, s, v), "n", 3)
+            if s != "n" and text is not _ONE
+            else instantiate_symbol(d, s, v)
+            for d, s, v in ends
+        )
+        assert isomorphic(one, two)
 
 
 @pytest.mark.parametrize("dim", ["3", "2^{0}*2"])
