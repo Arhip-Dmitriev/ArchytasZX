@@ -557,50 +557,9 @@ def discharge_base(
     return found
 
 
-def _port_scope_key(ref: PortRef) -> tuple[int, str, int]:
-    """A total order on a bang box's port-scope entries."""
-    return (ref.node_id, ref.direction.value, ref.index)
-
-
 def _same_bang_boxes(a: Diagram, b: Diagram) -> bool:
     """True when both diagrams carry the same bang boxes, field for field."""
-    if sorted(a.bang_boxes) != sorted(b.bang_boxes):
-        return False
-    for box_id in sorted(a.bang_boxes):
-        box_a, box_b = a.bang_boxes[box_id], b.bang_boxes[box_id]
-        if box_a.multiplicity != box_b.multiplicity or box_a.parent != box_b.parent:
-            return False
-        if sorted(box_a.node_scope) != sorted(box_b.node_scope):
-            return False
-        if sorted(box_a.port_scope, key=_port_scope_key) != sorted(
-            box_b.port_scope, key=_port_scope_key
-        ):
-            return False
-        if _extension(box_a) != _extension(box_b):
-            return False
-    return True
-
-
-def _extension(box: BangBox) -> tuple[object, ...]:
-    """A box's chain, index, copy-scalar, pair, tree, feed, align and group fields."""
-    return (
-        box.links,
-        box.cyclic,
-        box.index,
-        box.copy_scalar,
-        box.pair_of,
-        box.pair_index,
-        sorted(box.left_ports, key=_port_scope_key),
-        sorted(box.right_ports, key=_port_scope_key),
-        box.tree,
-        box.tree_parent,
-        box.level,
-        box.position,
-        box.feed,
-        box.feed_port,
-        box.align,
-        tuple(tuple(sorted(g)) for g in box.groups),
-    )
+    return dict(a.bang_boxes) == dict(b.bang_boxes)
 
 
 DEFAULT_RULES: tuple[Rule, ...] = (SPIDER_FUSION,)
@@ -888,17 +847,8 @@ def _residual_is(
     if sorted(peeled_boxes) != sorted(expected.bang_boxes):
         return False
     for box_id, box in peeled_boxes.items():
-        other = expected.bang_boxes[box_id]
-        if box.multiplicity != other.multiplicity or box.parent != other.parent:
-            return False
         owns = not index or index in box.multiplicity.free_symbols
-        if (box.links and owns) or _extension(box) != _extension(other):
-            return False
-        if sorted(box.node_scope) != sorted(other.node_scope):
-            return False
-        if sorted(box.port_scope, key=_port_scope_key) != sorted(
-            other.port_scope, key=_port_scope_key
-        ):
+        if (box.links and owns) or box != expected.bang_boxes[box_id]:
             return False
     return True
 

@@ -38,7 +38,7 @@ from typing import Generic, TypeVar, cast
 import numpy as np
 
 from archytaszx.diagram.bangbox import BangBox
-from archytaszx.diagram.compare import canonical_key
+from archytaszx.diagram.compare import box_key, canonical_key
 from archytaszx.diagram.graph import (
     WIRE_KEYS,
     BangBoxId,
@@ -230,22 +230,8 @@ def incidence_digest(diagram: Diagram, node_id: NodeId) -> str:
 
 
 def _box_descriptors(diagram: Diagram) -> tuple[tuple[object, ...], ...]:
-    """Every bang box as a sorted, id-exact descriptor tuple."""
-    descriptors: list[tuple[object, ...]] = []
-    for box_id in sorted(diagram.bang_boxes):
-        box = diagram.bang_boxes[box_id]
-        parent = box.parent
-        descriptors.append(
-            (
-                int(box_id),
-                repr(box.multiplicity) + ("|sheets" if box.sheets else ""),
-                _box_chain(diagram, box),
-                tuple(sorted(int(nid) for nid in box.node_scope)),
-                tuple(ref.sort_key() for ref in sorted(box.port_scope, key=PortRef.sort_key)),
-                int(parent) if parent is not None else None,
-            )
-        )
-    return tuple(descriptors)
+    """Every bang box by :func:`~archytaszx.diagram.compare.box_key`, in id order."""
+    return tuple(box_key(diagram.bang_boxes[b]) for b in sorted(diagram.bang_boxes))
 
 
 @dataclass(frozen=True, slots=True)
@@ -819,22 +805,15 @@ def _expand(
     return frozenset(reached)
 
 
-def _box_scopes(diagram: Diagram) -> dict[BangBoxId, tuple[object, ...]]:
-    """Per bang box, its descriptor tuple paired with the node ids it scopes."""
-    scopes: dict[BangBoxId, tuple[object, ...]] = {}
-    for box_id in sorted(diagram.bang_boxes):
-        box = diagram.bang_boxes[box_id]
-        nodes = tuple(sorted(int(nid) for nid in box.node_scope))
-        ports = tuple(ref.sort_key() for ref in sorted(box.port_scope, key=PortRef.sort_key))
-        parent = box.parent
-        scopes[box_id] = (
-            repr(box.multiplicity) + ("|sheets" if box.sheets else ""),
-            _box_chain(diagram, box),
-            nodes,
-            ports,
-            int(parent) if parent is not None else None,
-        )
-    return scopes
+_BoxScopes = dict[BangBoxId, tuple[tuple[object, ...], frozenset[NodeId]]]
+
+
+def _box_scopes(diagram: Diagram) -> _BoxScopes:
+    """Per bang box, its :func:`~archytaszx.diagram.compare.box_key` and its members."""
+    return {
+        b: (box_key(diagram.bang_boxes[b]), _box_members(diagram, b))
+        for b in sorted(diagram.bang_boxes)
+    }
 
 
 def _box_members(diagram: Diagram, box_id: BangBoxId) -> frozenset[NodeId]:
@@ -924,7 +903,7 @@ class IncrementalMatcher:
         self._radius = max((p.locality_radius for p in self._patterns), default=0)
         self._baseline: DiagramFingerprint | None = None
         self._adjacency: dict[NodeId, frozenset[NodeId]] = {}
-        self._boxes: dict[BangBoxId, tuple[object, ...]] = {}
+        self._boxes: _BoxScopes = {}
         self._matches: dict[str, tuple[Match, ...]] = {}
         self._identities: dict[int, tuple[Match, tuple[object, ...] | None]] = {}
         self._stats = IncrementalStats()
@@ -1010,10 +989,10 @@ class IncrementalMatcher:
         current = _box_scopes(diagram)
         for box_id, descriptor in current.items():
             if self._boxes.get(box_id) != descriptor:
-                dirty.update(_box_members(diagram, box_id))
+                dirty.update(descriptor[1])
         for box_id, descriptor in self._boxes.items():
             if current.get(box_id) != descriptor:
-                dirty.update(cast("tuple[NodeId, ...]", descriptor[2]))
+                dirty.update(descriptor[1])
         return frozenset(dirty)
 
     def _keeps(

@@ -18,7 +18,7 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 from archytaszx import trace as _trace
 from archytaszx.algebra.dimension import Dim
@@ -89,6 +89,8 @@ def compare_structure(a: Diagram, b: Diagram) -> StructuralComparison:
             return StructuralComparison(
                 False, f"node {nid}: phase differs: {left_phase} vs {right_phase}"
             )
+        if node_a != node_b:
+            return StructuralComparison(False, f"node {nid} differs: {node_a!r} vs {node_b!r}")
 
     wires_a = a.sorted_wires()
     wires_b = b.sorted_wires()
@@ -132,48 +134,14 @@ def compare_structure(a: Diagram, b: Diagram) -> StructuralComparison:
                 False,
                 f"bang box {box_id}: parent differs: {box_a.parent!r} vs {box_b.parent!r}",
             )
-        extension_a = (
-            box_a.links,
-            box_a.cyclic,
-            box_a.index,
-            box_a.copy_scalar,
-            box_a.pair_of,
-            box_a.pair_index,
-            sorted(box_a.left_ports, key=PortRef.sort_key),
-            sorted(box_a.right_ports, key=PortRef.sort_key),
-            box_a.tree,
-            box_a.tree_parent,
-            box_a.level,
-            box_a.position,
-            box_a.feed,
-            box_a.feed_port,
-            box_a.align,
-            tuple(tuple(sorted(g)) for g in box_a.groups),
-        )
-        extension_b = (
-            box_b.links,
-            box_b.cyclic,
-            box_b.index,
-            box_b.copy_scalar,
-            box_b.pair_of,
-            box_b.pair_index,
-            sorted(box_b.left_ports, key=PortRef.sort_key),
-            sorted(box_b.right_ports, key=PortRef.sort_key),
-            box_b.tree,
-            box_b.tree_parent,
-            box_b.level,
-            box_b.position,
-            box_b.feed,
-            box_b.feed_port,
-            box_b.align,
-            tuple(tuple(sorted(g)) for g in box_b.groups),
-        )
-        if extension_a != extension_b:
-            return StructuralComparison(
-                False,
-                f"bang box {box_id}: links, index, copy scalar or groups differ: "
-                f"{extension_a!r} vs {extension_b!r}",
+        differing = [
+            f.name for f in fields(BangBox) if getattr(box_a, f.name) != getattr(box_b, f.name)
+        ]
+        if differing:
+            shown = ", ".join(
+                f"{name} {getattr(box_a, name)!r} vs {getattr(box_b, name)!r}" for name in differing
             )
+            return StructuralComparison(False, f"bang box {box_id}: {shown}")
 
     if a.boundary_inputs != b.boundary_inputs:
         return StructuralComparison(
@@ -223,6 +191,24 @@ def _compare_general(a: Diagram, b: Diagram) -> StructuralComparison:
     if _general_key(a) != _general_key(b):
         return StructuralComparison(False, "scalar or parameters differ")
     return StructuralComparison(True, "identical general form")
+
+
+def exact_key(value: object) -> object:
+    """``value`` as nested tuples with every set sorted, ports by ``PortRef.sort_key``."""
+    if isinstance(value, frozenset):
+        return tuple(sorted((exact_key(v) for v in value), key=repr))
+    if isinstance(value, tuple):
+        return tuple(exact_key(v) for v in value)
+    if isinstance(value, PortRef):
+        return value.sort_key()
+    if isinstance(value, (str, int, type(None))):
+        return value
+    return repr(value)
+
+
+def box_key(box: BangBox) -> tuple[object, ...]:
+    """Every field of ``box`` as nested tuples, ids as they are."""
+    return tuple(exact_key(getattr(box, f.name)) for f in fields(box))
 
 
 def _digest(payload: object) -> str:
@@ -288,38 +274,42 @@ def _box_tag_of(box: BangBox) -> str:
     return tag
 
 
-def _feed_descriptor(
+def _box_named(diagram: Diagram, box_id: BangBoxId, label: dict[NodeId, str]) -> tuple[object, ...]:
+    """The box ``box_id`` as another box refers to it: its tag, its ancestors' tags and its scope
+    in terms of ``label``."""
+    target = diagram.bang_boxes.get(box_id)
+    if target is None:
+        return ("missing",)
+    ports = (
+        (label[r.node_id], r.direction.value, r.index)
+        for r in target.port_scope
+        if r.node_id in label
+    )
+    return (
+        _box_tag(target),
+        _box_chain(diagram, target),
+        tuple(sorted(label[n] for n in target.node_scope if n in label)),
+        tuple(sorted(ports)),
+    )
+
+
+def _references(
     diagram: Diagram, box: BangBox, label: dict[NodeId, str]
 ) -> tuple[tuple[object, ...], ...]:
-    """A fed box's feed port and its tree's scope in terms of ``label``."""
-    if box.feed_port is None or box.feed is None or box.feed not in diagram.bang_boxes:
-        return ()
+    """The boxes ``box`` refers to by id, by :func:`_box_named`, and its feed port."""
+    out: list[tuple[object, ...]] = []
+    for role, other in (
+        ("parent", box.parent),
+        ("pairs", box.pair_of),
+        ("feed", box.feed),
+        ("align", box.align),
+    ):
+        if other is not None:
+            out.append((role, *_box_named(diagram, other, label)))
     ref = box.feed_port
-    tree = diagram.bang_boxes[box.feed]
-    scope = tuple(sorted(label[n] for n in tree.node_scope if n in label))
-    if ref.node_id not in label:
-        return (("feed", scope),)
-    return (("feed", label[ref.node_id], ref.direction.value, ref.index, scope),)
-
-
-def _pair_descriptor(
-    diagram: Diagram, box: BangBox, label: dict[NodeId, str]
-) -> tuple[tuple[object, ...], ...]:
-    """The scope of the box a pair box pairs in terms of ``label``."""
-    if box.pair_of is None or box.pair_of not in diagram.bang_boxes:
-        return ()
-    target = diagram.bang_boxes[box.pair_of]
-    return (("pairs", tuple(sorted(label[n] for n in target.node_scope if n in label))),)
-
-
-def _align_descriptor(
-    diagram: Diagram, box: BangBox, label: dict[NodeId, str]
-) -> tuple[tuple[object, ...], ...]:
-    """An aligned box's partner scope in terms of ``label``."""
-    if box.align is None or box.align not in diagram.bang_boxes:
-        return ()
-    target = diagram.bang_boxes[box.align]
-    return (("align", tuple(sorted(label[n] for n in target.node_scope if n in label))),)
+    if ref is not None and ref.node_id in label:
+        out.append(("feed port", label[ref.node_id], ref.direction.value, ref.index))
+    return tuple(out)
 
 
 def _box_chain(diagram: Diagram, box: BangBox) -> tuple[str, ...]:
@@ -575,9 +565,7 @@ def _box_descriptors(diagram: Diagram, label: dict[NodeId, str]) -> tuple[tuple[
                 )
                 if r.node_id in label
             )
-            + _pair_descriptor(diagram, box, label)
-            + _feed_descriptor(diagram, box, label)
-            + _align_descriptor(diagram, box, label)
+            + _references(diagram, box, label)
             + tuple(("group", tuple(sorted(label[n] for n in g if n in label))) for g in box.groups)
         )
         descriptors.append(
