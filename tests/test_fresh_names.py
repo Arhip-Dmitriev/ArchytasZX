@@ -7,6 +7,7 @@ import pytest
 from archytaszx.diagram.bangbox import (
     Mult,
     existing_names,
+    expand_concrete_boxes,
     index_symbols,
     indices_off,
     instantiate_symbol,
@@ -125,6 +126,43 @@ def test_a_clause_is_put_in_without_capture(text: str, name: str, scale: int) ->
             for d, s, v in ends
         )
         assert isomorphic(one, two)
+
+
+_COUNTED = """count n
+a = Z(1 -> 1, literal 3) phase{{1: j/7 + {name}/5}}
+b = Z(1 -> 1, literal 2) phase{{1: {name}/3}}
+c = Z(1 -> 1, literal 2^{name}*2) phase{{1: {name}/9}}
+repeat n as A index {name}: a, b, c
+repeat {name} + 1 as B index j in A: a
+copy scalar A: 2^{name}
+inputs a.in0, b.in0, c.in0
+outputs a.out0, b.out0, c.out0
+"""
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("name", ["m", "j1", "w"])
+def test_a_moved_index_is_one_symbol_in_phases_sizes_and_counts(name: str, scale: int) -> None:
+    diagram = parse_dsl(_COUNTED.format(name=name))
+    clause = Clause("n", MULTIPLICITY, AFFINE, scale, 1, "m")
+    put = apply_clause(diagram, clause)
+    for value in (0, 1):
+        one, two = (
+            expand_concrete_boxes(instantiate_symbol(d, s, v))
+            for d, s, v in ((put, "m", value), (diagram, "n", scale * value + 1))
+        )
+        assert isomorphic(one, two)
+        assert not _phases(one)
+
+
+def test_a_moved_index_keeps_the_assumptions_of_its_symbol() -> None:
+    diagram = parse_dsl(_COUNTED.format(name="m"))
+    moved, named = indices_off(diagram, {"m"}), _COUNTED.format(name="m1")
+    other = parse_dsl(named)
+    for a, b in zip(moved.nodes.values(), other.nodes.values(), strict=True):
+        assert (a.phase, a.inputs, a.outputs) == (b.phase, b.inputs, b.outputs)
+    for x, y in zip(moved.bang_boxes.values(), other.bang_boxes.values(), strict=True):
+        assert (x.multiplicity, x.copy_scalar, x.index) == (y.multiplicity, y.copy_scalar, y.index)
 
 
 @pytest.mark.parametrize("dim", ["3", "2^{0}*2"])

@@ -46,14 +46,14 @@ dimension's exponent, which shares the same two real assumptions.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Container, Iterable, Mapping
+from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields, replace
 from types import MappingProxyType
 
 import sympy as sp  # type: ignore[import-untyped]  # sympy ships no py.typed marker
 
 from archytaszx.algebra.dimension import Dim
-from archytaszx.algebra.phase import PhaseVector, undefined_text
+from archytaszx.algebra.phase import PairPhase, PhaseVector, undefined_text
 from archytaszx.algebra.scalar import Scalar, ScalarUndefinedError
 from archytaszx.diagram.generators import PhaseSchema
 from archytaszx.diagram.graph import BangBoxId, Diagram, Direction, NodeId, PortRef, Wire
@@ -1031,6 +1031,27 @@ def indices_off(diagram: Diagram, names: Collection[str]) -> Diagram:
     return out
 
 
+def _called(exprs: Iterable[sp.Expr], old: str, new: str) -> sp.Symbol:
+    """The symbol ``new`` with the assumptions of the symbol ``old`` in ``exprs``."""
+    found = next((s for e in exprs for s in e.free_symbols if str(s) == old), None)
+    return _mult_symbol(new) if found is None else sp.Symbol(new, **found.assumptions0)
+
+
+def _phase_expressions(phase: PhaseVector) -> Iterator[sp.Expr]:
+    """The rules, the entries and the dimensions of ``phase``."""
+    if isinstance(phase, PairPhase):
+        yield phase.pair.to_sympy_turns()
+        yield phase.dim2.to_sympy()
+    else:
+        if phase.stored_rule is not None:
+            yield phase.stored_rule.to_sympy_turns()
+        if phase.weight_rule is not None:
+            yield phase.weight_rule.to_sympy()
+        yield from (turns.to_sympy_turns() for turns in phase.entries().values())
+        yield from (weight.to_sympy() for weight in phase.weights().values())
+    yield phase.dim.to_sympy()
+
+
 def _rename_bound(
     diagram: Diagram,
     box_id: BangBoxId,
@@ -1043,23 +1064,28 @@ def _rename_bound(
     ``box_id`` and ``inner`` and the multiplicities of ``inner``, in place; whether any
     of them had it."""
     read = False
-    symbol = sp.Symbol(new, integer=True, nonnegative=True)
+
+    def renamed(dim: Dim) -> Dim:
+        return _dim_at(dim, old, _called([dim.to_sympy()], old, new))
+
     for node_id in sorted(nodes):
         node = diagram.nodes[node_id]
         if any(old in p.dim.free_symbols for p in (*node.inputs, *node.outputs)):
             read = True
             diagram.set_port_dims(
                 node_id,
-                [_dim_at(p.dim, old, symbol) for p in node.inputs],
-                [_dim_at(p.dim, old, symbol) for p in node.outputs],
+                [renamed(p.dim) for p in node.inputs],
+                [renamed(p.dim) for p in node.outputs],
             )
         if node.phase is not None and old in node.phase.free_symbols:
             read = True
+            symbol = _called(_phase_expressions(node.phase), old, new)
             diagram.set_phase(node_id, node.phase.substitute({old: symbol}))
     for b in dict.fromkeys((box_id, *inner)):
         box = diagram.bang_boxes[b]
         if box.copy_scalar is not None and old in box.copy_scalar.free_symbols:
             read = True
+            symbol = _called([box.copy_scalar.to_sympy()], old, new)
             scalar = _scalar_at(box.copy_scalar, old, symbol)
             diagram.set_bang_box_extension(b, copy_scalar=scalar)
         if b != box_id and old in box.multiplicity.free_symbols:
