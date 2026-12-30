@@ -527,7 +527,8 @@ def export_ranges(
     if stated is None or "\naxiom " in source or "\n-/\n" not in source or end < 0:
         raise PathSumUnsupported("the proof over the ranges has no export")
     bound = top_binders(stated[1])
-    nats = {x: x for names, kind in bound if kind == "ℕ" for x in names.split()}
+    counts = [x for names, kind in bound if kind == "ℕ" for x in names.split()]
+    nats = {x.removeprefix("p_"): x for x in counts if x.startswith("p_")}
     reals = {x.removeprefix("r_"): x for names, kind in bound if kind == "ℝ" for x in names.split()}
     given = held(source)
     more = hypotheses(

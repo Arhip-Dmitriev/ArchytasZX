@@ -35,6 +35,7 @@ from archytaszx.semantics.check import instantiate
 from archytaszx.semantics.contract_numeric import contract
 from archytaszx.semantics.decide import EqualityVerdict, decide_equal
 from archytaszx.semantics.lean_range import _whole_turns
+from archytaszx.semantics.lean_stated import LeanText, held, unstated
 
 
 def _graph(
@@ -562,3 +563,33 @@ def test_the_value_that_holds_is_tried_first() -> None:
         likely.removeprefix("by first | ").split(" | ")
     )
     assert _value("f1", 1, [0]) == _value("f1")
+
+
+def _shared(factor: str) -> tuple[Diagram, Diagram]:
+    """The two rows of :func:`_line` with the scalar ``factor`` on both."""
+    left, right = (f"{_line(extra).rstrip()}\nscalar {factor}\n" for extra in (True, False))
+    return parse_dsl(left), parse_dsl(right)
+
+
+@pytest.mark.parametrize(
+    ("factor", "stated"),
+    [("1/(n - 2)", "p_n ≠ 2"), ("1/(d - 5)", "p_d ≠ 5"), ("1/n", "p_n ≠ 0"), ("1/(n + 1)", "")],
+)
+def test_a_condition_on_a_count_or_dimension_is_a_hypothesis(factor: str, stated: str) -> None:
+    pair = _shared(factor)
+    source = export_ranges(*pair)
+    [goal] = re.findall(r"^theorem main\b(.*?)\(σ", source, re.MULTILINE | re.DOTALL)
+    assert re.findall(r"\(h_def\d+ : ([^)]*)\)", goal) == ([stated] if stated else [])
+    assert unstated(source, "main", pair) == ""
+    if stated:
+        for other in ("7 ≤ 7", stated.replace("≠", "=")):
+            changed = LeanText(source.replace(f": {stated})", f": {other})"), held(source))
+            assert unstated(changed, "main", pair) != ""
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not _mathlib(), reason="the ArchytasZX Lean project has no Mathlib")
+@pytest.mark.parametrize("factor", ["1/(n - 2)", "1/(d - 5)"])
+def test_lean_proves_both_rows_with_a_condition(factor: str, tmp_path: object) -> None:
+    ok, output = L.check(export_ranges(*_shared(factor)), f"{tmp_path}/shared.lean")
+    assert ok and "sorry" not in output, output
