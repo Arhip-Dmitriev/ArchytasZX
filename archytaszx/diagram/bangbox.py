@@ -77,6 +77,10 @@ class BangBoxGrammarError(BangBoxError):
     """
 
 
+class MalformedCopyError(BangBoxGrammarError):
+    """The copies of a box at a given count are not a well-formed diagram."""
+
+
 def _check_symbol_name(name: str) -> None:
     if not isinstance(name, str) or not name.isidentifier():
         raise BangBoxGrammarError(f"symbol name must be a bare identifier, got {name!r}")
@@ -1588,17 +1592,19 @@ def _expand_aligned(diagram: Diagram, members: list[BangBoxId], k: int) -> None:
     wires = _member_wires(diagram, members)
     for wire, _, _ in wires:
         diagram.remove_wire(wire.a, wire.b)
+    held: _HeldPairs = []
     maps: dict[BangBoxId, list[dict[NodeId, NodeId]]] = {}
     for member in members:
         diagram.set_bang_box_extension(member, align=None)
         box = diagram.bang_boxes[member]
         if box.is_extended:
-            maps[member] = _instantiate_extended(diagram, box, k)
+            maps[member] = _instantiate_extended(diagram, box, k, held)
         else:
             maps[member] = _instantiate_node_scope(diagram, box, k)
     for wire, a, b in wires:
         for j in range(k):
             diagram.add_wire(_moved(wire.a, maps[a][j]), _moved(wire.b, maps[b][j]))
+    _put_pairs(diagram, held)
 
 
 def _unalign_outside(diagram: Diagram, box_id: BangBoxId, ancestor: BangBoxId) -> None:
@@ -1672,6 +1678,18 @@ def _instantiate_one(diagram: Diagram, box_id: BangBoxId, k: int) -> None:
         _instantiate_node_scope(diagram, box, k)
     else:
         _instantiate_port_scope(diagram, box, k)
+    _check_ports_once(diagram)
+
+
+def _check_ports_once(diagram: Diagram) -> None:
+    """Raise when a wire or boundary slot names a port its node lacks or one already joined."""
+    seen: set[PortRef] = set()
+    ends = [r for w in diagram.wires for r in (w.a, w.b)]
+    for ref in (*ends, *diagram.boundary_inputs, *diagram.boundary_outputs):
+        node = diagram.nodes.get(ref.node_id)
+        if node is None or ref.index >= len(node.legs(ref.direction)) or ref in seen:
+            raise MalformedCopyError(f"the copies of a box are not wired one to one at {ref!r}")
+        seen.add(ref)
 
 
 # -- chain, index and copy-scalar boxes ---------------------------------------------------
@@ -2230,11 +2248,27 @@ def _merge_zipped(diagram: Diagram, box_ids: list[BangBoxId]) -> None:
                 diagram.set_bang_box_extension(box_id, align=None if box_id == root else root)
 
 
-def _instantiate_extended(diagram: Diagram, box: BangBox, k: int) -> list[dict[NodeId, NodeId]]:
+_HeldPairs = list[tuple[BangBox, list[_PairTemplate], list[dict[NodeId, NodeId]]]]
+"""Boxes with their detached pair boxes and the node map of each copy, not yet placed."""
+
+
+def _put_pairs(diagram: Diagram, held: _HeldPairs) -> None:
+    """Grow the ports of the copies that the ``held`` pair boxes meet and place their copies."""
+    for box, pairs, id_maps in held:
+        grown = _grow_pair_ports(diagram, pairs, id_maps)
+        for t, template in enumerate(pairs):
+            legs = {(port, m): v for (u, port, m), v in grown.items() if u == t}
+            _place_pairs(diagram, box, template, id_maps, legs)
+
+
+def _instantiate_extended(
+    diagram: Diagram, box: BangBox, k: int, held: _HeldPairs | None = None
+) -> list[dict[NodeId, NodeId]]:
     """Instantiate a chain, indexed or copy-scalar box at ``k``: plain copies, each link wired
     copy to copy (head to the first copy and last copy to tail, or around for a cyclic chain;
     head to tail at ``k == 0``), the index set to the copy number, the copy scalars
-    multiplied in; the node map of each copy. With links through a child box, the child's
+    multiplied in; the node map of each copy. The pair boxes over it are placed last, or put
+    into ``held`` for the caller's :func:`_put_pairs`. With links through a child box, the child's
     copies and the boxes the chain's ends are wired to are then merged into one box, one group
     per merged box."""
     child = zip_child(diagram, box)
@@ -2249,10 +2283,6 @@ def _instantiate_extended(diagram: Diagram, box: BangBox, k: int) -> list[dict[N
         _adopt(diagram, box, temps)
     id_maps = _instantiate_node_scope(diagram, _plain(diagram, box), k)
     new_boxes = sorted(set(diagram.bang_boxes) - before)
-    grown = _grow_pair_ports(diagram, pairs, id_maps)
-    for t, template in enumerate(pairs):
-        legs = {(port, m): v for (u, port, m), v in grown.items() if u == t}
-        _place_pairs(diagram, box, template, id_maps, legs)
     for (p_ref, q_ref), (head, tail) in zip(box.links, ends, strict=True):
         if box.cyclic:
             for m in range(k):
@@ -2282,6 +2312,10 @@ def _instantiate_extended(diagram: Diagram, box: BangBox, k: int) -> list[dict[N
             image = frozenset(id_map[n] for n in child.node_scope)
             copies += [b for b in new_boxes if diagram.bang_boxes[b].node_scope == image]
         _merge_zipped(diagram, [*heads, *copies, *tails])
+    if held is None:
+        _put_pairs(diagram, [(box, pairs, id_maps)])
+    else:
+        held.append((box, pairs, id_maps))
     return id_maps
 
 
@@ -2346,17 +2380,19 @@ def _expand_zipped(diagram: Diagram, chain: BangBox, k: int) -> None:
         raise BangBoxGrammarError(f"boxes {members!r} wired copy to copy differ in count")
     for wire, _, _ in wires:
         diagram.remove_wire(wire.a, wire.b)
+    held: _HeldPairs = []
     maps: dict[BangBoxId, list[dict[NodeId, NodeId]]] = {}
     for member in members:
         diagram.set_bang_box_extension(member, align=None)
         box = diagram.bang_boxes[member]
         if box.is_extended:
-            maps[member] = _instantiate_extended(diagram, box, k)
+            maps[member] = _instantiate_extended(diagram, box, k, held)
         else:
             maps[member] = _instantiate_node_scope(diagram, box, k)
     for wire, a, b in wires:
         for j in range(k):
             diagram.add_wire(_moved(wire.a, maps[a][j]), _moved(wire.b, maps[b][j]))
+    _put_pairs(diagram, held)
 
 
 def _zip_chain(diagram: Diagram, box_id: BangBoxId) -> BangBox | None:

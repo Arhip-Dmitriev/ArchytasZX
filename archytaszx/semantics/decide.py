@@ -70,6 +70,7 @@ import enum
 import itertools
 import math
 import os
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -87,6 +88,7 @@ from archytaszx.algebra.phase import PhaseError, PhaseUndefinedError
 from archytaszx.algebra.scalar import Scalar, ScalarError, ScalarUndefinedError
 from archytaszx.diagram.bangbox import (
     BangBoxError,
+    MalformedCopyError,
     expand_concrete_boxes,
     free_mult_symbols,
     index_symbols,
@@ -95,7 +97,12 @@ from archytaszx.diagram.bangbox import (
 )
 from archytaszx.diagram.graph import Diagram, Direction
 from archytaszx.diagram.mixed import MixedDomainError, MixedError, double, is_pure
-from archytaszx.diagram.validate import require_one_role, validate_or_raise, zero_copy_dimension
+from archytaszx.diagram.validate import (
+    ValidationReport,
+    require_one_role,
+    validate_or_raise,
+    zero_copy_dimension,
+)
 from archytaszx.rewrite.egraph import EGraph, SaturationLimits, SaturationReport, SaturationStop
 from archytaszx.rewrite.engine import DEFAULT_GUARD, TerminationGuard
 from archytaszx.rewrite.normal_form import (
@@ -759,6 +766,72 @@ def _induction_stops(reason: str) -> list[tuple[str, str]]:
     return out
 
 
+class _NotWellFormed(DecideError):
+    """A side of the pair, or the pair at some values, is not a well-formed diagram."""
+
+
+def _fault(diagram: Diagram) -> str | None:
+    """The hard-failure issues of ``diagram``, or None."""
+    from archytaszx.diagram.validate import validate
+
+    return "; ".join(issue.message for issue in validate(diagram).errors) or None
+
+
+_WIRING = re.compile("unknown_node|port_|duplicate_boundary|boundary_direction")
+"""How the kind of a wiring fault begins."""
+
+
+def _broken(report: ValidationReport) -> str | None:
+    """The wiring faults of ``report``, or None."""
+    kept = (i for i in report.errors if _WIRING.match(i.kind.value))
+    return "; ".join(issue.message for issue in kept) or None
+
+
+def _raise_if_malformed(exc: Exception, at: Mapping[str, CheckAssignmentValue]) -> None:
+    """Raise :class:`_NotWellFormed` when ``exc`` refuses a malformed diagram."""
+    from archytaszx.semantics.contract_numeric import ContractValidationError
+
+    broken = isinstance(exc, ContractValidationError) and _broken(exc.report)
+    if broken or isinstance(exc, MalformedCopyError):
+        where = f" at {dict(at)!r}" if at else ""
+        raise _NotWellFormed(f"a side is not a well-formed diagram{where}: {exc}") from exc
+
+
+def _well_formed_at(
+    left: Diagram, right: Diagram, point: Mapping[str, CheckAssignmentValue]
+) -> tuple[Diagram, Diagram]:
+    """The pair instantiated at ``point``; :class:`_NotWellFormed` when a side is malformed,
+    CheckGrammarError when it has another fault there."""
+    from archytaszx.diagram.validate import validate
+    from archytaszx.semantics.check import CheckGrammarError, instantiate
+
+    try:
+        pair = instantiate(left, point), instantiate(right, point)
+    except MalformedCopyError as exc:
+        _raise_if_malformed(exc, point)
+        raise
+    for name, side in zip(("left", "right"), pair, strict=True):
+        if fault := _broken(validate(side)):
+            why = f"the {name} side at {dict(point)!r} is not a well-formed diagram: {fault}"
+            raise _NotWellFormed(why)
+    for name, side in zip(("left", "right"), pair, strict=True):
+        if fault := _fault(side):
+            raise CheckGrammarError(f"the {name} side has no diagram at {dict(point)!r}: {fault}")
+    return pair
+
+
+def _refused(why: str, restrict: Restriction | str | Mapping[str, str] | None) -> Decision:
+    """UNKNOWN for a pair with a malformed side."""
+    from archytaszx.semantics.restrict import parse_restriction
+
+    return Decision(
+        EqualityVerdict.UNKNOWN,
+        DecisionMethod.NONE,
+        f"{why}; no comparison is made",
+        restriction=None if restrict is None else parse_restriction(restrict),
+    )
+
+
 @_trace.traced("decide.oracle.sample")
 def _oracle_compare(
     left: Diagram,
@@ -786,6 +859,7 @@ def _oracle_compare(
             relative=True,
         )
     except _SAMPLE_ERRORS as exc:
+        _raise_if_malformed(exc, assignment)
         return f"{type(exc).__name__}: {exc}", None
     if result.matched:
         return None, None
@@ -1311,12 +1385,11 @@ def _compare_at_point(
     that point, an agreement unknown for the family; a refused comparison gives its message
     after ``why``, the family's refusal text."""
     from archytaszx.algebra.pathsum import PathSumUnsupported
-    from archytaszx.semantics.check import instantiate
     from archytaszx.semantics.pathsum_diagram import compare_path_sums
 
     paths = _RESIDUAL_PATHS.get()
     try:
-        at_l, at_r = instantiate(left, parameters), instantiate(right, parameters)
+        at_l, at_r = _well_formed_at(left, right, parameters)
         found = compare_path_sums(at_l, at_r, paths)
     except (PathSumUnsupported, CheckError, *DOMAIN_ERRORS) as exc:  # type: ignore[misc]
         return f"{why}; at {dict(parameters)!r}: {exc}"
@@ -1630,36 +1703,42 @@ def decide_general(
     if zero := zero_copy_dimension(*(x for x in (left, right) if isinstance(x, Diagram))):
         raise DecideGrammarError(zero)
     if any(isinstance(side, Diagram) and side.family is not None for side in (left, right)):
-        return _decide_general_boxes(
-            left,
-            right,
-            restrict,
-            lambda a, b, rest: decide_general(
-                a,
-                b,
-                rules=rules,
-                guard=guard,
-                samples=samples,
-                max_samples=max_samples,
-                use_symbolic=use_symbolic,
-                use_induction=use_induction,
-                max_depth=max_depth,
-                tolerance=tolerance,
-                max_elements=max_elements,
-                use_saturation=use_saturation,
-                saturation_limits=saturation_limits,
-                mixed=mixed,
-                restrict=rest,
-                describe=describe,
-                prove_equal=prove_equal,
-                use_path_sum=use_path_sum,
-                family_first=family_first,
-                enumerate_residual=enumerate_residual,
-                max_residual_paths=max_residual_paths,
-                value_check=value_check,
-                check_seed=check_seed,
-            ),
-        )
+        try:
+            return _decide_general_boxes(
+                left,
+                right,
+                restrict,
+                lambda a, b, rest: decide_general(
+                    a,
+                    b,
+                    rules=rules,
+                    guard=guard,
+                    samples=samples,
+                    max_samples=max_samples,
+                    use_symbolic=use_symbolic,
+                    use_induction=use_induction,
+                    max_depth=max_depth,
+                    tolerance=tolerance,
+                    max_elements=max_elements,
+                    use_saturation=use_saturation,
+                    saturation_limits=saturation_limits,
+                    mixed=mixed,
+                    restrict=rest,
+                    describe=describe,
+                    prove_equal=prove_equal,
+                    use_path_sum=use_path_sum,
+                    family_first=family_first,
+                    enumerate_residual=enumerate_residual,
+                    max_residual_paths=max_residual_paths,
+                    value_check=value_check,
+                    check_seed=check_seed,
+                ),
+            )
+        except _NotWellFormed as exc:
+            return _refused(str(exc), restrict)
+    for name, side in (("left", left), ("right", right)):
+        if isinstance(side, Diagram) and (fault := _fault(side)):
+            return _refused(f"the {name} side is not a well-formed diagram: {fault}", restrict)
     token = _USE_PATH_SUM.set(use_path_sum)
     residual = _RESIDUAL_PATHS.set(max_residual_paths if enumerate_residual else None)
     try:
@@ -1684,6 +1763,9 @@ def decide_general(
                 prove_equal=prove_equal,
                 family_first=family_first,
             )
+        _check_counterexample(decision, left, right)
+    except _NotWellFormed as exc:
+        return _refused(str(exc), restrict)
     except (BangBoxError, DecideGrammarError) as exc:
         counts = isinstance(exc, BangBoxError) or isinstance(exc.__cause__, BangBoxError)
         refused = count_not_allowed(left, right, restrict) if counts else None
@@ -1707,6 +1789,19 @@ def decide_general(
     finally:
         decision_check.SEED.reset(seeded)
     return _asked(decision, left, right, restrict)
+
+
+def _check_counterexample(decision: Decision, left: Diagram, right: Diagram) -> None:
+    """Raise :class:`_NotWellFormed` when a side is malformed at an UNEQUAL's point."""
+    if decision.verdict is not EqualityVerdict.UNEQUAL or decision.counterexample is None:
+        return
+    pair = decision.restricted_pair or (left, right)
+    if any(side.family is not None for side in pair):
+        return
+    try:
+        _well_formed_at(*pair, decision.counterexample)
+    except (CheckError, *DOMAIN_ERRORS):  # type: ignore[misc]
+        return
 
 
 def _asked(
